@@ -128,6 +128,14 @@ pub(crate) enum Pending {
     /// A conversion to ISO 19005 whose confined worker is missing, run in this process on a
     /// `yes` and not at all on a `no`; the conversion is held by the window's converter (ADR 4443).
     Unconfined,
+    /// A close over work that is in no file, answered by closing without saving or by leaving
+    /// everything open (ADR 10054).
+    Close {
+        /// What would close.
+        closing: viewer_host::unsaved::Closing,
+        /// The document that was in front.
+        document: viewer_core::DocumentId,
+    },
     /// Clause 13's media file, answered by handing it to this machine's player (ADR 3201), or by
     /// playing a sound in this window (ADR 3301).
     Media {
@@ -219,7 +227,7 @@ impl Pending {
             | Self::Embedded { document: asks, .. }
             | Self::Scripts { document: asks, .. }
             | Self::Script { document: asks, .. } => *asks == document,
-            Self::TrustedLists { .. } | Self::Unconfined => false,
+            Self::TrustedLists { .. } | Self::Unconfined | Self::Close { .. } => false,
         }
     }
 }
@@ -836,6 +844,9 @@ pub(crate) struct App {
     /// Answers whose act brings a document to the front, given while [`Self::printing`] stands:
     /// carried out once it has ended ([`Self::answer_what_waited_for_the_print`], ADR 9789).
     pub(crate) answered_during_the_print: std::collections::VecDeque<(Pending, bool)>,
+    /// Whether [`Pending::Close`] is up or waiting, so that a second press asks no second
+    /// question.
+    pub(crate) close_asked: bool,
     /// RFC 0009 section 2.12's panel, from the grant until it is closed or its job ends: the
     /// queues listed, one chosen, the press's route asked of it (ADR 8998).
     pub(crate) print_panel: Option<viewer_host::print_route::panel::Panel>,
@@ -1162,6 +1173,7 @@ impl App {
             arranging: viewer_host::Annotating::default(),
             printing: false,
             answered_during_the_print: std::collections::VecDeque::new(),
+            close_asked: false,
             print_panel: None,
             press_print: None,
             separations,
@@ -1635,12 +1647,93 @@ impl App {
         }
     }
 
+    /// Closes the document in front, once the person has said what becomes of work in no file.
+    pub(crate) fn close_document(&mut self) {
+        if self.may_close(viewer_host::unsaved::Closing::Tab) {
+            self.close_the_front();
+        }
+    }
+
+    /// Whether `closing` may go ahead now: `false` where it would end work that is in no file, and
+    /// the card asks instead. `viewer_host::native_window::NativeWindow::may_close`'s decision in
+    /// a window that is no such window, in the same words (ADR 10054).
+    pub(crate) fn may_close(&mut self, closing: viewer_host::unsaved::Closing) -> bool {
+        use viewer_host::unsaved::{ASKED, Closing, question};
+        let front = self.documents.focused();
+        let open: Vec<_> = self
+            .documents
+            .iter()
+            .map(|(id, label)| (id, label.to_owned()))
+            .collect();
+        let unsaved: Vec<String> = open
+            .into_iter()
+            .filter(|(id, _)| {
+                if *id == front {
+                    self.dirty
+                } else {
+                    closing == Closing::Window
+                        && self
+                            .documents
+                            .parked_mut(*id)
+                            .is_some_and(|parked| parked.dirty)
+                }
+            })
+            .map(|(_, label)| label)
+            .collect();
+        let Some(words) = question(closing, &unsaved) else {
+            return true;
+        };
+        if self.close_asked {
+            println!("note: {ASKED}");
+            return false;
+        }
+        // A card waits for a presentation to end, and a person who asked to close has ended it.
+        self.leave_full_screen();
+        self.close_asked = true;
+        self.put_a_question(
+            Pending::Close {
+                closing,
+                document: front,
+            },
+            &words,
+        );
+        false
+    }
+
+    /// The answer to [`Self::may_close`]'s question: a yes closes what was asked about, and a `no`
+    /// leaves it open.
+    pub(crate) fn close_answered(
+        &mut self,
+        closing: viewer_host::unsaved::Closing,
+        document: viewer_core::DocumentId,
+        proceed: bool,
+    ) {
+        self.close_asked = false;
+        if !proceed {
+            println!("note: {}", viewer_host::unsaved::STAYS);
+            return;
+        }
+        match closing {
+            viewer_host::unsaved::Closing::Window => self.leaving = true,
+            // The card is modal, so no key has brought another tab forward; an arrival may have.
+            viewer_host::unsaved::Closing::Tab if self.documents.index_of(document).is_none() => {}
+            viewer_host::unsaved::Closing::Tab => {
+                if self.documents.focused() != document {
+                    let mut queue = std::collections::VecDeque::new();
+                    self.give_back_the_front(document, &mut queue);
+                    self.pump(queue);
+                }
+                self.close_the_front();
+            }
+        }
+    }
+
     /// Closes the document in front, or the window where it is the only one.
     ///
     /// `viewer_host::documents::Close::Last` is where the two part: a window with one document
     /// left has nothing to show after the close, and closing the window here is the event loop
     /// being told to exit (ADR 1264).
-    pub(crate) fn close_document(&mut self) {
+    fn close_the_front(&mut self) {
         let closing = self.documents.focused();
         let mut parked = self.park();
         match self.documents.close(closing, &mut parked) {

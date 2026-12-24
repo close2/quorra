@@ -2,13 +2,13 @@
 //! publishes through (ADR 5214).
 //!
 //! **The reading is the in-process window's, asked of the worker's answers**:
-//! [`viewer_accessibility::Reading::of`] reads [`viewer_host::answering::Answering`], so the six
+//! [`viewer_accessibility::Reading::of`] reads [`viewer_host::answering::Answering`], so the
 //! questions it asks are asked of [`super::heard::Heard`], which holds what the worker answered
 //! in the batch that wanted them. A screen reader is therefore told the same thing of a page
 //! whichever window a person opened it in, and this side never parses the document to say it.
 //!
 //! **Asked when the tree can have changed, never in front of page one** (`CLAUDE.md`'s startup
-//! rule): the bridge comes up after the first frame is on the screen, and the six questions go out
+//! rule): the bridge comes up after the first frame is on the screen, and the questions go out
 //! with the next exchange only where the page or the viewport moved ([`Showing`]) or a command the
 //! tree follows was sent ([`viewer_accessibility::republishes`]) — the in-process window's two
 //! conditions.
@@ -38,7 +38,7 @@ pub(super) struct Speaking {
     pending: Arc<AtomicBool>,
     /// What the last reading asked for was of, and where the page area sat in the window.
     pub(super) spoken: Option<(Showing, (f32, f32))>,
-    /// The six questions are wanted with the next exchange.
+    /// The reading's questions are wanted with the next exchange.
     pub(super) wanted: bool,
     /// The drain of a client's requests, and the interval it runs at.
     draining: Option<(glib::SourceId, i32)>,
@@ -91,7 +91,8 @@ impl ConfinedWindow {
             }
             self.bring_the_bridge_up();
         }
-        if self.heard.has_reading() {
+        let read = self.heard.has_reading();
+        if read {
             self.speak();
         }
         self.finish_the_click();
@@ -100,8 +101,17 @@ impl ConfinedWindow {
                 page: *page,
                 width,
                 height,
+                place: self.heard.place_of(*page),
             };
             let origin = self.origin();
+            // The reading was asked for before the worker had said where the page would be, and the
+            // same exchange answered both: what was just published is of this place.
+            if read
+                && let Some((spoken, _)) = self.speaking.spoken.as_mut()
+                && (spoken.page, spoken.width, spoken.height) == (*page, width, height)
+            {
+                spoken.place = showing.place;
+            }
             let attended = self.listened_to();
             // Nothing is gathered for nobody: the reading is several queries and a walk of every
             // element, and a page turn no assistive technology hears is not the place to pay for it
@@ -200,7 +210,11 @@ impl ConfinedWindow {
             reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
         )]
         let viewport = (width as f32, height as f32);
-        Some(Reading::of(answers, &window, self.file.name(), viewport).at(self.origin()))
+        Some(
+            Reading::of(answers, &window, self.file.name(), viewport)
+                .at(self.origin())
+                .beside_the_controls(self.placed.iter().map(|placed| placed.key.1)),
+        )
     }
 
     /// Publishes the reading gathered from the answers the last exchange carried.

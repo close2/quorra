@@ -301,11 +301,11 @@ pub struct PageView<'a> {
     /// §14.7's elements for this page, parent-first, as `viewer_core::Query::AccessibilityTree`
     /// answers for it.
     pub nodes: &'a [AccessibilityNode],
-    /// The page's widget annotations no element of [`Self::nodes`] reaches, as
-    /// `viewer_core::PageStructure::widgets` answers them (ADRs 1369, 1381).
+    /// The page's annotations no element of [`Self::nodes`] reaches, as
+    /// `viewer_core::PageStructure::widgets` answers them (ADRs 1369, 1381, 10055).
     ///
     /// Published after the sentence saying the page is untagged, and on a tagged page after the
-    /// structure's own elements, whose `Form` elements already carry every widget they name.
+    /// structure's own elements, which already carry every annotation they name.
     pub widgets: &'a [AccessibilityNode],
     /// Which of four answers [`Self::nodes`] is, as `viewer_core::PageStructure::tagging` states
     /// it: an empty list is a different sentence on a document that states no structure, on one
@@ -339,6 +339,10 @@ pub struct PageNotes<'a> {
     /// Which bounds cut the page's structure, as `viewer_core::PageStructure::cut` answers it, said
     /// in the page's status group (ADR 8974).
     pub cut: viewer_core::StructureCut,
+    /// The annotation §12.5.1's input focus is on, as `viewer_core::Query::Focus` answers it,
+    /// where this tree is what says so: the page's node that is that annotation takes the tree's
+    /// focus, and where no page has one the window does (ADR 10055).
+    pub focused: Option<pdf_syntax::ObjectId>,
 }
 
 /// Builds the whole tree, which is what an assistive technology is handed when it attaches.
@@ -364,14 +368,47 @@ pub fn build(view: &DocumentView) -> TreeUpdate {
 pub fn click_places(view: &DocumentView) -> Vec<(NodeId, [f32; 4])> {
     let mut places = Vec::new();
     for (slot, shown) in view.shown.iter().enumerate() {
-        let band = Band::of(slot);
-        for (index, node) in shown.nodes.iter().enumerate() {
-            if let (Some(_), Some(place)) = (node.annotation, node.annotation_place) {
-                places.push((band.element(index), place));
+        for (id, node) in annotations(Band::of(slot), shown) {
+            if let Some(place) = node.annotation_place {
+                places.push((id, place));
             }
         }
     }
     places
+}
+
+/// Each node of a page that is an annotation, with the identifier it is published under: the
+/// elements', then those no element reaches, whose band [`widget_nodes`] builds them in.
+fn annotations<'a>(
+    band: Band,
+    shown: &PageView<'a>,
+) -> impl Iterator<Item = (NodeId, &'a AccessibilityNode)> {
+    let numbered = |band: Band, nodes: &'a [AccessibilityNode]| {
+        nodes
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| node.annotation.is_some())
+            .map(move |(index, node)| (band.element(index), node))
+    };
+    numbered(band, shown.nodes).chain(numbered(band.widgets(), shown.widgets))
+}
+
+/// The published node that is the annotation §12.5.1's focus is on, or the root: `TreeUpdate`
+/// must name a node it holds, and an element spoken for by a substitution above it, or an
+/// annotation of a page not on the screen, is none.
+fn focus(view: &DocumentView, noted: &[PageNotes<'_>], published: &[(NodeId, Node)]) -> NodeId {
+    view.shown
+        .iter()
+        .zip(noted)
+        .enumerate()
+        .filter_map(|(slot, (shown, note))| Some((slot, shown, note.focused?)))
+        .flat_map(|(slot, shown, focused)| {
+            annotations(Band::of(slot), shown)
+                .filter(move |(_, node)| node.annotation == Some(focused))
+        })
+        .map(|(id, _)| id)
+        .find(|id| published.iter().any(|(held, _)| held == id))
+        .unwrap_or(ROOT)
 }
 
 /// [`build`], with each untagged page's text in the order the page draws it
@@ -428,7 +465,8 @@ impl Allocated {
 }
 
 /// [`build`], with what each page's structure answer said beside its nodes: an untagged page's
-/// text (ADR 3993) and the bounds that cut a tagged one's (ADR 8974).
+/// text (ADR 3993), the bounds that cut a tagged one's (ADR 8974), and the annotation the
+/// keyboard's focus is on (ADR 10055).
 ///
 /// `noted` is indexed as [`DocumentView::shown`] is, and a missing entry is [`PageNotes::default`].
 #[must_use]
@@ -540,13 +578,10 @@ pub fn build_noted(view: &DocumentView, noted: &[PageNotes<'_>]) -> TreeUpdate {
     nodes.push((ROOT, root));
 
     TreeUpdate {
+        focus: focus(view, noted, &nodes),
         nodes,
         tree: Some(Tree::new(ROOT)),
         tree_id: TreeId::ROOT,
-        // Nothing inside the tree takes the keyboard: this host aims the keyboard at §12.5's
-        // annotations rather than at structure elements, and `TreeUpdate` requires the root
-        // where no node within it is focused.
-        focus: ROOT,
     }
 }
 
@@ -771,8 +806,8 @@ fn field_name(node: &AccessibilityNode) -> Option<&str> {
     (!name.trim().is_empty()).then_some(name)
 }
 
-/// The page's widgets no element reaches, built by the same walk as a `Form` element in their own
-/// band, and the identifiers of the ones at the top.
+/// The page's annotations no element reaches, built by the same walk as a `Form` element in their
+/// own band, and the identifiers of the ones at the top.
 fn widget_nodes(
     view: &PageView,
     band: Band,

@@ -2131,6 +2131,22 @@ fn a_field_that_may_not_scroll_takes_only_what_fits() {
     );
 }
 
+/// The same sentence for a character typed before the end of a full field: it is the "further text",
+/// and what the field held already stays to its last character (ADR 10052).
+#[test]
+fn a_field_that_may_not_scroll_keeps_its_text_where_more_is_entered_before_it() {
+    let document =
+        Document::open(text_field("", "", "/Ff 8388608")).expect("the fixture is a valid PDF");
+    let mut view = pdf_model::view::ViewState::of(&document);
+    let mut enter = |text: &str| {
+        view.set_field(&document, "field", &Entered::Text(text.to_owned()));
+        view.field_value(&document, "field")
+            .map_or_default(|shown| shown.text)
+    };
+    let full = enter("the quick brown fox jumps over the lazy dog");
+    assert_eq!(enter(&format!("WWW{full}")), full);
+}
+
 /// The right edge of the last code shown on page one after `value` is typed into its field.
 fn right_edge_of_typed(bytes: Vec<u8>, value: &str) -> f32 {
     let document = Document::open(bytes).expect("the fixture is a valid PDF");

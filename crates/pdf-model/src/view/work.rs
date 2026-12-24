@@ -135,9 +135,9 @@ impl ViewState {
             in_file: _,
         } = self;
         Work {
-            edited: edited.clone(),
-            imported: imported.clone(),
-            reset: reset.clone(),
+            edited: (**edited).clone(),
+            imported: (**imported).clone(),
+            reset: (**reset).clone(),
             appended: appended.clone(),
             served: served.clone(),
             added: added.clone(),
@@ -167,16 +167,6 @@ impl ViewState {
         self.mark_written(self.work());
     }
 
-    /// Takes back every value entered since `opening` was copied: what a replay of the edit log
-    /// starts from where the document's own scripts had set values before the log's first entry,
-    /// which are no entry of it (ADR 9573). Without one it is [`Self::clear_all_fields`].
-    pub fn restart_fields_from(&mut self, opening: Option<&Work>) {
-        self.clear_all_fields();
-        if let Some(opening) = opening {
-            self.edited.clone_from(&opening.edited);
-        }
-    }
-
     /// Whether a save would write anything now that the file does not hold: a host's mark of
     /// unsaved work, and a script's `this.dirty` (ADR 1626), which no script moves by writing it.
     ///
@@ -204,9 +194,9 @@ impl ViewState {
             annotations_hidden,
             popups_opened,
         } = in_file;
-        *edited != self.edited
+        *edited != *self.edited
             || !self.imports_are_written_as(imported)
-            || *reset != self.reset
+            || *reset != *self.reset
             || *appended != self.appended
             || *served != self.served
             || *added != self.added

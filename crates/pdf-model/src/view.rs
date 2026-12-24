@@ -31,6 +31,7 @@ use crate::forms_data::Import;
 mod actions;
 mod annotations;
 mod attachments;
+mod beside_the_log;
 mod comments;
 mod field_name;
 mod field_tree;
@@ -55,6 +56,7 @@ pub use annotations::{
     annotation_at, annotation_interacts, annotation_present, annotation_withheld, arrangeable_on,
     hover_changes_appearance, link_at, press_changes_appearance, rectangle_on,
 };
+pub use beside_the_log::MovedFields;
 pub use comments::{CommentState, Placement, RearrangeRefusal, ReplyRefusal};
 pub use field_name::{
     FieldAddress, FieldTable, FieldTableIter, NameLinks, NameLinksReader, QualifiedName,
@@ -63,7 +65,7 @@ pub use field_name::{
 pub(crate) use field_tree::{Omitted, field_table, field_table_on_page, widgets_under};
 pub use field_tree::{field_of_widget, widgets_by_field_name, widgets_on_page_by_field_name};
 pub(crate) use fields::alternative_name;
-pub use fields::{field_at, field_at_in_view, field_name, is_file_select};
+pub use fields::{entered_at_most, field_at, field_at_in_view, field_name, is_file_select};
 pub use script_model::{
     Alignment, AnnotationChange, AnnotationReach, AnnotationState, BookmarkState, BorderStyle,
     Colour, CommitKey, ConsoleCommand, ConsoleRequest, Display, DocumentState, DocumentTrigger,
@@ -156,7 +158,7 @@ pub struct ViewState {
     /// Empty until a reset is performed, which is every document until somebody clicks. A set
     /// rather than a map of new values, because the clause makes the new value a property of
     /// the *field* — its `/DV`, or nothing — rather than of the action.
-    reset: BTreeSet<ObjectId>,
+    reset: beside_the_log::Watched<BTreeSet<ObjectId>>,
     /// Widgets §12.7.8's imported form data has given a new value, by object identity.
     ///
     /// A map rather than a set, which is the whole difference between this and `reset`: a
@@ -164,7 +166,7 @@ pub struct ViewState {
     /// from another file, so it has to be carried. Kept disjoint from `reset` by construction,
     /// in [`ViewState::import`] and [`ViewState::reset_form`], because both answer the same
     /// question about one widget and the answer is whichever was performed last.
-    imported: BTreeMap<ObjectId, Import>,
+    imported: beside_the_log::Watched<BTreeMap<ObjectId, Import>>,
     /// Pages §12.7.8.3.3's imported templates have added, after the document's own.
     ///
     /// §12.7.7 says what naming a page is *for*: "\[a]n import-data action can add the named page
@@ -210,7 +212,7 @@ pub struct ViewState {
     /// An entry whose [`Entry::value`] is `None` is a value a person *cleared*, which is a
     /// different thing from a widget nobody has touched: the first shows an empty field and the
     /// second shows the file's own `/V`.
-    edited: BTreeMap<ObjectId, Entry>,
+    edited: beside_the_log::Watched<BTreeMap<ObjectId, Entry>>,
     /// The file a person chose for each of §12.7.5.3's file-select controls, by field name.
     ///
     /// Table 231 bit 21 makes the *value* a pathname — "the field's text represents the pathname
@@ -1371,9 +1373,9 @@ impl ViewState {
             optional_content: OptionalContent::read(document),
             hidden: BTreeSet::new(),
             shown: BTreeSet::new(),
-            reset: BTreeSet::new(),
-            imported: BTreeMap::new(),
-            edited: BTreeMap::new(),
+            reset: beside_the_log::Watched::default(),
+            imported: beside_the_log::Watched::default(),
+            edited: beside_the_log::Watched::default(),
             chosen: BTreeMap::new(),
             appended: Vec::new(),
             served: Vec::new(),

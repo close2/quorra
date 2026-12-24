@@ -610,6 +610,20 @@ impl Structure {
             .ok_or(Status::OutOfRange)
     }
 
+    /// How many annotations of the page no element of the entry names (ADR 10055), addressed by the
+    /// node functions from [`Self::page`]'s count on: the first of them is the node past the last
+    /// element.
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] where there is no such entry.
+    pub fn unreached(&self, entry: usize) -> Result<usize, Status> {
+        self.pages
+            .get(entry)
+            .map(|page| page.widgets.len())
+            .ok_or(Status::OutOfRange)
+    }
+
     /// Which bounds cut an entry's tree, as the `QUORRA_STRUCTURE_CUT_*` bits (ADR 8974).
     ///
     /// Zero is a page read whole. Each bound is this reader's and not §14.7.2's, so a page with a
@@ -637,13 +651,14 @@ impl Structure {
         .fold(0, |bits, (_, bit)| bits | bit))
     }
 
-    /// One node, by page entry and index into that page's own list.
+    /// One node, by page entry and index into that page's own list: its elements, and past them
+    /// the annotations none of them names.
     fn node(&self, entry: usize, index: usize) -> Result<&AccessibilityNode, Status> {
-        self.pages
-            .get(entry)
-            .ok_or(Status::OutOfRange)?
-            .nodes
-            .get(index)
+        let page = self.pages.get(entry).ok_or(Status::OutOfRange)?;
+        page.nodes
+            .iter()
+            .chain(&page.widgets)
+            .nth(index)
             .ok_or(Status::OutOfRange)
     }
 

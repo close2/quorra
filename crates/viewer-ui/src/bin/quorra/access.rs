@@ -19,7 +19,8 @@ impl App {
     /// ordering is `CLAUDE.md`'s startup rule made concrete: `Bridge::new` spawns a thread that
     /// connects to the session bus, and page one may not wait behind a D-Bus round trip for a
     /// screen reader that is probably not there. What it costs after the first frame is one
-    /// comparison per frame, because the structure of a page does not change when it is scrolled.
+    /// comparison per frame, and while somebody is attending a reading for each frame that shows
+    /// the page somewhere else (ADR 10055).
     ///
     /// **Asking it on every page turn cost 2.0 ms on average and 3.9 at worst** (ADR 0228). Not
     /// §14.7's tree: `Query:: AccessibilityTree` is 0.13 to 0.25 ms on this document and the whole

@@ -3258,10 +3258,10 @@ fn a_value_of_a_field_above_leaves_what_the_field_was_given() {
     }
 }
 
-/// **The value of a field above is under what was typed, not lost to it.** An undo replays the edits
-/// over a view that forgot them all (`ViewState::clear_all_fields`), and a field nobody typed into
-/// inherits what the import stated of its parent. Each later import of the parent replaces the one
-/// under the typing, and the typing goes on standing.
+/// **The value of a field above is under what was typed, not lost to it.** Once the typing is
+/// forgotten (`ViewState::clear_field`) the field is one nobody typed into, which inherits what the
+/// import stated of its parent. Each later import of the parent replaces the one under the typing,
+/// and the typing goes on standing.
 #[test]
 fn undoing_what_was_typed_leaves_the_field_inheriting_the_import() {
     let document = field_below_address("");
@@ -3281,7 +3281,7 @@ fn undoing_what_was_typed_leaves_the_field_inheriting_the_import() {
         assert_eq!(outcome.refused.len(), 1, "{:?}", outcome.refused);
         shows(&view, "typed");
     }
-    view.clear_all_fields();
+    view.clear_field(&document, "address.name");
     shows(&view, "two");
     // The same after a save: what is written is the typed value alone.
     happen(&mut view, &document, Happens::Typed("again"));
@@ -3311,7 +3311,7 @@ fn an_import_under_what_was_typed_leaves_a_saved_document_saved() {
     assert_eq!(view.save(&document).expect("the view saves").bytes, written);
 
     let mut undone = view.clone();
-    undone.clear_all_fields();
+    undone.clear_field(&document, "address.name");
     assert!(undone.unsaved(), "the file has the typed value");
     undone.mark_saved();
     import(&mut undone, "/V (other)");

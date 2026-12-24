@@ -39,5 +39,5 @@ pub mod tree;
 
 pub use bridge::{Act, Bridge, Requested};
 pub use control_name::{NAME_BYTES, control_name};
-pub use reading::{Reading, Showing, republishes};
+pub use reading::{Reading, Showing, corners, republishes};
 pub use tree::{DocumentView, PageNotes, PageView};

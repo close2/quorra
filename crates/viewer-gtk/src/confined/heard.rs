@@ -83,6 +83,9 @@ pub(crate) struct Heard {
     /// The answers §14.7's reading is gathered from, asked only in a batch that wanted them
     /// (ADR 5214).
     reading: Option<Box<ReadingAnswers>>,
+    /// [`Query::PageGeometry`] of the page the batch named, as two corners in the viewport's
+    /// pixels, asked while an assistive technology listens (ADR 10055).
+    place: Option<(usize, [f32; 4])>,
     /// §12.3.4's rows the batch asked about, a page at a time (ADR 5294).
     miniatures: Vec<Miniature>,
     /// §12.3.6's preview of each file whose row the batch asked about, by `/EmbeddedFiles` key,
@@ -186,7 +189,7 @@ pub(crate) struct ReadingAnswers {
 }
 
 impl ReadingAnswers {
-    /// Asks the six questions, the last two of each page the structure answer is about.
+    /// Asks the questions, the last two of each page the structure answer is about.
     fn ask(confined: &mut Confined) -> Result<Self, ConfinedError> {
         let page = match confined.query(Query::CurrentPage)? {
             Reply::Page {
@@ -511,11 +514,10 @@ impl Heard {
         } else {
             None
         };
-        let reading = if batch.reading {
-            Some(Box::new(ReadingAnswers::ask(confined)?))
-        } else {
-            None
-        };
+        let reading = batch
+            .reading
+            .then(|| ReadingAnswers::ask(confined).map(Box::new))
+            .transpose()?;
         // A page at a time, and only the pages a row asked for: the in-process panel decodes a
         // `/Thumb` when GTK binds its row, and so does this one, one exchange later.
         let miniatures = batch
@@ -563,11 +565,26 @@ impl Heard {
             panels,
             presented,
             reading,
+            place: Self::place(confined, batch.place_of)?,
             miniatures,
             previews,
             screens,
             free_texts: Self::free_texts(confined, &batch.free_texts)?,
             attached: batch.attachments.then(|| listed(confined)).transpose()?,
+        })
+    }
+
+    /// [`Query::PageGeometry`] of `page`, where the batch named one (ADR 10055).
+    fn place(
+        confined: &mut Confined,
+        page: Option<usize>,
+    ) -> Result<Option<(usize, [f32; 4])>, ConfinedError> {
+        let Some(page) = page else {
+            return Ok(None);
+        };
+        Ok(match confined.query(Query::PageGeometry(page))? {
+            Reply::Geometry(geometry) => Some((page, viewer_accessibility::corners(geometry))),
+            _ => None,
         })
     }
 
@@ -613,6 +630,13 @@ impl Heard {
     /// Whether this exchange carried §14.7's reading answers.
     pub(crate) const fn has_reading(&self) -> bool {
         self.reading.is_some()
+    }
+
+    /// Where `page` was in the viewport after this exchange's commands, where it was asked.
+    pub(crate) fn place_of(&self, page: usize) -> Option<[f32; 4]> {
+        self.place
+            .filter(|(asked, _)| *asked == page)
+            .map(|(_, place)| place)
     }
 
     /// What this exchange answered about `page`'s row, where it was asked.
@@ -913,6 +937,7 @@ mod tests {
             panels: None,
             presented: None,
             reading: None,
+            place: None,
             miniatures: Vec::new(),
             previews: Vec::new(),
             screens: Vec::new(),

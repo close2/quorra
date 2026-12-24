@@ -817,3 +817,26 @@ fn an_unsaved_mark_of_a_document_behind_is_kept_with_it() {
     let parked = host.state.documents.parked_mut(first).expect("parked");
     assert!(parked.dirty, "the one behind does");
 }
+
+/// The window's close button asks about work that is in no file, in the tab behind too, and the
+/// answer that saves nothing closes the window (ADR 10054).
+#[gtk4::test]
+fn the_close_button_asks_about_unsaved_work() {
+    use viewer_host::native_window::{Asked, NativeWindow as _};
+    let host = a_window();
+    let window = host.borrow().ui.window.clone();
+    let document = host.borrow().state.documents.focused();
+    host.borrow_mut().state.showing.dirty = true;
+    window.close();
+    assert!(window.is_visible(), "nothing closes unasked");
+    assert!(host.borrow().state.close_asked, "and the question is up");
+    let about = Asked::Close {
+        closing: viewer_host::unsaved::Closing::Window,
+        document,
+    };
+    host.borrow_mut().answer_the_question(about.clone(), false);
+    assert!(window.is_visible() && !host.borrow().state.close_asked);
+    window.close();
+    host.borrow_mut().answer_the_question(about, true);
+    assert!(!window.is_visible(), "a yes closes without saving");
+}

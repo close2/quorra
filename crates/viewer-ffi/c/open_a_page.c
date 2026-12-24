@@ -398,6 +398,9 @@ static void exercise_the_other_half(quorra_viewer *viewer)
             size_t page = 0;
             size_t nodes = 0;
             (void)quorra_structure_page(structure, entry, &page, &nodes);
+            size_t unreached = 0;
+            (void)quorra_structure_unreached(structure, entry, &unreached);
+            printf("  %zu annotation(s) no element of page %zu names\n", unreached, page);
             printf("  page %zu: %zu node(s)", page, nodes);
             if (nodes > 0) {
                 size_t parent = 0;

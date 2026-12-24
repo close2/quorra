@@ -94,6 +94,13 @@ const HELVETICA: &str = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
 /// the page but the fields — so every character printed is a field's.
 #[must_use]
 pub(crate) fn filled_form() -> Vec<u8> {
+    filled_form_on("")
+}
+
+/// [`filled_form`] with `entries` added to its page dictionary, such as the transparency group
+/// (§11.4.7) that has the whole page composited in its blending space.
+#[must_use]
+pub(crate) fn filled_form_on(entries: &str) -> Vec<u8> {
     let widget = |name: &str, bottom: u32, value: &str, stream: u32| {
         format!(
             "<< /Type /Annot /Subtype /Widget /FT /Tx /T ({name}) /F 4 \
@@ -114,9 +121,10 @@ pub(crate) fn filled_form() -> Vec<u8> {
          /DA (/Helv 18 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> \
-         /Contents 5 0 R /Annots [6 0 R 7 0 R 8 0 R] >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << >> \
+             /Contents 5 0 R /Annots [6 0 R 7 0 R 8 0 R] {entries} >>"
+        ),
         HELVETICA.to_owned(),
         stream("", ""),
         widget("first", 680, VALUES[0], 9),

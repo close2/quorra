@@ -1,0 +1,85 @@
+//! Closing over work that is in no file: asked once, here, for every native window (ADR 10054).
+//!
+//! `viewer_core::Event::Dirty` says a document differs from its file, and "what a host does with it
+//! is mark a window and ask before closing". The decision is every window's and is made here over
+//! every open tab, the parked ones included; the question goes through [`NativeWindow::ask`], the
+//! one place a host supplies its dialogue; and what a close *is* stays the toolkit's
+//! ([`NativeWindow::close_unasked`]).
+
+use std::collections::VecDeque;
+
+use viewer_core::DocumentId;
+
+use super::{Asked, NativeWindow};
+use crate::unsaved::{self, Closing};
+
+/// [`NativeWindow::may_close`].
+pub(super) fn may_close<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> bool {
+    let document = window.state().documents.focused();
+    let Some(words) = unsaved::question(closing, &unsaved_in(window, closing)) else {
+        return true;
+    };
+    if window.state().close_asked {
+        window.say(unsaved::ASKED);
+        return false;
+    }
+    // Table 29's full screen shows no other window, so a question put in it would wait for the
+    // presentation to end, and a person who asked to close has ended it.
+    if window.state().presenting.full_screen() {
+        window.stop_presenting();
+    }
+    window.state_mut().close_asked = true;
+    window.ask(Asked::Close { closing, document }, &words);
+    false
+}
+
+/// The answer: a yes closes what was asked about, and a `no` leaves it open and says so.
+pub(super) fn answered<W: NativeWindow + ?Sized>(
+    window: &mut W,
+    closing: Closing,
+    document: DocumentId,
+    proceed: bool,
+) {
+    window.state_mut().close_asked = false;
+    if !proceed {
+        window.say(unsaved::STAYS);
+        return;
+    }
+    if closing == Closing::Tab && window.state().documents.focused() != document {
+        // Another tab took the front while the question stood: the one asked about is closed, and
+        // nothing is where it has closed meanwhile.
+        if window.state().documents.index_of(document).is_none() {
+            window.say(crate::asker::ASKER_GONE);
+            return;
+        }
+        let mut queue = VecDeque::new();
+        window.bring_to_front(document, &mut queue);
+        window.drain(queue);
+    }
+    window.close_unasked(closing);
+}
+
+/// The names of the documents `closing` would take unsaved work from, in the strip's order.
+fn unsaved_in<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> Vec<String> {
+    let state = window.state_mut();
+    let front = state.documents.focused();
+    let open: Vec<_> = state
+        .documents
+        .iter()
+        .map(|(id, label)| (id, label.to_owned()))
+        .collect();
+    open.into_iter()
+        .filter(|(id, _)| {
+            if *id == front {
+                state.showing.dirty
+            } else {
+                closing == Closing::Window
+                    && state
+                        .documents
+                        .parked_mut(*id)
+                        .is_some_and(|parked| parked.dirty)
+            }
+        })
+        .map(|(_, label)| label)
+        .collect()
+}

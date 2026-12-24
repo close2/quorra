@@ -415,6 +415,26 @@ fn raster_sends_every_page_as_the_oracles_raster_in_its_cell() {
     assert_eq!(stopped.why, print_windows::job::RASTER_REFUSES_NOTHING);
 }
 
+/// A filled form whose page the writer draws whole as the oracle's raster — its group (§11.4.7)
+/// composites in `DeviceCMYK`, which an XPS page has no space for — keeps its fields' characters in
+/// the picture and holds no glyph run to read them back from. Nothing is lost, so the job goes on,
+/// and the report counts the fields the check could not read (ADR 10056).
+#[test]
+fn a_form_drawn_as_the_oracles_raster_has_lost_no_text() {
+    let (items, report) = package(
+        fixtures::filled_form_on("/Group << /S /Transparency /CS /DeviceCMYK >>"),
+        |job| job.set_paper(Some(Paper::A4)),
+    );
+    let sheet = item(&items, "Documents/1/Pages/1.fpage");
+    assert!(!sheet.contains("<Glyphs"), "the page is a picture: {sheet}");
+    assert!(
+        report
+            .iter()
+            .any(|line| line.starts_with("check 3's text half: 3 fields not read")),
+        "{report:?}"
+    );
+}
+
 /// A page whose whole raster at the job's resolution is past `viewer_core::MAX_PIXELS`, 2^28, is
 /// written as any page is, its fallback regions drawn in bands within that budget (RFC 0017 section
 /// 3.8, ADR 4999), and the report says so in place of the core's "will not print". `two_sizes`'

@@ -5658,18 +5658,19 @@ fn typed(value: Option<&Object>) -> FieldValue<'_> {
 /// field. `None` is a widget the flag does not constrain: it is clear, or the field is not a
 /// text field (Table 231 is §12.7.5.3's alone), or nothing about the widget can be laid out at
 /// all, in which case refusing text on the strength of a layout that does not exist would be a
-/// guess. `Some(n)` is the byte length of the longest prefix of `value` that fits.
+/// guess. `Some(n)` is where in `value` the text entered, the bytes of `run`, has to end for what is
+/// left to fit with what stands before and after it: `run`'s own start where the field is full.
 ///
-/// **The search is a bisection over the value's character boundaries**, on the property that a
+/// **The search is a bisection over the run's character boundaries**, on the property that a
 /// longer value never fits where a shorter one does not: [`variable_text::lay_out`]'s wrapping
-/// is greedy left to right, so the lines a prefix produces are what the full value's layout had
-/// reached at that point, and auto-sizing only shrinks as the value grows. The answer is checked
-/// rather than assumed — the prefix returned is one this function measured — so a font with
+/// is greedy left to right, and auto-sizing only shrinks as the value grows. The answer is checked
+/// rather than assumed — a run that takes anything is one this function measured — so a font with
 /// negative advances costs an early cut and not a wrong one.
-pub(crate) fn accepted_prefix(
+pub(crate) fn accepted_run(
     document: &Document,
     annotation: &Dictionary,
     value: &str,
+    run: std::ops::Range<usize>,
 ) -> Option<usize> {
     let field = Field::read(document, annotation, typed(None));
     if field.cyclic || field.kind != Some(FieldKind::Text) || field.flags & FLAG_DO_NOT_SCROLL == 0
@@ -5687,10 +5688,13 @@ pub(crate) fn accepted_prefix(
     };
     let (box_, _) = frame(document, annotation, view)?;
     let source = &widget_characteristics(document, annotation);
-    // Every prefix the search below tries is set in the same face.
+    // Every length the search below tries is set in the same face.
     let fonts = LayoutFonts::new(document);
-    let fits = |prefix: &str| {
-        let entered = Object::String(pdf_syntax::text_string::encode_text_string(prefix).into());
+    let after = value.get(run.end..)?;
+    let fits = |at: usize| {
+        let mut text = value.get(..at).unwrap_or(value).to_owned();
+        text.push_str(after);
+        let entered = Object::String(pdf_syntax::text_string::encode_text_string(&text).into());
         let laid_out = field_text(
             document,
             annotation,
@@ -5712,20 +5716,21 @@ pub(crate) fn accepted_prefix(
         }
     };
 
-    if fits(value) {
-        return Some(value.len());
+    if fits(run.end) {
+        return Some(run.end);
     }
     let boundaries: Vec<usize> = value
+        .get(run.clone())?
         .char_indices()
-        .map(|(at, _)| at)
-        .chain(std::iter::once(value.len()))
+        .map(|(at, _)| run.start.saturating_add(at))
+        .chain(std::iter::once(run.end))
         .collect();
-    // An empty value fits by construction, so the bisection's lower bound needs no measuring.
+    // Nothing entered is the least a field can take, so the lower bound needs no measuring.
     let (mut low, mut high) = (0_usize, boundaries.len().saturating_sub(1));
     while low < high {
         let middle = low.saturating_add(high.saturating_add(1).saturating_sub(low) / 2);
         let at = boundaries.get(middle).copied()?;
-        if fits(value.get(..at)?) {
+        if fits(at) {
             low = middle;
         } else {
             high = middle.saturating_sub(1);

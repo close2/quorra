@@ -134,17 +134,57 @@ fn stepped(current: &str, ends: (usize, usize), shift: bool, forward: bool) -> (
     }
 }
 
+/// The middle of an annotation, for typing that no press placed: [`Typing::within`].
+const MIDDLE: (f32, f32) = (0.5, 0.5);
+
+/// Where `at` is in the parallelogram `quad`, as [`Typing::within`] states it.
+///
+/// Held a little inside the edges, so that the place found again after a zoom is not rounded out
+/// of the annotation. A rectangle with no area has no places to tell apart, and answers its middle.
+fn within(quad: [f32; 8], at: (f32, f32)) -> (f32, f32) {
+    let (across, down) = sides(quad);
+    let (x, y) = (at.0 - quad[0], at.1 - quad[1]);
+    let area = across.0 * down.1 - across.1 * down.0;
+    if area.abs() <= f32::EPSILON {
+        return MIDDLE;
+    }
+    let inside = |along: f32| along.clamp(0.01, 0.99);
+    (
+        inside((x * down.1 - y * down.0) / area),
+        inside((across.0 * y - across.1 * x) / area),
+    )
+}
+
+/// The point of `quad` that [`within`] stated.
+fn placed(quad: [f32; 8], within: (f32, f32)) -> (f32, f32) {
+    let (across, down) = sides(quad);
+    (
+        quad[0] + across.0 * within.0 + down.0 * within.1,
+        quad[1] + across.1 * within.0 + down.1 * within.1,
+    )
+}
+
+/// The two sides of `quad` that leave its first corner.
+fn sides(quad: [f32; 8]) -> ((f32, f32), (f32, f32)) {
+    (
+        (quad[2] - quad[0], quad[3] - quad[1]),
+        (quad[6] - quad[0], quad[7] - quad[1]),
+    )
+}
+
 /// The §12.7.5 control a press landed on, as the three questions about it answer together.
 ///
 /// A value rather than a tuple because the three are asked for different reasons and a caller that
 /// wanted the second of four would have to count: which field to address an edit to, which of its
 /// widgets was pressed, what §12.7.5's flags make the control, and whether Table 227 bit 1 lets a
 /// person change it at all.
-struct Pressed {
+pub(crate) struct Pressed {
     /// §12.7.4.2's fully qualified name.
     field: pdf_model::view::QualifiedName,
     /// The widget annotation under the point.
     annotation: ObjectId,
+    /// Its rectangle, in the page viewport's device pixels.
+    quad: [f32; 8],
     /// What the flags make it.
     kind: ControlKind,
     /// Table 227 bit 1: "the field shall not be modified by the user".
@@ -178,11 +218,15 @@ pub(crate) struct Choosing {
 
 /// A person typing into a form field: which field, and where in its value.
 ///
-/// Three numbers and no text, which is ADR 0201's decision with ADR 0211's caret and ADR 0225's
-/// selection added to it. The point names the field because a field does not move; the two offsets
-/// say where the next character goes and how much of the value a person has swept, and they are
-/// the one thing about typing that the core cannot know — nothing in a document says where a
-/// person's cursor is.
+/// No text, which is ADR 0201's decision with ADR 0211's caret and ADR 0225's selection added to
+/// it. The two offsets say where the next character goes and how much of the value a person has
+/// swept, and they are the one thing about typing that the core cannot know — nothing in a
+/// document says where a person's cursor is.
+///
+/// **The annotation is named and its place on the screen is not** (ADR 10050): the page scrolls,
+/// zooms and turns under the typing, and a point of the window kept here would come to stand over
+/// another field, which the next key would then type into. [`Self::within`] is a place of the
+/// annotation, and `App::typing_at` finds it on the screen each time the core is asked about it.
 ///
 /// **A caret is a collapsed selection here, and two questions in the core.** This host holds one
 /// pair of offsets and calls them equal when nothing is selected; `viewer-core` answers
@@ -192,8 +236,12 @@ pub(crate) struct Choosing {
 pub(crate) struct Typing {
     /// Which of the two kinds of thing on a page takes characters.
     pub(crate) target: Target,
-    /// The point on the page that named the field, in the page viewport's device pixels.
-    pub(crate) at: (f32, f32),
+    /// Where in the annotation's rectangle the press or the focus landed: how far along its top
+    /// edge and how far down its side, each from 0 to 1.
+    pub(crate) within: (f32, f32),
+    /// Whether the core's focus has been on the field since the keyboard was aimed at it, so that
+    /// its going elsewhere is the end of the typing (`App::follow_the_focus`).
+    pub(crate) focused: bool,
     /// How far into the field's value the caret is, in bytes.
     pub(crate) caret: usize,
     /// The other end of the selection, in bytes — equal to [`Self::caret`] when nothing is
@@ -232,8 +280,9 @@ pub(crate) enum Drawing {
 /// is the one question that reads the text back and the one edit that puts it there.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Target {
-    /// §12.7's field at [`Typing::at`], named by §12.7.4.2's qualified name when an edit is sent.
-    Field,
+    /// §12.7's field, by the widget the keyboard was aimed at; an edit names it by §12.7.4.2's
+    /// qualified name.
+    Field(ObjectId),
     /// §12.5.6.6's annotation, named by its object because it has no other name.
     FreeText(ObjectId),
     /// §12.5.6.4's text note, typed into in its popup window rather than on the page — named by
@@ -243,10 +292,11 @@ pub(crate) enum Target {
 
 impl Typing {
     /// Nothing selected, at one offset.
-    fn at_offset(target: Target, at: (f32, f32), offset: usize) -> Self {
+    fn at_offset(target: Target, within: (f32, f32), offset: usize) -> Self {
         Self {
             target,
-            at,
+            within,
+            focused: false,
             caret: offset,
             anchor: offset,
         }
@@ -257,18 +307,38 @@ impl Typing {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
     }
 
+    /// Whether this is a field that took the press and not the core's focus, as one under another
+    /// annotation does.
+    pub(crate) fn is_a_field_unfocused(self) -> bool {
+        matches!(self.target, Target::Field(_)) && !self.focused
+    }
+
     /// The note whose window has the keyboard, where one has.
     pub(crate) fn note(self) -> Option<ObjectId> {
         match self.target {
             Target::Note(note) => Some(note),
-            Target::Field | Target::FreeText(_) => None,
+            Target::Field(_) | Target::FreeText(_) => None,
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{after, before, caret_boundary, spliced};
+    use super::{after, before, caret_boundary, placed, spliced, within};
+
+    /// A place in an annotation is found again when the annotation has moved, grown or been turned
+    /// on the screen: a quarter along and half way down stay so.
+    #[test]
+    fn a_place_in_an_annotation_moves_with_it() {
+        let upright = [10.0, 20.0, 50.0, 20.0, 50.0, 40.0, 10.0, 40.0];
+        let place = within(upright, (20.0, 30.0));
+        assert_eq!(place, (0.25, 0.5));
+        assert_eq!(placed(upright, place), (20.0, 30.0));
+        // Twice the size, turned a quarter: its top edge runs down the screen.
+        let turned = [100.0, 0.0, 100.0, 80.0, 60.0, 80.0, 60.0, 0.0];
+        assert_eq!(placed(turned, place), (80.0, 20.0));
+        assert_eq!(within([5.0; 8], (5.0, 5.0)), super::MIDDLE);
+    }
 
     /// What a keystroke does to a value, on the one input that breaks a naive index.
     ///

@@ -52,7 +52,8 @@ impl Host {
     /// `CLAUDE.md`'s startup rule made concrete: [`Bridge::new`] spawns a thread that connects to
     /// the session bus, and page one may not wait behind a D-Bus round trip for a screen reader
     /// that is probably not there. After that it costs one [`Showing`] comparison per frame,
-    /// because the structure of a page does not change when it is scrolled.
+    /// and while somebody is attending a reading of the page for each frame that shows it somewhere
+    /// else.
     pub(crate) fn attend(&mut self) {
         if self.accessibility.is_none() {
             let pending = Arc::clone(&self.access_pending);
@@ -152,7 +153,9 @@ impl Host {
             reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
         )]
         let viewport = (self.state.viewport.0 as f32, self.state.viewport.1 as f32);
-        let reading = Reading::of(&self.state.viewer, &window, &document, viewport).at(origin);
+        let reading = Reading::of(&self.state.viewer, &window, &document, viewport)
+            .at(origin)
+            .beside_the_controls(self.controlled());
         self.state.trace.say(
             Topic::Access,
             format_args!(

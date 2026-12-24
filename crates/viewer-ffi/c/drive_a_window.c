@@ -903,6 +903,18 @@ static int the_form(const char *path)
     quorra_fields_free(fields);
     printf("window control committed: %s is \"%s\" (%s)\n", name, value,
            quorra_status_message(valued));
+    /* A close over what was typed is a question first, and its no leaves the document open. */
+    bool may = true;
+    if (!check("quorra_window_closing", quorra_window_closing(window, &may))
+        || !act_on_what_is_owed(window, &seen)
+        || !check("quorra_window_answer_question",
+                  quorra_window_answer_question(window, seen.question_number, false))
+        || !act_on_what_is_owed(window, &seen)) {
+        quorra_window_free(window);
+        return 0;
+    }
+    printf("window closing over typed text: may %d, \"%.38s\", then %zu document(s) open\n", may,
+           seen.question, quorra_window_document_count(window));
     int fitted = the_measured_fit(window, &seen) && the_traced_path(window, &seen);
     quorra_window_free(window);
     return again == QUORRA_NO_ANSWER && unasked == QUORRA_NO_ANSWER && valued == QUORRA_OK

@@ -50,6 +50,8 @@ mod chrome;
 #[cfg(test)]
 mod chrome_tests;
 #[cfg(test)]
+mod closing_tests;
+#[cfg(test)]
 mod document_acts_tests;
 #[cfg(test)]
 mod held_tests;
@@ -493,6 +495,22 @@ impl Window {
                 self.dispatch(command);
                 (ActKind::Nothing, 0.0)
             }
+            viewer_host::Decided::Fill(commands) => {
+                for command in commands {
+                    self.dispatch(command);
+                }
+                (ActKind::Nothing, 0.0)
+            }
+            // A drop-down's grant is owed to the caller, which displays the list
+            // (`QUORRA_OWED_LIST_OPENS`, ADR 2791); a list box's options are on the page already.
+            viewer_host::Decided::List { name, drops, .. } => {
+                if drops {
+                    self.dispatch(Command::OpeningList {
+                        field: name.qualified,
+                    });
+                }
+                (ActKind::Nothing, 0.0)
+            }
             viewer_host::Decided::Say(sentence) => {
                 self.say(&sentence);
                 (ActKind::Nothing, 0.0)
@@ -694,15 +712,33 @@ impl Window {
 
     /// Closes the document in front and brings its neighbour forward, answering `true` where it
     /// was the last — closing the window, which is the caller's to do.
+    ///
+    /// Where the document holds work that is in no file nothing closes and a question is owed
+    /// (ADR 10054): its yes closes the document, and the window as `Owed::Close`.
     pub fn close_document(&mut self) -> bool {
-        let closing = self.state.documents.focused();
         // The document in front is the one printing while a job stands (ADR 4363).
-        if self.holds_for_the_print() {
-            return false;
-        }
+        let last = !self.holds_for_the_print()
+            && self.may_close(viewer_host::unsaved::Closing::Tab)
+            && self.close_the_front();
+        self.settle();
+        last
+    }
+
+    /// The window's own close button: `true` where the caller may close it now, `false` where a
+    /// document in any tab holds work that is in no file and a question is owed instead, whose yes
+    /// is owed back as `Owed::Close` (ADR 10054).
+    pub fn closing(&mut self) -> bool {
+        let may = self.may_close(viewer_host::unsaved::Closing::Window);
+        self.settle();
+        may
+    }
+
+    /// [`Self::close_document`]'s act, whatever is unsaved.
+    fn close_the_front(&mut self) -> bool {
+        let closing = self.state.documents.focused();
         self.state.park_presentation();
         self.state.showing.departures = self.state.restrictions.document();
-        let last = match self.state.documents.close(closing, &mut self.state.showing) {
+        match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {
                 // The window goes with its last document, and its clip with it (ADR 3329).
                 self.state.sounds.end();
@@ -735,9 +771,7 @@ impl Window {
                 ));
                 false
             }
-        };
-        self.settle();
-        last
+        }
     }
 
     /// §7.6.4.1: the person typed a password for `document`, or closed the prompt (`None`).
@@ -1467,6 +1501,26 @@ impl NativeWindow for Window {
             queue.push_back(Command::Focus(document));
             self.state.panels.owe_every();
         }
+    }
+
+    fn close_unasked(&mut self, closing: viewer_host::unsaved::Closing) {
+        let window = match closing {
+            viewer_host::unsaved::Closing::Tab => {
+                !self.holds_for_the_print() && self.close_the_front()
+            }
+            viewer_host::unsaved::Closing::Window => {
+                self.state.sounds.end();
+                self.state.pictures.end();
+                true
+            }
+        };
+        if window {
+            self.owing.owe(Owed::Close);
+        }
+    }
+
+    fn stop_presenting(&mut self) {
+        self.presentation(true);
     }
 
     fn password_required(&mut self, document: DocumentId) {

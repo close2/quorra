@@ -15,7 +15,7 @@
 //! `Query::Offset` and `Query::FieldSelection` measure; one bullet stands for one character, and
 //! [`plain_offset`] and [`echo_offset`] cross between the two.
 
-use pdf_model::view::QualifiedName;
+use pdf_model::view::{QualifiedName, entered_at_most};
 use viewer_core::{Answer, Command, Edit, Entered, Query, Secret};
 use viewer_host::form::ControlKind;
 
@@ -47,25 +47,30 @@ impl App {
     /// is no password field.
     pub(super) fn password_held(&self, typing: Typing) -> Option<Held> {
         let (field, echo) = self.echo(typing)?;
+        Some(self.held_under(&field, echo))
+    }
+
+    /// What stands under the `echo` the password field `field` shows.
+    fn held_under(&self, field: &QualifiedName, echo: String) -> Held {
         if echo.is_empty() {
-            return Some(Held::Typed(String::new()));
+            return Held::Typed(String::new());
         }
         let typed = self
             .obscured
             .as_ref()
-            .filter(|held| held.field == field && held.typed.characters() == echo.chars().count());
-        Some(match typed {
+            .filter(|held| held.field == *field && held.typed.characters() == echo.chars().count());
+        match typed {
             Some(held) => Held::Typed(held.typed.reveal().to_owned()),
             None => Held::Unread(echo),
-        })
+        }
     }
 
     /// The password field being typed into and Table 231 bit 14's echo of its value.
     pub(super) fn echo(&self, typing: Typing) -> Option<(QualifiedName, String)> {
-        let Target::Field = typing.target else {
+        let Target::Field(_) = typing.target else {
             return None;
         };
-        match self.viewer.query(Query::FieldAt(typing.at)) {
+        match self.viewer.query(Query::FieldAt(self.typing_at(typing)?)) {
             Answer::Field {
                 name,
                 value: Some(shown),
@@ -81,17 +86,21 @@ impl App {
             .is_some_and(|typing| matches!(self.password_held(typing), Some(Held::Unread(_))))
     }
 
-    /// The keyboard aimed at a password field: the caret at `offset` of the echo where this window
-    /// knows the characters under it, and the whole echo selected where it does not.
-    pub(super) fn aimed_at_password(&self, at: (f32, f32), echo: &str, offset: usize) -> Typing {
-        let typing = Typing::at_offset(Target::Field, at, offset);
-        match self.password_held(typing) {
-            Some(Held::Unread(_)) => Typing {
+    /// `typing` in the password field `field`, whose value shows as `echo`: as it is where this
+    /// window knows the characters under the echo, and the whole echo selected where it does not.
+    pub(super) fn aimed_at_password(
+        &self,
+        typing: Typing,
+        field: &QualifiedName,
+        echo: &str,
+    ) -> Typing {
+        match self.held_under(field, echo.to_owned()) {
+            Held::Unread(_) => Typing {
                 caret: echo.len(),
                 anchor: 0,
                 ..typing
             },
-            _ => typing,
+            Held::Typed(_) => typing,
         }
     }
 
@@ -127,7 +136,8 @@ impl App {
     ) -> bool {
         let unread = self.password_is_unread();
         let (next, moved, anchored) = edit;
-        let max = self.control_at(typing.at).and_then(|control| {
+        let control = self.typing_at(typing).and_then(|at| self.control_at(at));
+        let max = control.and_then(|control| {
             let ControlKind::Entry { max_len, .. } = control.kind else {
                 return None;
             };
@@ -160,13 +170,18 @@ impl App {
             field,
             value: Entered::Text(next.clone()),
         }));
-        self.remember(typing, if unread { "" } else { current }, next);
-        if let Some((_, echo)) = self.echo(typing) {
-            let caret = match self.password_held(typing) {
-                Some(Held::Typed(plain)) => echo_offset(&plain, &echo, moved),
-                _ => 0,
+        self.remember(typing, (!unread).then_some(current), next);
+        if let Some((field, echo)) = self.echo(typing) {
+            let caret = match self.held_under(&field, echo.clone()) {
+                Held::Typed(plain) => echo_offset(&plain, &echo, moved),
+                Held::Unread(_) => 0,
             };
-            self.typing = Some(self.aimed_at_password(typing.at, &echo, caret));
+            let typing = Typing {
+                caret,
+                anchor: caret,
+                ..typing
+            };
+            self.typing = Some(self.aimed_at_password(typing, &field, &echo));
         }
         true
     }
@@ -174,11 +189,11 @@ impl App {
     /// Remembers what was sent to a password field, where the field took it.
     ///
     /// The echo states only how many characters the field holds. As many as were sent is the value
-    /// sent; the value from before with nothing added to it is a full field refusing the end of
-    /// what was typed (§12.7.5.3's `DoNotScroll`), and both readings of it — the prefix of what was
-    /// sent, the value before — are the same characters. Anything else is a value this window
-    /// cannot state, which [`Self::password_held`] then answers as [`Held::Unread`].
-    pub(super) fn remember(&mut self, typing: Typing, before: &str, sent: String) {
+    /// sent; fewer is a full field that left out the end of what was entered over the value
+    /// `before` (§12.7.5.3's `DoNotScroll`), which [`entered_at_most`] says. Anything else — and
+    /// anything cut where the value before is one this window cannot state, `None` — is a value it
+    /// cannot state either, which [`Self::password_held`] then answers as [`Held::Unread`].
+    pub(super) fn remember(&mut self, typing: Typing, before: Option<&str>, sent: String) {
         self.obscured = None;
         let Some((field, echo)) = self.echo(typing) else {
             return;
@@ -186,10 +201,11 @@ impl App {
         let taken = echo.chars().count();
         // Moved into a `Secret` first, so that each way out below clears it.
         let sent = Secret::from(sent);
+        let cut = before.map(|before| Secret::from(entered_at_most(before, sent.reveal(), taken)));
         let typed = if sent.characters() == taken {
             sent
-        } else if before.chars().count() == taken && sent.reveal().starts_with(before) {
-            Secret::from(before.to_owned())
+        } else if let Some(cut) = cut.filter(|cut| cut.characters() == taken) {
+            cut
         } else {
             println!(
                 "note: {} took something other than what was typed, and shows it as bullets, so \

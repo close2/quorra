@@ -6,15 +6,14 @@ use std::ffi::{CStr, c_char};
 use pdf_model::structure::{StandardType, TextDecoration, TextPosition};
 use viewer_core::{AccessibilityNode, LineAlignment, PageStructure, StructureCut, Tagging};
 use viewer_ffi::answers::Structure;
-use viewer_ffi::{AlignmentKind, Status};
+use viewer_ffi::{AlignmentKind, ElementKind, Status};
 
 /// The background a paragraph stands on, one colour of no two equal components.
 const BACKGROUND: [f32; 3] = [0.25, 0.5, 0.75];
 
-/// One page holding one paragraph, `good bonjour`, centred on [`BACKGROUND`], whose second word is
-/// French.
-fn a_paragraph_in_two_languages() -> Structure {
-    let paragraph = AccessibilityNode {
+/// One paragraph, `good bonjour`, centred on [`BACKGROUND`], whose second word is French.
+fn paragraph() -> AccessibilityNode {
+    AccessibilityNode {
         parent: None,
         role: "P".to_owned(),
         standard: Ok(StandardType::Paragraph),
@@ -50,10 +49,14 @@ fn a_paragraph_in_two_languages() -> Structure {
         position: TextPosition::Normal,
         alignment: Some(LineAlignment::Center),
         background: Some(BACKGROUND),
-    };
+    }
+}
+
+/// One page holding that [`paragraph`].
+fn a_paragraph_in_two_languages() -> Structure {
     Structure::new(vec![PageStructure {
         page: 0,
-        nodes: vec![paragraph],
+        nodes: vec![paragraph()],
         widgets: Vec::new(),
         tagging: Tagging::Reached,
         drawn: None,
@@ -101,6 +104,39 @@ fn the_languages_inside_a_name_reach_a_c_caller_run_by_run() {
     let refused = (Status::OutOfRange.code(), usize::MAX, String::new());
     assert_eq!(run_of(&structure, 0, 2), refused);
     assert_eq!(run_of(&structure, 1, 0), refused);
+}
+
+/// The annotations no element names are counted beside the elements and answered by the same calls,
+/// numbered from the elements' count on (ADR 10055), so a host reads an untagged page's links and
+/// fields without a second set of functions.
+#[test]
+fn an_annotation_no_element_names_is_a_node_past_the_elements() {
+    let link = AccessibilityNode {
+        role: "Link".to_owned(),
+        standard: Ok(StandardType::Link),
+        name: "the terms".to_owned(),
+        ..paragraph()
+    };
+    let structure = Structure::new(vec![PageStructure {
+        page: 0,
+        nodes: Vec::new(),
+        widgets: vec![link],
+        tagging: Tagging::Untagged,
+        drawn: None,
+        cut: StructureCut::default(),
+    }]);
+    let mut count = usize::MAX;
+    // SAFETY: `structure` lives across the call and the count is writable.
+    let status = unsafe {
+        viewer_ffi::abi::quorra_structure_unreached(&raw const structure, 0, &raw mut count)
+    };
+    assert_eq!((status, count), (Status::Ok.code(), 1));
+    assert_eq!(structure.page(0), Ok((0, 0)), "the page has no element");
+    assert_eq!(structure.text(0, 0, ElementKind::Name), Ok("the terms"));
+    assert_eq!(
+        structure.text(0, 1, ElementKind::Name),
+        Err(Status::OutOfRange)
+    );
 }
 
 /// The alignment and the background an element's text has cross as they are, and past the last

@@ -46,17 +46,22 @@ fn heard() {
     }
 }
 
-/// The window's close ends its sounds: the player's thread is ended and waited for, which stops
-/// the sound, closes the helper's pipe and kills the worker before the window is gone.
+/// The window's close button asks first about work that is in no file, in any tab (ADR 10054), and
+/// the close it then makes ends the window's sounds: the player's thread is ended and waited for,
+/// which stops the sound, closes the helper's pipe and kills the worker before the window is gone.
 ///
-/// A window already borrowed is closing from inside its own turn — the last document closed —
-/// and that turn ended the sounds before it asked GTK to close the window.
+/// A window already borrowed is closing from inside its own turn — the last document closed, or a
+/// person answered that the work is not to be saved — and that turn ended the sounds before it
+/// asked GTK to close the window.
 pub(super) fn end_on_close(window: &gtk4::ApplicationWindow, me: &Weak<RefCell<Host>>) {
     let me = me.clone();
     window.connect_close_request(move |_| {
         if let Some(host) = me.upgrade()
             && let Ok(mut host) = host.try_borrow_mut()
         {
+            if !host.may_close(viewer_host::unsaved::Closing::Window) {
+                return glib::Propagation::Stop;
+            }
             host.state.sounds.end();
             host.state.pictures.end();
         }

@@ -347,6 +347,23 @@ pub struct Viewer {
     reference_refusals: Vec<pdf_model::reference::Refusal>,
 }
 
+/// Whether `command` is something a person does to the document that its own actions and scripts
+/// may answer: a press, a control activated, the focus moved, or a file they chose or allowed
+/// arriving for an import. What the document then does to its fields is a step they can undo (ADR
+/// 10051); what a turned page or a timer sets off is not.
+fn sets_the_document_off(command: &Command) -> bool {
+    match command.bare() {
+        Command::Pointer { action, .. } => *action != crate::PointerAction::Moved,
+        Command::Activate(_)
+        | Command::Focused(_)
+        | Command::Answer { .. }
+        | Command::Supply { .. }
+        | Command::SupplyFor { .. }
+        | Command::Respond { .. } => true,
+        _ => false,
+    }
+}
+
 /// Says to a document's view state whether the reader's level for Table 227's and Table 167's
 /// `ReadOnly` lifts them: anything but `on`, at which a press, a keyboard and a fill reach a
 /// read-only field or annotation and the edit is asked at that level (ADR 4007).
@@ -499,6 +516,7 @@ impl Viewer {
         let Some(command) = self.held_by_the_print(command, &mut events) else {
             return events.into_iter();
         };
+        let persons_act = sets_the_document_off(&command);
         self.act(command, &mut events);
         self.release_what_the_print_held(&mut events);
         self.apply_resumed_scripts();
@@ -512,6 +530,7 @@ impl Viewer {
         self.send_form_submits(&mut events);
         self.put_script_questions(&mut events);
         self.ask_for_sounds(&mut events);
+        self.keep_what_the_documents_did(persons_act);
         self.say_unsaved_marks(&mut events);
         self.settle(&mut events);
         self.say_whether_the_files_moved(&mut events);

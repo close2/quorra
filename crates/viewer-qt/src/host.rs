@@ -562,6 +562,19 @@ impl NativeWindow for Host {
         }
     }
 
+    fn close_unasked(&mut self, closing: viewer_host::unsaved::Closing) {
+        match closing {
+            viewer_host::unsaved::Closing::Tab => self.close_the_front(),
+            viewer_host::unsaved::Closing::Window => self.close_the_window(),
+        }
+    }
+
+    fn stop_presenting(&mut self) {
+        if self.state.presenting.full_screen() {
+            self.present_or_stop();
+        }
+    }
+
     /// One dialogue, so one question at a time.
     fn question_waiting(&self) -> bool {
         self.question.is_some()

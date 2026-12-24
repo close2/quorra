@@ -90,6 +90,16 @@ impl Host {
             }
             viewer_host::Decided::Say(said) => self.say(&said),
             viewer_host::Decided::Send(command) => self.dispatch(command),
+            viewer_host::Decided::Fill(commands) => {
+                for command in commands {
+                    self.dispatch(command);
+                }
+            }
+            // The options are the placed `QComboBox`'s or `QListWidget`'s own, so it is given the
+            // keyboard, which shows them on its next key (ADR 1566).
+            viewer_host::Decided::List {
+                name, annotation, ..
+            } => self.aimed = Some((name, annotation)),
             viewer_host::Decided::Window(act) => self.window_act(act),
             viewer_host::Decided::Nothing => {}
         }

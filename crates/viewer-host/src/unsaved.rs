@@ -1,4 +1,8 @@
-//! What a window on a confined worker says of work that is not in the file (ADR 9568).
+//! What a window says of work that is not in the file, and what it asks before a close ends it.
+//!
+//! [`question`] is the one question every window that runs the viewer in its own process puts
+//! before a document with such work is closed (ADR 10054). The rest is a window on a confined
+//! worker's (ADR 9568).
 //!
 //! The edits of a confined document live in its worker, and three things can end them: a save, which
 //! puts them in a file; the window or the tab closing; and the worker's death. The first takes the
@@ -38,6 +42,56 @@ impl Closing {
             }
         }
     }
+}
+
+/// What is said where the answer keeps the document open.
+pub const STAYS: &str = "nothing was closed, and the changes are still here";
+
+/// What is said of a close asked for again while [`question`] still waits for its answer.
+pub const ASKED: &str = "the question about the unsaved changes is still waiting for your answer";
+
+/// How many documents [`question`] names; a window of more says how many others there are.
+const NAMED: usize = 8;
+
+/// The question put before `closing` ends work that is in no file: `None` where `unsaved`, the
+/// documents holding such work, is empty, and the close goes ahead.
+///
+/// One question for the whole close however many documents hold work, naming them, since most of
+/// them stand behind the one in front whose title alone carries the mark. Its two answers are every
+/// question's: go ahead closes and writes nothing, so a person can always close; the other leaves
+/// everything open, where Control + S writes the file.
+#[must_use]
+pub fn question(closing: Closing, unsaved: &[String]) -> Option<crate::Question> {
+    if unsaved.is_empty() {
+        return None;
+    }
+    let mut names = unsaved
+        .iter()
+        .take(NAMED)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let others = unsaved.len().saturating_sub(NAMED);
+    if others > 0 {
+        names.push_str(" and ");
+        names.push_str(&others.to_string());
+        names.push_str(" more");
+    }
+    let (closes, what) = match closing {
+        Closing::Window => ("the window", "the window closes"),
+        Closing::Tab => ("the document", "the document closes"),
+    };
+    Some(crate::Question {
+        reasons: format!(
+            "changes made here are in no file, and closing {closes} loses them: {names}"
+        ),
+        choice: format!(
+            "\"{}\" — {what} and the changes are not written. \"{}\" — nothing closes, and \
+             Control + S writes the changes beside the file",
+            crate::restriction::GO_AHEAD,
+            crate::restriction::DO_NOT,
+        ),
+    })
 }
 
 /// Whether the document holds work that is not in its file.
@@ -100,7 +154,17 @@ impl Edits {
 
 #[cfg(test)]
 mod tests {
-    use super::{Closing, Edits, LOST, MARK, UNSAVED};
+    use super::{Closing, Edits, LOST, MARK, UNSAVED, question};
+
+    /// Nothing unsaved asks nothing; what is unsaved is named, and past a screenful counted.
+    #[test]
+    fn a_close_asks_only_about_unsaved_work_and_names_it() {
+        assert_eq!(question(Closing::Window, &[]), None);
+        let names = |count: usize| (0..count).map(|at| format!("{at}.pdf")).collect::<Vec<_>>();
+        let asked = |count| question(Closing::Window, &names(count)).map(|asked| asked.reasons);
+        assert!(asked(2).is_some_and(|said| said.ends_with("0.pdf, 1.pdf")));
+        assert!(asked(10).is_some_and(|said| said.ends_with("7.pdf and 2 more")));
+    }
 
     /// The mark goes on once and is said once; a save takes it off in silence.
     #[test]

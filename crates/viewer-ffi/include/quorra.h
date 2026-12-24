@@ -2137,6 +2137,12 @@ void    quorra_structure_free(quorra_structure *structure);
 size_t  quorra_structure_pages(const quorra_structure *structure);
 int32_t quorra_structure_page(const quorra_structure *structure, size_t entry, size_t *page,
                             size_t *nodes);
+/* How many annotations a person can reach on this page that no element names: every field, link and
+ * note of an untagged page, and what a tagged page's structure left out. They are nodes as well,
+ * numbered from quorra_structure_page's `nodes` on, in §12.5.1's tab order: a loop to
+ * `nodes + count` reads them with the functions below. A new function, so QUORRA_ABI_VERSION did
+ * not move (ADR 10055). */
+int32_t quorra_structure_unreached(const quorra_structure *structure, size_t entry, size_t *count);
 /* QUORRA_STRUCTURE_CUT_* bits: which bounds cut this entry's tree, zero where it was read whole. A
  * new function, so QUORRA_ABI_VERSION did not move (ADR 8974). */
 int32_t quorra_structure_cut(const quorra_structure *structure, size_t entry, uint32_t *cut);
@@ -2419,7 +2425,9 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_FREE_TEXT 23u /* quorra_owed_text: what the free text annotation the person
                                   * drew or pressed on says now; quorra_window_set_free_text is the
                                   * answer, null where the editor was closed (ADRs 4148, 8430) */
-#define QUORRA_OWED_KIND_COUNT 24u
+#define QUORRA_OWED_CLOSE 24u /* close the window and free it: the person answered that work in no
+                              * file is not to be saved (ADR 10054) */
+#define QUORRA_OWED_KIND_COUNT 25u
 
 /* What a REPAINT record changed since the caller was last told, quorra_owed_repaint's bits
  * (ADR 2168). */
@@ -2612,8 +2620,15 @@ int32_t quorra_window_choose_document(quorra_window *window, size_t index);
 /* A file chooser's answer: the file at `path` opens in a tab of its own beside the others. */
 int32_t quorra_window_open_beside(quorra_window *window, const char *path);
 /* Closes the document in front. `*last` is true where it was the only one, which is closing the
- * window: nothing is closed, and freeing the window is the caller's. */
+ * window: nothing is closed, and freeing the window is the caller's. Where it holds work that is in
+ * no file, `*last` is false, nothing is closed, and a QUORRA_OWED_QUESTION is owed: its yes closes
+ * the document, and the window as a QUORRA_OWED_CLOSE where it was the only one (ADR 10054). */
 int32_t quorra_window_close_document(quorra_window *window, bool *last);
+/* The window's own close button was pressed. `*may` is true where the caller closes the window now;
+ * false where a document in any tab holds work that is in no file, and a QUORRA_OWED_QUESTION is
+ * owed instead, whose yes is owed back as a QUORRA_OWED_CLOSE. A caller that must close, the
+ * session ending, frees the window and asks nothing (ADR 10054). */
+int32_t quorra_window_closing(quorra_window *window, bool *may);
 /* The answer to a QUORRA_OWED_PASSWORD: the password typed, or null for a prompt closed without
  * one. QUORRA_NO_ANSWER where no prompt is out for `document`. */
 int32_t quorra_window_password(quorra_window *window, uint64_t document, const char *password);

@@ -824,7 +824,9 @@ pub unsafe extern "C" fn quorra_window_open_beside(
 
 /// Closes the document in front and brings its neighbour forward. `*last` is true where it was
 /// the only one, which is closing the window: the window is left as it was, and freeing it is the
-/// caller's.
+/// caller's. Where it holds work that is in no file, `*last` is false, nothing is closed and a
+/// `QUORRA_OWED_QUESTION` is owed, whose yes closes it — the window, for the only one, as a
+/// `QUORRA_OWED_CLOSE`.
 ///
 /// # Safety
 ///
@@ -838,6 +840,23 @@ pub unsafe extern "C" fn quorra_window_close_document(
         return Status::NullArgument.code();
     };
     *last = window.close_document();
+    Status::Ok.code()
+}
+
+/// The window's own close button was pressed. `*may` is true where the caller closes the window now;
+/// false where a document in any tab holds work that is in no file, and a `QUORRA_OWED_QUESTION`
+/// is owed instead, whose yes is owed back as a `QUORRA_OWED_CLOSE`. A caller that must close —
+/// the session ending — frees the window and asks nothing.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_closing(window: *mut Window, may: *mut bool) -> c_int {
+    let (Some(window), Some(may)) = (window.as_mut(), may.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *may = window.closing();
     Status::Ok.code()
 }
 

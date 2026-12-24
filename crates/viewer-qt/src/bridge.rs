@@ -1277,8 +1277,12 @@ pub mod ffi {
         fn focused_document(self: &Host) -> usize;
         /// A person chose a tab, by its place in that list.
         fn choose_document(self: &mut Host, index: usize);
-        /// Whether the window should close, because the last document in it was closed.
+        /// Whether the window should close, because the last document in it was closed or the
+        /// person answered that the work in it is not to be saved.
         fn closing_the_window(self: &Host) -> bool;
+        /// The window's close button: whether it closes now. `false` puts the question about work
+        /// that is in no file, whose yes `closing_the_window` answers for.
+        fn may_close_the_window(self: &mut Host) -> bool;
         /// The path a person chose in the dialogue `choose_document` asked for, to open beside the
         /// document in front. Empty for a dialogue dismissed, which asks for nothing.
         fn open_chosen(self: &mut Host, path: &str);

@@ -952,6 +952,7 @@ impl ConfinedWindow {
             dirty: false,
             panels: Vec::new(),
             reading: false,
+            place_of: None,
             // Asked once page one is on the screen, never in front of it (ADR 5317).
             presentation: false,
             printing: None,
@@ -1052,6 +1053,7 @@ impl ConfinedWindow {
         let holding = self.holding();
         let mut free_texts = self.free_texts_asked();
         let pointer = self.asked_point();
+        let listened = self.listened_to();
         let Some(worker) = self.worker.as_mut() else {
             return;
         };
@@ -1100,6 +1102,11 @@ impl ConfinedWindow {
             dirty: self.edits.unsaved(),
             panels: self.side.wanted.take(),
             reading: std::mem::take(&mut self.speaking.wanted),
+            place_of: self
+                .at
+                .as_ref()
+                .map(|(page, _, _)| *page)
+                .filter(|_| listened),
             presentation: self.side.opening.send(),
             printing: self.print.as_mut().and_then(|job| job.asking.take()),
             miniatures: self.side.wanted_pages.iter().copied().collect(),

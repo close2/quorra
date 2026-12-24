@@ -418,11 +418,13 @@ impl ViewState {
     ///
     /// §12.7.5.3's `DoNotScroll` makes a full field stop accepting text — "\[o]nce the field is
     /// full, no further text shall be accepted for interactive form filling" — and this is the
-    /// one place in the tree a person's text is accepted, so it is where the `shall` binds. The
-    /// value a widget takes is the **longest prefix of `value` that fits its annotation
-    /// rectangle**, which is what "no further text" means for a host that sends whole values
-    /// rather than keystrokes. Where the flag is clear, or the field is not a text field, or
-    /// nothing about the widget can be laid out, the value is taken whole.
+    /// one place in the tree a person's text is accepted, so it is where the `shall` binds. A host
+    /// sends whole values rather than keystrokes, so what was entered is the run by which `value`
+    /// differs from the field's text, and **the field takes as much of the beginning of that run
+    /// as fits**: what stood after it stays, because "no further text" is about the text entered
+    /// and not the text there (ADR 10052). Table 232's `/MaxLen` is held the same way. Where the
+    /// flag is clear, or the field is not a text field, or nothing about the widget can be laid
+    /// out, the value is taken whole.
     ///
     /// **One field, one value, so the shortest prefix wins.** §12.7.4.1 makes a field's value
     /// shared by all of its widgets and Table 231's flag belongs to the *field*; a value that
@@ -505,7 +507,7 @@ impl ViewState {
         // What of typed characters the field's `DoNotScroll` room takes, measured once: the
         // value written and whether the typing filled the field both read it.
         let taken = match value {
-            Entered::Text(text) => Some(accepted(document, &taking, text)),
+            Entered::Text(text) => Some(self.taken_of(document, name, &taking, text)),
             _ => None,
         };
         let entry = match value {
@@ -517,27 +519,15 @@ impl ViewState {
             Entered::Text(text) => Entry {
                 // §7.9.2.2's text string, which is what Table 226 makes `/V` for a text field and
                 // so what §12.7.4.3 lays out. Encoded once, here, rather than again at the save:
-                // the appearance and the file then carry the same bytes by construction. Table
-                // 232's `/MaxLen` cuts it like the room does (A834).
-                value: {
-                    let typed = Some(Object::String(
-                        pdf_syntax::text_string::encode_text_string(
-                            // not a repair: the user's own typed text, or the text a script's key
-                            //   handler changed it to, not a value the file states.
-                            taken.as_deref().unwrap_or(text),
-                        )
-                        .into(),
-                    ));
-                    match taking.first() {
-                        Some(widget) => held_to_max_len(
-                            document,
-                            *widget,
-                            self.script_char_limit(*widget),
-                            typed,
-                        ),
-                        None => typed,
-                    }
-                },
+                // the appearance and the file then carry the same bytes by construction.
+                value: Some(Object::String(
+                    pdf_syntax::text_string::encode_text_string(
+                        // not a repair: the user's own typed text, or the text a script's key
+                        //   handler changed it to, not a value the file states.
+                        taken.as_deref().unwrap_or(text),
+                    )
+                    .into(),
+                )),
                 indices: None,
                 on: None,
             },
@@ -575,6 +565,38 @@ impl ViewState {
             self.recalculate_scripts(document, &table, name);
         }
         applied
+    }
+
+    /// What the field `name` takes of the whole text `text` entered into it: `text` with the end of
+    /// the run entered left out where the field is full ([`Self::set_field`], ADR 10052).
+    ///
+    /// A field whose text is over its limit already — the file may state one — takes nothing
+    /// entered and still lets a person delete. What was not taken is said, since a paste cut short
+    /// looks like one that was not.
+    fn taken_of(
+        &mut self,
+        document: &Document,
+        name: &QualifiedName,
+        taking: &[ObjectId],
+        text: &str,
+    ) -> String {
+        let first = taking.first().copied();
+        // not a repair: a field stating no value holds the empty text (Table 226's `/V` is
+        //   optional).
+        let old = first
+            .and_then(|widget| self.text_of(document, widget))
+            .unwrap_or_default();
+        let limit =
+            first.and_then(|widget| char_limit(document, widget, self.script_char_limit(widget)));
+        let taken = accepted(document, taking, (&old, text), limit);
+        let left = text.chars().count().saturating_sub(taken.chars().count());
+        if left > 0 {
+            self.report(format!(
+                "{name}: the field is full, so {left} of the characters entered were not taken \
+                 (ISO 32000-2 §12.7.5.3, Table 231's DoNotScroll and Table 232's MaxLen)"
+            ));
+        }
+        taken
     }
 
     /// Holds an edit for its commit: characters are typed and a choice is selected, and either is
@@ -852,13 +874,16 @@ impl ViewState {
         widgets.len()
     }
 
-    /// Forgets every value a person typed, leaving the file's own and whatever actions did.
+    /// Forgets every value that has been given a field since the document opened — typed, reset,
+    /// imported or set by a script — leaving the file's own.
     ///
     /// What a replay of the edit log starts from: an undo re-applies the log's surviving prefix
     /// rather than inverting its last entry, so the state it applies to has to be the one before
     /// any of it. See `viewer-core`'s `Open::replay` for why replaying beats inverting.
     pub fn clear_all_fields(&mut self) {
         self.edited.clear();
+        self.imported.clear();
+        self.reset.clear();
         self.uncommitted.clear();
         // §12.7.5.3's contents go with the pathnames they belong to: a replay that put one back
         // without the other would submit a file nobody chose.
@@ -1230,25 +1255,58 @@ pub(super) fn chosen(
     })
 }
 
-/// The part of a typed value §12.7.5.3's Table 231 bit 24 leaves room for, over one field's
-/// widgets.
+/// What a field that takes at most `limit` characters holds once `new` is entered over `old`: the
+/// end of the run entered left out, and everything around it kept ([`ViewState::set_field`]).
 ///
-/// The shortest prefix any of them accepts, and the whole value where none of them constrains
-/// it — `crate::appearance::accepted_prefix` answers `None` for a widget the flag does not bind.
-pub(super) fn accepted(document: &Document, widgets: &[ObjectId], value: &str) -> String {
-    let mut limit = value.len();
-    for widget in widgets {
-        let object = document.get(*widget);
-        let Some(annotation) = object.as_dict() else {
-            continue;
-        };
-        if let Some(prefix) = crate::appearance::accepted_prefix(document, annotation, value) {
-            limit = limit.min(prefix);
-        }
-    }
-    // not a repair: a cut of the user's own text at a limit; text shorter than the limit stays
-    //   whole, not a value the file states.
-    value.get(..limit).unwrap_or(value).to_owned()
+/// For a host that is told only how many characters a password field took.
+#[must_use]
+pub fn entered_at_most(old: &str, new: &str, limit: usize) -> String {
+    cut_run(old, new, Some(limit), |_| None)
+}
+
+/// The part of the text `new`, entered over `old`, that a field of these widgets has room for: the
+/// room §12.7.5.3's Table 231 bit 24 leaves in each widget, and `limit` characters.
+///
+/// `new` differs from `old` by one run, and the run is what is cut, from its end. The shortest any
+/// widget accepts, and the whole where none constrains it —
+/// `crate::appearance::accepted_run` answers `None` for a widget the flag does not bind.
+pub(super) fn accepted(
+    document: &Document,
+    widgets: &[ObjectId],
+    (old, new): (&str, &str),
+    limit: Option<usize>,
+) -> String {
+    cut_run(old, new, limit, |run| {
+        let rooms = widgets.iter().filter_map(|widget| {
+            let object = document.get(*widget);
+            crate::appearance::accepted_run(document, object.as_dict()?, new, run.clone())
+        });
+        rooms.min()
+    })
+}
+
+/// `new` with the run by which it differs from `old` ended where both `limit` characters and
+/// `room`, asked with that run's bytes, leave room for it.
+fn cut_run(
+    old: &str,
+    new: &str,
+    limit: Option<usize>,
+    room: impl FnOnce(std::ops::Range<usize>) -> Option<usize>,
+) -> String {
+    let ((start, _), inserted) = scripts::edit_between(old, new);
+    let end = start.saturating_add(inserted.len());
+    let cut = limit.map_or(end, |limit| {
+        let over = new.chars().count().saturating_sub(limit);
+        let kept = inserted.chars().count().saturating_sub(over);
+        let kept: usize = inserted.chars().take(kept).map(char::len_utf8).sum();
+        start.saturating_add(kept)
+    });
+    let cut = room(start..end).map_or(cut, |room| cut.min(room));
+    // not a repair: a cut of the user's own text at a limit; text within the limit stays whole,
+    //   not a value the file states.
+    let mut taken = new.get(..cut).unwrap_or(new).to_owned();
+    taken.push_str(new.get(end..).unwrap_or_default());
+    taken
 }
 
 /// Whether one field is §12.7.5.3's file-select control — Table 231 bit 21, inherited.
@@ -1304,6 +1362,32 @@ pub(super) fn state_name(value: &Object) -> Object {
     }
 }
 
+/// How many characters the text field of `widget` holds at most: `live`, where the document's own
+/// script set a `charLimit` on it, or Table 232's `/MaxLen`. `None` where neither is stated, and for
+/// a field that is no text field.
+fn char_limit(document: &Document, widget: ObjectId, live: Option<u32>) -> Option<usize> {
+    let object = document.get(widget);
+    let inherited = Inherited::of(document, object.as_dict()?);
+    let is_text = inherited
+        .name(document, "FT")
+        .is_some_and(|kind| kind.as_bytes() == b"Tx");
+    if !is_text {
+        return None;
+    }
+    // not a repair: a script's `charLimit` is a `u32`, and `usize` holds it.
+    let live = live.and_then(|limit| usize::try_from(limit).ok());
+    live.or_else(|| {
+        // A negative `/MaxLen` is no length: read as absent, logged as
+        // `FIELD_ENTRY_UNUSABLE`.
+        let stated = inherited.integer(document, "MaxLen")?;
+        let limit = usize::try_from(stated).ok();
+        if limit.is_none() {
+            crate::form::field_entry_unusable(document);
+        }
+        limit
+    })
+}
+
 /// A text field's value held to Table 232's `/MaxLen`, whoever states it (`doc/questions/A834`).
 ///
 /// ISO 32000-2 §12.7.5.3, Table 232:
@@ -1311,9 +1395,9 @@ pub(super) fn state_name(value: &Object) -> Object {
 /// > The maximum length of the field's text, in characters.
 ///
 /// The entry states the *field's* text, not what a keyboard may add to it, so a value set through
-/// the model — [`ViewState::set_field`], a script's assignment, an FDF or XFDF import, a template
-/// page's fields — is cut to its first `/MaxLen` characters before any widget takes it, exactly as
-/// the native controls cut what a person types (ADR 2816 section 1, ADR 2840). `/MaxLen` is
+/// the model — a script's assignment, an FDF or XFDF import, a template page's fields — is cut to
+/// its first `/MaxLen` characters before any widget takes it (ADR 2816 section 1, ADR 2840). What a
+/// person enters among text already there is cut by [`accepted`] instead (ADR 10052). `/MaxLen` is
 /// inheritable (Table 226's "Additional entries common to all fields" are read up `/Parent`), and
 /// it binds only Table 226's `/FT /Tx`: a choice field's `/V` names an option, which a cut would
 /// turn into a value no option states. A value that is no text string — a rich-text stream, a
@@ -1330,29 +1414,7 @@ pub(super) fn held_to_max_len(
     let Some(Object::String(bytes)) = &value else {
         return value;
     };
-    let object = document.get(widget);
-    let Some(dict) = object.as_dict() else {
-        return value;
-    };
-    let inherited = Inherited::of(document, dict);
-    let is_text = inherited
-        .name(document, "FT")
-        .is_some_and(|kind| kind.as_bytes() == b"Tx");
-    if !is_text {
-        return value;
-    }
-    // not a repair: a script's `charLimit` is a `u32`, and `usize` holds it.
-    let live = live.and_then(|limit| usize::try_from(limit).ok());
-    let Some(limit) = live.or_else(|| {
-        // A negative `/MaxLen` is no length: read as absent, logged as
-        // `FIELD_ENTRY_UNUSABLE`.
-        let stated = inherited.integer(document, "MaxLen")?;
-        let limit = usize::try_from(stated).ok();
-        if limit.is_none() {
-            crate::form::field_entry_unusable(document);
-        }
-        limit
-    }) else {
+    let Some(limit) = char_limit(document, widget, live) else {
         return value;
     };
     let text = pdf_syntax::text_string::text_string(bytes);

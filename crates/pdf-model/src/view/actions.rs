@@ -155,7 +155,9 @@ impl ViewState {
                 false
             });
             self.forget_statements(table, &reached);
-            self.reset.extend(reached);
+            for widget in reached {
+                self.reset.insert(widget);
+            }
         });
     }
 

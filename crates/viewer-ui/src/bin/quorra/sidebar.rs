@@ -304,10 +304,9 @@ impl App {
             if self.password_is_unread() {
                 return;
             }
-            if let Answer::Offset(offset) = self.viewer.query(Query::Offset {
-                at: typing.at,
-                point,
-            }) && offset != typing.caret
+            if let Some(at) = self.typing_at(typing)
+                && let Answer::Offset(offset) = self.viewer.query(Query::Offset { at, point })
+                && offset != typing.caret
             {
                 self.typing = Some(Typing {
                     caret: offset,
@@ -480,6 +479,12 @@ impl App {
             // scrolling interface (ADR 3901).
             let (across, by) = (across * scale, by * scale);
             if !self.scroll_the_picture(at, (across, by)) {
+                // A field the core's focus never reached is one no scroll that turns the page
+                // would commit, so the scroll ends its typing (ADR 10050).
+                if self.typing.is_some_and(Typing::is_a_field_unfocused) {
+                    self.leave_field(None);
+                    self.typing = None;
+                }
                 self.dispatch(Command::Scroll { dx: across, dy: by });
             }
         }

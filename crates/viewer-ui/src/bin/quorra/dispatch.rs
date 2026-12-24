@@ -382,6 +382,7 @@ impl App {
         if self.turning.is_none() {
             self.clear_the_word_of_the_bar();
         }
+        self.follow_the_focus();
     }
 
     /// §12.7.6.2's composed request, under the level the menu holds.
@@ -1149,8 +1150,7 @@ answers in two places"
                     queue.push_back(Command::Written { document });
                 }
             }
-            // What a host does with this is mark its window and ask before closing. This one
-            // has no dialogue to ask with, so it marks the title and says so on the way past.
+            // The title is marked, and a close asks first (`App::may_close`).
             Event::Dirty { document, dirty } if document != self.documents.focused() => {
                 if let Some(showing) = self.documents.parked_mut(document) {
                     showing.dirty = dirty;
@@ -1668,6 +1668,9 @@ impl App {
             }
             // The conversion is this window's own act, so the answer decides whether it runs here
             // at all (ADR 4443).
+            crate::app::Pending::Close { closing, document } => {
+                self.close_answered(closing, document, proceed);
+            }
             crate::app::Pending::Unconfined => {
                 let wake = self.conversion_waker();
                 println!("note: {}", self.converter.answer_unconfined(proceed, wake));

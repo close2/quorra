@@ -110,7 +110,9 @@ Ranked by what a reader meets; none of it is a clause this tree has not read.
   named in its description. §14.8.5.6's `PrintField` (`Tree::print_field`) is read by nobody, and no
   corpus element states one.
 - **macOS and Windows have no bridge**, and `Bridge::shortfall` says so in the program's first
-  lines in all three windows. AccessKit has adapters for both, and nothing in this environment can
+  lines in all three windows. A C host reads the whole answer, `quorra_structure_unreached`'s
+  annotations included; the Windows application does not read it yet and does not say so (review
+  2325's Y02). AccessKit has adapters for both, and nothing in this environment can
   test one. `doc/todo/35` is the same shape one interface over.
 
 ## Decided rather than owed
@@ -122,12 +124,16 @@ Ranked by what a reader meets; none of it is a clause this tree has not read.
   the text is runs under the page node (`PageStructure::drawn`). No paragraph, heading or role is
   inferred: logical order is what §14.7 exists to state, and a guess presented where a person
   expects the author's answer is worse than the honest sentence.
-- **An untagged page's fields are published all the same** (ADR 1369): `PageStructure::widgets`
-  carries each widget annotation §12.5.3 lets a person interact with, as the control its field type
-  is, named by Table 226's `/TU` or its §12.7.4.2 name, in §12.5.1's tab order, with the click a
-  `Form` element declares. **A tagged page's widget that no element's `/OBJR` names is published the
-  same way**, after the structure's own nodes (ADR 1381). The census holds a widget published twice
-  at zero.
+- **An untagged page's annotations are published all the same** (ADRs 1369, 10055):
+  `PageStructure::widgets` carries each one §12.5.3 lets a person interact with, in §12.5.1's tab
+  order and with a click: a widget as the control its field type is, named by Table 226's `/TU` or
+  its §12.7.4.2 name; a link as a `Link` and any other as an `Annot`, named by `/Contents`, else a
+  link by the text under it or its URI and another by its subtype. **A tagged page's annotation that
+  no element's `/OBJR` names is published the same way**, after the structure's own nodes (ADR 1381).
+  The census holds one published twice at zero.
+- **The tree follows the page and the keyboard** (ADR 10055): it is published for each frame that
+  shows the page somewhere new while a client attends, and its focus is the annotation §12.5.1's
+  focus is on, unless the toolkit's own control stands there.
 - **An empty page is one of three silences, and each says its own sentence** (ADR 1393):
   `PageStructure::tagging` answers `viewer_core::Tagging` — no `/StructTreeRoot` (§14.7.2), the page
   not read yet, or a structure that reaches none of this page's content, where a catalog claiming

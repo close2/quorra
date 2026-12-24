@@ -120,7 +120,14 @@ impl App {
             // And the other half of §12.7.5.4 (ADR 0596): a press on a choice field lists its
             // options, because picking one is what the clause's two controls are *for* and typing a
             // value is what Table 233 bit 19 permits for one of them.
-            if self.open_choices(at) {
+            if let Some(pressed) = self.lists_choices(at) {
+                // The widget is pressed as any other is, before its list is over it: Table 197's
+                // `/D` and `/Fo`, and with the focus the `/Bl` that commits what is chosen (ADR
+                // 1592). The release is paired here, the pointer being over the list from now on.
+                for action in [PointerAction::Pressed, PointerAction::Released] {
+                    self.dispatch(Command::Pointer { at, action });
+                }
+                self.open_choices(pressed);
                 return;
             }
             // And §12.7.5.2's other kind of press, which takes no keyboard: a click on a check
@@ -336,7 +343,7 @@ impl ApplicationHandler for App {
         }
 
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.close_asked(),
 
             WindowEvent::KeyboardInput {
                 event:
@@ -648,6 +655,13 @@ impl App {
         }));
     }
 
+    /// The window's own close button: leaves, unless an unsaved document is asked about first.
+    fn close_asked(&mut self) {
+        if self.may_close(viewer_host::unsaved::Closing::Window) {
+            self.leaving = true;
+        }
+    }
+
     /// A key press that reached the window, in the order the chrome over the page claims it.
     ///
     /// **The ordering is this host's and the meaning is not** (ADR 0526). Which widget has the
@@ -683,7 +697,9 @@ impl App {
         // `window/headless.rs` holds the order to that: `a_typed_path_is_read_once_at_enter`
         // types a path holding `o` and `/` and reads every character back, and
         // `question_mark_and_escape_go_to_the_field_being_typed_into` presses the other two.
-        if self.typing.is_some() && self.typed(key) {
+        // An editable combo box is the one field with both a caret and a list: its characters are
+        // typed and its arrows select, as a native one's do (ADR 10053).
+        if self.typing.is_some() && (self.arrow_in_a_combo(key) || self.typed(key)) {
             return;
         }
         // **An open list takes the key that dismisses it and the two that move it.** It is a
@@ -783,15 +799,21 @@ impl App {
             }
             return;
         }
-        let Some(stated) = stated else { return };
+        if let Some(stated) = stated {
+            self.key_on_the_page(stated);
+        }
+    }
+
+    /// Carries out what a key means once no chrome over the page has claimed it.
+    fn key_on_the_page(&mut self, stated: viewer_host::Key) {
         let mode = viewer_host::Mode::of(&self.presenting);
         let waiting = self.waiting();
         let held = viewer_host::Modifiers {
             shift: self.shift,
             ctrl: self.control,
         };
-        // A push-button §12.5.1's focus is on takes Space and Enter before the page does, which
-        // is the keyboard's half of the click the three windows share (ADR 1357).
+        // A field §12.5.1's focus is on takes the keys that operate it before the page does, which
+        // is the keyboard's half of the click the three windows share (ADRs 1357, 10053).
         let page = viewer_host::Keyboard::Page;
         match viewer_host::decide(&self.viewer, stated, held, mode, waiting, page) {
             viewer_host::Decided::Activate { annotation, .. } => {
@@ -799,6 +821,12 @@ impl App {
             }
             viewer_host::Decided::Say(said) => println!("note: {said}"),
             viewer_host::Decided::Send(command) => self.send(command),
+            viewer_host::Decided::Fill(commands) => {
+                for command in commands {
+                    self.dispatch(command);
+                }
+            }
+            viewer_host::Decided::List { .. } => self.list_at_focus(),
             viewer_host::Decided::Window(act) => self.window_act(act),
             viewer_host::Decided::Nothing => {}
         }
@@ -814,6 +842,9 @@ impl App {
         // A Tab or a page turned takes the keyboard out of the field it is in (ADR 7939).
         if walked || matches!(command, Command::GoTo(_) | Command::History(_)) {
             self.leave_field(None);
+        }
+        if walked {
+            self.typing = None;
         }
         self.dispatch(command);
         if walked {

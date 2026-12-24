@@ -24,6 +24,7 @@
 #include <QByteArray>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QCloseEvent>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -1866,12 +1867,7 @@ MainWindow::MainWindow(rust::Box<Host> host)
         Busy guard(busy_);
         host_->accessibility_pump();
         applyUpdates();
-        // A client's click on a text field or a choice is a point under the control placed over
-        // it, so the control is given the keyboard here, where the controls are (ADR 1566).
-        const int aimed = host_->aimed_control();
-        if (aimed >= 0 && static_cast<std::size_t>(aimed) < controls_.size()) {
-            controls_[static_cast<std::size_t>(aimed)]->setFocus(Qt::OtherFocusReason);
-        }
+        aimTheKeyboard();
     });
 
     // The look at the drawing thread. Created stopped, exactly as the two above are:
@@ -2314,6 +2310,39 @@ void MainWindow::buildFindBar()
         applyUpdates();
     });
     addAction(close);
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    // The host has said already that the window goes, or a nested event loop holds the host: a
+    // dialogue of this window's is up, which is answered first.
+    if (host_->closing_the_window()) {
+        QMainWindow::closeEvent(event);
+        return;
+    }
+    if (busy_) {
+        event->ignore();
+        return;
+    }
+    Busy guard(busy_);
+    if (host_->may_close_the_window()) {
+        QMainWindow::closeEvent(event);
+        return;
+    }
+    // Work in no file, in some tab: the question is on the update (ADR 10054).
+    event->ignore();
+    applyUpdates();
+}
+
+void MainWindow::aimTheKeyboard()
+{
+    // A client's click on a text field or a choice is a point under the control placed over it, and
+    // a key that asks for a choice's options reached the page: the control is given the keyboard
+    // here, where the controls are (ADRs 1566, 10053).
+    const int aimed = host_->aimed_control();
+    if (aimed >= 0 && static_cast<std::size_t>(aimed) < controls_.size()) {
+        controls_[static_cast<std::size_t>(aimed)]->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void MainWindow::pumpSearch()
@@ -3104,6 +3133,7 @@ void MainWindow::keyPressEvent(QKeyEvent* event)
             page_->setFocus(Qt::TabFocusReason);
         }
     }
+    aimTheKeyboard();
 }
 
 // ISO 32000-2 §12.4.4.1's clock parks while nobody can see the window (ADR 2300). Qt says so to the

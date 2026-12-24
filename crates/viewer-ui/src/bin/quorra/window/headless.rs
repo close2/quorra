@@ -43,10 +43,14 @@ mod replaced_file;
 #[path = "headless/searches.rs"]
 mod searches;
 
+#[path = "headless/closing.rs"]
+mod closing;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]
 mod the_panel_of_the_document_in_front;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
+#[path = "headless/typing_and_its_field.rs"]
+mod typing_and_its_field;
 #[path = "headless/what_waits.rs"]
 mod what_waits;
 

@@ -254,6 +254,12 @@ impl Host {
         }
     }
 
+    /// The widget annotations a control of Qt's stands over, which say their own focus on the
+    /// accessibility bus (ADR 10055).
+    pub(crate) fn controlled(&self) -> impl Iterator<Item = pdf_syntax::ObjectId> + '_ {
+        self.placed.iter().map(|placed| placed.annotation)
+    }
+
     /// Which placed control §12.5.1's focus is on, as its index in `placed`, or -1 for none.
     pub(crate) fn focused_control(&self) -> i32 {
         let Answer::Focus { object, .. } = self.state.viewer.query(Query::Focus) else {

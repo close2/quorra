@@ -822,8 +822,8 @@ impl LineAlignment {
 impl AccessibilityNode {
     /// A root node stating nothing, for a caller to fill in the fields it has an answer for.
     ///
-    /// The one caller is an untagged page's widget (ADR 1369), which has a role, a name, a place,
-    /// a control and an annotation and none of the structure tree's other facts.
+    /// The one caller is an annotation no element names (ADRs 1369, 10055), which has a role, a
+    /// name, a place and what it is, and none of the structure tree's other facts.
     pub(crate) fn blank() -> Self {
         Self {
             parent: None,

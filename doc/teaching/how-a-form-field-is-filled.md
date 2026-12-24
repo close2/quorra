@@ -199,7 +199,8 @@ There are two shapes of window, and the difference is who draws the field.
   so that they sit on the glyphs stage 5 lays out. `crates/viewer-ui/src/bin/quorra/window.rs`'s
   `pressed` offers every key to a script's question while one is up, then to the print panel while
   it is up (ADR 8998), then to the field being typed into, and, past the window's own surfaces, to
-  `crates/viewer-host/src/keys.rs::decide`, which asks the page's push-button and then the key table
+  `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
+  check box or radio set moved, a choice walked or its list opened (ADR 10053) — and then the key table
   for all four hosts (ADR 2092). Which `winit` key is which of the table's is
   `crates/viewer-ui/src/winit_input.rs::stated`, one translation for both `winit` windows. The
   confined window offers the key to the field the same way over its boundary
@@ -208,7 +209,7 @@ There are two shapes of window, and the difference is who draws the field.
   each edit it sent, since the log they are in goes with the worker, and sends them once to the worker
   that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821). A
   key that reaches its page goes to `crates/viewer-host/src/keys.rs::meaning` directly, because
-  `decide`'s push-button question is asked of a viewer, and that window's viewer is in the worker
+  `decide`'s question about the focused field is asked of a viewer, and that window's viewer is in the worker
   (ADR 9326).
 
 **In every window a keystroke sends the whole value, not the key.** The six characters " today"
@@ -288,7 +289,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750 and ADR 9752, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752 and ADR 10053, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -329,8 +330,10 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    (`crates/viewer-core/src/viewer/outcomes.rs`'s `import`, ADR 8357).
 2. **It resolves the edit and logs it.** `crates/viewer-core/src/open.rs::Done` is what was *done*,
    as opposed to what was asked; `Open::commit` (`crates/viewer-core/src/open/edits.rs`) applies the entry to the view state and pushes it, so
-   that an undo and a redo replay the log (ADR 1787) from what the document's own scripts set as it
-   opened (ADR 9573), and marks the page stale. An undo stops only
+   that an undo and a redo replay the log (ADR 1787), and marks the page stale. What the document did to
+   its fields itself — its opening's scripts, a reset, an import, a timer — is no entry a person made
+   and is kept beside the entry it followed, so the replay puts it back where it stood
+   (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051). An undo stops only
    where `open.rs::steps_at` allows: a field's typing and the commit that ended it are one step, so
    no undo leaves a field typed and uncommitted after the focus has left it (ADR 7933).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
@@ -346,11 +349,11 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    take the value too (`viewer.rs::reach_read_only`, ADR 4007) — asks the
    keystroke script (stage 4), encodes the text once as §7.9.2.2's text string, and stores it in the
    view state as an `Entry` beside the document. Where Table 231's bit 24, DoNotScroll, is set, the
-   value a widget takes is the longest prefix that fits its rectangle (ADR 0197) — the place where
+   text entered is cut at its end until the value fits its rectangle, and what stood after it stays
+   (ADRs 0197, 10052) — the place where
    §12.7.5.3's "no further text shall be accepted" binds, which is why a host sends whole values.
-   The encoded value is then cut to Table 232's `/MaxLen` characters, or to the `charLimit` a
-   script set on the widget, before any widget takes it (`fields.rs::held_to_max_len`, ADR 2816,
-   ADR 2980). Typed text is held for its commit and calculates nothing yet: Table 199 runs `/C`
+   Table 232's `/MaxLen`, or the `charLimit` a script set on the widget, cuts the same run
+   (`fields.rs::char_limit`, ADR 2816, ADR 2980). Typed text is held for its commit and calculates nothing yet: Table 199 runs `/C`
    "when that of another field changes", the same words as `/V`'s, and that change is the commit
    (stage 4, ADR 7654). A clear or a button's state is whole when it is made, so that edit is
    followed at once by one walk of Table 224's `/CO`, each entry's `/C` — one call of the library
@@ -412,7 +415,7 @@ sequenceDiagram
 `crates/viewer-core/src/open/edits.rs`, `crates/pdf-model/src/view/annotations.rs`,
 `crates/pdf-model/src/view/scripts.rs`, `crates/pdf-model/src/view/scripts/commit.rs`,
 `crates/pdf-model/src/view/scripts/calculation.rs`, ADR 0065, ADR 0197, ADR 0212, ADR 1579,
-ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527 and ADR 9573. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
+ADR 1592, ADR 1787, ADR 2756, ADR 2816, ADR 2980, ADR 3992, ADR 4007, ADR 7590, ADR 7654, ADR 9199, ADR 9527, ADR 10051 and ADR 10052. Redraw it when `Edit::SetField` gains or loses a field, when the restriction
 question moves, when the log stops being replayed by an undo, or when the commit stops being an entry
 of its own.
 

@@ -43,7 +43,7 @@ impl App {
             "note: typing into the text note {} {} at {caret} of {end}",
             note.number, note.generation
         );
-        self.typing = Some(Typing::at_offset(Target::Note(note), at, caret));
+        self.typing = Some(Typing::at_offset(Target::Note(note), super::MIDDLE, caret));
         self.redraw();
         true
     }

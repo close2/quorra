@@ -110,8 +110,9 @@ impl Host {
             reason = "a viewport in device pixels; f32 is exact to 2^24 and no display is"
         )]
         let viewport = (self.state.viewport.0 as f32, self.state.viewport.1 as f32);
-        let reading =
-            Reading::of(&self.state.viewer, &window, &document, viewport).at(self.page_at);
+        let reading = Reading::of(&self.state.viewer, &window, &document, viewport)
+            .at(self.page_at)
+            .beside_the_controls(self.controlled());
         self.state.trace.say(
             Topic::Access,
             format_args!(

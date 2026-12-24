@@ -1,4 +1,4 @@
-//! An untagged page's widget annotations, answered as nodes an assistive technology can act on.
+//! An untagged page's annotations, answered as nodes an assistive technology can act on.
 //!
 //! ADR 1369. A page whose document states no structure tree says so for its text (ADR 0214), and
 //! its fields are published all the same: §12.5.1 makes an annotation something "the user
@@ -9,8 +9,8 @@
 //!
 //! One hand-built document, three times: untagged; with a `/StructTreeRoot` whose one `Form` element
 //! names the text field and nothing else changed (trap 8); and with a tree naming both fields. A
-//! tagged page's widget that no element names is published after the structure's own nodes, and one
-//! an element names is published only as that element (ADR 1381).
+//! tagged page's annotation that no element names is published after the structure's own nodes, and
+//! one an element names is published only as that element (ADR 1381).
 
 #![expect(
     clippy::panic,
@@ -106,12 +106,16 @@ fn an_untagged_pages_fields_are_answered_in_its_tab_order() {
         .collect();
     assert_eq!(
         said,
-        [("Form", "name"), ("Form", "Place the order")],
-        "row order puts the higher field first; /TU names the button, and the hidden field and \
-         the link are not offered"
+        [
+            ("Form", "name"),
+            ("Form", "Place the order"),
+            ("Link", "a:b")
+        ],
+        "row order puts the higher field first and the link last; /TU names the button, the link \
+         with no /Contents over no text is named by its URI, and the hidden field is not offered"
     );
-    let [text, button] = page.widgets.as_slice() else {
-        panic!("two widgets");
+    let [text, button, _] = page.widgets.as_slice() else {
+        panic!("two widgets and a link");
     };
     assert_eq!(
         button.control,
@@ -133,6 +137,101 @@ fn an_untagged_pages_fields_are_answered_in_its_tab_order() {
         place[1] > text.bounds.expect("and so does the other")[1],
         "the button is lower on the screen than the text field: {place:?}"
     );
+}
+
+/// An untagged page's links and notes are offered beside its fields (ADR 10055): §12.5.1's click is
+/// stated of every annotation. A link is named by its `/Contents` (§14.9.3), else by the text its
+/// region covers and by no other text of the page; a note by its `/Contents`; an annotation stating
+/// none by its subtype. A popup is its parent's text and is not offered a second time.
+#[test]
+fn an_untagged_pages_links_and_notes_are_answered_by_name() {
+    let content = "BT /F1 10 Tf 10 150 Td (Read) Tj 60 0 Td (the terms) Tj 0 -50 Td (after) Tj ET";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let page = answered(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+         /Resources << /Font << /F1 5 0 R >> >> \
+         /Annots [6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] >>",
+        &stream,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Annot /Subtype /Link /Rect [65 145 125 162] \
+         /A << /S /URI /URI (https://example.org/terms) >> >>",
+        "<< /Type /Annot /Subtype /Link /Rect [10 145 40 162] /Contents (Example) \
+         /A << /S /URI /URI (https://example.org) >> >>",
+        "<< /Type /Annot /Subtype /Text /Rect [150 150 170 170] /Contents (Check the totals) \
+         /Popup 9 0 R >>",
+        "<< /Type /Annot /Subtype /Popup /Rect [100 20 190 60] /Parent 8 0 R >>",
+        "<< /Type /Annot /Subtype /Square /Rect [10 10 40 40] >>",
+    ]));
+    let said: Vec<(&str, &str)> = page
+        .widgets
+        .iter()
+        .map(|node| (node.role.as_str(), node.name.as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Link", "the terms"),
+            ("Link", "Example"),
+            ("Annot", "Check the totals"),
+            ("Annot", "Square"),
+        ]
+    );
+    let link = &page.widgets[0];
+    assert_eq!(link.annotation, Some(pdf_syntax::ObjectId::new(6, 0)));
+    assert_eq!(
+        link.standard,
+        Ok(pdf_model::structure::StandardType::Link),
+        "Table 368's type for what it is"
+    );
+    assert!(
+        link.annotation_place.is_some(),
+        "a click has a place to land"
+    );
+}
+
+/// A note a person added in this session is offered by the text they wrote, as it will be once it is
+/// saved into `/Annots`.
+#[test]
+fn a_note_added_here_is_offered_beside_the_pages_own() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: form("", &[]).into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    viewer
+        .handle(Command::Edit(viewer_core::Edit::FreeText {
+            from: (150.0, 200.0),
+            to: (300.0, 240.0),
+            colour: [0.0, 0.0, 0.0],
+        }))
+        .for_each(drop);
+    let note = |viewer: &Viewer| {
+        let Answer::Accessibility(pages) = viewer.query(Query::AccessibilityTree) else {
+            panic!("an open document answers the question");
+        };
+        let offered = &pages[0].widgets;
+        let node = offered.iter().find(|node| node.role == "Annot");
+        let node = node.unwrap_or_else(|| panic!("the note is offered: {offered:?}"));
+        (node.name.clone(), node.annotation)
+    };
+    let (name, annotation) = note(&viewer);
+    assert_eq!(name, "FreeText");
+    viewer
+        .handle(Command::Edit(viewer_core::Edit::SetFreeText {
+            annotation: annotation.expect("the note has an object"),
+            text: "Ask".to_owned(),
+        }))
+        .for_each(drop);
+    assert_eq!(note(&viewer).0, "Ask");
 }
 
 /// A structure tree whose one `Form` element names the text field through §14.7.5.3's `/OBJR`, and
@@ -175,29 +274,34 @@ fn a_tagged_pages_widget_no_element_names_is_still_published() {
         .collect();
     assert_eq!(
         said,
-        [(
-            "Form",
-            "Place the order",
-            Some(pdf_syntax::ObjectId::new(4, 0))
-        )],
-        "the button no element names is published once, by /TU; the text field is not published \
-         twice, and the hidden field and the link are not offered"
+        [
+            (
+                "Form",
+                "Place the order",
+                Some(pdf_syntax::ObjectId::new(4, 0))
+            ),
+            ("Link", "a:b", Some(pdf_syntax::ObjectId::new(7, 0)))
+        ],
+        "the button and the link no element names are each published once; the text field is not \
+         published twice, and the hidden field is not offered"
     );
 }
 
-/// The same page with an element for the button too publishes no widget list: every interactable
-/// widget is an element's, and a list beside them would announce each field twice.
+/// The same page with an element for the button and the link too publishes no list: every
+/// annotation is an element's, and a list beside them would announce each twice.
 #[test]
-fn a_tagged_page_whose_structure_names_every_widget_answers_no_list() {
+fn a_tagged_page_whose_structure_names_every_annotation_answers_no_list() {
     let page = answered(form(
         "/StructTreeRoot 8 0 R",
         &[
-            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R] /ParentTree << /Nums [0 9 0 R] >> >>",
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] \
+             /ParentTree << /Nums [0 9 0 R] >> >>",
             TEXT_FIELD_ELEMENT,
             "<< /Type /StructElem /S /Form /P 8 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 4 0 R >> >>",
+            "<< /Type /StructElem /S /Link /P 8 0 R /Pg 3 0 R /K << /Type /OBJR /Obj 7 0 R >> >>",
         ],
     ));
-    assert_eq!(page.nodes.len(), 2, "{:?}", page.nodes);
+    assert_eq!(page.nodes.len(), 3, "{:?}", page.nodes);
     assert!(page.widgets.is_empty(), "{:?}", page.widgets);
 }
 
@@ -433,8 +537,8 @@ fn a_text_fields_value_crosses_with_its_node() {
     let values: Vec<Option<String>> = page.widgets.iter().map(shown).collect();
     assert_eq!(
         values,
-        [Some("Ada".to_owned()), None],
-        "the text field's /V; a push button holds no text"
+        [Some("Ada".to_owned()), None, None],
+        "the text field's /V; a push button and a link hold no text"
     );
 
     let page = answered(objects(true));

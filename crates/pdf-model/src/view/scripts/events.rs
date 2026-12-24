@@ -189,9 +189,9 @@ impl ViewState {
             })
             .collect();
         self.scripting.told = Some(Box::new(Told {
-            edited: self.edited.clone(),
-            imported: self.imported.clone(),
-            reset: self.reset.clone(),
+            edited: (*self.edited).clone(),
+            imported: (*self.imported).clone(),
+            reset: (*self.reset).clone(),
             hidden: self.hidden.clone(),
             shown: self.shown.clone(),
             overrides: self.scripting.overrides.clone(),

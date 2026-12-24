@@ -170,6 +170,15 @@ pub enum Asked {
         /// The document the conversion was granted for.
         document: DocumentId,
     },
+    /// A close over work that is in no file, asked for by the person and answered by closing
+    /// without saving or by leaving everything open (ADR 10054).
+    Close {
+        /// What would close.
+        closing: crate::unsaved::Closing,
+        /// The document that was in front, which is the one [`crate::unsaved::Closing::Tab`]
+        /// closes.
+        document: DocumentId,
+    },
 }
 
 impl Asked {
@@ -192,6 +201,7 @@ impl Asked {
             Self::FullScreen { .. } => crate::Subject::FullScreen,
             Self::Reach { unreached, .. } => unreached.subject(),
             Self::Unconfined { .. } => crate::Subject::Unconfined,
+            Self::Close { .. } => crate::Subject::Close,
         }
     }
 
@@ -207,6 +217,7 @@ impl Asked {
                 ..
             }
             | Self::TrustedLists { .. }
+            | Self::Close { .. }
             | Self::Unconfined { .. } => None,
             Self::Restricted { asker, .. }
             | Self::Link { asker, .. }
@@ -397,6 +408,9 @@ pub(super) fn answer<W: NativeWindow + ?Sized>(window: &mut W, about: Asked, pro
         // The conversion is the window's own act, so the answer decides whether it runs here
         // at all (ADR 4443).
         Asked::Unconfined { .. } => window.unconfined_answered(proceed),
+        Asked::Close { closing, document } => {
+            super::closing::answered(window, closing, document, proceed);
+        }
         Asked::LaunchedDocument { name, path, .. } => {
             launched_answered(window, &name, &path, proceed);
         }

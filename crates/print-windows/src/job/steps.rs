@@ -1273,12 +1273,7 @@ fn package(
         );
         Vec::new()
     } else {
-        text_lost(&written.package, pages).map_err(|error| {
-            stop(
-                Status::Refused,
-                format!("the package written does not read back: {error}"),
-            )
-        })?
+        text_half(&written, pages, record)?
     };
     record.say(format!(
         "package: {} bytes, {} pages on {} sheets, {} fallback regions",
@@ -1290,6 +1285,28 @@ fn package(
     record.package_bytes = Some(written.package.len());
     within_budget(&written, settings.max_spool(), record)?;
     Ok((written.package, lost))
+}
+
+/// The losses check 3's text half finds in the package, and the fields it could not read said.
+fn text_half(
+    written: &print_job::xps::Written,
+    pages: &[Box<PrintPage>],
+    record: &mut Record,
+) -> Result<Vec<Loss>, Stop> {
+    let (lost, drawn) =
+        text_lost(&written.package, pages, &written.fallbacks).map_err(|error| {
+            stop(
+                Status::Refused,
+                format!("the package written does not read back: {error}"),
+            )
+        })?;
+    if drawn > 0 {
+        record.say(format!(
+            "check 3's text half: {drawn} fields not read, as each stands in a region that is \
+             the oracle's raster and holds no glyph run"
+        ));
+    }
+    Ok(lost)
 }
 
 /// The transport's bytes by the route asked (ADR 5053): the XPS package, held on a v3 queue to what
@@ -1927,12 +1944,22 @@ fn losses_of(pages: &[Box<PrintPage>]) -> Vec<Loss> {
 
 /// Check 3's text half before anything is sent (ADR 4481): the package read back, and each text
 /// field's printed characters looked for among its own page's glyph runs inside the widget.
-fn text_lost(package: &[u8], pages: &[Box<PrintPage>]) -> Result<Vec<Loss>, String> {
+///
+/// Answered beside the losses: how many fields the runs do not hold whole because the writer drew
+/// all or part of their box as the oracle's raster. A raster has no glyph run and its text is the
+/// oracle's own drawing of it, so what the runs are short of is on the paper all the same, and
+/// neither refusing nor passing such a field in silence would say what happened (ADR 10056).
+fn text_lost(
+    package: &[u8],
+    pages: &[Box<PrintPage>],
+    fallbacks: &[print_job::xps::Fallback],
+) -> Result<(Vec<Loss>, usize), String> {
     let read = print_job::xps::read_pages(package, &print_job::xps::Limits::default())
         .map_err(|error| error.to_string())?;
     let mut losses = Vec::new();
-    for (page, back) in pages.iter().zip(&read) {
-        let texts: Vec<print_job::check::FieldText<'_>> = page
+    let mut drawn = 0usize;
+    for (index, (page, back)) in pages.iter().zip(&read).enumerate() {
+        let (in_a_raster, in_runs): (Vec<_>, Vec<_>) = page
             .fields
             .iter()
             .filter(|field| field.is_text)
@@ -1941,8 +1968,15 @@ fn text_lost(package: &[u8], pages: &[Box<PrintPage>]) -> Result<Vec<Loss>, Stri
                 printed: &field.printed,
                 area: field.area,
             })
-            .collect();
-        for lost in print_job::check::text_kept(&back.glyphs, &texts) {
+            .partition(|field| {
+                fallbacks
+                    .iter()
+                    .filter(|fallback| fallback.page == index)
+                    .any(|fallback| drawn_in(fallback, field.area))
+            });
+        // A field drawn after the region that crosses it is in the runs whole, and is not counted.
+        drawn = drawn.saturating_add(print_job::check::text_kept(&back.glyphs, &in_a_raster).len());
+        for lost in print_job::check::text_kept(&back.glyphs, &in_runs) {
             losses.push(Loss {
                 page: page.page,
                 sentence: format!(
@@ -1955,7 +1989,17 @@ fn text_lost(package: &[u8], pages: &[Box<PrintPage>]) -> Result<Vec<Loss>, Stri
             });
         }
     }
-    Ok(losses)
+    Ok((losses, drawn))
+}
+
+/// Whether some of a field's box, in the list's space as the region is, is `fallback`'s raster; a
+/// field stating no box is read over the whole page, so any raster on it may hold its text.
+fn drawn_in(fallback: &print_job::xps::Fallback, area: Option<[f32; 4]>) -> bool {
+    let rect = fallback.rect;
+    fallback.whole_page
+        || area.is_none_or(|[x0, y0, x1, y1]| {
+            x0 < rect.max.x && x1 > rect.min.x && y0 < rect.max.y && y1 > rect.min.y
+        })
 }
 
 /// The sentence an open that did not succeed is reported with, if it did not; `supplied` is

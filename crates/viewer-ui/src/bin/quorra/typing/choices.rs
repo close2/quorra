@@ -3,11 +3,11 @@
 use viewer_core::{Answer, Command, Edit, Entered, Query};
 use viewer_host::form::{ControlKind, control_kind};
 
-use super::{Aim, Choosing};
+use super::{Aim, Choosing, Pressed};
 use crate::app::App;
 
 impl App {
-    /// Opens §12.7.5.4's options where the press was on a choice field.
+    /// The choice field at a point, whose options §12.7.5.4 has a person choose among.
     ///
     /// **This is the control, not a decoration.** A tier-1 host places a `GtkDropDown` or a
     /// `QComboBox` and a person picks a row out of it; this host draws the page's own appearance,
@@ -16,25 +16,27 @@ impl App {
     /// list their options here, because the clause's two controls differ in how the options are
     /// shown and not in whether a person may choose one.
     ///
-    /// Answers whether a list is now open, so that a press on a choice field does not also start a
-    /// drag on the page underneath it.
-    pub(crate) fn open_choices(&mut self, at: (f32, f32)) -> bool {
-        let Some(pressed) = self.control_at(at) else {
-            return false;
-        };
-        if !matches!(
-            pressed.kind,
-            ControlKind::Combo { .. } | ControlKind::List { .. }
-        ) {
-            return false;
-        }
+    /// `None` where the point is on no choice field a person may choose in; the caller presses the
+    /// widget first ([`Self::open_choices`]).
+    pub(crate) fn lists_choices(&self, at: (f32, f32)) -> Option<Pressed> {
+        let pressed = self.control_at(at).filter(|pressed| {
+            matches!(
+                pressed.kind,
+                ControlKind::Combo { .. } | ControlKind::List { .. }
+            )
+        })?;
         // Table 227 bit 1: "the field shall not be modified by the user". Checked here as well as
         // in the core for `App::toggle_button`'s reason — the core refuses the edit, and a program
         // that opened a list nothing could be picked out of looks broken rather than obedient.
         if pressed.read_only {
             println!("note: the field {} is read-only (Table 227)", pressed.field);
-            return false;
+            return None;
         }
+        Some(pressed)
+    }
+
+    /// Opens the list of the choice field [`Self::lists_choices`] found.
+    pub(crate) fn open_choices(&mut self, pressed: Pressed) {
         let choosing = Choosing {
             field: pressed.field,
             annotation: pressed.annotation,
@@ -49,11 +51,64 @@ impl App {
             let field = choosing.field.clone();
             self.list_asked = Some(choosing);
             self.dispatch(Command::OpeningList { field });
-            return true;
+            return;
         }
         self.choosing = Some(choosing);
         self.redraw();
+    }
+
+    /// An up or down arrow in the editable combo box being typed into: the option it selects, and
+    /// the caret at the end of the new value. Answers whether the field took the key.
+    pub(crate) fn arrow_in_a_combo(&mut self, key: &winit::keyboard::Key<&str>) -> bool {
+        use winit::keyboard::{Key, NamedKey};
+        let arrow = match key {
+            Key::Named(NamedKey::ArrowDown) => viewer_host::Key::Down,
+            Key::Named(NamedKey::ArrowUp) => viewer_host::Key::Up,
+            _ => return false,
+        };
+        // Only the typing in the focused widget: an arrow is asked of the focus.
+        if !self.typing.is_some_and(|typing| {
+            matches!(typing.target, super::Target::Field(_)) && typing.focused
+        }) {
+            return false;
+        }
+        let held = viewer_host::Modifiers {
+            shift: self.shift,
+            ctrl: self.control,
+        };
+        let page = viewer_host::Keyboard::Page;
+        if viewer_host::pressed(&self.viewer, arrow, held).is_none() {
+            return false;
+        }
+        let mode = viewer_host::Mode::of(&self.presenting);
+        if let viewer_host::Decided::Fill(commands) =
+            viewer_host::decide(&self.viewer, arrow, held, mode, self.waiting(), page)
+        {
+            for command in commands {
+                self.dispatch(command);
+            }
+            self.aim_at_focus();
+        }
         true
+    }
+
+    /// Shows the options of the choice field §12.5.1's focus is on, which Space asked for.
+    pub(crate) fn list_at_focus(&mut self) {
+        let Answer::Focus { object, quad } = self.viewer.query(Query::Focus) else {
+            return;
+        };
+        let middle = (
+            f32::midpoint(quad[0], quad[4]),
+            f32::midpoint(quad[1], quad[5]),
+        );
+        // The focused widget and no other: a field lying over the middle of it would answer the
+        // point, and its options are not the ones asked for.
+        if let Some(pressed) = self
+            .lists_choices(middle)
+            .filter(|pressed| pressed.annotation == object)
+        {
+            self.open_choices(pressed);
+        }
     }
 
     /// `Event::ListOpens`: the drop-down list asked for is displayed now, and the core is told it
@@ -199,7 +254,7 @@ impl App {
     /// took it.
     ///
     /// On a list that selects one option, the arrow selects the next one
-    /// ([`viewer_ui::chrome::ChoiceList::stepped`]) and the list stays up, scrolled where the option
+    /// ([`viewer_host::stepped`]) and the list stays up, scrolled where the option
     /// has left its rows. The window says the arrows are down for the edit alone —
     /// `Command::Keys` before it and after it — so the field's Table 199 `/K`, which runs when a
     /// person "modifies the selection in a scrollable list box", reads Adobe's `event.keyDown`
@@ -240,7 +295,7 @@ impl App {
             (true, Some(cursor)) => vec![cursor],
             _ => selected.clone(),
         };
-        let Some(option) = viewer_ui::chrome::ChoiceList::stepped(&from, count, down) else {
+        let Some(option) = viewer_host::stepped(&from, count, down) else {
             return true;
         };
         let first = choosing.first.unwrap_or(first);

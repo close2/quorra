@@ -291,12 +291,19 @@ impl Host {
         });
     }
 
+    /// Closes the document in front, once the person has said what becomes of work in no file.
+    pub(super) fn close_document(&mut self) {
+        if self.may_close(viewer_host::unsaved::Closing::Tab) {
+            self.close_the_front();
+        }
+    }
+
     /// Closes the document in front, or the window where it is the only one.
     ///
     /// `viewer_host::documents::Close::Last` is where the two part: a window with one document
     /// left has nothing to show after the close, and closing the window is this toolkit's
     /// `GtkWindow::close` rather than anything on the boundary (ADR 1264).
-    pub(super) fn close_document(&mut self) {
+    pub(super) fn close_the_front(&mut self) {
         let closing = self.state.documents.focused();
         let Some(index) = self.state.documents.index_of(closing) else {
             return;
@@ -308,10 +315,8 @@ impl Host {
         self.state.showing.departures = self.state.restrictions.document();
         match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {
-                // The window goes with its last document, and its sounds with it (ADR 3329).
-                self.state.sounds.end();
-                self.state.pictures.end();
-                self.ui.window.close();
+                // The window goes with its last document.
+                self.close_the_window();
             }
             viewer_host::Close::Unknown => {}
             viewer_host::Close::Done { state, focused } => {
@@ -350,6 +355,14 @@ impl Host {
                 ));
             }
         }
+    }
+
+    /// Closes the window from inside a turn of its own, its sounds ended with it (ADR 3329);
+    /// `sounds::end_on_close` sees that turn and lets the close through.
+    pub(super) fn close_the_window(&mut self) {
+        self.state.sounds.end();
+        self.state.pictures.end();
+        self.ui.window.close();
     }
 
     /// Shows the strip of document tabs where there is more than one document and Table 29's

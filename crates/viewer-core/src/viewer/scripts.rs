@@ -130,6 +130,14 @@ impl Viewer {
         }
     }
 
+    /// What each open document did to its own fields while the command was carried out, kept beside
+    /// its edit log ([`Open::keep_what_the_document_did`]).
+    pub(super) fn keep_what_the_documents_did(&mut self, persons_act: bool) {
+        for open in self.documents.values_mut() {
+            open.keep_what_the_document_did(persons_act);
+        }
+    }
+
     /// The unsaved mark of every open document whose mark the command moved and no edit said.
     ///
     /// Asked after every command, as [`Self::say_what_scripts_said`] is and for its reason: an

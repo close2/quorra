@@ -625,7 +625,8 @@ counts them.
 `QTabWidget` and a strip `viewer-ui` draws for itself, with `viewer_host::Documents` as the
 bookkeeping the three share — which names are open, what closing one does to the front, and where
 a window's per-document state goes while the person is reading the other. Ctrl + Tab moves and
-Ctrl + W closes; closing the last one closes the window; the strip hides itself for one document,
+Ctrl + W closes, asking once where that would lose changes that are in no file, as the window's own close does over
+every tab (ADR 10054); closing the last one closes the window; the strip hides itself for one document,
 so a window that opened one file is the window it was. What travels with a tab is what is about the
 *file* — the path, the caption, whether anything is unsaved, §7.6.4.1's attempts, Table 29's
 arrangement, §12.9's points, and the document's own departure from the window's restriction levels
@@ -1553,9 +1554,10 @@ underline and the line-through (ADR 2384); a C caller reads the same three throu
 `quorra_structure_style`, an unstated colour as an absence rather than black (ADR 2422). An untagged page says that it is one rather than being given an
 invented reading order, then gives its text as runs in §14.8.2.5.1's page content order — or §12.4.3's
 article order where a thread has beads on the page — saying that the author did not state it as a
-reading order (ADR 3993), and its widget annotations cross as controls a client can press, named by
-Table 226's `/TU` and in §12.5.1's tab order (ADR 1369); a tagged page's widget its structure left
-out crosses the same way, after the structure's own nodes (ADR 1381). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
+reading order (ADR 3993), and its fields, links and notes cross as nodes a client can press, a field named by
+Table 226's `/TU` and the others by their `/Contents` or what stands in for one, in §12.5.1's tab order (ADRs 1369, 10055); a tagged page's
+annotation its structure left out crosses the same way, after the structure's own nodes (ADR 1381). The tree is published again wherever the page
+moved, and its focus is the annotation the keyboard is on (ADR 10055). A client's click on a text field or a choice gives the keyboard to that field in all three windows (ADR 1566), and each window tells the bridge whether it has the keyboard, so a client following the active window reaches the page (ADR 1565). A tagged document's page its
 structure reaches nothing on says that instead of the untagged sentence, and names the producer's
 omission where the catalog claims §14.8.1's tagged PDF (ADR 1393); a `Form` element with no text of
 its own is named by its `/T`, else its field's `/TU` or §12.7.4.2 name (ADR 1394), any element with

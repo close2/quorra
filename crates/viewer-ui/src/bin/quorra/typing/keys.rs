@@ -1,6 +1,6 @@
 //! One key press while a field has the keyboard.
 
-use viewer_core::{Command, Edit, Entered};
+use viewer_core::{Answer, Command, Edit, Entered, Query};
 use winit::keyboard::{Key, NamedKey};
 
 use super::{Aim, Typing, after, before, caret_boundary, spliced, stepped};
@@ -78,6 +78,14 @@ impl App {
                 let (to, anchor) = stepped(&current, (caret, anchor), self.shift, true);
                 (None, to, anchor)
             }
+            // A line up or down in what §12.7.5.3's Multiline breaks into lines, at the same place
+            // across. There is no line to go to in a value of one, and the key is the field's
+            // there too: a page that scrolled under the caret is what nobody asked for.
+            Key::Named(arrow @ (NamedKey::ArrowUp | NamedKey::ArrowDown)) => {
+                let to = self.a_line_from(typing, caret, arrow == NamedKey::ArrowDown);
+                let (to, anchor) = held(to);
+                (None, to, anchor)
+            }
             Key::Named(NamedKey::Home) => {
                 let (to, anchor) = held(0);
                 (None, to, anchor)
@@ -109,7 +117,11 @@ impl App {
             // character: it commits what was typed, the way a tab or a press elsewhere does, and
             // the keyboard goes back to the page because the page now shows the field's format,
             // where a caret placed in the value would stand between the wrong characters (ADR 1592).
-            Key::Named(NamedKey::Enter) if self.single_line(typing.at) => {
+            Key::Named(NamedKey::Enter)
+                if self
+                    .typing_at(typing)
+                    .is_some_and(|at| self.single_line(at)) =>
+            {
                 return self.commit_on_enter(aim, &current);
             }
             Key::Named(NamedKey::Enter) => {
@@ -149,37 +161,64 @@ impl App {
             self.redraw();
             return true;
         };
-        self.send_typed(typing, aim, next, (moved, anchored));
+        self.send_typed(aim, &next, (moved, anchored));
         true
     }
 
+    /// The offset one line up or down from `caret`, or `caret` where no line is there.
+    ///
+    /// The two questions a press asks, one line over: `Query::Caret` says where the caret stands
+    /// and how tall its line is, and `Query::Offset` what stands a line away from its middle, the
+    /// nearest line to a point past the last being that line itself.
+    fn a_line_from(&self, typing: Typing, caret: usize, down: bool) -> usize {
+        let Some(at) = self.typing_at(typing) else {
+            return caret;
+        };
+        let place = Query::Caret { at, offset: caret };
+        let Answer::Caret { from, to } = self.viewer.query(place) else {
+            return caret;
+        };
+        let line = (from.0 - to.0, from.1 - to.1);
+        let step = if down { 1.0 } else { -1.0 };
+        let point = (
+            f32::midpoint(from.0, to.0) + line.0 * step,
+            f32::midpoint(from.1, to.1) + line.1 * step,
+        );
+        match self.viewer.query(Query::Offset { at, point }) {
+            Answer::Offset(offset) => offset,
+            _ => caret,
+        }
+    }
+
     /// Sends the value a key press asked for, and stands the caret in what the field took of it.
-    fn send_typed(
-        &mut self,
-        typing: Typing,
-        aim: Aim,
-        next: String,
-        (moved, anchored): (usize, usize),
-    ) {
+    fn send_typed(&mut self, aim: Aim, next: &str, (moved, anchored): (usize, usize)) {
         // Through `dispatch`, not through `Viewer::handle` directly: the events an edit raises
         // are what asks for the next frame, and a host that counted them instead of pumping them
         // would type into a page that never redraws. (It did, for one run.)
         self.dispatch(Command::Edit(match aim {
             Aim::Field(field) => Edit::SetField {
                 field,
-                value: Entered::Text(next),
+                value: Entered::Text(next.to_owned()),
             },
             Aim::FreeText(annotation) => Edit::SetFreeText {
                 annotation,
-                text: next,
+                text: next.to_owned(),
             },
         }));
         // And the field decides how much of that it took, so where the caret ended up is read
-        // back rather than assumed — a value §12.7.5.3 truncated is shorter than what was sent.
-        if let Some((taken, _)) = self.aimed(typing) {
+        // back rather than assumed. A full field leaves out the end of what was entered and keeps
+        // what stood after it (ADR 10052), so the caret stands before that same text.
+        if let Some(typing) = self.typing
+            && let Some((taken, _)) = self.aimed(typing)
+        {
+            let stands = |offset: usize| {
+                let after = next.get(offset..).unwrap_or_default();
+                let offset = taken.strip_suffix(after).map_or(offset, str::len);
+                caret_boundary(&taken, offset)
+            };
             self.typing = Some(Typing {
-                caret: caret_boundary(&taken, moved),
-                anchor: caret_boundary(&taken, anchored),
+                caret: stands(moved),
+                anchor: stands(anchored),
                 ..typing
             });
         }

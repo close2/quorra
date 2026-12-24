@@ -4,7 +4,7 @@ use viewer_core::{Answer, Command, Edit, Query};
 use viewer_host::form::{Clicked, ControlKind, control_kind};
 
 use super::obscured::Held;
-use super::{Aim, Pressed, Target, Typing};
+use super::{Aim, Pressed, Target, Typing, placed, within};
 use crate::app::App;
 
 impl App {
@@ -31,61 +31,146 @@ impl App {
             self.typing = Some(typing);
             return;
         }
-        self.typing = match self.viewer.query(Query::FieldAt(at)) {
-            // Table 231 bit 14: the value answers as bullets, so the characters are this window's
-            // to hold while it has the keyboard (`obscured`, ADR 9520).
-            Answer::Field {
-                name,
-                value: Some(shown),
-            } if shown.obscured => {
-                println!(
-                    "note: typing into the password field {}, which shows bullets",
-                    crate::said(&name.shown())
-                );
-                let offset = match self.viewer.query(Query::Offset { at, point: at }) {
-                    Answer::Offset(offset) => offset,
-                    _ => shown.text.len(),
-                };
-                Some(self.aimed_at_password(at, &shown.text, offset))
-            }
-            // **Table 233 bit 19's other half, which this host disobeyed for its whole life.**
-            // `Answer::Field` answers a combo box with characters whether or not the flag is set —
-            // correctly, because the value *is* text and §12.7.4.3 lays it out — and this host read
-            // "has a text value" as "takes typed characters". So a person could type *Purple* into
-            // a drop-down whose options are Red and Blue, and the file took it. The bit binds in
-            // both directions and `ControlKind::takes_typed_characters` is where that sentence now
-            // lives for all three hosts. ADR 0596.
-            Answer::Field {
-                name,
-                value: Some(_),
-            } if !self.takes_characters_at(at) => {
-                println!(
-                    "note: {} states Table 233 bit 19 clear, so it shall include only a drop-down \
-                     list — pick one of its options rather than typing a value",
-                    crate::said(&name.shown())
-                );
-                None
-            }
-            Answer::Field {
-                name,
-                value: Some(value),
-            } => {
-                println!("note: typing into the field {}", crate::said(&name.shown()));
-                // **The caret goes where the click went**, which is `Query::Offset` — the inverse
-                // of `Query::Caret` (ADR 0225). The point names the field and is also the point
-                // measured, because a press is one place; a drag then asks the same question with
-                // the pointer's place instead. The end of the value is what a field whose layout
-                // could not answer falls back to.
-                let caret = match self.viewer.query(Query::Offset { at, point: at }) {
-                    Answer::Offset(offset) => offset,
-                    _ => value.text.len(),
-                };
-                Some(Typing::at_offset(Target::Field, at, caret))
-            }
+        // **The caret goes where the click went**, which is `Query::Offset` — the inverse of
+        // `Query::Caret` (ADR 0225). The point names the field and is also the point measured,
+        // because a press is one place; a drag then asks the same question with the pointer's place
+        // instead.
+        let offset = match self.viewer.query(Query::Offset { at, point: at }) {
+            Answer::Offset(offset) => Some(offset),
             _ => None,
         };
+        self.typing = self.typing_in_the_field_at(at, offset);
         if was && self.typing.is_none() {
             println!("note: the keyboard is back on the page");
+        }
+    }
+
+    /// The keyboard in the field at a point, the caret `offset` into its value or at its end, or
+    /// `None` where no field there takes typed characters.
+    ///
+    /// The press and §12.5.1's tab walk both come here, because the walk is a second way into a
+    /// field and a rule that held for one of them would be a rule with a hole in it.
+    fn typing_in_the_field_at(&self, at: (f32, f32), offset: Option<usize>) -> Option<Typing> {
+        let Answer::Field {
+            name,
+            value: Some(shown),
+        } = self.viewer.query(Query::FieldAt(at))
+        else {
+            return None;
+        };
+        let pressed = self.control_at(at)?;
+        let said = crate::said(&name.shown());
+        // The end of the value is what a field whose layout could not answer falls back to.
+        let offset = offset.unwrap_or(shown.text.len());
+        let target = Target::Field(pressed.annotation);
+        let typing = Typing::at_offset(target, within(pressed.quad, at), offset);
+        // Table 231 bit 14: the value answers as bullets, so the characters are this window's to
+        // hold while it has the keyboard (`obscured`, ADR 9520).
+        if shown.obscured {
+            println!("note: typing into the password field {said}, which shows bullets");
+            return Some(self.aimed_at_password(typing, &name.qualified, &shown.text));
+        }
+        // **Table 233 bit 19's other half.** `Answer::Field` answers a combo box with characters
+        // whether or not the flag is set — correctly, because the value *is* text and §12.7.4.3
+        // lays it out — so "has a text value" does not say "takes typed characters": a person could
+        // type *Purple* into a drop-down whose options are Red and Blue, and the file took it. The
+        // bit binds in both directions and `ControlKind::takes_typed_characters` is where that
+        // sentence lives for all three hosts (ADR 0596).
+        if !pressed.kind.takes_typed_characters() {
+            if matches!(pressed.kind, ControlKind::List { .. }) {
+                println!("note: {said} is a list box — the arrows select one of its options");
+            } else {
+                println!(
+                    "note: {said} states Table 233 bit 19 clear, so it shall include only a \
+                     drop-down list — the arrows select one of its options, and Space shows them"
+                );
+            }
+            return None;
+        }
+        println!("note: typing into the field {said}");
+        Some(typing)
+    }
+
+    /// Where what is being typed into is on the screen now, in the page viewport's device pixels:
+    /// the point the core is asked about it by. `None` where no page on the screen holds it.
+    ///
+    /// The focused widget answers `Query::Focus`, which reads one annotation; a field another
+    /// annotation lies over takes the press and not the focus, and is found among the page's.
+    pub(crate) fn typing_at(&self, typing: Typing) -> Option<(f32, f32)> {
+        let quad = match typing.target {
+            Target::Field(widget) => match self.viewer.query(Query::Focus) {
+                Answer::Focus { object, quad } if object == widget => quad,
+                _ => {
+                    let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
+                        return None;
+                    };
+                    let mut widgets = fields.iter().flat_map(|field| &field.widgets);
+                    widgets.find(|one| one.annotation == widget)?.quad
+                }
+            },
+            Target::FreeText(annotation) => self.free_text_quad(annotation)?,
+            // A note's window is this host's own layout (`Self::note_offset`).
+            Target::Note(_) => return None,
+        };
+        Some(placed(quad, typing.within))
+    }
+
+    /// A free text annotation's rectangle on the screen, wherever it now is.
+    fn free_text_quad(&self, annotation: pdf_syntax::ObjectId) -> Option<[f32; 8]> {
+        let holding = viewer_core::Holding::Object(annotation);
+        match self.viewer.query(Query::Annotation(holding)) {
+            Answer::Annotation { quad, .. } => Some(quad),
+            _ => None,
+        }
+    }
+
+    /// Takes the keyboard out of a field the core's focus has left: a page turned by a key, the
+    /// wheel or a script, or a script that moved the focus (ADR 10050).
+    ///
+    /// The core commits the field as the focus leaves it (ADR 1592), so typing on would put
+    /// characters into a value nothing commits. A page turned gives the keyboard to the page, and
+    /// a focus moved to another field takes the keyboard there with it. A file-select control was
+    /// committed with its pathname alone, so the file is read here (ADR 7939); where it names no
+    /// readable file the control is emptied, the typing being past abandoning.
+    pub(crate) fn follow_the_focus(&mut self) {
+        let Some(typing) = self.typing else { return };
+        let Target::Field(widget) = typing.target else {
+            return;
+        };
+        let focus = match self.viewer.query(Query::Focus) {
+            Answer::Focus { object, .. } => Some(object),
+            _ => None,
+        };
+        if focus == Some(widget) {
+            self.typing = Some(Typing {
+                focused: true,
+                ..typing
+            });
+            return;
+        }
+        if !typing.focused {
+            return;
+        }
+        self.typing = None;
+        self.obscured = None;
+        println!("note: the field being typed into has lost the focus, which commits it");
+        if let Some((current, aim)) = self.aimed(typing)
+            && let Aim::Field(field) = &aim
+        {
+            let read = self.commit_chosen_file(&aim, &current);
+            if !read {
+                self.dispatch(Command::Edit(Edit::SetField {
+                    field: field.clone(),
+                    value: viewer_core::Entered::Text(String::new()),
+                }));
+            }
+            self.dispatch(Command::CommitField {
+                field: field.clone(),
+                by: viewer_core::Committing::Unstated,
+            });
+        }
+        if focus.is_some() {
+            self.aim_at_focus();
         }
     }
 
@@ -118,6 +203,7 @@ impl App {
         Some(Pressed {
             field: qualified,
             annotation: widget.annotation,
+            quad: widget.quad,
             kind: control_kind(&field.control),
             read_only: field.read_only,
         })
@@ -179,6 +265,13 @@ impl App {
             self.dispatch(Command::CancelField {
                 field: field.clone(),
             });
+        } else if !typing.focused {
+            // A field another annotation lies over never had the core's focus, whose leaving is
+            // what commits every other (ADR 10050).
+            self.dispatch(Command::CommitField {
+                field: field.clone(),
+                by: viewer_core::Committing::Unstated,
+            });
         }
     }
 
@@ -215,17 +308,6 @@ impl App {
         })
     }
 
-    /// Whether the control at a point takes characters from a keyboard at all.
-    ///
-    /// A point on no control at all answers **true**, which is deliberate: this is a *refusal*
-    /// and it may only refuse something it has identified. §12.5.6.6's free text has already been
-    /// answered before this is asked, and a field the form walk cannot find is one the existing
-    /// value question has already decided about.
-    fn takes_characters_at(&self, at: (f32, f32)) -> bool {
-        self.control_at(at)
-            .is_none_or(|pressed| pressed.kind.takes_typed_characters())
-    }
-
     /// Aims the keyboard at §12.5.6.6's annotation under the point, whoever wrote it.
     ///
     /// The same two questions a field takes, in the same order and for the same reasons:
@@ -251,7 +333,14 @@ impl App {
             Answer::Offset(offset) => offset,
             _ => text.len(),
         };
-        Some(Typing::at_offset(Target::FreeText(annotation), at, caret))
+        let place = self
+            .free_text_quad(annotation)
+            .map_or(super::MIDDLE, |quad| within(quad, at));
+        Some(Typing::at_offset(
+            Target::FreeText(annotation),
+            place,
+            caret,
+        ))
     }
 
     /// §12.7.5.2's two toggling kinds, clicked at a point of the page's own viewport.
@@ -308,7 +397,7 @@ impl App {
                 }));
             }
             // Each of these has already been said by `note` above, or is not this method's:
-            // `aim_at_field` and `open_choices` ran before it for `Aimed`, and `Command::Pointer`
+            // `aim_at_field` and `lists_choices` ran before it for `Aimed`, and `Command::Pointer`
             // carries §12.6.3's triggers for `Pointed` and for the page.
             Clicked::ReadOnly { .. }
             | Clicked::Stays { .. }
@@ -342,44 +431,13 @@ impl App {
             f32::midpoint(quad[0], quad[4]),
             f32::midpoint(quad[1], quad[5]),
         );
-        self.typing = match self.viewer.query(Query::FieldAt(at)) {
-            // As a click aims at one — see `aim_at_field`.
-            Answer::Field {
-                name,
-                value: Some(shown),
-            } if shown.obscured => {
-                println!(
-                    "note: typing into the password field {}, which shows bullets",
-                    crate::said(&name.shown())
-                );
-                Some(self.aimed_at_password(at, &shown.text, shown.text.len()))
-            }
-            // Table 233 bit 19, refused exactly as the click above refuses it: §12.5.1's walk is a
-            // second way into a field and a rule that held for one of them would be a rule with a
-            // hole in it.
-            Answer::Field {
-                name,
-                value: Some(_),
-            } if !self.takes_characters_at(at) => {
-                println!(
-                    "note: {} states Table 233 bit 19 clear, so it shall include only a drop-down \
-                     list — pick one of its options rather than typing a value",
-                    crate::said(&name.shown())
-                );
-                None
-            }
-            Answer::Field {
-                name,
-                value: Some(value),
-            } => {
-                println!("note: typing into the field {}", crate::said(&name.shown()));
-                // The end of the value, and here that is not a fallback: a tab press names no
-                // point inside the value, so there is nothing for `Query::Offset` to measure and
-                // the end is the place ADR 0211 chose for a walk that arrives without one.
-                Some(Typing::at_offset(Target::Field, at, value.text.len()))
-            }
-            _ => None,
-        };
+        // The end of the value, and here that is not a fallback: a tab press names no point inside
+        // the value, so there is nothing for `Query::Offset` to measure and the end is the place
+        // ADR 0211 chose for a walk that arrives without one.
+        self.typing = self.typing_in_the_field_at(at, None).map(|typing| Typing {
+            focused: true,
+            ..typing
+        });
         self.redraw();
     }
 
@@ -391,11 +449,12 @@ impl App {
     /// §12.7.4.2's qualified name and §12.5.6.6's annotation by its object, because an annotation
     /// has no name for anything to address it by.
     ///
-    /// `None` where the thing is no longer under the point — a page turned under the pointer —
-    /// which is what takes the keyboard back to the page.
+    /// `None` where no page on the screen holds the thing any more, which is what takes the
+    /// keyboard back to the page.
     pub(super) fn aimed(&self, typing: Typing) -> Option<(String, Aim)> {
+        let at = self.typing_at(typing)?;
         match typing.target {
-            Target::Field => match self.viewer.query(Query::FieldAt(typing.at)) {
+            Target::Field(_) => match self.viewer.query(Query::FieldAt(at)) {
                 // Table 231 bit 14's field answers with its echo, and what stands behind it is
                 // this window's to know: `password_held` says which of the two this is (ADR 9520).
                 Answer::Field {
@@ -411,12 +470,10 @@ impl App {
                 )),
                 _ => None,
             },
-            Target::FreeText(annotation) => {
-                match self.viewer.query(Query::FreeTextAt { at: typing.at }) {
-                    Answer::FreeText { text, .. } => Some((text, Aim::FreeText(annotation))),
-                    _ => None,
-                }
-            }
+            Target::FreeText(annotation) => match self.viewer.query(Query::FreeTextAt { at }) {
+                Answer::FreeText { text, .. } => Some((text, Aim::FreeText(annotation))),
+                _ => None,
+            },
             // A note's window is typed into by `typed_into_note`, which reads the window's text.
             Target::Note(_) => None,
         }

@@ -122,6 +122,16 @@ public sealed partial class MainWindow : Window
             window?.Shown(changed.Visible);
             Settle();
         });
+        // The close button, Alt+F4 and the taskbar's Close ask first about work that is in no file,
+        // in any tab; Close(), which a CLOSE record ends in, does not come this way (ADR 10054).
+        AppWindow.Closing += (_, closing) => Guard("the window's close", () =>
+        {
+            if (window is QuorraWindow open && !open.Closing())
+            {
+                closing.Cancel = true;
+                Settle();
+            }
+        });
         Closed += (_, _) =>
         {
             timer.Stop();
@@ -435,6 +445,10 @@ public sealed partial class MainWindow : Window
                 break;
             case Native.QUORRA_OWED_PLACE:
                 Place(open);
+                break;
+            case Native.QUORRA_OWED_CLOSE:
+                // From the queue: Closed frees the window whose records are being read here.
+                DispatcherQueue.TryEnqueue(Close);
                 break;
             // The grant of a drop-down list asked for; a control gone since the press is a display
             // that failed, which XFA 3.3 page 392 fires postOpen for too (ADR 2791).

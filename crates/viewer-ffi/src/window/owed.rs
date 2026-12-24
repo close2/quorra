@@ -111,11 +111,15 @@ pub enum OwedKind {
     /// type into again: `quorra_owed_text` is what it says now, and `quorra_window_set_free_text`
     /// is the answer — what it says next, or null where the editor was closed (ADRs 4148, 8430).
     FreeText = 23,
+    /// The window is to be closed and freed: the person answered that work in no file is not to
+    /// be saved, to the question `quorra_window_closing` or `quorra_window_close_document` owed
+    /// (ADR 10054).
+    Close = 24,
 }
 
 impl OwedKind {
     /// How many kinds this build defines: `QUORRA_OWED_KIND_COUNT`.
-    pub const COUNT: u32 = 24;
+    pub const COUNT: u32 = 25;
 
     /// The number the header declares, as C sees it.
     #[must_use]
@@ -151,6 +155,7 @@ impl OwedKind {
             21 => Self::FreshCopy,
             22 => Self::TypingLanguage,
             23 => Self::FreeText,
+            24 => Self::Close,
             _ => return None,
         })
     }
@@ -183,6 +188,7 @@ impl OwedKind {
             Self::FreshCopy => "fresh-copy\0",
             Self::TypingLanguage => "typing language\0",
             Self::FreeText => "free text\0",
+            Self::Close => "close\0",
         }
     }
 }
@@ -279,6 +285,8 @@ pub(crate) enum Owed {
     TypingLanguage(String),
     /// The free text editor, on what the annotation says now.
     FreeText(String),
+    /// The window closed by its caller.
+    Close,
 }
 
 impl Owed {
@@ -310,6 +318,7 @@ impl Owed {
             Self::FreshCopy(_) => OwedKind::FreshCopy,
             Self::TypingLanguage(_) => OwedKind::TypingLanguage,
             Self::FreeText(_) => OwedKind::FreeText,
+            Self::Close => OwedKind::Close,
         }
     }
 
@@ -340,6 +349,7 @@ impl Owed {
             | Self::Place
             | Self::Controls(_)
             | Self::Popups
+            | Self::Close
             | Self::Strip => None,
         }
     }
@@ -728,6 +738,7 @@ mod tests {
             OwedKind::FreshCopy => Owed::FreshCopy(words()),
             OwedKind::TypingLanguage => Owed::TypingLanguage(words()),
             OwedKind::FreeText => Owed::FreeText(words()),
+            OwedKind::Close => Owed::Close,
         }
     }
 

@@ -170,7 +170,7 @@ impl ViewState {
         let mut unappeared = self.write_additions(document, &mut update);
         self.write_imported_appearances(document, &mut update);
         unappeared.extend(self.write_retypings(document, &mut update));
-        for (widget, entered) in &self.edited {
+        for (widget, entered) in &*self.edited {
             let widget = *widget;
             let Some(dict) = document.get(widget).as_dict().cloned() else {
                 continue;
@@ -451,7 +451,7 @@ impl ViewState {
         // The ancestors whose inherited `/V` a reset removes, and the fields this pass writes.
         let mut cleared = BTreeMap::new();
         let mut written = BTreeSet::new();
-        for widget in &self.reset {
+        for widget in &*self.reset {
             let widget = *widget;
             // [`Self::forget_statements`] keeps the four statements disjoint; a later one is
             // written by its own pass.
@@ -614,7 +614,7 @@ impl ViewState {
         update: &mut Update,
         withheld: &mut Vec<String>,
     ) {
-        for (widget, import) in &self.imported {
+        for (widget, import) in &*self.imported {
             let widget = *widget;
             let Some(dict) = document.get(widget).as_dict().cloned() else {
                 continue;
@@ -997,7 +997,7 @@ impl ViewState {
     /// §7.3.8.1 requires a stream in a file to be an indirect object, so [`promote_streams`] gives
     /// each one a number in this update as it is written.
     fn write_imported_appearances(&self, document: &Document, update: &mut Update) {
-        for (widget, import) in &self.imported {
+        for (widget, import) in &*self.imported {
             let Some(appearance) = import.appearance.as_ref() else {
                 continue;
             };

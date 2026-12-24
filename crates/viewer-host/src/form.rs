@@ -749,17 +749,19 @@ pub fn clicked(viewer: &dyn Answering, at: (f32, f32)) -> Clicked {
     )
 }
 
-/// What Space or Enter comes to where §12.5.1's focus is on a push-button's widget.
+/// What a key comes to where §12.5.1's focus is on a field's widget the page itself draws.
 ///
-/// **The keyboard's half of a push-button, now that no toolkit button stands over one** (ADR
-/// 1357). ISO 32000-2 §12.5.1 names one key and gives it one job:
+/// **The keyboard's half of a click on a field** (ADRs 1357, 10053). ISO 32000-2 §12.5.1 names one
+/// key and gives it one job:
 ///
 /// > Interactive PDF processors may permit the user to navigate through the annotations on a page
 /// > by using the keyboard (in particular, the tab key).
 ///
-/// — so reaching a widget is the standard's and *pressing* one is not. Space and Enter are this
-/// program's choice, and they are the two keys both toolkits already press a focused button with,
-/// which is what a person who reached one by Tab expects.
+/// — so reaching a widget is the standard's and *operating* one is not. The keys are this
+/// program's choice, and they are the ones both toolkits give the same controls, which is what a
+/// person who reached one by Tab expects: Space and Enter press a push-button, Space turns a check
+/// box or a radio button, an arrow selects the next button of a radio set or the next option of a
+/// choice field, and Space shows a choice field's options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pressed {
     /// The widget to send [`viewer_core::Command::Activate`] for.
@@ -769,6 +771,33 @@ pub enum Pressed {
         /// The widget annotation §12.5.1's focus is on.
         annotation: pdf_syntax::ObjectId,
     },
+    /// A check box or a radio button the key turned, or could not: [`toggling`]'s answer, which is
+    /// a click's.
+    Turns(Clicked),
+    /// An arrow selected one of §12.7.5.4's options.
+    Selects {
+        /// The field.
+        name: FieldName,
+        /// The option's index in Table 234's `/Opt`.
+        option: usize,
+        /// Table 233 bit 27: "the new value shall be committed as soon as a selection is made".
+        commits: bool,
+        /// What else was held, which Table 199's `/K` reads with the arrow.
+        held: crate::Modifiers,
+    },
+    /// §12.7.5.4's options are asked for on the screen.
+    Lists {
+        /// The field.
+        name: FieldName,
+        /// The widget annotation §12.5.1's focus is on.
+        annotation: pdf_syntax::ObjectId,
+        /// Whether the field is a combo box, whose list drops down when it is asked for; a list
+        /// box's "scrollable list" stands on the page already.
+        drops: bool,
+    },
+    /// The key is this control's and moves nothing: an arrow at the end of a list, or in a set
+    /// whose one button is on.
+    Stays,
     /// Table 227 bit 1, whose second sentence is about exactly this: "any associated widget
     /// annotations should not interact with the user".
     ReadOnly {
@@ -782,28 +811,44 @@ impl Pressed {
     #[must_use]
     pub fn note(&self) -> Option<String> {
         match self {
-            Self::Activates { .. } => None,
+            Self::Activates { .. } | Self::Selects { .. } | Self::Lists { .. } | Self::Stays => {
+                None
+            }
+            Self::Turns(clicked) => clicked.note(),
             Self::ReadOnly { name } => Clicked::ReadOnly { name: name.clone() }.note(),
         }
     }
 }
 
-/// Whether this key presses the push-button §12.5.1's focus is on, and what that comes to.
+/// Whether this key operates the field §12.5.1's focus is on, and what that comes to.
 ///
-/// `None` for every other key, for a key with Control held, and wherever the focus is on anything
-/// but a push-button's widget — a host then asks [`crate::meaning`] as it would have, so Space
-/// still turns the page when no button has the focus. **A host asks this before the key table and
-/// only for a press that reached the page**: a toolkit control with the keyboard has had the key
-/// first, which is the ordering `crate::keys` states for every other piece of chrome.
+/// `None` for every other key, for a key with Control held, and wherever the focus is on no field
+/// the key operates — a host then asks [`crate::meaning`] as it would have, so Space still turns
+/// the page when no control has the focus, and an arrow scrolls it from a read-only one. **A host
+/// asks this before the key table and only for a press that reached the page**: a toolkit control
+/// with the keyboard has had the key first, which is the ordering `crate::keys` states for every
+/// other piece of chrome.
 ///
 /// The widget is found by [`viewer_core::Query::Focus`]'s annotation among
 /// [`viewer_core::Query::Fields`]' widgets, because the first names an annotation and only the
 /// second says which of §12.7.5's types its field is.
 #[must_use]
 pub fn pressed(viewer: &Viewer, key: crate::Key, held: crate::Modifiers) -> Option<Pressed> {
-    if held.ctrl || !matches!(key, crate::Key::Space | crate::Key::Enter) {
+    use crate::Key;
+    if held.ctrl {
         return None;
     }
+    // Which way an arrow goes. Right and Down go on and Left and Up go back, the toolkits' keys in
+    // a set of buttons; a list of options is one column, so only Up and Down move in it.
+    let (down, along) = match key {
+        Key::Down => (true, false),
+        // Space and Enter go no way at all, and `arrow` below keeps them apart from Up.
+        Key::Up | Key::Space | Key::Enter => (false, false),
+        Key::Right => (true, true),
+        Key::Left => (false, true),
+        _ => return None,
+    };
+    let arrow = !matches!(key, Key::Space | Key::Enter);
     let Answer::Focus { object, .. } = viewer.query(Query::Focus) else {
         return None;
     };
@@ -816,18 +861,131 @@ pub fn pressed(viewer: &Viewer, key: crate::Key, held: crate::Modifiers) -> Opti
             .iter()
             .any(|widget| widget.annotation == object)
     })?;
-    if !matches!(field.control, Control::PushButton) {
+    let operates = match &field.control {
+        Control::PushButton => !arrow,
+        Control::CheckBox { .. } => matches!(key, Key::Space),
+        Control::RadioButton { .. } => arrow || matches!(key, Key::Space),
+        Control::Choice(choice) => {
+            !choice.options.is_empty() && !along && !matches!(key, Key::Enter)
+        }
+        Control::Text(_) | Control::Signature | Control::Unstated => false,
+    };
+    if !operates {
         return None;
     }
     if field.read_only {
-        return Some(Pressed::ReadOnly {
+        // An arrow is the page's own key first, and a person reading past a locked field scrolls.
+        return (!arrow).then(|| Pressed::ReadOnly {
             name: field.name.clone(),
         });
     }
-    Some(Pressed::Activates {
-        name: field.name.clone(),
-        annotation: object,
-    })
+    match &field.control {
+        Control::PushButton => Some(Pressed::Activates {
+            name: field.name.clone(),
+            annotation: object,
+        }),
+        Control::RadioButton { .. } if arrow => Some(next_button(field, object, down)),
+        Control::CheckBox { .. } | Control::RadioButton { .. } => {
+            let widget = field.widgets.iter().find(|one| one.annotation == object)?;
+            // Table 229 bit 15 is "(Radio buttons only)", so a check box passes `false`.
+            let no_toggle_to_off = matches!(
+                field.control,
+                Control::RadioButton {
+                    no_toggle_to_off: true,
+                    ..
+                }
+            );
+            Some(Pressed::Turns(toggling(
+                &field.name,
+                object,
+                field.read_only,
+                !widget.on,
+                no_toggle_to_off,
+                widget.on_state.as_deref(),
+            )))
+        }
+        // Table 233 bit 22: an arrow that replaced several selected options with one would lose
+        // what the person chose, so a list of several is walked where its options are shown.
+        Control::Choice(choice) if !arrow || (choice.multi_select && !choice.combo) => {
+            Some(Pressed::Lists {
+                name: field.name.clone(),
+                annotation: object,
+                drops: choice.combo,
+            })
+        }
+        Control::Choice(choice) => {
+            let option = stepped(&choice.selected, choice.options.len(), down)?;
+            if choice.selected == [option] {
+                return Some(Pressed::Stays);
+            }
+            Some(Pressed::Selects {
+                name: field.name.clone(),
+                option,
+                commits: choice.commit_on_selection,
+                held,
+            })
+        }
+        Control::Text(_) | Control::Signature | Control::Unstated => None,
+    }
+}
+
+/// The button of a radio set an arrow selects: the one after the selected button, or before it,
+/// round the set's ends, and from the focused one where none is selected.
+///
+/// §12.7.5.2.4 makes the set one field and selecting "any of the buttons" deselects the others, so
+/// the arrow is a click on the button it reaches ([`toggling`]). The set walked is the buttons on
+/// the screen's pages that name an on state, which are the ones a person could click on.
+fn next_button(
+    field: &viewer_core::FormField,
+    focused: pdf_syntax::ObjectId,
+    down: bool,
+) -> Pressed {
+    let set: Vec<_> = field
+        .widgets
+        .iter()
+        .filter(|widget| widget.on_state.is_some())
+        .collect();
+    let from = set
+        .iter()
+        .position(|widget| widget.on)
+        .or_else(|| set.iter().position(|widget| widget.annotation == focused));
+    let step = match (from, down) {
+        (None, _) => 0,
+        (Some(at), true) => at.saturating_add(1),
+        // One turn of the set less one button is one button back.
+        (Some(at), false) => at.saturating_add(set.len().saturating_sub(1)),
+    };
+    match step.checked_rem(set.len()).and_then(|at| set.get(at)) {
+        Some(widget) if !widget.on => Pressed::Turns(toggling(
+            &field.name,
+            widget.annotation,
+            field.read_only,
+            true,
+            false,
+            widget.on_state.as_deref(),
+        )),
+        _ => Pressed::Stays,
+    }
+}
+
+/// The option an up or down arrow selects, from `selected` among `count` options, or `None` where
+/// there are none.
+///
+/// Table 199's `/K` runs when a person "modifies the selection in a scrollable list box", and
+/// Adobe's `event.keyDown` says whether an arrow key made it (ADR 1762); the clause states no key,
+/// so the step is this program's and the toolkits' convention (ADR 1786): one option after the
+/// last selected, or one before the first, held at either end, the first option where nothing is
+/// selected. An arrow selects that one option alone, a list of several included, as a native
+/// list's arrow does.
+#[must_use]
+pub fn stepped(selected: &[usize], count: usize, down: bool) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let step = if down {
+        selected.iter().max().map(|at| at.saturating_add(1))
+    } else {
+        selected.iter().min().map(|at| at.saturating_sub(1))
+    };
+    Some(step.unwrap_or(0).min(last))
 }
 
 #[cfg(test)]

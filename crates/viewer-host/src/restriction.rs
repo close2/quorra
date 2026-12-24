@@ -103,6 +103,8 @@ pub enum Subject {
     /// A conversion to ISO 19005 whose confined worker is missing, which would run in this
     /// process, unconfined (ADR 4443).
     Unconfined,
+    /// A close over work that is in no file (ADR 10054).
+    Close,
 }
 
 impl Subject {
@@ -124,6 +126,7 @@ impl Subject {
             Self::Import => "Read this file into the form?",
             Self::FullScreen => "Open this document full screen?",
             Self::Unconfined => "Convert in this process, unconfined?",
+            Self::Close => "Close without saving?",
         }
     }
 }

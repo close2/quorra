@@ -785,6 +785,19 @@ impl NativeWindow for Host {
         Self::put_the_question(self, about, words);
     }
 
+    fn close_unasked(&mut self, closing: viewer_host::unsaved::Closing) {
+        match closing {
+            viewer_host::unsaved::Closing::Tab => self.close_the_front(),
+            viewer_host::unsaved::Closing::Window => self.close_the_window(),
+        }
+    }
+
+    fn stop_presenting(&mut self) {
+        if self.state.presenting.full_screen() {
+            self.present_or_stop();
+        }
+    }
+
     /// Each question is a window of its own, so none waits behind another.
     fn question_waiting(&self) -> bool {
         false

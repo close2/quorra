@@ -365,7 +365,7 @@ impl App {
             return None;
         }
         let Answer::FieldSelection(mut quads) = self.viewer.query(Query::FieldSelection {
-            at: typing.at,
+            at: self.typing_at(typing)?,
             from,
             to,
         }) else {
@@ -416,7 +416,7 @@ impl App {
             viewer_ui::chrome::popup_caret(chrome, window, typing.caret, scale)?
         } else {
             let Answer::Caret { from, to } = self.viewer.query(Query::Caret {
-                at: typing.at,
+                at: self.typing_at(typing)?,
                 offset: typing.caret,
             }) else {
                 return None;

@@ -127,6 +127,20 @@ impl Host {
                 self.say(&said);
                 true
             }
+            viewer_host::Decided::Fill(commands) => {
+                for command in commands {
+                    self.dispatch(command);
+                }
+                true
+            }
+            // The options are the placed control's own, so it is given the keyboard, which shows
+            // them on its next key; a field with none placed is said (ADR 1566).
+            viewer_host::Decided::List {
+                name, annotation, ..
+            } => {
+                self.aim(&name, annotation);
+                true
+            }
             viewer_host::Decided::Send(command) => {
                 let walked = matches!(command, Command::Focused(_));
                 self.dispatch(command);

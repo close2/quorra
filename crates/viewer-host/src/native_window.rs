@@ -38,6 +38,7 @@ use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, Viewer};
 
 use crate::trace::{Topic, Trace};
 
+mod closing;
 mod launch;
 mod placing;
 mod requests;
@@ -312,6 +313,9 @@ pub struct WindowState {
     /// front for another: carried out once the job is over, where the next arrival opens
     /// ([`NativeWindow::open_the_next`], ADR 9789).
     pub answered_during_the_print: VecDeque<(Asked, bool)>,
+    /// Whether [`Asked::Close`] is up or waiting, so that a second press of the same key or button
+    /// asks no second question (ADR 10054).
+    pub close_asked: bool,
     /// The document the last [`viewer_core::Event::FreshCopyOffered`] named, which the reader's
     /// answer copies whichever document is in front by then: the question may be one the window
     /// does not hold still (review 2470's V05, ADR 8417).
@@ -589,6 +593,7 @@ impl WindowState {
             arrivals: crate::Arrivals::new(),
             printing: None,
             answered_during_the_print: VecDeque::new(),
+            close_asked: false,
             fresh_copy_for: None,
             save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
@@ -1152,6 +1157,19 @@ pub trait NativeWindow {
             },
         );
     }
+
+    /// Whether `closing` may go ahead now: `false` where it would end work that is in no file, and
+    /// the question is put instead, whose yes comes back as [`Self::close_unasked`] (ADR 10054).
+    fn may_close(&mut self, closing: crate::unsaved::Closing) -> bool {
+        closing::may_close(self, closing)
+    }
+
+    /// Closes the document in front, or the window, whatever is unsaved: the toolkit's own act,
+    /// reached once [`Self::may_close`] let it through or the person did.
+    fn close_unasked(&mut self, closing: crate::unsaved::Closing);
+
+    /// Ends the presentation the window shows full screen, as the key that leaves it does.
+    fn stop_presenting(&mut self);
 
     /// Puts one question at `CLAUDE.md`'s *ask* level in front of the person, in this toolkit's
     /// dialogue, and hands what they answered — a dismissed dialogue answers `false` — to

@@ -6,6 +6,9 @@
 //! an edit, an undo, a redo, a typing committed or abandoned, an import with annotations and one
 //! with fields alone (§12.7.8), a §12.7.6.3 reset, a save the host could not write, and a save
 //! whose `Command::Written` arrives after the state has moved on.
+//!
+//! And an undo gives back each of those states as it stood, a reset, an import and a script's
+//! value among them, which are no edit of the log (ADR 10051).
 
 #![expect(
     clippy::panic,
@@ -26,8 +29,8 @@ use viewer_core::{
 const DOCUMENT: DocumentId = DocumentId(1);
 
 /// One page with two text fields — `name`, which states a `/V` and another `/DV`, and `other` — and
-/// a push-button whose `/A` resets the form — with `catalog` and `page` among the entries of each.
-fn form(catalog: &str, page: &str) -> Vec<u8> {
+/// a push-button whose `/A` is `action` — with `catalog` and `page` among the entries of each.
+fn form(catalog: &str, page: &str, action: &str) -> Vec<u8> {
     use std::fmt::Write as _;
 
     let bodies = [
@@ -43,8 +46,10 @@ fn form(catalog: &str, page: &str) -> Vec<u8> {
         "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (stated) /DV (default) /F 4 \
          /Rect [20 200 220 230] >>",
         "<< /Type /Annot /Subtype /Widget /FT /Tx /T (other) /F 4 /Rect [20 150 220 180] >>",
-        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (reset) /F 4 \
-         /Rect [20 20 80 50] /A << /S /ResetForm >> >>",
+        &format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (button) /F 4 \
+             /Rect [20 20 80 50] /A << {action} >> >>"
+        ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ];
     let mut out = String::from("%PDF-1.7\n");
@@ -78,6 +83,10 @@ impl Watched {
     }
 
     fn open_with(scripting: Scripting, catalog: &str, page: &str) -> Self {
+        Self::open_on(scripting, form(catalog, page, "/S /ResetForm"))
+    }
+
+    fn open_on(scripting: Scripting, bytes: Vec<u8>) -> Self {
         let mut watched = Self {
             viewer: Viewer::new(400, 400, 1.0),
             mark: false,
@@ -85,7 +94,7 @@ impl Watched {
         watched.send(Command::Scripts(scripting));
         watched.send(Command::Open {
             id: DOCUMENT,
-            bytes: form(catalog, page).into(),
+            bytes: bytes.into(),
             password: None,
             fragment: None,
         });
@@ -180,7 +189,19 @@ impl Watched {
         });
     }
 
-    /// A click on the push-button that resets the form.
+    /// What a field shows.
+    fn value(&self, name: &str) -> String {
+        let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
+            panic!("the page states a form");
+        };
+        fields
+            .into_iter()
+            .find(|field| field.name.qualified == name)
+            .and_then(|field| field.value)
+            .map_or_else(String::new, |shown| shown.text)
+    }
+
+    /// A click on the push-button, which resets the form unless it was opened with another action.
     fn press_reset(&mut self) {
         let at = self.at(50.0, 35.0);
         for action in [PointerAction::Pressed, PointerAction::Released] {
@@ -312,8 +333,8 @@ fn an_import_of_field_values_alone_is_unsaved_until_it_is_written() {
     both.is(true, "an import of a value and a note");
     both.send(Command::Undo);
     both.is(
-        true,
-        "an undo takes the note back and leaves the value (ADR 8357)",
+        false,
+        "an undo takes the import back, its value with its note (ADR 10051)",
     );
 }
 
@@ -475,4 +496,78 @@ fn a_value_a_prints_own_script_writes_is_drawn() {
         any(|event| matches!(event, Event::NeedsRender(_))),
         "the script wrote a value"
     );
+}
+
+/// ISO 32000-2 §12.7.6.3: "Upon invocation of a reset-form action, an interactive PDF processor
+/// shall reset selected interactive form fields to their default values" — and an undo of what a
+/// person typed since says nothing about them. The reset itself is a step of its own, back to what
+/// stood before it, and forward again.
+#[test]
+fn an_undo_of_a_later_edit_leaves_the_reset_before_it() {
+    let mut open = Watched::open();
+    open.fill("name", "typed");
+    open.commit("name");
+    open.press_reset();
+    assert_eq!(open.value("name"), "default");
+    open.fill("other", "later");
+    open.commit("other");
+
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    assert_eq!(open.value("name"), "default", "the reset stands");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "typed", "and is undone as one step");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    open.is(false, "every step undone");
+    for _ in 0..3 {
+        open.send(Command::Redo);
+    }
+    assert_eq!(open.value("name"), "default");
+    assert_eq!(open.value("other"), "later");
+}
+
+/// §12.7.6.4's import, of values alone and with an annotation, stands as a reset does.
+#[test]
+fn an_undo_of_a_later_edit_leaves_the_import_before_it() {
+    for data in [FIELDS.to_owned(), format!("{FIELDS} {NOTE}")] {
+        let mut open = Watched::open();
+        open.fill("other", "typed");
+        open.commit("other");
+        open.import(&data);
+        assert_eq!(open.value("other"), "imported");
+        open.fill("name", "later");
+        open.commit("name");
+
+        open.send(Command::Undo);
+        assert_eq!(open.value("other"), "imported", "{data}");
+        open.send(Command::Undo);
+        assert_eq!(open.value("other"), "typed", "{data}");
+        open.send(Command::Redo);
+        assert_eq!(open.value("other"), "imported", "{data}");
+    }
+}
+
+/// A value a button's script set is put back by an undo of something after it, and what a page's
+/// script set, which nobody asked for, is no step of its own.
+#[test]
+fn an_undo_of_a_later_edit_leaves_what_a_script_set() {
+    let mut open = Watched::open_on(
+        Scripting::Run(Arc::new(Setters)),
+        form("", "", "/S /JavaScript /JS (pressed)"),
+    );
+    open.send(Command::Presented);
+    open.fill("name", "first");
+    open.commit("name");
+    open.press_reset();
+    assert_eq!(open.value("other"), "pressed");
+    open.fill("name", "second");
+    open.commit("name");
+
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "first");
+    assert_eq!(open.value("other"), "pressed");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "first");
+    assert_eq!(open.value("other"), "");
 }

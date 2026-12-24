@@ -3,6 +3,7 @@
 
 mod archive_in_the_worker;
 mod choice_commit_audit;
+mod closing;
 mod deep_names;
 mod ef_host_route;
 mod file_select_reads;

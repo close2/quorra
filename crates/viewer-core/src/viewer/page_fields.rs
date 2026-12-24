@@ -65,11 +65,6 @@ impl PageFields {
         Some((field, field.widgets.get(which)?))
     }
 
-    /// Whether no field has a widget on this page.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.fields.is_empty()
-    }
-
     /// Whether `annotation` is a widget of a field of this page.
     pub(crate) fn holds(&self, annotation: ObjectId) -> bool {
         self.of.contains_key(&annotation)

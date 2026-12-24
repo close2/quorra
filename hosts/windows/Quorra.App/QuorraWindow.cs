@@ -335,6 +335,15 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
         return last != 0;
     }
 
+    /// <summary>The window's close button: true where it may close now, false where a question about
+    /// work that is in no file is owed instead, whose yes is owed back as a CLOSE record.</summary>
+    internal bool Closing()
+    {
+        byte may = 0;
+        Library.Check("quorra_window_closing", Native.quorra_window_closing(handle, &may));
+        return may != 0;
+    }
+
     /// <summary>The answer to a PASSWORD record: null for a prompt closed without one.</summary>
     internal void Password(ulong document, string? password) =>
         Library.Check("quorra_window_password", Native.quorra_window_password(handle, document, password));

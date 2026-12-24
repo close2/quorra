@@ -61,6 +61,9 @@ pub(crate) struct Batch {
     pub panels: Vec<viewer_host::Tab>,
     /// Whether §14.7's reading answers are wanted with this exchange (ADR 5214).
     pub reading: bool,
+    /// The page whose place in the viewport is asked after the commands, while an assistive
+    /// technology listens: a page that moved is read out again (ADR 10055).
+    pub place_of: Option<usize>,
     /// Whether Table 29's `/PageMode` and §12.3.5's collection are asked, once page one is on the
     /// screen, for the panel the document opens on (ADR 5317).
     pub presentation: bool,

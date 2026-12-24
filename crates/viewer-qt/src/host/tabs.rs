@@ -230,12 +230,19 @@ impl Host {
         std::mem::take(&mut self.arrival_due)
     }
 
+    /// Closes the document in front, once the person has said what becomes of work in no file.
+    pub(super) fn close_document(&mut self) {
+        if !self.holds_for_the_print() && self.may_close(viewer_host::unsaved::Closing::Tab) {
+            self.close_the_front();
+        }
+    }
+
     /// Closes the document in front, or the window where it is the only one.
     ///
     /// `viewer_host::documents::Close::Last` is where the two part, and the second half is the
     /// C++ side's: closing a window is `QWidget::close` and Rust never calls a Qt object, so it
     /// goes out as [`Host::closing_the_window`] on the next update (ADR 1264).
-    pub(super) fn close_document(&mut self) {
+    pub(super) fn close_the_front(&mut self) {
         if self.holds_for_the_print() {
             return;
         }
@@ -246,10 +253,8 @@ impl Host {
         self.state.showing.departures = self.state.restrictions.document();
         match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {
-                // The window goes with its last document, and its sounds with it (ADR 3329).
-                self.state.sounds.end();
-                self.state.pictures.end();
-                self.closing = true;
+                // The window goes with its last document.
+                self.close_the_window();
             }
             viewer_host::Close::Unknown => {}
             viewer_host::Close::Done { state, focused } => {
@@ -279,7 +284,21 @@ impl Host {
         }
     }
 
-    /// Whether the window should close, because the last document in it was closed.
+    /// The window goes, and its sounds with it (ADR 3329), at C++'s next look.
+    pub(super) fn close_the_window(&mut self) {
+        self.state.sounds.end();
+        self.state.pictures.end();
+        self.closing = true;
+    }
+
+    /// The window's close button: whether it closes now, or a question about work that is in no
+    /// file is put first, in any tab (ADR 10054).
+    pub(crate) fn may_close_the_window(&mut self) -> bool {
+        self.closing || self.may_close(viewer_host::unsaved::Closing::Window)
+    }
+
+    /// Whether the window should close, because the last document in it was closed or the person
+    /// answered that the work in it is not to be saved.
     ///
     /// A flag read by C++ rather than a call into it, which is this bridge's own rule:
     /// `QWidget::close` is a Qt object's method and Rust never calls one.

@@ -3,10 +3,22 @@
 //! The view state is an edit log beside the immutable `Document` (ADR 1787), so everything here
 //! changes [`Open::view`] and never the file.
 
+use std::collections::BTreeMap;
+
 use pdf_render::Point;
 use pdf_syntax::ObjectId;
 
 use super::{Done, Open};
+
+/// What the document did to its own fields beside the log of what a person did (ADR 10051).
+#[derive(Debug, Default)]
+pub(crate) struct Beside {
+    /// What moved, by how many entries of the log stood before it.
+    moved: BTreeMap<usize, pdf_model::view::MovedFields>,
+    /// Whether the command being carried out has added to the log, so that what the document did
+    /// in answer to it is undone with it.
+    logged: bool,
+}
 
 impl Open {
     /// Turns what a host asked for into what was done, or `None` where nothing was.
@@ -181,8 +193,9 @@ impl Open {
         })
     }
 
-    /// Replays the log up to the cursor onto a state that has none of it applied: the document as
-    /// it opened, with what its own scripts set then ([`Self::as_it_opens`]).
+    /// Replays the log up to the cursor onto a state that has none of it applied, putting back
+    /// after each entry what the document did to its fields there ([`Self::beside`]): what its
+    /// opening set, before the first entry, among it.
     ///
     /// Undo and redo are *replays* rather than inverses, and that is the decision: an inverse
     /// would have to remember what each edit replaced — which for a field with no `/V` is "no
@@ -191,17 +204,62 @@ impl Open {
     /// is what a person did in one sitting.
     pub(crate) fn replay(&mut self) {
         let log = std::mem::take(&mut self.log);
-        self.view.restart_fields_from(self.mark.opening.as_deref());
+        self.view.clear_all_fields();
         self.view.clear_all_additions();
         self.view.clear_all_free_text();
         self.view.clear_all_attachments();
         self.view.clear_all_rearrangements();
-        for edit in log.iter().take(self.cursor) {
+        self.move_beside(0);
+        for (at, edit) in log.iter().take(self.cursor).enumerate() {
             self.apply(edit);
+            self.move_beside(at.saturating_add(1));
         }
         self.log = log;
+        // Everything the replay moved is what the log and `beside` say already.
+        let _ = self.view.take_moved_fields();
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
+    }
+
+    /// Puts the fields where the document itself had put them after the log's first `after`
+    /// entries.
+    fn move_beside(&mut self, after: usize) {
+        if let Some(moved) = self.beside.moved.get(&after) {
+            self.view.move_fields(moved);
+        }
+    }
+
+    /// Keeps what moved the fields since the last entry and is no entry itself, beside the entry
+    /// it followed (ADR 10051).
+    ///
+    /// Undone entries stay to be redone: a script's timer writing a value is no reason for a
+    /// person to lose them.
+    fn keep_beside(&mut self) {
+        if let Some(moved) = self.view.take_moved_fields() {
+            self.beside
+                .moved
+                .entry(self.cursor)
+                .or_default()
+                .then(moved);
+        }
+    }
+
+    /// [`Self::keep_beside`] at the end of a command, as a step of its own to undo where the
+    /// command was a person's act and logged nothing.
+    ///
+    /// A button that resets the form is one gesture and undoes as one. What a commit's own scripts
+    /// or the next field's `/Fo` do in the same command goes with the commit, and what a page
+    /// turned or a timer sets off is no step, since nobody did it.
+    pub(crate) fn keep_what_the_document_did(&mut self, persons_act: bool) {
+        let logged = std::mem::take(&mut self.beside.logged);
+        if !persons_act || logged {
+            self.keep_beside();
+            return;
+        }
+        if let Some(moved) = self.view.take_moved_fields() {
+            self.log_applied(Done::Acted);
+            self.beside.moved.insert(self.cursor, moved);
+        }
     }
 
     /// Applies one entry of the log to the state the entries before it made.
@@ -307,6 +365,8 @@ impl Open {
             Done::Import { data } => {
                 let _ = self.view.place_imported(&self.document, data);
             }
+            // The whole of it is beside the entry (`Self::move_beside`).
+            Done::Acted => {}
         }
     }
 
@@ -337,11 +397,7 @@ impl Open {
         if clean {
             self.view.mark_saved();
         }
-        // Only while no entry of the log is in the state: after one, a script run again — at
-        // another level, say — sets its values over a person's, and the two are not told apart.
-        if self.cursor == 0 {
-            self.mark.opening = Some(Box::new(self.view.work()));
-        }
+        self.keep_beside();
         done
     }
 
@@ -364,6 +420,7 @@ impl Open {
         // The state is the replay of the log up to the cursor already — an undo or a redo replayed
         // it and every commit since applied its own entry — so the new entry is applied to it
         // alone (ADR 1787).
+        self.keep_beside();
         self.apply(&done);
         self.log_applied(done);
         // The page's ink depends on the values, so the display list and every readback are stale.
@@ -376,8 +433,12 @@ impl Open {
     /// which is what makes a replay of its prefix the whole of the state.
     fn log_applied(&mut self, done: Done) {
         self.log.truncate(self.cursor);
+        self.beside.moved.split_off(&self.cursor.saturating_add(1));
         self.log.push(done);
         self.cursor = self.log.len();
+        self.beside.logged = true;
+        // What moved the fields is the entry itself, which a replay applies again.
+        let _ = self.view.take_moved_fields();
     }
 
     /// Commits what was typed into one field, and logs the commit where there was one.
@@ -390,6 +451,7 @@ impl Open {
         &mut self,
         field: &pdf_model::view::QualifiedName,
     ) -> Option<pdf_model::view::Committed> {
+        self.keep_beside();
         let committed = self.view.commit_field(&self.document, field);
         if committed == pdf_model::view::Committed::Nothing {
             return None;
@@ -404,14 +466,20 @@ impl Open {
 
     /// Logs the annotations an import already placed (`Done::Import`), for
     /// [`Self::commit_field`]'s reason: the view holds them now, so the entry is logged without
-    /// being applied a second time.
+    /// being applied a second time. The field values it stated are no part of what the entry
+    /// applies, so they are kept beside it.
     pub(crate) fn log_import(&mut self, data: std::sync::Arc<pdf_model::forms_data::FormsData>) {
+        let moved = self.view.take_moved_fields();
         self.log_applied(Done::Import { data });
+        if let Some(moved) = moved {
+            self.beside.moved.insert(self.cursor, moved);
+        }
     }
 
     /// Abandons what was typed into one field since its last commit, and logs it where there was
     /// anything to abandon, answering whether there was (ADR 2756).
     pub(crate) fn abandon_field(&mut self, field: &pdf_model::view::QualifiedName) -> bool {
+        self.keep_beside();
         if !self.view.abandon_typing(&self.document, field) {
             return false;
         }

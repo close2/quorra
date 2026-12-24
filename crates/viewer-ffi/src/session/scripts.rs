@@ -126,6 +126,25 @@ impl Session {
                 0.0,
             ),
             Decided::Send(command) => (self.handle(command), ActKind::Nothing, 0.0),
+            Decided::Fill(commands) => {
+                let events = commands
+                    .into_iter()
+                    .fold(Events::new(Vec::new()), |events, command| {
+                        events.followed_by(self.handle(command))
+                    });
+                (events, ActKind::Nothing, 0.0)
+            }
+            // A drop-down's grant is the event the caller displays the list at (ADR 2791); a list
+            // box's options are on the page already.
+            Decided::List {
+                name, drops: true, ..
+            } => (
+                self.handle(Command::OpeningList {
+                    field: name.qualified,
+                }),
+                ActKind::Nothing,
+                0.0,
+            ),
             Decided::Window(act) => {
                 let (kind, by) = ActKind::of(act);
                 (Events::new(Vec::new()), kind, by)
@@ -134,7 +153,9 @@ impl Session {
                 self.said = Some(sentence);
                 (Events::new(Vec::new()), ActKind::Say, 0.0)
             }
-            Decided::Nothing => (Events::new(Vec::new()), ActKind::Nothing, 0.0),
+            Decided::List { .. } | Decided::Nothing => {
+                (Events::new(Vec::new()), ActKind::Nothing, 0.0)
+            }
         }
     }
 

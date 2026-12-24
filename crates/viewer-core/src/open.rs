@@ -398,6 +398,10 @@ pub(crate) struct Open {
     /// may be redone. A new edit truncates the tail, which is what a single log with a cursor
     /// means and what every editor does.
     pub(crate) cursor: usize,
+    /// What the document did to its own fields, by the entry of [`Self::log`] it stands after:
+    /// what its opening set, a script's value, a reset, an import's values. A replay puts each
+    /// where it stood (ADR 10051).
+    pub(crate) beside: edits::Beside,
     /// What the host has been told of the unsaved mark, and is still to say of the last save.
     pub(crate) mark: UnsavedMark,
     /// What is selected: two [`Spot`]s, each a page and an offset into that page's readback.
@@ -906,14 +910,19 @@ pub(crate) enum Done {
     /// page's annotation of the same Table 166 `/NM` (ADR 8357).
     ///
     /// Logged after `ViewState::import` placed them, as [`Self::CommitField`] is after its commit,
-    /// and replayed by `ViewState::place_imported` alone: the import's field values and template
-    /// pages are the view's as an action's are and a replay keeps them, so placing the
-    /// annotations is the whole of what a replay has to do again. The data is shared, for
+    /// and replayed by `ViewState::place_imported` alone: the import's field values are kept in
+    /// [`Open::beside`] after this entry and its template pages are the view's, so placing the
+    /// annotations is the whole of what the entry has to do again. The data is shared, for
     /// [`Self::Attach`]'s reason.
     Import {
         /// The form data, as read.
         data: Arc<pdf_model::forms_data::FormsData>,
     },
+    /// What a person set off that moved the fields and is no edit: a button's reset or import, or
+    /// a script it ran.
+    ///
+    /// A step to undo, whose whole effect is what [`Open::beside`] holds after it (ADR 10051).
+    Acted,
 }
 
 impl Done {
@@ -959,7 +968,8 @@ impl Done {
             | Self::Delete { .. }
             | Self::Move { .. }
             | Self::Resize { .. }
-            | Self::Import { .. } => None,
+            | Self::Import { .. }
+            | Self::Acted => None,
         }
     }
 
@@ -981,7 +991,8 @@ impl Done {
             | Self::Delete { .. }
             | Self::Move { .. }
             | Self::Resize { .. }
-            | Self::Import { .. } => None,
+            | Self::Import { .. }
+            | Self::Acted => None,
         }
     }
 }
@@ -1025,9 +1036,6 @@ pub(crate) struct UnsavedMark {
     pub(crate) handed: Option<Box<pdf_model::view::Work>>,
     /// The mark as the host was last told it (`Event::Dirty`); a document opens without one.
     pub(crate) told: bool,
-    /// What the document's own scripts had set before the log's first entry, which every replay of
-    /// the log starts from (ADR 9573); absent where it has run none.
-    pub(crate) opening: Option<Box<pdf_model::view::Work>>,
 }
 
 /// A whole copy's protection, held from `crate::Command::SaveFreshCopy` until it is written.
@@ -1578,6 +1586,7 @@ impl Open {
             restrictions: crate::RestrictionOverride::NONE,
             log: Vec::new(),
             cursor: 0,
+            beside: edits::Beside::default(),
             mark: UnsavedMark::default(),
             selection: None,
             pending_selection: None,

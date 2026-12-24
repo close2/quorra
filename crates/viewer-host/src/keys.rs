@@ -861,6 +861,18 @@ pub enum Decided {
     },
     /// A message to [`viewer_core`], complete from the key alone.
     Send(Command),
+    /// The field §12.5.1's focus is on is given a value: these messages, in this order.
+    Fill(Vec<Command>),
+    /// The choice field §12.5.1's focus is on shows its options (§12.7.5.4).
+    List {
+        /// The field.
+        name: FieldName,
+        /// The widget annotation the focus is on.
+        annotation: ObjectId,
+        /// Whether the list drops down, which is asked for with [`Command::OpeningList`] first; a
+        /// list box's stands on the page already.
+        drops: bool,
+    },
     /// A job the window finishes from its own state.
     Window(WindowAct),
     /// A sentence the person is owed instead of an effect.
@@ -872,9 +884,9 @@ pub enum Decided {
 /// A press that reached the page, in the order every window asks about one (ADRs 0526, 1357,
 /// 2092).
 ///
-/// First whether it presses the push-button §12.5.1's focus is on ([`crate::pressed`]) — unless
+/// First whether it operates the field §12.5.1's focus is on ([`crate::pressed`]) — unless
 /// one of the window's own controls has the keyboard — and a locked one is said rather than
-/// pressed (Table 227 bit 1, worded by [`crate::Pressed::note`] as a click on it is); then what
+/// operated (Table 227 bit 1, worded by [`crate::Pressed::note`] as a click on it is); then what
 /// the table means by it ([`meaning`]); and last the one check made before a §12.5.6.10 markup is
 /// sent: that something is selected for it to mark up, or [`SELECT_FIRST`] is said instead.
 ///
@@ -897,14 +909,7 @@ pub fn decide(
         Keyboard::Control => None,
     };
     if let Some(pressed) = focused {
-        return match pressed {
-            crate::Pressed::Activates { name, annotation } => {
-                Decided::Activate { name, annotation }
-            }
-            crate::Pressed::ReadOnly { .. } => {
-                pressed.note().map_or(Decided::Nothing, Decided::Say)
-            }
-        };
+        return operated(pressed);
     }
     match meaning(key, held, mode, waiting) {
         None => Decided::Nothing,
@@ -913,6 +918,64 @@ pub fn decide(
             Decided::Say(SELECT_FIRST.to_owned())
         }
         Some(Meaning::Send(command)) => Decided::Send(command),
+    }
+}
+
+/// What a window does about a key that operated the focused field.
+fn operated(pressed: crate::Pressed) -> Decided {
+    let said = pressed.note();
+    match pressed {
+        crate::Pressed::Activates { name, annotation } => Decided::Activate { name, annotation },
+        crate::Pressed::Turns(crate::Clicked::Toggles { name, entered, .. }) => {
+            Decided::Fill(vec![Command::Edit(Edit::SetField {
+                field: name.qualified,
+                value: entered,
+            })])
+        }
+        crate::Pressed::Selects {
+            name,
+            option,
+            commits,
+            held,
+        } => {
+            // The arrow is held for the edit alone, so that the field's Table 199 `/K` reads
+            // Adobe's `event.keyDown` true for this selection (ADRs 1762, 1786).
+            let keys = |arrows| {
+                Command::Keys(pdf_model::view::Keys {
+                    shift: held.shift,
+                    modifier: held.ctrl,
+                    arrows,
+                })
+            };
+            let field = name.qualified;
+            let mut sent = vec![
+                keys(true),
+                Command::Edit(Edit::SetField {
+                    field: field.clone(),
+                    value: viewer_core::Entered::Chosen(vec![option]),
+                }),
+                keys(false),
+            ];
+            if commits {
+                sent.push(Command::CommitField {
+                    field,
+                    by: viewer_core::Committing::Unstated,
+                });
+            }
+            Decided::Fill(sent)
+        }
+        crate::Pressed::Lists {
+            name,
+            annotation,
+            drops,
+        } => Decided::List {
+            name,
+            annotation,
+            drops,
+        },
+        crate::Pressed::Turns(_) | crate::Pressed::Stays | crate::Pressed::ReadOnly { .. } => {
+            said.map_or(Decided::Nothing, Decided::Say)
+        }
     }
 }
 

@@ -590,9 +590,9 @@ fn page_words(text: &str) -> Vec<String> {
 /// The reference's "event properties" page: `fieldFull` is true where the text does not fit —
 /// past `charLimit`, or past the room `doNotScroll` leaves — and then `changeEx` is everything the
 /// person tried to enter and `change` what fits; for a list or combo box `changeEx` is the export
-/// value of the change. A host hands a whole value, so what fits is its longest prefix within
-/// Table 232's `/MaxLen` characters and within the rectangle Table 231's `DoNotScroll` holds the
-/// field to — the prefix [`ViewState::set_field`] already accepts under that flag. Where the field
+/// value of the change. What fits is the beginning of the run entered, as much of it as Table 232's
+/// `/MaxLen` characters and the rectangle Table 231's `DoNotScroll` holds the field to leave room
+/// for — what [`ViewState::set_field`] takes (ADR 10052). Where the field
 /// is not full, a text field's `changeEx` is its change: a documented choice, since the page
 /// defines the property for text fields only where they are full.
 struct Typed {
@@ -623,7 +623,7 @@ impl Typed {
         let whole = (0, old.len());
         match field.kind {
             Some(crate::appearance::FieldKind::Text) => {
-                let (fits, _) = room(document, taking, &field, text);
+                let (fits, _) = room(document, taking, &field, (old, text));
                 let full = fits.len() < text.len();
                 // `changeEx` is everything the person tried to enter; `change` and the selection
                 // are the edit that leaves what the field takes.
@@ -679,7 +679,7 @@ impl Typed {
 ///
 /// The longest common prefix, then the longest common suffix of what follows it in each, so the
 /// range and the inserted run never overlap the prefix ([`Typed`]'s derivation, ADR 7591).
-fn edit_between(old: &str, new: &str) -> ((usize, usize), String) {
+pub(in crate::view) fn edit_between(old: &str, new: &str) -> ((usize, usize), String) {
     let old: Vec<char> = old.chars().collect();
     let new: Vec<char> = new.chars().collect();
     let prefix = old
@@ -713,30 +713,25 @@ fn edit_between(old: &str, new: &str) -> ((usize, usize), String) {
     ((start, end), inserted)
 }
 
-/// What of `text` the text field `field`, whose widgets are `taking`, takes — its longest prefix
+/// What of `new`, entered over `old`, the text field `field`, whose widgets are `taking`, takes
 /// within the rectangle Table 231's `DoNotScroll` holds the field to and within Table 232's
-/// `/MaxLen` characters — with that `/MaxLen`, where the field states one.
+/// `/MaxLen` characters, with that `/MaxLen`, where the field states one.
 fn room(
     document: &Document,
     taking: &[ObjectId],
     field: &crate::appearance::Field,
-    text: &str,
+    entered: (&str, &str),
 ) -> (String, Option<usize>) {
-    within_max_len(
-        document,
-        field,
-        super::fields::accepted(document, taking, text),
+    let limit = max_len(document, field);
+    (
+        super::fields::accepted(document, taking, entered, limit),
+        limit,
     )
 }
 
-/// `fits`, the text a field's `DoNotScroll` room took, cut to its Table 232 `/MaxLen`
-/// characters, with that `/MaxLen` where the field states one.
-fn within_max_len(
-    document: &Document,
-    field: &crate::appearance::Field,
-    mut fits: String,
-) -> (String, Option<usize>) {
-    let limit = field
+/// The Table 232 `/MaxLen` a field states.
+fn max_len(document: &Document, field: &crate::appearance::Field) -> Option<usize> {
+    field
         .chain()
         .into_iter()
         .find_map(|dictionary| document.integer_key(dictionary, "MaxLen"))
@@ -748,13 +743,7 @@ fn within_max_len(
                 crate::form::field_entry_unusable(document);
             }
             limit
-        });
-    if let Some(limit) = limit
-        && fits.chars().count() > limit
-    {
-        fits = fits.chars().take(limit).collect();
-    }
-    (fits, limit)
+        })
 }
 
 /// Whether `text` fills the text field whose widgets are `taking` to its room, which a hybrid
@@ -762,13 +751,13 @@ fn within_max_len(
 /// [`room`] takes, which is page 391's "tries to enter more content", or as many characters as
 /// Table 232's `/MaxLen`, which is page 406's "types the last allowed character". The `/MaxLen` is
 /// the interactive form's statement of the template's `maxChars`, with which §K.2 requires it to
-/// be consistent. A field that is no text field is never full. `scrolled` is what of `text` the
-/// field's `DoNotScroll` room takes, which the caller has measured already.
+/// be consistent. A field that is no text field is never full. `taken` is what of `text` the field
+/// takes, which the caller has measured already.
 pub(in crate::view) fn fills(
     document: &Document,
     taking: &[ObjectId],
     text: &str,
-    scrolled: &str,
+    taken: &str,
 ) -> bool {
     let Some(&widget) = taking.first() else {
         return false;
@@ -781,9 +770,8 @@ pub(in crate::view) fn fills(
     if field.kind != Some(crate::appearance::FieldKind::Text) {
         return false;
     }
-    let (fits, limit) = within_max_len(document, &field, scrolled.to_owned());
-    let taken = fits.chars().count();
-    taken < text.chars().count() || limit.is_some_and(|limit| taken >= limit)
+    let taken = taken.chars().count();
+    taken < text.chars().count() || max_len(document, &field).is_some_and(|limit| taken >= limit)
 }
 
 /// The export value of the option of Table 233's `/Opt` whose text a person sees is `shown`:

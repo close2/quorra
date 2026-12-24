@@ -17,6 +17,12 @@ use crate::controls;
 use super::{Host, with};
 
 impl Host {
+    /// The widget annotations a control of GTK's stands over, which say their own focus on the
+    /// accessibility bus (ADR 10055).
+    pub(crate) fn controlled(&self) -> impl Iterator<Item = pdf_syntax::ObjectId> + '_ {
+        self.placed.iter().map(|placed| placed.key.1)
+    }
+
     /// A drop-down's popover became visible (ADR 2791): the display the core granted, which runs
     /// XFA 3.3 page 392's `postOpen`, or a person asking for the list, which is taken down again
     /// and asked for, so that the list is displayed after its `preOpen` and not before.

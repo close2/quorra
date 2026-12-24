@@ -93,6 +93,36 @@ pub unsafe extern "C" fn quorra_structure_page(
     Status::Ok.code()
 }
 
+/// How many annotations a person can reach on an entry's page that no element of its tree names:
+/// every field, link and note of an untagged page, and what a tagged page's structure left out
+/// (ADR 10055).
+///
+/// **They are nodes too, numbered from `quorra_structure_page`'s count on**, in §12.5.1's tab
+/// order, so every `quorra_structure_*` function that takes a node answers about them. Each is a
+/// root of its own whose role is Table 368's `Form`, `Link` or `Annot`. A new function, so
+/// `QUORRA_ABI_VERSION` does not move.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_structure_unreached(
+    structure: *const Structure,
+    entry: usize,
+    count: *mut usize,
+) -> c_int {
+    let (Some(structure), Some(count)) = (structure.as_ref(), count.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match structure.unreached(entry) {
+        Ok(number) => {
+            *count = number;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// Which of this reader's bounds cut an entry's tree, as `QUORRA_STRUCTURE_CUT_*` bits; zero is a
 /// page read whole (ADR 8974).
 ///

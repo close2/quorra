@@ -3570,26 +3570,6 @@ impl ChoiceList {
         self
     }
 
-    /// The option an up or down arrow selects, from `selected` among `count` options, or `None`
-    /// where there are none.
-    ///
-    /// Table 199's `/K` runs when a person "modifies the selection in a scrollable list box", and
-    /// Adobe's `event.keyDown` says whether an arrow key made it (ADR 1762); the clause states no
-    /// key, so the step is this host's and the toolkits' convention (ADR 1786): one option after
-    /// the last selected, or one before the first, held at either end, the first option where
-    /// nothing is selected. An arrow selects that one option alone, a list of several included,
-    /// as a native list's arrow does.
-    #[must_use]
-    pub fn stepped(selected: &[usize], count: usize, down: bool) -> Option<usize> {
-        let last = count.checked_sub(1)?;
-        let step = if down {
-            selected.iter().max().map(|at| at.saturating_add(1))
-        } else {
-            selected.iter().min().map(|at| at.saturating_sub(1))
-        };
-        Some(step.unwrap_or(0).min(last))
-    }
-
     /// The first option to list so that `option` is among the rows [`Self::of`] shows: `first`
     /// where it already is, and otherwise the start that moves the list least.
     #[must_use]
@@ -4622,16 +4602,16 @@ mod tests {
     /// starts at the first option where nothing is selected (ADR 1786).
     #[test]
     fn an_arrow_selects_the_next_option_and_holds_at_the_ends() {
-        assert_eq!(ChoiceList::stepped(&[1], 4, true), Some(2));
-        assert_eq!(ChoiceList::stepped(&[1], 4, false), Some(0));
-        assert_eq!(ChoiceList::stepped(&[3], 4, true), Some(3));
-        assert_eq!(ChoiceList::stepped(&[0], 4, false), Some(0));
-        assert_eq!(ChoiceList::stepped(&[], 4, true), Some(0));
-        assert_eq!(ChoiceList::stepped(&[], 4, false), Some(0));
+        assert_eq!(viewer_host::stepped(&[1], 4, true), Some(2));
+        assert_eq!(viewer_host::stepped(&[1], 4, false), Some(0));
+        assert_eq!(viewer_host::stepped(&[3], 4, true), Some(3));
+        assert_eq!(viewer_host::stepped(&[0], 4, false), Some(0));
+        assert_eq!(viewer_host::stepped(&[], 4, true), Some(0));
+        assert_eq!(viewer_host::stepped(&[], 4, false), Some(0));
         // Several selected: down from the last of them, up from the first.
-        assert_eq!(ChoiceList::stepped(&[1, 2], 4, true), Some(3));
-        assert_eq!(ChoiceList::stepped(&[1, 2], 4, false), Some(0));
-        assert_eq!(ChoiceList::stepped(&[], 0, true), None);
+        assert_eq!(viewer_host::stepped(&[1, 2], 4, true), Some(3));
+        assert_eq!(viewer_host::stepped(&[1, 2], 4, false), Some(0));
+        assert_eq!(viewer_host::stepped(&[], 0, true), None);
     }
 
     /// The list scrolls only where the arrow's option has left the rows on the screen.

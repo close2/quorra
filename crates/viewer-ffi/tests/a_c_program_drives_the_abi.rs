@@ -840,7 +840,7 @@ fn what_the_window_owed(said: &str) {
     for expected in [
         // The counted kinds against the header's, and a path that names no file refused by its
         // own status rather than opened into a window that says nothing.
-        "owed kinds 24 (header 24), unknown is unknown",
+        "owed kinds 25 (header 25), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
         "window open failed: https://example.org/clip.mp4 was handed to the program hosting this \
@@ -933,6 +933,10 @@ fn what_the_window_owed(said: &str) {
          index is not of the kind this accessor reads; an unknown field: there is nothing to \
          answer with",
         "window control committed: typed is \"typed in C\" (ok)",
+        // What was typed is in no file, so the window may not close until the question is answered,
+        // and its no closes nothing (ADR 10054).
+        "window closing over typed text: may 0, \"changes made here are in no file, and \", then 1 \
+         document(s) open",
         // The measured fit: a control half the height it needs fits at a magnification `w` then
         // sends, and once every control fits `w` says so; `viewer_host::ControlFit` is the
         // arithmetic, as it is `viewer-qt`'s (ADR 2169).

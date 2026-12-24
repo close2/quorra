@@ -2341,6 +2341,51 @@ fn an_annotation_elements_click_place_is_the_annotations_own() {
     );
 }
 
+/// The node §12.5.1's focus is on takes the tree's, among the elements and among the annotations
+/// no element reaches; a focus the tree publishes no node for leaves it with the window (ADR
+/// 10055). `accesskit::TreeUpdate::focus` is what the adapter raises AT-SPI's focus event from.
+#[test]
+fn the_focused_annotations_node_takes_the_trees_focus() {
+    let annotated = |role: &str, number: u32| AccessibilityNode {
+        annotation: Some(pdf_syntax::ObjectId::new(number, 0)),
+        annotation_place: Some([10.0, 20.0, 110.0, 40.0]),
+        ..element(None, role, "named")
+    };
+    let nodes = [element(None, "P", "a paragraph"), annotated("Form", 12)];
+    let widgets = [annotated("Link", 13)];
+    let pages = [PageView {
+        widgets: &widgets,
+        ..view(&nodes, &[])
+    }];
+    let document = DocumentView {
+        window: "a window",
+        document: "a document",
+        pages: 3,
+        viewport: (800.0, 1000.0),
+        origin: (0.0, 0.0),
+        shown: &pages,
+    };
+    let on = |number: Option<u32>| {
+        let noted = [tree::PageNotes {
+            focused: number.map(|number| pdf_syntax::ObjectId::new(number, 0)),
+            ..tree::PageNotes::default()
+        }];
+        let update = tree::build_noted(&document, &noted);
+        (update.focus, node(&update, update.focus).role())
+    };
+    let clicks: Vec<NodeId> = tree::click_places(&document)
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    let [element, unreached] = clicks.as_slice() else {
+        panic!("both annotations have a place to click: {clicks:?}");
+    };
+    assert_eq!(on(Some(12)).0, *element);
+    assert_eq!(on(Some(13)), (*unreached, Role::Link));
+    assert_eq!(on(Some(14)), (NodeId(0), Role::Window));
+    assert_eq!(on(None), (NodeId(0), Role::Window));
+}
+
 /// A page whose structure a bound cut says so in its status group, one item per bound, and a
 /// disagreement between the two chains is said as a recovery (ADR 8974).
 #[test]
@@ -2353,6 +2398,7 @@ fn a_page_read_in_part_says_where_it_was_cut() {
             recovered: true,
             ..viewer_core::StructureCut::default()
         },
+        focused: None,
     }];
     let update = tree::build_noted(
         &DocumentView {

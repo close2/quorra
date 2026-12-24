@@ -2,7 +2,7 @@
 //!
 //! # Why this is here rather than in each host
 //!
-//! Publishing §14.7's tree is six questions asked of the viewer and one decision
+//! Publishing §14.7's tree is seven questions asked of the viewer and one decision
 //! about *when* to ask them, and none of it is a toolkit's. `viewer-ui` held the whole of it as
 //! a hundred and fifty lines of `access.rs` while the two native hosts published nothing at all;
 //! the moment they do, that becomes three copies of a decision — and `viewer_host`'s own founding
@@ -28,18 +28,20 @@
 use viewer_core::{Answer, Query};
 use viewer_host::answering::Answering;
 
-/// The three facts that decide whether the tree already published is still the right one.
+/// What decides whether the tree already published is still the right one: the page, the viewport,
+/// and where the page is in it.
 ///
-/// **A page turn and a resize are the only two things that change the answer**, which is what makes
-/// asking the six questions below a page-turn cost rather than a frame cost. A scroll does not: the
-/// structure of a page is the same structure wherever it sits, and the quadrilaterals move with it
-/// — which is why [`Reading`] is republished on a scroll too, and why *this* comparison is not what
-/// decides that. It decides whether the expensive half is asked for.
+/// **Every place in the tree is in the viewport's own pixels**, and an assistive technology's click
+/// is answered from the tree last published ([`crate::Act`]). So a page that moved or changed its
+/// magnification makes the tree false as surely as a page turn does: a click would land where the
+/// element was. A scroll or a zoom therefore publishes again, once for each frame that shows the
+/// page somewhere new, and only while somebody is attending (ADR 10055).
 ///
 /// The page is the *current* one rather than the list of pages on the screen, and that is
 /// deliberate: under Table 29's continuous arrangements the set of pages showing changes exactly
-/// when the current page does, because `viewer_core::layout` derives one from the other.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// when the current page does, because `viewer_core::layout` derives one from the other. Its place
+/// answers for the others' too: they are laid out from one origin and one magnification.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Showing {
     /// The page a person is on, zero-based.
     pub page: usize,
@@ -47,6 +49,9 @@ pub struct Showing {
     pub width: u32,
     /// Its height.
     pub height: u32,
+    /// The current page's place in the viewport, `[x0, y0, x1, y1]` in device pixels, or `None`
+    /// where the viewer does not say — a page whose size is not read yet.
+    pub place: Option<[f32; 4]>,
 }
 
 impl Showing {
@@ -61,6 +66,7 @@ impl Showing {
                 page: index,
                 width,
                 height,
+                place: placed(viewer, index),
             }),
             _ => None,
         }
@@ -69,7 +75,7 @@ impl Showing {
 
 /// One page of a [`Reading`], owning what the borrowed [`crate::PageView`] points at.
 ///
-/// Owned rather than borrowed because the answers come from six separate queries and each borrows
+/// Owned rather than borrowed because the answers come from seven separate queries and each borrows
 /// the viewer: a host cannot hold `Query::Reports`' slice while asking `Query::Readback`, and the
 /// bridge it publishes through is a field of the same struct the viewer is. Copying one screen's
 /// worth of notes is measured in tens of bytes; `doc/todo/31` has what the *tree* costs, which is
@@ -84,7 +90,7 @@ struct PageReading {
     bounds: [f32; 4],
     /// §14.7's elements for it, in §14.8.2.5's order.
     nodes: Vec<viewer_core::AccessibilityNode>,
-    /// Its widget annotations no element reaches (ADRs 1369, 1381).
+    /// Its annotations no element reaches (ADRs 1369, 1381, 10055).
     widgets: Vec<viewer_core::AccessibilityNode>,
     /// Which of four answers `nodes` is (ADR 1393).
     tagging: viewer_core::Tagging,
@@ -102,7 +108,7 @@ struct PageReading {
 /// Everything a host publishes for one screen, gathered from the viewer in one place.
 ///
 /// Built by [`Reading::of`] and handed to [`crate::Bridge::speak`]. It owns its strings so that it
-/// can outlive the borrows the six queries take, which is what lets a host with the viewer and the
+/// can outlive the borrows the seven queries take, which is what lets a host with the viewer and the
 /// bridge in one struct do both in one function.
 #[derive(Debug, Clone)]
 pub struct Reading {
@@ -118,14 +124,16 @@ pub struct Reading {
     origin: (f32, f32),
     /// The pages Table 29's arrangement is showing, in page order.
     shown: Vec<PageReading>,
+    /// The annotation §12.5.1's input focus is on, where the tree is to say so.
+    focused: Option<pdf_syntax::ObjectId>,
 }
 
 impl Reading {
     /// Asks the viewer everything an assistive technology is owed about this screen.
     ///
-    /// Six questions, and the *population* is the structure answer: it carries one entry per page
+    /// Seven questions, and the *population* is the structure answer: it carries one entry per page
     /// the arrangement is showing, so a page that reported nothing and read back perfectly still
-    /// gets a node saying it is there. The other five are looked up against it.
+    /// gets a node saying it is there. The other six are looked up against it.
     ///
     /// **Not on the launch path.** A host calls this after its first frame is on the screen and
     /// then only when [`Showing`] changes — `CLAUDE.md`'s startup section forbids building this on
@@ -190,7 +198,30 @@ impl Reading {
             viewport,
             origin: (0.0, 0.0),
             shown,
+            focused: match viewer.query(Query::Focus) {
+                Answer::Focus { object, .. } => Some(object),
+                _ => None,
+            },
         }
+    }
+
+    /// The same reading in a window whose toolkit has placed a control of its own over each of
+    /// `controls`.
+    ///
+    /// Such a control has the keyboard itself and the toolkit says so on the same bus, so this tree
+    /// leaves the focus with it: two objects claiming it would have a screen reader announce one
+    /// field twice (ADR 10055).
+    #[must_use]
+    pub fn beside_the_controls(
+        mut self,
+        controls: impl IntoIterator<Item = pdf_syntax::ObjectId>,
+    ) -> Self {
+        if let Some(focused) = self.focused
+            && controls.into_iter().any(|control| control == focused)
+        {
+            self.focused = None;
+        }
+        self
     }
 
     /// The same reading with the viewport placed at `origin` in the window, in device pixels.
@@ -218,11 +249,11 @@ impl Reading {
         self.shown.iter().map(|page| page.nodes.len()).sum()
     }
 
-    /// How many widget annotations no element reaches crossed, over every page on the screen.
+    /// How many annotations no element reaches crossed, over every page on the screen.
     ///
     /// Counted apart from [`Self::elements`] because they are not §14.7's elements: ADR 1369
     /// publishes them where the document states no structure tree, and ADR 1381 where a tagged
-    /// page's structure left them out.
+    /// page's structure left them out; ADR 10055 is why links and notes are among them.
     #[must_use]
     pub fn widgets(&self) -> usize {
         self.shown.iter().map(|page| page.widgets.len()).sum()
@@ -255,7 +286,7 @@ impl Reading {
     }
 
     /// What each shown page's structure answer said beside its nodes, indexed as the view's pages
-    /// are, for [`crate::tree::build_noted`] (ADRs 3993, 8974).
+    /// are, for [`crate::tree::build_noted`] (ADRs 3993, 8974, 10055).
     #[must_use]
     pub fn notes(&self) -> Vec<crate::PageNotes<'_>> {
         self.shown
@@ -263,6 +294,7 @@ impl Reading {
             .map(|page| crate::PageNotes {
                 drawn: page.drawn.as_ref(),
                 cut: page.cut,
+                focused: self.focused,
             })
             .collect()
     }
@@ -302,26 +334,37 @@ impl Reading {
 /// The whole viewport where the viewer will not say, which is the `SinglePage` case a page with no
 /// geometry can only be: two page nodes claiming the viewport would be two nodes claiming one
 /// place, and under a column the geometry is always answered.
+fn place(viewer: &dyn Answering, page: usize, viewport: (f32, f32)) -> [f32; 4] {
+    placed(viewer, page).unwrap_or([0.0, 0.0, viewport.0, viewport.1])
+}
+
+/// The same, where the viewer says.
+fn placed(viewer: &dyn Answering, page: usize) -> Option<[f32; 4]> {
+    match viewer.query(Query::PageGeometry(page)) {
+        Answer::Geometry(geometry) => Some(corners(geometry)),
+        _ => None,
+    }
+}
+
+/// A page's place in the viewport as two corners, `[x0, y0, x1, y1]` in device pixels.
+#[must_use]
 #[expect(
     clippy::cast_precision_loss,
     reason = "a raster's extent in device pixels; f32 is exact to 2^24 and no display is"
 )]
-fn place(viewer: &dyn Answering, page: usize, viewport: (f32, f32)) -> [f32; 4] {
-    match viewer.query(Query::PageGeometry(page)) {
-        Answer::Geometry(geometry) => [
-            geometry.origin.0,
-            geometry.origin.1,
-            geometry.origin.0 + geometry.width as f32,
-            geometry.origin.1 + geometry.height as f32,
-        ],
-        _ => [0.0, 0.0, viewport.0, viewport.1],
-    }
+pub fn corners(geometry: viewer_core::PageGeometry) -> [f32; 4] {
+    [
+        geometry.origin.0,
+        geometry.origin.1,
+        geometry.origin.0 + geometry.width as f32,
+        geometry.origin.1 + geometry.height as f32,
+    ]
 }
 
 /// Whether a command can have changed what §14.7's tree says, so that it must be published again.
 ///
 /// **[`Showing`] is not enough on its own, and this is the other half of the same decision.** That
-/// comparison asks whether the *page* changed; an edit changes neither the page nor the viewport,
+/// comparison asks whether the *page* changed or moved; an edit does neither,
 /// so without this a check box a person ticked — or one an assistive technology clicked itself —
 /// would go on being announced as unticked (ADR 0425). It is here rather than in a host because
 /// three hosts publish, and the third copy of a rule is where two hosts stop agreeing about it

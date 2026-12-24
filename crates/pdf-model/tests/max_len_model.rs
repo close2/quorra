@@ -3,8 +3,9 @@
 //! Table 232: `/MaxLen` is "The maximum length of the field's text, in characters." The entry
 //! states the *field's* text, so a value a host sets through [`ViewState::set_field`], a value a
 //! calculation script writes (Table 199's `/C`) and a value an FDF file imports (§12.7.8.3.2) are
-//! all cut to their first `/MaxLen` characters — the owner's answer `doc/questions/A834`, item 1,
-//! and ADR 2840. Every expected value below is the stated value's first `/MaxLen` characters.
+//! all held to `/MaxLen` characters — the owner's answer `doc/questions/A834`, item 1, and ADR
+//! 2840. A value stated whole keeps its first `/MaxLen`; characters entered into a value already
+//! there are left out before any it held is (ADR 10052).
 
 #![expect(
     clippy::expect_used,
@@ -168,4 +169,38 @@ fn a_calculated_value_is_cut_to_max_len() {
             .as_deref(),
         Some("12")
     );
+}
+
+/// The value a text field of `/MaxLen` 5 holding `ABCDE` comes to where `entered` is sent, and the
+/// sentences said.
+fn entered_over_a_full_field(entered: &str, entries: &str) -> (String, Vec<String>) {
+    let document = form_document(
+        "<< /Fields [4 0 R] >>",
+        &[&format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Code) /Rect [10 10 390 40] /V (ABCDE) \
+             /DA (/Helv 10 Tf 0 g) {entries} >>"
+        )],
+    );
+    let mut view = ViewState::of(&document);
+    view.set_field(&document, "Code", &Entered::Text(entered.to_owned()));
+    let shown = view.field_value(&document, "Code").map(|shown| shown.text);
+    (shown.expect("a text field"), view.script_reports().to_vec())
+}
+
+/// Table 232's "maximum length of the field's text" with Table 231's `DoNotScroll` beside it —
+/// "Once the field is full, no further text shall be accepted" — is about the text entered: a
+/// character typed or a run pasted before the end of a full field is what is not taken, and the
+/// field's own characters stay (ADR 10052).
+#[test]
+fn a_full_field_leaves_out_what_was_entered_and_keeps_what_it_held() {
+    // Bit 25 is `Comb`, which Table 231 admits only beside `/MaxLen`.
+    let comb = "/MaxLen 5 /Ff 16777216";
+    let (held, said) = entered_over_a_full_field("ABxCDE", comb);
+    assert_eq!(held, "ABCDE");
+    assert_eq!(said.len(), 1, "{said:?}");
+    // Two characters replaced by a paste of four leave room for two of them.
+    assert_eq!(entered_over_a_full_field("AwxyzDE", comb).0, "AwxDE");
+    // Deleting is no text entered, whatever the field holds beside its limit.
+    let (held, said) = entered_over_a_full_field("ACDE", "/MaxLen 3");
+    assert_eq!((held.as_str(), said.len()), ("ACDE", 0));
 }

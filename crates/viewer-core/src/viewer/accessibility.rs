@@ -35,7 +35,7 @@ impl Viewer {
                 let (nodes, widgets, tagging, cut) = match self.structure(open, on_screen, &fields)
                 {
                     Some((nodes, named, mut cut)) => {
-                        let widgets = self.unreached_widgets(open, on_screen, &fields, &named);
+                        let widgets = self.unreached_annotations(open, on_screen, &fields, &named);
                         cut.options |= fields.options_cut();
                         cut.field_text |= fields.text_cut();
                         let tagging = if !structured {
@@ -52,7 +52,7 @@ impl Viewer {
                     // widgets are reached by nothing whatever the interpreter says.
                     None if !structured => (
                         Vec::new(),
-                        self.unreached_widgets(open, on_screen, &fields, &BTreeSet::new()),
+                        self.unreached_annotations(open, on_screen, &fields, &BTreeSet::new()),
                         crate::Tagging::Untagged,
                         crate::StructureCut {
                             options: fields.options_cut(),
@@ -199,33 +199,32 @@ impl Viewer {
         })
     }
 
-    /// The page's widget annotations that no published element names, as
-    /// [`PageStructure::widgets`] states them: every one on an untagged page, and on a tagged page
-    /// each one no element's §14.7.5.3 object reference reached.
+    /// The page's annotations that no published element names, as [`PageStructure::widgets`] states
+    /// them: every one a person can reach on an untagged page, and on a tagged page each one no
+    /// element's §14.7.5.3 object reference reached.
     ///
     /// **What a person must be able to reach is decided by what the page lets them do, not by
     /// whether the producer tagged it.** §12.5.1 makes an annotation something "the user activates
     /// … by clicking it", and ADR 0425 made that one definition for the mouse and for an assistive
-    /// technology; a field on an untagged page is exactly as interactive as one on a tagged page.
-    /// What tagging adds is a *reading order*, and nothing here is one: the order is §12.5.1's
-    /// tab order, which the page states for its annotations (Table 31's `/Tabs`) or which its
-    /// default derives, and the name is Table 226's `/TU` — "\[a]n alternative field name that
-    /// shall be used in place of the actual field name wherever the field shall be identified in
-    /// the user interface" — or the §12.7.4.2 name where there is none. ADR 1369.
+    /// technology; a field or a link on an untagged page is exactly as interactive as one on a
+    /// tagged page. What tagging adds is a *reading order*, and nothing here is one: the order is
+    /// §12.5.1's tab order, which the page states for its annotations (Table 31's `/Tabs`) or which
+    /// its default derives. ADRs 1369 and 10055.
     ///
-    /// **A tagged page's structure may leave a widget out, and the widget is still there.** Table
+    /// **A tagged page's structure may leave an annotation out, and it is still there.** Table
     /// 368's "\[i]n a tagged PDF, Form shall be used for each PDF widget annotation that belongs to
     /// the real content of the document" binds the producer; where one did not, the field is still
     /// §12.5.1's interactive content, and nothing in §14.7 lets a reader withhold what the page
     /// lets a person do. `named` is every object the page's published elements name through
-    /// §14.7.5.3's `/OBJR` or Table 357's `/StmOwn`, so a widget is offered here exactly when no
-    /// node already offers it — never twice, and never given a place in the structure's reading
+    /// §14.7.5.3's `/OBJR` or Table 357's `/StmOwn`, so an annotation is offered here exactly when
+    /// no node already offers it — never twice, and never given a place in the structure's reading
     /// order it does not state. ADR 1381.
     ///
-    /// §12.5.3's `Hidden` and `NoView` decide whether a widget is offered at all, as they decide
-    /// whether a click reaches it; a read-only field's widget is offered, since Table 227 withholds
-    /// only the pointer's response from it and a person still reads it (ADR 3413).
-    fn unreached_widgets(
+    /// §12.5.3's flags decide whether an annotation is offered at all, as they decide whether a
+    /// click reaches it (`pdf_model::view::annotation_present`); a read-only field's widget is
+    /// offered, since Table 227 withholds only the pointer's response from it and a person still
+    /// reads it (ADR 3413).
+    fn unreached_annotations(
         &self,
         open: &Open,
         on_screen: &crate::open::OnScreen,
@@ -235,64 +234,160 @@ impl Viewer {
         let Some(page_id) = on_screen.object.id else {
             return Vec::new();
         };
-        if fields.is_empty() {
+        let left_out: Vec<ObjectId> =
+            pdf_model::tab_order::order(&open.document, &open.view, &on_screen.object, page_id)
+                .into_iter()
+                .filter(|annotation| {
+                    !named.contains(annotation)
+                        && pdf_model::view::annotation_present(
+                            &open.document,
+                            *annotation,
+                            &open.view,
+                        )
+                })
+                .collect();
+        if left_out.is_empty() {
             return Vec::new();
         }
-        let languages =
-            pdf_model::structure::annotation_languages(&open.document, &on_screen.object.dict);
+        let referenced = referenced_objects(open, &on_screen.object);
+        let links: BTreeMap<ObjectId, pdf_model::link::Link> =
+            pdf_model::link::links(&open.document, &on_screen.object)
+                .into_iter()
+                .filter_map(|link| Some((link.id?, link)))
+                .collect();
+        // Sorted for the first link with no `/Contents`, which many pages have none of.
+        let text = std::cell::OnceCell::new();
+        let covered = |link: &pdf_model::link::Link, rect: [f32; 4]| {
+            text.get_or_init(|| open.readback(on_screen.page).map(PlacedText::of))
+                .as_ref()?
+                .inside_link(&on_screen.object, link, rect)
+        };
         // §14.9.2.3: the catalog's `/Lang` is "the default natural language for all text in the
         // document", and no element stands between it and these.
         let default = pdf_model::structure::document_language(&open.document);
-        let order =
-            pdf_model::tab_order::order(&open.document, &open.view, &on_screen.object, page_id);
-        order
-            .iter()
-            .filter(|annotation| {
-                !named.contains(*annotation)
-                    && pdf_model::view::annotation_present(&open.document, **annotation, &open.view)
-            })
+        left_out
+            .into_iter()
             .filter_map(|annotation| {
-                let (field, widget) = fields.widget(*annotation)?;
-                // Where §12.7.4.3's layout placed each character, for the platform's text
-                // interface (ADR 1501).
-                let value = fields.value(field);
-                let value_lines = value
-                    .as_ref()
-                    .filter(|value| !value.text.is_empty())
-                    .and_then(|value| {
-                        let glyphs = open.view.field_glyphs(&open.document, *annotation)?;
-                        Some(crate::accessibility::value_lines(
-                            &value.text,
-                            &glyphs,
-                            |rect| self.device_rect(open, on_screen.page, rect),
-                        ))
-                    })
-                    .unwrap_or_default();
-                Some(crate::AccessibilityNode {
-                    role: "Form".to_owned(),
-                    // §14.8.4.7.2's widget type, which is what this node is whatever namespace a
-                    // tagged page's elements are in: no element stated it (ADR 1369).
-                    standard: Ok(pdf_model::structure::StandardType::Form),
-                    name: field.name.shown().into_owned(),
-                    // An empty identifier is §14.9.2.2's statement that the language is unknown,
-                    // so it stands before the default and is carried as none.
-                    language: languages
-                        .get(annotation)
-                        .or(default.as_ref())
-                        .filter(|tag| !tag.is_empty())
-                        .cloned(),
-                    bounds: self.device_rect(open, on_screen.page, widget.rect),
-                    control: fields.control(*annotation),
-                    field_flags: fields.flags(field),
-                    value,
-                    value_lines,
-                    annotation: Some(*annotation),
-                    // A widget states no `/QuadPoints`: its rectangle is where a click lands.
-                    annotation_place: self.device_rect(open, on_screen.page, widget.rect),
-                    ..crate::AccessibilityNode::blank()
-                })
+                // An empty identifier is §14.9.2.2's statement that the language is unknown, so it
+                // stands before the default and is carried as none.
+                let language = referenced
+                    .languages
+                    .get(&annotation)
+                    .or(default.as_ref())
+                    .filter(|tag| !tag.is_empty())
+                    .cloned();
+                let node = self
+                    .widget_node(open, on_screen, fields, annotation)
+                    .or_else(|| {
+                        let link = links.get(&annotation);
+                        let named = Naming {
+                            link,
+                            covered: &covered,
+                            page: page_id,
+                        };
+                        self.annotation_node(open, on_screen.page, &referenced, &named, annotation)
+                    })?;
+                Some(crate::AccessibilityNode { language, ..node })
             })
             .collect()
+    }
+
+    /// A widget annotation as the control it is, named by Table 226's `/TU` — "\[a]n alternative
+    /// field name that shall be used in place of the actual field name wherever the field shall be
+    /// identified in the user interface" — or by the §12.7.4.2 name where there is none.
+    ///
+    /// `None` for an annotation that is no field's widget.
+    fn widget_node(
+        &self,
+        open: &Open,
+        on_screen: &crate::open::OnScreen,
+        fields: &PageFields,
+        annotation: ObjectId,
+    ) -> Option<crate::AccessibilityNode> {
+        let (field, widget) = fields.widget(annotation)?;
+        // Where §12.7.4.3's layout placed each character, for the platform's text
+        // interface (ADR 1501).
+        let value = fields.value(field);
+        let value_lines = value
+            .as_ref()
+            .filter(|value| !value.text.is_empty())
+            .and_then(|value| {
+                let glyphs = open.view.field_glyphs(&open.document, annotation)?;
+                Some(crate::accessibility::value_lines(
+                    &value.text,
+                    &glyphs,
+                    |rect| self.device_rect(open, on_screen.page, rect),
+                ))
+            })
+            .unwrap_or_default();
+        Some(crate::AccessibilityNode {
+            role: "Form".to_owned(),
+            // §14.8.4.7.2's widget type, which is what this node is whatever namespace a
+            // tagged page's elements are in: no element stated it (ADR 1369).
+            standard: Ok(pdf_model::structure::StandardType::Form),
+            name: field.name.shown().into_owned(),
+            bounds: self.device_rect(open, on_screen.page, widget.rect),
+            control: fields.control(annotation),
+            field_flags: fields.flags(field),
+            value,
+            value_lines,
+            annotation: Some(annotation),
+            // A widget states no `/QuadPoints`: its rectangle is where a click lands.
+            annotation_place: self.device_rect(open, on_screen.page, widget.rect),
+            ..crate::AccessibilityNode::blank()
+        })
+    }
+
+    /// Any other annotation: §12.5.6.5's link as Table 368's `Link`, and the rest as its `Annot`.
+    ///
+    /// **Its name is its `/Contents`**, which §14.9.3 makes an annotation's alternate description.
+    /// A link without one is called by the page's text inside its activation region, which is what
+    /// a person who sees the page is offered to click, then by the URI it opens; the standard names
+    /// no such fallback, so both are this reader's choice, and a link with none of the three is
+    /// published with its role alone. Any other annotation without one is called by its subtype,
+    /// which is the one thing the file says it is. ADR 10055.
+    ///
+    /// `None` for a widget no field holds, which a click does nothing to, and for a popup, whose
+    /// text is its parent's.
+    fn annotation_node(
+        &self,
+        open: &Open,
+        page: usize,
+        referenced: &Referenced,
+        named: &Naming<'_>,
+        annotation: ObjectId,
+    ) -> Option<crate::AccessibilityNode> {
+        let rect = *referenced.places.get(&annotation)?;
+        let bounds = self.device_rect(open, page, rect);
+        let stated = referenced.contents.get(&annotation).cloned();
+        let (role, standard, name) = if let Some(link) = named.link {
+            let name = stated
+                .or_else(|| (named.covered)(link, rect))
+                .or_else(|| opened_uri(link))
+                .unwrap_or_default();
+            ("Link", pdf_model::structure::StandardType::Link, name)
+        } else {
+            // not a repair: an annotation stating no subtype has no name of its own to give.
+            let subtype = subtype(open, named.page, annotation).unwrap_or_default();
+            if matches!(subtype.as_str(), "Widget" | "Popup") {
+                return None;
+            }
+            (
+                "Annot",
+                pdf_model::structure::StandardType::Annotation,
+                stated.unwrap_or(subtype),
+            )
+        };
+        let narrowed = referenced.narrowed.get(&annotation).copied();
+        Some(crate::AccessibilityNode {
+            role: role.to_owned(),
+            standard: Ok(standard),
+            name,
+            bounds,
+            annotation: Some(annotation),
+            annotation_place: narrowed.map_or(bounds, |rect| self.device_rect(open, page, rect)),
+            ..crate::AccessibilityNode::blank()
+        })
     }
 
     /// One page's elements, as [`crate::AccessibilityNode`]s indexed within that page.
@@ -308,9 +403,9 @@ impl Viewer {
     /// several of those walks behind one question.
     ///
     /// Answered beside the elements: every object their own content items name, which is what
-    /// [`Self::unreached_widgets`] reads to offer a widget no element reached, and which bounds cut
-    /// the walk that found them (ADR 8974). `None` while the page is not yet interpreted, when
-    /// none of the three can be known.
+    /// [`Self::unreached_annotations`] reads to offer an annotation no element reached, and which
+    /// bounds cut the walk that found them (ADR 8974). `None` while the page is not yet
+    /// interpreted, when none of the three can be known.
     fn structure(
         &self,
         open: &Open,
@@ -489,8 +584,8 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
     }
 }
 
-/// Table 166's `/Contents` of each annotation the page's own `/Annots` lists, as this view shows
-/// it: the text a person retyped where they retyped one, else the file's.
+/// Table 166's `/Contents` of each annotation the page's own `/Annots` lists and of each this
+/// session added, as this view shows it: the text a person retyped where they retyped one, else the file's.
 ///
 /// §14.9.3 makes the entry the annotation's alternate description (see
 /// `crate::accessibility::finish`). Decoded as §7.9.2.2's text string, its language escapes taken
@@ -499,15 +594,22 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
 fn annotation_contents(open: &Open, shown: &pdf_model::Page) -> BTreeMap<ObjectId, String> {
     let mut out = BTreeMap::new();
     let entry = pdf_model::page_annots(&open.document, &shown.dict);
-    let Some(array) = entry.as_array() else {
-        return out;
-    };
-    for object in array.iter().filter_map(pdf_syntax::Object::as_reference) {
+    let added: BTreeMap<ObjectId, &pdf_syntax::Dictionary> = open
+        .view
+        .added_on(shown.id)
+        .map(|added| (added.id, &added.dict))
+        .collect();
+    let listed = entry
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(pdf_syntax::Object::as_reference);
+    for object in listed.chain(added.keys().copied()) {
         let text = if let Some(retyped) = open.view.annotation(object).contents {
             retyped.to_owned()
         } else {
             let stated = open.document.get(object);
-            let Some(dict) = stated.as_dict() else {
+            let Some(dict) = added.get(&object).copied().or_else(|| stated.as_dict()) else {
                 continue;
             };
             let pdf_syntax::Object::String(bytes) = open.document.get_key(dict, "Contents") else {
@@ -550,14 +652,7 @@ fn narrowed_links(
         let Some(first) = link.region.first() else {
             continue;
         };
-        let xs = [first[0], first[2], first[4], first[6]];
-        let ys = [first[1], first[3], first[5], first[7]];
-        let bounding = [
-            xs.into_iter().fold(f32::INFINITY, f32::min),
-            ys.into_iter().fold(f32::INFINITY, f32::min),
-            xs.into_iter().fold(f32::NEG_INFINITY, f32::max),
-            ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
-        ];
+        let bounding = bounding(first);
         if bounding != link.rect {
             narrowed.insert(id, bounding);
         }
@@ -581,6 +676,131 @@ struct Referenced {
     languages: BTreeMap<ObjectId, String>,
     /// §14.9.3's alternate description of each annotation the page lists ([`annotation_contents`]).
     contents: BTreeMap<ObjectId, String>,
+}
+
+/// What an annotation that is no field's widget is named from beside its `/Contents`.
+struct Naming<'a> {
+    /// The annotation read as §12.5.6.5's link, where it is one.
+    link: Option<&'a pdf_model::link::Link>,
+    /// The page's text a link covers where the page shows it ([`PlacedText::inside_link`]).
+    covered: &'a dyn Fn(&pdf_model::link::Link, [f32; 4]) -> Option<String>,
+    /// The page's own object.
+    page: ObjectId,
+}
+
+/// A page's glyphs by where they are, for the text each of its links covers.
+///
+/// Sorted once and searched for each link: a contents page holds hundreds of links over thousands of
+/// glyphs, and the tree is built for every frame that shows the page somewhere new.
+struct PlacedText<'a> {
+    text: &'a str,
+    /// Each glyph §8.11 shows, as its centre in the display list's space, its place in the order
+    /// the page drew them and its bytes of `text`; lowest centre first.
+    glyphs: Vec<((f32, f32), usize, std::ops::Range<usize>)>,
+}
+
+impl<'a> PlacedText<'a> {
+    fn of(readback: &'a crate::open::Readback) -> Self {
+        let hidden = crate::select::Hidden::of(&readback.text, &readback.placed);
+        let mut glyphs: Vec<_> = readback
+            .placed
+            .iter()
+            .enumerate()
+            .filter(|(_, glyph)| !hidden.hides(glyph.span.start))
+            .map(|(order, glyph)| (centre(&glyph.quad), order, glyph.span.clone()))
+            .collect();
+        glyphs.sort_by(|(a, ..), (b, ..)| a.1.total_cmp(&b.1));
+        Self {
+            text: &readback.text,
+            glyphs,
+        }
+    }
+
+    /// The text a link's activation region covers: each glyph whose centre it holds, in the order
+    /// the page drew them, with a space between two that are not neighbours in the text. `None`
+    /// where it covers none.
+    ///
+    /// `rect` is where the page shows the annotation: a link a person moved is read at that
+    /// rectangle, because its `/QuadPoints` are where the file put it (ADR 8165).
+    #[expect(
+        clippy::float_cmp,
+        reason = "identity, not arithmetic: both are one entry of one file, so unequal means moved"
+    )]
+    fn inside_link(
+        &self,
+        page: &pdf_model::Page,
+        link: &pdf_model::link::Link,
+        rect: [f32; 4],
+    ) -> Option<String> {
+        let parts: Vec<[f32; 4]> = if link.rect == rect {
+            link.region.iter().map(bounding).collect()
+        } else {
+            vec![rect]
+        };
+        // By the order drawn, so that a glyph two quadrilaterals share is taken once.
+        let mut covered = BTreeMap::new();
+        for part in parts {
+            let part = display_box(page, part);
+            let first = self.glyphs.partition_point(|(at, ..)| at.1 < part[1]);
+            covered.extend(
+                self.glyphs
+                    .iter()
+                    .skip(first)
+                    .take_while(|(at, ..)| at.1 <= part[3])
+                    .filter(|(at, ..)| inside(part, *at))
+                    .map(|(_, order, span)| (*order, span)),
+            );
+        }
+        let mut said = String::new();
+        let mut previous: Option<usize> = None;
+        for span in covered.into_values() {
+            if previous.is_some_and(|end| end != span.start) && !said.ends_with(char::is_whitespace)
+            {
+                said.push(' ');
+            }
+            said.push_str(self.text.get(span.clone()).unwrap_or_default());
+            previous = Some(span.end);
+        }
+        let said = said.trim();
+        (!said.is_empty()).then(|| said.to_owned())
+    }
+}
+
+/// Table 166's `/Subtype` of an annotation of the page, one this session added included.
+fn subtype(open: &Open, page: ObjectId, annotation: ObjectId) -> Option<String> {
+    let of = |dict: &pdf_syntax::Dictionary| {
+        open.document
+            .get_key(dict, "Subtype")
+            .as_name()
+            .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+    };
+    open.view
+        .added_on(Some(page))
+        .find(|added| added.id == annotation)
+        .map_or_else(
+            || open.document.get(annotation).as_dict().and_then(of),
+            |added| of(&added.dict),
+        )
+}
+
+/// The URI a link opens, where §12.6.4.8's action is among what activating it performs.
+fn opened_uri(link: &pdf_model::link::Link) -> Option<String> {
+    link.actions.iter().find_map(|action| match action {
+        pdf_model::action::Action::Uri(uri) if !uri.uri.is_empty() => Some(uri.uri.clone()),
+        _ => None,
+    })
+}
+
+/// The rectangle a quadrilateral lies in, `[x0, y0, x1, y1]` in its own space.
+fn bounding(quad: &[f32; 8]) -> [f32; 4] {
+    let xs = [quad[0], quad[2], quad[4], quad[6]];
+    let ys = [quad[1], quad[3], quad[5], quad[7]];
+    [
+        xs.into_iter().fold(f32::INFINITY, f32::min),
+        ys.into_iter().fold(f32::INFINITY, f32::min),
+        xs.into_iter().fold(f32::NEG_INFINITY, f32::max),
+        ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
+    ]
 }
 
 /// The centre of a glyph's quadrilateral, in the display list's space.

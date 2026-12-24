@@ -717,6 +717,8 @@ private:
     /// has no thread to read a thousand of them on. Pumping through the event loop rather than in
     /// a loop here is what keeps the window painting while a 1023-page document is searched.
     void pumpSearch();
+    /// Gives the keyboard to the placed control a click or a key aimed it at, where one was.
+    void aimTheKeyboard();
     /// Runs ISO 32000-2 §12.4.4.1's clock at whatever interval the host asks for, or stops it.
     ///
     /// The interval is `viewer_host::Clock`'s and not this window's: a still page wants a tick
@@ -780,6 +782,7 @@ private:
 protected:
     /// What a key means is `src/keys.rs`'s, so this carries the `Qt::Key` number and no meaning.
     void keyPressEvent(QKeyEvent* event) override;
+    void closeEvent(QCloseEvent* event) override;
     /// Takes Tab from the page before Qt's own focus chain can, for §12.5.1's walk (ADR 1357),
     /// and tells the core of the pointer over a placed control (ADR 1752).
     bool eventFilter(QObject* watched, QEvent* event) override;
