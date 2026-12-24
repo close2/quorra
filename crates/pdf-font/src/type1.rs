@@ -89,6 +89,7 @@ mod followed_tests;
 mod matrix;
 #[path = "type1_to_cff.rs"]
 mod to_cff;
+pub(crate) use to_cff::written as cid_keyed_layout;
 pub use to_cff::{MOST_GLYPHS, as_cid_keyed_cff};
 
 /// A parsed Type 1 font program.

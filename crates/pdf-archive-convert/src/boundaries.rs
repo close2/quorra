@@ -373,7 +373,7 @@ fn states(document: &Document, page: &Page, key: &str) -> Option<ObjectId> {
     }
     let mut node = page.dict.clone();
     let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
-    for _ in 0..MAX_ANCESTRY {
+    for _ in 0..pdf_model::page_tree_edit::MAX_PAGE_DEPTH {
         let at = node.get("Parent").and_then(Object::as_reference)?;
         if !seen.insert(at) {
             return None;
@@ -394,12 +394,6 @@ fn states(document: &Document, page: &Page, key: &str) -> Option<ObjectId> {
 /// So the bleed, trim and art boxes are read from the page object alone, and a page stating none
 /// of them has §14.11.2.1's default rather than an ancestor's value.
 const INHERITABLE: [&str; 2] = ["MediaBox", "CropBox"];
-
-/// How far up §7.7.3.2's page tree an inheritable entry is looked for.
-///
-/// `pdf_syntax::Limits::DEFAULT`'s `max_depth`, which is the depth the parser admitted the tree
-/// at: a `/Parent` chain longer than that is one no page in the document was read through.
-const MAX_ANCESTRY: usize = 256;
 
 /// The page's dictionary with the two inheritable boundaries written into it.
 ///

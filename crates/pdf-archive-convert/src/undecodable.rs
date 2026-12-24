@@ -399,7 +399,7 @@ fn role_of(
 /// in where its profile cannot be read, 3 or 4, and `None` where it is neither or the stream
 /// states an `/Alternate` other than that device space (Table 65).
 pub(super) fn profile_family(document: &Document, dict: &Dictionary) -> Option<u8> {
-    let (components, device): (u8, &[u8]) = match document.get_key(dict, "N").as_integer()? {
+    let (components, device): (u8, &[u8]) = match document.get_key(dict, "N").as_integral()? {
         3 => (3, b"DeviceRGB"),
         4 => (4, b"DeviceCMYK"),
         _ => return None,

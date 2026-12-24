@@ -254,7 +254,7 @@ fn greatest_stated_key(document: &Document) -> Result<Option<i64>, Because> {
             return Err(Because::NotBuiltYet(KEYS_TOO_MANY));
         }
         for key in ["StructParents", "StructParent"] {
-            if let Some(value) = document.get_key(dict, key).as_integer() {
+            if let Some(value) = document.get_key(dict, key).as_integral() {
                 greatest = Some(greatest.map_or(value, |held| held.max(value)));
             }
         }
@@ -389,7 +389,7 @@ impl Rebuilt {
             let Some(dict) = value.as_dict() else {
                 continue;
             };
-            let stated = document.get_key(dict, "StructParents").as_integer();
+            let stated = document.get_key(dict, "StructParents").as_integral();
             let array: Vec<Object> = stated
                 .and_then(|key| entries.get(&key))
                 .and_then(|entry| document.resolve(entry).as_array().map(<[Object]>::to_vec))
@@ -428,7 +428,7 @@ impl Rebuilt {
             let Some(dict) = value.as_dict() else {
                 continue;
             };
-            let stated = document.get_key(dict, "StructParent").as_integer();
+            let stated = document.get_key(dict, "StructParent").as_integral();
             if claimants.named_by(document, stated.and_then(|key| entries.get(&key))) {
                 continue;
             }

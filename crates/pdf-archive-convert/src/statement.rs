@@ -633,6 +633,62 @@ pub(super) fn unmapped_entries(
     Ok(())
 }
 
+/// Appends one entry per font written from the outlines this viewer drew, the loss
+/// [`super::Loss::ProgramRedrawn`], to a statement's `text`, the first numbered `index` from zero,
+/// or the bound it would pass (ADR 9903).
+///
+/// Each entry names the font as the source and the archive state it and what of it the archive
+/// holds, the facts the report's line and `xmpMM:History` name it by.
+pub(super) fn redrawn_entries(
+    out: &mut String,
+    target: Target,
+    index: usize,
+    fonts: &[super::RedrawnFont],
+) -> Result<(), &'static str> {
+    const SITE: &str = super::config::STATED_FONTS;
+    let requirement = table::requirements().find(|requirement| requirement.id == SITE);
+    let citation = requirement
+        .and_then(|requirement| requirement.clauses.citation(target))
+        .unwrap_or_default();
+    let asks = requirement.map_or("", |requirement| requirement.asks);
+    for (offset, font) in fonts.iter().enumerate() {
+        if out.len() > MOST_STATEMENT_BYTES || font.font.len() > MOST_STATEMENT_BYTES {
+            return Err(STATEMENT_TOO_LONG);
+        }
+        let object = font.object.map_or_else(
+            || "none; it stood inside a resource dictionary".to_owned(),
+            |id| format!("{} {} R", id.number, id.generation),
+        );
+        let gone = if font.stand_in {
+            "the source holds no program that can be read, and the outlines are those of the face \
+             this viewer drew in its place"
+        } else {
+            "the producer's program and its hinting are gone"
+        };
+        // Writing into a `String` cannot fail, so the `write!` result is discarded deliberately.
+        let _ = write!(
+            out,
+            "\n{}. Requirement: {SITE} ({citation})\n   Asks: {asks}\n   Loss: program-redrawn, \
+             the font's program is built from the outlines this viewer drew, one glyph for each \
+             character shown, at the source's widths and with its text; {gone}\n   Font: {}\n   \
+             Object: {object}\n   Written as: {}\n   Glyphs: {}, of which {} state a \
+             character\n",
+            index.saturating_add(offset).saturating_add(1),
+            escaped(&font.font),
+            escaped(&font.written),
+            font.glyphs,
+            font.characters,
+        );
+        if !font.readings.is_empty() {
+            let _ = writeln!(out, "   Beside it: {}", font.readings.words());
+        }
+    }
+    if out.len() > MOST_STATEMENT_BYTES {
+        return Err(STATEMENT_TOO_LONG);
+    }
+    Ok(())
+}
+
 /// The one line the `content-as-drawn` loss is described by on the page.
 const RUN_LOSS: &str = "the content stream held a run of characters ISO 32000-2 7.2.3 makes one \
      token and 7.3.3 spells as no number, and the number this viewer draws for it is written in its \

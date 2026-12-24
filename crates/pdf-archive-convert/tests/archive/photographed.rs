@@ -11,7 +11,7 @@
 //! `text-as-image`, both shipped profiles carry it, and a page whose text a reader can extract is
 //! never photographed.
 use super::annotation_flags::shipped;
-use super::{ArchivePlan, decision, holds, plan_from, written};
+use super::{ArchivePlan, decision, holds, written};
 use super::{Conforming, Decision, Level, Target, a_supplied_font, conversion, convert_with_plan};
 use pdf_archive::Verdict;
 use pdf_archive_convert::{Authorisations, Loss};
@@ -387,16 +387,13 @@ pub(super) fn printing(profile: &str, target: Target) -> ArchivePlan {
 /// kept as its picture under that profile: the output conforms and draws what the source drew
 /// (ADR 9870).
 pub(super) fn assert_pictured(source: &[u8], target: Target, row: &str) {
-    let text = pdf_archive_convert::profiles::named("at-least-a-scan")
-        .expect("a shipped profile")
-        .text;
-    let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
-    let plan = ArchivePlan {
-        authorised: config.everywhere(),
-        stopped: config.stopped(target),
-        ..plan_from(text, target)
-    };
-    let (report, output) = convert_with_plan(source, &plan);
+    assert_pictured_by(source, &shipped("at-least-a-scan", target), row);
+}
+
+/// [`assert_pictured`] under `plan`.
+pub(super) fn assert_pictured_by(source: &[u8], plan: &ArchivePlan, row: &str) {
+    let target = plan.target;
+    let (report, output) = convert_with_plan(source, plan);
     let Decision::Authorised { losses, .. } = decision(&report, row) else {
         panic!("{target}: {row}: {:?}", decision(&report, row));
     };

@@ -279,7 +279,9 @@ impl Rewriter<'_> {
             if let Object::Dictionary(dict) = item
                 && super::needs_flags(self.document, dict)
             {
-                dict.insert(Name::new(&b"F"[..]), Object::Integer(PRINT));
+                let flags = self.document.get_key(dict, "F").as_integral();
+                let flags = Object::Integer(flags.unwrap_or(PRINT));
+                dict.insert(Name::new(&b"F"[..]), flags);
                 count(applied, Rewrite::AnnotationFlags);
                 changed = true;
             }
@@ -305,10 +307,13 @@ impl Rewriter<'_> {
             // §12.5.3 makes the entry "an integer interpreted as one-bit flags", so a value that
             // is not one states no flags at all and is written over by the same rule as an absent
             // entry. Where the annotation does state flags, they are its producer's and stay:
-            // the second sentence of section 6.3.2 is a row of its own and not this one.
+            // the second sentence of section 6.3.2 is a row of its own and not this one. A real
+            // of integral value states the integer it spells, which is what is written.
             && self.document.get_key(out, "F").as_integer().is_none()
         {
-            out.insert(Name::new(&b"F"[..]), Object::Integer(PRINT));
+            let flags = self.document.get_key(out, "F").as_integral();
+            let flags = Object::Integer(flags.unwrap_or(PRINT));
+            out.insert(Name::new(&b"F"[..]), flags);
             count(applied, Rewrite::AnnotationFlags);
             changed = true;
         }

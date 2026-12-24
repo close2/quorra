@@ -149,7 +149,7 @@ pub(super) fn restated(
                 let old = collection(document, &used);
                 let new = collection(document, &stated);
                 let vertical =
-                    matches!(document.get_key(&cmap.dict, "WMode").as_integer(), Some(1));
+                    matches!(document.get_key(&cmap.dict, "WMode").as_integral(), Some(1));
                 if (old.is_none() || old != new)
                     && !unread(document, descendant, &old, &new, vertical)
                     && !program_states(document, descendant, &new)

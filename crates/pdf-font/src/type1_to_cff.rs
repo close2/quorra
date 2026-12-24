@@ -172,7 +172,7 @@ fn translated(program: &Program, glyph: u16) -> Result<Vec<u8>, Type1Error> {
 /// Every offset is a five-byte integer, so each DICT's length is known before any offset is and
 /// the layout is computed once (the note's own way out of the circularity, as
 /// `crate::embed::cff`'s subsets take it).
-fn written(
+pub(crate) fn written(
     name: &[u8],
     system: &SystemInfo,
     charstrings: &[Vec<u8>],

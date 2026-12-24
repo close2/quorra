@@ -715,7 +715,8 @@ fn a_font_row_that_names_no_picture_keeps_its_page_beside_an_annotation_a_pictur
         ),
     );
     for source in [alone, sound] {
-        let plan = super::annotation_flags::shipped("as-shown", target);
+        let mut plan = super::annotation_flags::shipped("as-shown", target);
+        plan.authorised.program_redrawn = false;
         let (report, output) = convert_with_plan(&source, &plan);
         let text = conversion(&report).render();
         assert!(output.is_none(), "{text}");

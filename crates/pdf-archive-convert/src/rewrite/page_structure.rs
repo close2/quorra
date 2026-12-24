@@ -319,7 +319,7 @@ impl Rewriter<'_> {
         let was = self
             .document
             .get_key(node, "Count")
-            .as_integer()
+            .as_integral()
             .unwrap_or(0);
         let gained = i64::try_from(composed.pages.len()).unwrap_or(0);
         node.insert(Name::new(&b"Kids"[..]), Object::Array(kids.into()));

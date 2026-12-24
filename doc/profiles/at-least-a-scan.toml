@@ -33,6 +33,17 @@ page-not-held = "discard"
 # structure type, which nothing on the page shows. Taken, named in the report and
 # xmpMM:History; level A refuses it whatever this says (ADR 4919).
 unmapped-structure-type = "discard"
+# A font no rewrite of its own program brings to ISO 19005 (one glyph shown at two widths, a program
+# broken past repair, .notdef shown as text, a CMap or a character collection the target forbids).
+# The steps, in the order they are tried at every row of the font's: the rewrites that keep the
+# producer's program; then the font written from the outlines the window drew, one glyph for each
+# code the document shows, at the file's widths and with its text (ADR 9901), the loss
+# `program-redrawn`; then, where a row names `picture:page`, the page as a picture.
+# This profile takes both, the redrawing first: a page kept with its text, as text, is worth more than
+# its picture, and costs no more. It is no site's key, because one act answers whichever row failed
+# (ADR 9921). An outline that is a stand-in face's is the loss `stand-in-outlines` of the row
+# "fonts/font-programs-embedded" below, which its `discard` takes (ADR 9922).
+program-redrawn = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -44,7 +55,7 @@ associated-file-relationship = "discard"
 # loss `tagging-of-preserved-marks`: the page draws what the window drew, and a reader that reads by
 # structure passes over it. The appended page is named in the report and
 # xmpMM:History, and a PDF/UA claim the document made goes with it, named there too. Taken at
-# PDF/A-2b and every PDF/A-4 flavour; Level A and Level U keep the refusal whatever this says
+# PDF/A-2b, PDF/A-2u and every PDF/A-4 flavour; Level A alone keeps the refusal whatever this says
 # (doc/questions/A1011, doc/questions/A2596, ADR 3509, ADR 9358).
 tagging-of-preserved-marks = "discard"
 
@@ -767,8 +778,9 @@ try = ["discard", "picture:page"]    # the image as it is drawn
 # ---------------------------------------------------------------------------------------------
 # The page's picture where nothing else is built. A fault at these sites is repaired where the repair
 # loses nothing, whatever this file says; where it is not, the page is kept as its picture rather than
-# the document refused. The picture answers a fault the page's own content or resources hold and that
-# no other page needs, and what the page loses is what the head of this file says. It stands alone
+# the document refused. The picture answers a fault the page's own content or resources hold. A fault
+# in an object more pages use makes every one of them a picture, up to 32 of a document, and what each
+# loses is what the head of this file says. It stands alone
 # because no other mitigation of the site is built; one that is comes before it (ADR 9870).
 # ---------------------------------------------------------------------------------------------
 
@@ -982,8 +994,8 @@ try = ["picture:page"]
 # one an operator can name.
 #
 #   a site answered `picture:page` where no picture can be taken: at 2u and 2a, which ask for text;
-#                                  where the fault is also in an object another page needs; and where
-#                                  the page is too large to draw. The refusal says which
+#                                  where more than 32 pages hold the fault; and where a page is too
+#                                  large to draw. The refusal says which
 #   forms/no-xfa-key               a dynamic form, whose real pages nothing here lays out yet
 #   file-structure/no-encryption   a document whose password was not given
 #   annotations/three-dimensional-stream-format, and every site this file does not name

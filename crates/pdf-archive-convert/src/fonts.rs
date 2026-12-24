@@ -85,7 +85,7 @@ mod notdef_glyph;
 mod notices;
 mod pack;
 mod photographed;
-mod rekeyed;
+pub(super) mod rekeyed;
 mod shared_programs;
 mod sharers;
 mod truetype_cmap;
@@ -1381,7 +1381,7 @@ fn type1_restated(
     if !heights.is_empty() {
         return Err(Because::NotBuiltYet(VERTICAL_NOT_RESTATABLE));
     }
-    let stated = |key: &str| usize::try_from(document.get_key(stream, key).as_integer()?).ok();
+    let stated = |key: &str| usize::try_from(document.get_key(stream, key).as_integral()?).ok();
     let lengths = stated("Length1")
         .zip(stated("Length2"))
         .ok_or(Because::NotBuiltYet(PROGRAM_NOT_RESTATABLE))?;
@@ -2349,7 +2349,7 @@ fn embed_pass(
         if made.is_some() {
             let stated = document
                 .get_key(&descriptor, "Flags")
-                .as_integer()
+                .as_integral()
                 .unwrap_or(0);
             descriptor_gains.insert(Name::new(&b"Flags"[..]), made_symbolic::flags(stated));
         }
@@ -3323,7 +3323,7 @@ fn written_whole(document: &Document, key: &str, at: ObjectId) -> Option<(Object
     let stated = |name: &str| {
         document
             .get_key(&stream.dict, name)
-            .as_integer()
+            .as_integral()
             .and_then(|length| usize::try_from(length).ok())
     };
     let extent = match key {
@@ -3540,7 +3540,7 @@ const MACHINE_FACE_NOT_RENAMED: &str = "the machine's face this viewer drew the 
 const NOT_RENAMED: &str = "a modified font's name table cannot be read or rewritten safely to remove Liberation's reserved font name, so the program is not written";
 
 /// A composite font's one descendant `CIDFont`, which §9.7.6.2 makes the array's only entry.
-fn descendant(document: &Document, dict: &Dictionary) -> Option<Dictionary> {
+pub(super) fn descendant(document: &Document, dict: &Dictionary) -> Option<Dictionary> {
     let array = document.get_key(dict, "DescendantFonts");
     let first = document.resolve(&array).as_array()?.first().cloned()?;
     document.resolve(&first).as_dict().cloned()
@@ -3564,7 +3564,7 @@ fn selected(used: &SelectedFont) -> Outcome {
 }
 
 /// The `/BaseFont` a font dictionary names, for a report that has to say what was asked for.
-fn base_font(document: &Document, dict: &Dictionary) -> String {
+pub(super) fn base_font(document: &Document, dict: &Dictionary) -> String {
     name_of(document, dict, "BaseFont").unwrap_or_else(|| "an unnamed font".to_owned())
 }
 
@@ -3655,14 +3655,14 @@ const RESTATEMENT_NOT_PROVED: &str = "the font program this conversion restated 
 /// Why a document whose dictionary asks two widths of one glyph is refused.
 const TWO_WIDTHS_FOR_ONE_GLYPH: &str = "two of this font's codes reach the same glyph and its \
      dictionary states different widths for them. A font program states one advance per glyph, \
-     so no program can satisfy both — and the only remedy left would be restating /Widths, which \
-     doc/pdf-a-conversion-limits.md section 4.9 forbids because it is what positions the glyphs";
+     so no rewrite of this program can satisfy both, and restating /Widths is no remedy, because \
+     it is what positions the glyphs (doc/pdf-a-conversion-limits.md section 4.9)";
 
 /// Why a document whose dictionary asks two vertical displacements of one glyph is refused.
 const TWO_HEIGHTS_FOR_ONE_GLYPH: &str = "two of this font's codes reach the same glyph and its \
      DW2 or W2 entries displace them differently going down the page. A font program states one \
-     advance height per glyph, so no program can satisfy both — and the only remedy left would \
-     be restating DW2 and W2, which ISO 32000-2 §9.7.4.3 makes what positions a glyph on a \
+     advance height per glyph, so no rewrite of this program can satisfy both, and restating DW2 \
+     and W2 is no remedy, because ISO 32000-2 §9.7.4.3 makes them what positions a glyph on a \
      vertical line";
 
 /// Why a composite font nobody supplied a program for is not given a substitute.

@@ -134,8 +134,9 @@ fn written(
             Some((rebuilt, added, None))
         }
         Format::Type1 => {
-            let stated =
-                |key: &str| usize::try_from(document.get_key(&stream.dict, key).as_integer()?).ok();
+            let stated = |key: &str| {
+                usize::try_from(document.get_key(&stream.dict, key).as_integral()?).ok()
+            };
             let lengths = (stated("Length1")?, stated("Length2")?);
             let given = pdf_font::type1::with_glyphs_given(program, lengths, glyphs).ok()?;
             Some((given.program, given.added, Some(given.lengths)))

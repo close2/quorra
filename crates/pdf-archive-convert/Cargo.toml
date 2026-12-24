@@ -55,6 +55,9 @@ md-5.workspace = true
 rc4.workspace = true
 # The oracle's own comparison, for the separation example's pixels (`examples/separation_pixels.rs`).
 raster-compare.workspace = true
+# The other rasteriser, on a software adapter, for the font a conversion redraws: it is held to the
+# source's page by both (`tests/archive/redrawn.rs`).
+render-raster.workspace = true
 
 [lints]
 workspace = true

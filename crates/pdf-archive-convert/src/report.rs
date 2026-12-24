@@ -1676,6 +1676,12 @@ pub struct Conversion {
     ///
     /// Empty where the first step a site names answered it, which is nearly every conversion.
     pub tried: Vec<Tried>,
+    /// The requirements kept as pictures without being decided once more beside the others'.
+    ///
+    /// A row whose fault went with another row's pictures needs none of its own, which one more
+    /// decision each finds out; past a bound on those decisions a row keeps its pictures and is
+    /// named here. Empty for nearly every conversion.
+    pub pictures_not_weighed: Vec<&'static str>,
     /// What the source's encryption asserted about its reader, where the source carried one.
     ///
     /// **`doc/pdf-a-mitigations.md` section 2's `preserve` beside the `discard`**, and
@@ -1692,6 +1698,10 @@ pub struct Conversion {
     /// sentence that declined the source. `None` for a source whose structure was written as it
     /// stood, which is nearly every document (`doc/adr/2502`).
     pub recovered_structure: Option<crate::RecoveredStructure>,
+    /// The fonts the archive holds with programs built from the outlines this viewer drew, the
+    /// loss [`Loss::ProgramRedrawn`](super::Loss::ProgramRedrawn) in the report's own terms, and
+    /// those that needed it and could not be. Empty for nearly every document (ADR 9901).
+    pub redrawn: crate::Redrawing,
     /// The CMYK profile this program ships, where the conversion wrote it as the file's
     /// `/DefaultCMYK` because the operator named no press: the loss
     /// [`Loss::PressAssumed`](super::Loss::PressAssumed) in the report's own terms.
@@ -1781,8 +1791,10 @@ impl Conversion {
             statement: None,
             unstated: Vec::new(),
             tried: Vec::new(),
+            pictures_not_weighed: Vec::new(),
             protection: None,
             recovered_structure: None,
+            redrawn: crate::Redrawing::default(),
             press_assumed: None,
             rejected_destination: None,
             absent_from_the_history: BTreeSet::new(),
@@ -1843,6 +1855,14 @@ impl Conversion {
             if recovered.not_held.is_some() {
                 losses = losses.with(Loss::PageNotHeld);
             }
+        }
+        if !self.redrawn.fonts.is_empty() {
+            losses = self
+                .redrawn
+                .fonts
+                .iter()
+                .flat_map(|font| font.readings.iter())
+                .fold(losses.with(Loss::ProgramRedrawn), Losses::with);
         }
         if self.press_assumed.is_some() {
             losses = losses.with(Loss::PressAssumed);
@@ -2297,6 +2317,16 @@ impl Conversion {
                 recovered_structure_json(self.recovered_structure.as_ref()),
             ),
             (
+                "pictures_not_weighed".to_owned(),
+                Value::Array(
+                    self.pictures_not_weighed
+                        .iter()
+                        .map(|row| Value::text(*row))
+                        .collect(),
+                ),
+            ),
+            ("redrawn_fonts".to_owned(), redrawn_json(&self.redrawn)),
+            (
                 "press_assumed".to_owned(),
                 self.press_assumed
                     .as_ref()
@@ -2416,6 +2446,30 @@ impl Conversion {
         }
         if let Some(recovered) = &self.recovered_structure {
             let _ = writeln!(out, "  {}", recovered.sentence());
+        }
+        if !self.redrawn.fonts.is_empty() {
+            let _ = writeln!(out, "  {}", crate::redrawn::sentence(&self.redrawn.fonts));
+        }
+        if self.redrawn.withheld {
+            out.push_str(
+                "  nothing authorised program-redrawn ([profile] program-redrawn), the loss at \
+                 which a font no rewrite answers is written from the outlines this viewer drew\n",
+            );
+        }
+        if !self.redrawn.still_stopped.is_empty() {
+            let rows: Vec<&str> = self.redrawn.still_stopped.iter().copied().collect();
+            let _ = writeln!(
+                out,
+                "  written with its fonts from the outlines this viewer drew, the document was \
+                 still stopped at {}",
+                rows.join(", ")
+            );
+        }
+        for (font, why) in &self.redrawn.not_redrawn {
+            let _ = writeln!(
+                out,
+                "  the font {font} was not written from its outlines: {why}"
+            );
         }
         if let Some(rejected) = &self.rejected_destination {
             let _ = writeln!(out, "  {rejected}");
@@ -2583,6 +2637,50 @@ fn protection_json(protection: Option<&crate::SourceProtection>) -> Value {
 /// What this viewer recovered of a page tree, as `doc/rfc/0002` section 4.5's JSON.
 ///
 /// `null` where the source's structure was written as it stood (`doc/adr/2502`).
+/// The fonts redrawn, and those that could not be, as JSON.
+fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
+    let count = |value: usize| Value::Integer(i64::try_from(value).unwrap_or(i64::MAX));
+    let fonts = redrawn.fonts.iter().map(|font| {
+        Value::Object(vec![
+            ("font".to_owned(), Value::text(&font.font)),
+            (
+                "object".to_owned(),
+                font.object
+                    .map_or(Value::Null, |id| Value::Integer(i64::from(id.number))),
+            ),
+            ("written_as".to_owned(), Value::text(&font.written)),
+            ("glyphs".to_owned(), count(font.glyphs)),
+            ("characters".to_owned(), count(font.characters)),
+            ("stand_in".to_owned(), Value::Bool(font.stand_in)),
+            (
+                "further_losses".to_owned(),
+                Value::text(font.readings.words()),
+            ),
+        ])
+    });
+    let not = redrawn.not_redrawn.iter().map(|(font, why)| {
+        Value::Object(vec![
+            ("font".to_owned(), Value::text(font)),
+            ("why".to_owned(), Value::text(*why)),
+        ])
+    });
+    Value::Object(vec![
+        ("fonts".to_owned(), Value::Array(fonts.collect())),
+        ("not_redrawn".to_owned(), Value::Array(not.collect())),
+        ("withheld".to_owned(), Value::Bool(redrawn.withheld)),
+        (
+            "still_stopped".to_owned(),
+            Value::Array(
+                redrawn
+                    .still_stopped
+                    .iter()
+                    .map(|row| Value::text(*row))
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
 fn recovered_structure_json(recovered: Option<&crate::RecoveredStructure>) -> Value {
     recovered.map_or(Value::Null, |recovered| {
         Value::Object(vec![
@@ -2769,6 +2867,14 @@ impl Conversion {
         }
         for tried in &self.tried {
             let _ = writeln!(out, "  tried first: {}", tried.sentence());
+        }
+        if !self.pictures_not_weighed.is_empty() {
+            let _ = writeln!(
+                out,
+                "  kept as pictures without asking whether the others' pictures answer them too, \
+                 which this conversion asks of a bounded number of requirements: {}",
+                self.pictures_not_weighed.join(", ")
+            );
         }
         self.render_preserved(&mut out);
         if !self.supplied.is_empty() {

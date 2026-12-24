@@ -316,7 +316,8 @@ rebuilt document to decide over (ADR 9135).
    `crates/pdf-archive-convert/src/numbered.rs::numbered` gives a number to each such dictionary a
    failed requirement's repair has to find (an annotation, a field, a chained action, a structure
    element, a font, a graphics state, a file specification), and everything below reads the document
-   that results, judged again (ADR 9853). The invoice has none, and is read as it is.
+   that results, judged again (ADR 9853); a requirement the numbering itself met on its way, a missing
+   file identifier for one, keeps the source's judgement (ADR 9924). The invoice has none, and is read as it is.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
    its trailer the archive may not carry, and it claims no PDF/UA conformance it does not meet
@@ -858,6 +859,15 @@ rounds there are and how many bytes they read, and ends them where they stop red
 past a bound the document is refused and the sentence names the bound (ADR 9856). A round's output
 may still fail, so it goes only to the next round and never to the caller's sink.
 
+**A font no rewrite brought to the target is written anew before a page becomes a picture for it.**
+Where the pass wrote no file for its fonts alone, or took a picture for one, and the profile's head
+says `program-redrawn`, `crates/pdf-archive-convert/src/redrawn.rs::instead` writes each such font from
+the outlines the window drew, one glyph for each code, proves it against the source's font, and runs
+the conversion over the file that holds it. Halves of the redrawn fonts are put back while the output
+still conforms, so a producer's program that can stay stays, and none is put back at the price of a
+picture. A row whose site says `stop` keeps its refusal, and a document that needs none of this pays
+for no walk (ADR 9901, ADR 9921).
+
 **A file refused for a row whose site ends in the picture is made once more with it.** A step can
 answer a row in stage 2 and leave it failing in the file, and then it has not answered it. So
 `lib.rs::run_every_step` runs the pass, and where no file was written and what still fails names a
@@ -884,6 +894,7 @@ flowchart TD
     FOLD["settle::fold: Conversion.settled, and every record of the second pass<br/>ADR 9595"]
     STANDS{"stands_as_departed and no signature remains?"}
     WRITE["the sink: the one file"]
+    REDRAWN["redrawn.rs::instead: the fonts written from the outlines the window drew,<br/>and the conversion run over the file holding them<br/>ADR 9901"]
     REFUSED["report.refused: declined_output names what still fails"]
 
     BYTES --> HOLD --> ACHIEVED --> LISTED
@@ -892,6 +903,9 @@ flowchart TD
     SETTLE -->|"yes, and the second stands"| SECOND --> FOLD --> STANDS
     SETTLE -->|"no"| STANDS
     STANDS -->|"yes"| WRITE
+    STANDS -->|"no, for fonts alone, and the profile takes program-redrawn"| REDRAWN
+    REDRAWN -->|"a file stands"| WRITE
+    REDRAWN -->|"none does"| PICTURE
     STANDS -->|"no, and a row still failing has a site ending in picture:page"| PICTURE["run_every_step: the pass once more with those pages photographed<br/>ADR 9870"]
     PICTURE -->|"a file stands"| WRITE
     PICTURE -->|"none does"| REFUSED
@@ -899,10 +913,11 @@ flowchart TD
 ```
 
 **Maintenance note.** Depends on: `crates/pdf-archive-convert/src/lib.rs`,
-`crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/report.rs`,
-`crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534, ADR 2795, ADR 2803, ADR 9595, ADR 9856 and ADR 9870. Redraw it when a
+`crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/redrawn.rs`,
+`crates/pdf-archive-convert/src/report.rs`, `crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534,
+ADR 2795, ADR 2803, ADR 9595, ADR 9856, ADR 9870, ADR 9901 and ADR 9921. Redraw it when a
 second pass may run for a
-reason other than those three, a list cut short or a picture still to be asked, when settling may nest, or when a file can be written
+reason other than those three, a list cut short, a font to redraw or a picture still to be asked, when settling may nest, or when a file can be written
 whose output verdict was not taken.
 
 ## Stage 5 — the report, and the file's own history (`pdf-archive-convert`, `pdf-model`)

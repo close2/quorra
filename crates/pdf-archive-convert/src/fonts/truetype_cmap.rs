@@ -854,7 +854,7 @@ fn restate_one(
     let mut new_descriptor = descriptor.clone();
     let flags = document
         .get_key(descriptor, "Flags")
-        .as_integer()
+        .as_integral()
         .unwrap_or(0);
     new_descriptor.insert(
         Name::new(&b"Flags"[..]),

@@ -221,6 +221,7 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::OptionalContentOrder
         | Rewrite::ToUnicode
         | Rewrite::RestateFontMetrics
+        | Rewrite::FontRedrawn
         | Rewrite::RestateVerticalFontMetrics
         | Rewrite::FontWidthArrayRestated
         | Rewrite::FontWidthsStated

@@ -63,7 +63,7 @@ fn shows_nothing(document: &Document, annotation: &Object) -> bool {
     {
         return false;
     }
-    document.get_key(dict, "F").as_integer().unwrap_or(0) & HIDDEN != 0
+    document.get_key(dict, "F").as_integral().unwrap_or(0) & HIDDEN != 0
 }
 
 /// Whether nothing in the source can clear a Hidden flag: no object, at any nesting, is an action

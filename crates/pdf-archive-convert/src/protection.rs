@@ -67,7 +67,7 @@ impl SourceProtection {
                 || "unnamed".to_owned(),
                 |name| String::from_utf8_lossy(name.as_bytes()).into_owned(),
             );
-        let algorithm = dict.and_then(|dict| document.get_key(dict, "V").as_integer());
+        let algorithm = dict.and_then(|dict| document.get_key(dict, "V").as_integral());
         let granted = [
             permissions.print,
             permissions.modify,

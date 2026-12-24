@@ -23,7 +23,7 @@ const ROW: &str = "fonts/cid-system-info-agrees-with-the-cmap";
 /// A page showing CID 1 of a `Type0` font over an embedded `CMap` stating Adobe-Japan1, whose
 /// `CIDFontType0` states Adobe-Identity and embeds a program whose `ROS` names `registry` and
 /// `ordering`.
-fn a_page_whose_program_states(registry: &[u8], ordering: &[u8]) -> Vec<u8> {
+pub(super) fn a_page_whose_program_states(registry: &[u8], ordering: &[u8]) -> Vec<u8> {
     let program = program_stating(registry, ordering);
     let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo \
                 << /Registry (Adobe) /Ordering (Japan1) /Supplement 6 >> def /CMapName /J def \

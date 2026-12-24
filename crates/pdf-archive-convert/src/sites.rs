@@ -482,7 +482,7 @@ const PUSH_BUTTON_FLAG: i64 = 1 << 16;
 /// three kinds it is, and only a push button retains no value for a state name to stand for.
 pub(super) fn push_button(document: &Document, widget: &Dictionary) -> bool {
     inherited_field_entry(document, widget, "Ff")
-        .as_integer()
+        .as_integral()
         .is_some_and(|flags| flags & PUSH_BUTTON_FLAG != 0)
 }
 

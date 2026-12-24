@@ -66,6 +66,16 @@ fn pages_inheriting(pages: usize, by_reference: bool) -> Vec<u8> {
 
 /// [`pages_inheriting`], the dictionary holding `extra` further graphics states besides `/G0`.
 fn pages_inheriting_with(pages: usize, by_reference: bool, extra: usize) -> Vec<u8> {
+    pages_inheriting_beside(pages, by_reference, extra, "")
+}
+
+/// [`pages_inheriting_with`], the root stating the entries `beside` too.
+fn pages_inheriting_beside(
+    pages: usize,
+    by_reference: bool,
+    extra: usize,
+    beside: &str,
+) -> Vec<u8> {
     let states = (0..extra).fold(String::new(), |mut states, index| {
         let _ = write!(states, "/K{index} 4 0 R ");
         states
@@ -82,7 +92,7 @@ fn pages_inheriting_with(pages: usize, by_reference: bool, extra: usize) -> Vec<
     let inherited = if by_reference { "3 0 R" } else { &resources };
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} /Resources {inherited} >>"),
+        format!("<< /Type /Pages /Kids [{kids}] /Count {pages} {beside} /Resources {inherited} >>"),
         resources.clone(),
         "<< /Type /ExtGState /CA 1 >>".to_owned(),
         String::from_utf8_lossy(&stream(&format!("/Length {}", content.len()), content))
@@ -148,12 +158,20 @@ fn a_thousand_pages_inheriting_one_dictionary_are_each_given_it() {
 fn copies_of_a_direct_dictionary_stop_at_the_budget_and_say_so() {
     // Four thousand graphics states make one copy weigh about 220 KB against the 32 MiB budget
     // (`VALUE_WEIGHT` and the names in `sites`): 140 pages are 31 MB of copies, 170 are 37.
+    //
+    // The dictionary is copied only where it cannot be given a number of its own (ADR 9853): beside
+    // more dictionaries than one document has numbered.
     let target = TARGETS[0];
-    let under = pages_inheriting_with(140, false, 4_000);
+    let numbered = pages_inheriting_with(170, false, 4_000);
+    let (report, output) = convert(&numbered, target, authorised_by("at-least-a-scan", target));
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let unnumbered = format!("/Next [{}]", "<<>>".repeat((1 << 18) + 1));
+    let under = pages_inheriting_beside(140, false, 4_000, &unnumbered);
     let (report, output) = convert(&under, target, authorised_by("at-least-a-scan", target));
     let output = written(&report, output);
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
-    let over = pages_inheriting_with(170, false, 4_000);
+    let over = pages_inheriting_beside(170, false, 4_000, &unnumbered);
     let (report, output) = convert(&over, target, authorised_by("at-least-a-scan", target));
     assert!(output.is_none(), "past the budget nothing is written");
     let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, EXPLICIT) else {
@@ -555,14 +573,22 @@ fn fonts_sharing_one_long_widths_array_are_read_to_a_mebi_entry_and_no_further()
         a_page_drawing_in_fonts(2, &truetype("/Widths 7 0 R"), &a_long_widths_array(half));
     converted_whole(&at_the_bound, target);
     let past = a_page_drawing_in_fonts(3, &truetype("/Widths 7 0 R"), &a_long_widths_array(half));
-    let (report, output) =
-        convert_with_plan(&past, &super::annotation_flags::shipped("as-shown", target));
+    let mut kept = super::annotation_flags::shipped("as-shown", target);
+    kept.authorised.program_redrawn = false;
+    let (report, output) = convert_with_plan(&past, &kept);
     assert!(output.is_none(), "past the bound nothing is written");
     let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, WIDTHS) else {
         panic!("{:?}", decision(&report, WIDTHS));
     };
     assert!(because.contains("1 048 576"), "{because}");
-    photographed::assert_pictured(&past, target, WIDTHS);
+    let mut kept = super::annotation_flags::shipped("at-least-a-scan", target);
+    kept.authorised.program_redrawn = false;
+    photographed::assert_pictured_by(&past, &kept, WIDTHS);
+    // The outlines answer it (ADR 9901): a redrawn font states the widths of the codes shown alone.
+    let (report, output) =
+        convert_with_plan(&past, &super::annotation_flags::shipped("as-shown", target));
+    let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, WIDTHS)));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
 }
 
 #[test]

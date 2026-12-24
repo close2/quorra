@@ -153,6 +153,10 @@ pub enum Rewrite {
     /// the page was drawn as though no intent were stated; the profile the `OutputIntent` rewrite
     /// would write is written at the object every entry already names (`doc/adr/2007`).
     DestinationProfileReplaced,
+    /// A font whose program no other rewrite brings to ISO 19005 is written as a composite font
+    /// over a program built from the outlines this reader drew: one glyph a code, at the file's
+    /// widths and with the file's text (ADR 9901, `super::redrawn`).
+    FontRedrawn,
     /// The destination profile every output intent names has its header restated as what its
     /// own bytes are: a version 5 header on a profile written in ICC.1:1998-09's tags and types
     /// written 2.2.0, or a stale `Profile ID` written as the digest of the profile.
@@ -1654,6 +1658,10 @@ impl Rewrite {
                 "the name dictionary's /AlternatePresentations is removed"
             }
             Self::PresentationSteps => "a page's /PresSteps is removed",
+            Self::FontRedrawn => {
+                "the font is written with a program built from the outlines this viewer drew, one \
+                 glyph for each code shown, at the widths and with the text the file states"
+            }
             Self::DestinationProfileReplaced => {
                 "the destination profile every output intent names, which ISO 19005 does not admit, \
                  is written as one it does, and where this reader drew through it the producer's is \
@@ -2412,6 +2420,7 @@ impl Rewrite {
             Self::AlternatePresentations => "alternate-presentations",
             Self::PresentationSteps => "presentation-steps",
             Self::DestinationProfileReplaced => "destination-profile-replaced",
+            Self::FontRedrawn => "font-redrawn",
             Self::DestinationProfileRestated => "destination-profile-restated",
             Self::DestinationProfileSupplied => "destination-profile-supplied",
             Self::OutputIntent => "output-intent",
@@ -3763,7 +3772,7 @@ impl Wanted {
         };
         match self {
             Self::Form => named("Subtype", b"Form"),
-            Self::Tiling => document.get_key(dict, "PatternType").as_integer() == Some(1),
+            Self::Tiling => document.get_key(dict, "PatternType").as_integral() == Some(1),
             Self::Type3 => named("Subtype", b"Type3"),
         }
     }
@@ -3870,7 +3879,7 @@ enum Rewritten {
 /// the value 2. An entry that is not an integer states no flags and is left alone.
 fn clear_append_only(form: &mut Dictionary, applied: &mut BTreeMap<Rewrite, usize>) -> bool {
     const APPEND_ONLY: i64 = 2;
-    let Some(flags) = form.get("SigFlags").and_then(Object::as_integer) else {
+    let Some(flags) = form.get("SigFlags").and_then(Object::as_integral) else {
         return false;
     };
     if flags & APPEND_ONLY == 0 {

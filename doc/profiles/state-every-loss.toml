@@ -49,8 +49,8 @@
 # Every other page is untouched, and annotations stay annotations. It is last because each step before
 # it keeps the page's text. It is offered at 2b, 4, 4f and 4e; 2u and 2a ask every character shown to
 # have a Unicode value, so there the step is passed over and the site stops (ADR 9870). The appended
-# page lists each page kept as its picture where the font row below takes the picture; at every other
-# site the report and xmpMM:History name them.
+# page lists each page kept as its picture, whichever site took it, and the report and xmpMM:History
+# name them too.
 
 [profile]
 name = "state-every-loss"
@@ -71,7 +71,7 @@ page-not-held = "append-statement"
 # (doc/questions/A1011, ADR 3509): this profile converts whatever the window can show, and the
 # marks are what the window showed. The loss is taken and stated: the statement page lists each
 # annotation by its object, its subtype and the page it was on (ADR 3518), and the report and
-# xmpMM:History name it per page. Level A and Level U keep the refusal whatever this says.
+# xmpMM:History name it per page. Level A alone keeps the refusal whatever this says.
 tagging-of-preserved-marks = "append-statement"
 # A PDF 2.0 source written at 2b or 2u keeps an element no mapping in the file brings to a type ISO
 # 32000-1 defines, the loss `unmapped-structure-type` (ADR 4815): what goes is a PDF 1.7 reader's
@@ -79,6 +79,18 @@ tagging-of-preserved-marks = "append-statement"
 # page lists each type by its name and how many elements are of it (ADR 4942). Level A refuses it
 # whatever this says.
 unmapped-structure-type = "append-statement"
+# A font no rewrite of its own program brings to ISO 19005 (one glyph shown at two widths, a program
+# broken past repair, .notdef shown as text, a CMap or a character collection the target forbids).
+# The steps, in the order they are tried at every row of the font's: the rewrites that keep the
+# producer's program; then the font written from the outlines the window drew, one glyph for each
+# code the document shows, at the file's widths and with its text (ADR 9901), the loss
+# `program-redrawn`; then, where a row names `picture:page`, the page as a picture.
+# This profile takes both and says so: each font redrawn is listed on the appended page by its name,
+# its object and its count of glyphs, with whatever its row costs beside it. It is no site's key,
+# because one act answers whichever row failed (ADR 9921). An outline that is a stand-in face's is
+# the loss `stand-in-outlines` of the row "fonts/font-programs-embedded" below, taken there
+# (ADR 9922).
+program-redrawn = "append-statement"
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
@@ -116,6 +128,7 @@ try = ["preserve:append", "picture:page", "append-statement"]
 [site."annotations/three-dimensional-stream-format"]
 remedy = "stop"
 
+# The icon the window drew, as the marks of the annotations above; its file stays in the name tree.
 [site."annotations/file-attachment-only-in-embedded-file-files"]
 try = ["preserve:append", "picture:page", "append-statement"]
 keep-attachment = true
@@ -311,7 +324,7 @@ keep = "attach"
 try = ["append-statement", "discard"]
 
 [site."graphics/inline-image-interpolation-is-off"]
-try = ["append-statement", "discard", "picture:page"]
+try = ["append-statement", "discard", "picture:page"]    # the picture holds the smoothing at its own size
 
 [site."annotations/normal-appearance-shape"]
 try = ["append-statement", "discard"]
@@ -373,7 +386,7 @@ try = ["append-statement", "discard"]
 try = ["append-statement", "discard", "picture:page"]
 
 [site."graphics/device-cmyk-needs-a-default-a-blending-space-or-a-cmyk-output-intent"]
-try = ["picture:page"]
+try = ["picture:page"]    # part 4's row for the same page, whose blend is no loss of inks
 
 # A grey beside an added CMYK intent whose DefaultGray is withheld (grey composited in four
 # components): the intent alone draws it as the press's black ink, the loss

@@ -19,6 +19,11 @@ name = "keep-everything"
 sentence = "Keep it in place, else keep it somewhere, else derive it, else stop. Never discard."
 default = "stop"
 
+# A font no rewrite of its own program brings to ISO 19005 stops here. Written from the outlines the
+# window drew (the loss `program-redrawn`, ADR 9901) it would show and read the same, and it replaces
+# bytes the producer wrote, which this profile keeps or refuses over; a picture of the page would
+# take its text too.
+
 # A damaged font program of a font no page shows text with (the loss `unshown-damaged-program`) stops
 # here: its removal draws nothing otherwise and takes the producer's bytes, which this profile keeps
 # or refuses over. No row states it, because a `stop` at the three font-format sites would also stop

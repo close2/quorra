@@ -767,11 +767,26 @@ pub enum Loss {
     /// What is lost is the colour: a device colour drawn through the producer's profile is drawn
     /// through the one written in its place, and the page may look different by it.
     DestinationProfileReplaced,
+    /// ISO 19005-2 section 6.2.11 and ISO 19005-4 section 6.2.10: a font no rewrite of its own
+    /// program brings to them is written with a program built from the outlines this reader drew
+    /// (ADR 9901).
+    ///
+    /// Nothing seen is lost: each code keeps its outline, its width and its text. What is lost is
+    /// the producer's program itself and its hints, the instructions that fit an outline to a
+    /// coarse pixel grid and never decide the outline, with every glyph no page shows.
+    ProgramRedrawn,
+    /// ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section 6.2.10.4.1: a font whose own program is
+    /// absent or cannot be read is written from the outlines of the face this reader drew in its
+    /// place (ADR 9922). Taken beside [`Self::ProgramRedrawn`], at the font row.
+    ///
+    /// The page shows what the window showed. What is lost is the producer's drawing: the shapes
+    /// are another face's, and where the file held a program, damaged as it was, that goes too.
+    StandInOutlines,
 }
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 56] = [
+    pub const ALL: [Self; 58] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -828,6 +843,8 @@ impl Loss {
         Self::UnheldCmapEntries,
         Self::UnshownDamagedProgram,
         Self::DestinationProfileReplaced,
+        Self::ProgramRedrawn,
+        Self::StandInOutlines,
     ];
 
     /// The word a caller authorises it by.
@@ -890,6 +907,8 @@ impl Loss {
             Self::UnheldCmapEntries => "unheld-cmap-entries",
             Self::UnshownDamagedProgram => "unshown-damaged-program",
             Self::DestinationProfileReplaced => "destination-profile-replaced",
+            Self::ProgramRedrawn => "program-redrawn",
+            Self::StandInOutlines => "stand-in-outlines",
         }
     }
 
@@ -1321,6 +1340,21 @@ impl Loss {
                  and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep it as a \
                  file where the document states when it was last modified"
             }
+            Self::ProgramRedrawn => {
+                "a font whose embedded program no rewrite brings to the archive's rules is written \
+                 with a program built from the outlines this viewer drew, at the widths and with \
+                 the text the file states, so every page looks and reads as it did; the producer's \
+                 program is gone, with its hinting - which fits a glyph to a coarse pixel grid and \
+                 never decides its outline - and with every glyph no page shows, and the report \
+                 and the file's history name each font"
+            }
+            Self::StandInOutlines => {
+                "a font whose own program is absent or cannot be read is written from the outlines \
+                 of the face this viewer drew in its place, so every page looks and reads as it \
+                 did in this viewer; the shapes are that face's and not the producer's, a damaged \
+                 program the file held is gone, and the report and the file's history name each \
+                 font"
+            }
         }
     }
 
@@ -1550,6 +1584,14 @@ pub struct Authorisations {
     pub unshown_damaged_program: bool,
     /// Whether [`Loss::DestinationProfileReplaced`] was authorised.
     pub destination_profile_replaced: bool,
+    /// Whether [`Loss::ProgramRedrawn`] was authorised.
+    pub program_redrawn: bool,
+    /// Whether [`Loss::ProgramRedrawn`], where it is taken, is also stated on the appended page
+    /// `append-statement` composes, one entry a font (ADR 9903). No loss of its own, as
+    /// [`Self::page_not_held_stated`] is not.
+    pub program_redrawn_stated: bool,
+    /// Whether [`Loss::StandInOutlines`] was authorised.
+    pub stand_in_outlines: bool,
 }
 
 impl Authorisations {
@@ -1613,6 +1655,8 @@ impl Authorisations {
             Loss::UnheldCmapEntries => self.unheld_cmap_entries,
             Loss::UnshownDamagedProgram => self.unshown_damaged_program,
             Loss::DestinationProfileReplaced => self.destination_profile_replaced,
+            Loss::ProgramRedrawn => self.program_redrawn,
+            Loss::StandInOutlines => self.stand_in_outlines,
         }
     }
 
@@ -1698,6 +1742,8 @@ impl Authorisations {
             Loss::UnheldCmapEntries => self.unheld_cmap_entries = true,
             Loss::UnshownDamagedProgram => self.unshown_damaged_program = true,
             Loss::DestinationProfileReplaced => self.destination_profile_replaced = true,
+            Loss::ProgramRedrawn => self.program_redrawn = true,
+            Loss::StandInOutlines => self.stand_in_outlines = true,
         }
     }
 }

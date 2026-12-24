@@ -1749,6 +1749,13 @@ pub struct Configuration {
     /// in the report and the file's history; `append-statement` takes it and lists each type on
     /// the appended statement page as well (ADR 4942); anything else leaves the refusal in place.
     unmapped_structure_type: StructureLoss,
+    /// `[profile] program-redrawn` — whether a font no rewrite of its own program brings to
+    /// ISO 19005 may be written with one built from the outlines the window drew, under the loss
+    /// [`Loss::ProgramRedrawn`] (ADR 9901, ADR 9921). No site's key, because the one act answers
+    /// whichever row of the font's failed, and a row answered `stop` keeps its refusal. `discard`
+    /// takes the loss, `append-statement` takes it and names each font on the appended page, and
+    /// anything else leaves the refusal.
+    program_redrawn: StructureLoss,
     /// `[profile] associated-file-relationship` — whether a PDF 2.0 source written at PDF/A-2 may
     /// keep its associated files' `/AF`, `/AFRelationship` and `/Thumb` under the loss
     /// [`Loss::AssociatedFileRelationship`] (Q2332, ADR 7029). No site's key, for
@@ -2169,6 +2176,7 @@ impl Configuration {
             page_not_held: losses.page_not_held,
             tagging_of_preserved_marks: losses.tagging_of_preserved_marks,
             unmapped_structure_type: losses.unmapped_structure_type,
+            program_redrawn: losses.program_redrawn,
             associated_file_relationship: losses.associated_file_relationship,
             inherited,
         };
@@ -2248,7 +2256,9 @@ impl Configuration {
                 && admitted.is_empty()
                 && !(row.site == super::in_place::PRINTABLE_AND_VISIBLE
                     && self.annotation_flags.is_some())
-                && losses.contains_key(row.site.as_str())
+                // A row of a font's stops the font's redrawing whether or not a rewrite there costs
+                // a loss (ADR 9921).
+                && (losses.contains_key(row.site.as_str()) || super::redrawn::answers(&row.site))
             {
                 answers.stop(&row.site);
             }
@@ -2309,6 +2319,11 @@ impl Configuration {
             authorised.authorise(Loss::UnmappedStructureType);
             authorised.unmapped_structure_type_stated =
                 self.unmapped_structure_type == StructureLoss::Stated;
+        }
+        // The fonts', which any row of theirs may ask for (ADR 9921).
+        if self.program_redrawn != StructureLoss::Refused {
+            authorised.authorise(Loss::ProgramRedrawn);
+            authorised.program_redrawn_stated = self.program_redrawn == StructureLoss::Stated;
         }
         // A fifth, the header rewrite's too, at every level of part 2 (ADR 7029).
         if self.associated_file_relationship {
@@ -3377,18 +3392,21 @@ struct ProfileLosses {
     tagging_of_preserved_marks: StructureLoss,
     /// `unmapped-structure-type`.
     unmapped_structure_type: StructureLoss,
+    /// `program-redrawn`.
+    program_redrawn: StructureLoss,
     /// `associated-file-relationship`, read by [`associated_file_key`] since it has no statement.
     associated_file_relationship: bool,
 }
 
 impl ProfileLosses {
-    /// The four keys of one `[profile]` table.
+    /// The five keys of one `[profile]` table.
     fn read(tbl: &toml::Table) -> Self {
         Self {
             recovered_structure: structure_loss_key(tbl, "recovered-structure"),
             page_not_held: structure_loss_key(tbl, "page-not-held"),
             tagging_of_preserved_marks: structure_loss_key(tbl, MARKS_KEY),
             unmapped_structure_type: structure_loss_key(tbl, UNMAPPED_STRUCTURE_KEY),
+            program_redrawn: structure_loss_key(tbl, "program-redrawn"),
             associated_file_relationship: false,
         }
     }
@@ -4347,7 +4365,10 @@ const TAKEN_BESIDE: &[(&str, Losses)] = &[
         Losses::one(Loss::DestinationProfileReplaced),
     ),
     (super::header::SITE, Losses::one(Loss::Halftone)),
-    (FONTS_EMBEDDED, Losses::one(Loss::RefusedMapAsDrawn)),
+    (
+        FONTS_EMBEDDED,
+        Losses::one(Loss::RefusedMapAsDrawn).with(Loss::StandInOutlines),
+    ),
     (
         super::fonts::DESCENDANT_ROW,
         Losses::one(Loss::MachineFace)

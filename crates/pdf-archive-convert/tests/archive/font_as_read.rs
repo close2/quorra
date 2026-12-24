@@ -154,19 +154,45 @@ fn a_to_unicode_name_is_removed_as_read() {
 
 /// A nonsymbolic TrueType font's unknown `/Encoding` name is not read as an absent entry: this
 /// reader draws `A` through another route without the name, so the proof refuses the
-/// restatement and the font is refused by name rather than drawn differently.
+/// restatement and the font is refused by name rather than drawn differently. Its outlines answer
+/// it (ADR 9901), at that reading's own loss.
 #[test]
 fn an_unknown_encoding_the_proof_does_not_hold_for_is_refused_by_name() {
     let source = a_page_in(LIBERATION_SANS, "/Encoding /NULL");
     assert!(fails(&source, "fonts/font-maps-read-as-written"));
-    let (report, output) =
-        convert_with_plan(&source, &annotation_flags::shipped("as-shown", TARGET));
+    // Without the outlines, `as-shown` has no step left; `at-least-a-scan` keeps the page as a picture.
+    let kept = |profile: &str| {
+        let mut plan = annotation_flags::shipped(profile, TARGET);
+        plan.authorised.program_redrawn = false;
+        plan
+    };
+    let (report, output) = convert_with_plan(&source, &kept("as-shown"));
     assert!(matches!(
         decision(&report, "fonts/font-maps-read-as-written"),
         Decision::Refused(_)
     ));
     assert!(output.is_none());
-    photographed::assert_pictured(&source, TARGET, "fonts/font-maps-read-as-written");
+    photographed::assert_pictured_by(
+        &source,
+        &kept("at-least-a-scan"),
+        "fonts/font-maps-read-as-written",
+    );
+    // The outlines answer it, at the reading the row costs beside them, asked at the row itself.
+    let granted = annotation_flags::shipped("as-shown", TARGET);
+    let mut unread = granted.clone();
+    unread.stopped = pdf_archive_convert::SiteAnswers::default();
+    let (_, output) = convert_with_plan(&source, &unread);
+    assert!(output.is_none(), "font-maps-as-read was withheld");
+    let (report, output) = convert_with_plan(&source, &granted);
+    let output = written(&report, output);
+    assert_eq!(holds(&output, TARGET).verdict(), Verdict::Conforms);
+    assert_eq!(
+        decision(&report, "fonts/font-maps-read-as-written"),
+        Decision::Authorised {
+            losses: Losses::one(Loss::FontMapsAsRead).with(Loss::ProgramRedrawn),
+            rewrite: Rewrite::FontRedrawn,
+        }
+    );
 }
 
 /// ISO 32000-2 §D.1, Table D.1:

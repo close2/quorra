@@ -97,7 +97,11 @@ use super::{
 ///
 /// Every other composite font the file does not embed keeps the refusal it had, because this
 /// route's whole evidence is the producer's map from codes to characters.
-pub(super) fn applies(document: &Document, font: &Dictionary, descendant: &Dictionary) -> bool {
+pub(in super::super) fn applies(
+    document: &Document,
+    font: &Dictionary,
+    descendant: &Dictionary,
+) -> bool {
     is_adobe_identity(document, descendant)
         && matches!(document.get_key(font, "ToUnicode"), Object::Stream(_))
 }

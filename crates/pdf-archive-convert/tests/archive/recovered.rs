@@ -700,6 +700,69 @@ fn a_direct_page_naming_no_parent_states_the_values_the_reader_resolved_for_it()
     }
 }
 
+/// §7.7.3.4 hands an omitted entry down, and §7.3.10 makes a reference to an undefined object the
+/// null object, which §7.3.9 makes an omitted entry; a `/CropBox` enclosing no area is passed over
+/// by the page reader the same way. A direct page that states such an entry is drawn with its
+/// node's, so the rebuilt page states its node's.
+#[test]
+fn a_direct_page_whose_own_entry_states_nothing_is_written_with_its_nodes() {
+    let source = file(
+        &[
+            "<< /Kids [<< /Type /Page /Parent 1 0 R /Contents 2 0 R /Rotate 99 0 R \
+             /Resources 98 0 R /CropBox [0 0 0 0] >>] /MediaBox [0 0 200 300] /Rotate 90 \
+             /CropBox [10 10 110 210] /Resources << /ExtGState << /GS0 << /LW 3 >> >> >> >>",
+            "<< /Length 20 >>\nstream\n/GS0 gs 0 0 9 9 re S\nendstream",
+        ],
+        "/Root << /Pages 1 0 R >>",
+    );
+    for target in TARGETS {
+        let (_, document, _) = recovered(&source, target);
+        let page = first_page(&document);
+        assert_eq!(
+            document.get_key(&page, "Rotate").as_integer(),
+            Some(90),
+            "{target}: turned as the reader turns it"
+        );
+        let drawn = pdf_model::Pages::new(&document).get(0).expect("the page");
+        assert_eq!(drawn.crop_box, [10.0, 10.0, 110.0, 210.0], "{target}");
+        let states = document.get_key(&drawn.resources, "ExtGState");
+        assert!(
+            states
+                .as_dict()
+                .is_some_and(|states| states.get("GS0").is_some()),
+            "{target}: the resources its content names"
+        );
+    }
+}
+
+/// The page reader climbs [`pdf_model::page_tree_edit::MAX_PAGE_DEPTH`] nodes for an inherited
+/// entry (§7.7.3.4), and the rebuild asks as far: a page seventy nodes down is turned as it was.
+#[test]
+fn a_page_far_below_the_node_stating_its_entries_is_written_with_them() {
+    let nodes = 70;
+    let mut objects = vec![
+        "42".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] /MediaBox [0 0 200 300] /Rotate 90 >>".to_owned(),
+    ];
+    for index in 0..nodes {
+        let number = 3 + index;
+        objects.push(format!(
+            "<< /Type /Pages /Count 1 /Parent {} 0 R /Kids [{} 0 R] >>",
+            number - 1,
+            number + 1
+        ));
+    }
+    objects.push(format!("<< /Type /Page /Parent {} 0 R >>", 2 + nodes));
+    let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
+    let source = file(&objects, "/Root << /Pages 2 0 R >>");
+    for target in TARGETS {
+        let (_, document, _) = recovered(&source, target);
+        let drawn = pdf_model::Pages::new(&document).get(0).expect("the page");
+        assert_eq!(drawn.rotate, 90, "{target}");
+        assert_eq!(drawn.media_box, [0.0, 0.0, 200.0, 300.0], "{target}");
+    }
+}
+
 #[test]
 fn a_source_the_reader_draws_no_page_of_is_refused_by_name() {
     let source = file(
@@ -727,15 +790,17 @@ fn a_parent_cycle_ends_and_an_ancestor_past_the_bound_is_not_reached() {
         "<< /Parent 4 0 R >>".to_owned(),
         "<< /Parent 3 0 R >>".to_owned(),
     ];
-    // A second page under a chain of one hundred nodes, the box stated by the last.
+    // A second page under a chain of more nodes than the page reader climbs, the box stated by the
+    // last.
+    let last = pdf_model::page_tree_edit::MAX_PAGE_DEPTH + 10;
     objects.push("<< /Type /Page /Parent 6 0 R >>".to_owned());
-    for index in 0..100 {
-        let parent = if index == 99 {
+    for index in 0..=last {
+        let parent = if index == last {
             String::new()
         } else {
             format!("/Parent {} 0 R", 7 + index)
         };
-        let boxed = if index == 99 {
+        let boxed = if index == last {
             "/MediaBox [0 0 500 700]"
         } else {
             ""

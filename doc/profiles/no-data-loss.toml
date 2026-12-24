@@ -47,6 +47,23 @@ page-not-held = "append-statement"
 # the appended page lists each type by its name and how many elements are of it (ADR 4942).
 # Level A refuses it whatever this says.
 unmapped-structure-type = "append-statement"
+# A font no rewrite of its own program brings to ISO 19005 (one glyph shown at two widths, a program
+# broken past repair, .notdef shown as text, a CMap or a character collection the target forbids).
+# The steps, in the order they are tried at every row of the font's: the rewrites that keep the
+# producer's program; then the font written from the outlines the window drew, one glyph for each
+# code the document shows, at the file's widths and with its text (ADR 9901), the loss
+# `program-redrawn`; then, where a row names `picture:page`, the page as a picture.
+# This profile takes the redrawing and lists each font on the appended page: hints say how a shape
+# meets a coarse pixel grid and are no information a reader reads, and no shape, width or character
+# of the file goes. It takes no picture, which would take the page's text. It is no site's key,
+# because one act answers whichever row failed (ADR 9921).
+#
+# Where the font's own program is absent or cannot be read, the outlines would be another face's:
+# what the page then shows is not the producer's drawing, and a damaged program the file held would
+# go with it. That is a loss of its own, `stand-in-outlines` at "fonts/font-programs-embedded", and
+# this profile stops for it as it does for every other face's shapes (ADR 9922). So it does for a
+# width, a map or a choice of glyph the file does not state and this viewer made.
+program-redrawn = "append-statement"
 
 [site."embedded-files/embedded-file-is-itself-pdfa"]
 remedy = "preserve"
@@ -423,9 +440,6 @@ name-template = "Configuration {n}"
 [site."fonts/cmap-embedded-or-predefined"]
 remedy = "preserve"
 source = "shipped-cmaps"
-
-[site."fonts/cmap-uses-only-predefined-cmaps"]
-remedy = "stop"
 
 [site."metadata/extension-schema-container-fields"]
 remedy = "supply"

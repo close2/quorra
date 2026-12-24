@@ -430,7 +430,7 @@ fn stored_as_drawn(document: &Document, dict: &Dictionary) -> Option<(Dictionary
     const NOT_DRAWN: i64 = 0b10_0010;
     let subtype = document.get_key(dict, "Subtype");
     // not a repair: Table 166's own default of 0 for an absent `/F`.
-    let flags = document.get_key(dict, "F").as_integer().unwrap_or(0);
+    let flags = document.get_key(dict, "F").as_integral().unwrap_or(0);
     if subtype.as_name()?.as_bytes() != b"Widget" || flags & NOT_DRAWN != 0 {
         return None;
     }

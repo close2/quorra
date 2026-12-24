@@ -62,7 +62,7 @@ pub(super) fn decided(
 ) -> Option<i64> {
     let bytes = document.decoded_stream_data(program)?;
     let mut flags = stated_by(&bytes)?;
-    let stated = document.get_key(descriptor, "Flags").as_integer();
+    let stated = document.get_key(descriptor, "Flags").as_integral();
     if let Some(pair) = stated.map(|stated| stated & (SYMBOLIC | NONSYMBOLIC))
         && pair != 0
     {

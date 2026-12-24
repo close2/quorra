@@ -350,7 +350,7 @@ fn alternate_of(document: &Document, stream: &Stream) -> Option<Object> {
     if let Some(alternate) = stream.dict.get("Alternate") {
         return Some(alternate.clone());
     }
-    let device: &[u8] = match document.get_key(&stream.dict, "N").as_integer()? {
+    let device: &[u8] = match document.get_key(&stream.dict, "N").as_integral()? {
         1 => b"DeviceGray",
         3 => b"DeviceRGB",
         4 => b"DeviceCMYK",

@@ -126,16 +126,15 @@ pub(super) fn convert(
     };
     let sinks = MemorySinks::new();
     let mut report = Report::default();
-    let conversion = run_every_step(
-        &inner,
-        0,
-        std::slice::from_ref(&document),
-        &sinks as &dyn Sinks,
-        &mut report,
-        super::Pass::Once,
-        &child,
-    )
-    .map_err(|refusal| format!("{what} does not convert to {target}: {refusal}"))?;
+    let run = super::Run {
+        plan: &inner,
+        at: 0,
+        documents: std::slice::from_ref(&document),
+        budget: &child,
+        redrawn: None,
+    };
+    let conversion = run_every_step(run, &sinks as &dyn Sinks, &mut report, super::Pass::Once)
+        .map_err(|refusal| format!("{what} does not convert to {target}: {refusal}"))?;
     if !report.requested.is_empty() {
         // The inner plan names no program, so nothing can be asked for; a request here would be a
         // second program, which this stage never runs.
@@ -359,7 +358,7 @@ pub(super) fn licensed_families(bytes: &[u8], limits: Limits) -> Vec<DeviceFamil
     let components = profile
         .as_ref()
         .and_then(Object::as_stream)
-        .and_then(|profile| derived.get_key(&profile.dict, "N").as_integer());
+        .and_then(|profile| derived.get_key(&profile.dict, "N").as_integral());
     let mut families = vec![DeviceFamily::Gray];
     match components {
         Some(3) => families.push(DeviceFamily::Rgb),
@@ -648,7 +647,7 @@ fn form_dictionary(media_box: [f32; 4]) -> Dictionary {
 /// no normal appearance stream. Which stream it is, `pdf_model::shown_appearance` answers, as it
 /// answers the page: a check box on by its value alone is on in the archive too.
 fn shown_appearance(document: &Document, annotation: &Dictionary) -> Option<(ObjectId, [f32; 6])> {
-    let flags = document.get_key(annotation, "F").as_integer().unwrap_or(0);
+    let flags = document.get_key(annotation, "F").as_integral().unwrap_or(0);
     if flags & (HIDDEN | NO_VIEW) != 0 {
         return None;
     }

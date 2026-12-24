@@ -818,10 +818,21 @@ fn whole_file(document: &Document, at: &BTreeMap<ObjectId, Object>) -> Option<Ve
     if document.is_encrypted() {
         return None;
     }
-    let mut out = b"%PDF-2.0\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    // The version decides which edition describes the file, and with it how an entry is read.
+    let version = document
+        .version()
+        .unwrap_or(pdf_syntax::Version { major: 2, minor: 0 });
+    let mut out = format!("%PDF-{}.{}\n", version.major, version.minor).into_bytes();
+    out.extend_from_slice(b"%\xe2\xe3\xcf\xd3\n");
     let mut entries = Vec::new();
-    for number in document.xref().object_numbers() {
-        let id = document.defined_id(number);
+    // The objects `at` adds stand after the source's own, under numbers its table does not state.
+    let held: BTreeSet<ObjectId> = document
+        .xref()
+        .object_numbers()
+        .map(|number| document.defined_id(number))
+        .collect();
+    let added = at.keys().copied().filter(|id| !held.contains(id));
+    for id in held.iter().copied().chain(added) {
         let mut object = at.get(&id).cloned().unwrap_or_else(|| document.get(id));
         if let Object::Stream(stream) = &mut object {
             let length = i64::try_from(stream.data.len()).ok()?;

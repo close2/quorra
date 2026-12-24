@@ -75,7 +75,7 @@ impl WidthArrays {
     pub(super) fn state_flags(&self, added: &mut BTreeMap<ObjectId, Object>) {
         for (id, flags) in &self.flags {
             if let Some(Object::Dictionary(descriptor)) = added.get_mut(id) {
-                let flags = match descriptor.get("Flags").and_then(Object::as_integer) {
+                let flags = match descriptor.get("Flags").and_then(Object::as_integral) {
                     Some(stated) => stated | descriptor_flags::of_the_program(*flags),
                     None => *flags,
                 };
@@ -197,11 +197,11 @@ pub(super) fn restated(
                 .ok_or(Because::NotBuiltYet(NOT_RESTATABLE))?;
             let first = document
                 .get_key(dict, "FirstChar")
-                .as_integer()
+                .as_integral()
                 .ok_or(Because::NotBuiltYet(NOT_RESTATABLE))?;
             let last = document
                 .get_key(dict, "LastChar")
-                .as_integer()
+                .as_integral()
                 .ok_or(Because::NotBuiltYet(NOT_RESTATABLE))?;
             let widths = document.get_key(dict, "Widths");
             let widths = widths

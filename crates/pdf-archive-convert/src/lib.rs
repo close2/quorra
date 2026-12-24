@@ -197,6 +197,7 @@ pub mod profiles;
 mod protection;
 mod reader_resources;
 mod recovered;
+mod redrawn;
 mod rejected_destination;
 mod relocated_by_default;
 mod remedies;
@@ -285,6 +286,7 @@ pub use prepare::{
 pub use press::{PressRefused, configured_press};
 pub use protection::{PERMISSIONS_NO_LONGER_ASSERTED, SourceProtection};
 pub use recovered::{NotHeld, PartlyRead, RecoveredCatalog, RecoveredStructure, StatedCount};
+pub use redrawn::{Redrawing, RedrawnFont};
 pub use report::{
     Achieved, Again, AttachmentAnswer, AttachmentOutcome, Conversion, ConvertedTo, Decided,
     Departed, DepartureOutcome, Derived, DerivedOutcome, Listed, NotChecked, Preserved, Resolved,
@@ -634,15 +636,14 @@ pub fn convert(
         *policy,
         budget,
     )?;
-    let conversion = run_every_step(
+    let run = Run {
         plan,
-        0,
-        &documents,
-        sinks,
-        &mut report,
-        Pass::Source,
+        at: 0,
+        documents: &documents,
         budget,
-    )?;
+        redrawn: None,
+    };
+    let conversion = run_every_step(run, sinks, &mut report, Pass::Source)?;
     warn_of_the_losses_taken(plan, &conversion, &mut report);
     Ok(Converted { report, conversion })
 }
@@ -671,6 +672,22 @@ fn warn_of_the_losses_taken(plan: &ArchivePlan, conversion: &Conversion, report:
         }));
 }
 
+/// One conversion's document and what it runs under.
+#[derive(Clone, Copy)]
+struct Run<'a> {
+    /// The plan.
+    plan: &'a ArchivePlan,
+    /// Which of `documents` is the source.
+    at: usize,
+    /// The opened sources.
+    documents: &'a [Document],
+    /// The bounds it runs under.
+    budget: &'a Budget,
+    /// The source with fonts written from the outlines the window drew, converted in its place
+    /// ([`redrawn::instead`], ADR 9901).
+    redrawn: Option<&'a redrawn::Redrawn>,
+}
+
 /// Which conversion of [`run_pass`]'s this is, which says what becomes of an output that does not
 /// stand.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -691,33 +708,22 @@ enum Pass {
 /// left it failing in the file has not answered it. What the first pass reports stands where the
 /// picture does not make a file either (ADR 9870).
 fn run_every_step(
-    plan: &ArchivePlan,
-    at: usize,
-    documents: &[Document],
+    run: Run<'_>,
     sinks: &dyn Sinks,
     report: &mut Report,
     pass: Pass,
-    budget: &Budget,
 ) -> Result<Conversion, Refusal> {
     let mut first = report.clone();
-    let conversion = run_pass(plan, at, documents, sinks, &mut first, (pass, &[]), budget)?;
+    let conversion = run_pass(run, sinks, &mut first, (pass, &[]))?;
     // A file written although it fails a row is one a departure asked for, and it stands.
     let left = if first.outputs.len() == report.outputs.len() {
-        left_for_a_picture(plan, &conversion)
+        left_for_a_picture(run.plan, &conversion)
     } else {
         Vec::new()
     };
     if !left.is_empty() {
         let mut second = report.clone();
-        let pictured = run_pass(
-            plan,
-            at,
-            documents,
-            sinks,
-            &mut second,
-            (pass, &left),
-            budget,
-        );
+        let pictured = run_pass(run, sinks, &mut second, (pass, &left));
         if let Ok(mut pictured) = pictured
             && second.outputs.len() > report.outputs.len()
         {
@@ -767,15 +773,19 @@ fn left_for_a_picture(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'stat
               show it, which is the same argument `Prepared::of` carries one file over"
 )]
 fn run_pass(
-    plan: &ArchivePlan,
-    at: usize,
-    documents: &[Document],
+    run: Run<'_>,
     sinks: &dyn Sinks,
     report: &mut Report,
     // The pass, and the rows a file written without a picture still failed.
     (pass, left_failing): (Pass, &[&'static str]),
-    budget: &Budget,
 ) -> Result<Conversion, Refusal> {
+    let Run {
+        plan,
+        at,
+        documents,
+        budget,
+        redrawn,
+    } = run;
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
         at: plan.source,
         count: documents.len(),
@@ -806,10 +816,22 @@ fn run_pass(
         }
     };
     let recovered_note = recovered.as_ref().map(|recovered| recovered.note.clone());
-    let recovered_history = recovered_note.as_ref().map(RecoveredStructure::sentence);
-    let document = recovered
-        .as_ref()
-        .map_or(document, |recovered| &recovered.document);
+    // What the converted document is beside the source, each a sentence of the same history entry:
+    // the structure rebuilt and the fonts redrawn.
+    let written_first: Vec<String> = recovered_note
+        .iter()
+        .map(RecoveredStructure::sentence)
+        .chain(redrawn.map(redrawn::Redrawn::sentence))
+        .collect();
+    let recovered_history = (!written_first.is_empty()).then(|| written_first.join("; "));
+    let document = redrawn.map_or_else(
+        || {
+            recovered
+                .as_ref()
+                .map_or(document, |recovered| &recovered.document)
+        },
+        |redrawn| &redrawn.document,
+    );
 
     // Stage 1: the validator is the reading. Nothing below re-reads ISO 19005.
     let input = pdf_archive::check(document, plan.target);
@@ -885,6 +907,9 @@ fn run_pass(
             unmapped: unmapped
                 .as_deref()
                 .map_or(&[], lowering::Lowering::unmapped),
+            redrawn: redrawn
+                .filter(|_| plan.authorised.program_redrawn_stated || fonts_are_stated(plan))
+                .map_or(&[], |redrawn| &redrawn.fonts),
             // Read by the preparation, which finds the signatures (ADR 9134, ADR 9166).
             signatures: &[],
             signed_original: None,
@@ -919,6 +944,7 @@ fn run_pass(
     if input.verdict() == Verdict::Conforms
         && recovered_note.is_none()
         && numbered.is_none()
+        && redrawn.is_none()
         && copied_whole(document)
         && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty()
     {
@@ -974,6 +1000,30 @@ fn run_pass(
     };
     let (mut conversion, version, prepared) =
         with_a_packet_that_takes_the_history(decided_with, provenance, omit_identification);
+    // Fonts the decisions refuse, or would photograph a page for, are written from the outlines
+    // the window drew, and the document is converted with them. Not again over a file already
+    // written so, nor where the picture is being taken because nothing before it made a file.
+    let may_redraw = pass == Pass::Source && redrawn.is_none() && left_failing.is_empty();
+    if may_redraw
+        && let Some(asked) = redrawn::Asked::by_the_decisions(
+            plan,
+            &conversion,
+            prepared
+                .substitutes
+                .as_ref()
+                .map_or(&[], |substitutes| &substitutes.photographed),
+        )
+        && let Some(carried) = redrawn::instead(
+            run,
+            (document, &input, in_rounds),
+            &mut conversion,
+            &asked,
+            sinks,
+            report,
+        )?
+    {
+        return Ok(carried);
+    }
     // A `recovered-structure`, `page-not-held` or `unmapped-structure-type` the profile asked to
     // be stated is taken only with its page: where the page cannot be composed the source is
     // refused with the composition's reason, rather than the loss taken and stated nowhere but the
@@ -994,6 +1044,7 @@ fn run_pass(
             provenance.stated.structure.map(|_| "recovered-structure"),
             provenance.stated.not_held.map(|_| "page-not-held"),
             (!provenance.stated.unmapped.is_empty()).then_some("unmapped-structure-type"),
+            (!provenance.stated.redrawn.is_empty()).then_some("program-redrawn"),
             signatures_stated.then_some("signature-assertion"),
         ]
         .into_iter()
@@ -1025,6 +1076,9 @@ fn run_pass(
         )));
     }
     conversion.recovered_structure = recovered_note;
+    if let Some(redrawn) = redrawn {
+        conversion.redrawn.fonts.clone_from(&redrawn.fonts);
+    }
     if !conversion.proceeds() {
         for decided in &conversion.decided {
             if decided.decision.proceeds() {
@@ -1074,13 +1128,36 @@ fn run_pass(
         budget,
     )?;
     match written {
-        Written::Refused(declined) => report.refused.push(declined),
+        Written::Refused(declined) => {
+            // A font row only the output fails is asked of the outlines as a refused one is.
+            if may_redraw
+                && let Some(asked) = redrawn::Asked::by_the_output(plan, &conversion)
+                && let Some(carried) = redrawn::instead(
+                    run,
+                    (document, &input, in_rounds),
+                    &mut conversion,
+                    &asked,
+                    sinks,
+                    report,
+                )?
+            {
+                return Ok(carried);
+            }
+            report.refused.push(declined);
+        }
         Written::File(output, settlement) => {
             report.settled(plan.source, &output.name, *settlement);
             report.outputs.push(output);
         }
     }
     Ok(conversion)
+}
+
+/// Whether the plan asks the fonts' losses stated on the appended page.
+fn fonts_are_stated(plan: &ArchivePlan) -> bool {
+    plan.preservations.iter().any(|preservation| {
+        preservation.site == config::STATED_FONTS && preservation.statement.is_some()
+    })
 }
 
 /// Refuses a source whose page tree counts one page or more and which holds none of them, under
@@ -1377,24 +1454,26 @@ fn blended_beside_pictures(
 }
 
 /// The decisions with the pages of `pictured` kept as pictures, and of every row those pictures
-/// leave unanswered in their turn, until none is added.
+/// leave unanswered in their turn, until none is added or [`MOST_TURNS`] is met.
 fn pictured_until_answered(
     plan: &ArchivePlan,
     decide: &impl Fn(Provenance<'_>) -> (Conversion, Option<Version>, Prepared),
     provenance: Provenance<'_>,
     pictured: &mut Vec<&'static str>,
 ) -> (Conversion, Option<Version>, Prepared) {
+    let mut turns = 0_usize;
     loop {
         let last = decide(Provenance {
             pictured,
             ..provenance
         });
+        turns = turns.saturating_add(1);
         let more: Vec<&'static str> = rows_to_picture(plan, &last.0)
             .into_iter()
             .chain(blended_beside_pictures(plan, &last.0))
             .filter(|row| !pictured.contains(row))
             .collect();
-        if more.is_empty() {
+        if more.is_empty() || turns == MOST_TURNS {
             return last;
         }
         pictured.extend(more);
@@ -1455,6 +1534,8 @@ fn with_the_fewest_pictures(
     let stated = pages(&last);
     let mut fewest: Option<(Conversion, Option<Version>, Prepared)> = None;
     let mut rows = pictured.clone();
+    let mut unasked = Vec::new();
+    let mut spent = 0_usize;
     let mut asked: Vec<&'static str> = pictured.iter().copied().filter(|row| !kept(row)).collect();
     asked.sort_by_cached_key(|row| std::cmp::Reverse(pages_of(&last.2, row)));
     for row in asked {
@@ -1462,6 +1543,11 @@ fn with_the_fewest_pictures(
         if held < 2 || rows.len() < 2 {
             break;
         }
+        if spent == MOST_GIVEN_BACK {
+            unasked.push(row);
+            continue;
+        }
+        spent = spent.saturating_add(1);
         let without: Vec<&'static str> = rows.iter().copied().filter(|kept| *kept != row).collect();
         let fewer = decide(Provenance {
             pictured: &without,
@@ -1475,14 +1561,29 @@ fn with_the_fewest_pictures(
             rows = without;
         }
     }
-    match fewest {
+    let mut chosen = match fewest {
         Some(fewest) if pages(&fewest) < stated => {
             *pictured = rows;
             fewest
         }
         _ => last,
-    }
+    };
+    chosen.0.pictures_not_weighed = unasked;
+    chosen
 }
+
+/// How many rows are decided once more without their picture ([`with_the_fewest_pictures`]).
+///
+/// Each decision prepares the document again and draws its pictures, up to
+/// [`fonts::MAX_PHOTOGRAPHED_PAGES`] pages, so asking every row a picture can answer would cost a
+/// hostile file of a few pages some seventy conversions. The rows on the most pages are the ones
+/// asked, and the report names the ones that were not.
+const MOST_GIVEN_BACK: usize = 8;
+
+/// How many times rows the pictures themselves leave unanswered are given theirs in turn
+/// ([`pictured_until_answered`]). Each turn asks for every such row at once; a document past it
+/// keeps the refusal of the rows left.
+const MOST_TURNS: usize = 8;
 
 /// The failed rows a picture answers whose own site keeps none and which nothing answered.
 fn rows_of_the_marks(plan: &ArchivePlan, conversion: &Conversion) -> Vec<&'static str> {
@@ -1626,7 +1727,10 @@ fn with_the_pictures_last(
         };
         let last = pictured_until_answered(plan, &decide, provenance, &mut pictured);
         if answers_more(&last, before) {
-            let last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
+            let mut last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
+            let unanswered = rows_to_picture(plan, &last.0);
+            let refused = why_no_picture(&last, unanswered);
+            last.0.tried.extend(refused);
             return with_what_came_before(last, &first.0, &pictured);
         }
     }
@@ -1637,6 +1741,16 @@ fn with_the_pictures_last(
         let last = with_the_fewest_pictures(&decide, provenance, last, &mut pictured);
         return with_what_came_before(last, &first.0, &pictured);
     }
+    first.0.tried.extend(why_no_picture(&last, unanswered));
+    first
+}
+
+/// For each row of `unanswered`, whose site names the picture and which `last`'s pictures did not
+/// answer, why they did not.
+fn why_no_picture(
+    last: &(Conversion, Option<Version>, Prepared),
+    unanswered: Vec<&'static str>,
+) -> Vec<Tried> {
     let because = last
         .2
         .substitutes
@@ -1645,19 +1759,21 @@ fn with_the_pictures_last(
         .map(Because::sentence)
         .filter(|because| *because != prepare::NOT_ASKED_FOR)
         .unwrap_or(fenced::NO_PAGE_TAKES_IT);
-    for site in unanswered {
-        // A picture that was taken at a loss the site does not admit is refused for that loss.
-        let unauthorised = last.0.decided.iter().find(|row| {
-            row.requirement == site && matches!(row.decision, Decision::Unauthorised { .. })
-        });
-        first.0.tried.push(Tried {
-            site,
-            step: Some(config::PICTURE_PAGE),
-            because: unauthorised
-                .map_or_else(|| because.to_owned(), |row| describe_decision(row, false)),
-        });
-    }
-    first
+    unanswered
+        .into_iter()
+        .map(|site| {
+            // A picture that was taken at a loss the site does not admit is refused for that loss.
+            let unauthorised = last.0.decided.iter().find(|row| {
+                row.requirement == site && matches!(row.decision, Decision::Unauthorised { .. })
+            });
+            Tried {
+                site,
+                step: Some(config::PICTURE_PAGE),
+                because: unauthorised
+                    .map_or_else(|| because.to_owned(), |row| describe_decision(row, false)),
+            }
+        })
+        .collect()
 }
 
 /// The decisions, taken again with the document's packet replaced where this conversion has to
@@ -3767,6 +3883,7 @@ fn rewrites_wanted(
     // is a rewrite that writes the packet, so a source already claiming its target would otherwise
     // cross with its packet unchanged and the report's entry nowhere in the file (ADR 8701).
     let told = conversion.recovered_structure.is_some()
+        || !conversion.redrawn.fonts.is_empty()
         || conversion.protection.is_some()
         || conversion
             .resolved

@@ -473,7 +473,7 @@ pub(super) fn replaced_destination(
             let rejected = Rejected::of(document, at, data, &parsed, &no_number, spare)?;
             Some(rejected)
         }
-        None if document.get_key(&stream.dict, "N").as_integer() != Some(3) => {
+        None if document.get_key(&stream.dict, "N").as_integral() != Some(3) => {
             return Err(Because::NotBuiltYet(DESTINATION_NOT_RGB));
         }
         None => None,

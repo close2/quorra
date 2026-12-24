@@ -385,7 +385,7 @@ fn widths_of(
     let mut highest = 0_u32;
     let mut at = 0_usize;
     while let Some(first) = entries.get(at) {
-        let first = u32::try_from(resolve(first).as_integer()?).ok()?;
+        let first = u32::try_from(resolve(first).as_integral()?).ok()?;
         match entries.get(at.checked_add(1)?).map(&resolve)? {
             Object::Array(each) => {
                 if each.len() > MOST_WIDTH_ENTRIES {
@@ -404,7 +404,7 @@ fn widths_of(
                 at = at.checked_add(2)?;
             }
             last => {
-                let last = u32::try_from(last.as_integer()?).ok()?;
+                let last = u32::try_from(last.as_integral()?).ok()?;
                 let width = number(&resolve, entries.get(at.checked_add(2)?)?)?;
                 highest = highest.max(last);
                 if first == 0 && zero_width.is_none() {

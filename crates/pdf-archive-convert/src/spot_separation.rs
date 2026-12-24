@@ -302,7 +302,7 @@ fn restricted(document: &Document, source: &Source) -> Result<Object, &'static s
     let Some(stream) = transform.as_stream() else {
         return Err(UNREADABLE);
     };
-    match document.get_key(&stream.dict, "FunctionType").as_integer() {
+    match document.get_key(&stream.dict, "FunctionType").as_integral() {
         Some(4) => {}
         Some(0) => return sampled_slice(document, stream, source),
         Some(2) => return Err(EXPONENTIAL),
@@ -410,7 +410,7 @@ fn sampled_slice(
     let size = numbers(document, dict, "Size").ok_or(UNREADABLE)?;
     let bits = document
         .get_key(dict, "BitsPerSample")
-        .as_integer()
+        .as_integral()
         .and_then(|bits| u64::try_from(bits).ok())
         .filter(|bits| BITS.contains(bits))
         .ok_or(UNREADABLE)?;
@@ -436,7 +436,7 @@ fn sampled_slice(
     }
     let order = match document.get_key(dict, "Order") {
         Object::Null => 1,
-        stated => stated.as_integer().ok_or(UNREADABLE)?,
+        stated => stated.as_integral().ok_or(UNREADABLE)?,
     };
     if order != 1 && order != 3 {
         return Err(UNREADABLE);

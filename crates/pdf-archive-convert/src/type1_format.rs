@@ -250,12 +250,12 @@ fn restated(document: &Document, stream: &Stream) -> Result<Option<Restated>, Be
     let stated = |name: &str| {
         document
             .get_key(&stream.dict, name)
-            .as_integer()
+            .as_integral()
             .and_then(|length| usize::try_from(length).ok())
     };
     // §9.9's Table 125: a `/Length3` of 0 says the zeros and `cleartomark` were left out, for the
     // PDF processor to add.
-    let fixed_included = document.get_key(&stream.dict, "Length3").as_integer() != Some(0);
+    let fixed_included = document.get_key(&stream.dict, "Length3").as_integral() != Some(0);
     let (program, portions) = pdf_archive::type1_portions(
         &decoded,
         stated("Length1"),

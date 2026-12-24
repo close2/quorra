@@ -46,7 +46,7 @@ use std::path::{Path, PathBuf};
 use pdf_archive::{Flavour, Level, Target, Verdict};
 use pdf_archive_convert::{
     ArchivePlan, Authorisations, CjkPack, Collection, Converted, Decision, Described, ExternalData,
-    FormAnswers, Loss, PLACEMENT_ON_PAGE, PackFiles, Preservation,
+    FormAnswers, Loss, PLACEMENT_ON_PAGE, PackFiles, Preservation, RedrawnFont,
 };
 use pdf_model::Pages;
 use pdf_syntax::{Document, Limits, Object};
@@ -320,7 +320,8 @@ struct Tally {
 /// serializer writes a cross-reference stream where a source wrote a table.
 ///
 /// `only` limits the list to the objects it names, for a source some of whose fonts a photographed
-/// page took out of the file with it (`reached_after_photographing`).
+/// page or a font redrawn took out of the file with it (`reached_after_photographing`), and for an
+/// archive holding fonts written for those (`written_for`).
 fn every_stated_width(document: &Document, only: Option<&BTreeSet<u32>>) -> Vec<String> {
     let mut stated = Vec::new();
     for number in document.xref().object_numbers().collect::<Vec<_>>() {
@@ -390,13 +391,14 @@ fn width_statements(items: &[Object]) -> Vec<String> {
 }
 
 /// How many `Type0` fonts `document` holds whose `/Encoding` is an embedded `CMap` stream
-/// (ISO 32000-2 §9.7.5.3) rather than a predefined name.
-fn embedded_encodings(document: &Document) -> usize {
+/// (ISO 32000-2 §9.7.5.3) rather than a predefined name, among those `beside` does not name.
+fn embedded_encodings(document: &Document, beside: &BTreeSet<u32>) -> usize {
     document
         .xref()
         .object_numbers()
         .collect::<Vec<_>>()
         .into_iter()
+        .filter(|number| !beside.contains(number))
         .filter(|number| {
             let object = document.get(pdf_syntax::ObjectId::new(*number, 0));
             object.as_dict().is_some_and(|dict| {
@@ -412,6 +414,31 @@ fn embedded_encodings(document: &Document) -> usize {
             })
         })
         .count()
+}
+
+/// The objects of the fonts `redrawn` names that hold widths or an encoding in the archive: each
+/// one's `Type0` dictionary, its `CIDFont` and its descriptor, which §9.7.4, §9.7.6.1 and §9.8 have
+/// carry the name the report gives it.
+fn written_for(held: &Document, redrawn: &[RedrawnFont]) -> BTreeSet<u32> {
+    let named = |name: &[u8]| {
+        redrawn.iter().any(|font| {
+            name.strip_prefix(font.written.as_bytes())
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(b"-"))
+        })
+    };
+    held.xref()
+        .object_numbers()
+        .filter(|&number| {
+            let object = held.get(pdf_syntax::ObjectId::new(number, 0));
+            object.as_dict().is_some_and(|dict| {
+                ["BaseFont", "FontName"].iter().any(|key| {
+                    held.get_key(dict, key)
+                        .as_name()
+                        .is_some_and(|name| named(name.as_bytes()))
+                })
+            })
+        })
+        .collect()
 }
 
 /// Property 3 for one converted document: every width the source states is still stated, and
@@ -436,18 +463,29 @@ fn no_width_is_rewritten(kept: &[u8], output: Vec<u8>, report: &Converted, path:
     // A page photographed as the window draws it (`doc/adr/2516`) keeps neither its content nor its
     // resources, and a font entry no content stream names that section 6.2.2's exemption removed
     // (ADR 3410) is not in the file either, so a font only those reached leaves the file; every
-    // other width binds.
+    // other width binds. A font redrawn (ADR 9901) leaves the same way, and the one written for it
+    // states its widths under CIDs of its own: that those place the text where the source's do is
+    // held by the drawing the conversion compares before it takes the font.
     let removed: Vec<(pdf_syntax::ObjectId, String, bool)> = report
         .conversion
         .removed_unreferenced_resources
         .iter()
         .filter_map(|entry| removed_font_entry(entry))
         .collect();
-    let reached = (!photographed.is_empty() || !removed.is_empty())
-        .then(|| reached_after_photographing(&source, &photographed, &removed));
+    let fonts = &report.conversion.redrawn.fonts;
+    let redrawn: BTreeSet<pdf_syntax::ObjectId> =
+        fonts.iter().filter_map(|font| font.object).collect();
+    let reached = (!photographed.is_empty() || !removed.is_empty() || !redrawn.is_empty())
+        .then(|| reached_after_photographing(&source, &photographed, &removed, &redrawn));
+    let written = written_for(&held, fonts);
+    let beside: BTreeSet<u32> = held
+        .xref()
+        .object_numbers()
+        .filter(|number| !written.contains(number))
+        .collect();
     let added = added_statements(
         &every_stated_width(&source, reached.as_ref()),
-        &every_stated_width(&held, None),
+        &every_stated_width(&held, Some(&beside)),
     )
     .unwrap_or_else(|| {
         panic!(
@@ -457,7 +495,9 @@ fn no_width_is_rewritten(kept: &[u8], output: Vec<u8>, report: &Converted, path:
     });
     // A `Type0` font whose shown CID 0 is sent to a fresh CID gains an embedded `CMap` and one
     // `/W` statement, that CID's (`doc/adr/2622`).
-    let fresh = embedded_encodings(&held).saturating_sub(embedded_encodings(&source));
+    let left = redrawn.iter().map(|id| id.number).collect();
+    let fresh =
+        embedded_encodings(&held, &written).saturating_sub(embedded_encodings(&source, &left));
     let (simple, composite): (Vec<_>, Vec<_>) =
         added.iter().partition(|it| it.starts_with("Widths="));
     assert!(
@@ -514,13 +554,15 @@ fn without_font_entry(value: &mut Object, name: &str, itself: bool) {
 
 /// The object numbers the source's catalog and information dictionary lead to once the pages at
 /// `photographed` (from zero) have lost the keys the converter takes from a photographed page, and
-/// the `removed` font entries are gone.
+/// the `removed` font entries are gone, and so are the fonts
+/// `redrawn` names, with whatever only they reach.
 ///
 /// An explicit stack, each object read once, because the graph is the file's to shape.
 fn reached_after_photographing(
     source: &Document,
     photographed: &[usize],
     removed: &[(pdf_syntax::ObjectId, String, bool)],
+    redrawn: &BTreeSet<pdf_syntax::ObjectId>,
 ) -> BTreeSet<u32> {
     let pages = Pages::new(source);
     let taken: BTreeSet<pdf_syntax::ObjectId> = photographed
@@ -535,7 +577,7 @@ fn reached_after_photographing(
     while let Some(object) = pending.pop() {
         match object {
             Object::Reference(id) => {
-                if !seen.insert(id) {
+                if redrawn.contains(&id) || !seen.insert(id) {
                     continue;
                 }
                 let mut value = source.get(id);

@@ -510,7 +510,7 @@ fn carried_and_unlisted(
 fn is_a_function(document: &Document, stream: &Stream) -> bool {
     document
         .get_key(&stream.dict, "FunctionType")
-        .as_integer()
+        .as_integral()
         .is_some_and(|kind| kind == 0 || kind == 4)
 }
 

@@ -506,7 +506,7 @@ pub(super) fn entry_and_reach(
 }
 
 /// Every reference one value holds, without following any, appended to `queue`.
-fn references(value: &Object, queue: &mut VecDeque<ObjectId>) {
+pub(super) fn references(value: &Object, queue: &mut VecDeque<ObjectId>) {
     match value {
         Object::Reference(id) => queue.push_back(*id),
         Object::Array(items) => {

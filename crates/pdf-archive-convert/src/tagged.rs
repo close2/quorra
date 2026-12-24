@@ -315,7 +315,7 @@ impl Planned {
         // because a key already in use would put this page's array where a producer's page's is —
         // so no appended page's key can collide with one the tree holds, at any depth.
         let highest = tree.last;
-        let stated_next = document.get_key(&root, "ParentTreeNextKey").as_integer();
+        let stated_next = document.get_key(&root, "ParentTreeNextKey").as_integral();
         let next_key = stated_next
             .unwrap_or(0)
             .max(highest.map_or(0, |key| key.saturating_add(1)))

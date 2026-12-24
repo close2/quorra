@@ -138,16 +138,16 @@ fn pages_inheriting_a_direct_dictionary_name_the_one_object_it_becomes() {
     assert_eq!(named.len(), 1, "one dictionary for five hundred pages");
 }
 
-/// The bound stands where the dictionary cannot be given a number: the file is written again to give
-/// one only where every fault of it is met again, and here the node holding the dictionary is an
-/// object whose own fault, a key stated twice, would go with the writing.
+/// The bound stands where the dictionary cannot be given a number: the pass numbers at most 2^18
+/// dictionaries, and here the node holding this one holds more than that in a chain of actions.
 #[test]
 fn copies_of_a_dictionary_that_cannot_be_numbered_are_held_to_the_budget() {
     const ROW: &str = "graphics/device-cmyk-needs-a-default-or-a-cmyk-output-intent";
+    let many = format!("/Type /Pages /Next [{}]", "<<>>".repeat((1 << 18) + 1));
     let answered = |pages| {
         let source = String::from_utf8(inheriting_a_large_dictionary(pages))
             .expect("ASCII")
-            .replace("/Type /Pages", "/Type /Pages /Type /Pages")
+            .replace("/Type /Pages", &many)
             .into_bytes();
         let (report, _) = convert(&source, Target::Two(Level::B), Authorisations::default());
         decision(&report, ROW)
@@ -160,5 +160,27 @@ fn copies_of_a_dictionary_that_cannot_be_numbered_are_held_to_the_budget() {
     assert!(
         !matches!(answered(2), Decision::Refused(_)),
         "two pages' copies are within the budget"
+    );
+}
+
+/// A fault of the node that holds the dictionary, a key stated twice, goes with the writing of it as
+/// an object: the dictionary is numbered all the same, and what the file breached is still answered
+/// and named.
+#[test]
+fn a_fault_beside_the_dictionary_is_named_and_does_not_keep_it_unnumbered() {
+    let source = String::from_utf8(inheriting_a_large_dictionary(500))
+        .expect("ASCII")
+        .replace("/Type /Pages", "/Type /Pages /Type /Pages")
+        .into_bytes();
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
+    let output = written(&report, output);
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert!(
+        !matches!(
+            decision(&report, "conformance/adheres-to-the-base-standard"),
+            Decision::Refused(_)
+        ),
+        "the key stated twice is answered by name"
     );
 }

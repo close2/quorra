@@ -394,7 +394,7 @@ fn claims(document: &Document, survey: Option<&Survey>) -> BTreeMap<ObjectId, Ve
             .as_array()
             .and_then(|items| items.first())
             .and_then(|first| document.resolve(first).as_number());
-        let first = document.get_key(&used.dict, "FirstChar").as_integer();
+        let first = document.get_key(&used.dict, "FirstChar").as_integral();
         let widths = document.get_key(&used.dict, "Widths");
         let procedures = document.get_key(&used.dict, "CharProcs");
         let (Some(scale), Some(first), Some(widths), Some(procedures)) =

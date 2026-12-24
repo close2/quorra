@@ -33,6 +33,7 @@ pub mod collection;
 mod composite;
 #[cfg(test)]
 mod cost;
+pub mod drawn_program;
 pub mod embed;
 pub mod embedding;
 pub mod encoding;

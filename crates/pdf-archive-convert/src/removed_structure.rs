@@ -134,7 +134,7 @@ impl RemovedStructure {
             .annotations
             .iter()
             .filter_map(|annotation| match document.get(*annotation) {
-                Object::Dictionary(dict) => document.get_key(&dict, "StructParent").as_integer(),
+                Object::Dictionary(dict) => document.get_key(&dict, "StructParent").as_integral(),
                 _ => None,
             })
             .collect();
@@ -463,7 +463,7 @@ impl Walk<'_> {
 
 /// The key of one pair of a `/Nums` array.
 fn key_of(document: &Document, pair: &[Object]) -> Option<i64> {
-    document.resolve(pair.first()?).as_integer()
+    document.resolve(pair.first()?).as_integral()
 }
 
 /// Whether one pair of a `/Nums` array is a removed annotation's entry.
@@ -484,7 +484,7 @@ fn stated_limits(document: &Document, node: &Dictionary) -> Option<(i64, i64)> {
     let mut keys = limits
         .as_array()?
         .iter()
-        .filter_map(|limit| document.resolve(limit).as_integer());
+        .filter_map(|limit| document.resolve(limit).as_integral());
     let least = keys.next()?;
     Some((least, keys.next().unwrap_or(least)))
 }

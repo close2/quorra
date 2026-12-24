@@ -474,7 +474,7 @@ fn given_its_file_structure(
     }
     let opacity_stated = document
         .get_key(&stream.dict, "SMaskInData")
-        .as_integer()
+        .as_integral()
         .is_some_and(|code| code != 0);
     if opacity_stated {
         return None;
@@ -573,7 +573,7 @@ fn admitted_samples(document: &Document, stream: &Stream) -> Result<JpxSamples, 
     }
     let opacity_stated = document
         .get_key(dict, "SMaskInData")
-        .as_integer()
+        .as_integral()
         .is_some_and(|code| code != 0);
     if opacity_stated && !document.get_key(dict, "SMask").is_null() {
         return Err(Because::NotBuiltYet(TWO_SOFT_MASKS));

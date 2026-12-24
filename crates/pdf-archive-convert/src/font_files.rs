@@ -418,7 +418,7 @@ fn states_its_sections(
     let stated = |name: &str| {
         document
             .get_key(dict, name)
-            .as_integer()
+            .as_integral()
             .and_then(|length| usize::try_from(length).ok())
     };
     sections.stated_by(stated("Length1"), stated("Length2"))
@@ -502,7 +502,7 @@ fn system_info(document: &Document, font: &Dictionary) -> Option<pdf_font::embed
     Some(pdf_font::embed::SystemInfo {
         registry: document.get_key(info, "Registry").as_string()?.to_vec(),
         ordering: document.get_key(info, "Ordering").as_string()?.to_vec(),
-        supplement: document.get_key(info, "Supplement").as_integer()?,
+        supplement: document.get_key(info, "Supplement").as_integral()?,
     })
 }
 

@@ -155,6 +155,7 @@ impl Conversion {
             signatures: _,
             protection: _,
             recovered_structure: _,
+            redrawn: _,
             press_assumed: _,
             rejected_destination: _,
             absent_from_the_history: _,
@@ -189,6 +190,7 @@ impl Conversion {
             statement: _,
             unstated: _,
             tried: _,
+            pictures_not_weighed: _,
             // The face that ran the conversion says both itself: which source it was given, and
             // which configuration it read.
             source: _,

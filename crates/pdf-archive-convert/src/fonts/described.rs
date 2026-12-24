@@ -631,7 +631,7 @@ fn nonsymbolic_flags(document: &Document, font: &Dictionary) -> Option<i64> {
     let descriptor = document.get_key(font, "FontDescriptor");
     let stated = descriptor
         .as_dict()
-        .and_then(|descriptor| document.get_key(descriptor, "Flags").as_integer())
+        .and_then(|descriptor| document.get_key(descriptor, "Flags").as_integral())
         .unwrap_or(0);
     let flags = (stated & !SYMBOLIC) | NONSYMBOLIC;
     (flags != stated).then_some(flags)
@@ -871,7 +871,7 @@ fn keep_stated_widths(document: &Document, dict: &Dictionary, entries: &mut Dict
     let stated = document.get_key(dict, "Widths");
     let (Some(stated), Some(stated_first)) = (
         stated.as_array(),
-        document.get_key(dict, "FirstChar").as_integer(),
+        document.get_key(dict, "FirstChar").as_integral(),
     ) else {
         return;
     };
@@ -1308,7 +1308,7 @@ fn held_to_the_source(
     };
     let stated = document
         .get_key(descriptor, "Flags")
-        .as_integer()
+        .as_integral()
         .unwrap_or(0);
     descriptor.insert(
         Name::new(&b"Flags"[..]),

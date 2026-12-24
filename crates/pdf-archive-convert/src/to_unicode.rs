@@ -594,10 +594,10 @@ pub(super) fn cmap_stream(mapping: &BTreeMap<u8, String>) -> Object {
 /// hundred at a time. This tree does not hold that note (`CLAUDE.md` principle 5), so the number
 /// is not read from it: it is the smallest chunking that no reader has been observed to refuse,
 /// and writing 256 codes in three runs costs nothing.
-const BFCHAR_LIMIT: usize = 100;
+pub(super) const BFCHAR_LIMIT: usize = 100;
 
 /// The stream object a `CMap` goes in, compressed where that is worth doing.
-fn stream_object(data: Vec<u8>) -> Object {
+pub(super) fn stream_object(data: Vec<u8>) -> Object {
     stream_object_with(Dictionary::new(), data)
 }
 
@@ -621,7 +621,7 @@ fn stream_object_with(mut dict: Dictionary, data: Vec<u8>) -> Object {
 }
 
 /// One string of characters as §9.10.3's destination value: UTF-16BE, in hexadecimal.
-fn utf16be(text: &str) -> String {
+pub(super) fn utf16be(text: &str) -> String {
     text.encode_utf16().fold(String::new(), |mut out, unit| {
         appended(&mut out, format_args!("{unit:04X}"));
         out

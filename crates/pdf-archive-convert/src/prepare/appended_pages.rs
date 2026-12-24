@@ -672,6 +672,7 @@ pub(super) fn the_preserved_pages(
         .or_else(|| recovery.structure.map(|_| RECOVERED_SITE))
         .or_else(|| recovery.not_held.map(|_| NOT_HELD_SITE))
         .or_else(|| (!recovery.unmapped.is_empty()).then_some(UNMAPPED_SITE))
+        .or_else(|| (!recovery.redrawn.is_empty()).then_some(super::super::config::STATED_FONTS))
         .or_else(|| {
             (!recovery.signatures.is_empty()).then_some(super::super::config::SIGNATURES_RECORDED)
         });
@@ -838,6 +839,9 @@ pub(super) fn the_preserved_pages(
         }
         if !recovery.unmapped.is_empty() {
             sites.push(UNMAPPED_SITE);
+        }
+        if !recovery.redrawn.is_empty() && !sites.contains(&super::super::config::STATED_FONTS) {
+            sites.push(super::super::config::STATED_FONTS);
         }
         if !recovery.signatures.is_empty()
             && !sites.contains(&super::super::config::SIGNATURES_RECORDED)
@@ -1134,6 +1138,11 @@ fn statement_of(
         statement::unmapped_entries(&mut text, target, before, recovery.unmapped)
             .map_err(Because::NotBuiltYet)?;
         before = before.saturating_add(recovery.unmapped.len());
+    }
+    if !recovery.redrawn.is_empty() {
+        statement::redrawn_entries(&mut text, target, before, recovery.redrawn)
+            .map_err(Because::NotBuiltYet)?;
+        before = before.saturating_add(recovery.redrawn.len());
     }
     if !recovery.signatures.is_empty() {
         statement::signature_entries(
@@ -2051,7 +2060,7 @@ fn drawn_somewhere(document: &Document, annotation: &Dictionary) -> bool {
     const PRINT: i64 = 1 << 2;
     let flags = document
         .get_key(annotation, "F")
-        .as_integer()
+        .as_integral()
         .unwrap_or_default();
     let unknown = || {
         document
@@ -2266,7 +2275,7 @@ fn shown_beside(
         let (Some(page), Some(dict)) = (every.get(removed.page), annotation.as_dict()) else {
             continue;
         };
-        let stated = document.get_key(dict, "F").as_integer().unwrap_or(0);
+        let stated = document.get_key(dict, "F").as_integral().unwrap_or(0);
         if drew_nothing(document, removed)
             || stated & (HIDDEN | NO_VIEW) != 0
             || poster_from_the_movie(document, dict)
@@ -2395,7 +2404,7 @@ fn remaining_unhidden_rects(
         // §12.5.3's Table 167: bit 2 is `Hidden` and bit 6 is `NoView`. An annotation set to
         // either draws nothing a reader sees, so it is not a mark the relocated appearance can go
         // under. An absent or non-integer `/F` states no flags and is neither.
-        let stated = document.get_key(&dict, "F").as_integer().unwrap_or(0);
+        let stated = document.get_key(&dict, "F").as_integral().unwrap_or(0);
         if (stated & HIDDEN != 0 || stated & NO_VIEW != 0) && !flags.shows(id) {
             continue;
         }

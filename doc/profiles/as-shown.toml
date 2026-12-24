@@ -31,7 +31,7 @@ page-not-held = "discard"
 # below, stand outside its structure tree, enclosed as an artifact (ISO 32000-2 14.8.2.2.2), the
 # loss `tagging-of-preserved-marks`: the page draws what the window drew, and a reader that reads
 # by structure passes over it; each page is named in the report and xmpMM:History. Taken at
-# PDF/A-2b and every PDF/A-4 flavour; Level A and Level U keep the refusal whatever this says
+# PDF/A-2b, PDF/A-2u and every PDF/A-4 flavour; Level A alone keeps the refusal whatever this says
 # (doc/questions/A1011, ADR 3509). It is no site's key: the condition is the document's tree.
 tagging-of-preserved-marks = "discard"
 # A PDF 2.0 element no mapping brings to a type ISO 32000-1 defines is kept with its /S and /NS
@@ -40,6 +40,17 @@ tagging-of-preserved-marks = "discard"
 # discards what the window would not have shown, so it takes the loss, named per type in the report
 # and xmpMM:History; level A refuses it whatever this says (ADR 4919).
 unmapped-structure-type = "discard"
+# A font no rewrite of its own program brings to ISO 19005 (one glyph shown at two widths, a program
+# broken past repair, .notdef shown as text, a CMap or a character collection the target forbids).
+# The steps, in the order they are tried at every row of the font's: the rewrites that keep the
+# producer's program; then the font written from the outlines the window drew, one glyph for each
+# code the document shows, at the file's widths and with its text (ADR 9901), the loss
+# `program-redrawn`; then, where a row names `picture:page`, the page as a picture.
+# This profile takes the redrawing: every mark stays where the window put it and the text stays text,
+# and what goes is the producer's program and its hints, which this window never runs. The picture
+# would show the same marks and lose the text, so no row of a font's names it here. It is no site's
+# key, because one act answers whichever row failed (ADR 9921); `stop` at a row refuses it there.
+program-redrawn = "discard"
 # A PDF 2.0 source's associated files - /AF in the catalog or a structure element, /AFRelationship
 # and /Thumb in a file specification - are kept byte for byte when the file is written at PDF/A-2,
 # the loss `associated-file-relationship` (doc/questions/A2332, ADR 7029): what goes is a PDF 1.7
@@ -638,13 +649,18 @@ remedy = "discard"
 # `refused-map-as-drawn`: the font's CIDToGIDMap is one this viewer refuses, so its text is written as
 # the nothing the window drew (ADR 7382).
 #
+# `stand-in-outlines`: where `program-redrawn` above writes a font whose own program is absent or
+# cannot be read, the outlines are those of the face the window drew in its place (ADR 9922). The
+# shapes are not the producer's, and they are what the window showed. A face of this machine whose
+# licence forbids embedding is not written so.
+#
 # Two losses of this site are named by no step, because each may show another shape than the window
 # did: `machine-face` and `substitute-stretch`. No step is `picture:page` either: a page whose text
 # can be extracted would lose that text, which the window offered.
 # ---------------------------------------------------------------------------------------------
 
 [site."fonts/font-programs-embedded"]
-try = ["discard:text-as-image", "discard:glyphs-from-to-unicode", "discard:unreadable-program", "discard:layout-from-this-viewer", "discard:refused-map-as-drawn"]
+try = ["discard:text-as-image", "discard:glyphs-from-to-unicode", "discard:unreadable-program", "discard:layout-from-this-viewer", "discard:refused-map-as-drawn", "discard:stand-in-outlines"]
 
 # A composite font whose DescendantFonts is not the "one-element array specifying the CIDFont
 # dictionary" ISO 32000-2 Table 119 requires. It is answered by the embedding the row above decides, at the same losses, and it is asked at

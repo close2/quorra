@@ -1947,65 +1947,7 @@ fn image_interpolation_is_a_loss_and_needs_authorising() {
 
     let authorised = Authorisations {
         image_smoothing: true,
-        metadata_property: false,
-        annotation_printing: false,
-        jpeg2000_colour_fallback: false,
-        signature_assertion: false,
-        forbidden_annotation: false,
-        interactive_behaviour: false,
-        encryption: false,
-        page_boundary: false,
-        hidden_annotation: false,
-        appearance_states: false,
-        automatic_states: false,
-        metadata_packet: false,
-        field_appearances: false,
-        xfa_form: false,
-        embedded_file: false,
-        transfer_function: false,
-        halftone_name: false,
-        halftone: false,
-        overprint_mode: false,
-        language_identifier: false,
-        machine_face: false,
-        substitute_stretch: false,
-        glyphs_from_to_unicode: false,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: false,
-        page_as_image: false,
-        tagging_of_photographed_pages: false,
-        optional_content_of_photographed_pages: false,
-        page_not_held: false,
-        page_not_held_stated: false,
-        recovered_structure_stated: false,
-        layout_from_this_viewer: false,
-        content_as_drawn: false,
-        undecodable_stream: false,
-        unreadable_program: false,
-        stand_in_face: false,
-        actual_text_private_use: false,
-        type3_width_as_drawn: false,
-        ascii_data_as_decoded: false,
-        tagging_of_preserved_marks: false,
-        tagging_of_preserved_marks_stated: false,
-        damaged_data_as_decoded: false,
-        font_maps_as_read: false,
-        cmyk_by_formula: false,
-        grey_as_the_press_black: false,
-        printed_rendition: false,
-        postscript_for_print: false,
-        unmapped_structure_type: false,
-        unmapped_structure_type_stated: false,
-        associated_file_relationship: false,
-        unselected_appearance: false,
-        cid_to_gid_map_as_read: false,
-        unshown_codes_re_split: false,
-        refused_map_as_drawn: false,
-        counter_control_hint: false,
-        unheld_cmap_entries: false,
-        unshown_damaged_program: false,
-        destination_profile_replaced: false,
+        ..Authorisations::default()
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -2203,6 +2145,9 @@ fn an_annotation_stating_no_flags_is_made_printable_only_with_authorisation() {
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -2620,6 +2565,9 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -7676,66 +7624,8 @@ fn a_signature_widgets_missing_flags_are_answered_by_the_annotation_rule_that_st
     assert!(output.is_none(), "unauthorised, so nothing is written");
 
     let authorised = Authorisations {
-        image_smoothing: false,
-        metadata_property: false,
         annotation_printing: true,
-        jpeg2000_colour_fallback: false,
-        signature_assertion: false,
-        forbidden_annotation: false,
-        interactive_behaviour: false,
-        encryption: false,
-        page_boundary: false,
-        hidden_annotation: false,
-        appearance_states: false,
-        automatic_states: false,
-        metadata_packet: false,
-        field_appearances: false,
-        xfa_form: false,
-        embedded_file: false,
-        transfer_function: false,
-        halftone_name: false,
-        halftone: false,
-        overprint_mode: false,
-        language_identifier: false,
-        machine_face: false,
-        substitute_stretch: false,
-        glyphs_from_to_unicode: false,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: false,
-        page_as_image: false,
-        tagging_of_photographed_pages: false,
-        optional_content_of_photographed_pages: false,
-        page_not_held: false,
-        page_not_held_stated: false,
-        recovered_structure_stated: false,
-        layout_from_this_viewer: false,
-        content_as_drawn: false,
-        undecodable_stream: false,
-        unreadable_program: false,
-        stand_in_face: false,
-        actual_text_private_use: false,
-        type3_width_as_drawn: false,
-        ascii_data_as_decoded: false,
-        tagging_of_preserved_marks: false,
-        tagging_of_preserved_marks_stated: false,
-        damaged_data_as_decoded: false,
-        font_maps_as_read: false,
-        cmyk_by_formula: false,
-        grey_as_the_press_black: false,
-        printed_rendition: false,
-        postscript_for_print: false,
-        unmapped_structure_type: false,
-        unmapped_structure_type_stated: false,
-        associated_file_relationship: false,
-        unselected_appearance: false,
-        cid_to_gid_map_as_read: false,
-        unshown_codes_re_split: false,
-        refused_map_as_drawn: false,
-        counter_control_hint: false,
-        unheld_cmap_entries: false,
-        unshown_damaged_program: false,
-        destination_profile_replaced: false,
+        ..Authorisations::default()
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert_eq!(
@@ -9097,6 +8987,9 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9188,6 +9081,9 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9281,6 +9177,9 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -9363,6 +9262,9 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, Target::Four(Flavour::Plain), authorised);
     assert!(
@@ -13115,6 +13017,9 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -13463,66 +13368,8 @@ fn an_annotation_drawn_from_its_movie_refuses_a_preserve_by_name() {
 
     // And the loss is still available to an operator who would rather the annotation simply went.
     let authorised = Authorisations {
-        image_smoothing: false,
-        metadata_property: false,
-        annotation_printing: false,
-        jpeg2000_colour_fallback: false,
-        signature_assertion: false,
         forbidden_annotation: true,
-        interactive_behaviour: false,
-        encryption: false,
-        page_boundary: false,
-        hidden_annotation: false,
-        appearance_states: false,
-        automatic_states: false,
-        metadata_packet: false,
-        field_appearances: false,
-        xfa_form: false,
-        embedded_file: false,
-        transfer_function: false,
-        halftone_name: false,
-        halftone: false,
-        overprint_mode: false,
-        language_identifier: false,
-        machine_face: false,
-        substitute_stretch: false,
-        glyphs_from_to_unicode: false,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: false,
-        page_as_image: false,
-        tagging_of_photographed_pages: false,
-        optional_content_of_photographed_pages: false,
-        page_not_held: false,
-        page_not_held_stated: false,
-        recovered_structure_stated: false,
-        layout_from_this_viewer: false,
-        content_as_drawn: false,
-        undecodable_stream: false,
-        unreadable_program: false,
-        stand_in_face: false,
-        actual_text_private_use: false,
-        type3_width_as_drawn: false,
-        ascii_data_as_decoded: false,
-        tagging_of_preserved_marks: false,
-        tagging_of_preserved_marks_stated: false,
-        damaged_data_as_decoded: false,
-        font_maps_as_read: false,
-        cmyk_by_formula: false,
-        grey_as_the_press_black: false,
-        printed_rendition: false,
-        postscript_for_print: false,
-        unmapped_structure_type: false,
-        unmapped_structure_type_stated: false,
-        associated_file_relationship: false,
-        unselected_appearance: false,
-        cid_to_gid_map_as_read: false,
-        unshown_codes_re_split: false,
-        refused_map_as_drawn: false,
-        counter_control_hint: false,
-        unheld_cmap_entries: false,
-        unshown_damaged_program: false,
-        destination_profile_replaced: false,
+        ..Authorisations::default()
     };
     let (report, output) = convert(&source, target, authorised);
     let output = output.expect("the authorised loss converts");
@@ -13598,6 +13445,9 @@ fn every_loss() -> Authorisations {
         unheld_cmap_entries: false,
         unshown_damaged_program: false,
         destination_profile_replaced: false,
+        program_redrawn: false,
+        program_redrawn_stated: false,
+        stand_in_outlines: false,
     }
 }
 
@@ -21241,6 +21091,9 @@ mod font_notices;
 mod information_bytes;
 #[path = "archive/optional_content_actions_discarded.rs"]
 mod optional_content_actions_discarded;
+
+#[path = "archive/pages_kept_as_pictures.rs"]
+mod pages_kept_as_pictures;
 #[path = "archive/print_statements.rs"]
 mod print_statements;
 
@@ -22223,6 +22076,8 @@ mod outright_classes;
 mod packet_encodings;
 #[path = "archive/packet_header_begin.rs"]
 mod packet_header_begin;
+#[path = "archive/redrawn.rs"]
+mod redrawn;
 #[path = "archive/refusal_sentences.rs"]
 mod refusal_sentences;
 #[path = "archive/relocated_by_default.rs"]

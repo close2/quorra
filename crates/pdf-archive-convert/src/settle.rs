@@ -38,7 +38,7 @@
 use pdf_syntax::Document;
 
 use super::report::Again;
-use super::{ArchivePlan, Conversion, Pass, Report, hold_the_output_to_the_target, run_pass};
+use super::{ArchivePlan, Conversion, Pass, Report, Run, hold_the_output_to_the_target, run_pass};
 use pdf_transform::Sinks;
 
 /// The most rounds one source's output is converted again for: at 4096 places a round, a source
@@ -129,16 +129,15 @@ pub(super) fn converted_again(
     let document = Document::open_with_limits(first.to_vec(), budget.limits).map_err(|_| None)?;
     let sinks = pdf_transform::MemorySinks::new();
     let mut report = Report::default();
-    let conversion = run_pass(
+    let run = Run {
         plan,
-        0,
-        std::slice::from_ref(&document),
-        &sinks as &dyn Sinks,
-        &mut report,
-        (pass, &[]),
+        at: 0,
+        documents: std::slice::from_ref(&document),
         budget,
-    )
-    .map_err(|_| None)?;
+        redrawn: None,
+    };
+    let conversion =
+        run_pass(run, &sinks as &dyn Sinks, &mut report, (pass, &[])).map_err(|_| None)?;
     let Some((_, bytes)) = sinks.into_outputs().pop() else {
         return Err(report.refused.into_iter().next());
     };
@@ -207,6 +206,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         statement,
         signatures,
         recovered_structure,
+        redrawn,
         press_assumed,
         rejected_destination,
         absent_from_the_history,
@@ -254,6 +254,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         preserved,
         unstated,
         tried,
+        pictures_not_weighed,
     } = second;
     fold_decided(
         &mut conversion.decided,
@@ -267,6 +268,11 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
             conversion.tried.push(step);
         }
     }
+    for row in pictures_not_weighed {
+        if !conversion.pictures_not_weighed.contains(&row) {
+            conversion.pictures_not_weighed.push(row);
+        }
+    }
     conversion.recorded = match (conversion.recorded.take(), recorded) {
         (Some(first), Some(second)) => Some(format!("{first}; {second}")),
         (first, second) => first.or(second),
@@ -274,6 +280,13 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     or_the_second(&mut conversion.profile, profile);
     or_the_second(&mut conversion.signatures, signatures);
     or_the_second(&mut conversion.recovered_structure, recovered_structure);
+    conversion.redrawn.fonts.extend(redrawn.fonts);
+    conversion.redrawn.not_redrawn.extend(redrawn.not_redrawn);
+    conversion.redrawn.withheld |= redrawn.withheld;
+    conversion
+        .redrawn
+        .still_stopped
+        .extend(redrawn.still_stopped);
     or_the_second(&mut conversion.press_assumed, press_assumed);
     or_the_second(&mut conversion.rejected_destination, rejected_destination);
 

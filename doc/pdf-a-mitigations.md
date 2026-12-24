@@ -95,7 +95,9 @@ document rendered twice. Both are useful; only the first is free, and a configur
 spells them the same way hides that from the person writing it.
 
 **A thing written inside its parent.** ISO 32000-2 §7.3.10 lets any object be labelled as an indirect
-one, so what a repair finds by its number is given one before anything is decided (ADR 9853). An entry
+one, so what a repair finds by its number is given one before anything is decided (ADR 9853). What the
+numbering answers on its way, a missing file identifier or one font written on two pages, is decided and
+reported all the same, and an annotation's flags written `2.0` are read as 2 (ADR 9924). An entry
 below that refuses a dictionary for having no object of its own speaks of one that pass does not number.
 
 ## 1. The list, and what the census computed
@@ -1804,7 +1806,7 @@ widths are the viewer's, **built** (`doc/questions/A47`, `A566`, `A687`, ADRs 12
   carried the glyphs the window drew and no text layer. The profile's `discard` at this site also
   authorises the loss `page-as-image`, which lifts the first of the gate's conditions and admits two
   populations: a page showing a font that any route above refused to embed a face into (R08 —
-  except a font whose widths the file states twice, which is font refiling and keeps its refusal;
+  except a font whose widths the file states twice, which is redrawn as below;
   a descriptor written inside the font dictionary is copied into the one the substitution writes,
   ADR 3209), and a page holding a fault of its
   content stream the target refuses (R03: an operator the base standard does not define, an inline
@@ -1846,6 +1848,22 @@ widths are the viewer's, **built** (`doc/questions/A47`, `A566`, `A687`, ADRs 12
   face drew (ADR 3266). Not offered at Levels U and A; still refused beside a code Annex D
   encodes twice, under a face of the Latin-Greek-Cyrillic pack and under a machine's OpenType CFF
   face.
+- **A font no route above, and none at the other `fonts/` requirements, brings to the target with its
+  producer's program**: written with a program built from the outlines the window drew (ADR 9901).
+  One glyph for each code the document shows, at the file's widths and vertical metrics and with its
+  text, as a composite font over a bare CFF whatever the source's kind (ADR 9902). Each code is
+  proved to draw the outline and take the width it did. It answers one glyph shown at two widths, a
+  program broken past repair or not restatable, `.notdef` shown as text, and an encoding, `CMap` or
+  collection no conforming statement reaches. It is tried after every rewrite and before a page is kept
+  as its picture, for whichever font requirement failed, so a profile answers it once, in its head:
+  `[profile] program-redrawn`. A row whose own answer is `stop` keeps its refusal (ADR 9921). The loss
+  is the producer's program and its hints: `as-shown` and `at-least-a-scan` say `"discard"`,
+  `no-data-loss` and `state-every-loss` say `"append-statement"`, which lists it on the appended page,
+  and the other profiles take none of it (ADR 9903). Where the file holds no program that can be read,
+  the outlines are a stand-in face's, the loss `stand-in-outlines` of this row: `as-shown`,
+  `at-least-a-scan` and `state-every-loss` take it and `no-data-loss` stops (ADR 9922). Not answered: a font the window drew no outline for, a Type 3 font, a
+  machine's face whose licence forbids embedding, a code whose character nothing states at Levels U
+  and A, and a source opened by a password.
 - **Still refused, by name**: a composite font nobody named a program for that the gate refuses or
   that is not `Adobe-Identity`; a font no shipped face covers; a machine's face drawn for a code the page shows that the shipped face lacks; and a
   result the proof finds drawn differently.

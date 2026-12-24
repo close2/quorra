@@ -111,7 +111,7 @@ pub(super) fn proof_descriptor(
     }
     let stated = document
         .get_key(&written, "Flags")
-        .as_integer()
+        .as_integral()
         .unwrap_or(0);
     written.insert(Name::new(&b"Flags"[..]), flags(stated));
     written

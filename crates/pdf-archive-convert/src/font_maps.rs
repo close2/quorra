@@ -604,7 +604,7 @@ fn nonsymbolic_truetype(document: &Document, font: &Dictionary) -> bool {
     is_truetype
         && document
             .get_key(&descriptor, "Flags")
-            .as_integer()
+            .as_integral()
             .is_some()
         && pdf_font::descriptor_flags(document, &descriptor) & SYMBOLIC == 0
 }

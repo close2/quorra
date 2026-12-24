@@ -427,7 +427,7 @@ pub(super) fn defaults(document: &Document, input: &pdf_archive::Report) -> Resu
             Some(Object::Dictionary(_) | Object::Stream(_))
         ) {
             states.insert(id);
-        } else if dict.get("HalftoneType").and_then(Object::as_integer) == Some(5) {
+        } else if dict.get("HalftoneType").and_then(Object::as_integral) == Some(5) {
             // The finding is a colourant's screen written inside this type 5 halftone.
             return Err(refused);
         } else {

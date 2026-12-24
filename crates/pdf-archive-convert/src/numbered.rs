@@ -31,6 +31,9 @@
 //! whose number this pass gives where it had none, so they are left where they are: numbering
 //! every link's action would rewrite most files for nothing.
 //!
+//! An annotation's flags written as a real, `/F 2.0`, are written as the integer they spell in the
+//! same pass, wherever the annotation stands ([`flags_spelled_as_a_real`]).
+//!
 //! # Bounds
 //!
 //! Each object of the file is read once by its number and only the values written *inside* it are
@@ -193,7 +196,7 @@ impl Asked {
             }
             // A type 5 halftone holds one halftone for each colourant, under the colourant's name
             // (§10.6.5.6).
-            _ if holder.get("HalftoneType").and_then(Object::as_integer) == Some(5) => {
+            _ if holder.get("HalftoneType").and_then(Object::as_integral) == Some(5) => {
                 (Family::GraphicsStates, Role::Any)
             }
             _ => return None,
@@ -214,10 +217,11 @@ impl Asked {
 /// because the update would ask for the password again; the encryption and the signatures are read
 /// from the source either way.
 ///
-/// **A number is not given at the price of a finding.** A copy, or an object restated, can state
-/// what was read as though it were what was written, and the requirement that named the damage
-/// would then be met without a word. So the result is used only where every requirement the source
-/// failed fails in it at least as often.
+/// **A finding is not lost with the numbering, and the numbering is not lost with a finding.** An
+/// object restated states what was read as though it were what was written, equal fonts of many
+/// pages become one, and an update writes a file identifier and an end of file whatever the source
+/// held. A requirement the source failed and this reading of it meets is therefore judged as it was
+/// in the source ([`with_the_sources_findings`]), and decided and reported like any other.
 ///
 /// `None` is never a verdict: the conversion then goes on over the source, and a repair that needs
 /// a number refuses by name.
@@ -230,12 +234,9 @@ pub(super) fn numbered(
     let edits = Numbering::of(document, Asked::of(input))?;
     let read = written(document, &edits, target)?;
     let report = pdf_archive::check(&read, target);
-    nothing_lost(
-        input,
-        &report,
-        document.is_encrypted() && !read.is_encrypted(),
-    )
-    .then_some((read, report))
+    let decrypted = document.is_encrypted() && !read.is_encrypted();
+    let judged = with_the_sources_findings(input, report, decrypted);
+    Some((read, judged))
 }
 
 /// The source with `edits`, opened.
@@ -256,22 +257,28 @@ fn written(document: &Document, edits: &Edits, target: Target) -> Option<Documen
     Document::open_with_limits(written_whole(document, edits, target)?, document.limits()).ok()
 }
 
-/// Whether each requirement `source` failed fails in `read` at least as often; the encryption's own
-/// is the source's to be asked (`super::raised_judgements`) where the copy is in the clear.
-fn nothing_lost(source: &Report, read: &Report, decrypted: bool) -> bool {
-    let total = |report: &Report, id: &str| {
-        report
-            .failures()
-            .filter(|judgement| judgement.id == id)
-            .find_map(|judgement| match &judgement.outcome {
-                Outcome::Failed { total, .. } => Some(*total),
-                _ => None,
-            })
-    };
-    source.failures().all(|judgement| {
-        (decrypted && judgement.id == super::NO_ENCRYPTION)
-            || total(read, judgement.id) >= total(source, judgement.id)
-    })
+/// `read` with the source's own judgement of each requirement the source failed and it does not.
+///
+/// The places a source's judgement names are named still: every object keeps its number, and what
+/// such a requirement is about, the bytes a value or the file was written in, is what the numbering
+/// wrote again. One that fails in both is judged as read, by the numbers a repair needs. The
+/// encryption's own is raised from the source by [`super::raised_judgements`] where the copy is in
+/// the clear.
+fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool) -> Report {
+    for failed in source.failures() {
+        if decrypted && failed.id == super::NO_ENCRYPTION {
+            continue;
+        }
+        if let Some(judgement) = read
+            .judgements
+            .iter_mut()
+            .find(|judgement| judgement.id == failed.id)
+            .filter(|judgement| !matches!(judgement.outcome, Outcome::Failed { .. }))
+        {
+            *judgement = failed.clone();
+        }
+    }
+    read
 }
 
 /// The source's bytes with each object of `edits` after them, for a source whose table was rebuilt.
@@ -421,7 +428,8 @@ impl Numbering {
         for (key, value) in dict.iter() {
             let restated = match self.asked.role(dict, key.as_bytes()) {
                 Some(role) => self.entry(value, role, depth),
-                None => self.within(value, depth),
+                None => flags_spelled_as_a_real(key.as_bytes(), value)
+                    .map_or_else(|| self.within(value, depth), Object::Integer),
             };
             out.insert(key.clone(), restated);
         }
@@ -553,7 +561,7 @@ impl Asked {
                                 || directly_held(entry, role)
                         });
                 }
-                _ => {}
+                _ => found |= flags_spelled_as_a_real(key.as_bytes(), entry).is_some(),
             }
         }
         found
@@ -572,6 +580,19 @@ fn directly_held(value: &Object, role: Role) -> bool {
             .any(|(_, entry)| matches!(entry, Object::Dictionary(_))),
         _ => false,
     }
+}
+
+/// The flags of an annotation that states them as a real of integral value, `/F 2.0`.
+///
+/// ISO 32000-2 §12.5.3 makes the entry "an integer interpreted as one-bit flags", and the reader
+/// takes such a real for the integer it spells ([`Object::as_integral`]). The check fails the file
+/// for the spelling and then asks no more of the flags, so they are written as the integer before
+/// the conversion decides anything: a hidden annotation is then answered as one. No other table
+/// gives an `/F` that is a number.
+fn flags_spelled_as_a_real(key: &[u8], value: &Object) -> Option<i64> {
+    (key == b"F" && matches!(value, Object::Real(_)))
+        .then(|| value.as_integral())
+        .flatten()
 }
 
 /// Whether a dictionary under `/K` is a structure element: ISO 32000-2 Table 355 makes `/S`

@@ -62,7 +62,7 @@ use std::fmt::Write as _;
 
 use pdf_archive::Target;
 use pdf_model::Pages;
-use pdf_model::page_tree_edit::{INHERITABLE, supplies};
+use pdf_model::page_tree_edit::{INHERITABLE, MAX_PAGE_DEPTH, supplies};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::{
     Assembly, Form, ObjectStreams, Options, SerializeError, Streams, serialize,
@@ -134,6 +134,9 @@ pub(super) struct Stated<'a> {
     /// Each structure type the header's lowering keeps unmapped, with how many elements are of it,
     /// where they are to be stated; empty otherwise.
     pub(super) unmapped: &'a [(String, usize)],
+    /// Each font written from the outlines this viewer drew, where they are to be stated; empty
+    /// otherwise (ADR 9903).
+    pub(super) redrawn: &'a [super::RedrawnFont],
     /// Each signature the conversion removes, where they are to be stated; empty otherwise.
     pub(super) signatures: &'a [super::SourceSignature],
     /// The name the signed original is filed under, where the signatures' `preserve` asks it
@@ -148,6 +151,7 @@ impl Stated<'_> {
         usize::from(self.structure.is_some())
             .saturating_add(usize::from(self.not_held.is_some()))
             .saturating_add(self.unmapped.len())
+            .saturating_add(self.redrawn.len())
     }
 
     /// Whether nothing is to be stated.
@@ -331,7 +335,7 @@ fn build(
     let tree = Pages::new(document);
     let scanned = tree.found_by_scanning();
     let descent = Descent::of(document, &tree);
-    let (pages, read_in_part) = pages_to_carry(&tree)?;
+    let (pages, read_in_part) = pages_to_carry(document, &tree)?;
     let children = pdf_transform::page_tree::children_not_held(document);
     let (not_held, stated) = refuse_a_count_the_reader_fell_short_of(
         document,
@@ -484,7 +488,10 @@ enum Carried {
 /// index with no page at all; either is the reader's reach past what the file holds and no page of
 /// the producer's, so it is not carried, and the stated count is then answered by
 /// [`refuse_a_count_the_reader_fell_short_of`] against the pages carried.
-fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), Refusal> {
+fn pages_to_carry(
+    document: &Document,
+    tree: &Pages<'_>,
+) -> Result<(Vec<Carried>, Vec<PartlyRead>), Refusal> {
     let mut pages = Vec::new();
     let mut carried_objects = BTreeSet::new();
     let mut read_in_part = Vec::new();
@@ -502,7 +509,7 @@ fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), R
                 entries: damage.entries,
                 stopped_at: damage.stopped_at,
             });
-            pages.push(with_resolved_entries(page));
+            pages.push(with_resolved_entries(document, page));
             continue;
         }
         // A page written directly in its parent's /Kids is given an object of its own, as Table 30
@@ -511,7 +518,7 @@ fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), R
         // name another node that holds a direct page too, does not say which that was.
         pages.push(match page.id {
             Some(id) => Carried::Object(id),
-            None => with_resolved_entries(page),
+            None => with_resolved_entries(document, page),
         });
     }
     if pages.is_empty() {
@@ -528,8 +535,15 @@ fn pages_to_carry(tree: &Pages<'_>) -> Result<(Vec<Carried>, Vec<PartlyRead>), R
 /// [`pdf_model::Page`] carries the values in effect; an entry the file states nowhere is not
 /// invented (a media box the reader guessed, a crop box it defaulted, a rotation of 0), except
 /// `/Resources`, whose empty dictionary Table 31 itself names for a page needing none.
-fn with_resolved_entries(page: pdf_model::Page) -> Carried {
+///
+/// Whether the page states an entry is the reader's own question ([`supplies`]): a reference to an
+/// undefined object, or a crop box enclosing no area, is passed over for the node's value, and that
+/// value is written over it.
+fn with_resolved_entries(document: &Document, page: pdf_model::Page) -> Carried {
     let mut dict = page.dict;
+    let omits = |key| !supplies(document, &dict, key);
+    let (no_resources, no_media_box) = (omits("Resources"), omits("MediaBox"));
+    let (no_crop_box, no_rotation) = (omits("CropBox"), omits("Rotate"));
     let rectangle = |sides: [f32; 4]| {
         Object::Array(
             sides
@@ -538,15 +552,14 @@ fn with_resolved_entries(page: pdf_model::Page) -> Carried {
                 .collect(),
         )
     };
-    let resources =
-        (dict.get("Resources").is_none() && !page.resources.is_empty()).then_some(page.resources);
-    if dict.get("MediaBox").is_none() && page.substituted_media_box.is_none() {
+    let resources = (no_resources && !page.resources.is_empty()).then_some(page.resources);
+    if no_media_box && page.substituted_media_box.is_none() {
         dict.insert(Name::new(&b"MediaBox"[..]), rectangle(page.media_box));
     }
-    if dict.get("CropBox").is_none() && page.crop_box_defined {
+    if no_crop_box && page.crop_box_defined {
         dict.insert(Name::new(&b"CropBox"[..]), rectangle(page.crop_box));
     }
-    if dict.get("Rotate").is_none() && page.rotate != 0 {
+    if no_rotation && page.rotate != 0 {
         dict.insert(
             Name::new(&b"Rotate"[..]),
             Object::Integer(i64::from(page.rotate)),
@@ -663,9 +676,6 @@ struct Descent {
     held_by: BTreeMap<ObjectId, ObjectId>,
 }
 
-/// How many nodes above a page are asked for an entry it inherits, as `pdf_transform::split` asks.
-const MAX_ANCESTORS: usize = 64;
-
 /// How many `/Kids` items the walk for a [`Descent`] reads: past the pages of any tree this
 /// converter has been given, and a bound on arrays that many nodes name.
 const MAX_KIDS_READ: usize = 1 << 22;
@@ -724,7 +734,7 @@ impl Descent {
     /// the reader takes ([`supplies`]), as it is written there.
     fn inherited(&self, document: &Document, node: ObjectId, key: &str) -> Option<Object> {
         let mut at = node;
-        for _ in 0..MAX_ANCESTORS {
+        for _ in 0..MAX_PAGE_DEPTH {
             let object = document.get(at);
             let dict = object.as_dict()?;
             if supplies(document, dict, key) {

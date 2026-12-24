@@ -68,13 +68,17 @@ pub fn inheritance(document: &Document, page: &Dictionary) -> Inheritance {
     out
 }
 
+/// How many nodes above a page the page reader takes an inherited entry from: what a writer asks,
+/// so that no page is written without a value it was shown with.
+pub const MAX_PAGE_DEPTH: usize = crate::page::MAX_TREE_DEPTH;
+
 /// The value a page under `parent` that states no `key` of its own inherits, as the nearest
 /// ancestor with a usable one states it.
 #[must_use]
 pub fn inherited_from(document: &Document, parent: ObjectId, key: &str) -> Option<Object> {
     let mut at = parent;
     let mut seen = BTreeSet::new();
-    for _ in 0..crate::page::MAX_TREE_DEPTH {
+    for _ in 0..MAX_PAGE_DEPTH {
         if !seen.insert(at) {
             return None;
         }

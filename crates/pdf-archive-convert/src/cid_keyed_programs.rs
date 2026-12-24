@@ -148,6 +148,6 @@ fn system_of(document: &Document, cidfont: &Dictionary) -> Option<SystemInfo> {
     Some(SystemInfo {
         registry: text("Registry")?,
         ordering: text("Ordering")?,
-        supplement: document.get_key(&info, "Supplement").as_integer()?,
+        supplement: document.get_key(&info, "Supplement").as_integral()?,
     })
 }

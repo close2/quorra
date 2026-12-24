@@ -1,6 +1,6 @@
 # 9853 — A dictionary a repair edits is given a number first
 
-Status: accepted, built as `crates/pdf-archive-convert/src/numbered.rs`. Succeeds ADR 9774 section 4 for the default
+Status: accepted, built as `crates/pdf-archive-convert/src/numbered.rs`; point 3 superseded by ADR 9924. Succeeds ADR 9774 section 4 for the default
 colour spaces of inherited resources.
 Context: finding 3239-M16; ISO 32000-2 §7.3.10, §7.5.6; ADRs 0947, 1099, 2502, 2674.
 

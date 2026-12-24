@@ -20,7 +20,7 @@ use pdf_syntax::serialize::flate_encode;
 use super::super::COMPRESSION_LEVEL;
 
 /// Adobe Technical Note #5014 caps one `begincidrange` block at a hundred entries.
-pub(super) const RANGES_PER_BLOCK: usize = 100;
+pub(crate) const RANGES_PER_BLOCK: usize = 100;
 
 /// A character collection's `Registry`, `Ordering` and `Supplement` (§9.7.3).
 pub(crate) type SystemInfo = (Vec<u8>, Vec<u8>, i64);
@@ -46,7 +46,7 @@ pub(crate) fn system_info(document: &Document, descendant: &Dictionary) -> Optio
     Some((
         text("Registry")?,
         text("Ordering")?,
-        document.get_key(info, "Supplement").as_integer()?,
+        document.get_key(info, "Supplement").as_integral()?,
     ))
 }
 
@@ -68,11 +68,12 @@ pub(crate) fn system_info(document: &Document, descendant: &Dictionary) -> Optio
 /// `None` where `cut` names a byte twice or the codespace ranges pass [`RANGES_PER_BLOCK`].
 pub(crate) fn cid_cmap_stream(
     name: &str,
-    (registry, ordering, supplement): &SystemInfo,
+    info: &SystemInfo,
     mode: i64,
     ranges: &[(u16, u16, u16)],
     cut: &[(u8, u16)],
 ) -> Option<Object> {
+    let (registry, ordering, supplement) = info;
     let runs = two_byte_runs(cut)?;
     let registry_text = String::from_utf8_lossy(registry);
     let ordering_text = String::from_utf8_lossy(ordering);
@@ -124,6 +125,17 @@ pub(crate) fn cid_cmap_stream(
          CMapName currentdict /CMap defineresource pop\nend\nend\n%%EndResource\n%%EOF\n",
     );
 
+    stream_stating(name, info, mode, &program)
+}
+
+/// The `CMap` file `program` as the embedded stream §9.7.5.3 asks for: compressed, its dictionary
+/// stating Table 118's `/CMapName`, `/CIDSystemInfo` and `/WMode` as the file does.
+pub(crate) fn stream_stating(
+    name: &str,
+    (registry, ordering, supplement): &SystemInfo,
+    mode: i64,
+    program: &str,
+) -> Option<Object> {
     let mut info = Dictionary::new();
     info.insert(
         Name::new(&b"Registry"[..]),

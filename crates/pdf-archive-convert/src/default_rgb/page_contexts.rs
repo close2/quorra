@@ -183,7 +183,7 @@ fn page_intent(document: &Document, page: &Dictionary) -> Result<bool, Because> 
         b"RGB " if bytes.as_ref() == SRGB => (3, false),
         _ => return Err(CONTEXT),
     };
-    if profile.dict.get("N").and_then(Object::as_integer) != Some(components) {
+    if profile.dict.get("N").and_then(Object::as_integral) != Some(components) {
         return Err(CONTEXT);
     }
     Ok(other)
@@ -385,7 +385,7 @@ fn icc(document: &Document, value: &Object, components: i64) -> Result<Vec<u8>, 
     let Object::Stream(stream) = document.get(id) else {
         return Err(CONTEXT);
     };
-    if stream.dict.get("N").and_then(Object::as_integer) != Some(components)
+    if stream.dict.get("N").and_then(Object::as_integral) != Some(components)
         || stream.dict.get("Range").is_some()
         || stream.dict.get("Alternate").is_some()
     {

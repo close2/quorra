@@ -1013,7 +1013,7 @@ impl Remedies {
             let programs = i64::from(pdf_font::cmap::CMap::parse(&program, None).wmode());
             let stated = document
                 .get_key(&stream.dict, "WMode")
-                .as_integer()
+                .as_integral()
                 .unwrap_or(0);
             let subject = format!(
                 "the CMap in object {} {}, whose dictionary states WMode {stated} and whose \

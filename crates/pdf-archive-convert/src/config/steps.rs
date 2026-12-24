@@ -447,12 +447,16 @@ impl InPart<'_> {
     /// so holds the ones that step could not keep (ADR 9871).
     fn keeps_marks(&self, row: &Row) -> bool {
         super::super::prepare::SUBTYPE_REQUIREMENTS.contains(&row.site.as_str())
-            && matches!(self.rest.as_slice(), [first] if first.as_str() == APPENDED)
+            && matches!(self.rest.as_slice(), [first] if appended(row, first))
     }
 }
 
-/// The step that keeps forbidden annotations' marks on their page or on an appended one.
-const APPENDED: &str = "preserve:append";
+/// Whether `word` is the step that keeps forbidden annotations' marks on their page or on an
+/// appended one: `preserve:append`, or `preserve` under the row's own `placement = "append"`.
+fn appended(row: &Row, word: &str) -> bool {
+    matches!(Step::parse(word), Some(Step::Preserve(placement))
+        if placement.or(row.placement) == Some(Placement::Append))
+}
 
 /// Whether `word` may follow the picture at `row`: at the four forbidden-annotation rows, whose
 /// outcome is one per annotation, the last step takes the marks no picture held (ADR 9871).

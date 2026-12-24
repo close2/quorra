@@ -310,3 +310,122 @@ fn an_annotation_in_an_encrypted_or_a_rebuilt_source_leaves_its_page_too() {
         );
     }
 }
+
+/// What a source is given to fail one more requirement.
+type Fault = dyn Fn(Vec<u8>) -> Vec<u8>;
+
+/// What is written inside its parent is reached whatever else the source fails, an update that gives
+/// it a number included that writes a file identifier where the trailer states none (ISO 32000-2
+/// §14.4) or ends a file that states more after its last `%%EOF`: those findings are decided as they
+/// are where the annotation has a number.
+#[test]
+fn a_finding_the_numbering_itself_would_answer_is_no_reason_to_leave_it() {
+    let body = "<< /Type /Annot /Subtype /Movie /Rect [10 10 50 50] /F 4 /AP << /N 7 0 R >> >>";
+    let without_an_identifier = |mut bytes: Vec<u8>| {
+        // One key misspelt in its own length, so every offset of the table stands.
+        let at = bytes
+            .windows(5)
+            .rposition(|window| window == b"/ID [")
+            .expect("the trailer states one");
+        bytes[at..at + 3].copy_from_slice(b"/IX");
+        bytes
+    };
+    let with_more_after_it = |mut bytes: Vec<u8>| {
+        bytes.extend_from_slice(b"\n\nmore\n");
+        bytes
+    };
+    let faults: [(&str, &Fault); 2] = [
+        ("file-structure/file-identifier", &without_an_identifier),
+        (
+            "file-structure/nothing-after-the-last-end-of-file-marker",
+            &with_more_after_it,
+        ),
+    ];
+    let authorised = Authorisations {
+        forbidden_annotation: true,
+        ..Authorisations::default()
+    };
+    for target in TARGETS {
+        for (row, fault) in faults {
+            // ISO 19005-4 section 6.1.3 alone forbids data after the last marker.
+            if target == TARGETS[0] && row.ends_with("end-of-file-marker") {
+                continue;
+            }
+            let (numbered, output) = convert(
+                &fault(annotated(target, body, Written::Numbered)),
+                target,
+                authorised,
+            );
+            assert!(output.is_some(), "{}", conversion(&numbered).render());
+            assert!(
+                conversion(&numbered)
+                    .decided
+                    .iter()
+                    .any(|decided| decided.requirement == row),
+                "the source fails {row}"
+            );
+            for written in [Written::InThePage, Written::InAnArrayObject] {
+                let source = fault(annotated(target, body, written));
+                let (report, output) = convert(&source, target, authorised);
+                let output =
+                    output.unwrap_or_else(|| panic!("{row}: {}", conversion(&report).render()));
+                let held = holds(&output, target);
+                assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+                assert_eq!(decided(&report), decided(&numbered), "{row}, {written:?}");
+            }
+        }
+    }
+}
+
+/// Two pages that each write the same font in their own resources: §7.3.10 makes the dictionary one
+/// value wherever it stands, so it becomes one object, repaired once, though the check found it on
+/// each page.
+#[test]
+fn one_font_written_in_two_pages_becomes_one_object() {
+    let font = "/Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica \
+                /Encoding /WinAnsiEncoding >> >>";
+    for target in TARGETS {
+        let source = Conforming {
+            target,
+            resources: font.to_owned(),
+            more_pages: vec![6],
+            objects: vec![format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << {font} >> \
+                 /Contents 4 0 R >>"
+            )],
+            contents: Some((String::new(), b"BT /F1 20 Tf 20 100 Td (Ab) Tj ET".to_vec())),
+            ..match target {
+                Target::Two(_) => Conforming::part_two(),
+                Target::Four(_) => Conforming::default(),
+            }
+        }
+        .build();
+        let mut authorised = Authorisations::default();
+        for loss in pdf_archive_convert::Loss::ALL {
+            authorised.authorise(loss);
+        }
+        // The rewrite of the font alone is asked, not the outlines or the picture after it.
+        authorised.program_redrawn = false;
+        authorised.stand_in_outlines = false;
+        let (report, output) = convert(&source, target, authorised);
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let fonts = document
+            .xref()
+            .object_numbers()
+            .filter(|number| {
+                let object = document.get(document.defined_id(*number));
+                object.as_dict().is_some_and(|dict| {
+                    dict.get("Type")
+                        .and_then(Object::as_name)
+                        .is_some_and(|name| name.as_bytes() == b"Font")
+                        && dict.get("BaseFont").is_some()
+                })
+            })
+            .count();
+        assert_eq!(fonts, 1, "one font for both pages");
+        assert_eq!(pdf_model::Pages::new(&document).every().len(), 2);
+    }
+}

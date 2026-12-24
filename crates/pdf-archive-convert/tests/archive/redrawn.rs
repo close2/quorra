@@ -1,0 +1,853 @@
+//! A font no rewrite of its own program brings to ISO 19005, written with a program built from
+//! the outlines the window drew, at the loss `program-redrawn` (ADR 9901).
+//!
+//! The expected values are the source's own. ISO 32000-2 §9.7.4.3 has `/W` state a width for each
+//! CID, and §9.7.4.2 lets a `/CIDToGIDMap` send two CIDs to one glyph, so a file may show one
+//! glyph at two widths; ISO 19005-2 section 6.2.11.5 and ISO 19005-4 section 6.2.10.5 have the
+//! program state the width the dictionary does, and a program states one for a glyph. The archive
+//! shows two glyphs in its place, each with the outline that was drawn, at the width and with the
+//! characters the file gives its code.
+
+use super::{
+    ArchivePlan, Authorisations, Because, Conforming, Converted, Decision, Flavour,
+    LIBERATION_SANS, Level, Loss, Losses, Rewrite, Target, Verdict, convert, decision,
+    document_packet, font_resource, holds, plan_from, stream,
+};
+use pdf_archive_convert::profiles::named;
+use pdf_render::{Raster, Rasterizer, TargetSpec, Transform};
+use pdf_syntax::{Document, Limits};
+use pdf_transform::{Budget, MemorySinks, Policy, Source};
+
+const TWO_B: Target = Target::Two(Level::B);
+const FOUR: Target = Target::Four(Flavour::Plain);
+const WIDTHS: &str = "fonts/widths-agree-with-the-program";
+
+/// `program-redrawn` and no other loss.
+fn redrawing() -> Authorisations {
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::ProgramRedrawn);
+    authorised
+}
+
+/// The plan a face builds from the shipped profile `name`.
+fn plan_of(name: &str, target: Target) -> ArchivePlan {
+    let text = named(name).expect("a shipped profile").text;
+    let config = pdf_archive_convert::Configuration::read(text, target).expect("it reads");
+    ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
+        ..plan_from(text, target)
+    }
+}
+
+fn under(plan: &ArchivePlan, source: &[u8]) -> (Converted, Option<Vec<u8>>) {
+    let sinks = MemorySinks::new();
+    let report = pdf_archive_convert::convert(
+        plan,
+        &[&Source::new(source.to_vec())],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("the conversion answers");
+    let output = sinks.into_outputs().pop().map(|(_, bytes)| bytes);
+    (report, output)
+}
+
+/// How the fixture's font stands in the page's resources.
+#[derive(Clone, Copy)]
+enum Font {
+    /// An object of its own.
+    Object,
+    /// Written inside the `/Font` dictionary.
+    Direct,
+}
+
+/// A page showing `shown` in a `CIDFontType2` over Liberation Sans, whose `/CIDToGIDMap` sends
+/// CIDs 1 and 2 to glyph 36, `A`, CID 3 to glyph 37, `B`, and CID 4 to glyph 0, under `encoding`
+/// and with `metrics` beside the `CIDFont`'s other keys. `named` says which codes the `/ToUnicode`
+/// states.
+fn a_page(
+    target: Target,
+    font: Font,
+    encoding: &str,
+    metrics: &str,
+    named: &str,
+    shown: &str,
+) -> Vec<u8> {
+    let encoding = format!("/{encoding}");
+    the_fixture(target, font, &encoding, metrics, named, shown).build()
+}
+
+/// [`a_page`] before it is written, its `/Encoding` the object `encoding` spells.
+fn the_fixture(
+    target: Target,
+    font: Font,
+    encoding: &str,
+    metrics: &str,
+    named: &str,
+    shown: &str,
+) -> Conforming {
+    let cmap = format!(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Test def\n\
+         /CMapType 2 def\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n{named}\n\
+         endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+    );
+    let type0 = format!(
+        "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding {encoding} \
+         /DescendantFonts [7 0 R] /ToUnicode 9 0 R >>"
+    );
+    let (resource, object) = match font {
+        Font::Object => ("6 0 R".to_owned(), type0),
+        Font::Direct => (type0, "null".to_owned()),
+    };
+    Conforming {
+        resources: format!(
+            "/Font << /F1 {resource} >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+             [0.9505 1.0 1.089] >>] >>"
+        ),
+        contents: Some((
+            String::new(),
+            format!("/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td {shown} Tj ET").into_bytes(),
+        )),
+        objects: vec![
+            object,
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo \
+                 << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor \
+                 8 0 R /CIDToGIDMap 11 0 R {metrics} >>"
+            ),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 \
+             /FontBBox [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 \
+             /CapHeight 716 /StemV 80 /FontFile2 10 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            stream(&format!("/Length {}", cmap.len()), cmap.as_bytes()),
+            stream(
+                &format!("/Length {}", LIBERATION_SANS.len()),
+                LIBERATION_SANS,
+            ),
+            stream("/Length 10", &[0, 0, 0, 36, 0, 36, 0, 37, 0, 0]),
+        ],
+        ..match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        }
+    }
+}
+
+/// `A` twice and `B` once: the first `A` at 667 thousandths, the second at 900.
+fn one_glyph_at_two_widths(target: Target, font: Font) -> Vec<u8> {
+    a_page(
+        target,
+        font,
+        "Identity-H",
+        "/DW 1000 /W [1 [667 900 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<000100020003>",
+    )
+}
+
+/// The page and its text, as the window reads them.
+fn interpreted(bytes: &[u8]) -> (pdf_render::DisplayList, String) {
+    let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("a first page");
+    let read = pdf_model::interpret(&document, &page);
+    (read.display_list, read.text)
+}
+
+/// The page drawn by `rasterizer`, four pixels to the point.
+fn drawn_by<R: Rasterizer>(rasterizer: &mut R, bytes: &[u8]) -> Raster {
+    rasterizer
+        .rasterize(
+            &interpreted(bytes).0,
+            TargetSpec {
+                width: 800,
+                height: 800,
+                transform: Transform::new(4.0, 0.0, 0.0, -4.0, 0.0, 800.0),
+            },
+        )
+        .expect("the page draws")
+}
+
+/// Holds the archive's page to the source's: by the processor, by the graphics library on a
+/// software adapter where this machine has one, and by the text read off it.
+fn the_same_page(source: &[u8], output: &[u8]) {
+    let alike = |before: &Raster, after: &Raster, by: &str| {
+        assert!(
+            before.data.iter().any(|byte| *byte != 0xFF),
+            "{by}: the source draws: the comparison is not of two blanks"
+        );
+        let compared = raster_compare::compare(before, after).expect("two pages of one size");
+        // A point written in 16.16 thousandths of the em stands within 2⁻¹⁷ of a thousandth of
+        // where it was drawn, 10⁻⁶ of a pixel here: one level of an edge pixel's coverage at most.
+        assert!(
+            compared.max_error <= 1 && compared.differing_fraction == 0.0,
+            "{by}: {compared:?}"
+        );
+    };
+    let mut processor = render_cpu::CpuRasterizer::new();
+    alike(
+        &drawn_by(&mut processor, source),
+        &drawn_by(&mut processor, output),
+        "the processor",
+    );
+    match render_raster::QuorraRasterizer::new_headless_software() {
+        Ok(mut device) => alike(
+            &drawn_by(&mut device, source),
+            &drawn_by(&mut device, output),
+            "the graphics library",
+        ),
+        Err(error) => println!("skipped: no software adapter on this machine: {error}"),
+    }
+    assert_eq!(interpreted(source).1, interpreted(output).1, "the text");
+}
+
+/// The finding: two codes of a TrueType `CIDFont` reach one glyph, and `/W` gives them two widths.
+#[test]
+fn one_glyph_shown_at_two_widths_is_written_as_two_glyphs() {
+    for target in [TWO_B, FOUR] {
+        let source = one_glyph_at_two_widths(target, Font::Object);
+        assert!(
+            holds(&source, target)
+                .failures()
+                .any(|failed| failed.id == WIDTHS),
+            "the source fails the row before anything is converted"
+        );
+        let (report, output) = convert(&source, target, redrawing());
+        assert_eq!(
+            decision(&report, WIDTHS),
+            Decision::Authorised {
+                losses: Losses::one(Loss::ProgramRedrawn),
+                rewrite: Rewrite::FontRedrawn,
+            }
+        );
+        let output = output.expect("the document converts");
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        the_same_page(&source, &output);
+        kept_for_verapdf(&output, WIDTHS, target);
+
+        let [font] = report.conversion.redrawn.fonts.as_slice() else {
+            panic!("one font: {:?}", report.conversion.redrawn);
+        };
+        assert_eq!((font.glyphs, font.characters), (3, 3));
+        assert!(!font.stand_in);
+        assert_eq!(
+            report.conversion.losses(),
+            Losses::one(Loss::ProgramRedrawn)
+        );
+        // The loss is named by the report and by the file's own history.
+        assert!(report.conversion.render().contains(&font.written));
+        assert!(
+            String::from_utf8_lossy(&document_packet(&output))
+                .contains("at the loss program-redrawn")
+        );
+        // §9.9.2: the subset's tag on the font, its descendant and its descriptor.
+        let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let written = held
+            .get_key(&font_resource(&held), "BaseFont")
+            .as_name()
+            .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            .expect("a name");
+        assert!(written.starts_with(&font.written), "{written}");
+        assert_eq!(font.written.as_bytes().get(6), Some(&b'+'));
+    }
+}
+
+#[test]
+fn without_the_grant_the_refusal_stands_and_nothing_is_written() {
+    let source = one_glyph_at_two_widths(TWO_B, Font::Object);
+    let (report, output) = convert(&source, TWO_B, Authorisations::default());
+    assert!(matches!(
+        decision(&report, WIDTHS),
+        Decision::Refused(Because::TheFence(_))
+    ));
+    assert!(output.is_none());
+    assert_eq!(report.conversion.redrawn.fonts, []);
+    assert!(report.conversion.redrawn.withheld);
+    assert!(report.conversion.render().contains("program-redrawn"));
+}
+
+#[test]
+fn a_font_written_inside_the_resources_is_redrawn_there() {
+    let source = one_glyph_at_two_widths(TWO_B, Font::Direct);
+    let (report, output) = convert(&source, TWO_B, redrawing());
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    the_same_page(&source, &output);
+    assert_eq!(report.conversion.redrawn.fonts[0].object, None);
+}
+
+#[test]
+fn a_vertical_font_giving_one_glyph_two_heights_keeps_both() {
+    let source = a_page(
+        FOUR,
+        Font::Object,
+        "Identity-V",
+        "/DW 1000 /W [1 [667 900 667]] /DW2 [880 -1000] /W2 [1 [-700 333 880] 2 [-900 333 880]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<000100020003>",
+    );
+    let (report, output) = convert(&source, FOUR, redrawing());
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, FOUR).verdict(), Verdict::Conforms);
+    assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+    the_same_page(&source, &output);
+    kept_for_verapdf(&output, "fonts/vertical", FOUR);
+}
+
+/// At level U ISO 19005-2 section 6.2.11.7.2 asks a character of every code, and no outline says
+/// one: a font whose text the file does not state stays refused there, and is written at level B.
+#[test]
+fn a_code_no_character_is_known_for_is_carried_at_level_b_and_not_at_level_u() {
+    let unnamed = |target| {
+        a_page(
+            target,
+            Font::Object,
+            "Identity-H",
+            "/DW 1000 /W [1 [667 900 365 365]]",
+            "1 beginbfchar\n<0001> <0041>\nendbfchar",
+            // CID 4 reaches glyph 0, which the window draws as its box and which names nothing.
+            "<000100020004>",
+        )
+    };
+    let source = unnamed(TWO_B);
+    let (report, output) = convert(&source, TWO_B, redrawing());
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    the_same_page(&source, &output);
+
+    let u = Target::Two(Level::U);
+    let (_, output) = convert(&unnamed(u), u, redrawing());
+    assert!(output.is_none(), "no character is invented");
+}
+
+/// The producer's program is kept wherever the rest of the conversion can keep it: of two fonts
+/// one verdict row names, only the one no rewrite restates is redrawn.
+#[test]
+fn a_font_another_route_carries_keeps_its_producers_program() {
+    let font = |base: usize| {
+        [
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+                 /DescendantFonts [{} 0 R] >>",
+                base + 1
+            ),
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo \
+                 << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor \
+                 {} 0 R /CIDToGIDMap 13 0 R /DW 1000 /W [1 [667 900]] >>",
+                base + 2
+            ),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 \
+             /FontBBox [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 \
+             /CapHeight 716 /StemV 80 /FontFile2 12 0 R >>"
+                .to_owned(),
+        ]
+    };
+    // The first shows glyph 36 at both widths; the second shows it at 900 alone, which the
+    // widths' own rewrite states in a copy of the program.
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R /F2 9 0 R >> /ColorSpace << /CS0 [/CalGray << \
+                    /WhitePoint [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <00010002> Tj /F2 48 Tf 0 -60 Td <0002> Tj ET"
+                .to_vec(),
+        )),
+        objects: font(6).into_iter().chain(font(9)).collect(),
+        binary_objects: vec![
+            stream(
+                &format!("/Length {}", LIBERATION_SANS.len()),
+                LIBERATION_SANS,
+            ),
+            stream("/Length 6", &[0, 0, 0, 36, 0, 36]),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, output) = convert(&source, TWO_B, redrawing());
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    the_same_page(&source, &output);
+    let objects: Vec<_> = report
+        .conversion
+        .redrawn
+        .fonts
+        .iter()
+        .map(|font| font.object.map(|id| id.number))
+        .collect();
+    assert_eq!(objects, [Some(6)]);
+}
+
+/// What each shipped profile answers, and why it does is written beside its row.
+#[test]
+fn the_shipped_profiles_that_keep_the_screen_take_it_and_those_that_refuse_a_loss_do_not() {
+    let source = one_glyph_at_two_widths(TWO_B, Font::Object);
+    for (profile, takes) in [
+        ("as-shown", true),
+        ("at-least-a-scan", true),
+        ("state-every-loss", true),
+        ("no-data-loss", true),
+        ("keep-everything", false),
+        ("only-metadata-loss", false),
+        ("refuse-any-loss", false),
+    ] {
+        let (report, output) = under(&plan_of(profile, TWO_B), &source);
+        assert_eq!(
+            output.is_some(),
+            takes,
+            "{profile}: {}",
+            report.conversion.render()
+        );
+        assert_eq!(
+            report.conversion.losses().contains(Loss::ProgramRedrawn),
+            takes,
+            "{profile}"
+        );
+        assert!(report.conversion.photographed.is_empty(), "{profile}");
+    }
+}
+
+#[test]
+fn the_profiles_that_state_a_loss_state_this_one_on_their_page() {
+    let source = one_glyph_at_two_widths(TWO_B, Font::Object);
+    for profile in ["state-every-loss", "no-data-loss"] {
+        let (report, output) = under(&plan_of(profile, TWO_B), &source);
+        let output = output.expect("the document converts");
+        let statement = report.conversion.statement.as_ref().expect("a statement");
+        let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let pages = pdf_model::Pages::new(&document);
+        let text: String = statement
+            .pages
+            .iter()
+            .map(|page| {
+                let page = pages.get(page.saturating_sub(1)).expect("the page exists");
+                pdf_model::interpret(&document, &page).text
+            })
+            .collect::<String>()
+            .split_whitespace()
+            .collect();
+        assert!(text.contains("Loss:program-redrawn"), "{profile}: {text}");
+    }
+}
+
+/// A recovered cross-reference table leaves the second file nothing to append to; it is written
+/// whole, and the archive still says what the source stated.
+#[test]
+fn a_file_whose_table_was_rebuilt_has_its_font_redrawn_too() {
+    let source = one_glyph_at_two_widths(TWO_B, Font::Object);
+    let at = source
+        .windows(9)
+        .rposition(|window| window == b"startxref")
+        .expect("the fixture's own");
+    let mut broken = source[..at].to_vec();
+    broken.extend_from_slice(b"startxref\n7\n%%EOF\n");
+    let mut plan = plan_of("at-least-a-scan", TWO_B);
+    plan.authorised.authorise(Loss::ProgramRedrawn);
+    let (report, output) = under(&plan, &broken);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+    the_same_page(&broken, &output);
+}
+
+/// The plan of `as-shown`, and the same with the outlines withheld: what the steps before them make.
+fn with_and_without(target: Target) -> (ArchivePlan, ArchivePlan) {
+    let plan = plan_of("as-shown", target);
+    let mut without = plan.clone();
+    without.authorised.program_redrawn = false;
+    (plan, without)
+}
+
+/// Holds `source`, which fails `row`, to being refused without the outlines, and with them
+/// converted with one font redrawn, conforming and showing the page as it was.
+fn only_the_outlines_answer(source: &[u8], target: Target, row: &str) -> Converted {
+    let (plan, without) = with_and_without(target);
+    let (report, output) = under(&without, source);
+    assert!(output.is_none(), "{target}: {}", report.conversion.render());
+    assert!(
+        !decision(&report, row).proceeds(),
+        "{target}: {}",
+        report.conversion.render()
+    );
+    let (report, output) = under(&plan, source);
+    let output = output.unwrap_or_else(|| panic!("{target}: {}", report.conversion.render()));
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+    the_same_page(source, &output);
+    kept_for_verapdf(&output, row, target);
+    report
+}
+
+/// Writes `output` where the second reader of the archive fixtures looks for it.
+fn kept_for_verapdf(output: &[u8], row: &str, target: Target) {
+    if let Some(directory) = std::env::var_os("PDF_ARCHIVE_ARTIFACTS") {
+        let name = format!("redrawn-{}-{target:?}.pdf", row.replace('/', "-"));
+        std::fs::write(std::path::Path::new(&directory).join(name), output)
+            .expect("the artifact is written");
+    }
+}
+
+/// `source` with each `old` written as `new`, of one length, so that no offset moves.
+fn replacing(source: &[u8], old: &[u8], new: &[u8]) -> Vec<u8> {
+    assert_eq!(old.len(), new.len());
+    let mut out = source.to_vec();
+    let mut met = 0;
+    for at in 0..=source.len().saturating_sub(old.len()) {
+        if source.get(at..at.saturating_add(old.len())) == Some(old) {
+            out[at..at.saturating_add(old.len())].copy_from_slice(new);
+            met = usize::saturating_add(met, 1);
+        }
+    }
+    assert!(met > 0, "the fixture holds it");
+    out
+}
+
+/// A program its format's own text forbids and no repair is known for: the `head` page of the
+/// TrueType Reference Manual fixes `magicNumber` at 0x5F0F3CF5, and this one states another.
+#[test]
+fn a_program_broken_in_its_format_is_redrawn() {
+    let magic = [0x5F, 0x0F, 0x3C, 0xF5];
+    assert_eq!(
+        LIBERATION_SANS
+            .windows(4)
+            .filter(|four| **four == magic)
+            .count(),
+        1,
+        "the only place it stands"
+    );
+    for target in [TWO_B, Target::Two(Level::U), FOUR] {
+        let source = replacing(&one_width_each(target), &magic, &[0; 4]);
+        only_the_outlines_answer(&source, target, "fonts/sfnt-programs-follow-their-format");
+    }
+}
+
+/// `A` and `B` at the widths the program states, which fails no row by itself.
+fn one_width_each(target: Target) -> Vec<u8> {
+    a_page(
+        target,
+        Font::Object,
+        "Identity-H",
+        "/DW 1000 /W [1 [667 667 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<000100020003>",
+    )
+}
+
+/// A `glyf` program under a simple `Type1` font, where ISO 32000-2 Table 124 has no row for it, and
+/// one under a `CIDFontType0` whose map of glyphs Table 115 gives that subtype no reading of.
+#[test]
+fn a_program_filed_under_the_wrong_key_is_redrawn() {
+    for target in [TWO_B, Target::Two(Level::U), FOUR] {
+        let simple = Conforming {
+            resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                        [0.9505 1.0 1.089] >>] >>"
+                .to_owned(),
+            contents: Some((
+                String::new(),
+                b"/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td (AB) Tj ET".to_vec(),
+            )),
+            objects: vec![
+                "<< /Type /Font /Subtype /Type1 /BaseFont /LiberationSans /FirstChar 65 \
+                 /LastChar 66 /Widths [667 667] /FontDescriptor 7 0 R /Encoding \
+                 /WinAnsiEncoding >>"
+                    .to_owned(),
+                "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox [-543 \
+                 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV \
+                 80 /FontFile2 8 0 R >>"
+                    .to_owned(),
+            ],
+            binary_objects: vec![stream(
+                &format!("/Length {}", LIBERATION_SANS.len()),
+                LIBERATION_SANS,
+            )],
+            ..match target {
+                Target::Two(_) => Conforming::part_two(),
+                Target::Four(_) => Conforming::default(),
+            }
+        }
+        .build();
+        only_the_outlines_answer(&simple, target, "fonts/font-programs-filed-by-their-format");
+
+        if target == FOUR {
+            // Part 4 states no rule of the map, and the refiling answers the program's key.
+            continue;
+        }
+        let composite = replacing(
+            &one_width_each(target),
+            b"/Subtype /CIDFontType2",
+            b"/Subtype /CIDFontType0",
+        );
+        only_the_outlines_answer(
+            &composite,
+            target,
+            "fonts/cid-to-gid-map-only-on-embedded-type2",
+        );
+    }
+}
+
+/// An embedded `CMap` that uses another embedded one, which ISO 19005-2 section 6.2.11.3.3 and ISO
+/// 19005-4 section 6.2.10.3.3 admit of a predefined one alone.
+#[test]
+fn a_font_under_a_cmap_the_target_refuses_is_redrawn() {
+    let cmap = |name: &str, used: &str, body: &str| {
+        let text = format!(
+            "/CIDInit /ProcSet findresource begin 12 dict begin begincmap {used} /CIDSystemInfo << \
+             /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> def /CMapName /{name} def \
+             /CMapType 1 def {body} endcmap CMapName currentdict /CMap defineresource pop end end"
+        );
+        let uses = if used.is_empty() {
+            ""
+        } else {
+            "/UseCMap 13 0 R "
+        };
+        stream(
+            &format!(
+                "/Type /CMap /CMapName /{name} {uses}/CIDSystemInfo << /Registry (Adobe) /Ordering \
+                 (Identity) /Supplement 0 >> /Length {}",
+                text.len()
+            ),
+            text.as_bytes(),
+        )
+    };
+    for target in [TWO_B, Target::Two(Level::U), FOUR] {
+        let mut fixture = the_fixture(
+            target,
+            Font::Object,
+            "12 0 R",
+            "/DW 1000 /W [1 [667 667 667]]",
+            "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+            "<000100020003>",
+        );
+        fixture.binary_objects.push(cmap(
+            "Over",
+            "/Under usecmap",
+            "1 begincidchar <0003> 3 endcidchar",
+        ));
+        fixture.binary_objects.push(cmap(
+            "Under",
+            "",
+            "1 begincodespacerange <0000> <FFFF> endcodespacerange 1 begincidrange <0001> <0002> 1 \
+             endcidrange",
+        ));
+        only_the_outlines_answer(
+            &fixture.build(),
+            target,
+            "fonts/cmap-uses-only-predefined-cmaps",
+        );
+    }
+}
+
+/// A `CMap`, a `CIDFont` and a program that name three character collections, where ISO 19005-2
+/// section 6.2.11.3.1 asks the first two to agree and nothing says which is meant.
+#[test]
+fn a_font_whose_collections_disagree_is_redrawn() {
+    let source = super::collection_from_program::a_page_whose_program_states(b"Adobe", b"Korea1");
+    for target in [TWO_B, FOUR] {
+        only_the_outlines_answer(
+            &source,
+            target,
+            "fonts/cid-system-info-agrees-with-the-cmap",
+        );
+    }
+}
+
+/// A Helvetica the file does not embed, showing one letter at two widths: no one glyph of the
+/// face this program ships states both, and the window drew each code fitted to its own.
+fn a_stand_in(target: Target) -> Vec<u8> {
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td (AB) Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /FirstChar 65 /LastChar 66 \
+             /Widths [667 900] /FontDescriptor 7 0 R /Encoding << /Type /Encoding /BaseEncoding \
+             /WinAnsiEncoding /Differences [65 /A /A] >> >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /FontBBox [-166 -225 1000 \
+             931] /ItalicAngle 0 /Ascent 718 /Descent -207 /CapHeight 718 /StemV 88 >>"
+                .to_owned(),
+        ],
+        ..match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        }
+    }
+    .build()
+}
+
+/// A stand-in's outlines are another face's, a loss of their own (ADR 9922): the profile that keeps
+/// what the window showed takes it, and the one that loses no data does not.
+#[test]
+fn a_font_drawn_from_a_shipped_face_is_redrawn_at_the_loss_of_its_own() {
+    for target in [TWO_B, Target::Two(Level::U), FOUR] {
+        let source = a_stand_in(target);
+        let report = only_the_outlines_answer(&source, target, "fonts/font-programs-embedded");
+        let [font] = report.conversion.redrawn.fonts.as_slice() else {
+            panic!("one font");
+        };
+        assert!(font.stand_in);
+        assert!(report.conversion.losses().contains(Loss::StandInOutlines));
+
+        let (report, output) = under(&plan_of("no-data-loss", target), &source);
+        assert!(output.is_none(), "{}", report.conversion.render());
+        assert!(
+            report.conversion.render().contains("stand-in-outlines"),
+            "the refusal says why: {}",
+            report.conversion.render()
+        );
+    }
+}
+
+/// A graphics state whose transfer function turns every colour over, which ISO 19005-2 section
+/// 6.2.5 forbids and no step but the picture answers.
+const INVERTING: &str = "<< /Type /ExtGState /TR << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] \
+                         /N 1 >> >>";
+
+/// Two pages, the second a page of its own showing `second` with `resources`, the first showing the
+/// one glyph at two widths.
+fn two_pages(resources: &str, second: &str, more: &[String]) -> Vec<u8> {
+    let mut fixture = the_fixture(
+        TWO_B,
+        Font::Object,
+        "/Identity-H",
+        "/DW 1000 /W [1 [667 900 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<000100020003>",
+    );
+    // Objects 6 to 11 are the fixture's; 12 and 13 are the second page and its content.
+    fixture.binary_objects.push(
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 13 0 R /Resources << \
+             {resources} /ColorSpace << /CS0 [/CalGray << /WhitePoint [0.9505 1.0 1.089] >>] >> \
+             >> >>"
+        )
+        .into_bytes(),
+    );
+    fixture.binary_objects.push(stream(
+        &format!("/Length {}", second.len()),
+        second.as_bytes(),
+    ));
+    for object in more {
+        fixture.binary_objects.push(object.clone().into_bytes());
+    }
+    fixture.more_pages = vec![12];
+    fixture.build()
+}
+
+/// The outlines come before the picture, and a producer's program is not put back at the price of
+/// a page's text: each of two pages shows a font only the outlines or a picture answers.
+#[test]
+fn neither_of_two_pages_becomes_a_picture_where_both_fonts_can_be_redrawn() {
+    let source = two_pages(
+        "/Font << /F1 14 0 R >>",
+        "/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <00010002> Tj ET",
+        &[
+            "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+             /DescendantFonts [15 0 R] /ToUnicode 9 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo << \
+             /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
+             /CIDToGIDMap 11 0 R /DW 1000 /W [1 [667 800 667]] >>"
+                .to_owned(),
+        ],
+    );
+    let mut without = plan_of("at-least-a-scan", TWO_B);
+    without.authorised.program_redrawn = false;
+    let (report, output) = under(&without, &source);
+    assert!(output.is_some());
+    assert_eq!(report.conversion.photographed.len(), 2, "the step after");
+
+    let (report, output) = under(&plan_of("at-least-a-scan", TWO_B), &source);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert_eq!(report.conversion.photographed, []);
+    assert_eq!(report.conversion.redrawn.fonts.len(), 2);
+}
+
+/// A page's own fault that a picture answers does not keep a font of another page from being
+/// redrawn, nor does a font keep the picture from being taken.
+#[test]
+fn a_font_is_redrawn_beside_a_page_another_row_keeps_as_a_picture() {
+    let source = two_pages(
+        &format!("/ExtGState << /GS {INVERTING} >>"),
+        "/GS gs /CS0 cs 0.2 sc 20 20 50 50 re f",
+        &[],
+    );
+    let row =
+        "[site.\"graphics/no-transfer-function-in-a-graphics-state\"]\ntry = [\"picture:page\"]\n";
+    let shipped = named("as-shown").expect("shipped").text;
+    let held = "[site.\"graphics/no-transfer-function-in-a-graphics-state\"]\nremedy = \"stop\"\n";
+    assert!(
+        shipped.contains(held),
+        "the row this test answers otherwise"
+    );
+    let text = shipped.replace(held, row);
+    let config = pdf_archive_convert::Configuration::read(&text, TWO_B).expect("it reads");
+    let plan = ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(TWO_B),
+        ..plan_from(&text, TWO_B)
+    };
+    let (report, output) = under(&plan, &source);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    let pages: Vec<usize> = report
+        .conversion
+        .photographed
+        .iter()
+        .map(|page| page.page)
+        .collect();
+    assert_eq!(pages, [2]);
+    assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+    the_same_page(&source, &output);
+}
+
+/// A page that stays a picture for a fault of its own has no font redrawn for it: nothing would
+/// show it.
+#[test]
+fn a_font_on_a_page_that_is_a_picture_anyway_is_not_redrawn() {
+    let mut fixture = the_fixture(
+        TWO_B,
+        Font::Object,
+        "/Identity-H",
+        "/DW 1000 /W [1 [667 900 667]]",
+        "3 beginbfchar\n<0001> <0041>\n<0002> <0041>\n<0003> <0042>\nendbfchar",
+        "<000100020003> Tj /GS gs <0001>",
+    );
+    fixture.resources = format!("{} /ExtGState << /GS {INVERTING} >>", fixture.resources);
+    let source = fixture.build();
+    let (report, output) = under(&plan_of("at-least-a-scan", TWO_B), &source);
+    assert!(output.is_some(), "{}", report.conversion.render());
+    assert_eq!(report.conversion.photographed.len(), 1);
+    assert_eq!(report.conversion.redrawn.fonts, []);
+}
+
+/// `stop` at the row that failed refuses the document there, whatever the profile takes of fonts
+/// (ADR 9921).
+#[test]
+fn a_row_answered_stop_keeps_its_refusal() {
+    let source = one_glyph_at_two_widths(TWO_B, Font::Object);
+    let text = format!(
+        "{}\n[site.\"{WIDTHS}\"]\nremedy = \"stop\"\n",
+        named("as-shown").expect("shipped").text
+    );
+    let config = pdf_archive_convert::Configuration::read(&text, TWO_B).expect("it reads");
+    let plan = ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(TWO_B),
+        ..plan_from(&text, TWO_B)
+    };
+    let (_, output) = under(&plan, &source);
+    assert!(output.is_none());
+}

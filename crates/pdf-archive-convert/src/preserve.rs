@@ -2609,7 +2609,7 @@ impl NumberTree {
             .iter()
             .take_while(|pair| {
                 pair.first()
-                    .and_then(|key| document.resolve(key).as_integer())
+                    .and_then(|key| document.resolve(key).as_integral())
                     .is_some_and(|key| key < from)
             })
             .count();
@@ -2716,7 +2716,7 @@ fn nums_last(document: &Document, root: &Dictionary) -> Option<i64> {
         .as_array()?
         .iter()
         .step_by(2)
-        .filter_map(|key| document.resolve(key).as_integer())
+        .filter_map(|key| document.resolve(key).as_integral())
         .last()
 }
 
@@ -2762,7 +2762,7 @@ impl Walk {
                 return refused(self.refusals.not_a_tree);
             }
             for [key, value] in nums.as_chunks::<2>().0 {
-                let Some(key) = document.resolve(key).as_integer() else {
+                let Some(key) = document.resolve(key).as_integral() else {
                     return refused(self.refusals.not_a_tree);
                 };
                 if self.last.is_some_and(|last| key <= last) {

@@ -366,7 +366,7 @@ fn restated(
     // changes by the padding it adds or drops.
     if document
         .get_key(&stream.dict, "Length1")
-        .as_integer()
+        .as_integral()
         .is_some()
     {
         let length = i64::try_from(restated.len()).map_err(|_| unread.clone())?;

@@ -765,7 +765,7 @@ fn a_line_hidden_only_on_hover_stays_under_both_shipped_profiles() {
 }
 
 /// A one-page file whose annotations are the Squares `squares`, each `(flags, more)`, objects 6 on.
-fn squares(target: Target, squares: &[(i64, &str)]) -> Vec<u8> {
+fn squares<F: std::fmt::Display>(target: Target, squares: &[(F, &str)]) -> Vec<u8> {
     let base = if matches!(target, Target::Two(_)) {
         Conforming::part_two()
     } else {
@@ -810,6 +810,42 @@ fn flags_written(output: &[u8]) -> Vec<Object> {
             document.get_key(annotation.as_dict().expect("annotation"), "F")
         })
         .collect()
+}
+
+/// ISO 32000-2 §12.5.3 makes `/F` "an integer interpreted as one-bit flags", and the reader takes
+/// `2.0` for the 2 it spells: an annotation its producer hid (Table 167, bit 2) is hidden however the
+/// number is written, so the archive answers it as one and writes no Print over it.
+#[test]
+fn flags_spelled_as_a_real_are_the_flags_they_spell() {
+    for profile in ["as-shown", "at-least-a-scan", "no-data-loss"] {
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let plan = shipped(profile, target);
+            for (integer, real) in [("2", "2.0"), ("4", "4.0"), ("52", "52."), ("0", "0.0")] {
+                let at = format!("{profile} {target} /F {real}");
+                let answered = |flags| {
+                    let source = squares(target, &[(flags, "/Subtype /Square")]);
+                    let (report, output) = convert_with_plan(&source, &plan);
+                    if let Some(output) = &output {
+                        assert_eq!(holds(output, target).verdict(), Verdict::Conforms, "{at}");
+                    }
+                    (
+                        output.map(|output| flags_written(&output)),
+                        conversion(&report).removed_annotations.len(),
+                        conversion(&report).render(),
+                    )
+                };
+                let stated = answered(integer);
+                let spelled = answered(real);
+                assert_eq!(
+                    (&spelled.0, spelled.1),
+                    (&stated.0, stated.1),
+                    "{at}: {}\n{}",
+                    spelled.2,
+                    stated.2
+                );
+            }
+        }
+    }
 }
 
 #[test]

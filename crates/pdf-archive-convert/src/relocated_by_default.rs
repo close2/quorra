@@ -114,7 +114,7 @@ pub(super) fn gives_only_its_appearance(document: &Document, annotation: &Object
     {
         return false;
     }
-    let flags = document.get_key(dict, "F").as_integer().unwrap_or(0);
+    let flags = document.get_key(dict, "F").as_integral().unwrap_or(0);
     flags & PRINT != 0 && flags & DRAWING_FLAGS == 0
 }
 

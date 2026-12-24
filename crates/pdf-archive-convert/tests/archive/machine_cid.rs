@@ -675,7 +675,9 @@ fn as_shown_admits_the_glyph_choice_only_where_the_machines_face_went_in() {
             "{target}: {recorded}"
         );
 
-        let (report, output) = convert_with_plan(&mapped, &under("as-shown", target));
+        let mut kept = under("as-shown", target);
+        kept.authorised.program_redrawn = false;
+        let (report, output) = convert_with_plan(&mapped, &kept);
         assert!(output.is_none(), "{target}: the shipped face's route stops");
         let Decision::Unauthorised { losses, .. } =
             decision(&report, "fonts/font-programs-embedded")
@@ -686,6 +688,22 @@ fn as_shown_admits_the_glyph_choice_only_where_the_machines_face_went_in() {
             losses.iter().any(|loss| loss == Loss::MachineFace),
             "{target}: machine-face"
         );
+        // The outlines the window drew from the machine's face show what it showed, at the same
+        // glyph choice (ADR 9901, ADR 9903, ADR 9922).
+        let (report, output) = convert_with_plan(&mapped, &under("as-shown", target));
+        assert!(
+            output.is_some(),
+            "{target}: {}",
+            conversion(&report).render()
+        );
+        assert_eq!(
+            conversion(&report).losses(),
+            Losses::one(Loss::GlyphsFromToUnicode)
+                .with(Loss::ProgramRedrawn)
+                .with(Loss::StandInOutlines)
+        );
+        let (_, output) = convert_with_plan(&mapped, &under("no-data-loss", target));
+        assert!(output.is_none(), "{target}: the glyph choice is withheld");
 
         let (_, output) = convert_with_plan(&source, &under("refuse-any-loss", target));
         assert!(output.is_none(), "{target}: refuse-any-loss stops");

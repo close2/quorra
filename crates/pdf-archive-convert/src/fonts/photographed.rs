@@ -86,7 +86,9 @@ use pdf_archive::{Level, Target};
 use pdf_model::Pages;
 use pdf_model::content::Unsupported;
 use pdf_model::content::ledger::{Ledger, Outcome};
-use pdf_model::optional_content::OptionalContent;
+use pdf_model::optional_content::{
+    OptionalContent, groups_referenced_by, groups_referenced_by_content,
+};
 use pdf_model::page::ContentIssue;
 use pdf_render::{Point, Rasterizer as _, TargetSpec, Transform};
 use pdf_syntax::Document;
@@ -478,9 +480,9 @@ pub(super) fn photograph(
             &raster,
             &substitutes.deferred,
         );
-        if layered {
-            taken.optional_content = Some(fixed_groups(document, &page, configuration.as_ref()));
-        }
+        let with_them = along.map(|_| &content);
+        taken.optional_content =
+            layered.then(|| fixed_groups(document, &page, with_them, configuration.as_ref()));
         substitutes.photographed.push(taken);
     }
     // A font no page's content showed was reached some other way — an annotation's appearance is
@@ -559,17 +561,22 @@ fn what_the_document_states(document: &Document, gate: Gate<'_>) -> Result<State
     })
 }
 
-/// Every optional content group a photographed page's content names, each with the state the
-/// photograph drew it in (`doc/questions/A717`): its other state is what the photograph discards.
+/// The optional content groups a photographed page's content names, and where it is drawn
+/// `with_annotations` the ones of every annotation that page holds, whose own `/OC` puts it in a
+/// layer too, each with the state the photograph drew it in (`doc/questions/A717`): its other state is what the photograph discards.
 ///
 /// The walk is `pdf_model`'s, bounded by its form depth and its visited set; what is kept of it is
 /// bounded by [`MAX_GROUPS_NAMED`] names of at most [`MAX_GROUP_NAME_CHARS`] characters each.
 fn fixed_groups(
     document: &Document,
     page: &pdf_model::Page,
+    with_annotations: Option<&pdf_model::Page>,
     configuration: Option<&OptionalContent>,
 ) -> FixedGroups {
-    let named = pdf_model::optional_content::groups_referenced_by_content(document, page);
+    let named = with_annotations.map_or_else(
+        || groups_referenced_by_content(document, page),
+        |drawn| groups_referenced_by(document, drawn),
+    );
     let left_out = named.len().saturating_sub(MAX_GROUPS_NAMED);
     let groups = named
         .into_iter()

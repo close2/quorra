@@ -389,6 +389,121 @@ fn explained(text: &str) -> Vec<(String, String)> {
     tables
 }
 
+/// Whether a paragraph stands between the table before `site`'s and its own, though a blank line
+/// parts it from the table: the head of a run of tables.
+fn under_a_paragraph(text: &str, site: &str) -> bool {
+    let header = format!("[site.\"{site}\"]");
+    let before = text.split(&header).next().unwrap_or_default();
+    let since_the_last = before.rsplit("\n[").next().unwrap_or_default();
+    since_the_last
+        .lines()
+        .any(|line| line.starts_with("# ") && !line.starts_with("# ---"))
+}
+
+/// `text` with its comment lines joined, so that a sentence is found wherever it is broken.
+fn joined(text: &str) -> String {
+    text.replace("\n# ", " ").replace('\n', " ")
+}
+
+#[test]
+fn the_profiles_say_which_level_keeps_the_refusal_of_marks_outside_the_structure() {
+    // `tagged::marks_may_stand_outside`: Level U asks nothing of the structure (A1023), Level A does.
+    for name in PROFILES {
+        let text = joined(&profile(name));
+        assert!(
+            !text.contains("Level A and Level U keep the refusal"),
+            "{name}"
+        );
+    }
+    for name in ["as-shown", "at-least-a-scan", "state-every-loss"] {
+        let text = joined(&profile(name));
+        assert!(text.contains("Level A alone keeps the refusal"), "{name}");
+    }
+}
+
+#[test]
+fn the_profiles_say_every_page_an_object_is_on_becomes_a_picture_and_is_listed() {
+    let lowest = joined(&profile("at-least-a-scan"));
+    assert!(lowest.contains("in an object more pages use makes every one of them a picture"));
+    assert!(!lowest.contains("no other page needs"));
+    let stated = joined(&profile("state-every-loss"));
+    assert!(stated.contains("lists each page kept as its picture, whichever site took it"));
+}
+
+/// `doc/pdfa-remedies.md` prints each profile's answer beside each row; one that ends in the picture
+/// is printed as the profile states it.
+#[test]
+fn the_table_of_remedies_names_the_picture_where_a_profile_answers_with_it() {
+    let table = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdfa-remedies.md"),
+    )
+    .expect("the table is in the tree");
+    let mut family = String::new();
+    let mut held = 0_usize;
+    let answers: std::collections::BTreeMap<String, String> =
+        explained(&profile("at-least-a-scan"))
+            .into_iter()
+            .filter_map(|(site, block)| {
+                let steps = block
+                    .lines()
+                    .find_map(|line| line.strip_prefix("try = ["))?;
+                let steps = steps
+                    .split(']')
+                    .next()?
+                    .replace('"', "")
+                    .replace(", ", " \u{2192} ");
+                steps.contains("picture:page").then_some((site, steps))
+            })
+            .collect();
+    for line in table.lines() {
+        if let Some(named) = line.strip_prefix("### ") {
+            named
+                .split(' ')
+                .next()
+                .unwrap_or_default()
+                .clone_into(&mut family);
+        }
+        let Some(row) = line
+            .strip_prefix("| `")
+            .and_then(|rest| rest.split('`').next())
+        else {
+            continue;
+        };
+        if let Some(steps) = answers.get(&format!("{family}/{row}")) {
+            held += 1;
+            assert!(
+                line.contains(&format!("P {steps}")),
+                "{family}/{row}: P {steps}"
+            );
+        }
+    }
+    assert!(held > 0, "the table and the profile share rows");
+}
+
+/// `preserve` under `placement = "append"` is `preserve:append` (RFC 0014), so the picture may
+/// follow either at the rows of a forbidden annotation (ADR 9871).
+#[test]
+fn a_placement_beside_the_list_is_the_placement_of_its_step() {
+    let read = |steps: &str, placement: &str| {
+        let text = format!(
+            "[profile]\nname = \"x\"\n[site.\"annotations/subtype-defined-in-iso-32000-1\"]\n\
+             try = [\"{steps}\", \"picture:page\", \"discard\"]\n{placement}\n"
+        );
+        Configuration::read(&text, Target::Two(Level::B))
+            .map(|config| {
+                (
+                    format!("{:?}", config.authorisations(Target::Two(Level::B))),
+                    format!("{:?}", config.stopped(Target::Two(Level::B))),
+                )
+            })
+            .map_err(|error| error.to_string())
+    };
+    let named = read("preserve:append", "");
+    assert!(named.is_ok(), "{named:?}");
+    assert_eq!(read("preserve", "placement = \"append\""), named);
+    assert!(read("preserve", "placement = \"attach\"").is_err());
+}
+
 /// The four rows that take an annotation ISO 19005 does not admit off its page.
 const MARK_SITES: [&str; 4] = [
     "annotations/subtype-defined-in-iso-32000-1",
@@ -409,10 +524,19 @@ fn every_site_that_names_the_picture_says_what_it_answers_and_names_it_last() {
     for name in PROFILES {
         let text = profile(name);
         let mut explained_run = false;
-        for (site, block) in explained(&text) {
-            let commented = block.contains("# ");
-            explained_run = commented || explained_run;
-            let Some(steps) = block.lines().find(|line| line.starts_with("try = ")) else {
+        let mut answered_before = None;
+        let tables = explained(&text);
+        for (site, block) in &tables {
+            let answer = block.lines().find(|line| line.starts_with("try = "));
+            // What one target is answered instead belongs to its site's table: it is explained by it
+            // and ends no run. A run ends at a table with another answer, which the paragraph at its
+            // head says nothing of.
+            if !block.contains("\".target.\"") {
+                let commented = block.contains("# ") || under_a_paragraph(&text, site);
+                explained_run = commented || (explained_run && answer == answered_before);
+                answered_before = answer.filter(|_| explained_run);
+            }
+            let Some(steps) = answer else {
                 continue;
             };
             if !steps.contains("\"picture:page\"") {
@@ -558,7 +682,7 @@ const DIFFERENCES: &[(&str, &str, &str, &str, &str)] = &[
         "try",
         "-",
         "discard:text-as-image, discard:glyphs-from-to-unicode, discard:unreadable-program, \
-         discard:layout-from-this-viewer, discard:refused-map-as-drawn",
+         discard:layout-from-this-viewer, discard:refused-map-as-drawn, discard:stand-in-outlines",
         FACES,
     ),
     (

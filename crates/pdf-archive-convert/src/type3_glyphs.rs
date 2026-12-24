@@ -165,7 +165,7 @@ fn given_glyphs(
         _ => return None,
     };
     let mut procedures = document.get_key(font, "CharProcs").as_dict().cloned()?;
-    let first = document.get_key(font, "FirstChar").as_integer()?;
+    let first = document.get_key(font, "FirstChar").as_integral()?;
     let widths = document.get_key(font, "Widths");
     let widths = widths.as_array()?;
     let names: BTreeMap<i64, String> = pdf_archive::type3_encoding(document, font)
