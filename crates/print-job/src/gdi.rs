@@ -41,7 +41,9 @@
 
 use std::num::NonZeroU64;
 
-use pdf_render::{DisplayList, MAX_EXTENT, Raster, RasterFormat, TargetSpec, Transform};
+use pdf_render::{
+    DisplayList, MAX_EXTENT, Raster, RasterFormat, TargetSpec, Transform, whole_pixels,
+};
 
 use crate::xps::SheetToWrite;
 
@@ -278,10 +280,10 @@ pub fn spool_bytes(strip: &StripRead<'_>) -> u64 {
 }
 
 /// A sheet's raster size at `scale` device pixels a point, each side rounded up so that the raster
-/// holds the sheet, as `TargetSpec::for_page` rounds a page.
+/// holds the sheet, by the rounding a page is drawn with ([`whole_pixels`]).
 fn sheet_pixels(size: (f32, f32), scale: f32) -> Option<(u32, u32)> {
     let extent = |points: f32| {
-        let pixels = (f64::from(points) * f64::from(scale)).ceil();
+        let pixels = whole_pixels(points, scale);
         (pixels.is_finite() && pixels >= 1.0 && pixels <= f64::from(MAX_EXTENT)).then(|| {
             // Within 1..=2^24 by the test above, so the conversion is exact.
             #[expect(

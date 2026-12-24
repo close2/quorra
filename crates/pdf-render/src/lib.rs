@@ -59,7 +59,7 @@ pub mod video;
 
 pub use backend::{
     BackendError, Interrupt, MAX_EXTENT, MAX_GROUP_DEPTH, MOST_PATH_EDGES, Raster, RasterFormat,
-    Rasterizer, TargetSpec,
+    Rasterizer, TargetSpec, whole_pixels,
 };
 pub use blending::{
     BlendingSpace, ColourCube, GreyCurve, resolve as resolve_blending, resolve_cube, resolve_grey,

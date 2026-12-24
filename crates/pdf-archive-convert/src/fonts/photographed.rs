@@ -1007,7 +1007,7 @@ fn past_the_bounds(pages: usize, pixels: u64) -> Result<(), Because> {
     Ok(())
 }
 
-/// The pixels a page's display box takes at [`DOTS_PER_INCH`], rounded up to whole pixels a side.
+/// The pixels a page's display box takes at [`DOTS_PER_INCH`], by the rounding its picture is drawn with.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
@@ -1015,7 +1015,7 @@ fn past_the_bounds(pages: usize, pixels: u64) -> Result<(), Because> {
 )]
 fn pixels_of_the_box(page: &pdf_model::Page) -> u64 {
     let [x0, y0, x1, y1] = page.display_box;
-    let side = |low: f32, high: f32| ((high - low).abs() * scale()).ceil() as u64;
+    let side = |low: f32, high: f32| pdf_render::whole_pixels((high - low).abs(), scale()) as u64;
     side(x0, x1).saturating_mul(side(y0, y1))
 }
 

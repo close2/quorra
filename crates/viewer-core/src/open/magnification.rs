@@ -3,7 +3,7 @@
 //! The arithmetic that agrees with `TargetSpec::for_page` to the pixel, so that the chrome and the
 //! frame it is drawn over never disagree by one.
 
-use pdf_render::{Point, Rect, Size};
+use pdf_render::{Point, Rect, Size, whole_pixels};
 
 use super::{Open, ZOOM_RANGE, ZOOM_STEP};
 use crate::command::Zoom;
@@ -156,19 +156,12 @@ pub(crate) struct Pointed {
 
 /// The raster a page of this size occupies at this magnification.
 ///
-/// The same rounding `TargetSpec::for_page` does — up, so the raster contains the page — stated
-/// here because `apply_view` clamps a scroll before there is a target to ask.
+/// [`whole_pixels`] on each side, as `TargetSpec::for_page` takes it; asked here because
+/// `apply_view` clamps a scroll before there is a target to ask.
 ///
 /// Shared with [`crate::viewer`] rather than copied into it: every caller that places page
 /// coordinates on the screen has to agree with the drawn frame to the pixel, and two copies of
-/// this rounding are two chances to disagree (ADR 0118).
-///
-/// **The product is taken in `f64`, as [`pdf_render::TargetSpec::for_page`] takes it.** Agreeing on the
-/// rounding is not enough if the multiplication that precedes it differs: `595.276 × 40` is a
-/// number `f32` cannot hold, and one of the two arithmetics can land above an integer while the
-/// other lands below it, after which `ceil` puts the chrome one pixel off the frame it is drawn
-/// over. The inputs are `f32` and the caller's; the *product* is where the precision has to
-/// match, and this is the only place that can make it.
+/// this rounding are two chances to disagree (ADRs 0118, 9945).
 pub(crate) fn raster_extent(size: Size, magnification: f32) -> (u32, u32) {
     let extent = |value: f32| {
         #[expect(
@@ -177,9 +170,7 @@ pub(crate) fn raster_extent(size: Size, magnification: f32) -> (u32, u32) {
             reason = "a float-to-integer cast saturates in Rust, and an extent that saturated \
                       is refused by `pixel_extent` wherever a target is actually built"
         )]
-        let pixels = (f64::from(value) * f64::from(magnification))
-            .ceil()
-            .max(1.0) as u32;
+        let pixels = whole_pixels(value, magnification).max(1.0) as u32;
         pixels
     };
     (extent(size.width), extent(size.height))
@@ -216,18 +207,17 @@ pub(super) fn content_box(bounds: Option<Rect>, size: Size) -> Option<Rect> {
 
 /// How many times a fit steps down before it settles for the extra pixel.
 ///
-/// One step has always been enough — the loop's condition is what decides, and this is the
-/// bound that keeps a pathological extent from spinning rather than a number anything derives.
+/// The loop's condition is what decides, and this is the bound that keeps a pathological extent from
+/// spinning rather than a number anything derives.
 const FIT_STEPS: u32 = 4;
 
 /// The largest magnification at which a page extent still fits `viewport` device pixels.
 ///
-/// Not simply the ratio. [`pdf_render::TargetSpec::for_page`] rounds a raster **up** so that it contains
-/// the page, and the nearest `f32` to the exact ratio is above it as often as below — so the
-/// plain division produces a raster one pixel larger than the viewport it was computed to fit
-/// about half the time, which is a page fitted to the window with a scrollbar down the side.
-/// Stepping to the next smaller representable scale until the rounding lands is exact, costs
-/// nothing measurable once per render, and needs no epsilon anybody had to choose.
+/// The ratio, held to the rounding the frame is drawn with. [`whole_pixels`] rounds a raster **up** so
+/// that it contains the page, and a scale it takes past the viewport is a page fitted to the window
+/// with a scrollbar down the side. It takes off the error of one division, which is what the ratio
+/// carries, so the first scale fits; the loop asks rather than assumes, and steps to the next
+/// smaller representable scale where it does not.
 pub(super) fn fitted(viewport: u32, extent: f32) -> f32 {
     #[expect(
         clippy::cast_possible_truncation,
@@ -236,7 +226,7 @@ pub(super) fn fitted(viewport: u32, extent: f32) -> f32 {
     )]
     let mut scale = (f64::from(viewport) / f64::from(extent)) as f32;
     for _ in 0..FIT_STEPS {
-        if (f64::from(extent) * f64::from(scale)).ceil() <= f64::from(viewport) {
+        if whole_pixels(extent, scale) <= f64::from(viewport) {
             break;
         }
         scale = f32::from_bits(scale.to_bits().saturating_sub(1));

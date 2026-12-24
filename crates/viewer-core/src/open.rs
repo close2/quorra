@@ -1988,43 +1988,60 @@ mod tests {
         assert_eq!(content_box(None, page), None);
     }
 
-    /// The extent this crate computes and the extent a frame is drawn at must be the
-    /// same number, at every magnification — not merely rounded the same way.
+    /// The place a page is given and the frame drawn for it are one number at every magnification,
+    /// not merely rounded the same way: everything this crate places over a frame (the focus
+    /// ring, selection quads, the scroll clamp) is positioned from the first and drawn over the
+    /// second (ADR 0118), and a window takes a frame of another size for an old one (ADR 9945).
     ///
-    /// They are two arithmetics over the same inputs: `TargetSpec::for_page` multiplies in
-    /// `f64` and `ceil`s, and so, now, does [`raster_extent`]. The sweep includes the
-    /// magnifications where an `f32` product would land on the wrong side of an integer —
-    /// A4's 595.276 is not representable, and 40× of it is where the two used to part —
-    /// because everything this crate places over a frame (the focus ring, selection quads,
-    /// the scroll clamp) is positioned from the first and drawn over the second. ADR 0118.
+    /// The whole percentages a person may type, on sheets whose sides come to a whole number of
+    /// pixels at some of them and on one whose sides never do; the steps of the zoom command from
+    /// 100 %; and the magnifications where a product taken in `f32` lands past an integer.
     #[test]
     fn the_page_extent_agrees_with_the_target_a_frame_is_drawn_at() {
-        let a4 = Size {
-            width: 595.276,
-            height: 841.89,
-        };
-        let list = DisplayList::new(a4);
-        for magnification in [
+        let percentages = (10_u16..=800).map(|percent| f32::from(percent) / 100.0);
+        let steps = (-13..=12).map(|step| 1.25_f32.powi(step));
+        let edges = [
             0.02,
             0.333_333_3,
-            1.0,
             1.000_000_1,
             1.9008,
-            4.0,
             7.3,
             23.15,
             40.0,
             63.999,
             64.0,
+        ];
+        // A device that shows 96 or 192 pixels to the inch multiplies each of them again.
+        let magnifications: Vec<f32> = percentages
+            .chain(steps)
+            .chain(edges)
+            .flat_map(|zoom| [zoom, zoom * (96.0 / 72.0), zoom * 1.25])
+            .collect();
+        for (width, height) in [
+            (595.276, 841.89),
+            (612.0, 792.0),
+            (595.0, 842.0),
+            (842.0, 595.0),
+            (792.0, 612.0),
         ] {
-            let target = TargetSpec::for_page(&list, magnification, u64::MAX)
-                .expect("every magnification here is inside MAX_EXTENT");
-            assert_eq!(
-                raster_extent(a4, magnification),
-                (target.width, target.height),
-                "at {magnification}x the two arithmetics have to land on one integer"
-            );
+            let size = Size { width, height };
+            let list = DisplayList::new(size);
+            for &magnification in &magnifications {
+                let target = TargetSpec::for_page(&list, magnification, u64::MAX)
+                    .expect("every magnification here is inside MAX_EXTENT");
+                assert_eq!(
+                    raster_extent(size, magnification),
+                    (target.width, target.height),
+                    "{width} by {height} at {magnification}"
+                );
+            }
         }
+        // 595 × 0.8 is 476 exactly, and 612 × 96 ÷ 72 is 816: ADR 9877's whole numbers of pixels.
+        assert_eq!(raster_extent(Size::new(595.0, 842.0), 0.8), (476, 674));
+        assert_eq!(
+            raster_extent(Size::new(612.0, 792.0), 96.0 / 72.0),
+            (816, 1056)
+        );
     }
 
     /// A preparation stopped once its outline is read places no page tree and groups no sections:

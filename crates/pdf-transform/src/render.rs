@@ -478,9 +478,9 @@ pub fn render_page(
 /// Derived from the same three numbers `TargetSpec::for_page` builds the target out of — the
 /// page's extent in user space, the scale, and the raster's integer size — so it says where the
 /// renderer put the page rather than where a second implementation of the rounding would have.
-/// `pixel_extent` takes the ceiling, so each value is in `0.0..1.0` for any raster that was
-/// built; a caller holding one built some other way gets the arithmetic clamped to that range
-/// rather than a negative number.
+/// [`pdf_render::whole_pixels`] takes the ceiling, less the rounding of the length and the scale, so
+/// each value is in `0.0..1.0` but for that much, and is clamped to the range rather than negative;
+/// so is one from a raster built some other way.
 fn overrun_of(page: Size, scale: f32, width: u32, height: u32) -> Overrun {
     let strip = |extent: f32, pixels: u32| {
         let exact = f64::from(extent) * f64::from(scale);

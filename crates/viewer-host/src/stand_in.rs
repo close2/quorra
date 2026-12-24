@@ -736,8 +736,8 @@ fn taps(out: u32, source: u32, step: usize) -> Option<(usize, Vec<usize>)> {
 
 #[cfg(test)]
 mod tests {
-    use pdf_render::{Raster, RasterFormat, Size};
-    use viewer_core::{DocumentId, FrameView, PageGeometry};
+    use pdf_render::{DisplayList, Raster, RasterFormat, Size, TargetSpec};
+    use viewer_core::{Answer, Command, DocumentId, FrameView, PageGeometry, Query, Viewer, Zoom};
 
     use std::time::{Duration, Instant};
 
@@ -964,23 +964,108 @@ mod tests {
         assert_eq!(placed(frames, |_| None)[0].extent, (619, 802));
     }
 
+    /// A frame drawn for the zoom a page is shown at is that page's own frame, at every whole
+    /// percentage from 10 to 800: the arrangement's place for the page and `TargetSpec::for_page`,
+    /// which sizes the frame, are one rounding (ADR 9945). A page of 595 by 842 units, the same
+    /// page turned (Table 31's `/Rotate`), Letter and A4.
+    #[test]
+    fn a_finished_frame_stands_in_at_no_zoom() {
+        for (media, rotate, displayed) in [
+            ("595 842", 0, (595.0, 842.0)),
+            ("595 842", 90, (842.0, 595.0)),
+            ("612 792", 0, (612.0, 792.0)),
+            ("595.276 841.89", 0, (595.276, 841.89)),
+        ] {
+            let mut viewer = Viewer::new(800, 1000, 1.0);
+            viewer
+                .handle(Command::Open {
+                    id: DOCUMENT,
+                    bytes: one_page(media, rotate).into(),
+                    password: None,
+                    fragment: None,
+                })
+                .for_each(drop);
+            let list = DisplayList::new(Size::new(displayed.0, displayed.1));
+            for percent in 10_u16..=800 {
+                let zoom = f32::from(percent) / 100.0;
+                viewer
+                    .handle(Command::Zoom {
+                        zoom: Zoom::Scale(zoom),
+                        at: None,
+                    })
+                    .for_each(drop);
+                let Answer::Geometry(place) = viewer.query(Query::PageGeometry(0)) else {
+                    panic!("the page shown has a place");
+                };
+                let target = TargetSpec::for_page(&list, place.scale, u64::MAX)
+                    .expect("a page of at most 6736 pixels a side");
+                // `placed` reads the frame's size and none of its pixels.
+                let frame = Raster {
+                    width: target.width,
+                    height: target.height,
+                    format: RasterFormat::Rgba8,
+                    data: Vec::new(),
+                };
+                let frames = vec![FrameView {
+                    page: 0,
+                    raster: &frame,
+                    origin: place.origin,
+                }];
+                let shown = placed(frames, |_| Some(place));
+                assert!(
+                    !shown[0].waits_for_a_frame(),
+                    "{media} turned {rotate} at {percent} %: a frame of {} by {} in a place of {:?}",
+                    target.width,
+                    target.height,
+                    shown[0].extent
+                );
+            }
+        }
+    }
+
+    /// A document of one empty page whose media box is `media` wide and high, turned by `rotate`.
+    fn one_page(media: &str, rotate: u16) -> Vec<u8> {
+        let mut file = b"%PDF-2.0\n".to_vec();
+        let mut offsets = Vec::new();
+        for object in [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n".to_owned(),
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n".to_owned(),
+            format!(
+                "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {media}] /Rotate {rotate} \
+                 /Resources << >> >>\nendobj\n"
+            ),
+        ] {
+            offsets.push(file.len());
+            file.extend_from_slice(object.as_bytes());
+        }
+        let table = file.len();
+        file.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+        for offset in offsets {
+            file.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        file.extend_from_slice(
+            format!("trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n").as_bytes(),
+        );
+        file
+    }
+
     /// The rounding the slack is there for, at its worst over a whole gesture: every step of
     /// `viewer_core`'s 1.25 from a twentieth of the page to sixteen times it, each side rounded up,
     /// is the same shape as every other.
     #[test]
     fn every_zoom_step_of_a_page_is_the_same_shape_as_every_other() {
-        let side = |points: f64, magnification: f64| {
+        let side = |points: f32, magnification: f32| {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_sign_loss,
                 reason = "a positive extent of at most ten thousand pixels"
             )]
-            let pixels = (points * magnification).ceil() as u32;
+            let pixels = pdf_render::whole_pixels(points, magnification) as u32;
             pixels
         };
         let steps: Vec<(u32, u32)> = (-13..=12)
             .map(|step| {
-                let magnification = 1.25_f64.powi(step);
+                let magnification = 1.25_f32.powi(step);
                 (side(612.0, magnification), side(792.0, magnification))
             })
             .collect();

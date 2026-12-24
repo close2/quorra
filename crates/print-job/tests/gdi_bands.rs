@@ -311,3 +311,21 @@ fn a_stream_the_writer_did_not_write_is_refused_by_name() {
     let error = gdi::read(cut).expect_err("a stream one byte short");
     assert!(error.0.contains("ends inside"), "{error}");
 }
+
+/// A sheet takes the pixels a page of its size is drawn at (`TargetSpec::for_page`, ADR 9945): Letter
+/// is 8.5 by 11 inches, so 816 by 1056 at 96 dpi, whose scale is no `f32`, and the sheet has no
+/// column or row past the paper's.
+#[test]
+fn a_letter_sheet_at_96_dpi_has_no_row_past_the_paper() {
+    let list = DisplayList::new(Size::new(612.0, 792.0));
+    let options = Options {
+        dpi: 96.0,
+        ..options(Encoding::Uncompressed)
+    };
+    let written = gdi::write(&[&list], &own(&list), &options).expect("the stream is written");
+    let stream = gdi::read(&written.stream).expect("the stream reads");
+    assert_eq!(
+        (stream.sheets[0].width, stream.sheets[0].height),
+        (816, 1056)
+    );
+}

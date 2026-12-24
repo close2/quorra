@@ -110,8 +110,8 @@ impl TargetSpec {
     /// document, so an unbounded scale multiplication is a memory-exhaustion vector.
     pub fn for_page(list: &DisplayList, scale: f32, max_pixels: u64) -> Result<Self, BackendError> {
         let exact_height = f64::from(list.page_size.height) * f64::from(scale);
-        let width = pixel_extent(f64::from(list.page_size.width) * f64::from(scale))?;
-        let height = pixel_extent(exact_height)?;
+        let width = pixel_extent(list.page_size.width, scale)?;
+        let height = pixel_extent(list.page_size.height, scale)?;
 
         // Integer arithmetic throughout, so the limit check needs no floating-point
         // reasoning at all.
@@ -159,7 +159,7 @@ impl TargetSpec {
 /// The page's height in device units, for the y flip to translate by.
 ///
 /// No validity check of its own: `pixel_extent` has already refused anything that is not
-/// finite, is under one pixel, or exceeds [`MAX_EXTENT`], and it was handed this exact value.
+/// finite, is under one pixel, or exceeds [`MAX_EXTENT`], and this is the product it bounded.
 #[expect(
     clippy::cast_possible_truncation,
     reason = "pixel_extent has already bounded this value to 1.0..=MAX_EXTENT = 2^24, which \
@@ -170,21 +170,37 @@ fn height_as_f32(exact: f64) -> f32 {
     exact as f32
 }
 
-/// Rounds a computed pixel extent up to a raster dimension.
+/// The whole pixels a side of a page takes at `scale` pixels a unit: rounded up, so that they hold
+/// the page.
+///
+/// **This is the one statement of the rounding** (ADR 9945). A frame's size, the place a window gives
+/// the page, the magnification that fits it to a window and a printed sheet's raster are each this
+/// number, and where two of them rounded for themselves they came to differ by a pixel.
+///
+/// The answer is whole, and is not bounded: what a caller does with a side that is not finite, is
+/// none or is past [`MAX_EXTENT`] is its own.
 ///
 /// The extent is a product of two numbers that were each rounded to `f32` first, the page's
 /// length and the scale, so it carries up to two parts in `2^24` that are nobody's length. At
 /// 96 dpi the scale is four thirds rounded up, and Letter's 612 units come to 816.000024 pixels
 /// where 8.5 inches are 816 exactly. That much is taken off before the ceiling, so that the
 /// rounding buys no column or row that no part of the page covers (ADR 9877).
+#[must_use]
+pub fn whole_pixels(side: f32, scale: f32) -> f64 {
+    // The product is taken in `f64`, which holds that of two `f32` exactly.
+    let exact = f64::from(side) * f64::from(scale);
+    (exact - exact * f64::from(f32::EPSILON)).ceil()
+}
+
+/// [`whole_pixels`] as a raster dimension.
 #[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
     reason = "value is bounds-checked to 1.0..=MAX_EXTENT immediately before each \
               cast, and float-to-int `as` saturates rather than wrapping"
 )]
-fn pixel_extent(value: f64) -> Result<u32, BackendError> {
-    let value = (value - value * f64::from(f32::EPSILON)).ceil();
+fn pixel_extent(side: f32, scale: f32) -> Result<u32, BackendError> {
+    let value = whole_pixels(side, scale);
     if !value.is_finite() || value < 1.0 {
         return Err(BackendError::DegenerateTarget);
     }
