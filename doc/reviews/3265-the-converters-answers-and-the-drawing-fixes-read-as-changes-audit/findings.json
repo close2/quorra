@@ -1,0 +1,44 @@
+[
+ {
+  "id": "3265-C01",
+  "kind": "a page drawn worse than on the base: one of two copies of a rounding changed",
+  "severity": "high",
+  "principle": "ADR 0118 and the doc comment of raster_extent: every caller that places page coordinates on the screen has to agree with the drawn frame to the pixel, and two copies of the rounding are two chances to disagree. ADR 9877, point 3.",
+  "summary": "ADR 9877 takes one part in 2^23 off a page's extent before the ceiling in `pixel_extent`, which sizes every frame. `viewer_core`'s `raster_extent`, the copy that sizes the page's place on the screen, still takes the plain ceiling. Where the product is a whole number plus rounding they now differ by a pixel. A page of 595 by 842 units at magnification 0.8, which is one zoom out from 1.0, has a frame 476 wide and a place 477 wide; Letter at 96/72 has 816 by 1056 against 817 by 1057. `viewer_host::stand_in::placed` takes a frame whose size is not its place's for an old frame of another zoom. The GTK and Qt windows then draw the finished page scaled by that pixel, filtered, at a fractional origin, and go on saying that a frame is coming, for as long as that zoom is kept. On the base both numbers were 477 and the page was shown pixel for pixel. The GDI writer's `sheet_pixels`, which says it rounds as `TargetSpec::for_page` does, keeps the old rounding too and gives a Letter sheet at 96 dpi a blank column and row.",
+  "code": "crates/pdf-render/src/backend.rs:186-187 (the changed rounding); crates/viewer-core/src/open/magnification.rs:172-187 (the copy), 239 (`fitted`, the same product); crates/viewer-core/src/layout.rs:176 and crates/viewer-core/src/viewer/geometry.rs:761-768 (the place); crates/viewer-host/src/stand_in.rs:60-62, 75-81, 165-179 (the frame taken for a stand-in); crates/viewer-gtk/src/host/stand_in.rs:165-183 (the scaled draw); crates/print-job/src/gdi.rs:282-298",
+  "source": "Read here at the lines given; new with round 3256. The two products were worked out in f64 from the f32 factors: 476.0000070929527 and 816.0000243.",
+  "failing_test": "In crates/viewer-core/src/open.rs, `the_page_extent_agrees_with_the_target_a_frame_is_drawn_at`: add a page of 595 by 842 at 0.8, 1.2 and 1.6 and one of 612 by 792 at 96/72. Today raster_extent is 477 by 674 at 0.8 and the target 476 by 674. The test is green now because it sweeps 595.276 by 841.89 alone. A second one in stand_in.rs: a frame of that target placed by that geometry does not stand in.",
+  "change": "One public function in pdf-render for the rounding, called by `pixel_extent`, `raster_extent`, `fitted` and `sheet_pixels`, in place of three copies. Alone, the same subtraction in `raster_extent` ends the regression.",
+  "fix_group": "G1-one-rounding-of-a-page: crates/pdf-render/src/backend.rs, crates/pdf-render/src/lib.rs, crates/viewer-core/src/open.rs, crates/viewer-core/src/open/magnification.rs, crates/print-job/src/gdi.rs, crates/viewer-host/src/stand_in.rs (a test)",
+  "execution": "Not executed: the brief forbids building. Read from the code.",
+  "remaining": "`fonts::photographed::pixels_of_the_box` counts with the plain ceiling too; it is a bound and counts too many by at most a row and a column, so it can stay. How often a page is shown at such a zoom was not measured. On whole percentages from 10 to 800 it is 18 of 791 for a page of 595 by 842."
+ },
+ {
+  "id": "3265-C02",
+  "kind": "a page that draws wrong on one backend",
+  "severity": "medium",
+  "principle": "ISO 32000-2 section 8.7.4.5.4: \"all of the blend circles shall be painted in order of increasing values of s , from smallest to largest\". ADR 9880: a stroke's fragments are asked the same question as the shared raster's.",
+  "summary": "The device's own radial sweep solves the quadratic in f32 as (b - root) / a. Where the smaller circle touches the larger from inside, a is a small remainder of rounding, b and root are nearly equal, and the root wanted is lost to cancellation. With circles (300.1, 100.3) and (400.4, 0) at one height, points where s is 0.10, 0.25, 0.40, 0.60 and 0.75 get 0, 0.33, 0.33, 0.50 and 0.67: a smooth blend becomes a few flat bands. `pdf_render::blend_parameter`, which the other shading path uses, takes the stable form and says why. A fill reaches the shader where the caller's f32 a is not above zero, about half of the touching pairs written with two decimals; a stroke always does. The test abs(a) < 1e-6 is absolute as well: a shading stated in small units, such as concentric circles of radius 0 and 0.0008 under a large matrix, is taken for a line and paints nothing.",
+  "code": "raster/crates/raster-gpu/src/shaders/shading.wgsl:147-176 (the sweep); crates/render-raster/src/scene/shadings.rs:416-419 (which fills reach it); crates/pdf-render/src/shading.rs:1712-1737 (the stable form)",
+  "source": "Read here at the lines given. The arithmetic is older than round 3256, which rewrote the choice between the two roots in the same lines (ADR 9880) and left it. The shader's f32 steps were repeated in numpy against f64: of 2000 random touching pairs with two decimals 1001 reach the shader as fills, and 707 of those are off by more than 0.02 somewhere.",
+  "failing_test": "In crates/render-raster/tests/headless_quorra.rs: a square filled with a radial shading, /Coords [300.1 300 100.3 400.4 300 0], black to white, both ends extended. Assert the pixels at x = 219, 250, 280, 320 and 350 on the row y = 300 are within three levels of the CPU backend's. Then concentric circles of radius 0 and 0.0008 under a scale of 100000: the shape is painted.",
+  "change": "In the shader the form `blend_parameter` has: q = b + sign(b) * root, the roots q / a and c / q. Make the test for a line relative to dot(cd, cd) + rd * rd, or drop it, since c / q answers the line too.",
+  "fix_group": "G2-touching-circles-on-the-device: raster/crates/raster-gpu/src/shaders/shading.wgsl, crates/render-raster/tests/headless_quorra.rs",
+  "execution": "Not executed on a device: the brief forbids building. The shader's steps were repeated in numpy's f32; a device may fuse a multiply and an add and give other wrong values.",
+  "remaining": "How the CPU backend's library and vello draw such a pair was not looked at. 3174-H15, the same geometry in the XPS writer, is open and separate."
+ },
+ {
+  "id": "3265-C03",
+  "kind": "text lost though not needed",
+  "severity": "medium",
+  "principle": "Converter principle: the picture keeps least, and it is taken where it answers something. ADR 9871: the marks' picture is taken to keep the marks.",
+  "summary": "A page whose forbidden annotation's marks have no other place is added to the pages to picture whether or not the picture can hold those marks. `along.shown` leaves out an annotation whose marks lie over one that stays, one the window does not show, a movie's poster, and all past the comparison bound; `along.unplaced` holds the page all the same, and its row makes an entry, which is a page kept as a picture. Such a page loses its text and its marks are lost too. It needs another page whose marks the picture does keep: `answers_more` accepts a result with fewer unplaced pages in all, and the step that gives pictures back keeps every row in `unplaced`. This is what 3262-C01 found for an empty set, by another way in.",
+  "code": "crates/pdf-archive-convert/src/fenced.rs:486-503 (every unplaced page chained in; `shown` asked only after the entry is made); crates/pdf-archive-convert/src/lib.rs:1447-1452 (never given back), 1539-1548 (accepted); crates/pdf-archive-convert/src/prepare/appended_pages.rs:2236-2272 (what `shown` leaves out)",
+  "source": "Read here at the lines given; new with round 3246.",
+  "failing_test": "In crates/pdf-archive-convert/tests/archive/marks_kept_as_shown.rs: the catalog of `marks_no_page_can_be_appended_for_are_drawn_into_the_picture_of_their_page` over two pages. Page 1 has text, a Square annotation that stays and, after it in /Annots, a Sound over the same rectangle; page 2 has a Sound alone. Under as-shown at 2b and 4 assert that page 2 alone is pictured. Today, by the reading, both are.",
+  "change": "Chain in only the unplaced pages that `along.shown` has an entry for.",
+  "fix_group": "G3-marks-no-picture-holds: crates/pdf-archive-convert/src/fenced.rs, crates/pdf-archive-convert/tests/archive/marks_kept_as_shown.rs",
+  "execution": "Not executed: the brief forbids building. Read from the code.",
+  "remaining": "None known."
+ }
+]
