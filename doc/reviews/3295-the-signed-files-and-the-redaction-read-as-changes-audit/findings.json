@@ -1,0 +1,67 @@
+[
+ {
+  "id": "3295-C01",
+  "kind": "a changed document read as unchanged",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.8.2.2 (Table 257, level 1: no change is permitted) and §7.5.7; ADR 9959 decision 1: \"Where a reader of either state met a reference cycle or a bound of its own, the two states are not comparable\"",
+  "summary": "An object stream whose /DecodeParms is one of its own members reads two ways, by which member is asked first. The comparison refuses such a file only where the pair of reopened readers met the cycle, and that pair is not opened when an update restates every member of the stream. The change is then ranked from the signed document itself, asked in ascending number, which gives the other reading than the page gave the signer. A page that shows another content stream is reported as within what level 1 permits.",
+  "code": "crates/pdf-signature/src/revision/reading.rs:29-62 (read_otherwise returns early where no unmoved object is left to read; is_read_one_way is asked of its pairs alone); crates/pdf-signature/src/revision.rs (compare, classify, Evidence::before/after, is_out_of_reach read `signed` and `current` and never ask); crates/pdf-signature/src/revision/reach.rs (its readers are not asked either); crates/pdf-syntax/src/document/object_streams.rs:100-131 (a nested expansion is kept)",
+  "evidence": "The file is that of the existing test an_object_stream_that_holds_its_own_parameters_is_not_compared: stream 50 holds 30, its own /DecodeParms, and 31, the page's /Contents. Asked for 31 first, as a page asks, 31 is `6 0 R`; asked for 30 first, it is `16 0 R`. An update writes `30 = << /Predictor 12 /Columns 80 >>` and `31 = 16 0 R` as plain objects and nothing else. Both entries moved, so both are Redefined and not compared in place; stream 50 did not move and is_read_within holds of it, so `numbers` is empty and read_otherwise answers Ok. classify goes upwards: is_out_of_reach(30) loads 30, the stream is kept in the wrong reading, before(31) is `16 0 R`, equal to after(31). Both are RestatedUnchanged. The signer saw object 6 and the window shows object 16. A second route is the same hole: a reader whose allowance for refused decodes is spent in reach::ways answers null for later members, and nobody asks that reader. Followed through the code, not run.",
+  "failing_test": "what_reads_otherwise.rs: that file with an update of 30 and 31 as above, certified at level 1. Assert Err(NotComparable::NotReadOneWay), or a refusal at each level. Control: the same update of a stream whose /DecodeParms is a direct dictionary, where 31 is a page change.",
+  "fix_shape": "Make the answer one: an object stream's /Filter, /DecodeParms, /N and /First that lead back into it are null whichever member is asked first, and an expansion made while another of the same stream is under way is not kept (the second step of 3284-C01). Beside it, ask is_read_one_way of a reader that nothing else has used, and rank from that one. The host's own document may hold cuts of the page drawing, so its record cannot be asked as it stands.",
+  "fix_group": "G1-one-reading: crates/pdf-signature/src/revision.rs, revision/reading.rs, revision/reach.rs, revision/tests/what_reads_otherwise.rs, crates/pdf-syntax/src/document/{objects,object_streams}.rs, a new ADR",
+  "new_with": "3269: ADR 9959 states the rule and applies it to one of the three pairs of readers"
+ },
+ {
+  "id": "3295-C02",
+  "kind": "a locked field taken from view and read as unchanged",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.4; §8.11.3.3 and Table 93 (/OC of a form XObject); ADR 9959 decision 5",
+  "summary": "A locked field counts as changed where the layer its widget names in /OC goes off. The appearance stream is a form XObject and may name the layer itself, and then nobody asks. An update that switches it off takes the field's value from the page and the lock answers that none of the changes is to a locked field.",
+  "code": "crates/pdf-signature/src/revision/defaults.rs:106-111 (dict.get(\"OC\") of the widget alone); the reader honours the other at crates/pdf-model/src/content/annotations.rs:209-226 (appearance_skipped)",
+  "evidence": "The changed object is the catalog or its /OCProperties, which is no field's own, so it is Included::Excluded, and `carried_to` finds no layer for the field. The same holds of marked content in the appearance that names a layer (§8.11.3.2). A certification still shows the change, since every level of Table 257 refuses it; an approval signature with a lock and no certification does not.",
+  "failing_test": "what_a_lock_covers.rs, a_locked_field_whose_layer_went_off_is_changed: the /OC moved from the widget to its /AP /N stream, updated with /OFF [12 0 R]. Assert is_broken. Control: /OFF [13 0 R] stands.",
+  "fix_shape": "Ask Layers::effect of the normal appearance's /OC as of the widget's, for the state /AS selects. Where the appearance's resources hold /Properties that name a layer that moved, answer Undecided.",
+  "fix_group": "G2-layers-under-a-lock: crates/pdf-signature/src/revision/{defaults,view}.rs, revision/tests/what_a_lock_covers.rs",
+  "new_with": "the base's; ADR 9959 closes the widget's half"
+ },
+ {
+  "id": "3295-C03",
+  "kind": "cost that grows with the square of the file",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit time budgets); ADR 9958: \"One parse of the file for all its signatures\"",
+  "summary": "Document::is_read_within parses each object of the file from its own offset, and a stream whose direct /Length does not hold, or that states none, is searched for its endstream to the end of the file. Many such headers before one last endstream cost their number times the file. The bound that ADR 9959 sets for streams inside one another is asked afterwards and only of the objects that are read in both states.",
+  "code": "crates/pdf-syntax/src/document/extents.rs:32-90 (read_extents, extent_at: a plain Parser::at for each entry); crates/pdf-syntax/src/parser.rs find_endstream; crates/pdf-signature/src/revision/reading.rs:46-58 (the first question for every unmoved number)",
+  "evidence": "By arithmetic, not measured: 400 000 headers `n 0 obj<<>>stream` in 16 MB, listed by a compressed cross-reference stream, are searched for 8 MB each on average, 3e12 bytes. Only one entry has to be a signature, with one update after it. The objects need not be reached from anything. The two header scans had this shape and ADR 5605 gave them one index of every endstream (EndstreamIndex); this third pass over all objects does not use it. steps counts one for each number and cannot see it.",
+  "failing_test": "hostile_shapes.rs, beside streams_ending_at_one_keyword_do_not_each_read_past_it: a file with a table that lists 20 000 such headers and one endstream at the end; is_read_within of one number stays inside that file's processor bound. Control: the answer for each number is the one it gives today.",
+  "fix_shape": "Read the extents with the EndstreamIndex and stretches of ADR 5605, over the bytes a scan holds, or stop the pass once what it examined passes a few times the file and answer `false`, which has the object read in both states and its bound asked.",
+  "fix_group": "G3-extents: crates/pdf-syntax/src/document/extents.rs, crates/pdf-syntax/tests/hostile_shapes.rs, a new ADR",
+  "new_with": "3269: ADR 9958 is what mends 3284-C06, whose shape had a /Length that holds"
+ },
+ {
+  "id": "3295-C04",
+  "kind": "redacted content left in the file unsaid",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.23; ADR 9975 decision 1, ADR 9960 decision 2",
+  "summary": "An annotation that stays is named in a warning only where the reader drew nothing of it at all. One it drew in part, a frame and an image it could not decode, stays with nothing said, though the part that is missing may lie in the region.",
+  "code": "crates/pdf-transform/src/redact/annotations.rs:106-111 (is_undrawn asks commands().is_empty()); crates/pdf-model/src/content/image.rs:512 (an image that fails is a note and no command)",
+  "evidence": "It takes an annotation drawn outside its /Rect, which is what ADR 9975 is for: NoRotate on a page with /Rotate. Its appearance fills a small square clear of the region and draws an image whose data does not decode where the turned appearance crosses the region. The list holds the square, marks_meet answers false, commands is not empty. The annotation is written with its image and the report is silent. The same image in the page's own content refuses the page. The program cannot show the image; another reader may.",
+  "failing_test": "redact.rs, beside an_annotation_goes_where_it_is_drawn_in_the_region: that stamp on a page with /Rotate 90, the region over the image alone. Assert that the annotation is gone or named in a warning. Control: the same stamp with an image that decodes, clear of the region, stays unnamed.",
+  "fix_shape": "Count as undrawn every annotation that stays and whose interpretation left a mark out: an image, a form entry past the allowance, a font that shows nothing. Notes that leave nothing out (a stray keyword) are not such a reason.",
+  "fix_group": "G4-annotations: crates/pdf-transform/src/redact/annotations.rs, crates/pdf-transform/src/redact.rs (the warning), crates/pdf-transform/tests/redact.rs",
+  "new_with": "3269: the warning is new and leaves these out"
+ },
+ {
+  "id": "3295-C05",
+  "kind": "a test that passes without its fix",
+  "severity": "low",
+  "principle": "ADR 9955; doc/traps trap 13 (a control that can fail)",
+  "summary": "Of the five rows of a_time_signed_by_another_key_is_no_instant, the two that carry the forged token under another /SubFilter pass with ADR 9955 taken out. The forged token is not the attack the ADR describes.",
+  "code": "crates/viewer-core/src/notes.rs (a_time_signed_by_another_key_is_no_instant); crates/viewer-core/tests/fixtures/forged_timestamp/forge.py; crates/pdf-signature/src/signature.rs:1993-2057",
+  "evidence": "Without the fix /adbe.x509.rsa_sha1 has pkcs1_authenticity take the first 256 octets of /Contents, the head of a CMS object, as a PKCS #1 block under the forger's key. forge.py makes an ordinary RSA key, so that fails and no instant is shown, as the row expects. The attack needs a key made to fit those octets: a modulus whose primes have a smooth order, and the public exponent solved for. What the test does judge: the row under ETSI.RFC3161, that a token's signature is verified at all; and the genuine token under /adbe.x509.rsa_sha1, which goes red without the fix. The choice of certificate is held as well by a_tokens_key_is_its_own_whatever_the_dictionary_calls_the_value.",
+  "failing_test": "The row itself: with is_a_pkcs1_value made to ignore `timestamp`, a token and a /Cert whose key was solved for the token's first octets establishes the forged time.",
+  "fix_shape": "Have forge.py make such a key and a /Cert for it, or say in the test and the README which rows judge what.",
+  "fix_group": "G5-the-forged-time: crates/viewer-core/src/notes.rs (the test), crates/viewer-core/tests/fixtures/forged_timestamp/",
+  "new_with": "3269; its record says the forged time was not shown red"
+ }
+]
