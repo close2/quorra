@@ -382,7 +382,9 @@ is the part most likely to go stale first: `ls crates/pdf-model/src/content/` is
   `TargetSpec`'s transform — `TargetSpec::for_page` builds the width, height and transform from a
   scale and a pixel bound — so one list is drawn at many magnifications without re-interpreting the content stream, which is
   "the expensive part" in that file's words.
-- **The device decisions that must not differ between backends** — for example the medium the page
+- **The device decisions that must not differ between backends** — for example the whole pixels a
+  page's side takes (`whole_pixels` in `crates/pdf-render/src/backend.rs`, which the windows and a printed sheet
+  ask too, ADR 9945), the medium the page
   is imposed on (`crates/pdf-render/src/medium.rs`, ADR 0446), the blending-space helpers
   (`crates/pdf-render/src/blending.rs`) and the transfer function chosen per pixel by shape
   (`crates/pdf-render/src/transfer_channel.rs`, each draw of the shapes answering for as many marks as can be told apart

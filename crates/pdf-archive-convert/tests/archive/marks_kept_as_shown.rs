@@ -261,6 +261,113 @@ fn marks_no_page_can_be_appended_for_are_drawn_into_the_picture_of_their_page() 
     }
 }
 
+/// Two pages of a document no page can be appended to. The first shows a Square that stays (object
+/// 8), a Sound listed after it over the same rectangle (object 9) and, where `beside`, a second
+/// Sound clear of both (object 10); the second page (object 6) shows a Sound alone (object 7). The
+/// second page's content saves the graphics state to the 28 levels ISO 19005-2 section 6.1.13 allows
+/// and leaves none for the pair that would go round it, so no marks go into it, and where `tagged` none
+/// go into the first's either.
+fn marks_no_picture_holds_beside_marks_one_does(
+    target: Target,
+    tagged: bool,
+    beside: bool,
+) -> Vec<u8> {
+    let base = match target {
+        Target::Two(_) => Conforming::part_two(),
+        Target::Four(_) => Conforming::default(),
+    };
+    let marked = |subtype: &str, rect: &str| {
+        format!("<< /Type /Annot /Subtype /{subtype} /Rect [{rect}] /F 4 /AP << /N 11 0 R >> >>")
+    };
+    let second = if beside { " 10 0 R" } else { "" };
+    let nested = format!("{}{BLUE_SQUARE}{}", "q ".repeat(28), " Q".repeat(28));
+    Conforming {
+        catalog: if tagged {
+            "/PageLabels << /Nums 7 >> /MarkInfo << /Marked true >> /StructTreeRoot << /Type \
+             /StructTreeRoot >>"
+        } else {
+            "/PageLabels << /Nums 7 >>"
+        }
+        .to_owned(),
+        page: format!("/Annots [8 0 R 9 0 R{second}]"),
+        objects: vec![
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 12 0 R \
+             /Annots [7 0 R] >>"
+                .to_owned(),
+            marked("Sound", "20 30 60 70"),
+            marked("Square", "20 30 60 70"),
+            marked("Sound", "20 30 60 70"),
+            marked("Sound", "120 30 160 70"),
+        ],
+        more_pages: vec![6],
+        binary_objects: vec![
+            stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length {}",
+                    RED.len()
+                ),
+                RED.as_bytes(),
+            ),
+            stream(&format!("/Length {}", nested.len()), nested.as_bytes()),
+        ],
+        contents: Some((String::new(), BLUE_SQUARE.as_bytes().to_vec())),
+        ..base
+    }
+    .build()
+}
+
+#[test]
+fn a_page_whose_marks_no_picture_holds_is_not_kept_as_one() {
+    // The picture is a page's content, which ISO 32000-2 §12.5.5 puts under every annotation, so the
+    // first page's Sound would come to lie under the Square it was painted over. A picture of that
+    // page would lose its text and not keep the Sound; the second page's keeps what it is taken for.
+    // A second Sound on the first page asks for a picture where its own page cannot take it, which a
+    // tagged document's does not, and for none where it can.
+    for target in TARGETS {
+        for (tagged, beside, expected) in [
+            (false, false, &[2][..]),
+            (false, true, &[2]),
+            (true, false, &[2]),
+            (true, true, &[1, 2]),
+        ] {
+            let source = marks_no_picture_holds_beside_marks_one_does(target, tagged, beside);
+            for profile in &PROFILES[..2] {
+                let (report, _) = convert_with_plan(&source, &shipped(profile, target));
+                let conversion = conversion(&report);
+                let text = conversion.render();
+                let pictured: Vec<usize> = conversion
+                    .photographed
+                    .iter()
+                    .map(|page| page.page)
+                    .collect();
+                assert_eq!(
+                    pictured, expected,
+                    "{profile} {target} {tagged} {beside}: {text}"
+                );
+                let why = |number: u32| {
+                    conversion
+                        .removed_annotations
+                        .iter()
+                        .find(|removed| removed.at.number == number)
+                        .unwrap_or_else(|| panic!("{number} is removed: {text}"))
+                        .marks_not_kept
+                        .clone()
+                };
+                assert_eq!(why(7), None, "{profile} {target}: {text}");
+                if beside {
+                    assert_eq!(why(10), None, "{profile} {target}: {text}");
+                }
+                let covered = why(9).unwrap_or_else(|| panic!("{profile} {target}: {text}"));
+                assert!(
+                    covered
+                        .contains("nor does a picture of the page take them, because a remaining"),
+                    "{profile} {target}: {covered}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_fault_in_the_marks_of_a_tagged_or_layered_document_is_drawn_into_the_picture() {
     // The four annotation rows admit what a picture takes beside its page, the leaves of the

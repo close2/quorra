@@ -3885,7 +3885,7 @@ fn write_removed(out: &mut String, removed: &[&RemovedAnnotation], cause: &str) 
             None => Ok(()),
         };
         // ADR 8942: the marks a `preserve` row's second step took are named with the reason.
-        let _ = match removed.marks_not_kept {
+        let _ = match &removed.marks_not_kept {
             Some(because) => writeln!(out, "; its marks were not kept, because {because}"),
             None => writeln!(out),
         };

@@ -150,9 +150,16 @@ fn sweep_t(p_shading: vec2f) -> f32 {
     let a = dot(cd, cd) - rd * rd;
     let b = dot(pd, cd) + params.geo1.x * rd;
     let c = dot(pd, pd) - params.geo1.x * params.geo1.x;
+    // Circles that touch from inside leave a line, one root having gone to infinity. The numbers
+    // were rounded to f32 on their way here, so a coefficient no larger than what that leaves of it
+    // is none: 2^-22 of each difference times the two numbers it was taken of (the caller's ADR
+    // 9947). Relative, so a shading stated in small units is no line for it.
+    let reach = abs(params.geo0.xy) + abs(params.geo0.zw);
+    let rounding =
+        2.3841858e-7 * (dot(abs(cd), reach) + abs(rd) * (abs(params.geo1.x) + abs(params.geo1.y)));
     var s: f32;
-    if abs(a) < 1e-6 {
-        if abs(b) < 1e-12 {
+    if abs(a) <= rounding {
+        if b == 0.0 {
             return -1.0;
         }
         s = c / (2.0 * b);
@@ -161,9 +168,15 @@ fn sweep_t(p_shading: vec2f) -> f32 {
         if disc < 0.0 {
             return -1.0;
         }
-        let root = sqrt(disc);
-        let s1 = (b + root) / a;
-        let s2 = (b - root) / a;
+        // The stable form: the root of the discriminant is added to the coefficient of its own sign,
+        // and the smaller root is had from the product of the two, since taken as a difference it
+        // is lost where `a` is small.
+        let q = b + select(-1.0, 1.0, b >= 0.0) * sqrt(disc);
+        let s1 = q / a;
+        var s2 = s1;
+        if q != 0.0 {
+            s2 = c / q;
+        }
         s = max(s1, s2);
         if !paints_circle(s, extend_start, extend_end) {
             s = min(s1, s2);

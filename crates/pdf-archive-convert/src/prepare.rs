@@ -619,9 +619,9 @@ pub(super) struct Prepared {
     /// says otherwise, so nothing is composed, no font is loaded and no page is measured for a
     /// document that asked for none.
     pub(super) preserved: Result<Composed, Because>,
-    /// The pages (zero-based) whose forbidden annotations' marks an appended page was to carry and
-    /// none could be written for, with the row that asked (ADR 9871).
-    pub(super) unplaced_marks: BTreeMap<usize, &'static str>,
+    /// The forbidden annotations whose marks an appended page was to carry and none could be written
+    /// for, each with its zero-based page and the row that asked (ADRs 9871, 9946).
+    pub(super) unplaced_marks: BTreeMap<ObjectId, (usize, &'static str)>,
     /// The parent tree's rebuilt keys and entries, or why none can be (`doc/adr/2674`).
     pub(super) parent_tree: Result<super::parent_tree::Rebuilt, Because>,
     /// What became of each embedded file the embedded-file requirements failed at, one entry per
@@ -2809,7 +2809,7 @@ impl Prepared {
         // Where the page the fallback marks were to go onto cannot be written, the row's last step
         // takes them, each named with the reason, and everything else is composed without them.
         if let Err(Because::NotBuiltYet(because)) = &preserved
-            && !unplaced.pages.is_empty()
+            && !unplaced.marks.is_empty()
             && marks_may_go(plan, &failed)
         {
             unplaced.because = Some(because);
@@ -2821,7 +2821,7 @@ impl Prepared {
                 spare.next = taken;
             }
         } else if preserved.is_ok() {
-            unplaced.pages.clear();
+            unplaced.marks.clear();
         }
         // The signed original, where the signatures' `preserve` asks it attached and the removal
         // is carried out: the bytes every signature was made over, which are `source`'s even where
@@ -3558,7 +3558,7 @@ impl Prepared {
             embedded_files,
             constructs_field_appearances: plan.forms.construct_appearances,
             preserved,
-            unplaced_marks: unplaced.pages,
+            unplaced_marks: unplaced.marks,
             parent_tree,
             attachments,
             attached,
@@ -4791,7 +4791,7 @@ pub struct RemovedAnnotation {
     ///
     /// `None` for an annotation whose marks were kept, one that drew nothing, and every removal no
     /// such row answered.
-    pub marks_not_kept: Option<&'static str>,
+    pub marks_not_kept: Option<String>,
 }
 
 impl RemovedAnnotation {
@@ -4814,7 +4814,8 @@ impl RemovedAnnotation {
             )
             .chain(
                 self.marks_not_kept
-                    .map(|because| ("marks_not_kept".to_owned(), Value::text(because.to_owned()))),
+                    .as_ref()
+                    .map(|because| ("marks_not_kept".to_owned(), Value::text(because.clone()))),
             )
             .collect(),
         )

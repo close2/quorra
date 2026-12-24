@@ -19,6 +19,8 @@ mod gpu_lock;
 #[path = "../../../tools/conformance/test-support/gpu_lock_hook.rs"]
 mod gpu_lock_hook;
 
+use std::sync::Arc;
+
 use pdf_render::{Rasterizer, TargetSpec};
 use raster_compare::Comparison;
 use render_cpu::CpuRasterizer;
@@ -531,6 +533,127 @@ fn cpu_and_quorra_agree_on_a_radial_cone() {
     assert_within_tolerance(
         "radial cone",
         compare("radial cone", &test_scenes::radial_cone()),
+    );
+}
+
+/// A page of `side` units covered by a radial blend from black to white between two circles, each
+/// `(x, y, radius)`, extended both ways; `units` device units to one of the shading's.
+fn black_to_white(
+    side: f32,
+    start: (f32, f32, f32),
+    end: (f32, f32, f32),
+    units: f32,
+) -> pdf_render::DisplayList {
+    let mut list = pdf_render::DisplayList::new(pdf_render::Size::new(side, side));
+    let mut path = pdf_render::Path::new();
+    path.push(pdf_render::PathCommand::MoveTo(pdf_render::Point::new(
+        0.0, 0.0,
+    )));
+    path.push(pdf_render::PathCommand::LineTo(pdf_render::Point::new(
+        side, 0.0,
+    )));
+    path.push(pdf_render::PathCommand::LineTo(pdf_render::Point::new(
+        side, side,
+    )));
+    path.push(pdf_render::PathCommand::LineTo(pdf_render::Point::new(
+        0.0, side,
+    )));
+    path.push(pdf_render::PathCommand::Close);
+    list.push(pdf_render::Command::Fill {
+        path: Arc::new(path),
+        transform: pdf_render::Transform::IDENTITY,
+        fill_rule: pdf_render::FillRule::NonZero,
+        paint: pdf_render::Paint::Shading(Arc::new(pdf_render::Shading {
+            background: None,
+            anti_alias: false,
+            kind: Arc::new(pdf_render::ShadingKind::Radial {
+                start: pdf_render::Point::new(start.0, start.1),
+                start_radius: start.2,
+                end: pdf_render::Point::new(end.0, end.1),
+                end_radius: end.2,
+                ramp: pdf_render::Ramp::sample(|t| pdf_render::Color::rgb(t, t, t)),
+                extend: (true, true),
+            }),
+            transform: pdf_render::Transform::scale(units, units),
+        })),
+        clip: None,
+        mask: None,
+        blend: pdf_render::BlendMode::Normal,
+    });
+    list
+}
+
+/// §8.7.4.5.4's blend between circles that touch from inside, on the device and on the processor.
+///
+/// One root of the circle through a point has then gone to infinity and the other is a small
+/// difference unless it is taken the stable way (ADR 9947). The levels are the clause's: with both
+/// centres on a horizontal line the blend circle of parameter `s` crosses it at the point all of them
+/// share and at one other, which moves linearly with `s`. The second and third pairs are written with
+/// two decimals whose rounding to `f32` leaves the circles a little apart and a little nested.
+#[test]
+fn a_blend_between_touching_circles_is_smooth_on_the_device() {
+    for (start, end) in [
+        ((300.1, 300.0, 100.3), (400.4, 300.0, 0.0)),
+        ((378.68, 300.0, 0.06), (443.22, 300.0, 64.6)),
+        ((400.4, 300.0, 0.0), (300.1, 300.0, 100.3)),
+    ] {
+        let list = black_to_white(600.0, start, end, 1.0);
+        let target = TargetSpec::for_page(&list, 1.0, GENEROUS).expect("a small page");
+        let on_the_device = raster().rasterize(&list, target).expect("it is drawn");
+        let on_the_processor = CpuRasterizer::new()
+            .rasterize(&list, target)
+            .expect("it is drawn");
+        // Away from the shared point, which every circle passes through.
+        let towards = if (end.0 - start.0) * (end.2 - start.2) > 0.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        for s in [0.10_f32, 0.25, 0.40, 0.60, 0.75, 0.90] {
+            let centre = start.0 + s * (end.0 - start.0);
+            let radius = start.2 + s * (end.2 - start.2);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a pixel of a page of six hundred"
+            )]
+            let x = (centre + towards * radius).floor() as usize;
+            let expected = s * 255.0;
+            let level = |raster: &pdf_render::Raster| {
+                f32::from(raster.data[(300 * raster.width as usize + x) * 4])
+            };
+            let (device, processor) = (level(&on_the_device), level(&on_the_processor));
+            // A pixel is at most a hundredth of the narrowest blend, under three levels.
+            assert!(
+                (device - expected).abs() <= 5.0 && (processor - expected).abs() <= 5.0,
+                "{start:?} to {end:?} at {s}, x = {x}: {expected} stated, {device} on the device, \
+                 {processor} on the processor"
+            );
+        }
+        assert_within_tolerance("touching circles", compare("touching circles", &list));
+    }
+}
+
+/// A radial shading stated in units far below one is the same blend under its matrix as one stated
+/// in the page's own (§8.7.4.5.4 states the circles in the shading's space, whatever its scale).
+#[test]
+fn a_radial_blend_in_small_units_is_painted_on_the_device() {
+    let small = black_to_white(
+        200.0,
+        (0.001, 0.001, 0.0),
+        (0.001, 0.001, 0.000_8),
+        100_000.0,
+    );
+    assert_within_tolerance("small units", compare("small units", &small));
+    let target = TargetSpec::for_page(&small, 1.0, GENEROUS).expect("a small page");
+    let drawn = raster().rasterize(&small, target).expect("it is drawn");
+    // Forty units from the centre is half the way to the circle of eighty.
+    let level = drawn.data[(100 * 200 + 140) * 4];
+    assert!(level.abs_diff(128) <= 4, "{level}");
+    assert_eq!(
+        drawn.data[(100 * 200 + 140) * 4 + 3],
+        255,
+        "the page is covered"
     );
 }
 

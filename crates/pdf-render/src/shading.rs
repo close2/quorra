@@ -1709,10 +1709,16 @@ pub fn blend_parameter(
         Some(s)
     };
 
-    // The centres are exactly |dr| apart, so the quadratic degenerates to a line. This is
-    // not a rounding case to be nudged: it is the geometry where the two circles are
-    // internally tangent, and one root has gone to infinity.
-    if a == 0.0 {
+    // The centres are |dr| apart, so the quadratic degenerates to a line: the two circles are
+    // internally tangent, and one root has gone to infinity. Circles a file writes as touching are
+    // rounded to `f32` before they are here, which leaves the coefficient a remainder of either
+    // sign, so one no larger than that rounding is none (ADR 9947).
+    let rounding = 2.0
+        * f32::EPSILON
+        * (dx.abs() * (start.x.abs() + end.x.abs())
+            + dy.abs() * (start.y.abs() + end.y.abs())
+            + dr.abs() * (start_radius.abs() + end_radius.abs()));
+    if a.abs() <= rounding {
         if b == 0.0 {
             return None;
         }
@@ -4322,6 +4328,45 @@ mod tests {
         .expect("the linear root is the answer");
         // |P − c(s)| = 10|s − 1| = r(s) = 10 + 10s gives s = 0.
         assert!(s.abs() < 1e-5, "the one root is 0, not {s}");
+    }
+
+    /// Circles whose decimals touch are tangent, whichever way their rounding to `f32` leaves the
+    /// `s²` coefficient (ADR 9947).
+    ///
+    /// Each pair's centres are as far apart as its radii differ, and the blend circle of parameter
+    /// `s` crosses the line of centres at the shared point and at `c(s) + r(s)`. With the coefficient
+    /// a little above zero the root that has gone to infinity would be a circle of enormous radius,
+    /// and `/Extend` would have the whole inside painted in the ending circle's colour.
+    #[test]
+    fn circles_that_touch_as_written_blend_whatever_their_rounding() {
+        for (x0, r0, x1, r1) in [
+            (378.68, 0.06, 443.22, 64.6),
+            (420.43, 0.92, 442.97, 23.46),
+            (214.98, 12.66, 237.88, 35.56),
+            (300.1, 20.0, 340.1, 60.0),
+        ] {
+            let (start, end) = (Point { x: x0, y: 50.0 }, Point { x: x1, y: 50.0 });
+            for s in [0.1_f32, 0.5, 0.9] {
+                let across = (x0 + s * (x1 - x0)) + (r0 + s * (r1 - r0));
+                let point = Point { x: across, y: 50.0 };
+                let found = blend_parameter(point, start, r0, end, r1, (true, true))
+                    .expect("a circle passes through the point");
+                assert!(
+                    (found - s).abs() < 1e-4,
+                    "{x0} {r0} {x1} {r1}: {found} for {s}"
+                );
+            }
+            // Past the shared point lies no circle of the family, extended or not.
+            let outside = Point {
+                x: x0 - r0 - 5.0,
+                y: 50.0,
+            };
+            assert_eq!(
+                blend_parameter(outside, start, r0, end, r1, (true, true)),
+                None,
+                "{x0} {r0} {x1} {r1}"
+            );
+        }
     }
 
     /// Ramp positions come from the parameter clamped, because extension paints an end colour.

@@ -1448,7 +1448,8 @@ fn with_the_fewest_pictures(
     let kept = |row: &&'static str| {
         provenance.pictured.contains(row)
             || provenance.along.is_some_and(|along| {
-                along.of_the_marks.contains(row) || along.unplaced.values().any(|site| site == row)
+                along.of_the_marks.contains(row)
+                    || along.unplaced.values().any(|(_, site)| site == row)
             })
     };
     let stated = pages(&last);
@@ -1515,10 +1516,8 @@ fn marks_to_take_along(
         .into_iter()
         .any(|site| plan.pictures_at(site));
     let of_the_marks = rows_of_the_marks(plan, conversion);
-    let answered = of_the_marks.is_empty()
-        && rows_to_picture(plan, conversion).is_empty()
-        && prepared.unplaced_marks.is_empty();
-    if !named || answered {
+    let rows_answered = of_the_marks.is_empty() && rows_to_picture(plan, conversion).is_empty();
+    if !named || (rows_answered && prepared.unplaced_marks.is_empty()) {
         return None;
     }
     let shown = prepare::shown_and_removed(
@@ -1527,15 +1526,25 @@ fn marks_to_take_along(
         prepared.forbidden_annotations.as_ref().ok()?,
         prepared.hidden_annotations.as_ref().ok(),
     );
-    (!shown.is_empty()).then(|| fenced::TakenAlong {
+    // A picture answers for the marks it holds, so an annotation it leaves out asks for none.
+    let unplaced: BTreeMap<_, _> = prepared
+        .unplaced_marks
+        .iter()
+        .filter(|&(at, (page, _))| shown.get(page).is_some_and(|held| held.contains(at)))
+        .map(|(&at, &asked)| (at, asked))
+        .collect();
+    if shown.is_empty() || (rows_answered && unplaced.is_empty()) {
+        return None;
+    }
+    Some(fenced::TakenAlong {
         shown,
-        unplaced: prepared.unplaced_marks.clone(),
+        unplaced,
         of_the_marks,
     })
 }
 
-/// Whether `last` answers every row `before` did and more, or finds a page for marks it had none
-/// for.
+/// Whether `last` answers every row `before` did and more, or finds a page for an annotation's
+/// marks it had none for.
 fn answers_more(
     last: &(Conversion, Option<Version>, Prepared),
     before: &(Conversion, Option<Version>, Prepared),
@@ -1603,7 +1612,13 @@ fn with_the_pictures_last(
     let before = kept_alone.as_ref().unwrap_or(&first);
     if let Some(along) = marks_to_take_along((plan, document), before) {
         let mut pictured = pictured.clone();
-        pictured.extend(along.unplaced.values().collect::<BTreeSet<_>>());
+        pictured.extend(
+            along
+                .unplaced
+                .values()
+                .map(|(_, row)| *row)
+                .collect::<BTreeSet<_>>(),
+        );
         pictured.extend(&along.of_the_marks);
         let provenance = Provenance {
             along: Some(&along),
@@ -3204,7 +3219,7 @@ fn apply_the_decisions(
                     .unkept_marks
                     .iter()
                     .find(|unkept| unkept.at == removed.at)
-                    .map(|unkept| unkept.because);
+                    .map(preserve::UnkeptMarks::why);
             }
         }
     }

@@ -295,12 +295,25 @@ pub(super) struct UnkeptMarks {
     pub(super) at: ObjectId,
     /// Why no page carries its marks: the sentence the step would otherwise have refused with.
     pub(super) because: &'static str,
+    /// Where the row's steps name the picture of the page too, why it leaves them out (ADR 9946).
+    pub(super) left_out_of_the_picture: Option<&'static str>,
     /// Whether its flags are why: §12.5.3's Table 167 kept it from the screen, from paper or from
     /// both, and the configuration's answer to those flags removes such an annotation (ADR 9551).
     pub(super) by_its_flags: bool,
 }
 
 impl UnkeptMarks {
+    /// The report's words for why no page of the output shows the marks: each step's own reason.
+    pub(super) fn why(&self) -> String {
+        match self.left_out_of_the_picture {
+            Some(reason) => format!(
+                "{}; nor does a picture of the page take them, because {reason}",
+                self.because
+            ),
+            None => self.because.to_owned(),
+        }
+    }
+
     /// The annotation's part of the `xmpMM:History` entry.
     pub(super) fn sentence(&self) -> String {
         let why = if self.by_its_flags {
@@ -824,18 +837,15 @@ const PRESERVED_BLEND: &[u8] = b"PreservedBlend";
 /// requires, and a page that breaks it is [`UNBALANCED_PRODUCER`]. Inline-image data is not
 /// operators, so a `BI` hands the scan to [`pdf_model::inline_image::scan`] and resumes past the
 /// `EI` — otherwise a `q` byte inside a JPEG would be counted as a save (§8.9.7, and trap in
-/// `pdf-model`'s `inline_image`). The depth left open is what the closing stream must close, and a
-/// depth past [`NESTING_LIMIT`] is [`PRODUCER_TOO_DEEP`].
+/// `pdf-model`'s `inline_image`). The depth left open is what the closing stream must close. The `q`
+/// written before the content is one level under all of it, so the limit is asked of the deepest
+/// state and not of the depth left open ([`bracket_depths`], ADR 9946).
 pub(super) fn producer_open_depth(
     document: &Document,
     content: &[u8],
     resources: &Dictionary,
 ) -> Result<usize, Because> {
-    let depths = content_depths(document, content, resources)?;
-    if depths.open.saturating_add(1) > NESTING_LIMIT {
-        return Err(Because::NotBuiltYet(PRODUCER_TOO_DEEP));
-    }
-    Ok(depths.open)
+    Ok(bracket_depths(document, content, resources)?.open)
 }
 
 /// The graphics-state depths a content leaves open and reaches at its deepest.
@@ -1320,16 +1330,14 @@ pub(super) const UNBALANCED_PRODUCER: &str = "the producer's own content pops th
      prepended to it would be what that Q restores and the marks after it would draw under a \
      state this conversion introduced";
 
-/// Why a producer's content is left too deeply nested to close.
+/// Why a producer's content is too deeply nested for a `q` before it.
 ///
-/// The closing stream issues one `Q` for every state the producer left open and one for the
-/// prepended `q`. ISO 32000-1:2008 Annex C Table C.1 gives an implementation limit of 28 on `q`/`Q`
-/// nesting (ISO 32000-2 prints no such table); a producer leaving more than that open is past the
-/// limit already, and the marks go onto an appended page rather than into a stream this bound would
-/// refuse.
-pub(super) const PRODUCER_TOO_DEEP: &str = "the producer's own content leaves the graphics state \
-     stack nested past ISO 32000-1:2008 Annex C Table C.1's implementation limit of 28, so the \
-     stream that would close it back to the page's default state is not written";
+/// ISO 32000-1:2008 Annex C Table C.1 gives an implementation limit of 28 on `q`/`Q` nesting (ISO
+/// 32000-2 prints no such table), and ISO 19005-2 section 6.1.13 holds a file to it. The `q` written
+/// before the producer's operators is one level more under every state they save.
+pub(super) const PRODUCER_TOO_DEEP: &str = "the producer's own content nests the graphics state \
+     to ISO 32000-1:2008 Annex C Table C.1's implementation limit of 28, or past it, so the q this \
+     conversion would write before it is one more than the limit";
 
 /// Why a page whose `/Contents` is not referenced indirectly cannot be relocated onto.
 ///

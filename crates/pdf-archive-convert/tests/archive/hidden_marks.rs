@@ -150,7 +150,7 @@ fn assert_not_painted(source: &[u8], plan: &ArchivePlan, says: &str, label: &str
     let because = conversion(&report)
         .removed_annotations
         .iter()
-        .find_map(|removed| removed.marks_not_kept)
+        .find_map(|removed| removed.marks_not_kept.clone())
         .unwrap_or_else(|| panic!("{label}: the annotation is named with why its marks went"));
     assert!(because.contains(says), "{label}: {because}");
     assert!(

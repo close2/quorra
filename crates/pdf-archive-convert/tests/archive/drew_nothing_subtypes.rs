@@ -92,7 +92,7 @@ fn a_movie_whose_poster_comes_from_the_movie_file_goes_and_is_named() {
     let because = conversion(&report)
         .removed_annotations
         .first()
-        .and_then(|removed| removed.marks_not_kept)
+        .and_then(|removed| removed.marks_not_kept.clone())
         .expect("the annotation is named with why its marks went");
     assert!(
         because.contains("states no normal appearance stream"),

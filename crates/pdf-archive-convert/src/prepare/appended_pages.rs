@@ -274,6 +274,7 @@ pub(super) fn the_preserved_pages(
                 unkept.extend(marks.iter().map(|(removed, _)| preserve::UnkeptMarks {
                     at: removed.at,
                     because: tagged::MARKS_IN_A_TAGGED_DOCUMENT,
+                    left_out_of_the_picture: None,
                     by_its_flags: false,
                 }));
                 return Ok(Some((site, all_appended(&[], ""), Vec::new(), unkept)));
@@ -324,6 +325,12 @@ pub(super) fn the_preserved_pages(
         }
         // No appended page can be written, so what one was to carry takes the row's last step.
         Some((site, mut relocated, stated, mut unkept)) if unplaced.because.is_some() => {
+            let left_out = match forbidden {
+                Ok(removals) if plan.pictures_at(site) => {
+                    shown_beside(document, removals, flags).left_out
+                }
+                _ => BTreeMap::new(),
+            };
             unkept.extend(
                 relocated
                     .fallback
@@ -331,6 +338,7 @@ pub(super) fn the_preserved_pages(
                     .map(|marks| preserve::UnkeptMarks {
                         at: marks.at,
                         because: unplaced.because.unwrap_or(marks.reason),
+                        left_out_of_the_picture: left_out.get(&marks.at).copied(),
                         by_its_flags: false,
                     }),
             );
@@ -632,14 +640,14 @@ pub(super) fn the_preserved_pages(
     let marks_site = marks_stated.first().map(|stated| stated.site);
     let relocation = annotation_site.map(|(site, plan)| {
         for Fallback {
-            at: _,
+            at,
             page,
             marks,
             subject,
             reason: declined,
         } in plan.fallback
         {
-            unplaced.pages.insert(page, site);
+            unplaced.marks.insert(at, (page, site));
             keeps.push(preserve::Keep {
                 site,
                 subject,
@@ -1896,8 +1904,8 @@ pub(super) fn marks_may_go(plan: &ArchivePlan, failed: &BTreeSet<&'static str>) 
 /// The marks an appended page was to carry and none could be written for.
 #[derive(Debug, Default)]
 pub(in super::super) struct Unplaced {
-    /// Each page (zero-based) such an annotation was on, with the row that asked.
-    pub(in super::super) pages: BTreeMap<usize, &'static str>,
+    /// Each such annotation, with the zero-based page it was on and the row that asked.
+    pub(in super::super) marks: BTreeMap<ObjectId, (usize, &'static str)>,
     /// Why no appended page could be written, where the row's last step now takes the marks.
     pub(super) because: Option<&'static str>,
 }
@@ -2229,7 +2237,18 @@ pub(in super::super) fn shown_and_removed(
     removals: &ForbiddenAnnotations,
     hidden: Option<&super::HiddenAnnotations>,
 ) -> BTreeMap<usize, BTreeSet<ObjectId>> {
-    shown_beside(document, removals, &FlagAnswers::of(plan, hidden))
+    shown_beside(document, removals, &FlagAnswers::of(plan, hidden)).shown
+}
+
+/// The annotations the window shows of those a target forbids, by whether a picture of their page
+/// may be drawn with them.
+#[derive(Default)]
+struct ShownBeside {
+    /// Each page's (zero-based) annotations it may.
+    shown: BTreeMap<usize, BTreeSet<ObjectId>>,
+    /// The others, each with the reason: an annotation that stays was painted under it, or it was
+    /// not compared with those that stay.
+    left_out: BTreeMap<ObjectId, &'static str>,
 }
 
 /// [`shown_and_removed`], the flag row's answers read.
@@ -2237,9 +2256,9 @@ fn shown_beside(
     document: &Document,
     removals: &ForbiddenAnnotations,
     flags: &FlagAnswers<'_>,
-) -> BTreeMap<usize, BTreeSet<ObjectId>> {
+) -> ShownBeside {
     let every = EveryPage::of(document);
-    let mut shown: BTreeMap<usize, BTreeSet<ObjectId>> = BTreeMap::new();
+    let mut found = ShownBeside::default();
     let mut staying: BTreeMap<usize, Staying> = BTreeMap::new();
     let mut left = MOST_OVERLAP_TESTS;
     for removed in &removals.removed {
@@ -2257,16 +2276,23 @@ fn shown_beside(
         let Some(rect) = annotation_rect(document, removed.at) else {
             continue;
         };
-        if staying
+        let staying = staying
             .entry(removed.page)
-            .or_insert_with(|| Staying::on(document, page, &removals.at, flags))
-            .lets_into_the_page(removed.at, preserve::normalise_rect(rect), &mut left)
-            .is_ok()
-        {
-            shown.entry(removed.page).or_default().insert(removed.at);
+            .or_insert_with(|| Staying::on(document, page, &removals.at, flags));
+        match staying.lets_into_the_page(removed.at, preserve::normalise_rect(rect), &mut left) {
+            Ok(()) => {
+                found
+                    .shown
+                    .entry(removed.page)
+                    .or_default()
+                    .insert(removed.at);
+            }
+            Err(reason) => {
+                found.left_out.insert(removed.at, reason);
+            }
         }
     }
-    shown
+    found
 }
 
 /// How many pairs of a removed annotation and one that stays are compared for one document.
@@ -2561,6 +2587,7 @@ fn marks_of<'a>(
             unkept.push(preserve::UnkeptMarks {
                 at: removed.at,
                 because: TAKEN_BY_THE_FLAG_ROW,
+                left_out_of_the_picture: None,
                 by_its_flags: true,
             });
             continue;
@@ -2571,6 +2598,7 @@ fn marks_of<'a>(
                 unkept.push(preserve::UnkeptMarks {
                     at: removed.at,
                     because,
+                    left_out_of_the_picture: None,
                     by_its_flags: because == DRAWN_ON_NO_DEVICE,
                 });
             }
@@ -2867,12 +2895,13 @@ mod tests {
         let (document, removals) = a_page_of(2_000, 2_000);
         READ.with(|read| read.set(0));
         let shown = shown_beside(&document, &removals, &nothing_hidden());
-        assert_eq!(shown.get(&0).map(BTreeSet::len), Some(2_000));
+        assert_eq!(shown.shown.get(&0).map(BTreeSet::len), Some(2_000));
         assert_eq!(READ.with(Cell::get), 4_000, "each entry of the list, once");
     }
 
     /// Marks past the comparisons one document may have take the appended page with a reason of
-    /// their own, and one painted before everything that stays needs no comparison at all.
+    /// their own, and one painted before everything that stays needs no comparison at all. Where no
+    /// page can be appended, the picture leaves them out for that reason and the report says both.
     #[test]
     fn marks_past_the_comparisons_are_kept_on_an_appended_page() {
         let staying = Staying {
@@ -2895,6 +2924,19 @@ mod tests {
         assert_eq!(
             staying.lets_into_the_page(last, [0.0, 0.0, 2.0, 1.0], &mut 2),
             Err(preserve::REMAINING_ANNOTATION_OVER_THE_MARKS)
+        );
+        let unkept = preserve::UnkeptMarks {
+            at: last,
+            because: "no page can be appended",
+            left_out_of_the_picture: Some(preserve::TOO_MANY_ANNOTATIONS_TO_COMPARE),
+            by_its_flags: false,
+        };
+        assert_eq!(
+            unkept.why(),
+            format!(
+                "no page can be appended; nor does a picture of the page take them, because {}",
+                preserve::TOO_MANY_ANNOTATIONS_TO_COMPARE
+            )
         );
     }
 }
