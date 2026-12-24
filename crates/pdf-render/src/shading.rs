@@ -4630,6 +4630,11 @@ mod tests {
     /// is one colour; the pixels are points a twentieth apart, across the band the two broken
     /// lines a patch might draw the side as can lie in.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "the points have to stand closer than the hole is wide, and every one is looked for \
+                  in every triangle: an hour under Miri, and arithmetic alone (ADR 6061)"
+    )]
     fn two_patches_that_share_a_side_leave_no_hole_along_it() {
         let side = [(50.0, 0.0), (43.0, 20.0), (43.0, 40.0), (50.0, 60.0)];
         let net = |outer: f32| {

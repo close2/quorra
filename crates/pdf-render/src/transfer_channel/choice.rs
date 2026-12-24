@@ -389,6 +389,11 @@ mod tests {
 
     /// Two thousand marks on top of one another show one of them.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "nineteen minutes under Miri of the code `marks_apart_from_one_another_share_their_draws` \
+                  takes there, and arithmetic alone (ADR 6061)"
+    )]
     fn marks_under_one_another_are_not_drawn_one_by_one() {
         let stacked = vec![
             Square {
@@ -405,6 +410,11 @@ mod tests {
 
     /// Whatever shares a draw, a pixel takes the last mark that covers it.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "eleven minutes under Miri of the code `marks_apart_from_one_another_share_their_draws` \
+                  takes there, and arithmetic alone (ADR 6061)"
+    )]
     fn every_pixel_takes_the_topmost_mark_over_it() {
         // A linear congruential walk: any spread of overlapping sizes and places will do.
         let mut state = 9688u32;
