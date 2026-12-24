@@ -1,13 +1,14 @@
 # ffmpeg aac: al03_48 (14496-26 conformance) differs from its reference where the window sequence changes out of order
 
-Status: **filed** (2026-12-20) as https://code.ffmpeg.org/FFmpeg/FFmpeg/issues/27028. FFmpeg's bug
+Status: **fixed upstream** (2026-12-24) — filed 2026-12-20 as https://code.ffmpeg.org/FFmpeg/FFmpeg/issues/27028,
+closed on 2026-12-24 when PR https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/26811 merged. FFmpeg's bug
 tracking has moved from Trac to Forgejo; the text below the line is the draft, and the filed body follows
 the Forgejo template's headings (Summary of the bug, Steps to reproduce) with the same content.
 
-**Upstream status (2026-12-22).** Triaged with labels `bug`, `new`, `repro/yes` and assigned to `Lynne`.
-Baptiste Coudurier (`bcoudurier`) added a fix commit (`avcodec/aac: respect unequal window slopes ...`)
-referencing `#27028` to open PR https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/26811 (latest revision pushed
-2026-12-22).
+**Upstream status (2026-12-24).** Fixed and closed: triaged with labels `bug`, `new`, `repro/yes` and
+assigned to `Lynne`; Baptiste Coudurier (`bcoudurier`) added a fix commit (`avcodec/aac: respect unequal
+window slopes ...`) referencing `#27028` to PR https://code.ffmpeg.org/FFmpeg/FFmpeg/pulls/26811, which
+merged on 2026-12-24, closing `#27028`.
 
 **Checked before drafting (2026-12-19).** No FFmpeg ticket mentions it: trac queries (and, on 2026-12-20, searches of code.ffmpeg.org's issues) over summaries and
 descriptions for `window_sequence`, `EIGHT_SHORT_SEQUENCE`, `LONG_START_SEQUENCE`, `14496-26`,
