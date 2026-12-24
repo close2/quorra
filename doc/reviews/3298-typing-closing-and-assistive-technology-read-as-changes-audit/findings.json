@@ -1,0 +1,112 @@
+[
+ {
+  "id": "3298-C01",
+  "kind": "a person's step with no step of its own to undo",
+  "severity": "medium",
+  "principle": "ADR 10051: \"A button that resets the form is one gesture and undoes as one\" (edits.rs, `keep_what_the_document_did`); ISO 32000-2 §12.7.6.3",
+  "summary": "What a document does is a step of its own to undo only where `sets_the_document_off` names the command, and it names neither `Command::AnswerScript` nor `Command::AnswerScripts`. A button whose script asks first (\"Clear the form?\") moves nothing at the press. The fields move when the person answers, and that is counted as nobody's act. It is laid beside the last entry of the log. One undo then takes back the clearing together with the last field the person had filled, and no undo takes back the clearing alone. With nothing entered yet it is laid beside entry 0, with what the opening set, and cannot be undone at all. The same holds for a script that runs once the person has allowed scripts, and for a server's `Command::Respond` kept during a print: it is carried out inside a later command (`release_what_the_print_held`), whose own kind is the one asked.",
+  "code": "crates/viewer-core/src/viewer.rs:354-368 (`sets_the_document_off`), :503-520 (the command loop), :760-808 (the two answers); crates/viewer-core/src/open/edits.rs:253-263; crates/viewer-core/src/viewer/printing.rs:448-481",
+  "source": "Tried to refute: `AnswerScript` hands the answer to the runner and `apply_resumed_scripts` applies the run in the same command, before `keep_what_the_documents_did(persons_act)`, so the values are there and `persons_act` is false. `command.bare()` takes off the wrapper of a numbered answer and nothing else. A redo brings both back, so the work is not gone for good; hence medium.",
+  "failing_test": "viewer-core/tests/unsaved_mark.rs, with script_question.rs's runner that holds a question: fill and commit `name`, press the button whose script asks and then sets `other`, send `AnswerScript` with Yes, undo once. Expected: `other` is empty and `name` is still the text committed. Then the same with nothing filled: one undo empties `other`.",
+  "fix_group": "G1, the steps of an undo: crates/viewer-core/src/viewer.rs, crates/viewer-core/src/viewer/printing.rs, crates/viewer-core/src/open.rs"
+ },
+ {
+  "id": "3298-C02",
+  "kind": "a length held between two spellings of one text",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.7.5.3, Table 231 bit 24: \"Once the field is full, no further text shall be accepted for interactive form filling\"; ADR 10052 (the field \"keeps everything around it\")",
+  "summary": "What was entered is found by comparing the value sent with the value held, character by character. A file states line breaks as CR or CR LF, and Qt's multi-line editor answers with LF and turns a no-break space into a space. The run found then reaches from the key typed to the last line break of the value, and its end is what is cut. In a full field a character typed at the front is therefore taken, and a line break the file stated is lost: two lines become one. With CR LF, two characters entered cost a letter of the old text. This is review 2375's F03 again for a field of several lines whose value came with the file. The sentence says one entered character was not taken, which is not what happened.",
+  "code": "crates/pdf-model/src/view/fields.rs:576-600 (`taken_of`), :1290-1310 (`cut_run`); crates/pdf-model/src/view/scripts.rs:680-714 (`edit_between`); crates/viewer-qt/src/host/forms.rs:576-584 (`as_the_editor_spells`: \"the value keeps the breaks its file states\"); crates/viewer-qt/cpp/window.cpp:289-300, :4275",
+  "source": "Tried to refute: `text_of` and `field_text_value` read the text string as it is and nothing between them and `cut_run` makes the breaks alike. The Qt host knows of the difference and compares under `as_the_editor_spells` for its own purposes only. Once an edit is taken the value has the editor's breaks, so it is the first edit of a file's own value; in a full field that is the one that meets the limit. GTK's and the Windows control's own spelling was not settled.",
+  "failing_test": "pdf-model/tests/max_len_model.rs: a multi-line field (`/Ff 4096`) of `/MaxLen 7` with `/V (one\\rtwo)`; send `Xone\\ntwo`. Expected: `one` and `two` are still two lines and there is no X. Today the value is `Xonetwo`. A second case with `/V (one\\r\\ntwo)` and `/MaxLen 8`, sent `XYone\\ntwo`: `one` keeps its last letter.",
+  "fix_group": "G2, what a full field takes: crates/pdf-model/src/view/fields.rs, crates/pdf-model/src/view/scripts.rs"
+ },
+ {
+  "id": "3298-C03",
+  "kind": "a key that does half of what the click does",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.19, the widget's `/A`: \"An action that shall be performed when the annotation is activated\"; §12.6.3 Table 197; ADR 10053 (\"turns it, as a click does\")",
+  "summary": "Space on a check box or a radio button, and an arrow in a radio set, come to one `Edit::SetField`. A click on the same button in quorra is that edit and the pointer's press and release, which raise the widget's `/D`, and `/U` or `/A`. So a check box whose action shows the fields that depend on it, hides them, or runs a script is turned by the key and its action never runs, with nothing said. The page then shows a state its producer did not provide for. A push button is given its action by the same function, through `Activate`.",
+  "code": "crates/viewer-host/src/keys.rs:925-945 (`operated`, the `Turns` arm); crates/viewer-host/src/form.rs:880-905; the click: crates/viewer-ui/src/bin/quorra/window.rs:133-152 with typing/aiming.rs `toggle_button`; the chain: crates/viewer-core/src/viewer/pointer.rs:560-566",
+  "source": "Tried to refute: `set_field` runs the keystroke and calculation scripts and no annotation action. No host adds an `Activate` for `Decided::Fill`: all three windows and the two C interface routes dispatch the commands as they are. GTK's and Qt's own check buttons send the edit alone at a click too, so the click there wants the same mend; that is older than this commit.",
+  "failing_test": "viewer-host/tests/field_keys.rs: a check box with `/A << /S /Hide /T (dependent) >>`; focus it, press Space, send what `decide` answers. Expected: the box is on and `dependent` is hidden, as after a pointer press and release with the edit. Then an action that counts, to show it runs once for one key.",
+  "fix_group": "G3, the keys of a focused field: crates/viewer-host/src/form.rs, crates/viewer-host/src/keys.rs"
+ },
+ {
+  "id": "3298-C04",
+  "kind": "an arrow that stops in the middle of a set",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.7.5.2.1, Table 229 bit 26 `RadiosInUnison`: buttons \"that use the same value for the on state will turn on and off in unison\"; ADR 10053 (\"selects the next button, round the ends\")",
+  "summary": "`next_button` starts from the first button that is on and goes one step. In a set whose buttons go on together that step lands on the twin of the button it started from, which is on already, and the answer is `Stays`. The next press starts from the same place. With two buttons of value `a` followed by two of value `b`, Down and Right never leave the choice that is on. A person without a mouse gets on with Up alone, and nothing says so.",
+  "code": "crates/viewer-host/src/form.rs:938-968 (`next_button`)",
+  "source": "Tried to refute: `widget.on` is each widget's own state, and `goes_on` in the model puts both twins on. The set is every button that names an on state, twins included. Up from the first button on does reach another value, so the set is not wholly closed; hence medium.",
+  "failing_test": "viewer-host/tests/field_keys.rs: a radio field with `/Ff` bits 16 and 26 and four widgets, on states `a`, `a`, `b`, `b`; focus the first, Space, then Down. Expected: the two `b` widgets are on. A second Down goes round to `a`.",
+  "fix_group": "G3, the keys of a focused field: crates/viewer-host/src/form.rs, crates/viewer-host/src/keys.rs"
+ },
+ {
+  "id": "3298-C05",
+  "kind": "typing given to the field on top and not to the one focused",
+  "severity": "medium",
+  "principle": "ADR 10050: \"What is typed belongs to the widget the keyboard is in\"; ISO 32000-2 §12.5.1",
+  "summary": "A tab puts the focus on a widget, and quorra then looks for the field under the middle of it. Where another field lies over that point the one on top is taken: `typing_in_the_field_at` keeps `control_at`'s annotation and marks the typing as focused, though the focus is on the other. What is typed goes into the field on top. After each key `follow_the_focus` sees that the focus is elsewhere, commits the field on top and aims at the same point again, so its format and validation scripts run for every character. The field below can be reached by Tab and never typed into. `list_at_focus`, written in the same commit, makes the check that is missing here.",
+  "code": "crates/viewer-ui/src/bin/quorra/typing/aiming.rs:423-442 (`aim_at_focus`), :52-78 (`typing_in_the_field_at`), :110-155 (`follow_the_focus`), :172-204 (`control_at`); the check in typing/choices.rs `list_at_focus`; `aimed`, which asks `Query::FieldAt` by the point again",
+  "source": "Tried to refute: `FieldAt` answers the last widget that covers the point and leaves out only a hidden one. The value sent is addressed by that field's name. There is no endless loop, since the nested dispatch finds no typing. It takes two visible fields of which one covers the other's middle; hence medium.",
+  "failing_test": "viewer-ui window/headless/typing_and_its_field.rs: two text fields, `under` at [20 100 220 130] and `over` at [100 105 130 125] listed after it, with `/Tabs /A`; Tab to `under`, type `xy`. Expected: `under` holds `xy` and `over` nothing. Today `over` holds it.",
+  "fix_group": "G4, the field a tab reaches in quorra: crates/viewer-ui/src/bin/quorra/typing/aiming.rs"
+ },
+ {
+  "id": "3298-C06",
+  "kind": "a sentence said once for good",
+  "severity": "low",
+  "principle": "ADR 10052: \"What was not taken is said, because a paste that was cut looks like one that was not\"; §14.9.3 for the name",
+  "summary": "The sentence about characters left out goes through `report`, which keeps each sentence once for as long as the document is open and stops at a number of sentences shared with the scripts' own. The second paste cut by the same number of characters in the same field is cut in silence. The sentence also names the field by its qualified name where the file gives a `/TU`, which §14.9.3 has used in place of the field name wherever the field is identified to a person.",
+  "code": "crates/pdf-model/src/view/fields.rs:592-598; crates/pdf-model/src/view/scripts/state.rs:174-178 (`report`)",
+  "source": "Tried to refute: `say_what_scripts_said` tells the host only of sentences added since the last command, and none is added. The other callers of `report` speak of a state of the document, for which once is right; this one speaks of an event. That a replay does not say it again rests on the same rule, so a fix has to keep a replay silent.",
+  "failing_test": "viewer-core: a field of `/MaxLen 5` holding `ABCDE`; send `ABCDExy`, then `ABCDExy` again. Expected: each of the two commands answers an `Event::Reported` with the sentence, and an undo between them answers none. Then a field with `/TU`, named by it.",
+  "fix_group": "G2, what a full field takes: crates/pdf-model/src/view/fields.rs, crates/pdf-model/src/view/scripts.rs"
+ },
+ {
+  "id": "3298-C07",
+  "kind": "an undo that stops where ADR 7933 lets none stop",
+  "severity": "low",
+  "principle": "ADR 7933 (`steps_at`: \"Not inside a field's typing that a commit or an abandonment ended\")",
+  "summary": "The new entry `Done::Acted` can stand between the typing into a field and its commit: a click inside the field being typed into, whose mouse-up script sets another field, or an import that arrives meanwhile. `steps_at` knows a typing only by an unbroken run of entries of one field. So an undo after the commit stops at the `Acted`: the field is typed and not committed, the focus is elsewhere, and scripts may not write to it. That is the state `steps_at`'s own comment gives as the reason it exists.",
+  "code": "crates/viewer-core/src/open.rs:1008-1027 (`steps_at`); crates/viewer-core/src/open/edits.rs:259-262",
+  "source": "Tried to refute: at the place after `Acted`, `before.typed_into()` is `None`, which answers true at once. A mark-up made while a field is typed into had the same effect before this commit; the new entry adds the document's own acts. A save commits what is left typed; hence low.",
+  "failing_test": "viewer-core/tests/unsaved_mark.rs: type into `name` without committing, click the same field whose `/U` script sets `other`, commit `name`, undo once. Expected: no field is left typed and uncommitted, which `ViewState` answers by a second `CommitField` that commits nothing.",
+  "fix_group": "G1, the steps of an undo: crates/viewer-core/src/viewer.rs, crates/viewer-core/src/viewer/printing.rs, crates/viewer-core/src/open.rs"
+ },
+ {
+  "id": "3298-C08",
+  "kind": "a hidden box turned by a key",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.6.4.11 and §12.5.3 (a hidden annotation is not shown and takes no part in interaction); ADR 10050 (\"out of one that is gone, hidden or read-only\")",
+  "summary": "Nothing takes the focus off a widget that an action or a script hides. `Query::Focus` answers with its rectangle, and `Query::Fields` lists it, so `pressed` turns a check box, a radio set or a list nobody can see, and the changed value is saved. A click and an assistive technology are both held off by `annotation_present`; the key is not. Before this commit only a push button could be met so.",
+  "code": "crates/viewer-host/src/form.rs:836-880 (`pressed`); crates/viewer-core/src/viewer/geometry.rs:87-90 (`focus_quad`); crates/pdf-model/src/view/annotations.rs:377-396 (`rectangle_on`)",
+  "source": "Tried to refute: every place that writes `open.focus` was looked for, and none is a change of visibility. Text typed in quorra is held off, because `FieldAt` passes over a hidden widget. Round 3297 may change `form::fields`, which lists the hidden widget; that would mend this from the other side.",
+  "failing_test": "viewer-host/tests/field_keys.rs: a check box and a push button whose `/A` is a `/Hide` of it; focus the box, activate the button, focus still on the box, press Space. Expected: `decide` answers the key table's meaning of Space and the box is as it was.",
+  "fix_group": "G3, the keys of a focused field: crates/viewer-host/src/form.rs, crates/viewer-host/src/keys.rs"
+ },
+ {
+  "id": "3298-C09",
+  "kind": "the focus stays on the button that was left",
+  "severity": "low",
+  "principle": "ADR 10053 (the keys are \"the ones both toolkits give the same controls\"); ADR 10055 (an assistive technology is told what has the keyboard)",
+  "summary": "An arrow turns the next button of a radio set and leaves §12.5.1's focus on the one it started from. The ring stays there, the published tree keeps its focus on a button that is now off, and Space then selects that button again and takes the arrow's choice back. In a set over several rows a person sees the ring in one place and the mark in another.",
+  "code": "crates/viewer-host/src/form.rs:923-968 (`next_button` and its comment); crates/viewer-host/src/keys.rs:928-934; crates/viewer-accessibility/src/tree.rs (`focus`)",
+  "source": "Tried to refute: no command sent for `Turns` moves the focus, and the arrow's start is the button that is on, so arrows alone go on. The standard says nothing of either; it is measured by the two ADRs' own words, hence low.",
+  "failing_test": "viewer-host/tests/field_keys.rs: focus the first of three radio buttons, Space, Down. Expected: `Query::Focus` answers the second button, and Space then says the selected button stays.",
+  "fix_group": "G3, the keys of a focused field: crates/viewer-host/src/form.rs, crates/viewer-host/src/keys.rs"
+ },
+ {
+  "id": "3298-C10",
+  "kind": "a sliver of picture that excuses a whole field",
+  "severity": "low",
+  "principle": "ADR 10056 (\"A field away from every picture is held to its characters as before\"); ADR 4481 check 3; CLAUDE.md principle 1",
+  "summary": "A field whose characters are not all among the glyph runs is counted as drawn in a picture where its box and a raster region share any area at all. A region that touches a corner of the box, a shadow beside the field say, excuses the loss of every character of it, though none stood in the picture. Before this commit such a job was refused. ADR 10056 names a field half in and half out; it says nothing of one whose text is wholly out. The report's sentence, that the field was not read because it is drawn in a picture, is then not so.",
+  "code": "crates/print-windows/src/job/steps.rs:1961-2003 (`text_lost`, `drawn_in`)",
+  "source": "Tried to refute: the region and the box are in one space, so the test asks what it means to. A field the page never drew is caught by `losses_of` and not here, so it takes a fault of the package writer, which is what the check is for. No such fault is known; hence low.",
+  "failing_test": "A unit test beside `text_lost`: a package whose page holds no glyph run for a field at [100 100 300 120], and one fallback over [295 95 310 125], with the field's text ending at 200. Expected: one loss. And the whole-page case of `a_form_drawn_as_the_oracles_raster_has_lost_no_text` as it is.",
+  "fix_group": "G5, the text half of the print check: crates/print-windows/src/job/steps.rs"
+ }
+]
