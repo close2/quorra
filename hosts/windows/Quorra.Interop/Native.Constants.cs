@@ -407,6 +407,7 @@ internal static partial class Native
     internal const uint QUORRA_STRUCTURE_CUT_OPTIONS = 32;
     internal const uint QUORRA_STRUCTURE_CUT_TABLE_ROWS = 64;
     internal const uint QUORRA_STRUCTURE_CUT_FIELD_TEXT = 128;
+    internal const uint QUORRA_STRUCTURE_CUT_CELL_HEADERS = 256;
 
     internal const int QUORRA_DRAWN_NONE = 0;
     internal const int QUORRA_DRAWN_PAGE_CONTENT = 1;

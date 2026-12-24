@@ -269,6 +269,72 @@ impl ViewState {
         }
     }
 
+    /// Writes Table 167's `Hidden` bit into `dict`, the annotation `annotation`, where a script set
+    /// it, and answers whether one did. The bit is the one the reader sees
+    /// ([`Self::write_scripted_annotations`]).
+    pub(super) fn write_scripted_hidden(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+        dict: &mut Dictionary,
+    ) -> bool {
+        let Some(set) = self.scripting.annotations.hidden.get(&annotation) else {
+            return false;
+        };
+        // not a repair: a script's override of the hidden state when one has set it, else the
+        //   stored state stands; nothing is replaced.
+        let hidden = self.annotation_hidden(annotation).unwrap_or(*set);
+        let flags = document.integer_key(dict, "F").unwrap_or_default();
+        let flags = if hidden {
+            flags | HIDDEN
+        } else {
+            flags & !HIDDEN
+        };
+        dict.insert(Name::new(&b"F"[..]), Object::Integer(flags));
+        true
+    }
+
+    /// Writes into `dict`, the text annotation `annotation`, whether its note opens, where a script
+    /// opened or closed its window, and answers whether it changed. Where the note has a popup the
+    /// window is that one's, and only its closing is the note's to state
+    /// ([`Self::write_scripted_annotations`]); where it has none the window is its own.
+    pub(super) fn write_scripted_open(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+        dict: &mut Dictionary,
+    ) -> bool {
+        let is_text = document
+            .get_key(dict, "Subtype")
+            .as_name()
+            .is_some_and(|subtype| subtype.as_bytes() == b"Text");
+        if !is_text {
+            return false;
+        }
+        let written = |window: ObjectId| {
+            let annotations = &self.scripting.annotations;
+            annotations
+                .scripted_windows
+                .contains(&window)
+                .then(|| self.popup_opened(window))
+                .flatten()
+        };
+        let stated = document.get_key(dict, "Open") == Object::Boolean(true);
+        let open = match (
+            written(annotation),
+            dict.get("Popup").and_then(Object::as_reference),
+        ) {
+            (Some(open), _) => open,
+            (None, Some(popup)) if written(popup) == Some(false) => false,
+            (None, _) => return false,
+        };
+        if open == stated {
+            return false;
+        }
+        dict.insert(Name::new(&b"Open"[..]), Object::Boolean(open));
+        true
+    }
+
     /// Writes what scripts set on annotations: Table 167's `Hidden` bit into `/F`, and Table 186's
     /// `/Open` on each popup a script opened or closed (ADR 1700).
     ///
@@ -281,20 +347,11 @@ impl ViewState {
     /// since `crate::popup` opens the window where either says so and the save would otherwise
     /// write a window that opens.
     pub(super) fn write_scripted_annotations(&self, document: &Document, update: &mut Update) {
-        for (annotation, hidden) in &self.scripting.annotations.hidden {
+        for annotation in self.scripting.annotations.hidden.keys() {
             let Some(mut dict) = update.current(document, *annotation) else {
                 continue;
             };
-            // not a repair: a script's override of the hidden state when one has set it, else the
-            //   stored state stands; nothing is replaced.
-            let hidden = self.annotation_hidden(*annotation).unwrap_or(*hidden);
-            let flags = document.integer_key(&dict, "F").unwrap_or_default();
-            let flags = if hidden {
-                flags | HIDDEN
-            } else {
-                flags & !HIDDEN
-            };
-            dict.insert(Name::new(&b"F"[..]), Object::Integer(flags));
+            self.write_scripted_hidden(document, *annotation, &mut dict);
             update.stamp(&mut dict);
             update.put(*annotation, Object::Dictionary(dict));
         }
@@ -304,6 +361,14 @@ impl ViewState {
             };
             dict.insert(Name::new(&b"Open"[..]), Object::Boolean(open));
             let parent = dict.get("Parent").and_then(Object::as_reference);
+            // A text annotation with no popup is its own window, and the entry is Table 175's.
+            if document
+                .get_key(&dict, "Subtype")
+                .as_name()
+                .is_some_and(|subtype| subtype.as_bytes() == b"Text")
+            {
+                update.stamp(&mut dict);
+            }
             update.put(popup, Object::Dictionary(dict));
             if open {
                 continue;

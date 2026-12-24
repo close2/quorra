@@ -368,7 +368,8 @@ impl Defaults {
         (held && self.scaling_enforced).then_some(
             "this document enforces its print scaling (ISO 32000-2 §12.2, Table 147's /Enforce) \
              and your level obeys it: the dialogue opens on the scaling it states, and the print \
-             keeps it",
+             keeps it, but that a page too large for its part of a sheet shared by several is \
+             printed smaller",
         )
     }
 
@@ -411,6 +412,12 @@ impl Defaults {
 /// the input paper tray" — and every window that prints shows these words, so that the three say
 /// one thing (ADR 2919).
 pub const TRAY_BY_PAGE_SIZE: &str = "Choose the paper source by each page's size";
+
+/// What a print dialogue says beside its scaling where the scaling is actual size and several pages
+/// share a sheet: one of them is then no larger than its part of the sheet ([`placement`], ADR 10039),
+/// which is not what the setting's name says.
+pub const ACTUAL_SIZE_SHARED: &str = "Several pages a sheet: a page larger than its part of the \
+                                      sheet is printed smaller, at actual size too";
 
 /// Which of the pages chosen a job prints, by the number each has in the document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -867,7 +874,13 @@ mod tests {
         assert_eq!(stated.duplex, Some(Duplex::FlipLongEdge));
         assert_eq!(stated.pick_tray_by_page_size, Some(true));
         assert_eq!(stated.copies, Some(3));
-        assert!(stated.held_note(true).is_some());
+        // ADR 10039: a page is made smaller for a sheet it shares, enforced or not, so the sentence
+        // does not promise the scaling there.
+        assert!(
+            stated
+                .held_note(true)
+                .is_some_and(|note| note.contains("shared by several"))
+        );
         assert_eq!(
             stated.held_note(false),
             None,

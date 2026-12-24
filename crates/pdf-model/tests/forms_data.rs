@@ -1088,7 +1088,7 @@ fn a_template_in_another_file_that_is_not_supplied_is_named() {
     ))
     .expect("an FDF catalog");
     view.import(&document, &data);
-    let said = view.decline_named_pages("library.pdf");
+    let said = view.decline_named_pages("library.pdf", "was not supplied");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("library.pdf"), "{said:?}");
     assert!(said[0].contains("stamp"), "{said:?}");
@@ -2335,7 +2335,7 @@ fn an_apref_naming_another_file_that_is_not_supplied_is_named() {
          << /N << /Name (stamp) /F (library.pdf) >> >> >> ] >>"))
     .expect("an FDF catalog");
     view.import(&document, &data);
-    let said = view.decline_named_pages("library.pdf");
+    let said = view.decline_named_pages("library.pdf", "was not supplied");
     assert_eq!(said.len(), 1, "{said:?}");
     assert!(said[0].contains("/APRef /N"), "{said:?}");
     assert!(said[0].contains("library.pdf"), "{said:?}");

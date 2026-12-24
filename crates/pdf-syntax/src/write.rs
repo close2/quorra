@@ -449,10 +449,13 @@ pub fn incremental_update_extending(
     if document.was_recovered() {
         return Err(UpdateError::Recovered);
     }
-    let previous = startxref(document.bytes()).ok_or(UpdateError::NoStartxref)?;
     // §7.5.6's update is appended to the file's every byte, so the file is needed whole — read
     // once and kept where it is on disk, or refused by name where the process cannot hold it.
     let original = document.bytes().whole().map_err(UpdateError::CannotHold)?;
+    // The reader's own search, so that the section the update chains to is the one the document
+    // was opened by, wherever in the file its `startxref` is (ADR 10035).
+    let (previous, _) =
+        crate::xref::find_startxref(document.bytes()).ok_or(UpdateError::NoStartxref)?;
     let root = document
         .trailer()
         .get("Root")
@@ -1260,39 +1263,6 @@ fn runs(entries: &[Entry]) -> Vec<&[Entry]> {
 /// A count as the integer a dictionary holds, saturating rather than wrapping.
 fn as_integer(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-/// The offset §7.5.5's `startxref` states, read from the end of the file.
-///
-/// > The last line of the file shall contain only the end-of-file marker, %%EOF. The two
-/// > preceding lines shall contain, one per line and in order, the keyword startxref and the byte
-/// > offset in the decoded stream from the beginning of the PDF file to the beginning of the xref
-/// > keyword in the last cross-reference section.
-///
-/// **Errata Collection 3 has struck and replaced parts of that sentence in three places, so the
-/// quotation above is the 2020 text**, because the sponsored copy records EC3 as annotations and
-/// `doc/md/` dropped every annotation in all fourteen documents — which `tools/spec-errata`
-/// reads back, ADR 0252. Issue #101, `/State` `Completed`: "in the decoded stream" is
-/// struck out, "section" replaces "stream" at the end, and the sentence gains "or the beginning
-/// of the previous cross-reference stream (see 7.5.8, "Cross-reference streams")". The last of
-/// those is the one with teeth — the offset may name a cross-reference *stream* rather than the
-/// `xref` keyword — and `xref::read_section` reads either at the offset, so the note states what
-/// the reader already honours rather than asking anything new of it.
-///
-/// Searched from the end rather than parsed from a fixed position, because a file with trailing
-/// bytes after `%%EOF` is common and the clause's "last line" is then not the last line.
-fn startxref(bytes: &crate::FileBytes) -> Option<usize> {
-    let tail_from = bytes.len().saturating_sub(2048);
-    let tail = bytes.read(tail_from..bytes.len());
-    let at = tail.windows(9).rposition(|window| window == b"startxref")?;
-    let after = tail.get(at.saturating_add(9)..)?;
-    let digits: Vec<u8> = after
-        .iter()
-        .skip_while(|byte| byte.is_ascii_whitespace())
-        .take_while(|byte| byte.is_ascii_digit())
-        .copied()
-        .collect();
-    std::str::from_utf8(&digits).ok()?.parse().ok()
 }
 
 #[cfg(test)]

@@ -50,14 +50,6 @@ pub struct Session {
     /// that supplied lists after its anchors would otherwise have to send the anchors again (ADR
     /// 2879).
     trust: viewer_core::TrustPolicy,
-    /// What the document this caller has open departs from that policy in.
-    ///
-    /// Held beside it for the same reason and for one more: `quorra_restrict_document_operation`
-    /// sets one operation's departure, and a departure is *forgotten when the document closes*, so
-    /// the mirror is put back at [`viewer_core::RestrictionOverride::NONE`] whenever a document is
-    /// opened. A caller that could not see that would be composing its next override on top of the
-    /// last document's (ADR 1145).
-    departures: viewer_core::RestrictionOverride,
     /// The document the last [`viewer_core::Event::FreshCopyOffered`] named, which
     /// `quorra_save_fresh_copy` copies whichever document is focused by then (review 2470's V05,
     /// ADR 8417).
@@ -126,7 +118,6 @@ impl Session {
             viewer: Viewer::new(width, height, scale),
             restrictions: viewer_core::RestrictionPolicy::default(),
             trust: viewer_core::TrustPolicy::default(),
-            departures: viewer_core::RestrictionOverride::NONE,
             fresh_copy_for: None,
             printed: None,
             print_held: None,

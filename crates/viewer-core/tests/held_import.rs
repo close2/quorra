@@ -29,8 +29,6 @@ const LOCKED: i64 = 1 << 7;
 /// One page with one open text note of the producer's, named `note` by Table 166's `/NM`, its `/F`
 /// as given.
 fn fixture(flags: i64) -> Vec<u8> {
-    use std::fmt::Write as _;
-
     let body = format!(
         "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
@@ -40,6 +38,13 @@ fn fixture(flags: i64) -> Vec<u8> {
          5 0 obj\n<< /Type /Annot /Subtype /Text /Rect [10 260 30 280] \
          /NM (note) /Contents (a note of its own) /Open true /F {flags} >>\nendobj\n"
     );
+    written(&body)
+}
+
+/// `body`'s objects, numbered from 1 in order, with the header, table and trailer of a file.
+fn written(body: &str) -> Vec<u8> {
+    use std::fmt::Write as _;
+
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for object in body.split_inclusive("endobj\n") {
@@ -285,4 +290,256 @@ fn a_replacement_is_undone_redone_and_saved_by_an_update() {
             .and_then(Object::as_string),
         Some(&b"imported"[..])
     );
+}
+
+/// Table 167's bit 8 withholds a change of an annotation's "properties" as well as its deletion, and a
+/// subordinate of the group whose primary an import replaces has its `/IRT` written again (§12.5.6.2,
+/// ADR 10034): locked, it is what the level is asked about, though the note replaced is not.
+#[test]
+fn a_locked_subordinate_of_the_annotation_replaced_is_asked_about() {
+    let page = |flags: i64| {
+        written(&format!(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
+             /Resources << >> /Annots [5 0 R 4 0 R] >>\nendobj\n\
+             4 0 obj\n<< /Type /Annot /Subtype /Square /Rect [10 200 30 220] /IRT 5 0 R /RT /Group \
+             /F {flags} >>\nendobj\n\
+             5 0 obj\n<< /Type /Annot /Subtype /Text /Rect [10 260 30 280] \
+             /NM (note) /Contents (a note of its own) /Open true >>\nendobj\n"
+        ))
+    };
+    let mut locked = opened(page(LOCKED), Some(RestrictionLevel::On));
+    let events = import(&mut locked);
+    assert!(
+        any(&events, |event| matches!(event, Event::Refused { .. })),
+        "{events:?}"
+    );
+    assert!(shows(&locked, NOTE));
+    let mut free = opened(page(0), Some(RestrictionLevel::On));
+    let events = import(&mut free);
+    assert!(
+        !any(&events, |event| matches!(event, Event::Refused { .. })),
+        "{events:?}"
+    );
+    assert!(!shows(&free, NOTE));
+}
+
+/// One page with one text field `a`, and one page template `stamp` with no form of its own
+/// (§12.7.7), certified by §12.8.2.2's `/DocMDP` at Table 257's level `p`.
+fn certified(p: i64) -> Vec<u8> {
+    written(&format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> \
+         /Names << /Templates << /Names [(stamp) 5 0 R] >> >> /Perms << /DocMDP 6 0 R >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] \
+         /Resources << >> /Annots [4 0 R] >>\nendobj\n\
+         4 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /V (old) /DA (/Helv 10 Tf) \
+         /Rect [10 10 90 30] /F 4 /P 3 0 R >>\nendobj\n\
+         5 0 obj\n<< /Type /Template /MediaBox [0 0 300 300] /Resources << >> >>\nendobj\n\
+         6 0 obj\n<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+         /Reference [<< /Type /SigRef /TransformMethod /DocMDP \
+         /TransformParams << /Type /TransformParams /P {p} /V /1.2 >> >>] >>\nendobj\n"
+    ))
+}
+
+/// The document certified at level `p` with the reader's level `ask` for filling in and for
+/// assembling, sent an FDF of one page of the template, with `fields` as Table 252's `/Fields`
+/// and a `/Rename` of false.
+fn pages_sent(p: i64, fields: &str) -> (Viewer, Vec<Event>) {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let policy = RestrictionPolicy::default()
+        .with(Operation::FillInForm, RestrictionLevel::Ask)
+        .with(Operation::Assemble, RestrictionLevel::Ask);
+    viewer
+        .handle(Command::Restrict(RestrictionScope::Window(policy)))
+        .for_each(drop);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: certified(p).into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let events = viewer
+        .handle(Command::Respond {
+            document: DOCUMENT,
+            answers: Answered::Import,
+            source: "pages.fdf".to_owned(),
+            format: pdf_model::action::DataFormat::Fdf,
+            bytes: format!(
+                "%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [<< /Templates [<< /TRef << /Name (stamp) >> \
+                 /Rename false {fields} >>] >>] >> >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+            )
+            .into_bytes(),
+        })
+        .collect();
+    (viewer, events)
+}
+
+/// The FDF of one page whose template `far` is in `library.pdf` (Table 253's `/F`), let through at
+/// `off`, and then `level` set for assembling before that file comes.
+fn page_from_another_file(level: RestrictionLevel) -> (Viewer, Vec<Event>) {
+    let policy = |level| {
+        Command::Restrict(RestrictionScope::Window(
+            RestrictionPolicy::default().with(Operation::Assemble, level),
+        ))
+    };
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer.handle(policy(RestrictionLevel::Off)).for_each(drop);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: certified(1).into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let asked: Vec<Event> = viewer
+        .handle(Command::Respond {
+            document: DOCUMENT,
+            answers: Answered::Import,
+            source: "pages.fdf".to_owned(),
+            format: pdf_model::action::DataFormat::Fdf,
+            bytes: b"%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [<< /Templates [<< /TRef << /F \
+                     (library.pdf) /Name (far) >> /Rename false >>] >>] >> >>\nendobj\ntrailer\n\
+                     << /Root 1 0 R >>\n%%EOF\n"
+                .to_vec(),
+        })
+        .collect();
+    assert!(
+        any(&asked, |event| matches!(event, Event::NeedsFile { .. })),
+        "{asked:?}"
+    );
+    viewer.handle(policy(level)).for_each(drop);
+    let events = viewer
+        .handle(Command::Supply {
+            purpose: viewer_core::Purpose::NamedPage,
+            bytes: Some(written(
+                "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Names << /Templates << /Names \
+                 [(far) 3 0 R] >> >> >>\nendobj\n\
+                 2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n\
+                 3 0 obj\n<< /Type /Template /MediaBox [0 0 300 300] /Resources << >> >>\nendobj\n",
+            )),
+        })
+        .collect();
+    (viewer, events)
+}
+
+/// The page is asked about when its own file comes, at the level the reader has set by then: added
+/// after a `yes`, and declined by name after a `no` (ADR 10046).
+#[test]
+fn a_page_from_another_file_is_asked_about_when_that_file_comes() {
+    for proceed in [true, false] {
+        let (mut viewer, events) = page_from_another_file(RestrictionLevel::Ask);
+        assert!(
+            any(&events, |event| matches!(
+                event,
+                Event::Asking {
+                    operation: Operation::Assemble,
+                    ..
+                }
+            )),
+            "{events:?}"
+        );
+        assert_eq!(pages(&viewer), 1, "held: no page added");
+        let answered: Vec<Event> = viewer
+            .handle(Command::Answer {
+                document: DOCUMENT,
+                proceed,
+            })
+            .collect();
+        assert_eq!(pages(&viewer), if proceed { 2 } else { 1 }, "{answered:?}");
+        assert_eq!(
+            said(&answered)
+                .contains("the page far is in library.pdf, which was given and not applied"),
+            !proceed,
+            "{answered:?}"
+        );
+    }
+}
+
+/// The other three levels, of that moment: `on` refuses the page and says so, `warn` adds it and says
+/// why, `off` adds it.
+#[test]
+fn a_page_from_another_file_meets_every_level_when_that_file_comes() {
+    let (viewer, events) = page_from_another_file(RestrictionLevel::On);
+    assert!(
+        any(&events, |event| matches!(event, Event::Refused { .. })),
+        "{events:?}"
+    );
+    assert_eq!(pages(&viewer), 1);
+    let (viewer, events) = page_from_another_file(RestrictionLevel::Warn);
+    assert!(
+        any(&events, |event| matches!(event, Event::Warned { .. })),
+        "{events:?}"
+    );
+    assert_eq!(pages(&viewer), 2);
+    let (viewer, events) = page_from_another_file(RestrictionLevel::Off);
+    assert_eq!(pages(&viewer), 2, "{events:?}");
+}
+
+/// How many pages the open document has.
+fn pages(viewer: &Viewer) -> usize {
+    let Answer::Count(count) = viewer.query(Query::PageCount) else {
+        panic!("a page count query answers with a count");
+    };
+    count
+}
+
+/// §12.8.2.2's Table 257, level 1: "No changes to the document shall be permitted". An import that
+/// only adds a page is held at `ask` as every other import is, and adds the page after a `yes`
+/// (ADR 10040).
+#[test]
+fn an_import_that_adds_a_page_is_held_while_the_reader_is_asked() {
+    let (mut viewer, events) = pages_sent(1, "");
+    assert!(
+        any(&events, |event| matches!(
+            event,
+            Event::Asking {
+                operation: Operation::Assemble,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(pages(&viewer), 1, "held: no page added");
+    let answered: Vec<Event> = viewer
+        .handle(Command::Answer {
+            document: DOCUMENT,
+            proceed: true,
+        })
+        .collect();
+    assert_eq!(pages(&viewer), 2, "{answered:?}");
+}
+
+/// Table 252's `/Fields` under a `/Rename` of false set this document's own fields, so the question
+/// is about filling in too, asked first.
+#[test]
+fn a_templates_fields_that_set_this_documents_are_filling_in() {
+    let (viewer, events) = pages_sent(1, "/Fields [<< /T (a) /V (new) >>]");
+    assert!(
+        any(&events, |event| matches!(
+            event,
+            Event::Asking {
+                operation: Operation::FillInForm,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert_eq!(pages(&viewer), 1, "held: nothing applied");
+}
+
+/// Table 257's level 2 names "instantiating page templates" among its permitted changes, so a
+/// document certified at it asks about neither.
+#[test]
+fn a_certification_that_permits_page_templates_asks_nothing() {
+    let (viewer, events) = pages_sent(2, "/Fields [<< /T (a) /V (new) >>]");
+    assert!(
+        !any(&events, |event| matches!(event, Event::Asking { .. })),
+        "{events:?}"
+    );
+    assert_eq!(pages(&viewer), 2, "{events:?}");
 }

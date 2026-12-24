@@ -574,3 +574,71 @@ fn a_script_s_hide_is_a_modification_a_usage_rights_signature_must_grant() {
     assert!(!kept_after_hiding(&granted("/Create")));
     assert!(kept_after_hiding(&granted("/Create /Modify")));
 }
+
+/// A runner whose answer to the open action closes the window of annotation 4.
+#[derive(Debug)]
+struct Closing;
+
+impl ScriptRunner for Closing {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let edits = if event.site == ScriptSite::OpenAction {
+            vec![ScriptEdit::Annotation {
+                number: 4,
+                generation: 0,
+                change: AnnotationChange::PopupOpen(false),
+            }]
+        } else {
+            Vec::new()
+        };
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits,
+            report: Vec::new(),
+        }
+    }
+}
+
+/// Table 175's `/Open` of a text note whose window a script closed is what a save writes, `false`,
+/// and Table 240's bit 8 sends the annotations as that save leaves them: the window is the note's
+/// popup, or the note's own where it has none (ADRs 1700, 10036).
+#[test]
+fn a_submission_says_a_note_a_script_closed_is_closed() {
+    for popup in ["/Popup 5 0 R", ""] {
+        let note = format!(
+            "<< /Type /Annot /Subtype /Text /Rect [100 300 120 320] /Contents (Read me) \
+             /Open true {popup} >>"
+        );
+        let window = if popup.is_empty() {
+            "<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] >>"
+        } else {
+            "<< /Type /Annot /Subtype /Popup /Rect [150 200 350 300] /Parent 4 0 R >>"
+        };
+        let document = assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /OpenAction << /S /JavaScript /JS (close\\(\\);) >> \
+             /AcroForm << /Fields [] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R] >>",
+            &note,
+            window,
+            "<< /S /SubmitForm /F << /FS /URL /F (https://example.invalid/cgi) >> /Flags 128 >>",
+        ]);
+        let mut view = ViewState::of(&document);
+        view.run_scripts_with(Some(Arc::new(Closing) as Arc<dyn ScriptRunner>));
+        view.run_open_scripts(&document, 0);
+        let saved = Document::open(view.save(&document).expect("it saves").bytes).expect("opens");
+        assert_eq!(object(&saved, 4).get("Open"), Some(&Object::Boolean(false)));
+
+        let action = pdf_model::action::read(&document, &document.get(ObjectId::new(6, 0)));
+        let Some(pdf_model::action::Action::SubmitForm(submit)) = action.into_iter().next() else {
+            unreachable!("the fixture states a submit-form action")
+        };
+        let sent = pdf_model::submission::compose(&document, &view, &submit, None)
+            .expect("it is composed");
+        let sent = Document::open(sent.body.clone()).expect("the FDF opens");
+        let data = pdf_model::forms_data::FormsData::read(&sent).expect("an FDF file");
+        let sent = data.annotations[0].dictionary.as_ref().expect("the note");
+        assert_eq!(sent.get("Open"), Some(&Object::Boolean(false)), "{popup}");
+    }
+}

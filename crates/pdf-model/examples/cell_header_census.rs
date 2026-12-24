@@ -136,8 +136,9 @@ fn census(document: &Document) -> Counts {
             stated.push(token);
         }
     }
-    counts.truncated = usize::from(stack.truncated());
-    for (token, headers) in stack.headers() {
+    let headers = stack.headers();
+    counts.truncated = usize::from(stack.truncated() || headers.cut);
+    for (token, headers) in headers.cells {
         counts.with_headers = counts.with_headers.saturating_add(1);
         counts.total_headers = counts.total_headers.saturating_add(headers.len());
         counts.longest = counts.longest.max(headers.len());

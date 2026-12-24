@@ -362,14 +362,6 @@ fn arrangement(
         record.say(held);
     }
     let scale = scaling.value.unwrap_or_default();
-    record.say(match scaling.from {
-        // Neither the reader nor the document chose: Table 147's `AppDefault`, this program's own.
-        Source::Queue => format!(
-            "scale: {} (this program's default, Table 147's AppDefault)",
-            arrange::word(scale)
-        ),
-        from => setting("scale", Some(arrange::word(scale).to_owned()), from),
-    });
     record.say(format!("pages a sheet: {}", settings.per_sheet.count()));
     let named = plan.paper.value.or(plan.queue_paper);
     let mut lies = None;
@@ -402,9 +394,17 @@ fn arrangement(
         ));
         SheetPaper::Unknown
     };
-    arrange::sheets(sizes, paper, scale, settings.per_sheet)
-        .map(|arranged| (arranged, lies))
-        .map_err(|arrange::Unplaceable(why)| stop(Status::Usage, why))
+    let arranged = arrange::sheets(sizes, paper, scale, settings.per_sheet)
+        .map_err(|arrange::Unplaceable(why)| stop(Status::Usage, why))?;
+    let placed = arrange::placed_at(scale, &arranged, settings.per_sheet);
+    record.say(match scaling.from {
+        // Neither the reader nor the document chose: Table 147's `AppDefault`, this program's own.
+        Source::Queue => {
+            format!("scale: {placed} (this program's default, Table 147's AppDefault)")
+        }
+        from => setting("scale", Some(placed), from),
+    });
+    Ok((arranged, lies))
 }
 
 /// Each selected page interpreted against the cell it lands in (ADR 4902).

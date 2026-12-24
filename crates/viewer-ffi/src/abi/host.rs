@@ -166,9 +166,9 @@ pub unsafe extern "C" fn quorra_restrict_operation(
 /// unable to say *for this document, ask before copying*: a level set to catch one file catches
 /// every file this viewer opens afterwards. `operation` is a `QUORRA_RESTRICTED_*`; `level` is a
 /// `QUORRA_RESTRICT_*`, or `QUORRA_RESTRICT_INHERIT` to give the operation back to the window's
-/// policy. Every other operation's departure is left where this caller last put it, and **all of
-/// them are forgotten when a document is opened**, because a departure lasts exactly as long as
-/// the document it was about.
+/// policy. Every other operation's departure is left where this caller last put it for that
+/// document, and **all of a document's are forgotten when it is closed or opened again**, because
+/// a departure lasts exactly as long as the document it was about.
 ///
 /// **This takes no struct by value**, so [`QUORRA_ABI_VERSION`](super::QUORRA_ABI_VERSION) does not move, for
 /// `quorra_restrict_operation`'s reason: an entry point added is one an old caller never calls.

@@ -700,6 +700,9 @@ pub mod ffi {
         tray_by_page_size: bool,
         /// That box's words, `viewer_host::printing::TRAY_BY_PAGE_SIZE`, which every window shows.
         tray_label: String,
+        /// What is said under the two combos where the page is at actual size and shares its sheet,
+        /// `viewer_host::printing::ACTUAL_SIZE_SHARED`.
+        shared_label: String,
         /// The press's route's box, `viewer_host::print_route::OFFER` (ADR 8958).
         press_label: String,
     }

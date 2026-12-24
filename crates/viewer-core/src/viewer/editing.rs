@@ -584,6 +584,11 @@ impl Viewer {
             }
             return;
         }
+        if let (false, Held::NamedPages(arrived)) = (proceed, &held) {
+            // The references into the file, which wait for it still (ADR 10046).
+            self.named_pages_answered(document, arrived, false, events);
+            return;
+        }
         if !proceed && !answered_either_way {
             return;
         }
@@ -669,6 +674,9 @@ impl Viewer {
             // The click on a read-only annotation the person was asked about (ADR 4177).
             held @ Held::Press { .. } => self.press_granted(document, &held, events),
             Held::Import(held) => self.import_answered(document, &held, events),
+            Held::NamedPages(arrived) => {
+                self.named_pages_answered(document, &arrived, true, events);
+            }
         }
     }
 
@@ -1909,13 +1917,13 @@ pub(super) fn moves_the_files(open: &Open, done: &crate::open::Done) -> bool {
 /// `$event.cancelAction` (page 402), which [`Viewer::save`] asks the reader's level about.
 fn before_save(open: &mut Open) -> bool {
     let page = open.page_index;
-    open.view.run_document_scripts(
+    let ran = open.view.run_document_scripts(
         &open.document,
         pdf_model::view::DocumentTrigger::WillSave,
         page,
     );
     let done = open.view.activate_form_before_save(&open.document);
-    if done.changed {
+    if ran.changed || done.changed {
         open.stale();
     }
     done.cancelled
@@ -1962,12 +1970,12 @@ fn written_with_scripts(
         // disk, and not here (review 2470's V01, ADR 8415). Kept before the scripts below, whose
         // changes are not in the bytes.
         open.handing();
-        open.view.run_document_scripts(
+        let ran = open.view.run_document_scripts(
             &open.document,
             pdf_model::view::DocumentTrigger::DidSave,
             page,
         );
-        if open.view.activate_form_after_save(&open.document) {
+        if open.view.activate_form_after_save(&open.document) || ran.changed {
             open.stale();
         }
     }
@@ -2162,8 +2170,8 @@ fn with_fetched_store(open: &Open, saved: Vec<u8>) -> (Vec<u8>, Option<StoreSaid
              its document security store (ISO 32000-2 §12.8.4.3): {why}"
         ),
     };
-    let reread = match pdf_syntax::Document::open_with_limits(saved.clone(), open.document.limits())
-    {
+    // By the document's own key: a file locked by a password is as locked once it is saved.
+    let reread = match open.document.open_revision(saved.clone()) {
         Ok(reread) => reread,
         Err(error) => {
             return (

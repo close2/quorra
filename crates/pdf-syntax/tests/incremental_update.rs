@@ -434,6 +434,54 @@ fn a_document_that_cannot_be_chained_onto_is_refused_by_name() {
     );
 }
 
+/// The offset the last `startxref` of `bytes` states, and that of the last `/Prev`.
+fn stated(bytes: &[u8], key: &str) -> usize {
+    let text = String::from_utf8_lossy(bytes);
+    let (_, after) = text.rsplit_once(key).expect("the key is there");
+    let digits: String = after
+        .trim_start()
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    digits.parse().expect("an offset follows it")
+}
+
+/// Three kilobytes after `%%EOF` put §7.5.5's `startxref` out of the end of the file and leave it
+/// what the document is opened by (ADR 0379), so §7.5.6's update chains to the section it names
+/// (ADR 10035). Under a table and under a cross-reference stream.
+#[test]
+fn a_file_with_bytes_after_its_end_is_updated_from_the_section_it_was_opened_by() {
+    for whole in [classic(), with_cross_reference_stream()] {
+        let section = stated(&whole, "startxref");
+        let mut original = whole;
+        original.extend(std::iter::repeat_n(b'x', 3000));
+        let document = Document::open(original.clone()).unwrap();
+        assert!(!document.was_recovered(), "it is read by its table");
+
+        let updated = incremental_update(&document, &marked(&document, "yes")).unwrap();
+        assert!(updated.starts_with(&original), "every byte is kept");
+        assert_eq!(stated(&updated, "/Prev"), section);
+        let reopened = Document::open(updated.clone()).unwrap();
+        assert!(!reopened.was_recovered(), "the chain is whole");
+        assert_eq!(read_back(&updated), "yes");
+    }
+}
+
+/// `scan-bad.pdf` is one such: its table is whole, and eleven kilobytes that are no PDF follow its
+/// `%%EOF`.
+#[test]
+fn the_corpus_file_with_bytes_after_its_end_takes_an_update() {
+    let Some(original) = corpus("scan-bad.pdf") else {
+        return;
+    };
+    let document = Document::open(original.clone()).unwrap();
+    assert!(!document.was_recovered(), "it is read by its table");
+    let updated = incremental_update(&document, &marked(&document, "yes")).unwrap();
+    assert_eq!(stated(&updated, "/Prev"), stated(&original, "startxref"));
+    assert!(!Document::open(updated.clone()).unwrap().was_recovered());
+    assert_eq!(read_back(&updated), "yes");
+}
+
 /// One corpus document, or `None` when the submodule is not checked out.
 fn corpus(name: &str) -> Option<Vec<u8>> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

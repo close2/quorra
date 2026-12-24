@@ -21,7 +21,7 @@ use pdf_render::{
 };
 use print_job::check::{self, ReadBack};
 use print_job::ticket::Ticket;
-use print_job::xps::{self, Construct, Limits, PageToWrite, Written};
+use print_job::xps::{self, Construct, Limits, PageToWrite, PlacedPage, SheetToWrite, Written};
 
 fn page() -> DisplayList {
     let mut list = DisplayList::new(Size::new(200.0, 100.0));
@@ -414,6 +414,19 @@ fn a_mesh_past_a_tenth_of_the_pages_elements_is_bands_while_the_page_holds() {
 #[test]
 fn meshes_past_the_page_together_give_up_the_largest_as_its_region() {
     let mut list = page();
+    // One outline drawn twice is a resource of the page, which the page written again states once.
+    let shared = Arc::new(rectangle(95.0, 5.0, 100.0, 10.0));
+    for _ in 0..2 {
+        list.push(Command::Fill {
+            path: Arc::clone(&shared),
+            transform: Transform::IDENTITY,
+            fill_rule: FillRule::NonZero,
+            paint: Paint::Solid(Color::rgb(0.0, 0.0, 0.0)),
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        });
+    }
     for (columns, rows, (x0, x1)) in [(5, 12, (0.0, 90.0)), (5, 6, (90.0, 200.0))] {
         list.push(Command::Fill {
             path: Arc::new(rectangle(x0, 0.0, x1, 100.0)),
@@ -447,6 +460,62 @@ fn meshes_past_the_page_together_give_up_the_largest_as_its_region() {
         "the larger mesh is the region: {:?}",
         written.fallbacks
     );
+}
+
+/// The limit is the sheet's, so each of two pages on it has half: some 640 000 elements of two meshes
+/// are within a page's 1 000 000 and past the half, and the larger mesh is given up against the half
+/// (ADRs 4869, 4878). The page is not one raster, which it is where the meshes are held to the whole.
+#[test]
+fn meshes_past_the_pages_share_of_a_sheet_give_up_the_largest() {
+    let mut list = page();
+    for (columns, rows, (x0, x1)) in [(5, 6, (0.0, 90.0)), (5, 4, (90.0, 200.0))] {
+        list.push(Command::Fill {
+            path: Arc::new(rectangle(x0, 0.0, x1, 100.0)),
+            transform: Transform::IDENTITY,
+            fill_rule: FillRule::NonZero,
+            paint: mesh(
+                &primaries_grid(columns, rows, (x0, x1)),
+                None,
+                Transform::IDENTITY,
+            ),
+            clip: None,
+            mask: None,
+            blend: BlendMode::Normal,
+        });
+    }
+    let empty = page();
+    let pages = [&list, &empty].map(|list| PageToWrite {
+        list,
+        target: target(list),
+        glyphs: &[],
+        tiled_fills: &[],
+        images: &[],
+        colours: &[],
+    });
+    let sheet = SheetToWrite {
+        size: (400.0, 100.0),
+        cells: [(0, 0.0), (1, 200.0)]
+            .map(|(page, left)| PlacedPage {
+                page,
+                origin: (left, 0.0),
+                scale: 1.0,
+            })
+            .to_vec(),
+        media: None,
+    };
+    let written = xps::write_sheets(
+        &pages,
+        &[sheet],
+        &Ticket::default(),
+        &xps::Options::default(),
+    )
+    .expect("the job writes");
+    let named: Vec<(Construct, bool)> = written
+        .fallbacks
+        .iter()
+        .map(|region| (region.construct, region.whole_page))
+        .collect();
+    assert_eq!(named, [(Construct::Shading, false)]);
 }
 
 /// §8.7.4.5.7's patch, flat and parametric: tessellated at the job's pixels as the oracle

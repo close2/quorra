@@ -596,7 +596,8 @@ impl ViewState {
     }
 
     /// Runs Table 200's script for one moment of the document as a whole, and answers how many
-    /// scripts were handed over.
+    /// scripts were handed over and whether what a page draws may have changed ([`ScriptsRan`]):
+    /// a value a will-save script writes is on the page as it is in the file.
     ///
     /// **What a host calls at each of the five moments** (ADR 1614): [`DocumentTrigger::WillClose`]
     /// before it lets a document go, [`DocumentTrigger::WillSave`] before
@@ -621,11 +622,11 @@ impl ViewState {
         document: &Document,
         trigger: DocumentTrigger,
         page: usize,
-    ) -> usize {
+    ) -> ScriptsRan {
         let key = trigger.key();
         let subject = format!("the document's /{key} script");
         let Some(entry) = document_entry(document, trigger) else {
-            return 0;
+            return ScriptsRan::default();
         };
         let Walked {
             scripts,
@@ -633,8 +634,9 @@ impl ViewState {
             unread,
             ..
         } = chain(document, &entry);
+        let mut ran = Ran::default();
         if !unread.is_empty() && self.runner.0.is_some() {
-            self.report_unread(&format!("the catalog's /AA /{key} chain"), &unread);
+            ran.said = self.report_unread(&format!("the catalog's /AA /{key} chain"), &unread);
         }
         if others > 0 {
             self.report(format!(
@@ -643,7 +645,10 @@ impl ViewState {
             ));
         }
         if scripts.is_empty() {
-            return 0;
+            return ScriptsRan {
+                said: ran.said,
+                ..ScriptsRan::default()
+            };
         }
         if self.runner.0.is_none() {
             self.report(format!(
@@ -651,11 +656,10 @@ impl ViewState {
                  runner for scripts",
                 trigger.operation()
             ));
-            return 0;
+            return ScriptsRan::default();
         }
         let table = super::widgets_by_field_name(document);
         let started = Instant::now();
-        let (mut handed, mut changed, mut calculate) = (0_usize, false, false);
         for (index, script) in scripts.iter().enumerate() {
             if started.elapsed() > self.sequence_budget {
                 self.report_stop(format!(
@@ -675,9 +679,7 @@ impl ViewState {
             let Some((result, applied)) = self.run_event(document, &table, event) else {
                 continue;
             };
-            handed = handed.saturating_add(1);
-            changed |= applied.values;
-            calculate |= applied.calculate;
+            ran.count(applied);
             let refused = !result.rc;
             self.report_each(&subject, result.report);
             if refused {
@@ -696,11 +698,7 @@ impl ViewState {
                 });
             }
         }
-        if handed > 0 {
-            self.after_scripts(document, &table, changed, calculate);
-            self.refresh_formatted(document, &table);
-        }
-        handed
+        self.finish(document, &table, ran)
     }
 
     /// Says that a request a host raised held scripts and ran none, because the open sequence has

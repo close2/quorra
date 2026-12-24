@@ -35,7 +35,8 @@
 //!   states `Headers`, each `TD` that states none and to which §14.8.4.8.3's search finds a header
 //!   is the breach ([`HeaderBreach::HeadersIncomplete`]). Read over data cells: the clause's subject
 //!   is which headers pertain to the table's other cells, and a data cell's `Headers` reaches the
-//!   headers' own through Table 384's recursion.
+//!   headers' own through Table 384's recursion. A table past what the search reads is not passed on
+//!   that account: it is said to be unsettled ([`HeaderBreach::Unsettled`]).
 //!
 //! The sentences about sufficiency — whether an assumed `Scope` is "insufficient to describe the
 //! relationship", and whether a scope "cannot describe" every cell — depend on what the table's
@@ -131,6 +132,14 @@ pub enum HeaderBreach {
     /// A table one of whose cells states `Headers` has a `TD` with a header and no `Headers`.
     #[error("uses Headers, and a TD to which a header applies states none (ISO 14289-2 8.2.5.26)")]
     HeadersIncomplete,
+    /// A table one of whose cells states `Headers` is too large for this reading to have settled
+    /// whether every `TD` with a header states its own. Not a breach that was found: the sentence is
+    /// not known to be met, and a claim is not passed on what was not read (ADR 10045).
+    #[error(
+        "uses Headers and is too large for this program to settle whether each TD with a header \
+         states them (ISO 14289-2 8.2.5.26)"
+    )]
+    Unsettled,
 }
 
 /// One cell [`part_2`] placed, by the token it gave [`TableStack::enter`].
@@ -152,6 +161,7 @@ pub(super) fn part_2(document: &Document, unmet: &mut Vec<Unmet>) {
     let mut stack = TableStack::new();
     let mut cells: Vec<Cell> = Vec::new();
     let mut header_ids: BTreeSet<Vec<u8>> = BTreeSet::new();
+    let mut headers_used = false;
     for (depth, child) in tree.walk(document).items {
         let Child::Element(element) = child else {
             continue;
@@ -180,6 +190,7 @@ pub(super) fn part_2(document: &Document, unmet: &mut Vec<Unmet>) {
             }
         }
         let stated = facts.as_ref().and_then(|facts| facts.headers.clone());
+        headers_used |= stated.is_some();
         let token = cells.len();
         // not a repair: `enter` asks for the facts only of a cell, and every cell has them read
         //   above, so the default is never what a cell is read as.
@@ -207,13 +218,18 @@ pub(super) fn part_2(document: &Document, unmet: &mut Vec<Unmet>) {
         .filter(|cell| cell.stated.is_some())
         .map(|cell| cell.table)
         .collect();
-    let incomplete = stack.headers().into_iter().any(|(token, _)| {
-        cells.get(token).is_some_and(|cell| {
-            !cell.header && cell.stated.is_none() && using_headers.contains(&cell.table)
+    let owed = |tokens: Vec<usize>| {
+        tokens.into_iter().any(|token| {
+            cells.get(token).is_some_and(|cell| {
+                !cell.header && cell.stated.is_none() && using_headers.contains(&cell.table)
+            })
         })
-    });
-    if incomplete {
+    };
+    let searched = stack.cells_with_a_header();
+    if owed(searched.headed) {
         found.push(HeaderBreach::HeadersIncomplete);
+    } else if owed(searched.unread) || (headers_used && stack.truncated()) {
+        found.push(HeaderBreach::Unsettled);
     }
     unmet.extend(
         found

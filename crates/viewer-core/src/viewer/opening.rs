@@ -7,7 +7,7 @@ use pdf_render::DisplayList;
 use pdf_syntax::{FileBytes, SyntaxError};
 
 use super::layout::damage;
-use super::{DocumentId, RenderToken, Standing, Viewer};
+use super::{Arriving, DocumentId, RenderToken, Route, Standing, Viewer};
 #[cfg(doc)]
 use crate::Command;
 use crate::command::Rendered;
@@ -114,61 +114,13 @@ impl Viewer {
                         }
                     }
                 }
-                // Every answer this reader has given, before anything reads the document — the
-                // same list a document reached through an action is handed, so that a host naming
-                // a file and a link naming one cannot come to hold two different documents.
-                self.adopt(&mut open);
-                // §12.11.6, and this is the moment the clause names: "Document requirements shall
-                // be evaluated before execution of any document ECMAScripts. If requirements
-                // cannot be met … then the processing of the document shall not continue."
-                // Nothing below has run, so *not continuing* is a document that was read and put
-                // down again rather than one half processed. The window's levels rather than the
-                // document's, because a departure belongs to a document that is open and this one
-                // is not (ADR 1145, ADR 1167).
-                let level = self
-                    .restrictions
-                    .level(pdf_model::restriction::Operation::Process)
-                    .level();
-                let warned = match Self::verdict_of(
-                    id,
-                    level,
-                    &open.document,
-                    pdf_model::restriction::Operation::Process,
-                    None,
-                    None,
-                ) {
-                    Standing::Refuse(refused) => {
-                        events.push(refused);
-                        return;
-                    }
-                    Standing::Ask(notes) => {
-                        // Held so that `Command::Answer` can name it, and deliberately not
-                        // focused: nothing has been processed, no `Event::Opened` has been
-                        // raised, and a question about a document is not that document arriving —
-                        // so one already open under the name stays open until the answer.
-                        let arriving = super::Arriving::of(open, fragment, hold.is_some(), placed);
-                        self.arriving.insert(id, arriving);
-                        events.push(Event::Asking {
-                            document: id,
-                            operation: pdf_model::restriction::Operation::Process,
-                            notes,
-                            number: crate::QuestionNumber::UNNUMBERED,
-                        });
-                        return;
-                    }
-                    Standing::Warn(notes) => Some(notes),
-                    Standing::Proceed => None,
+                let route = if hold.is_some() {
+                    Route::LinkAfterPassword
+                } else {
+                    Route::Host
                 };
-                self.documents.insert(id, open);
-                self.process(id, fragment, events);
-                events.extend(placed.map(|note| said_of(id, note)));
-                if let Some(notes) = warned {
-                    events.push(Event::Warned {
-                        document: id,
-                        operation: pdf_model::restriction::Operation::Process,
-                        notes,
-                    });
-                }
+                let arriving = Arriving::of(open, fragment, route, placed);
+                self.take_in(id, arriving, events);
             }
             // §7.6.4.1's prompt, and the reason this is not an `OpenFailed`: a document that
             // wants a password is not a document this program cannot read.
@@ -191,6 +143,101 @@ impl Viewer {
         }
     }
 
+    /// Takes in a document that has been read, under `id`, as far as §12.11.6 and the reader's level
+    /// for it allow: opened, held for the reader's answer, or put down again.
+    ///
+    /// The one way in for a file a host named, one opened after its password, and a signature's
+    /// signed revision; a document an action reached is asked about by the same
+    /// [`Self::admission`].
+    pub(super) fn take_in(
+        &mut self,
+        id: DocumentId,
+        mut arriving: Arriving,
+        events: &mut Vec<Event>,
+    ) {
+        // Every answer this reader has given, before anything reads the document — the same list a
+        // document reached through an action is handed, so that a host naming a file and a link
+        // naming one cannot come to hold two different documents.
+        self.adopt(&mut arriving.open);
+        let warned = match self.admission(id, &arriving.open) {
+            Standing::Refuse(refused) => {
+                events.push(refused);
+                return;
+            }
+            Standing::Ask(notes) => {
+                self.hold_for_an_answer(id, arriving, notes, events);
+                return;
+            }
+            Standing::Warn(notes) => Some(notes),
+            Standing::Proceed => None,
+        };
+        self.let_in(id, arriving, events);
+        events.extend(warned.map(|notes| warned_of(id, notes)));
+    }
+
+    /// Whether `open`, which has been read and not processed, may be: §12.11.6's question at the
+    /// level this reader set for it.
+    ///
+    /// This is the moment the clause names: the requirements are evaluated before any script of the
+    /// document runs, and where they cannot be met "the processing of the document shall not
+    /// continue". Nothing of the document has run, so *not continuing* is one that was read and put
+    /// down again rather than one half processed. The window's levels
+    /// rather than the document's, because a departure belongs to a document that is open and
+    /// this one is not (ADR 1145, ADR 1167).
+    pub(super) fn admission(&self, id: DocumentId, open: &Open) -> Standing {
+        let operation = pdf_model::restriction::Operation::Process;
+        let level = self.restrictions.level(operation).level();
+        Self::verdict_of(id, level, &open.document, operation, None, None)
+    }
+
+    /// Holds a document for the reader's answer about processing it, and asks.
+    ///
+    /// Deliberately not focused: nothing has been processed, no `Event::Opened` has been raised, and
+    /// a question about a document is not that document arriving — so one already open under the
+    /// name stays open until the answer.
+    pub(super) fn hold_for_an_answer(
+        &mut self,
+        id: DocumentId,
+        arriving: Arriving,
+        notes: Vec<String>,
+        events: &mut Vec<Event>,
+    ) {
+        self.arriving.insert(id, arriving);
+        events.push(Event::Asking {
+            document: id,
+            operation: pdf_model::restriction::Operation::Process,
+            notes,
+            number: crate::QuestionNumber::UNNUMBERED,
+        });
+    }
+
+    /// Opens a document §12.11.6 has let go on, as the way it was reached opens one.
+    fn let_in(&mut self, id: DocumentId, arriving: Arriving, events: &mut Vec<Event>) {
+        let Arriving {
+            open,
+            fragment,
+            route,
+            placed,
+            reopened,
+            view,
+        } = arriving;
+        if route == Route::Link {
+            self.show_the_replacement(id, open, events);
+        } else {
+            self.documents.insert(id, open);
+            self.process(id, fragment.as_deref(), events);
+        }
+        events.extend(placed.map(|note| said_of(id, note)));
+        // What a host opening it again said meanwhile, in the order it says it of a document that
+        // opens at once (ADR 9995).
+        if let Some((presented, scripts)) = reopened {
+            self.reopened(id, presented, scripts, events);
+        }
+        if let Some(view) = view.filter(|_| self.focused == Some(id)) {
+            self.restore(view, events);
+        }
+    }
+
     /// Whether the document open under `id` holds edits no save has written.
     fn holds_unsaved(&self, id: DocumentId) -> bool {
         self.documents.get(&id).is_some_and(Open::dirty)
@@ -202,38 +249,20 @@ impl Viewer {
     pub(super) fn answer_arriving(
         &mut self,
         id: DocumentId,
-        arriving: super::Arriving,
+        mut arriving: Arriving,
         proceed: bool,
         events: &mut Vec<Event>,
     ) {
-        let super::Arriving {
-            mut open,
-            fragment,
-            by_link,
-            placed,
-            reopened,
-            view,
-        } = arriving;
         if !proceed {
             return;
         }
-        if by_link && self.holds_unsaved(id) {
+        if arriving.route != Route::Host && self.holds_unsaved(id) {
             events.push(not_followed(id));
             return;
         }
         // Again, since a reader may have answered something else while the question was up.
-        self.adopt(&mut open);
-        self.documents.insert(id, open);
-        self.process(id, fragment.as_deref(), events);
-        events.extend(placed.map(|note| said_of(id, note)));
-        // What a host opening it again said meanwhile, in the order it says it of a document that
-        // opens at once (ADR 9995).
-        if let Some((presented, scripts)) = reopened {
-            self.reopened(id, presented, scripts, events);
-        }
-        if let Some(view) = view.filter(|_| self.focused == Some(id)) {
-            self.restore(view, events);
-        }
+        self.adopt(&mut arriving.open);
+        self.let_in(id, arriving, events);
     }
 
     /// Hands a document this window has just acquired every answer its reader has already given.
@@ -280,7 +309,12 @@ impl Viewer {
         open.view.set_screens(self.media_windows);
         // RFC 0008 section 6.3's level, on the same rule: a reader who let scripts run, or asked
         // to be asked, said it about every document this window will show (ADR 1616).
-        let runner = crate::scripting::runner_for(&self.scripting, &mut open.consent);
+        // None for a signed revision's view, at any level (ADR 8183).
+        let runner = if open.signed_view.is_some() {
+            None
+        } else {
+            crate::scripting::runner_for(&self.scripting, &mut open.consent)
+        };
         open.view.run_scripts_with(runner);
         // The keys, on the same rule: a key held is held over every document (ADR 1771).
         open.view.set_keys(self.keys);
@@ -676,6 +710,15 @@ fn said_of(document: DocumentId, note: String) -> Event {
         document,
         page: None,
         notes: vec![note],
+    }
+}
+
+/// The warning about a document that was opened under the *warn* level for processing it.
+pub(super) fn warned_of(document: DocumentId, notes: Vec<String>) -> Event {
+    Event::Warned {
+        document,
+        operation: pdf_model::restriction::Operation::Process,
+        notes,
     }
 }
 

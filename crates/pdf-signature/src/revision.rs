@@ -1088,6 +1088,12 @@ impl Comparison {
         &self.signed
     }
 
+    /// [`Self::signed_revision`], for a caller that shows it and is done comparing.
+    #[must_use]
+    pub fn into_signed_revision(self) -> Document {
+        self.signed
+    }
+
     /// Where the signed revision ends, in bytes from the start of the file.
     #[must_use]
     pub fn end(&self) -> u64 {
@@ -1458,13 +1464,16 @@ fn boundary(signature: &Signature, current: &Document) -> Result<usize, NotCompa
     usize::try_from(start.saturating_add(size)).map_err(|_| NotComparable::RangeNotInThisFile)
 }
 
-/// The first `boundary` bytes of `current`'s file, as a document.
+/// The first `boundary` bytes of `current`'s file, as a document, read by the key `current` was
+/// opened by where the file is encrypted.
 fn open_prefix(current: &Document, boundary: usize) -> Result<Document, NotComparable> {
     let prefix = current
         .bytes()
         .prefix(boundary)
         .map_err(NotComparable::PrefixNotHeld)?;
-    Document::open_with_limits(prefix, current.limits()).map_err(NotComparable::PrefixNotADocument)
+    current
+        .open_revision(prefix)
+        .map_err(NotComparable::PrefixNotADocument)
 }
 
 /// Where an object's bytes are, as a key two tables can be compared on.

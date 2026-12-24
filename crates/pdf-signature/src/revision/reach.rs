@@ -278,7 +278,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
         }
     }
 
-    let reopened = || Document::open_with_limits(signed.bytes().clone(), signed.limits());
+    let reopened = || signed.open_revision(signed.bytes().clone());
     let mut reader = reopened();
     let mut held = 0_usize;
     while let Some((number, through)) = walk.waiting.pop() {

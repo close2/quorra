@@ -1952,6 +1952,13 @@ fn cut_notes(cut: viewer_core::StructureCut) -> Vec<String> {
             viewer_core::StructureCut::FIELD_TEXT
         ));
     }
+    if cut.cell_headers {
+        notes.push(format!(
+            "the table cells on this page have more than {} headers between them, and the cells \
+             after that are read without theirs",
+            viewer_core::StructureCut::CELL_HEADERS
+        ));
+    }
     notes
 }
 

@@ -610,10 +610,28 @@ pub struct Arriving {
 }
 
 impl Arriving {
-    /// The document and the signature whose signed revision this is, where it is one.
-    #[must_use]
-    pub const fn signed(&self) -> Option<(DocumentId, usize)> {
-        self.signed
+    /// The command that opens it, the first time and with §7.6.4.1's `password` after a prompt.
+    ///
+    /// A signed revision is asked for as one at every attempt: what it was named from is the current
+    /// file, and [`Self::bytes`] are that file's (ADR 10043).
+    ///
+    /// # Errors
+    ///
+    /// [`Self::bytes`]'s.
+    pub fn opening(
+        &self,
+        password: Option<viewer_core::Secret>,
+    ) -> Result<viewer_core::Command, crate::ReadRefusal> {
+        let id = self.id;
+        if let Some((of, signature)) = self.signed {
+            return Ok(viewer_core::Command::OpenSignedRevision { id, of, signature });
+        }
+        self.bytes().map(|bytes| viewer_core::Command::Open {
+            id,
+            bytes,
+            password,
+            fragment: self.named.fragment.clone(),
+        })
     }
 
     /// The bytes to open it from: the ones held, or the file its path names.
@@ -683,6 +701,8 @@ struct Offered {
     from: DocumentId,
     /// What the file was supplied for.
     purpose: viewer_core::Purpose,
+    /// Whether a person is being asked about it, so that the end of the supply does not end it.
+    asked: bool,
 }
 
 impl Arrivals {
@@ -750,6 +770,7 @@ impl Arrivals {
             bytes,
             from: asker,
             purpose,
+            asked: false,
         });
         id
     }
@@ -825,8 +846,22 @@ impl Arrivals {
     /// what is left is one nothing opened under: a declined jump, a named page drawn into the
     /// document that asked for it. Kept, it would name the next replacement of the tab it came
     /// from, which could be a §12.6.4.4 embedded document that is not this file at all.
+    ///
+    /// One a person is being asked about stays, for the document their answer opens
+    /// ([`Self::asked_about`]).
     pub fn supplied(&mut self) {
-        self.offered = None;
+        self.offered = self.offered.take().filter(|offered| offered.asked);
+    }
+
+    /// `Event::Asking` whether a document that has been read may be processed (ISO 32000-2
+    /// §12.11.6): where it is the file last offered, the file is kept past the command it was
+    /// supplied in, so that a `yes` gives it its tab and a `no` lets it go (ADR 10044).
+    pub fn asked_about(&mut self, id: DocumentId) {
+        if let Some(offered) = &mut self.offered
+            && (offered.id == id || offered.from == id)
+        {
+            offered.asked = true;
+        }
     }
 
     /// Whether a document is waiting to be opened, which a print standing keeps waiting (ADR
@@ -1474,6 +1509,73 @@ mod tests {
             !arrivals.locked(DocumentId(0)),
             "nor is a later prompt about it"
         );
+    }
+
+    /// A file §12.11.6 has a person asked about outlives the command it was supplied in, so that the
+    /// document a `yes` opens is that file and gets its tab; a `no` lets it go (ADR 10044).
+    #[test]
+    fn a_file_a_person_is_asked_about_is_kept_for_the_answer() {
+        let path = std::path::PathBuf::from("/documents/second.pdf");
+        for beside in [true, false] {
+            let mut documents: Documents<()> =
+                Documents::new(DocumentId(0), "first.pdf".to_owned());
+            let mut arrivals = super::Arrivals::new();
+            let offered = arrivals.offer(
+                &mut documents,
+                path.clone(),
+                b"%PDF-1.7 second",
+                (DocumentId(0), viewer_core::Purpose::RemoteDocument),
+            );
+            let asked = if beside { offered } else { DocumentId(0) };
+            arrivals.asked_about(asked);
+            arrivals.supplied();
+            let Some(arriving) = arrivals.settle(asked) else {
+                panic!("beside: {beside}: the document the answer opened is the offered file");
+            };
+            assert_eq!(arriving.named.path, path);
+            assert!(arrivals.settle(asked).is_none(), "and only once");
+
+            arrivals.offer(
+                &mut documents,
+                path.clone(),
+                b"%PDF-1.7 second",
+                (DocumentId(0), viewer_core::Purpose::RemoteDocument),
+            );
+            arrivals.asked_about(DocumentId(7));
+            arrivals.supplied();
+            assert!(
+                arrivals.settle(DocumentId(0)).is_none(),
+                "a question about another document keeps nothing"
+            );
+        }
+    }
+
+    /// A signed revision is asked for as one at both attempts: the bytes beside it are the current
+    /// file's, and opened under the signature's title they would show what was not signed
+    /// (ADR 10043).
+    #[test]
+    fn a_signed_revision_is_never_opened_from_the_current_files_bytes() {
+        let mut documents: Documents<()> = Documents::new(DocumentId(0), "first.pdf".to_owned());
+        let mut arrivals = super::Arrivals::new();
+        arrivals.wait_signed(
+            super::Named::file("first.pdf as signed".into()),
+            Some(b"%PDF-1.7 with later changes".to_vec().into()),
+            DocumentId(0),
+            3,
+        );
+        let Some(arriving) = arrivals.start(&mut documents) else {
+            panic!("the view is the next one opened");
+        };
+        for password in [None, Some("reader".to_owned().into())] {
+            assert!(matches!(
+                arriving.opening(password),
+                Ok(viewer_core::Command::OpenSignedRevision {
+                    of: DocumentId(0),
+                    signature: 3,
+                    ..
+                })
+            ));
+        }
     }
 
     /// A prompt a person cancels about a file a document named owes the core a decline under the

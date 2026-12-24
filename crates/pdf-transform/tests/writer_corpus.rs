@@ -108,7 +108,7 @@ const NO_PAGE_TO_FILE_ON: [&str; 2] = [
 ];
 
 /// The documents §7.5.6's update cannot be appended to.
-const UPDATE_REFUSED: [&str; 96] = [
+const UPDATE_REFUSED: [&str; 95] = [
     // Read only by scanning for objects, so there is no cross-reference section for an update to
     // chain to.
     "Brotli-Prototype-FileA.pdf",
@@ -208,8 +208,6 @@ const UPDATE_REFUSED: [&str; 96] = [
     "poppler-742-0-fuzzed.pdf",
     // §7.6.2's encryption of this file cannot be applied to what the update writes.
     "auth-event-ef-open.pdf",
-    // No `startxref`, so there is no cross-reference section to chain to.
-    "scan-bad.pdf",
 ];
 
 /// What one document's examination produced.

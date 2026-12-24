@@ -2519,6 +2519,38 @@ fn a_table_that_uses_headers_states_them_for_every_headed_data_cell() {
     assert_eq!(header_breaches(&complete, &part_2()), []);
 }
 
+/// The same table with every cell stating `Headers` but the last is not passed where the search stopped
+/// before that cell: the claim is said to be unsettled (ADR 10045). With few rows the same omission is
+/// found. A first row of a header and 4094 cells as long as the table makes each search a long one.
+#[test]
+fn a_table_too_large_for_the_search_is_not_passed_in_part_2() {
+    let breaches = |rows: usize| {
+        let headers = "/A << /O /Table /Headers [(name)] >>";
+        let long = format!("/A << /O /Table /Headers [(name)] /RowSpan {rows} >>");
+        let first = format!("/ID (name) /A << /O /Table /Scope /Row /RowSpan {rows} >>");
+        let row = |at: usize| 2 + at;
+        let cell = |at: usize| 2 + rows + at;
+        let table: Vec<usize> = (0..rows).map(row).collect();
+        let top: Vec<usize> = (0..4095).map(cell).collect();
+        let below: Vec<[usize; 1]> = (1..rows).map(|at| [cell(4094 + at)]).collect();
+        let mut elements: Vec<(&str, &str, &[usize])> = vec![
+            ("Document", "", &[1]),
+            ("Table", "", &table),
+            ("TR", "", &top),
+        ];
+        elements.extend(below.iter().map(|cell| ("TR", "", cell.as_slice())));
+        elements.push(("TH", &first, &[]));
+        elements.extend((1..4095).map(|_| ("TD", long.as_str(), [].as_slice())));
+        elements.extend((1..rows).map(|at| {
+            let stated = if at + 1 == rows { "" } else { headers };
+            ("TD", stated, [].as_slice())
+        }));
+        header_breaches(&elements, &part_2())
+    };
+    assert_eq!(breaches(20), [HeaderBreach::HeadersIncomplete]);
+    assert_eq!(breaches(1101), [HeaderBreach::Unsettled]);
+}
+
 /// ISO 32000-1 Table 349: a cell spanning two rows holds the first column of both, and the second
 /// row's one cell takes the second column — a grid of two by two, regular in part 2's sense.
 #[test]
@@ -3194,6 +3226,23 @@ fn an_annotation_states_the_contents_its_type_asks() {
     );
     assert_eq!(
         annotation_rules(&annotated(marked, "Annot", "/Alt (Underlined)", &[])),
+        rule("8.9.4.2", "Highlight")
+    );
+    // The same six characters in UTF-16BE and in UTF-8, ISO 32000-2 §7.9.2.2's other two encodings
+    // of a text string, are the same value (ADR 10038).
+    for alt in [
+        "/Alt <FEFF004D00610072006B00650064>",
+        "/Alt <EFBBBF4D61726B6564>",
+    ] {
+        assert_eq!(
+            annotation_rules(&annotated(marked, "Annot", alt, &[])),
+            Vec::new(),
+            "{alt}"
+        );
+    }
+    let other = "/Alt <FEFF004D00610072006B00650072>";
+    assert_eq!(
+        annotation_rules(&annotated(marked, "Annot", other, &[])),
         rule("8.9.4.2", "Highlight")
     );
 }

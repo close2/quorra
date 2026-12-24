@@ -94,7 +94,7 @@ fn each_of_the_five_runs_its_own_entry_at_its_own_site() {
     view.run_scripts_with(Some(runner.clone()));
     for trigger in DocumentTrigger::ALL {
         assert_eq!(
-            view.run_document_scripts(&document, trigger, 0),
+            view.run_document_scripts(&document, trigger, 0).handed,
             1,
             "{trigger:?}"
         );
@@ -125,11 +125,13 @@ fn a_false_rc_before_a_close_or_a_save_is_reported_and_the_operation_goes_ahead(
     let mut view = ViewState::of(&document);
     view.run_scripts_with(Some(Arc::new(Recording::default())));
     assert_eq!(
-        view.run_document_scripts(&document, DocumentTrigger::WillClose, 0),
+        view.run_document_scripts(&document, DocumentTrigger::WillClose, 0)
+            .handed,
         1
     );
     assert_eq!(
-        view.run_document_scripts(&document, DocumentTrigger::WillSave, 0),
+        view.run_document_scripts(&document, DocumentTrigger::WillSave, 0)
+            .handed,
         1
     );
     for operation in ["close", "save"] {
@@ -162,7 +164,8 @@ fn a_chain_runs_its_scripts_in_order_and_names_an_action_table_200_does_not_admi
     let mut view = ViewState::of(&document);
     view.run_scripts_with(Some(runner.clone()));
     assert_eq!(
-        view.run_document_scripts(&document, DocumentTrigger::DidPrint, 2),
+        view.run_document_scripts(&document, DocumentTrigger::DidPrint, 2)
+            .handed,
         2
     );
     let scripts: Vec<String> = runner
@@ -187,7 +190,8 @@ fn with_no_runner_a_trigger_s_script_is_reported_as_not_run() {
     let document = document(&script("WS", "var saved = 1;"), &[]);
     let mut view = ViewState::of(&document);
     assert_eq!(
-        view.run_document_scripts(&document, DocumentTrigger::WillSave, 0),
+        view.run_document_scripts(&document, DocumentTrigger::WillSave, 0)
+            .handed,
         0
     );
     assert!(
@@ -197,7 +201,8 @@ fn with_no_runner_a_trigger_s_script_is_reported_as_not_run() {
         view.script_reports()
     );
     assert_eq!(
-        view.run_document_scripts(&document, DocumentTrigger::DidSave, 0),
+        view.run_document_scripts(&document, DocumentTrigger::DidSave, 0)
+            .handed,
         0,
         "an entry the catalog does not state runs nothing"
     );
@@ -221,7 +226,8 @@ mod engine {
         let mut view = ViewState::of(&document);
         view.run_scripts_with(Some(Engine::runner(Budget::FIELD_EVENT)));
         assert_eq!(
-            view.run_document_scripts(&document, DocumentTrigger::WillSave, 0),
+            view.run_document_scripts(&document, DocumentTrigger::WillSave, 0)
+                .handed,
             1
         );
         assert_eq!(
@@ -256,7 +262,8 @@ mod engine {
         let mut view = ViewState::of(&document);
         view.run_scripts_with(Some(Engine::runner(Budget::FIELD_EVENT)));
         assert_eq!(
-            view.run_document_scripts(&document, DocumentTrigger::WillClose, 0),
+            view.run_document_scripts(&document, DocumentTrigger::WillClose, 0)
+                .handed,
             1
         );
         assert_eq!(

@@ -4359,7 +4359,7 @@ pub fn usage_rights_signatures(document: &Document) -> Vec<Signature> {
         let Ok(prefix) = file.prefix(end) else {
             continue;
         };
-        if let Ok(revision) = Document::open_with_limits(prefix, document.limits())
+        if let Ok(revision) = document.open_revision(prefix)
             && !revision.was_recovered()
         {
             keep(&revision);

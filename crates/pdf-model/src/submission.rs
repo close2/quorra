@@ -1808,6 +1808,8 @@ impl Carried {
 /// the save above rather than from a preference: Table 246 has the update performed "just before
 /// the submission takes place", so by the time this FDF names the document, the document contains
 /// them. Leaving them out would submit a marked-up file beside an FDF that says it is unmarked.
+/// For the same reason one a person deleted is not here, and one they moved or rewrote is here as
+/// it is now ([`ViewState::as_saved`], ADR 10036).
 fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) -> Vec<Object> {
     let pages = crate::page::Pages::new(document);
     let mut ordinals: BTreeMap<ObjectId, usize> = BTreeMap::new();
@@ -1833,11 +1835,14 @@ fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) ->
             if !is_markup(document, dict) {
                 continue;
             }
+            let Some(saved) = view.as_saved(document, item.as_reference(), dict) else {
+                continue;
+            };
             if out.len() >= MAX_ANNOTATIONS {
                 truncated = true;
                 break;
             }
-            out.push(fdf_annotation(document, dict, ordinal, &mut dropped));
+            out.push(fdf_annotation(document, &saved, ordinal, &mut dropped));
         }
     }
     for added in view.additions() {
@@ -1857,7 +1862,12 @@ fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) ->
             truncated = true;
             break;
         }
-        out.push(fdf_annotation(document, &added.dict, ordinal, &mut dropped));
+        let saved = view.addition_as_saved(document, added);
+        // What a script set on it is written over it by the save, as over one the file states.
+        let Some(saved) = view.as_saved(document, Some(added.id), &saved) else {
+            continue;
+        };
+        out.push(fdf_annotation(document, &saved, ordinal, &mut dropped));
     }
     if truncated {
         owed.push(format!(

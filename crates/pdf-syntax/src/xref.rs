@@ -3346,7 +3346,19 @@ fn decode_direct(
 /// The cost is one backwards byte scan, paid only by a file that has already failed the window
 /// — and it is paid *instead of* a scan that reads every object header in the file, not on top
 /// of one, whenever it succeeds.
-fn find_startxref(file: &FileBytes) -> Option<(usize, bool)> {
+///
+/// The writer asks this too: §7.5.6's update chains to the section this names, so a second search
+/// of its own could refuse a file this one opened (ADR 10035).
+///
+/// **Errata Collection 3 has struck and replaced parts of §7.5.5's sentence in three places, so
+/// the quotation above is the 2020 text**, because the sponsored copy records EC3 as annotations
+/// and `doc/md/` dropped every annotation in all fourteen documents — which `tools/spec-errata`
+/// reads back, ADR 0252. Issue #101, `/State` `Completed`: "in the decoded stream" is struck out,
+/// "section" replaces "stream" at the end, and the sentence gains "or the beginning of the previous
+/// cross-reference stream (see 7.5.8, "Cross-reference streams")". The last of those is the one
+/// with teeth — the offset may name a cross-reference *stream* rather than the `xref` keyword —
+/// and [`read_section`] reads either at the offset.
+pub(crate) fn find_startxref(file: &FileBytes) -> Option<(usize, bool)> {
     let tail_start = file.len().saturating_sub(STARTXREF_SEARCH_WINDOW);
     if let Some(found) = last_startxref_from(&file.read(tail_start..file.len()), 0) {
         return Some((found, false));

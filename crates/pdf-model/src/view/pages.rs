@@ -9,7 +9,9 @@ use crate::forms_data::Import;
 
 use super::field_tree::widgets_by_field_name;
 use super::form_import::{FormImport, Standing, Taken};
-use super::{AppendedPage, AwaitedPage, Imported, ServedTemplate, ViewState, WantedPage};
+use super::{
+    AppendedPage, AwaitedPage, AwaitedUse, Imported, ServedTemplate, ViewState, WantedPage,
+};
 
 impl ViewState {
     /// Adds §12.7.8.3.3's template pages, resolved through §12.7.7's name trees.
@@ -205,6 +207,23 @@ impl ViewState {
     #[must_use]
     pub fn file_awaited(&self) -> Option<&str> {
         self.awaiting.first().map(|awaited| awaited.file.as_str())
+    }
+
+    /// What [`Self::supply_named_pages`] would do to this document with `file`, for a caller to ask
+    /// the reader's level about before it does (ADR 10046).
+    #[must_use]
+    pub fn pages_awaited_of(&self, file: &str) -> AwaitedUse {
+        let mut wanted = AwaitedUse::default();
+        for awaited in self.awaiting.iter().filter(|awaited| awaited.file == file) {
+            match &awaited.wanted {
+                WantedPage::Appearance { .. } => wanted.fills_fields = true,
+                WantedPage::Template { fields, rename } => {
+                    wanted.adds_pages = true;
+                    wanted.fills_fields |= !rename && !fields.is_empty();
+                }
+            }
+        }
+        wanted
     }
 
     /// Every §12.7.8 named page in `file`, applied against the document a caller supplied.
@@ -496,12 +515,13 @@ impl ViewState {
         }
     }
 
-    /// What is said when a caller will not supply Table 253's `/F`.
+    /// What is said when a caller will not supply Table 253's `/F`, or the reader's level does not
+    /// let what it gives be applied: `why` is which, the sentence's last words.
     ///
     /// Every reference into that file, taken and worded. A refusal rather than a silence for
     /// trap 5's reason: a person importing a file is owed which button kept its own artwork and
     /// which template did not arrive.
-    pub fn decline_named_pages(&mut self, file: &str) -> Vec<String> {
+    pub fn decline_named_pages(&mut self, file: &str, why: &str) -> Vec<String> {
         let (mine, rest) = std::mem::take(&mut self.awaiting)
             .into_iter()
             .partition::<Vec<_>, _>(|awaited| awaited.file == file);
@@ -513,7 +533,7 @@ impl ViewState {
                     WantedPage::Template { .. } => "the template".to_owned(),
                 };
                 format!(
-                    "{what}: the page {} is in {file}, which was not supplied",
+                    "{what}: the page {} is in {file}, which {why}",
                     awaited.name
                 )
             })

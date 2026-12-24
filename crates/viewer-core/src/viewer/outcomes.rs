@@ -3,7 +3,7 @@
 
 use pdf_syntax::{FileBytes, SyntaxError};
 
-use super::{DocumentId, Hold, Standing, Turn, Viewer};
+use super::{Arriving, DocumentId, Hold, Route, Standing, Turn, Viewer};
 #[cfg(doc)]
 use crate::Command;
 use crate::awaited::Requested;
@@ -84,9 +84,17 @@ impl Viewer {
             // §12.7.8's named page in a second file, whose references wait in the view state
             // (ADR 1239).
             (Some(Requested::NamedPage(file)), Some(bytes)) => {
-                interact::supply_named_page(open, file, bytes)
+                match interact::read_named_pages(open, file, bytes) {
+                    Ok(arrived) => {
+                        self.named_pages_arrived(id, &arrived, events);
+                        return;
+                    }
+                    Err(outcome) => *outcome,
+                }
             }
-            (Some(Requested::NamedPage(file)), None) => interact::decline_named_page(open, &file),
+            (Some(Requested::NamedPage(file)), None) => {
+                interact::decline_named_page(open, &file, interact::NOT_SUPPLIED)
+            }
             (Some(Requested::Import(import)), Some(bytes)) => {
                 self.import(id, import, bytes, interact::Arrival::Action, events);
                 return;
@@ -216,8 +224,11 @@ impl Viewer {
     /// Its field values are filling in the form, asked as
     /// [`pdf_model::restriction::Operation::FillInForm`]; its annotations are annotating, asked as
     /// [`pdf_model::restriction::Operation::Annotate`] with Table 167's bit 8 on every annotation
-    /// of the page a replacement takes away, as a deletion's are (ADR 8125). Where it does both,
-    /// the stricter verdict is the one carried out and a question carries the sentences of both
+    /// of the page a replacement takes away, as a deletion's are (ADR 8125), or puts under a new
+    /// primary (ADR 10034); its pages are
+    /// assembling, asked as [`pdf_model::restriction::Operation::Assemble`] with what a
+    /// certification says of page templates (ADR 10040). Where it does more than one, the strictest
+    /// verdict is the one carried out and a question carries the sentences of each that asks
     /// (ADR 4007), so a person is asked once.
     fn import_standing(
         &self,
@@ -229,22 +240,20 @@ impl Viewer {
             return (Operation::FillInForm, Standing::Proceed);
         };
         let policy = self.restrictions.under(open.restrictions);
-        let fields = held.fills_fields().then(|| {
-            let level = policy.level(Operation::FillInForm).level();
-            let restrictions = asserted(&open.document, Operation::FillInForm, None, None);
-            (
-                Operation::FillInForm,
-                Self::worded(document, Operation::FillInForm, level.verdict(restrictions)),
-            )
-        });
+        let fields = held
+            .fills_fields()
+            .then(|| Self::filling_in(document, open, policy));
         let annotations = held.places_annotations().then(|| {
             let replaced = open.view.import_replacements(&open.document, &held.data);
-            let gone: Vec<pdf_syntax::ObjectId> = replaced
+            // Bit 8 withholds a deletion and a change of "properties" alike, and a subordinate that
+            // is pointed at its new primary has one changed (ADR 10034).
+            let changed: Vec<pdf_syntax::ObjectId> = replaced
                 .iter()
-                .flat_map(|replacement| replacement.gone.iter().copied())
+                .flat_map(|replacement| replacement.gone.iter().chain(&replacement.regrouped))
+                .copied()
                 .collect();
             let mut restrictions = asserted(&open.document, Operation::Annotate, None, None);
-            restrictions.extend(locked_in_place(&open.document, &open.view, &gone));
+            restrictions.extend(locked_in_place(&open.document, &open.view, &changed));
             let level = policy.level(Operation::Annotate).level();
             let standing =
                 match Self::worded(document, Operation::Annotate, level.verdict(restrictions)) {
@@ -259,11 +268,120 @@ impl Viewer {
                 };
             (Operation::Annotate, standing)
         });
-        match (fields, annotations) {
-            (Some(fields), Some(annotations)) => super::editing::stricter(fields, annotations),
-            (Some(one), None) | (None, Some(one)) => one,
-            (None, None) => (Operation::FillInForm, Standing::Proceed),
+        let pages = held
+            .adds_pages()
+            .then(|| Self::adding_template_pages(document, open, policy));
+        [fields, annotations, pages]
+            .into_iter()
+            .flatten()
+            .reduce(super::editing::stricter)
+            .unwrap_or((Operation::FillInForm, Standing::Proceed))
+    }
+
+    /// Filling in `open`'s form, at the reader's level for it.
+    fn filling_in(
+        document: DocumentId,
+        open: &Open,
+        policy: crate::RestrictionPolicy,
+    ) -> (pdf_model::restriction::Operation, Standing) {
+        use pdf_model::restriction::{Operation, asserted};
+        let operation = Operation::FillInForm;
+        let restrictions = asserted(&open.document, operation, None, None);
+        let level = policy.level(operation).level();
+        (
+            operation,
+            Self::worded(document, operation, level.verdict(restrictions)),
+        )
+    }
+
+    /// Adding §12.7.7's template pages to `open`, at the reader's level for assembling (ADR 10040).
+    fn adding_template_pages(
+        document: DocumentId,
+        open: &Open,
+        policy: crate::RestrictionPolicy,
+    ) -> (pdf_model::restriction::Operation, Standing) {
+        use pdf_model::restriction::{Operation, asserted_of_template_pages};
+        let operation = Operation::Assemble;
+        let restrictions = asserted_of_template_pages(&open.document);
+        let level = policy.level(operation).level();
+        (
+            operation,
+            Self::worded(document, operation, level.verdict(restrictions)),
+        )
+    }
+
+    /// Table 253's second file, read: asked about at the reader's level of this moment, which may
+    /// not be the one its import was let through at, and applied, declined or held (ADR 10046).
+    ///
+    /// What is asked is what its pages do: one added is assembling, and an appearance for a field's
+    /// widget or a value for this document's own field is filling in the form, the strictest
+    /// verdict carried out as [`Self::import_standing`]'s is.
+    fn named_pages_arrived(
+        &mut self,
+        document: DocumentId,
+        arrived: &interact::ArrivedPages,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&document) else {
+            return;
+        };
+        let policy = self.restrictions.under(open.restrictions);
+        let wanted = open.view.pages_awaited_of(&arrived.file);
+        let fields = wanted
+            .fills_fields
+            .then(|| Self::filling_in(document, open, policy));
+        let pages = wanted
+            .adds_pages
+            .then(|| Self::adding_template_pages(document, open, policy));
+        let Some((operation, standing)) = [fields, pages]
+            .into_iter()
+            .flatten()
+            .reduce(super::editing::stricter)
+        else {
+            self.named_pages_answered(document, arrived, true, events);
+            return;
+        };
+        match standing {
+            Standing::Proceed => self.named_pages_answered(document, arrived, true, events),
+            Standing::Refuse(refused) => {
+                self.named_pages_answered(document, arrived, false, events);
+                events.push(refused);
+            }
+            Standing::Warn(notes) => {
+                self.named_pages_answered(document, arrived, true, events);
+                events.push(Event::Warned {
+                    document,
+                    operation,
+                    notes,
+                });
+            }
+            Standing::Ask(notes) => {
+                let held = crate::open::Held::NamedPages(arrived.clone());
+                if !super::editing::ask(document, open, held, operation, notes, events) {
+                    self.named_pages_answered(document, arrived, false, events);
+                }
+            }
         }
+    }
+
+    /// The pages of a second file the reader's level let through, or did not: applied, or the
+    /// references into the file declined by name. The next file waited for is asked for either way.
+    pub(super) fn named_pages_answered(
+        &mut self,
+        document: DocumentId,
+        arrived: &interact::ArrivedPages,
+        proceed: bool,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(open) = self.documents.get_mut(&document) else {
+            return;
+        };
+        let outcome = if proceed {
+            interact::apply_named_pages(open, arrived)
+        } else {
+            interact::decline_named_page(open, &arrived.file, interact::NOT_LET_IN)
+        };
+        self.deliver(document, outcome, events);
     }
 
     /// The import [`Event::Asking`] held, answered `yes`: the file read when the question was
@@ -343,7 +461,9 @@ impl Viewer {
         let mut wanted = std::mem::take(&mut outcome.needs_file);
         while let Some(requested) = wanted.pop() {
             let declined = match &requested {
-                Requested::NamedPage(file) => interact::decline_named_page(open, file),
+                Requested::NamedPage(file) => {
+                    interact::decline_named_page(open, file, interact::NOT_SUPPLIED)
+                }
                 other => interact::decline(other.purpose(), Some(other)),
             };
             outcome.notes.extend(declined.notes);
@@ -385,7 +505,6 @@ impl Viewer {
         if hold.asked != hold.source {
             events.push(Event::Closed(hold.asked));
         }
-        let in_front = self.focused == Some(hold.source);
         // The document that named the file, where it is still waiting for this one: a file whose
         // references were declined meanwhile has nothing left to give.
         let Some(open) = self
@@ -395,11 +514,9 @@ impl Viewer {
         else {
             return;
         };
-        let outcome = interact::named_pages_from(open, &file, read);
-        if in_front {
-            self.apply(hold.source, outcome, events);
-        } else {
-            Self::apply_behind(hold.source, open, outcome, events);
+        match interact::named_pages_read(open, file, read) {
+            Ok(arrived) => self.named_pages_arrived(hold.source, &arrived, events),
+            Err(outcome) => self.deliver(hold.source, *outcome, events),
         }
     }
 
@@ -420,7 +537,7 @@ impl Viewer {
     }
 
     /// Where the document an outcome brings goes, answered as the name it opens under when that is
-    /// not `id`'s own. One with nowhere to go is taken out of the outcome, with the word of its
+    /// not `id`'s own, and what is said of the place. One with nowhere to go is taken out of the outcome, with the word of its
     /// landing.
     ///
     /// Table 203's and Table 204's `/NewWindow` is decided here because this is where the two halves
@@ -429,18 +546,21 @@ impl Viewer {
     /// said out loud — a person who asked for a second window and got one view is owed the
     /// difference, and so is one who got a second tab they did not ask this program for (trap 5,
     /// ADRs 1263, 9569).
-    fn place(&mut self, id: DocumentId, outcome: &mut interact::Outcome) -> Option<DocumentId> {
+    fn place(
+        &mut self,
+        id: DocumentId,
+        outcome: &mut interact::Outcome,
+    ) -> (Option<DocumentId>, Option<&'static str>) {
         let arrives = outcome.replacement.is_some()
             || outcome
                 .locked
                 .as_ref()
                 .is_some_and(|locked| locked.opens_a_document());
         if !arrives {
-            return None;
+            return (None, None);
         }
         let place = self.place_for(id, outcome.new_window);
-        outcome.notes.extend(place.said().map(str::to_owned));
-        match place {
+        let into = match place {
             Place::Beside(_) => self.beside.take(),
             Place::Instead(_) => None,
             Place::Nowhere => {
@@ -449,7 +569,85 @@ impl Viewer {
                 outcome.landed = None;
                 None
             }
+        };
+        (into, place.said())
+    }
+
+    /// §12.11.6's question about the document an outcome of `id` brings, before anything of it runs or
+    /// is said: `CLAUDE.md`'s levels are asked however a document is reached (ADR 10044).
+    ///
+    /// One that may not be processed is taken out of the outcome with the word of its landing, and
+    /// `said`, which is of the place it would have opened in, with it. A refusal is said of the document the action was in, which stays; a question is under
+    /// `target`, the name the document would open under. Answers the warning, where that is the
+    /// level.
+    fn admit_the_replacement(
+        &mut self,
+        id: DocumentId,
+        target: DocumentId,
+        outcome: &mut interact::Outcome,
+        said: &mut Option<&'static str>,
+        events: &mut Vec<Event>,
+    ) -> Option<Vec<String>> {
+        let replacement = outcome.replacement.as_mut()?;
+        // Every host-supplied value applies to "every open document and to every one opened
+        // afterwards", which a document reached through an action is: it is shown in this window,
+        // by this reader, under the answers they gave (ADR 1263).
+        self.adopt(replacement);
+        match self.admission(id, replacement) {
+            Standing::Proceed => None,
+            Standing::Warn(notes) => Some(notes),
+            Standing::Refuse(refused) => {
+                outcome.replacement = None;
+                outcome.landed = None;
+                *said = None;
+                // The name held out for it is still nobody's.
+                if target != id {
+                    self.beside = Some(target);
+                }
+                events.push(refused);
+                None
+            }
+            Standing::Ask(notes) => {
+                let open = *outcome.replacement.take()?;
+                let arriving = Arriving::of(open, None, Route::Link, outcome.landed.take());
+                self.hold_for_an_answer(target, arriving, notes, events);
+                None
+            }
         }
+    }
+
+    /// Shows the document an action reached under `target`: in the place of the one open under that
+    /// name, or beside the one showing.
+    pub(super) fn show_the_replacement(
+        &mut self,
+        target: DocumentId,
+        mut replacement: Open,
+        events: &mut Vec<Event>,
+    ) {
+        let pages = replacement.page_count;
+        // The host's mark is about the document that goes, so what it was told goes along and the next
+        // word about it is said against that.
+        if let Some(replaced) = self.documents.get(&target) {
+            replacement.mark.told = replaced.mark.told;
+        }
+        self.documents.insert(target, replacement);
+        // A document that opens beside the one showing is *focused*, which is `Command::Open`'s own
+        // rule and not a second decision: a person who followed a link asking for a new window asked
+        // to be reading the destination. A host that wants the source back in front says so with
+        // `Command::Focus`, and it knows which document arrived from the name on the event below.
+        self.focused = Some(target);
+        events.push(Event::Opened {
+            document: target,
+            pages,
+        });
+        // What the replacement says about itself waits for `Command::Report`, exactly as the document
+        // it replaced did: an embedded go-to is an open, and an open draws a page before it digests a
+        // signature (ADR 1044).
+        self.announce_page(events);
+        // Table 29's `/OpenAction` is performed "when the document is opened", by whatever opened it,
+        // and before page one's events as at `Self::process` (ADR 9987).
+        self.perform_the_open_action(target, events);
+        self.page_events(target, None, events);
     }
 
     /// Turns what a click asked for into events, and does the parts that are this crate's.
@@ -460,7 +658,10 @@ impl Viewer {
         events: &mut Vec<Event>,
     ) {
         let page = self.focused().map(|open| open.page_index);
-        let into = self.place(id, &mut outcome);
+        let (into, mut said) = self.place(id, &mut outcome);
+        let target = into.unwrap_or(id);
+        let warned = self.admit_the_replacement(id, target, &mut outcome, &mut said, events);
+        outcome.notes.extend(said.map(str::to_owned));
         outcome.notes.extend(outcome.landed.take());
         if !outcome.notes.is_empty() {
             events.push(Event::Reported {
@@ -501,37 +702,9 @@ impl Viewer {
         // of them is a page of a document that is no longer open — unless the action asked for a
         // window of its own and this host reserved a name for one, in which case the document
         // that was open is still open and still focused.
-        if let Some(mut replacement) = outcome.replacement {
-            let pages = replacement.page_count;
-            let target = into.unwrap_or(id);
-            // Every host-supplied value applies to "every open document and to every one opened
-            // afterwards", which a document reached through an action is: it is shown in this
-            // window, by this reader, under the answers they gave (ADR 1263).
-            self.adopt(&mut replacement);
-            // The host's mark is about the document that goes, so what it was told goes along and
-            // the next word about it is said against that.
-            if let Some(replaced) = self.documents.get(&target) {
-                replacement.mark.told = replaced.mark.told;
-            }
-            self.documents.insert(target, *replacement);
-            // A document that opens beside the one showing is *focused*, which is
-            // `Command::Open`'s own rule and not a second decision: a person who followed a link
-            // asking for a new window asked to be reading the destination. A host that wants the
-            // source back in front says so with `Command::Focus`, and it knows which document
-            // arrived from the name on the event below.
-            self.focused = Some(target);
-            events.push(Event::Opened {
-                document: target,
-                pages,
-            });
-            // What the replacement says about itself waits for `Command::Report`, exactly as the
-            // document it replaced did: an embedded go-to is an open, and an open draws a page
-            // before it digests a signature (ADR 1044).
-            self.announce_page(events);
-            // Table 29's `/OpenAction` is performed "when the document is opened", by whatever
-            // opened it, and before page one's events as at `Self::process` (ADR 9987).
-            self.perform_the_open_action(target, events);
-            self.page_events(target, None, events);
+        if let Some(replacement) = outcome.replacement {
+            self.show_the_replacement(target, *replacement, events);
+            events.extend(warned.map(|notes| super::opening::warned_of(target, notes)));
             return;
         }
 

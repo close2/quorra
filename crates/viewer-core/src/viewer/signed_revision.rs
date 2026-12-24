@@ -17,7 +17,7 @@
 
 use pdf_model::restriction::Operation;
 
-use super::Viewer;
+use super::{Arriving, Route, Viewer};
 use crate::open::Open;
 use crate::{DocumentId, Event};
 
@@ -95,25 +95,28 @@ impl Viewer {
         };
         // Named as that revision names it: a later one may have written the dictionary again.
         let named = sentence(signature, comparison.stated());
-        let bytes = comparison.signed_revision().bytes().clone();
         let updates = comparison.updates_after();
-        self.open(id, bytes, None, None, events);
-        if let Some(view) = self.documents.get_mut(&id) {
-            view.signed_view = Some(named.clone());
-            // No script runs on the view: its open sequence has not run yet, since that waits
-            // for the first frame, so withdrawing the runner here is before any could (ADR 8183).
-            view.view.run_scripts_with(None);
-            events.push(Event::Reported {
-                document: id,
-                page: None,
-                notes: vec![format!(
-                    "this document is shown as {named} signed it — the revision ISO 32000-2 \
-                     §12.8.1 NOTE 1 says can be recreated — and is read-only: no edit, save, \
-                     form reset, import, submission's answer or script changes it; {updates} \
-                     incremental update(s) after it (§7.5.6) are not shown"
-                )],
-            });
-        }
+        let note = format!(
+            "this document is shown as {named} signed it — the revision ISO 32000-2 §12.8.1 NOTE 1 \
+             says can be recreated — and is read-only: no edit, save, form reset, import, \
+             submission's answer or script changes it; {updates} incremental update(s) after it \
+             (§7.5.6) are not shown"
+        );
+        // The document the comparison read, and not its bytes for a host to open again: it is open
+        // by the key the current one was opened by, so no password is asked and no other bytes can
+        // answer for it (ADR 10043). Any open ends a file held for its password, and a question about
+        // an earlier file under this name is about nothing now.
+        self.locked = None;
+        self.arriving.remove(&id);
+        let mut view = Open::around(comparison.into_signed_revision());
+        // Marked before anything is asked about it, so that a view held for §12.11.6's question is as
+        // read-only after the `yes` as one opened at once (ADR 10041).
+        view.signed_view = Some(named);
+        self.take_in(
+            id,
+            Arriving::of(view, None, Route::Host, Some(note)),
+            events,
+        );
     }
 
     /// The refusal of an edit or a save on a signed revision, which is read-only, or `None` for

@@ -428,6 +428,86 @@ fn a_locked_member_locks_its_group_in_place() {
     );
 }
 
+/// What the import of the FDF array `annots` leaves of `bytes`: the outcome and the saved document.
+fn imported(bytes: &[u8], annots: &str) -> (pdf_model::view::Imported, Document) {
+    let document = Document::open(bytes.to_vec()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    let fdf = Document::open(
+        format!(
+            "%FDF-1.2\n1 0 obj\n<< /FDF << /Annots [ {annots} ] >> >>\nendobj\n\
+             trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+        )
+        .into_bytes(),
+    )
+    .expect("an FDF file is opened by the PDF reader");
+    let data = FormsData::read(&fdf).expect("an FDF catalog");
+    let outcome = view.import(&document, &data);
+    let saved = saved(&document, &view, bytes);
+    (outcome, saved)
+}
+
+/// The annotation `annotation` states Table 172's `/IRT` to be.
+fn answers(document: &Document, annotation: ObjectId) -> Option<ObjectId> {
+    let dict = document.get(annotation);
+    dict.as_dict()?.get("IRT")?.as_reference()
+}
+
+/// The primary replaced (ADR 10034): §12.5.6.2's subordinates "shall have an IRT entry that refers
+/// to the primary annotation", so that link is no reply. The strike-out stays, and names what
+/// arrived.
+#[test]
+fn an_import_that_replaces_the_primary_leaves_its_group_and_becomes_its_primary() {
+    let square = "<< /Type /Annot /Subtype /Square /Page 0 /NM (caret) /Rect [100 100 110 110] >>";
+    let (outcome, saved) = imported(&grouped("/NM (caret)"), square);
+    assert_eq!(outcome.annotations, 1, "{outcome:?}");
+    let left = annots(&saved);
+    assert!(!left.contains(&id(4)), "the one it names is replaced");
+    assert!(left.contains(&id(5)), "its subordinate stays: {left:?}");
+    let arrived = *left.last().expect("the page has annotations");
+    assert_eq!(
+        saved
+            .get(arrived)
+            .as_dict()
+            .and_then(|dict| dict.get("NM")?.as_string().map(<[u8]>::to_vec)),
+        Some(b"caret".to_vec())
+    );
+    assert_eq!(answers(&saved, id(5)), Some(arrived));
+    assert_eq!(
+        outcome
+            .replaced
+            .first()
+            .map(|replaced| replaced.gone.clone()),
+        Some(vec![id(4), id(8)]),
+        "the reply to the caret goes, as Table 172 threads it"
+    );
+}
+
+/// Both members replaced in one import, in either order: each arriving annotation takes one place,
+/// and nothing is said of a member that is no longer there.
+#[test]
+fn an_import_that_replaces_a_whole_group_leaves_only_what_arrived() {
+    let caret = "<< /Type /Annot /Subtype /Caret /Page 0 /NM (caret) /Rect [100 100 110 110] >>";
+    let cut = "<< /Type /Annot /Subtype /StrikeOut /Page 0 /NM (cut) /IRT (caret) /RT /Group \
+               /Rect [60 100 100 110] /QuadPoints [60 110 100 110 60 100 100 100] >>";
+    for annots_of in [format!("{caret} {cut}"), format!("{cut} {caret}")] {
+        let (outcome, saved) = imported(&grouped("/NM (caret)"), &annots_of);
+        assert_eq!(outcome.annotations, 2, "{outcome:?}");
+        let left = annots(&saved);
+        assert!(!left.contains(&id(4)) && !left.contains(&id(5)), "{left:?}");
+        let arrived: Vec<ObjectId> = left
+            .iter()
+            .copied()
+            .filter(|at| ![id(6), id(7)].contains(at))
+            .collect();
+        let linked = arrived.iter().filter_map(|at| answers(&saved, *at));
+        assert_eq!(
+            linked.filter(|primary| arrived.contains(primary)).count(),
+            1,
+            "the strike-out that arrived names the caret that arrived: {left:?}"
+        );
+    }
+}
+
 /// An import puts its annotation in the place of the one its `/NM` names (ADR 8357), which is no
 /// deletion of the group that one stands in: the strike-out goes and the caret stays.
 #[test]

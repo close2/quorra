@@ -239,6 +239,7 @@ impl Host {
                 == pdf_model::viewer_preferences::PrintScaling::NoScaling,
             tray_by_page_size: job.defaults.tray_by_page_size(),
             tray_label: viewer_host::printing::TRAY_BY_PAGE_SIZE.to_owned(),
+            shared_label: viewer_host::printing::ACTUAL_SIZE_SHARED.to_owned(),
             press_label: viewer_host::print_route::OFFER.to_owned(),
         }
     }
@@ -868,6 +869,7 @@ fn empty_print_job() -> QtPrintJob {
         page_ranges: Vec::new(),
         tray_by_page_size: false,
         tray_label: viewer_host::printing::TRAY_BY_PAGE_SIZE.to_owned(),
+        shared_label: viewer_host::printing::ACTUAL_SIZE_SHARED.to_owned(),
         press_label: viewer_host::print_route::OFFER.to_owned(),
         no_scaling: false,
     }

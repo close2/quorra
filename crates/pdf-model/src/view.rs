@@ -438,6 +438,13 @@ pub struct ViewState {
     /// [`comments::placed`] lists go with it, each in the page's default user space. An annotation
     /// this session added is placed in `added` instead (ADRs 8126, 8166).
     moved: BTreeMap<ObjectId, Placement>,
+    /// The subordinates the file states of a group whose primary an import replaced, each with the
+    /// annotation that arrived in its place.
+    ///
+    /// ISO 32000-2 §12.5.6.2 has a subordinate's `/IRT` refer to the group's primary, so the entry
+    /// follows the annotation that is the primary now (ADR 10034). A subordinate this session
+    /// added has the entry rewritten in `added` instead.
+    regrouped: BTreeMap<ObjectId, ObjectId>,
     /// §7.11.4's embedded files a person **attached** this viewing session, in the order they did.
     ///
     /// The seventh thing in this struct that comes from outside the document, and the second
@@ -993,6 +1000,9 @@ pub struct Replacement {
     /// Everything [`ViewState::remove_annotation`] takes with it: the annotation, its popup and
     /// its thread (§12.5.6.2, Table 172 `/IRT`).
     pub gone: Vec<ObjectId>,
+    /// The subordinates of the annotation's group, which stay and whose `/IRT` is written again to
+    /// name the one that arrives (ADR 10034).
+    pub regrouped: Vec<ObjectId>,
 }
 
 /// A page §12.7.8.3.3's import has added to the document.
@@ -1047,6 +1057,17 @@ pub struct AwaitedPage {
     pub name: String,
     /// What the page becomes once the file arrives.
     pub wanted: WantedPage,
+}
+
+/// What the named pages of one awaited file would do to the document:
+/// [`ViewState::pages_awaited_of`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AwaitedUse {
+    /// Whether one is the appearance of a field's widget, or comes with values for this document's
+    /// own fields.
+    pub fills_fields: bool,
+    /// Whether one is added to the document as a page.
+    pub adds_pages: bool,
 }
 
 /// Which of §12.7.8's two entries is waiting for a named page.
@@ -1387,6 +1408,7 @@ impl ViewState {
             retyped: BTreeMap::new(),
             removed: BTreeMap::new(),
             moved: BTreeMap::new(),
+            regrouped: BTreeMap::new(),
             filed: Vec::new(),
             unfiled: Vec::new(),
             modified: None,

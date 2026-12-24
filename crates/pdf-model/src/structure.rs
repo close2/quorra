@@ -1365,6 +1365,52 @@ pub struct CellFacts {
 /// leaving a shorter list of headers looking like a document that states fewer.
 const MAX_TABLE_GRID: usize = 1 << 18;
 
+/// How many header cells [`TableStack::headers`] names between all the cells it answers for.
+///
+/// §14.8.4.8.3 bounds nothing: in a column whose cells are all headers of the column, each has
+/// every one above it, so four thousand rows ask for eight million names. A cell of a table
+/// somebody reads has a few. A page's structure holds 8192 elements, so this is sixteen names for
+/// each of them, and [`CellHeaders::cut`] says where it was not enough (ADR 10037).
+pub const MAX_CELL_HEADERS: usize = 1 << 17;
+
+/// How many cells [`TableStack`] steps over, for each direction, to find where each cell's nearest
+/// header is. A cell whose neighbour is known costs one step, so this is sixteen for each cell
+/// [`MAX_TABLE_GRID`] can hold (ADR 10037).
+const MAX_HEADER_STEPS: usize = 1 << 22;
+
+/// §14.8.4.8.3's headers for the cells of a walk, which [`TableStack::headers`] answers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CellHeaders {
+    /// `(the cell's token, the header cells' tokens)` for each cell that has any, in walk order.
+    pub cells: Vec<(usize, Vec<usize>)>,
+    /// Whether the cells after the last one here were left without theirs, at
+    /// [`MAX_CELL_HEADERS`] names or where the search for the nearest stopped at its own bound. A
+    /// list that is here is whole.
+    pub cut: bool,
+}
+
+/// Which cells §14.8.4.8.3's search finds a header for, which [`TableStack::cells_with_a_header`]
+/// answers: tokens, in walk order.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HeadedCells {
+    /// The cells that have one.
+    pub headed: Vec<usize>,
+    /// The cells it was not read for, the search having stopped at its bound: whether these have a
+    /// header is not known.
+    pub unread: Vec<usize>,
+}
+
+/// Where the search of §14.8.4.8.3 first meets a header from one cell, in one direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Nearest {
+    /// The row or column the search stands at just before it steps onto that header.
+    Before(usize),
+    /// It reaches the edge of the table first.
+    Edge,
+    /// [`MAX_HEADER_STEPS`] stopped the reading before it was known.
+    Unread,
+}
+
 /// One cell of one table, as the search reads it back.
 #[derive(Debug, Clone)]
 struct PlacedCell {
@@ -1613,8 +1659,8 @@ impl TableStack {
 
     /// §14.8.4.8.3's headers, for every cell this walk placed that has any.
     ///
-    /// One entry per cell, in walk order, as `(the cell's token, the header cells' tokens)`; a
-    /// cell whose headers come to nothing is not listed at all. Within an entry the order is
+    /// One entry per cell, in walk order ([`CellHeaders::cells`]); a cell whose headers come to
+    /// nothing is not listed at all. Within an entry the order is
     /// §14.8.5.7's Table 384's: the entries are listed row IDs first and then column IDs, each
     /// group ordered from most specific to most general — which is the order the search itself
     /// produces, because it starts at the cell and walks outward.
@@ -1641,20 +1687,33 @@ impl TableStack {
     /// the same header twice would have a reader announce it twice, which is a choice this crate
     /// makes rather than a rule it read. It is also what makes the recursion above terminate.
     #[must_use]
-    pub fn headers(&self) -> Vec<(usize, Vec<usize>)> {
-        let mut out = Vec::new();
+    pub fn headers(&self) -> CellHeaders {
+        let nearest = [HeaderScope::Row, HeaderScope::Column].map(|axis| self.nearest(axis));
+        let mut out = CellHeaders::default();
+        let mut left = MAX_CELL_HEADERS;
         for (index, cell) in self.cells.iter().enumerate() {
             let mut found = Vec::new();
             let mut seen = BTreeSet::new();
             seen.insert(index);
-            if let Some(ids) = &cell.stated {
-                self.resolve(ids, &mut seen, &mut found);
+            let whole = if let Some(ids) = &cell.stated {
+                self.resolve(ids, &mut seen, &mut found, &mut left)
             } else {
-                self.search(index, HeaderScope::Row, &mut seen, &mut found);
-                self.search(index, HeaderScope::Column, &mut seen, &mut found);
+                let [row, column] = &nearest;
+                let mut searched = |axis, nearest: &[Nearest]| match nearest.get(index) {
+                    Some(&Nearest::Before(from)) => {
+                        self.search(index, (axis, from), &mut seen, &mut found, &mut left)
+                    }
+                    Some(Nearest::Edge) => true,
+                    Some(Nearest::Unread) | None => false,
+                };
+                searched(HeaderScope::Row, row) && searched(HeaderScope::Column, column)
+            };
+            if !whole {
+                out.cut = true;
+                break;
             }
             if !found.is_empty() {
-                out.push((
+                out.cells.push((
                     cell.token,
                     found
                         .into_iter()
@@ -1666,15 +1725,108 @@ impl TableStack {
         out
     }
 
+    /// The cells that state no `/Headers` and to which §14.8.4.8.3's search finds a header: which
+    /// cells have one, without the lists of [`Self::headers`]. A cell the search was not read to its
+    /// end for in either direction, and that has none in the other, is named apart.
+    #[must_use]
+    pub fn cells_with_a_header(&self) -> HeadedCells {
+        let [row, column] = [HeaderScope::Row, HeaderScope::Column].map(|axis| self.nearest(axis));
+        let mut out = HeadedCells::default();
+        for ((cell, row), column) in self.cells.iter().zip(&row).zip(&column) {
+            if cell.stated.is_some() {
+                continue;
+            }
+            match (row, column) {
+                (Nearest::Before(_), _) | (_, Nearest::Before(_)) => out.headed.push(cell.token),
+                (Nearest::Unread, _) | (_, Nearest::Unread) => out.unread.push(cell.token),
+                (Nearest::Edge, Nearest::Edge) => {}
+            }
+        }
+        out
+    }
+
+    /// Where the search along `axis` meets the nearest header of every cell, by cell.
+    ///
+    /// Until it has met one, the search from a cell steps over data cells and over headers of the
+    /// other direction, and from there on it is the search from the cell it stepped onto, where
+    /// that cell begins at the same place across the search. So the cells are read in the order
+    /// they were placed and each takes its neighbour's answer: a column of five thousand rows
+    /// costs a step for each and not the twelve million the searches would take one by one (ADR
+    /// 10037).
+    fn nearest(&self, axis: HeaderScope) -> Vec<Nearest> {
+        let mut nearest = Vec::with_capacity(self.cells.len());
+        let mut left = MAX_HEADER_STEPS;
+        for cell in &self.cells {
+            let mut at = along(axis, cell.place);
+            let before = loop {
+                let Some(onto) = at.checked_sub(1) else {
+                    break Nearest::Edge;
+                };
+                let Some(rest) = left.checked_sub(1) else {
+                    break Nearest::Unread;
+                };
+                left = rest;
+                let found = match self.covering_along(axis, cell, onto) {
+                    Ok(found) => found,
+                    Err(below) => {
+                        at = below;
+                        continue;
+                    }
+                };
+                let Some(other) = self.cells.get(found) else {
+                    break Nearest::Edge;
+                };
+                if other.header && (other.scope == axis || other.scope == HeaderScope::Both) {
+                    break Nearest::Before(at);
+                }
+                match nearest.get(found) {
+                    Some(known) if across(axis, other.place) == across(axis, cell.place) => {
+                        break *known;
+                    }
+                    _ => at = along(axis, other.place),
+                }
+            };
+            nearest.push(before);
+        }
+        nearest
+    }
+
+    /// The cell at `at` along `axis` from `cell`, or where a gap there ends the other way:
+    /// [`Self::covering`] in the search's own terms. A gap in a row is one column wide, since a
+    /// column's cells are kept and a row's are not.
+    fn covering_along(
+        &self,
+        axis: HeaderScope,
+        cell: &PlacedCell,
+        at: usize,
+    ) -> Result<usize, usize> {
+        match axis {
+            HeaderScope::Row => self
+                .covering(cell.table, cell.place.row, at)
+                .map_err(|_| at),
+            _ => self.covering(cell.table, at, cell.place.column),
+        }
+    }
+
     /// Table 384's `/Headers`, resolved and expanded by the entry's own recursion.
     ///
     /// Breadth-first, because the recursion appends the *named* cells' headers after the named
     /// cells themselves and the entry's order is "from most specific to most general". `seen`
     /// carries the cells already named, which is both the dedup rule [`Self::headers`] states and
-    /// what terminates a document whose cells name each other.
-    fn resolve(&self, ids: &[Vec<u8>], seen: &mut BTreeSet<usize>, out: &mut Vec<usize>) {
+    /// what terminates a document whose cells name each other. `false` where `left` ran out, which
+    /// each identifier read is counted against.
+    fn resolve(
+        &self,
+        ids: &[Vec<u8>],
+        seen: &mut BTreeSet<usize>,
+        out: &mut Vec<usize>,
+        left: &mut usize,
+    ) -> bool {
         let mut frontier: Vec<usize> = Vec::new();
         for id in ids {
+            if !spend(left) {
+                return false;
+            }
             let Some(&cell) = self.by_id.get(id) else {
                 continue;
             };
@@ -1685,7 +1837,7 @@ impl TableStack {
         }
         for _ in 0..MAX_DEPTH {
             if frontier.is_empty() {
-                return;
+                return true;
             }
             let mut next = Vec::new();
             for named in frontier.drain(..) {
@@ -1693,6 +1845,9 @@ impl TableStack {
                     continue;
                 };
                 for id in ids {
+                    if !spend(left) {
+                        return false;
+                    }
                     let Some(&cell) = self.by_id.get(id) else {
                         continue;
                     };
@@ -1704,6 +1859,7 @@ impl TableStack {
             }
             frontier = next;
         }
+        true
     }
 
     /// §14.8.4.8.3's search along one axis, from a cell towards the first cell of its table.
@@ -1732,7 +1888,9 @@ impl TableStack {
     /// `axis` is which of the two lists is being built: [`HeaderScope::Row`] walks towards the
     /// first column of the cell's own row, [`HeaderScope::Column`] towards the first row of its
     /// own column. [`HeaderScope::Both`] is not an axis and searches nothing — it is what a
-    /// *header* may be scoped to, never a direction.
+    /// *header* may be scoped to, never a direction. The search begins where [`Self::nearest`] says
+    /// the first header is met, everything before it being stepped over. `false` where `left` ran
+    /// out, which each step is counted against.
     ///
     /// **The direction is the grid's rather than the page's**, which is the clause's own reading:
     /// its NOTE says the algorithm "works for languages with different intrinsic directionality of
@@ -1742,46 +1900,43 @@ impl TableStack {
     fn search(
         &self,
         from: usize,
-        axis: HeaderScope,
+        (axis, first): (HeaderScope, usize),
         seen: &mut BTreeSet<usize>,
         out: &mut Vec<usize>,
-    ) {
+        left: &mut usize,
+    ) -> bool {
         let Some(cell) = self.cells.get(from) else {
-            return;
+            return true;
         };
-        let (mut row, mut column) = (cell.place.row, cell.place.column);
+        let mut at = first;
         let mut after_a_header = false;
         loop {
             // "the edge of the table is reached" — which is column zero along a row and row zero
             // down a column, both of them exclusive because the cell itself is not its own header.
-            match axis {
-                HeaderScope::Row if column > 0 => column = column.saturating_sub(1),
-                HeaderScope::Column if row > 0 => row = row.saturating_sub(1),
-                _ => return,
+            let Some(onto) = at.checked_sub(1) else {
+                return true;
+            };
+            if !spend(left) {
+                return false;
             }
-            let found = match self.covering(cell.table, row, column) {
+            let found = match self.covering_along(axis, cell, onto) {
                 Ok(found) => found,
                 // A gap down a column is stepped over whole: a table continued from other pages
                 // has one as long as the rows [`Self::pass`] went by.
                 Err(below) => {
-                    if axis == HeaderScope::Column {
-                        row = below;
-                    }
+                    at = below;
                     continue;
                 }
             };
             let Some(other) = self.cells.get(found) else {
-                return;
+                return true;
             };
             // Step over the whole of the cell that was found rather than over one grid position,
             // so a cell spanning a hundred columns costs one step and is considered once.
-            match axis {
-                HeaderScope::Row => column = other.place.column,
-                _ => row = other.place.row,
-            }
+            at = along(axis, other.place);
             if !other.header {
                 if after_a_header {
-                    return;
+                    return true;
                 }
                 continue;
             }
@@ -1798,8 +1953,7 @@ impl TableStack {
                 out.push(found);
             }
             if let Some(ids) = &other.stated {
-                self.resolve(ids, seen, out);
-                return;
+                return self.resolve(ids, seen, out, left);
             }
         }
     }
@@ -1821,6 +1975,34 @@ impl TableStack {
             Some(&(_, end, _)) => Err(end),
             None => Err(0),
         }
+    }
+}
+
+/// Where a cell begins in the direction a header search goes: its column along a row, its row down
+/// a column.
+const fn along(axis: HeaderScope, place: CellPlacement) -> usize {
+    match axis {
+        HeaderScope::Row => place.column,
+        _ => place.row,
+    }
+}
+
+/// Where a cell begins across the direction a header search goes.
+const fn across(axis: HeaderScope, place: CellPlacement) -> usize {
+    match axis {
+        HeaderScope::Row => place.row,
+        _ => place.column,
+    }
+}
+
+/// Takes one step off `left`, or answers `false` where there is none.
+const fn spend(left: &mut usize) -> bool {
+    match left.checked_sub(1) {
+        Some(rest) => {
+            *left = rest;
+            true
+        }
+        None => false,
     }
 }
 

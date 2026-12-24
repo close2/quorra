@@ -412,15 +412,19 @@ impl ViewState {
     }
 
     /// Table 258's `/Annots` operations a save of this log carries out: `Create` where a person
-    /// added an annotation, and `Modify` where one retyped or moved an annotation the file states
-    /// or a script rewrote one ([`Self::write_scripted_annotations`]), for
+    /// added an annotation, and `Modify` where one retyped or moved an annotation the file states,
+    /// an import replaced the primary of its group, or a script rewrote one ([`Self::write_scripted_annotations`]), for
     /// [`withdrawn_usage_rights`] to ask of a usage rights signature.
     fn annotation_operations(&self) -> Vec<Operation> {
         let mut operations = Vec::new();
         if !self.added.is_empty() {
             operations.push(Operation::AnnotationCreated);
         }
-        if !self.retyped.is_empty() || !self.moved.is_empty() || self.scripts_modify_annotations() {
+        if !self.retyped.is_empty()
+            || !self.moved.is_empty()
+            || !self.regrouped.is_empty()
+            || self.scripts_modify_annotations()
+        {
             operations.push(Operation::AnnotationModified);
         }
         if !self.removed.is_empty() {
@@ -945,13 +949,7 @@ impl ViewState {
             if !free_text && !is_text_note(document, &dict) {
                 continue;
             }
-            dict.insert(Name::new(&b"Contents"[..]), contents_string(text));
-            // Tables 172 and 177 make `/RC` the text a popup shows and a free text appearance is
-            // generated from, and §12.5.6.2's NOTE 1 expects it to say what `/Contents` says; the
-            // producer's rich text says what the person just replaced, so it goes, and its
-            // formatting with it (review 2379-N01, ADR 5560). `/DS` stays: it is the style the
-            // plain text was drawn in.
-            dict.remove("RC");
+            retype(&mut dict, text);
             update.stamp(&mut dict);
             // The person's language where the note's text inherits another (ADR 4958): on the
             // producer's element where it holds this note alone, and around the text its new
@@ -1189,43 +1187,8 @@ impl ViewState {
             update.state_default_font(document);
         }
         for added in &self.added {
-            let mut dict = added.dict.clone();
+            let mut dict = self.addition_as_saved(document, added);
             dict.insert(Name::new(&b"P"[..]), Object::Reference(added.page));
-            // Table 166's `/M`, for [`Update::stamp`]'s reason and at [`Self::write_retypings`]'s
-            // site: an annotation a person made or retyped this viewing session was most recently
-            // modified when the host says it was. An imported one nobody here changed was most
-            // recently modified when its author says, so its own `/M` is written as it came
-            // (review 2379-N03, ADR 7989).
-            if !added.imported || added.retyped {
-                update.stamp(&mut dict);
-            }
-            if !added.imported {
-                // Table 172's `/CreationDate`, "when the annotation was created": a person made it
-                // in this session, and the save is the one instant a host stated (ADR 1160), so it
-                // is the `/M` just written. A later retyping rewrites `/M` and carries this as it
-                // is, which is what keeps "made" apart from "changed" (ADR 9376).
-                if crate::submission::is_markup(document, &dict) {
-                    update.stamp_creation(&mut dict);
-                }
-                if let Some(name) = self.unique_name(document, added) {
-                    dict.insert(
-                        Name::new(&b"NM"[..]),
-                        Object::String(pdf_syntax::text_string::encode_text_string(&name).into()),
-                    );
-                }
-            }
-            // Table 172's `/T`, where the reader named themselves, on what the reader made
-            // (ADR 4175); [`Self::set_annotation_author`] has the clause.
-            // A popup is no markup annotation (Table 171), so the entry is not its to carry.
-            if let Some(author) = self.author.as_deref()
-                && !added.imported
-                && crate::submission::is_markup(document, &dict)
-            {
-                dict.insert(
-                    Name::new(&b"T"[..]),
-                    Object::String(pdf_syntax::text_string::encode_text_string(author).into()),
-                );
-            }
             // A carried annotation may hold a stream elsewhere than its `/AP` — Table 187's `/FS`
             // with its embedded file, Table 188's `/Sound` — and §7.3.8.1 makes every stream an
             // indirect object, so each becomes one before the dictionary is written.
@@ -1274,6 +1237,53 @@ impl ViewState {
         unappeared
     }
 
+    /// What the save states of an annotation added this session: its dictionary, and the entries that
+    /// say who made it, when, and under what name. Its `/P` and its appearance are the file's, and
+    /// [`Self::write_additions`] writes them; a submission states the rest (ADR 10036).
+    pub(crate) fn addition_as_saved(
+        &self,
+        document: &Document,
+        added: &super::Added,
+    ) -> Dictionary {
+        let mut dict = added.dict.clone();
+        // Table 166's `/M`, for [`Update::stamp`]'s reason and at [`Self::write_retypings`]'s
+        // site: an annotation a person made or retyped this viewing session was most recently
+        // modified when the host says it was. An imported one nobody here changed was most
+        // recently modified when its author says, so its own `/M` is written as it came
+        // (review 2379-N03, ADR 7989).
+        if !added.imported || added.retyped {
+            stamp_modified(&mut dict, self.modified);
+        }
+        if !added.imported {
+            // Table 172's `/CreationDate`, "when the annotation was created": a person made it
+            // in this session, and the save is the one instant a host stated (ADR 1160), so it
+            // is the `/M` just written. A later retyping rewrites `/M` and carries this as it
+            // is, which is what keeps "made" apart from "changed" (ADR 9376).
+            if crate::submission::is_markup(document, &dict) {
+                stamp_creation(&mut dict, self.modified);
+            }
+            if let Some(name) = self.unique_name(document, added) {
+                dict.insert(
+                    Name::new(&b"NM"[..]),
+                    Object::String(pdf_syntax::text_string::encode_text_string(&name).into()),
+                );
+            }
+        }
+        // Table 172's `/T`, where the reader named themselves, on what the reader made
+        // (ADR 4175); [`Self::set_annotation_author`] has the clause.
+        // A popup is no markup annotation (Table 171), so the entry is not its to carry.
+        if let Some(author) = self.author.as_deref()
+            && !added.imported
+            && crate::submission::is_markup(document, &dict)
+        {
+            dict.insert(
+                Name::new(&b"T"[..]),
+                Object::String(pdf_syntax::text_string::encode_text_string(author).into()),
+            );
+        }
+        dict
+    }
+
     /// Table 166's `/NM` for an annotation a person added: "a text string uniquely identifying it
     /// among all the annotations on its page", which Annex O's `comment` fragment and a script's
     /// `getAnnot` reach an annotation by (ADR 9376).
@@ -1314,6 +1324,9 @@ impl ViewState {
     /// `comments::placed` puts where a person moved or resized it, its `/AP` as it was and Table
     /// 166's `/M` stamped (ADRs 8126, 8166).
     ///
+    /// A subordinate whose group's primary an import replaced is written again with its `/IRT` at
+    /// the annotation that arrived (ADR 10034).
+    ///
     /// A deletion is the page's `/Annots` written again without the entry — inline in the page or
     /// referenced, each where it is, for [`Self::write_additions`]' reason — and the annotation
     /// marked free, which is §7.5.6's sentence about what an update deletes:
@@ -1337,6 +1350,14 @@ impl ViewState {
             let mut dict = super::comments::placed(document, &dict, *map);
             update.stamp(&mut dict);
             update.put(*annotation, Object::Dictionary(dict));
+        }
+        for (subordinate, primary) in &self.regrouped {
+            let Some(mut dict) = update.current(document, *subordinate) else {
+                continue;
+            };
+            super::comments::answer(&mut dict, *primary);
+            update.stamp(&mut dict);
+            update.put(*subordinate, Object::Dictionary(dict));
         }
         let mut by_page: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
         for (annotation, page) in &self.removed {
@@ -1739,30 +1760,7 @@ impl Update {
     /// Nothing is written where no host has said anything, which is every caller of
     /// [`ViewState::of`] until one does. ADR 1160.
     pub(super) fn stamp(&self, dict: &mut Dictionary) {
-        let Some(at) = self.modified else {
-            return;
-        };
-        dict.insert(
-            Name::new(&b"M"[..]),
-            Object::String(crate::attachment::filing::pdf_date(at).into_bytes().into()),
-        );
-    }
-
-    /// Table 172's `/CreationDate` on an annotation a person made in this session, at the instant
-    /// [`Self::stamp`] writes as its `/M`: the host states one instant, the save's, and the
-    /// annotation was made before it in the same sitting (ADR 9376).
-    ///
-    /// ISO 32000-2 §12.5.6.2, Table 172's row:
-    ///
-    /// > The date and time (7.9.4, "Dates") when the annotation was created.
-    pub(super) fn stamp_creation(&self, dict: &mut Dictionary) {
-        let Some(at) = self.modified else {
-            return;
-        };
-        dict.insert(
-            Name::new(&b"CreationDate"[..]),
-            Object::String(crate::attachment::filing::pdf_date(at).into_bytes().into()),
-        );
+        stamp_modified(dict, self.modified);
     }
 
     /// The same entry on an annotation this update is otherwise writing nothing of.
@@ -2588,6 +2586,43 @@ fn promote_streams(update: &mut Update, value: Object) -> Object {
         ),
         other => other,
     }
+}
+
+/// [`Update::stamp`] at the instant `at`, where a host has stated one.
+pub(super) fn stamp_modified(dict: &mut Dictionary, at: Option<pdf_syntax::Date>) {
+    if let Some(at) = at {
+        dict.insert(
+            Name::new(&b"M"[..]),
+            Object::String(crate::attachment::filing::pdf_date(at).into_bytes().into()),
+        );
+    }
+}
+
+/// Table 172's `/CreationDate` on an annotation a person made in this session, at the instant
+/// [`stamp_modified`] writes as its `/M`: the host states one instant, the save's, and the
+/// annotation was made before it in the same sitting (ADR 9376).
+///
+/// ISO 32000-2 §12.5.6.2, Table 172's row:
+///
+/// > The date and time (7.9.4, "Dates") when the annotation was created.
+fn stamp_creation(dict: &mut Dictionary, at: Option<pdf_syntax::Date>) {
+    if let Some(at) = at {
+        dict.insert(
+            Name::new(&b"CreationDate"[..]),
+            Object::String(crate::attachment::filing::pdf_date(at).into_bytes().into()),
+        );
+    }
+}
+
+/// Has an annotation the file states say `text`, which a person typed over it.
+///
+/// Tables 172 and 177 make `/RC` the text a popup shows and a free text appearance is generated
+/// from, and §12.5.6.2's NOTE 1 expects it to say what `/Contents` says; the producer's rich text
+/// says what the person just replaced, so it goes, and its formatting with it (review 2379-N01, ADR
+/// 5560). `/DS` stays: it is the style the plain text was drawn in.
+pub(super) fn retype(dict: &mut Dictionary, text: &str) {
+    dict.insert(Name::new(&b"Contents"[..]), contents_string(text));
+    dict.remove("RC");
 }
 
 /// Table 166's `/Contents` as a writer states it, with each paragraph break a carriage return.

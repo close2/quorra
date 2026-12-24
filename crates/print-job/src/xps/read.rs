@@ -714,10 +714,16 @@ impl<'a> PageReader<'a> {
             geometry.only(&["x:Key", "FillRule", "Figures"])?;
             let rule = markup::parse_fill_rule(geometry.required("FillRule")?)?;
             let (_, path) = parse_path_data(geometry.required("Figures")?)?;
-            self.resources.insert(
-                geometry.required("x:Key")?.to_owned(),
-                (rule, Arc::new(path)),
-            );
+            let key = geometry.required("x:Key")?.to_owned();
+            // A key names one resource of its dictionary, so the writer stating one twice is a
+            // fault to say and not a last word to take.
+            if self
+                .resources
+                .insert(key.clone(), (rule, Arc::new(path)))
+                .is_some()
+            {
+                return Err(ReadError::Unexpected(format!("a second resource {key}")));
+            }
         }
         Ok(())
     }

@@ -628,11 +628,13 @@ fn a_will_save_script_runs_in_the_worker_and_cannot_refuse_the_save() {
     let mut host = Host::open(document, Level::On);
     assert_eq!(host.worker.spawns(), 0);
     assert_eq!(
-        host.view.run_document_scripts(
-            &host.document,
-            pdf_model::view::DocumentTrigger::WillSave,
-            0
-        ),
+        host.view
+            .run_document_scripts(
+                &host.document,
+                pdf_model::view::DocumentTrigger::WillSave,
+                0
+            )
+            .handed,
         1
     );
     assert_eq!(host.worker.spawns(), 1, "the trigger started the worker");

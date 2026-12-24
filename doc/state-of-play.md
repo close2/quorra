@@ -608,7 +608,9 @@ file and §12.7.8's named page in one take the same route, the named page drawn 
 that asked for it. The question says where the file would open, beside or in place, and a
 replacement relabels its tab and moves the window's path whether or not a password was asked
 (ADR 1335). A prompt a person cancels declines the file with the reason — a jump says so, and a
-named page's references are let go, each widget keeping its own appearance (ADR 1345).
+named page's references are let go, each widget keeping its own appearance (ADR 1345). A document an
+action reaches is asked about its requirements as one a person opens (ADR 10044), and an import's pages
+from a second file at the reader's level when that file comes (ADR 10046).
 **§O.2.1's `ef` is a third
 such value**, `--embedded-documents=refuse|ask|warn|open`, `ask` by default, on the restriction
 menu's third group beside sending a form (ADR 1331). **Every one of Annex O's open parameters is

@@ -15,8 +15,10 @@
     reason = "a test asserts; a failed assertion is the point"
 )]
 
+use pdf_model::restriction::Operation;
 use viewer_core::{
-    Answer, Answered, Command, DocumentId, Event, PointerAction, Purpose, Query, Viewer,
+    Answer, Answered, Command, DocumentId, Event, PointerAction, Purpose, Query, RestrictionLevel,
+    RestrictionPolicy, RestrictionScope, Viewer,
 };
 
 /// The two-revision document.
@@ -38,12 +40,24 @@ fn text_field(value: &str) -> String {
 
 /// The fixture's bytes: a signed first revision and an update restating the text field.
 fn two_revisions() -> Vec<u8> {
+    two_revisions_with("")
+}
+
+/// [`two_revisions`] with `stated` among the catalog's entries.
+fn two_revisions_with(stated: &str) -> Vec<u8> {
+    two_revisions_stating(stated, "")
+}
+
+/// [`two_revisions`] with `stated` among the catalog's entries and `in_trailers` among those of each
+/// revision's trailer.
+fn two_revisions_stating(stated: &str, in_trailers: &str) -> Vec<u8> {
     let content = "BT /F1 12 Tf 20 100 Td (Form) Tj ET";
     let contents_hex = "0".repeat(64);
     let objects = [
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 8 0 R 9 0 R 10 0 R] /SigFlags 3 \
-         /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 7 0 R >> >> >> >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 8 0 R 9 0 R 10 0 R] \
+             /SigFlags 3 /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 7 0 R >> >> >> {stated} >>"
+        ),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
          /Resources << /Font << /F1 7 0 R >> >> /Annots [5 0 R 8 0 R 9 0 R 10 0 R] >>"
@@ -84,8 +98,10 @@ fn two_revisions() -> Vec<u8> {
         out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     out.extend_from_slice(
-        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{first_xref}\n%%EOF\n")
-            .as_bytes(),
+        format!(
+            "trailer\n<< /Size {size} /Root 1 0 R {in_trailers} >>\nstartxref\n{first_xref}\n%%EOF\n"
+        )
+        .as_bytes(),
     );
     // §12.8.1's byte range: everything but the `/Contents` value, delimiters included, up to the
     // end of the first revision's `%%EOF` line.
@@ -113,7 +129,7 @@ fn two_revisions() -> Vec<u8> {
     out.extend_from_slice(
         format!(
             "xref\n0 1\n0000000000 65535 f \n8 1\n{replaced:010} 00000 n \ntrailer\n<< /Size \
-             {size} /Root 1 0 R /Prev {first_xref} >>\nstartxref\n{second_xref}\n%%EOF\n"
+             {size} /Root 1 0 R {in_trailers} /Prev {first_xref} >>\nstartxref\n{second_xref}\n%%EOF\n"
         )
         .as_bytes(),
     );
@@ -287,4 +303,128 @@ fn a_submissions_answer_is_refused_on_a_signed_revision() {
         "{events:?}"
     );
     assert_eq!(shown(&viewer), "Signed", "ADR 3992: no value nobody signed");
+}
+
+/// A signed revision whose §12.11.6 requirements are asked about is opened by the `yes`, and is as
+/// read-only then as one opened at once: it says so, a reset changes nothing, and a document
+/// already open under the same name is not the one marked while the question stands (ADR 10041).
+#[test]
+fn a_signed_revision_opened_after_a_question_is_read_only() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    // Two requirements this program does not meet, priced past §12.11.6's threshold of 100.
+    let asked_about = two_revisions_with(
+        "/Requirements [<< /S /Multimedia /Penalty 60 >> << /S /Markup /Penalty 55 >>]",
+    );
+    for (id, bytes) in [(CURRENT, asked_about), (AS_SIGNED, two_revisions())] {
+        viewer
+            .handle(Command::Open {
+                id,
+                bytes: bytes.into(),
+                password: None,
+                fragment: None,
+            })
+            .for_each(drop);
+    }
+    viewer
+        .handle(Command::Restrict(RestrictionScope::Window(
+            RestrictionPolicy::default().with(Operation::Process, RestrictionLevel::Ask),
+        )))
+        .for_each(drop);
+    let events: Vec<Event> = viewer
+        .handle(Command::OpenSignedRevision {
+            id: AS_SIGNED,
+            of: CURRENT,
+            signature: 0,
+        })
+        .collect();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Asking {
+                document: AS_SIGNED,
+                operation: Operation::Process,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert!(
+        !says_read_only(&events, "signed it"),
+        "nothing is shown as signed yet: {events:?}"
+    );
+    press_the_button(&mut viewer, RESET);
+    assert_eq!(
+        shown(&viewer),
+        "",
+        "the document already open is not a view"
+    );
+
+    let events: Vec<Event> = viewer
+        .handle(Command::Answer {
+            document: AS_SIGNED,
+            proceed: true,
+        })
+        .collect();
+    assert!(says_read_only(&events, "signed it"), "{events:?}");
+    assert_eq!(shown(&viewer), "Signed");
+    let events = press_the_button(&mut viewer, RESET);
+    assert_eq!(shown(&viewer), "Signed", "{events:?}");
+    assert!(says_read_only(&events, "ResetForm"), "{events:?}");
+}
+
+/// An encryption dictionary under the user password `reader`, and the identifier it is keyed on.
+///
+/// ISO 32000-2 §7.6.4.4's Algorithms 3 and 5 at revision 4, over the owner password `keeper`, `/P` -4
+/// and this `/ID`, worked out apart from this program. Table 20's `/StmF` and `/StrF` are the identity,
+/// so the fixture's strings stand in the clear, and Table 25's `/AuthEvent` still asks for the
+/// password before the document opens.
+const LOCKED: &str = "/ID [<7369676e65642d616e642d7368757421> <7369676e65642d616e642d7368757421>] /Encrypt << /Filter /Standard /V 4 /R 4 \
+     /Length 128 /P -4 /StmF /Identity /StrF /Identity \
+     /CF << /StdCF << /CFM /AESV2 /AuthEvent /DocOpen /Length 16 >> >> \
+     /O <b9d3aff3e87e07f31f25cd9e5d94ca433321f329d62dd92b4cbf0bf166731fa3> \
+     /U <23b971825b8f835bcddcbb73eea156e300000000000000000000000000000000> >>";
+
+/// The signed revision of a file its user password opened is shown without another question, as the
+/// signer signed it: the prefix is locked by the same dictionary, and the reader has answered for it
+/// (ADR 10043).
+#[test]
+fn a_signed_revision_of_a_locked_file_opens_by_the_password_the_file_did() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let bytes = two_revisions_stating("", LOCKED);
+    let mut open = |password: Option<&str>| -> Vec<Event> {
+        viewer
+            .handle(Command::Open {
+                id: CURRENT,
+                bytes: bytes.clone().into(),
+                password: password.map(|typed| typed.to_owned().into()),
+                fragment: None,
+            })
+            .collect()
+    };
+    assert!(
+        open(None)
+            .iter()
+            .any(|event| matches!(event, Event::PasswordRequired { .. })),
+        "the file is locked"
+    );
+    open(Some("reader"));
+    assert_eq!(shown(&viewer), "Changed", "the current revision");
+
+    let events: Vec<Event> = viewer
+        .handle(Command::OpenSignedRevision {
+            id: AS_SIGNED,
+            of: CURRENT,
+            signature: 0,
+        })
+        .collect();
+    assert!(says_read_only(&events, "signed it"), "{events:?}");
+    assert!(
+        !events
+            .iter()
+            .any(|event| matches!(event, Event::PasswordRequired { .. })),
+        "{events:?}"
+    );
+    assert_eq!(shown(&viewer), "Signed", "the revision as signed");
+    press_the_button(&mut viewer, RESET);
+    assert_eq!(shown(&viewer), "Signed", "and it is read-only");
 }

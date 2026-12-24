@@ -1228,6 +1228,9 @@ answers in two places"
                 notes,
                 number,
             } => {
+                if operation == pdf_model::restriction::Operation::Process {
+                    self.arrivals.asked_about(document);
+                }
                 let words = viewer_host::asked(operation, &notes);
                 self.put_a_question(
                     crate::app::Pending::Restricted {

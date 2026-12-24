@@ -3,12 +3,12 @@
 
 use super::{
     Artifact, ArtifactKind, AttributeObject, BlockProgression, BlockSpacing, Boundary, Category,
-    CellFacts, CellPlacement, Checked, Child, FieldRole, HeaderScope, ListContinuation, ListEntry,
-    MAX_TABLE_COLUMNS, MappedRole, Nonstandard, Owner, ParentTree, Priority, StandardType,
-    TableGrid, TableStack, TextAlign, TextDecoration, Tree, WritingMode, actual_text,
-    allocation_rectangle, alternate_description, annotation_languages, annotation_rectangles,
-    language, list_predecessors, outside_sequences, table_cell_rectangles,
-    well_formed_language_tag,
+    CellFacts, CellPlacement, Checked, Child, FieldRole, HeadedCells, HeaderScope,
+    ListContinuation, ListEntry, MAX_CELL_HEADERS, MAX_TABLE_COLUMNS, MappedRole, Nonstandard,
+    Owner, ParentTree, Priority, StandardType, TableGrid, TableStack, TextAlign, TextDecoration,
+    Tree, WritingMode, actual_text, allocation_rectangle, alternate_description,
+    annotation_languages, annotation_rectangles, language, list_predecessors, outside_sequences,
+    table_cell_rectangles, well_formed_language_tag,
 };
 use pdf_syntax::{Dictionary, Document, Object};
 use std::collections::BTreeSet;
@@ -3219,6 +3219,7 @@ fn an_element_is_found_by_its_identifier() {
 fn headers_of(rows: &[Vec<(bool, CellFacts)>]) -> Vec<(usize, Vec<usize>)> {
     let mut stack = TableStack::new();
     let mut token = 0usize;
+    let mut stated = BTreeSet::new();
     stack.enter(0, Some(&StandardType::Table), token, CellFacts::default);
     for row in rows {
         token = token.saturating_add(1);
@@ -3231,10 +3232,132 @@ fn headers_of(rows: &[Vec<(bool, CellFacts)>]) -> Vec<(usize, Vec<usize>)> {
                 StandardType::TableData
             };
             stack.enter(2, Some(&kind), token, || facts.clone());
+            if facts.headers.is_some() {
+                stated.insert(token);
+            }
         }
     }
     assert!(!stack.truncated(), "no fixture here is near the bound");
-    stack.headers()
+    let headers = stack.headers();
+    assert!(!headers.cut, "no fixture here is near the bound");
+    let unstated: Vec<usize> = headers
+        .cells
+        .iter()
+        .map(|(token, _)| *token)
+        .filter(|token| !stated.contains(token))
+        .collect();
+    assert_eq!(
+        stack.cells_with_a_header(),
+        HeadedCells {
+            headed: unstated,
+            unread: Vec::new()
+        },
+        "the cells with a header are those a list is answered for"
+    );
+    headers.cells
+}
+
+/// A table of one column, `rows` cells long, of what `kind` says of each row.
+fn column_of(rows: usize, kind: impl Fn(usize) -> StandardType) -> TableStack {
+    let mut stack = TableStack::new();
+    stack.enter(0, Some(&StandardType::Table), 0, CellFacts::default);
+    for row in 0..rows {
+        stack.enter(1, Some(&StandardType::TableRow), row, CellFacts::default);
+        let facts = || CellFacts {
+            scope: Some(HeaderScope::Column),
+            ..cell()
+        };
+        stack.enter(2, Some(&kind(row)), row, facts);
+    }
+    stack
+}
+
+/// §14.8.4.8.3 gives a cell every header of its column above it, so a column of nothing but headers
+/// asks for half the square of its length. The answer stops at [`MAX_CELL_HEADERS`] names and says
+/// so, and a list it gives is the whole of that cell's (ADR 10037).
+#[test]
+fn the_headers_of_a_column_of_headers_are_bounded_and_the_cut_is_said() {
+    let headers = column_of(4000, |_| StandardType::TableHeader).headers();
+    assert!(headers.cut);
+    let named: usize = headers.cells.iter().map(|(_, headers)| headers.len()).sum();
+    assert!(named <= MAX_CELL_HEADERS, "{named}");
+    assert!(named > MAX_CELL_HEADERS / 2, "{named}");
+    for (token, headers) in &headers.cells {
+        assert_eq!(headers.len(), *token, "row {token} has each row above it");
+    }
+}
+
+/// The same length of an ordinary table is answered whole: each cell under one header has that
+/// one, however far above it is.
+#[test]
+fn every_cell_of_a_long_column_names_the_header_at_its_top() {
+    let rows = 100_000;
+    let stack = column_of(rows, |row| match row {
+        0 => StandardType::TableHeader,
+        _ => StandardType::TableData,
+    });
+    let headers = stack.headers();
+    assert!(!headers.cut);
+    assert_eq!(headers.cells.len(), rows - 1);
+    assert!(headers.cells.iter().all(|(_, headers)| headers == &[0]));
+    assert_eq!(stack.cells_with_a_header().headed.len(), rows - 1);
+}
+
+/// A first row of a header and 4094 data cells, each `rows` rows long, beside a column of one data cell
+/// a row. No cell of that column has a neighbour that begins in its own row, so the search from each
+/// steps over all of the first row to its header.
+fn long_steps(rows: usize) -> TableStack {
+    let mut stack = TableStack::new();
+    stack.enter(0, Some(&StandardType::Table), 0, CellFacts::default);
+    stack.enter(1, Some(&StandardType::TableRow), 0, CellFacts::default);
+    let spanning = CellFacts {
+        row_span: rows,
+        scope: Some(HeaderScope::Row),
+        ..cell()
+    };
+    for column in 0..4095 {
+        let kind = match column {
+            0 => StandardType::TableHeader,
+            _ => StandardType::TableData,
+        };
+        stack.enter(2, Some(&kind), column, || spanning.clone());
+    }
+    for row in 1..rows {
+        stack.enter(1, Some(&StandardType::TableRow), row, CellFacts::default);
+        stack.enter(
+            2,
+            Some(&StandardType::TableData),
+            row.saturating_add(10_000),
+            cell,
+        );
+    }
+    stack
+}
+
+/// Each cell of the last column has the header its row begins with (§14.8.4.8.3), 4095 cells away. Past
+/// the bound on the steps, a cell is said to be unread and not to have none, and no list is
+/// given of half its headers (ADR 10045).
+#[test]
+fn a_cell_past_the_bound_on_the_search_is_unread_and_not_without_a_header() {
+    let few = long_steps(100);
+    assert!(!few.truncated() && !few.headers().cut);
+    let headed = few.cells_with_a_header();
+    assert_eq!((headed.headed.len(), headed.unread.len()), (4094 + 99, 0));
+
+    let many = long_steps(1101);
+    assert!(!many.truncated());
+    let cells = many.cells_with_a_header();
+    assert_ne!(cells.unread, [], "the bound falls inside the last column");
+    assert_eq!(cells.headed.len() + cells.unread.len(), 4094 + 1100);
+    let headers = many.headers();
+    assert!(headers.cut);
+    assert!(headers.cells.iter().all(|(_, headers)| headers == &[0]));
+    assert!(
+        headers
+            .cells
+            .iter()
+            .all(|(token, _)| !cells.unread.contains(token))
+    );
 }
 
 /// A cell of one row and one column, with nothing else stated.

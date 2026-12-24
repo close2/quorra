@@ -255,13 +255,13 @@ impl Viewer {
         use crate::notes::{Standing as Worded, restricted};
         use pdf_model::restriction::{Operation, Restriction, Verdict};
 
-        open.view.run_document_scripts(
+        let ran = open.view.run_document_scripts(
             &open.document,
             pdf_model::view::DocumentTrigger::WillPrint,
             open.page_index,
         );
         let before = open.view.activate_form_before_print(&open.document);
-        if before.changed {
+        if ran.changed || before.changed {
             open.stale();
         }
         // XFA 3.3 page 1340's `prePrint`: the form's own validations, over what its `prePrint`

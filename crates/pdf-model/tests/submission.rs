@@ -310,6 +310,96 @@ fn include_annotations_writes_the_markup_ones_with_the_page_each_is_on() {
     );
 }
 
+/// Table 246 has an update "performed just before the submission takes place, in order to capture
+/// all changes made to the document", so bit 8's annotations are the ones the person sees: a
+/// comment deleted this session is not sent, and one moved or rewritten is sent as it is now (ADR
+/// 10036). The last reading is the calibration: with nothing changed both go as the file has them.
+#[test]
+fn include_annotations_sends_what_a_person_left_of_them() {
+    let document =
+        Document::open(pdf_syntax::FileBytes::from(marked_up())).expect("the fixture parses");
+    let object = |number| ObjectId {
+        number,
+        generation: 0,
+    };
+    let sent = |view: &ViewState| {
+        let sent = compose(&document, view, &action(128, ""), None).expect("it is composed");
+        fdf_data(&sent)
+            .annotations
+            .iter()
+            .filter_map(|annotation| annotation.dictionary.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut view = ViewState::of(&document);
+    view.remove_annotation(&document, object(5))
+        .expect("the highlight is deleted");
+    view.move_annotation(&document, object(7), [10.0, 0.0])
+        .expect("the note is moved");
+    assert!(view.set_note_text(&document, object(7), "another note"));
+
+    let left = sent(&view);
+    let [note] = left.as_slice() else {
+        panic!("the deleted highlight is not sent: {left:?}");
+    };
+    let rect: Vec<f64> = note
+        .get("Rect")
+        .and_then(Object::as_array)
+        .expect("a /Rect")
+        .iter()
+        .filter_map(Object::as_number)
+        .collect();
+    assert_eq!(rect, [30.0, 20.0, 50.0, 40.0]);
+    assert_eq!(
+        note.get("Contents").and_then(Object::as_string),
+        Some(&b"another note"[..])
+    );
+
+    let untouched = sent(&ViewState::of(&document));
+    assert_eq!(untouched.len(), 2);
+    assert_eq!(
+        untouched[1].get("Contents").and_then(Object::as_string),
+        Some(&b"a note"[..])
+    );
+}
+
+/// The same of an annotation a person added: what a save says of who made it and when, and the name it
+/// gives it, the submission says too, Table 246's save being the one that comes before it (ADR 10036).
+/// Each expected value is the saved object's.
+#[test]
+fn include_annotations_sends_an_added_one_with_its_author_name_and_dates() {
+    let document =
+        Document::open(pdf_syntax::FileBytes::from(marked_up())).expect("the fixture parses");
+    let mut view = ViewState::of(&document);
+    view.set_modification_time(Some(pdf_syntax::Date {
+        year: 2026,
+        month: 12,
+        day: 24,
+        hour: 10,
+        minute: 0,
+        second: 0,
+        offset: Some(0),
+    }));
+    view.set_annotation_author(Some("Grace".to_owned()));
+    let added = view
+        .add_note(&document, ObjectId::new(3, 0), [100.0, 100.0], "mine")
+        .expect("the note is added");
+    let sent = compose(&document, &view, &action(128, ""), None).expect("it is composed");
+    let sent = fdf_data(&sent);
+    let note = sent
+        .annotations
+        .iter()
+        .filter_map(|annotation| annotation.dictionary.as_ref())
+        .find(|dict| dict.get("Contents").and_then(Object::as_string) == Some(&b"mine"[..]))
+        .expect("the added note is sent");
+    let saved = Document::open(view.save(&document).expect("it saves").bytes).expect("it opens");
+    let saved = saved.get(added);
+    let saved = saved.as_dict().expect("the note is saved");
+    for key in ["T", "NM", "M", "CreationDate"] {
+        assert!(saved.get(key).is_some(), "the save states /{key}");
+        assert_eq!(note.get(key), saved.get(key), "/{key}");
+    }
+}
+
 /// §12.7.6.2's Table 240 bit 11, which narrows bit 8 by a name this program cannot learn:
 ///
 /// > If set, it shall include only those markup annotations whose T entry … matches the name of

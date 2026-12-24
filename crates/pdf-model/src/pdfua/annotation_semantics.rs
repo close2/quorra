@@ -217,7 +217,11 @@ fn descriptions(
         contents.as_string(),
         alt.as_ref().and_then(Object::as_string),
     ) {
-        (Some(contents), Some(alt)) => contents != alt,
+        // Both are text strings, so what the two state is their characters: §7.9.2.2 lets one text
+        // be written in any of three encodings (ADR 10038).
+        (Some(contents), Some(alt)) => {
+            contents != alt && pdf_syntax::text_string(contents) != pdf_syntax::text_string(alt)
+        }
         _ => false,
     };
     breach(

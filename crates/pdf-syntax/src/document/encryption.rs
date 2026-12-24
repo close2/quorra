@@ -7,10 +7,8 @@ use std::collections::{BTreeSet, HashSet};
 use std::sync::{Arc, OnceLock, RwLock};
 use std::thread::ThreadId;
 
-use super::{Document, read, write};
-use crate::crypt::{
-    Encryption, Method, Permissions, RecipientKey, StreamFilter, UnboundPermissions,
-};
+use super::{Credentials, Document, read, write};
+use crate::crypt::{Encryption, Method, Permissions, StreamFilter, UnboundPermissions};
 use crate::error::{SyntaxError, SyntaxResult};
 use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 use crate::shared_bytes::SharedBytes;
@@ -27,6 +25,41 @@ enum Metadata {
     Written(Option<ObjectId>),
 }
 
+/// How deep [`same_value`] follows an encryption dictionary: `/CF`, a crypt filter in it, and that
+/// filter's `/Recipients` array with its strings (ISO 32000-2 §7.6.6's Tables 20, 25 and 27), and one
+/// more.
+const NESTED_IN_ENCRYPT: usize = 5;
+
+/// Whether two objects of two documents state one value, their references followed in each.
+///
+/// A value nested past `depth` is not looked at and answers `false`.
+fn same_value(one: (&Document, &Object), other: (&Document, &Object), depth: usize) -> bool {
+    let Some(below) = depth.checked_sub(1) else {
+        return false;
+    };
+    let (first, second) = (one.0.resolve(one.1), other.0.resolve(other.1));
+    let nested =
+        |mine: &Object, theirs: &Object| same_value((one.0, mine), (other.0, theirs), below);
+    match (&first, &second) {
+        (Object::Dictionary(mine), Object::Dictionary(theirs)) => {
+            mine.iter().count() == theirs.iter().count()
+                && mine.iter().all(|(key, value)| {
+                    theirs
+                        .iter()
+                        .any(|(named, stated)| named == key && nested(value, stated))
+                })
+        }
+        (Object::Array(mine), Object::Array(theirs)) => {
+            mine.len() == theirs.len()
+                && mine
+                    .iter()
+                    .zip(theirs.iter())
+                    .all(|(mine, theirs)| nested(mine, theirs))
+        }
+        (mine, theirs) => mine == theirs,
+    }
+}
+
 impl Document {
     /// Reads the trailer's `/Encrypt` entry and derives the file encryption key.
     ///
@@ -35,13 +68,10 @@ impl Document {
     /// reads. Anything else loaded along the way is dropped from the cache afterwards,
     /// because it was read before there was a key.
     ///
-    /// `password` opens a standard handler's document (§7.6.4) and `recipient` a public-key
-    /// handler's (§7.6.5); each handler reads the one that is its own.
-    pub(super) fn authenticate(
-        &mut self,
-        password: &str,
-        recipient: Option<&RecipientKey>,
-    ) -> SyntaxResult<()> {
+    /// A password opens a standard handler's document (§7.6.4) and a recipient a public-key
+    /// handler's (§7.6.5); each handler reads the one that is its own. The key of another
+    /// revision of the file opens either, where that one is encrypted as this one is.
+    pub(super) fn authenticate(&mut self, credentials: Credentials<'_>) -> SyntaxResult<()> {
         let Some(entry) = self.trailer().get("Encrypt").cloned() else {
             return Ok(());
         };
@@ -115,9 +145,21 @@ impl Document {
                 crate::repair::Site::WholeFile,
             );
         }
-        let encryption = Encryption::new(&dict, &id_first, password, recipient, &|object| {
-            self.resolve(object)
-        })?;
+        let (password, recipient) = match credentials {
+            Credentials::Password(password) => (password, None),
+            Credentials::Recipient(recipient) => ("", Some(recipient)),
+            Credentials::KeyOf(_) => ("", None),
+        };
+        let encryption = match credentials {
+            Credentials::KeyOf(open) => open.key_for(self, &dict, &id_first),
+            _ => None,
+        };
+        let encryption = match encryption {
+            Some(encryption) => encryption,
+            None => Encryption::new(&dict, &id_first, password, recipient, &|object| {
+                self.resolve(object)
+            })?,
+        };
         // Tables 20 and 21: a `/V` and `/R` the tables do not pair, read by the revision's own
         // rule (ADR 3985).
         if encryption.pairing_repaired() {
@@ -138,6 +180,28 @@ impl Document {
         self.key_hashed_no_identifier = id_unstated && standard && matches!(revision, Some(2..=4));
         self.encryption = Some(encryption);
         Ok(())
+    }
+
+    /// This document's key and filters for `revision`, another state of the file whose
+    /// encryption dictionary is `dict` and whose first identifier is `id_first`, or `None` where it
+    /// is not encrypted as this one is.
+    ///
+    /// The two dictionaries are compared with what their references name in each state, since an
+    /// update may write a crypt filter again under the number the dictionary gives.
+    fn key_for(&self, revision: &Self, dict: &Dictionary, id_first: &[u8]) -> Option<Encryption> {
+        let encryption = self.encryption.as_ref()?;
+        let entry = self.resolve(self.trailer().get("Encrypt")?);
+        let ids = self.get_key(self.trailer(), "ID");
+        let first = ids.as_array().and_then(<[Object]>::first);
+        let first = first.map_or(Object::Null, |item| self.resolve(item));
+        // not a repair: a file that states no identifier is hashed with none, as `authenticate`
+        // hashes it and logs it.
+        let same_identifier = first.as_string().unwrap_or_default() == id_first;
+        let same = |(mine, theirs): (&Object, &Object)| {
+            same_value((self, mine), (revision, theirs), NESTED_IN_ENCRYPT)
+        };
+        (same_identifier && same((&entry, &Object::Dictionary(dict.clone()))))
+            .then(|| encryption.clone())
     }
 
     /// Table 22's access permissions, or `None` when the document is not encrypted.

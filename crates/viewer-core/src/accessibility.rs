@@ -1408,7 +1408,9 @@ fn gather(
     );
     cut.table_rows |= counting.unplaced;
     // §14.8.4.8.3's headers, once the whole tree has been seen — see `Gathered::headers`.
-    for (token, headers) in tables.headers() {
+    let headers = tables.headers();
+    cut.cell_headers |= headers.cut || tables.truncated();
+    for (token, headers) in headers.cells {
         if let Some((_, entry)) = out.get_mut(token) {
             entry.headers = headers;
         }

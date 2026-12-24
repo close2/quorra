@@ -792,3 +792,71 @@ fn a_revision_6_perms_block_that_does_not_verify_opens_under_p_as_written() {
         );
     }
 }
+
+/// §7.5.6 leaves the bytes before an update as they were, so the revision before one is the file's
+/// first bytes, encrypted as the file is, and the key that opened the file opens it. The plaintext is
+/// the source's, and the update is not in it.
+#[test]
+fn an_earlier_revision_opens_by_the_key_of_the_file_it_is_part_of() {
+    let source = open(source_bytes());
+    let first = protect_simple(&source, "reader", "keeper");
+    let opened = Document::open_with_password(first.clone(), Limits::DEFAULT, "reader")
+        .expect("the user password opens the file");
+    let mut annotation = opened
+        .get(ObjectId::new(6, 0))
+        .as_dict()
+        .cloned()
+        .expect("object 6 is the annotation");
+    annotation.insert(
+        Name::new(b"Contents".to_vec()),
+        Object::String(b"a later note".to_vec().into()),
+    );
+    let updated = pdf_syntax::write::incremental_update(
+        &opened,
+        &std::collections::BTreeMap::from([(ObjectId::new(6, 0), Object::Dictionary(annotation))]),
+    )
+    .expect("the update is written");
+    let current = Document::open_with_password(updated.clone(), Limits::DEFAULT, "reader")
+        .expect("the updated file opens");
+    let note = |document: &Document| {
+        document
+            .get(ObjectId::new(6, 0))
+            .as_dict()
+            .map(|dict| string_of(dict, "Contents"))
+    };
+    assert_eq!(note(&current).as_deref(), Some(&b"a later note"[..]));
+
+    let prefix = updated
+        .get(..first.len())
+        .expect("the update is appended")
+        .to_vec();
+    assert!(
+        matches!(
+            Document::open(prefix.clone()),
+            Err(SyntaxError::PasswordRequired)
+        ),
+        "the revision is as locked as the file is"
+    );
+    let revision = current
+        .open_revision(prefix)
+        .expect("what opened the file opens its first revision");
+    assert_eq!(note(&revision).as_deref(), Some(&b"a secret note"[..]));
+    assert_eq!(
+        page_content(&revision),
+        b"0 0 1 rg 10 10 50 50 re f\n".to_vec()
+    );
+}
+
+/// Bytes encrypted some other way are no revision of this file, and its key opens none of them.
+#[test]
+fn a_file_encrypted_another_way_is_not_opened_by_this_ones_key() {
+    let source = open(source_bytes());
+    let written = protect_simple(&source, "reader", "keeper");
+    let opened = Document::open_with_password(written, Limits::DEFAULT, "reader")
+        .expect("the user password opens the file");
+    let other = protect_simple(&source, "another", "keeper");
+    assert!(matches!(
+        opened.open_revision(other),
+        Err(SyntaxError::PasswordRequired)
+    ));
+}

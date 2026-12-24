@@ -691,6 +691,7 @@ extern "C" {
 #define QUORRA_STRUCTURE_CUT_OPTIONS    32u  /* the page's choice fields: options past 65536 left out */
 #define QUORRA_STRUCTURE_CUT_TABLE_ROWS 64u  /* a long table's later cells state no row or column */
 #define QUORRA_STRUCTURE_CUT_FIELD_TEXT 128u /* the page's fields: text past 1048576 bytes left out */
+#define QUORRA_STRUCTURE_CUT_CELL_HEADERS 256u /* table cells after 131072 headers name none */
 
 /* Which order quorra_structure_drawn's text is in. NONE is a page its structure reaches, a page not
  * yet read, or one that drew no text; PAGE_CONTENT is §14.8.2.5.1's order of the content stream;
@@ -1178,9 +1179,9 @@ int32_t quorra_restrict(quorra_viewer *viewer, uint32_t level, quorra_events **e
  * left where this caller last put them. */
 int32_t quorra_restrict_operation(quorra_viewer *viewer, uint32_t operation, uint32_t level,
                        quorra_events **events);
-/* The same for the open document alone, which the window's policy cannot express: a level set to
+/* The same for the focused document alone, which the window's policy cannot express: a level set to
  * catch one file catches every file opened afterwards. QUORRA_RESTRICT_INHERIT gives the operation
- * back to the window. Every departure is forgotten when a document is opened. */
+ * back to the window. A document's departures are forgotten when it is closed or opened again. */
 int32_t quorra_restrict_document_operation(quorra_viewer *viewer, uint32_t operation,
                        uint32_t level, quorra_events **events);
 /* A person pressed copy: §7.6.4.2 bit 5, asked as an operation and not as a readback. The text

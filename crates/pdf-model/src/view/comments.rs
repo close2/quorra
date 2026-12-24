@@ -593,16 +593,33 @@ impl ViewState {
     }
 
     /// [`Self::remove_annotation`] for an annotation an import puts another in the place of: what
-    /// answers it goes, and its group stays, since the one that arrives under its name is what
-    /// stands in the group (ADR 9912).
+    /// replies to it goes, and its group stays, since the one that arrives under its name is what
+    /// stands in the group (ADR 9912). The subordinates that named it as their primary are in
+    /// [`Taking::staying`], for [`Self::regroup`] once the arriving annotation has its object.
     pub(super) fn replace_annotation(
         &mut self,
         document: &Document,
         annotation: ObjectId,
-    ) -> Result<Vec<ObjectId>, RearrangeRefusal> {
-        let (page, gone) = self.replacing(document, annotation)?;
-        self.take_away(page, &gone);
-        Ok(gone)
+    ) -> Result<Taking, RearrangeRefusal> {
+        let taking = self.replacing(document, annotation)?;
+        self.take_away(taking.page, &taking.gone);
+        Ok(taking)
+    }
+
+    /// Points each of `subordinates`, which are on the page, at `primary`, the annotation an import put
+    /// in the place of the one they were subordinate to.
+    ///
+    /// ISO 32000-2 §12.5.6.2 has a subordinate's `/IRT` refer to the group's primary, and the one
+    /// it referred to is no longer in the document (ADR 10034).
+    pub(super) fn regroup(&mut self, subordinates: &[ObjectId], primary: ObjectId) {
+        let mut stated: HashSet<ObjectId> = subordinates.iter().copied().collect();
+        for added in &mut self.added {
+            if stated.remove(&added.id) {
+                answer(&mut added.dict, primary);
+            }
+        }
+        self.regrouped
+            .extend(stated.into_iter().map(|id| (id, primary)));
     }
 
     /// Forgets those of `gone` this session added and marks the others deleted from `page`.
@@ -614,6 +631,7 @@ impl ViewState {
                 self.removed.insert(*id, page);
             }
             self.moved.remove(id);
+            self.regrouped.remove(id);
             self.retyped.remove(id);
         }
     }
@@ -631,6 +649,7 @@ impl ViewState {
         annotation: ObjectId,
     ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
         self.taking(document, annotation, Reach::Group)
+            .map(|taking| (taking.page, taking.gone))
     }
 
     /// What [`Self::replace_annotation`] would delete, asked without deleting anything.
@@ -642,7 +661,7 @@ impl ViewState {
         &self,
         document: &Document,
         annotation: ObjectId,
-    ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
+    ) -> Result<Taking, RearrangeRefusal> {
         self.taking(document, annotation, Reach::Itself)
     }
 
@@ -652,7 +671,7 @@ impl ViewState {
         document: &Document,
         annotation: ObjectId,
         reach: Reach,
-    ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
+    ) -> Result<Taking, RearrangeRefusal> {
         let (page, dict) = self.located(document, annotation)?;
         match subtype(document, &dict).as_deref() {
             Some(b"Popup") => return Err(RearrangeRefusal::Popup),
@@ -660,18 +679,30 @@ impl ViewState {
             _ => {}
         }
         let seen = self.seen_on_page(document, page);
-        let whole = match reach {
-            Reach::Itself => vec![annotation],
-            Reach::Group => group_of(document, &seen, annotation),
+        let (whole, subordinates) = match reach {
+            Reach::Itself => (
+                vec![annotation],
+                subordinates_of(document, &seen, annotation),
+            ),
+            Reach::Group => (group_of(document, &seen, annotation), Vec::new()),
         };
-        let gone = taken_along(document, &seen, whole);
+        let gone = taken_along(document, &seen, whole, &subordinates);
         if gone
             .iter()
             .any(|id| self.filed.iter().any(|filed| filed.annotation == Some(*id)))
         {
             return Err(RearrangeRefusal::Filed);
         }
-        Ok((page, gone))
+        let taken: HashSet<ObjectId> = gone.iter().copied().collect();
+        let staying = subordinates
+            .into_iter()
+            .filter(|id| !taken.contains(id))
+            .collect();
+        Ok(Taking {
+            page,
+            gone,
+            staying,
+        })
     }
 
     /// The annotations of the page `page` names, as this session shows them.
@@ -849,15 +880,16 @@ impl ViewState {
         self.moved.get(&annotation).copied()
     }
 
-    /// Forgets every deletion and every move of an annotation the file states: the fourth of the
-    /// clears a replay starts from, beside [`Self::clear_all_additions`].
+    /// Forgets every deletion, every move and every new primary of an annotation the file states:
+    /// the fourth of the clears a replay starts from, beside [`Self::clear_all_additions`].
     pub fn clear_all_rearrangements(&mut self) {
         self.removed.clear();
         self.moved.clear();
+        self.regrouped.clear();
     }
 
     /// One of the page's annotations as this session shows it: `None` where a person deleted it,
-    /// and moved where they moved it. What every reader of the page's annotations as a person sees
+    /// moved where they moved it, and with the primary an import gave its group. What every reader of the page's annotations as a person sees
     /// them goes through, so that a deleted one is neither drawn nor pressed.
     pub(crate) fn as_shown<'a>(
         &self,
@@ -871,10 +903,14 @@ impl ViewState {
         if self.removed.contains_key(&id) {
             return None;
         }
-        Some(match self.moved.get(&id) {
+        let mut shown = match self.moved.get(&id) {
             Some(map) => std::borrow::Cow::Owned(placed(document, dict, *map)),
             None => std::borrow::Cow::Borrowed(dict),
-        })
+        };
+        if let Some(primary) = self.regrouped.get(&id) {
+            answer(shown.to_mut(), *primary);
+        }
+        Some(shown)
     }
 
     /// One annotation named by its object, as this session shows it: the dictionary of one a person
@@ -919,6 +955,21 @@ impl ViewState {
             .ok_or(RearrangeRefusal::NotOnAPage)?;
         Ok((page, dict))
     }
+}
+
+/// What a deletion, or a replacement, does to the page it is on.
+pub(super) struct Taking {
+    /// The page.
+    page: ObjectId,
+    /// The annotations that go, the one named first.
+    pub(super) gone: Vec<ObjectId>,
+    /// The subordinates of the annotation a replacement takes away, which stay in its group.
+    pub(super) staying: Vec<ObjectId>,
+}
+
+/// Has the annotation `dict` states answer `to`: Table 172's `/IRT`, its `/RT` left as it is.
+pub(super) fn answer(dict: &mut Dictionary, to: ObjectId) {
+    dict.insert(Name::new(&b"IRT"[..]), Object::Reference(to));
 }
 
 /// How much of a group a deletion is of.
@@ -968,11 +1019,7 @@ fn group_of(
         else {
             continue;
         };
-        if document
-            .get_key(dict, "RT")
-            .as_name()
-            .is_some_and(|name| name.as_bytes() == b"Group")
-        {
+        if is_subordinate(document, dict) {
             grouped.entry(with).or_default().push(*id);
             grouped.entry(*id).or_default().push(with);
         }
@@ -980,9 +1027,38 @@ fn group_of(
     followed(vec![annotation], grouped)
 }
 
+/// Whether an annotation's `/IRT` puts it in a group rather than in a thread: Table 172's `/RT` of
+/// `Group`, its default being `R`.
+fn is_subordinate(document: &Document, dict: &Dictionary) -> bool {
+    document
+        .get_key(dict, "RT")
+        .as_name()
+        .is_some_and(|name| name.as_bytes() == b"Group")
+}
+
+/// The markup annotations of `seen` that name `primary` as the primary annotation of their group.
+fn subordinates_of(
+    document: &Document,
+    seen: &[(ObjectId, Dictionary)],
+    primary: ObjectId,
+) -> Vec<ObjectId> {
+    seen.iter()
+        .filter(|(id, dict)| {
+            *id != primary
+                && dict.get("IRT").and_then(Object::as_reference) == Some(primary)
+                && is_subordinate(document, dict)
+                && crate::submission::is_markup(document, dict)
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
 /// `whole`, and every annotation of `seen` a deletion of it takes along, each once: the markup
 /// annotations whose `/IRT` names one already taken, those whose `/Parent` does, and those one
 /// already taken names as its `/Popup`.
+///
+/// The `/IRT` of one in `staying` is not followed: it says which group the annotation is in, and
+/// that group stays though its primary is replaced (ADR 10034).
 ///
 /// The page is read once into an index of what each annotation takes, and the index is followed
 /// from `whole`, so the work is one step for each of those three entries however the thread is
@@ -991,12 +1067,15 @@ fn taken_along(
     document: &Document,
     seen: &[(ObjectId, Dictionary)],
     whole: Vec<ObjectId>,
+    staying: &[ObjectId],
 ) -> Vec<ObjectId> {
+    let staying: HashSet<ObjectId> = staying.iter().copied().collect();
     let on_the_page: HashSet<ObjectId> = seen.iter().map(|(id, _)| *id).collect();
     let mut followers: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
     for (id, dict) in seen {
         let named = |key: &str| dict.get(key).and_then(Object::as_reference);
-        let answers = named("IRT").filter(|_| crate::submission::is_markup(document, dict));
+        let answers = named("IRT")
+            .filter(|_| crate::submission::is_markup(document, dict) && !staying.contains(id));
         for owner in [answers, named("Parent")].into_iter().flatten() {
             followers.entry(owner).or_default().push(*id);
         }

@@ -1379,7 +1379,12 @@ pub trait NativeWindow {
                 operation,
                 notes,
                 number,
-            } => self.ask_whether_to_proceed(document, operation, &notes, number),
+            } => {
+                if operation == pdf_model::restriction::Operation::Process {
+                    self.state_mut().arrivals.asked_about(document);
+                }
+                self.ask_whether_to_proceed(document, operation, &notes, number);
+            }
             Event::AskingToRunScripts {
                 document,
                 script,
@@ -3585,16 +3590,7 @@ pub trait NativeWindow {
                 return;
             };
             let id = arriving.id;
-            let open = match arriving.signed() {
-                Some((of, signature)) => Ok(Command::OpenSignedRevision { id, of, signature }),
-                None => arriving.bytes().map(|bytes| Command::Open {
-                    id,
-                    bytes,
-                    password: None,
-                    fragment: arriving.named.fragment.clone(),
-                }),
-            };
-            match open {
+            match arriving.opening(None) {
                 Ok(open) => {
                     self.dispatch(open);
                     return;
@@ -3619,27 +3615,24 @@ pub trait NativeWindow {
             self.state_mut().arrivals.keep_typed(password);
             return;
         }
-        let Some((id, bytes, fragment)) = self.state().arrivals.current().map(|arriving| {
-            (
-                arriving.id,
-                arriving.bytes(),
-                arriving.named.fragment.clone(),
-            )
-        }) else {
+        let Some(id) = self.state().arrivals.current().map(|arriving| arriving.id) else {
             return;
         };
         self.state_mut().kept.keep(id, &password);
-        match bytes {
-            Ok(bytes) => {
+        let Some(open) = self
+            .state()
+            .arrivals
+            .current()
+            .map(|arriving| arriving.opening(Some(password)))
+        else {
+            return;
+        };
+        match open {
+            Ok(open) => {
                 if self.state().arrivals.current_takes_the_front() {
                     self.leave_the_fields();
                 }
-                self.dispatch(Command::Open {
-                    id,
-                    bytes,
-                    password: Some(password),
-                    fragment,
-                });
+                self.dispatch(open);
             }
             Err(refusal) => {
                 self.say(&refusal.to_string());

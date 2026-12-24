@@ -384,6 +384,18 @@ struct Hold {
     locked: Box<interact::Locked>,
 }
 
+/// How a document that has been read was reached. One an action named, either way, may not take
+/// unsaved edits with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Route {
+    /// A host named it.
+    Host,
+    /// An action named it, and a host opened it with the password it asked for.
+    LinkAfterPassword,
+    /// An action reached it, and it replaces the document it was reached from or opens beside that.
+    Link,
+}
+
 /// A document read whose processing §12.11.6's question is about.
 #[derive(Debug)]
 struct Arriving {
@@ -391,9 +403,10 @@ struct Arriving {
     open: Open,
     /// Annex O's fragment it was opened with.
     fragment: Option<String>,
-    /// Whether an action named the file, so that it may not take unsaved edits with it.
-    by_link: bool,
-    /// What is said of the place the action named, once the document opens there.
+    /// How it was reached, which is how it is opened.
+    route: Route,
+    /// What is said once the document opens: of the place the action named, or of the signature
+    /// whose signed revision it is.
     placed: Option<String>,
     /// What [`Command::Reopened`] said of it: whether it was presented before, and the answer about
     /// its scripts.
@@ -404,11 +417,11 @@ struct Arriving {
 
 impl Arriving {
     /// `open`, of which nothing was said since it was read.
-    fn of(open: Open, fragment: Option<&str>, by_link: bool, placed: Option<String>) -> Self {
+    fn of(open: Open, fragment: Option<&str>, route: Route, placed: Option<String>) -> Self {
         Self {
             open,
             fragment: fragment.map(str::to_owned),
-            by_link,
+            route,
             placed,
             reopened: None,
             view: None,
@@ -1087,6 +1100,18 @@ impl Viewer {
                 declined,
             } => self.declined(document, page, declined, events),
         }
+    }
+
+    /// What the focused document departs from the window's levels in, as
+    /// [`crate::RestrictionScope::Document`] last set it; nothing where none is focused.
+    ///
+    /// For a host that is told of one operation at a time: the command carries every departure of
+    /// the document, and a copy the host kept would be of the document it last set and not of the
+    /// one now in front.
+    #[must_use]
+    pub fn departures(&self) -> crate::RestrictionOverride {
+        self.focused()
+            .map_or(crate::RestrictionOverride::NONE, |open| open.restrictions)
     }
 
     /// The focused document, where one is focused and open.

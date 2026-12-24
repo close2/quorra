@@ -13,8 +13,12 @@
 //! made from an action whose own file was never opened — because a test that only wanted an
 //! answer would pass on the document staying where it was.
 
+use pdf_model::restriction::Operation;
 use std::fmt::Write as _;
-use viewer_core::{Command, DocumentId, Event, Purpose, Viewer};
+use viewer_core::{
+    Command, DocumentId, Event, Purpose, RestrictionLevel, RestrictionPolicy, RestrictionScope,
+    Viewer,
+};
 
 /// The document under test.
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -860,10 +864,7 @@ fn a_question_about_another_file_leaves_the_open_document_open() {
         let mut viewer = asked_over_an_edit("/NewWindow false");
         viewer
             .handle(Command::Restrict(RestrictionScope::Window(
-                RestrictionPolicy::default().with(
-                    pdf_model::restriction::Operation::Process,
-                    RestrictionLevel::Ask,
-                ),
+                RestrictionPolicy::default().with(Operation::Process, RestrictionLevel::Ask),
             )))
             .for_each(drop);
         let asked = open_with(&mut viewer, demanding.to_vec(), None);
@@ -984,4 +985,89 @@ fn a_document_reached_by_an_action_goes_on_to_no_further_document() {
     }
     let mut viewer = Viewer::new(400, 400, 1.0);
     assert!(asks(&open_with(&mut viewer, onward, None)));
+}
+
+/// [`opening_with`]'s document, stating two requirements this program does not meet, priced past
+/// §12.11.6's threshold of 100.
+fn demanding() -> Vec<u8> {
+    opening_with(&format!(
+        "{URI_THEN_LAST} /Requirements [<< /S /Multimedia /Penalty 60 >> << /S /Markup /Penalty 55 >>]"
+    ))
+}
+
+/// The document [`asked`] opens, with its link followed at `level` for processing a document.
+fn asked_at(level: RestrictionLevel) -> Viewer {
+    let (mut viewer, _) = asked(REMOTE);
+    viewer
+        .handle(Command::Restrict(RestrictionScope::Window(
+            RestrictionPolicy::default().with(Operation::Process, level),
+        )))
+        .for_each(drop);
+    viewer
+}
+
+/// ISO 32000-2 §12.11.6 has requirements evaluated before any script of the document runs, and
+/// where they cannot be met, "the processing of the document shall not continue". The reader's level
+/// for that is asked of a document a link opens as of one a person opens: refused, nothing of it
+/// is performed and the document holding the link stays (ADR 10044).
+#[test]
+fn a_document_a_link_opens_is_refused_where_the_reader_refuses_its_requirements() {
+    let mut viewer = asked_at(RestrictionLevel::On);
+    let events = supplied(&mut viewer, demanding());
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            Event::Refused {
+                document: DOCUMENT,
+                operation: Operation::Process,
+                ..
+            }
+        )),
+        "{events:?}"
+    );
+    assert!(opened(&events).is_empty(), "{events:?}");
+    assert!(uris(&events).is_empty(), "{events:?}");
+    assert!(
+        !notes(&events).iter().any(|note| note.contains("opened")),
+        "nothing says that it opened: {events:?}"
+    );
+    assert_eq!(page_shown(&viewer), Some(0), "the document with the link");
+}
+
+/// At *ask* it waits for the answer: a no leaves the document holding the link, and a yes opens the
+/// other at the place the link names and performs its open action then.
+#[test]
+fn a_document_a_link_opens_waits_for_the_readers_answer_about_its_requirements() {
+    for proceed in [false, true] {
+        let mut viewer = asked_at(RestrictionLevel::Ask);
+        let events = supplied(&mut viewer, demanding());
+        assert!(
+            events.iter().any(|event| matches!(
+                event,
+                Event::Asking {
+                    document: DOCUMENT,
+                    operation: Operation::Process,
+                    ..
+                }
+            )),
+            "{events:?}"
+        );
+        assert!(
+            opened(&events).is_empty() && uris(&events).is_empty(),
+            "{events:?}"
+        );
+        let events: Vec<Event> = viewer
+            .handle(Command::Answer {
+                document: DOCUMENT,
+                proceed,
+            })
+            .collect();
+        assert_eq!(opened(&events).len(), usize::from(proceed), "{events:?}");
+        assert_eq!(uris(&events).len(), usize::from(proceed), "{events:?}");
+        assert_eq!(
+            page_shown(&viewer),
+            Some(if proceed { 2 } else { 0 }),
+            "the page the go-to names, or the one the link was followed from"
+        );
+    }
 }

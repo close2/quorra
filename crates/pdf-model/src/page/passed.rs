@@ -79,6 +79,15 @@ pub(super) struct Run {
     pub(super) visits: usize,
 }
 
+impl Run {
+    /// No entry passed.
+    const NONE: Self = Self {
+        entries: 0,
+        pages: 0,
+        visits: 0,
+    };
+}
+
 /// The notes of one document's page tree. See the module's documentation.
 #[derive(Debug, Default)]
 pub(super) struct Passed {
@@ -170,14 +179,9 @@ impl Passed {
     ///
     /// The sums never fall, so the run's end is found by halving.
     pub(super) fn run(&self, place: Place, from: usize, remaining: usize, visits: usize) -> Run {
-        const NONE: Run = Run {
-            entries: 0,
-            pages: 0,
-            visits: 0,
-        };
         let kept = self.kept();
         let Some(entries) = kept.nodes.get(place.0) else {
-            return NONE;
+            return Run::NONE;
         };
         let next_walked = entries.walked.partition_point(|&walked| walked < from);
         let end = entries
@@ -187,7 +191,7 @@ impl Passed {
             // not a repair: how far this reader's own notes go.
             .unwrap_or(entries.through.len());
         let Some(ahead) = entries.through.get(from..end) else {
-            return NONE;
+            return Run::NONE;
         };
         let before = from
             .checked_sub(1)
@@ -206,7 +210,7 @@ impl Passed {
             pages <= remaining && charged <= visits
         });
         let Some(last) = passed.checked_sub(1).and_then(|last| ahead.get(last)) else {
-            return NONE;
+            return Run::NONE;
         };
         let (pages, visits) = since(last);
         Run {
@@ -252,9 +256,74 @@ impl Passed {
     }
 }
 
+/// One lookup's way along the `/Kids` of one node: what it passes by the notes, and what it reads
+/// itself and leaves noted.
+///
+/// Other lookups note entries of the same node meanwhile, so a run can end further on than the notes
+/// reached when this lookup began. **What it read is therefore filed from the entry the first of it
+/// stands at**, which no other lookup can move, and not from where the notes ended (ADR 10042).
+#[derive(Debug)]
+pub(super) struct Passing<'a> {
+    passed: &'a Passed,
+    /// The node's place, or `None` where the notes were full.
+    place: Option<Place>,
+    /// How many entries were noted as this lookup began. Past them it reads, so that what it reads
+    /// is one stretch.
+    noted: usize,
+    /// The entry `fresh` begins at.
+    first: usize,
+    /// What passing the entries from `first` on did.
+    fresh: Vec<Step>,
+}
+
+impl<'a> Passing<'a> {
+    pub(super) fn begin(passed: &'a Passed, place: Option<Place>) -> Self {
+        Self {
+            passed,
+            place,
+            noted: place.map_or(0, |place| passed.noted(place)),
+            first: 0,
+            fresh: Vec::new(),
+        }
+    }
+
+    /// [`Passed::run`] from entry `at`, and nothing past what was noted as this lookup began.
+    pub(super) fn run(&self, at: usize, remaining: usize, visits: usize) -> Run {
+        match self.place {
+            Some(place) if at < self.noted => self.passed.run(place, at, remaining, visits),
+            _ => Run::NONE,
+        }
+    }
+
+    /// Takes down what reading entry `at` did, where the notes did not hold it already.
+    pub(super) fn read(&mut self, at: usize, step: Step) {
+        if at < self.noted {
+            return;
+        }
+        if self.fresh.is_empty() {
+            self.first = at;
+        }
+        self.fresh.push(step);
+    }
+
+    /// Leaves what was read in the notes.
+    pub(super) fn finish(self) {
+        if let Some(place) = self.place
+            && !self.fresh.is_empty()
+        {
+            self.passed.note(place, self.first, &self.fresh);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MOST_KEPT, Passed, Run, Step, Way};
+    use std::fmt::Write as _;
+
+    use pdf_syntax::Document;
+
+    use super::super::Pages;
+    use super::{MOST_KEPT, Passed, Passing, Run, Step, Way};
 
     const PAGE: Step = Step::Settled {
         pages: 1,
@@ -351,5 +420,71 @@ mod tests {
         passed.note(root, 0, &[PAGE, vast, PAGE]);
         assert_eq!(passed.run(root, 0, usize::MAX, 99), run(1, 1, 1));
         assert_eq!(passed.run(root, 2, usize::MAX, 99), run(1, 1, 1));
+    }
+
+    /// A root over nodes of 1, 2, 3, 4, 5 and 6 pages, whose page at index *n* is *n* + 1 wide.
+    fn growing_nodes() -> Document {
+        let (mut nodes, mut kids, mut pages) = (String::new(), String::new(), String::new());
+        let mut width = 0_u32;
+        let node_object = |node: u32| node.saturating_add(1);
+        for node in 1..=6 {
+            let _ = write!(kids, "{} 0 R ", node_object(node));
+            let mut under = String::new();
+            for _ in 0..node {
+                width = width.saturating_add(1);
+                let object = width.saturating_add(10);
+                let _ = write!(under, "{object} 0 R ");
+                let _ = write!(
+                    pages,
+                    "{object} 0 obj\n<< /Type /Page /MediaBox [0 0 {width} 10] >>\nendobj\n"
+                );
+            }
+            let _ = write!(
+                nodes,
+                "{} 0 obj\n<< /Type /Pages /Count {node} /Kids [{under}] >>\nendobj\n",
+                node_object(node)
+            );
+        }
+        let file = format!(
+            "%PDF-2.0\n1 0 obj\n<< /Type /Pages /Count 21 /Kids [{kids}] >>\nendobj\n{nodes}{pages}\
+             40 0 obj\n<< /Type /Catalog /Pages 1 0 R >>\nendobj\n\
+             trailer\n<< /Root 40 0 R /Size 41 >>\n%%EOF\n"
+        );
+        Document::open(file.into_bytes()).expect("the fixture opens")
+    }
+
+    /// Two lookups at once: one asks how far the notes reach, the other notes more, and the first
+    /// goes on. Every page is still where §7.7.3.2's counts put it.
+    #[test]
+    fn a_lookup_that_others_note_beside_files_what_it_read_where_it_read_it() {
+        let document = growing_nodes();
+        let pages = Pages::new(&document);
+        // The first node is noted by a lookup for a page of the second.
+        assert!(pages.get(1).is_some());
+        let passed = &pages.read.passed;
+        let root = passed.place(Way::Root);
+        let mut first = Passing::begin(passed, root);
+        // The other lookup, for a page of the third node, notes the second.
+        assert!(pages.get(3).is_some());
+        // And the first, for index 15 in the last node, passes both and reads the next three.
+        let run = first.run(0, 15, 99);
+        assert_eq!((run.entries, run.pages), (2, 3));
+        for (at, count) in [(2, 3), (3, 4), (4, 5)] {
+            first.read(
+                at,
+                Step::Settled {
+                    pages: count,
+                    visits: 0,
+                },
+            );
+        }
+        first.finish();
+        for index in 0..21_u16 {
+            assert_eq!(
+                pages.get(usize::from(index)).map(|page| page.width()),
+                Some(f32::from(index) + 1.0),
+                "the page at index {index}"
+            );
+        }
     }
 }

@@ -25,7 +25,7 @@ use pdf_syntax::{Damage, Dictionary, Document, Object, ObjectId, Site};
 use crate::narrowing::finite;
 use crate::repair;
 
-use passed::{Passed, Place, Step, Way};
+use passed::{Passed, Passing, Place, Step, Way};
 
 mod passed;
 
@@ -2014,27 +2014,21 @@ impl Lookup<'_> {
         inherited: &Inherited,
         depth: usize,
     ) -> Descent {
-        let noted = place.map_or(0, |place| self.passed.noted(place));
-        let mut fresh = Vec::new();
+        let mut passing = Passing::begin(self.passed, place);
         let mut at = 0usize;
         let mut found = Descent::Walked;
         while at < kids.len() {
-            if at < noted
-                && let Some(place) = place
-            {
-                let allowed = MAX_NODES_VISITED.saturating_sub(self.walk.visited);
-                let run = self.passed.run(place, at, self.remaining, allowed);
-                self.remaining = self.remaining.saturating_sub(run.pages);
-                self.walk.visited = self.walk.visited.saturating_add(run.visits);
-                self.unread = self.unread.saturating_add(run.visits);
-                at = at.saturating_add(run.entries);
-            }
+            let allowed = MAX_NODES_VISITED.saturating_sub(self.walk.visited);
+            let run = passing.run(at, self.remaining, allowed);
+            self.remaining = self.remaining.saturating_sub(run.pages);
+            self.walk.visited = self.walk.visited.saturating_add(run.visits);
+            self.unread = self.unread.saturating_add(run.visits);
+            at = at.saturating_add(run.entries);
             let Some(entry) = kids.get(at) else {
                 break;
             };
             match self.pass(node, entry, Way::under(place, at), inherited, depth) {
-                Ok(step) if at >= noted => fresh.push(step),
-                Ok(_) => {}
+                Ok(step) => passing.read(at, step),
                 Err(page) => {
                     found = Descent::Found(page);
                     break;
@@ -2042,11 +2036,7 @@ impl Lookup<'_> {
             }
             at = at.saturating_add(1);
         }
-        if let Some(place) = place
-            && !fresh.is_empty()
-        {
-            self.passed.note(place, noted, &fresh);
-        }
+        passing.finish();
         found
     }
 

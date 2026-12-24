@@ -1206,6 +1206,9 @@ pub(crate) enum Held {
     /// `pdf_model::restriction::Operation::Annotate` for its annotations and every annotation of
     /// the page they replace (ADRs 8327, 8357).
     Import(Box<crate::interact::HeldImport>),
+    /// The named pages of a second file, which §12.7.8's import waited for, read and held before one
+    /// of them is applied. A `no` declines the references into it (ADR 10046).
+    NamedPages(crate::interact::ArrivedPages),
 }
 
 impl Held {
@@ -1233,6 +1236,7 @@ impl Held {
             Self::Press { .. } => crate::questions::A_READ_ONLY_PRESS,
             Self::Copy { .. } => "copying text",
             Self::Import(_) => "importing form data",
+            Self::NamedPages(_) => "the pages an import takes from another file",
         }
     }
 }

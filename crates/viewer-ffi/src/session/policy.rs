@@ -49,8 +49,7 @@ impl Session {
         operation: pdf_model::restriction::Operation,
         level: Option<viewer_core::RestrictionLevel>,
     ) -> Events {
-        self.departures = self.departures.with(operation, level);
-        let departures = self.departures;
+        let departures = self.viewer.departures().with(operation, level);
         self.handle(Command::Restrict(viewer_core::RestrictionScope::Document(
             departures,
         )))

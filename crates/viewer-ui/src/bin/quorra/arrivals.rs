@@ -7,7 +7,6 @@
 //! window's is the line a path is typed into: the other two put a file dialogue there, and this
 //! one has no toolkit to ask for one.
 
-use viewer_core::Command;
 use winit::keyboard::{Key, NamedKey};
 
 use crate::app::App;
@@ -125,19 +124,9 @@ impl App {
                 return;
             };
             let id = arriving.id;
-            let fragment = arriving.named.fragment.clone();
-            if let Some((of, signature)) = arriving.signed() {
-                self.dispatch(Command::OpenSignedRevision { id, of, signature });
-                return;
-            }
-            match arriving.bytes() {
-                Ok(bytes) => {
-                    self.dispatch(Command::Open {
-                        id,
-                        bytes,
-                        password: None,
-                        fragment,
-                    });
+            match arriving.opening(None) {
+                Ok(open) => {
+                    self.dispatch(open);
                     return;
                 }
                 Err(refusal) => {
@@ -157,23 +146,13 @@ impl App {
             self.arrivals.keep_typed(password);
             return;
         }
-        let Some((id, bytes, fragment)) = self.arrivals.current().map(|arriving| {
-            (
-                arriving.id,
-                arriving.bytes(),
-                arriving.named.fragment.clone(),
-            )
-        }) else {
+        let Some(arriving) = self.arrivals.current() else {
             return;
         };
+        let id = arriving.id;
         self.kept.keep(id, &password);
-        match bytes {
-            Ok(bytes) => self.dispatch(Command::Open {
-                id,
-                bytes,
-                password: Some(password),
-                fragment,
-            }),
+        match arriving.opening(Some(password)) {
+            Ok(open) => self.dispatch(open),
             Err(refusal) => {
                 println!("note: {}", crate::said(&refusal.to_string()));
                 self.given_up(id);

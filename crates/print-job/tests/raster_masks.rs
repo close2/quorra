@@ -10,6 +10,7 @@
     reason = "test code: a fixture that does not write must fail loudly"
 )]
 
+use std::num::NonZeroU64;
 use std::sync::Arc;
 
 use pdf_render::paint::{BlendMode, Color, Paint};
@@ -155,6 +156,15 @@ fn inverted_alpha() -> SoftMask {
 
 /// Writes the page at `target`, reads it back and compares.
 fn round_trip(list: &DisplayList, target: TargetSpec) -> (Written, ReadBack) {
+    round_trip_within(list, target, None)
+}
+
+/// The same under a budget of `band_pixels` a raster.
+fn round_trip_within(
+    list: &DisplayList,
+    target: TargetSpec,
+    band_pixels: Option<NonZeroU64>,
+) -> (Written, ReadBack) {
     let written = xps::write(
         &[PageToWrite {
             list,
@@ -165,7 +175,10 @@ fn round_trip(list: &DisplayList, target: TargetSpec) -> (Written, ReadBack) {
             colours: &[],
         }],
         &Ticket::default(),
-        &xps::Options::default(),
+        &xps::Options {
+            band_pixels,
+            ..xps::Options::default()
+        },
     )
     .expect("the page writes");
     let read = xps::read(&written.package, &Limits::default()).expect("the package reads back");
@@ -259,6 +272,39 @@ fn a_mask_brush_is_placed_on_its_pixels_under_a_turned_job() {
         (upright(&page()).height, upright(&page()).width)
     );
     holds(&masked(page(), luminosity()), target);
+}
+
+/// A mask past the job's budget is drawn in bands within it (ADRs 4999, 10047), each one image of the
+/// mask's brush, and the read-back holds over their joins, upright and turned. The content is 160 by
+/// 80 points, 333 by 167 pixels and the widening each side: in 4096 pixels go 12 rows of it upright,
+/// at least 13 bands, and 24 turned, at least 13 again.
+#[test]
+fn a_mask_past_the_budget_is_drawn_in_bands_with_no_seam() {
+    let list = masked(page(), luminosity());
+    for target in [upright(&page()), turned(&page())] {
+        let (written, compared) = round_trip_within(&list, target, NonZeroU64::new(4096));
+        assert_eq!(written.fallbacks, [], "the mask is stated, not a region");
+        assert!(compared.within_bound(), "{compared:?}");
+        assert!(compared.keeps_every_mark(), "{compared:?}");
+        let markup = page_markup(&written.package);
+        let mask = markup
+            .split("<Canvas.OpacityMask>")
+            .nth(1)
+            .and_then(|rest| rest.split("</Canvas.OpacityMask>").next())
+            .expect("the content has an opacity mask");
+        let bands: Vec<f32> = mask
+            .split(" Viewbox=\"0,0,")
+            .skip(1)
+            .filter_map(|rest| {
+                let mut numbers = rest.split('"').next()?.split(',');
+                Some(numbers.next()?.parse::<f32>().ok()? * numbers.next()?.parse::<f32>().ok()?)
+            })
+            // The first is the visual brush's own, the page.
+            .skip(1)
+            .collect();
+        assert!(bands.len() >= 13, "{} bands", bands.len());
+        assert!(bands.iter().all(|pixels| *pixels <= 4096.0), "{bands:?}");
+    }
 }
 
 /// The markup of every fixed page in `package`, inflated: the local headers APPNOTE section 4.3.7

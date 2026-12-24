@@ -1279,6 +1279,10 @@ impl<'a> PageWriter<'a> {
         self.as_png.clear();
         self.fallbacks.clear();
         self.shared.clear();
+        // The dictionary is written anew from the page's first key, and a key stated twice in one
+        // is not a dictionary a consumer can read.
+        self.resources.clear();
+        self.keys = 0;
         self.elements = 0;
         self.run = None;
         self.fonts.clear();
@@ -1314,8 +1318,6 @@ impl<'a> PageWriter<'a> {
         if plan.iter().any(|item| matches!(item, Item::Tiled { .. })) {
             self.tiles_given_up = true;
             self.start_again(first);
-            self.resources.clear();
-            self.keys = 0;
             self.table = table;
             let plan = match self.plan(&BTreeSet::new()) {
                 Ok(plan) => plan,
@@ -1343,13 +1345,13 @@ impl<'a> PageWriter<'a> {
         let mut left = self.elements;
         let mut given_up = BTreeSet::new();
         for (elements, index) in meshes {
-            if left <= MOST_ELEMENTS {
+            if left <= self.root.most_elements {
                 break;
             }
             given_up.insert(index);
             left = left.saturating_sub(elements);
         }
-        if given_up.is_empty() || left > MOST_ELEMENTS {
+        if given_up.is_empty() || left > self.root.most_elements {
             return Ok(Some(Construct::PastTheLimits));
         }
         let plan = match self.plan(&given_up) {
@@ -1500,8 +1502,6 @@ impl<'a> PageWriter<'a> {
 
     /// The whole page as one raster.
     fn whole_page(&mut self, construct: Construct) -> Result<(), WriteError> {
-        self.resources.clear();
-        self.keys = 0;
         self.open_root();
         let last = self.list.commands().len().saturating_sub(1);
         let pixels = [0, 0, self.target.width, self.target.height];
@@ -2432,20 +2432,12 @@ impl<'a> PageWriter<'a> {
         if !classify::states_as_alpha(mask) {
             return self.raster_mask(id, self.device_bounds(masked));
         }
-        let size = self.list.page_size;
-        let box_ = format!("0,0,{},{}", size.width, size.height);
-        let _ = write!(
-            self.out,
-            "<Canvas.OpacityMask><VisualBrush Viewbox=\"{box_}\" ViewboxUnits=\"Absolute\" \
-             Viewport=\"{box_}\" ViewportUnits=\"Absolute\" TileMode=\"None\"><VisualBrush.Visual><Canvas>"
-        );
-        self.elements = self.elements.saturating_add(4);
         let commands = mask.commands.clone();
+        self.open_mask_visual();
         self.composed = self.composed.saturating_add(1);
         self.scope(&commands)?;
         self.composed = self.composed.saturating_sub(1);
-        self.out
-            .push_str("</Canvas></VisualBrush.Visual></VisualBrush></Canvas.OpacityMask>");
+        self.close_mask_visual();
         Ok(())
     }
 
@@ -2463,6 +2455,8 @@ impl<'a> PageWriter<'a> {
     /// Its viewport is the unit square, onto the device rectangle (its first row at the top) and
     /// from there into the list's space, so a rotated or scaled job places it on the pixels it was
     /// drawn for.
+    ///
+    /// Past [`Options::band_pixels`] it is bands, as a region is ([`Self::banded_mask`]).
     fn raster_mask(&mut self, id: SoftMaskId, pixels: [u32; 4]) -> Result<(), WriteError> {
         let [x0, y0, x1, y1] = pixels;
         let width = x1.saturating_sub(x0).max(1);
@@ -2491,6 +2485,10 @@ impl<'a> PageWriter<'a> {
             mask: Some(id),
             blend: pdf_render::BlendMode::Normal,
         });
+        let rows = band_rows(width, height, self.band_pixels);
+        if rows < height {
+            return self.banded_mask(&list, [x0, y0, x1, y1], rows, to_list);
+        }
         let target = TargetSpec {
             width,
             height,
@@ -2501,20 +2499,8 @@ impl<'a> PageWriter<'a> {
         };
         let raster = render_cpu::CpuRasterizer::new()
             .rasterize(&list, target)
-            .map_err(|error| WriteError::Raster {
-                page: self.index,
-                reason: error.to_string(),
-            })?;
-        // The oracle's page is opaque white and the rectangle black, so each pixel is grey: its
-        // red is its value.
-        let alpha: Vec<u8> = raster
-            .data
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .flat_map(|pixel| [0, 0, 0, u8::MAX.saturating_sub(pixel[0])])
-            .collect();
-        let png = crate::image::encode(width, height, &alpha).map_err(WriteError::Png)?;
+            .map_err(|error| self.raster_error(&error))?;
+        let png = mask_png(&raster)?;
         let name = self.image_parts.name_for(png, ImagePart::Png);
         let reference = names::reference(&self.part_name(), &format!("/{name}"));
         let placement =
@@ -2531,6 +2517,57 @@ impl<'a> PageWriter<'a> {
             self.images.push(name);
         }
         Ok(())
+    }
+
+    /// [`Self::raster_mask`] past the job's budget: a visual brush, mapped one to one onto the page
+    /// as an alpha mask's is, of one image for each band of `rows` rows (ADRs 4999, 10047). `list`
+    /// draws the mask's values. Each band is a window of the page's own grid and starts on the row
+    /// the last one ends on, and one is held at a time.
+    fn banded_mask(
+        &mut self,
+        list: &DisplayList,
+        [x0, y0, x1, y1]: [u32; 4],
+        rows: u32,
+        to_list: Transform,
+    ) -> Result<(), WriteError> {
+        self.open_mask_visual();
+        let width = x1.saturating_sub(x0);
+        let mut top = y0;
+        while top < y1 {
+            let bottom = top.saturating_add(rows).min(y1);
+            let window = render_cpu::Shown {
+                left: x0,
+                top,
+                width,
+                height: bottom.saturating_sub(top),
+            };
+            let raster = render_cpu::CpuRasterizer::new()
+                .rasterize_window(list, self.target, window)
+                .map_err(|error| self.raster_error(&error))?;
+            self.place_png(mask_png(&raster)?, [x0, top, x1, bottom], to_list);
+            top = bottom;
+        }
+        self.close_mask_visual();
+        Ok(())
+    }
+
+    /// Opens an `OpacityMask` that is a visual brush over the whole page, at the page's own scale
+    /// (sections 13.4.1, 13.8).
+    fn open_mask_visual(&mut self) {
+        let size = self.list.page_size;
+        let box_ = format!("0,0,{},{}", size.width, size.height);
+        let _ = write!(
+            self.out,
+            "<Canvas.OpacityMask><VisualBrush Viewbox=\"{box_}\" ViewboxUnits=\"Absolute\" \
+             Viewport=\"{box_}\" ViewportUnits=\"Absolute\" TileMode=\"None\"><VisualBrush.Visual><Canvas>"
+        );
+        self.elements = self.elements.saturating_add(4);
+    }
+
+    /// Closes [`Self::open_mask_visual`]'s.
+    fn close_mask_visual(&mut self) {
+        self.out
+            .push_str("</Canvas></VisualBrush.Visual></VisualBrush></Canvas.OpacityMask>");
     }
 
     /// A fill, a stroke or an image as a `<Path>`.
@@ -3113,19 +3150,24 @@ impl<'a> PageWriter<'a> {
     fn place_raster(
         &mut self,
         raster: &Raster,
-        [x0, y0, x1, y1]: [u32; 4],
+        pixels: [u32; 4],
         to_list: Transform,
     ) -> Result<usize, WriteError> {
-        let width = x1.saturating_sub(x0);
-        let height = y1.saturating_sub(y0);
         let png = encode_raster(raster)?;
         let bytes = png.len();
+        self.place_png(png, pixels, to_list);
+        Ok(bytes)
+    }
+
+    /// `png`, an image of the device rectangle `pixels`, placed there as [`Self::place_raster`] says.
+    fn place_png(&mut self, png: Vec<u8>, [x0, y0, x1, y1]: [u32; 4], to_list: Transform) {
+        let width = x1.saturating_sub(x0);
+        let height = y1.saturating_sub(y0);
         let placement =
             Transform::new(float(width), 0.0, 0.0, -float(height), float(x0), float(y1))
                 .then(to_list);
         let name = self.image_parts.name_for(png, ImagePart::Png);
         self.image_path(name, (f64::from(width), f64::from(height)), placement, 1.0);
-        Ok(bytes)
     }
 
     /// The oracle's refusal to draw a region of this page.
@@ -3243,6 +3285,20 @@ fn digest(path: &Path) -> u64 {
 /// The decoded samples as PNG (ADR 4426 point 2), through [`crate::image::encode`].
 fn encode(image: &Image) -> Result<Vec<u8>, WriteError> {
     crate::image::encode_image(image).map_err(WriteError::Png)
+}
+
+/// The oracle's drawing of a mask's values ([`PageWriter::raster_mask`]) as a PNG of black under
+/// the alpha the brush reads. The page is opaque white and the rectangle on it black, so each pixel
+/// is grey: its red is its value.
+fn mask_png(raster: &Raster) -> Result<Vec<u8>, WriteError> {
+    let alpha: Vec<u8> = raster
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|pixel| [0, 0, 0, u8::MAX.saturating_sub(pixel[0])])
+        .collect();
+    crate::image::encode(raster.width, raster.height, &alpha).map_err(WriteError::Png)
 }
 
 fn encode_raster(raster: &Raster) -> Result<Vec<u8>, WriteError> {

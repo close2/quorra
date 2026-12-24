@@ -873,6 +873,24 @@ pub fn asserted_in_place(document: &Document, operation: Operation) -> Vec<Restr
     out
 }
 
+/// Every restriction this document asserts against §12.7.8.3.3's pages, instantiated in it from
+/// page templates by an import.
+///
+/// §7.6.4.2's Table 22 is asked as [`asserted`] asks it of [`Operation::Assemble`]: bit 11 names
+/// inserting pages. §12.8.2.2's Table 257 is not asked as [`asserted_in_place`] asks it, because its
+/// second level names this one way of adding a page beside filling in forms and permits both:
+///
+/// > 2 Permitted changes shall be filling in forms, instantiating page templates, and signing;
+/// > other changes shall invalidate the signature.
+///
+/// So the certification's answer here is the one it gives [`Operation::FillInForm`] (ADR 10040).
+#[must_use]
+pub fn asserted_of_template_pages(document: &Document) -> Vec<Restriction> {
+    let mut out = certified(document, Operation::FillInForm);
+    out.extend(asserted_of(document, Operation::Assemble, None, None));
+    out
+}
+
 /// What the two certification sources assert against `operation`.
 fn certified(document: &Document, operation: Operation) -> Vec<Restriction> {
     let mut out = Vec::new();

@@ -11,7 +11,10 @@
 /// RFC 0004 §6's scale modes: how large a page is drawn on the sheet it is placed on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Scaling {
-    /// The page at its own size, whether or not it fits. §12.2's `/PrintScaling` `None`.
+    /// The page at its own size, whether or not it fits the paper. §12.2's `/PrintScaling` `None`.
+    ///
+    /// Several to a sheet, a page larger than its cell is made as small as the cell: at its own
+    /// size it would lie over the pages beside it (ADR 10039).
     ActualSize,
     /// The page at its own size unless it is too large, and then just small enough.
     ///
@@ -167,8 +170,8 @@ pub fn placement(
     let cell = (paper.0 / as_f32(across), paper.1 / as_f32(up));
     let fit = (cell.0 / page.0).min(cell.1 / page.1);
     let page_scale = match scaling {
-        Scaling::ActualSize => 1.0,
-        Scaling::ShrinkToFit => fit.min(1.0),
+        Scaling::ActualSize if per_sheet == PagesPerSheet::One => 1.0,
+        Scaling::ActualSize | Scaling::ShrinkToFit => fit.min(1.0),
         Scaling::FitToPage => fit,
     };
     if !usable(page_scale) {
@@ -240,5 +243,43 @@ impl PagePaper {
         } else {
             (self.short, self.long)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PagesPerSheet, Scaling, cell, placement};
+
+    /// US Letter, in points.
+    const LETTER: (f32, f32) = (612.0, 792.0);
+
+    /// ADR 10039: at actual size, two Letter pages on a Letter sheet each stay in their own half,
+    /// which is 612 by 396 points, so neither covers the other. One to a sheet, and a page small
+    /// enough for its cell, are at their own size.
+    #[test]
+    fn pages_that_share_a_sheet_at_actual_size_do_not_lie_over_each_other() {
+        let at = |index| {
+            cell(
+                LETTER,
+                LETTER,
+                Scaling::ActualSize,
+                PagesPerSheet::Two,
+                index,
+            )
+            .expect("both pages are placed")
+        };
+        let (upper, lower) = (at(0), at(1));
+        assert!(
+            upper.origin.1 >= lower.origin.1 + lower.extent.1 - 0.01,
+            "{upper:?} {lower:?}"
+        );
+        let scale = |page, per_sheet| {
+            placement(LETTER, page, Scaling::ActualSize, per_sheet)
+                .expect("the page is placed")
+                .page_scale
+        };
+        assert!((scale(LETTER, PagesPerSheet::Two) - 0.5).abs() < 1e-6);
+        assert!((scale((200.0, 200.0), PagesPerSheet::Two) - 1.0).abs() < 1e-6);
+        assert!((scale((1224.0, 1584.0), PagesPerSheet::One) - 1.0).abs() < 1e-6);
     }
 }

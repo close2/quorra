@@ -116,13 +116,18 @@ impl ViewState {
         // A replacement's deletion may already have been taken by an earlier one's — a reply in
         // the thread of an annotation replaced before it — and then there is nothing left to take.
         let mut taken: Vec<ObjectId> = Vec::new();
-        for slot in &mut target {
+        // The subordinates of each primary replaced, with the slot of what arrives in its place.
+        let mut staying: Vec<(usize, Vec<ObjectId>)> = Vec::new();
+        for (index, slot) in target.iter_mut().enumerate() {
             let Some(replaces) = slot.as_mut().and_then(|placed| placed.replaces.as_mut()) else {
                 continue;
             };
             if !taken.contains(&replaces.annotation) {
                 match self.replace_annotation(document, replaces.annotation) {
-                    Ok(gone) => replaces.gone = gone,
+                    Ok(taking) => {
+                        replaces.gone = taking.gone;
+                        staying.push((index, taking.staying));
+                    }
                     // `targets` asked `Self::replacing` of this same state, less only what the
                     // deletions before this one took, so a refusal here is one no deletion
                     // can have caused; it is said rather than assumed away.
@@ -149,6 +154,13 @@ impl ViewState {
             })
             .collect();
         let link = |at: Option<usize>| at.and_then(|at| placed.get(at).copied().flatten());
+        let taken: HashSet<ObjectId> = taken.into_iter().collect();
+        for (index, mut subordinates) in staying {
+            subordinates.retain(|id| !taken.contains(id));
+            if let Some((primary, _)) = link(Some(index)) {
+                self.regroup(&subordinates, primary);
+            }
+        }
         for (index, annotation) in annotations.iter().enumerate() {
             let (Some(Some((id, page))), Some(dict)) =
                 (placed.get(index).copied(), annotation.dictionary.as_ref())
@@ -275,11 +287,12 @@ impl ViewState {
         let replaces = match holder {
             None => None,
             Some(Some(held)) => match self.replacing(document, held) {
-                Ok((_, gone)) => Some(Replacement {
+                Ok(taking) => Some(Replacement {
                     name: name.clone(),
                     page: ordinal,
                     annotation: held,
-                    gone,
+                    gone: taking.gone,
+                    regrouped: taking.staying,
                 }),
                 Err(refusal) => {
                     outcome.refused.push(format!(
@@ -928,6 +941,36 @@ impl ViewState {
             .added_on(page.id)
             .map(|added| (Some(added.id), added.dict.clone()));
         stated.chain(added).collect()
+    }
+
+    /// The annotation `dict` states, as object `annotation` or directly, with what a save of this
+    /// state writes over it: `None` where a person deleted it.
+    ///
+    /// What a reader of the document *as saved* asks, before there is such a file: Table 246 has
+    /// an update "performed just before the submission takes place", so what a submission says of
+    /// the document's annotations is this (ADR 10036). It is each writer's own function, so the
+    /// two cannot say different things. An appearance is not among them: the save builds it.
+    pub(crate) fn as_saved(
+        &self,
+        document: &Document,
+        annotation: Option<ObjectId>,
+        dict: &Dictionary,
+    ) -> Option<Dictionary> {
+        let shown = self.as_shown(document, annotation, dict)?;
+        let mut changed = matches!(shown, std::borrow::Cow::Owned(_));
+        let mut saved = shown.into_owned();
+        if let Some(id) = annotation {
+            if let Some(text) = self.retyped.get(&id) {
+                super::writing::retype(&mut saved, text);
+                changed = true;
+            }
+            changed |= self.write_scripted_hidden(document, id, &mut saved);
+            changed |= self.write_scripted_open(document, id, &mut saved);
+        }
+        if changed {
+            super::writing::stamp_modified(&mut saved, self.modified);
+        }
+        Some(saved)
     }
 
     /// Every annotation a person added, in order.

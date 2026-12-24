@@ -1279,9 +1279,28 @@ pub(crate) struct HeldImport {
 }
 
 impl HeldImport {
-    /// Whether applying it fills in a field: Table 246's `/Fields`, in this file or one it embeds.
+    /// Whether applying it fills in a field this document has: Table 246's `/Fields`, in this file
+    /// or one it embeds, or Table 252's of a template whose `/Rename` is false, which are matched
+    /// with this document's fields by name. A renaming template's fill the page it adds, and
+    /// [`Self::adds_pages`] is what is asked of those.
     pub(crate) fn fills_fields(&self) -> bool {
-        self.data.files().iter().any(|file| !file.fields.is_empty())
+        self.data.files().iter().any(|file| {
+            !file.fields.is_empty()
+                || file
+                    .pages
+                    .iter()
+                    .flat_map(|page| &page.templates)
+                    .any(|template| !template.rename && !template.fields.is_empty())
+        })
+    }
+
+    /// Whether applying it adds a page: Table 246's `/Pages`, likewise, where one names a template.
+    pub(crate) fn adds_pages(&self) -> bool {
+        self.data
+            .files()
+            .iter()
+            .flat_map(|file| &file.pages)
+            .any(|page| !page.templates.is_empty())
     }
 
     /// Whether applying it places an annotation: Table 246's `/Annots`, likewise.
@@ -1295,6 +1314,23 @@ impl HeldImport {
     /// The word in front of every sentence about it.
     pub(crate) const fn word(&self) -> &'static str {
         self.arrival.word()
+    }
+}
+
+/// Table 253's second file, read and not yet applied: what its named pages are held as while the
+/// reader's level is asked about them (ADR 10046).
+#[derive(Debug, Clone)]
+pub(crate) struct ArrivedPages {
+    /// Table 253's `/F`, which the sentences say and the references waiting for it are found by.
+    pub(crate) file: String,
+    /// The file.
+    source: Arc<Document>,
+}
+
+impl PartialEq for ArrivedPages {
+    /// The same reading of the same file: a document has no equality of its own.
+    fn eq(&self, other: &Self) -> bool {
+        self.file == other.file && Arc::ptr_eq(&self.source, &other.source)
     }
 }
 
@@ -1984,13 +2020,15 @@ pub(crate) fn place_threaded(
 ///
 /// Table 253's `/F` is "\[t]he file containing the named page", and an import that met one is
 /// holding it: `pdf_model::view::ViewState::file_awaited` names the next file and this is the
-/// only place that turns it into a question. One at a time because a person answering for two
+/// only place that turns it into a question. A file that has come and is being asked about at the
+/// reader's level is not asked for again. One at a time because a person answering for two
 /// files at once is answering one question twice, and because each answer may raise the next —
 /// a template's own fields may state an `/APRef` in a third file. A second import met while a
 /// question waits adds its files behind that one (ADRs 1239, 9838).
 fn request_named_page(open: &mut Open, outcome: &mut Outcome) {
     if let Some(file) = open.view.file_awaited()
         && !open.awaited.wants_a_named_page()
+        && !matches!(open.asking, Some(crate::open::Held::NamedPages(_)))
     {
         outcome
             .needs_file
@@ -1998,15 +2036,20 @@ fn request_named_page(open: &mut Open, outcome: &mut Outcome) {
     }
 }
 
-/// §12.7.8's named pages applied, against the second file a host supplied.
+/// The second file a host supplied for §12.7.8's named pages, read; [`apply_named_pages`] applies it
+/// once the reader's level has let it through. `Err` is what there is to say where it cannot be.
 ///
 /// The bounds are the document being read, for [`resume_remote`]'s reason: a file reached through
 /// an action is held to the bounds of the one a person opened. What the pages become is
 /// `ViewState::supply_named_pages`'s, and nothing of the second document outlives this call — the
 /// copy it makes names nothing of it (ADR 1223).
-pub(crate) fn supply_named_page(open: &mut Open, file: String, bytes: &[u8]) -> Outcome {
+pub(crate) fn read_named_pages(
+    open: &mut Open,
+    file: String,
+    bytes: &[u8],
+) -> Result<ArrivedPages, Box<Outcome>> {
     if open.view.file_awaited() != Some(file.as_str()) {
-        return no_longer_awaited(open);
+        return Err(Box::new(no_longer_awaited(open)));
     }
     let limits = open.document.limits();
     match Document::open_with_limits(bytes.to_vec(), limits) {
@@ -2023,9 +2066,9 @@ pub(crate) fn supply_named_page(open: &mut Open, file: String, bytes: &[u8]) -> 
                 held: Held::NamedPage(file),
                 limits,
             }));
-            outcome
+            Err(Box::new(outcome))
         }
-        source => named_pages_from(open, &file, source),
+        source => named_pages_read(open, file, source),
     }
 }
 
@@ -2037,26 +2080,41 @@ fn no_longer_awaited(open: &mut Open) -> Outcome {
     outcome
 }
 
-/// §12.7.8's named pages applied from the second file, once it has been read — at once, or after
-/// §7.6.4.1's prompt, so the two cannot come to disagree about what a file gives.
-pub(crate) fn named_pages_from(
+/// The second file as it was read — at once, or after §7.6.4.1's prompt, so the two cannot come to
+/// disagree about what a file gives.
+pub(crate) fn named_pages_read(
     open: &mut Open,
-    file: &str,
+    file: String,
     source: Result<Document, pdf_syntax::SyntaxError>,
-) -> Outcome {
-    let mut outcome = Outcome::default();
-    let source = match source {
-        Ok(source) => source,
+) -> Result<ArrivedPages, Box<Outcome>> {
+    match source {
+        Ok(source) => Ok(ArrivedPages {
+            file,
+            source: Arc::new(source),
+        }),
         Err(error) => {
+            let mut outcome = Outcome::default();
             outcome
                 .notes
                 .push(format!("named page: cannot read {file}: {error}"));
-            say_declined(open, file, &mut outcome);
+            say_declined(open, &file, NOT_SUPPLIED, &mut outcome);
             request_named_page(open, &mut outcome);
-            return outcome;
+            Err(Box::new(outcome))
         }
-    };
-    let applied = open.view.supply_named_pages(&open.document, file, &source);
+    }
+}
+
+/// §12.7.8's named pages applied from the second file. An import undone while the reader was asked
+/// waits for nothing, and nothing is made of its file.
+pub(crate) fn apply_named_pages(open: &mut Open, arrived: &ArrivedPages) -> Outcome {
+    let file = arrived.file.as_str();
+    if open.view.file_awaited() != Some(file) {
+        return no_longer_awaited(open);
+    }
+    let mut outcome = Outcome::default();
+    let applied = open
+        .view
+        .supply_named_pages(&open.document, file, &arrived.source);
     for refusal in &applied.refused {
         outcome
             .notes
@@ -2084,13 +2142,19 @@ pub(crate) fn named_pages_from(
     outcome
 }
 
-/// What is said when a host will not supply Table 253's `/F`.
-pub(crate) fn decline_named_page(open: &mut Open, file: &str) -> Outcome {
+/// Why a named page did not come: its file did not.
+pub(crate) const NOT_SUPPLIED: &str = "was not supplied";
+
+/// Why a named page did not come: its file did, and the reader's level kept it out.
+pub(crate) const NOT_LET_IN: &str = "was given and not applied";
+
+/// What is said when Table 253's `/F` gives nothing, for the reason `why`.
+pub(crate) fn decline_named_page(open: &mut Open, file: &str, why: &str) -> Outcome {
     if open.view.file_awaited() != Some(file) {
         return no_longer_awaited(open);
     }
     let mut outcome = Outcome::default();
-    say_declined(open, file, &mut outcome);
+    say_declined(open, file, why, &mut outcome);
     request_named_page(open, &mut outcome);
     outcome
 }
@@ -2124,7 +2188,7 @@ pub(crate) fn withdraw(open: &mut Open, locked: &Locked) -> Outcome {
             ));
             // A file whose references were declined meanwhile has nothing left waiting.
             if open.view.file_awaited() == Some(file.as_str()) {
-                say_declined(open, file, &mut outcome);
+                say_declined(open, file, NOT_SUPPLIED, &mut outcome);
                 outcome.redraw = true;
             }
             request_named_page(open, &mut outcome);
@@ -2139,8 +2203,8 @@ pub(crate) fn withdraw(open: &mut Open, locked: &Locked) -> Outcome {
 }
 
 /// Every reference into one declined file, said out loud (trap 5).
-fn say_declined(open: &mut Open, file: &str, outcome: &mut Outcome) {
-    for note in open.view.decline_named_pages(file) {
+fn say_declined(open: &mut Open, file: &str, why: &str, outcome: &mut Outcome) {
+    for note in open.view.decline_named_pages(file, why) {
         outcome.notes.push(format!("named page: declined — {note}"));
     }
 }

@@ -39,7 +39,7 @@ pub(super) fn scaling(
         let note = option.filter(|asked| *asked != kept).map(|asked| {
             format!(
                 "--scale {} not taken: this document enforces its print scaling (ISO 32000-2 \
-                 §12.2, Table 147's /Enforce) and your level obeys it, so the pages print at {}",
+                 §12.2, Table 147's /Enforce) and your level obeys it, so the scale stays {}",
                 word(asked),
                 word(kept)
             )
@@ -67,6 +67,36 @@ pub(super) fn word(scaling: Scaling) -> &'static str {
         Scaling::ShrinkToFit => "shrink",
         Scaling::FitToPage => "fit",
     }
+}
+
+/// The report's words for the scale the pages were placed at: the scaling's own word, and where
+/// it is actual size and pages sharing a sheet were made smaller for it, which ones were not kept to
+/// it.
+///
+/// Table 147's `None` "indicates no page scaling", and a drawing measured off the paper is measured
+/// by what this says, so it is read from the placements and not from the setting (ADR 10039).
+pub(super) fn placed_at(scaling: Scaling, arranged: &Arranged, per_sheet: PagesPerSheet) -> String {
+    let smallest = arranged
+        .media
+        .iter()
+        .map(|page| page.page_scale)
+        .fold(1.0_f32, f32::min);
+    if scaling != Scaling::ActualSize || smallest >= 1.0 {
+        return word(scaling).to_owned();
+    }
+    let smaller = arranged
+        .media
+        .iter()
+        .filter(|page| page.page_scale < 1.0)
+        .count();
+    format!(
+        "{} where a page fits its part of the sheet; {smaller} of {} page(s) are larger and are \
+         printed smaller, down to {:.1} %, because {} pages share a sheet",
+        word(scaling),
+        arranged.media.len(),
+        smallest * 100.0,
+        per_sheet.count()
+    )
 }
 
 /// The paper a job's sheets are.
@@ -268,6 +298,38 @@ mod tests {
         assert!(first.cells[0].origin.0.abs() < 1.0);
         assert!((first.cells[1].origin.0 - 420.945).abs() < 1.0);
         assert_eq!(media.len(), 3);
+    }
+
+    // ADR 10039: two Letter pages on a Letter sheet each have half of it, 612 by 396 points, so they are
+    // at half their size, and a report that said actual size would have a drawing measured wrong.
+    #[test]
+    fn the_report_states_the_scale_pages_that_share_a_sheet_are_placed_at() {
+        let letter = (612.0, 792.0);
+        let said = |sizes: &[(f32, f32)], per_sheet| {
+            let arranged = sheets(
+                sizes,
+                SheetPaper::One(letter),
+                Scaling::ActualSize,
+                per_sheet,
+            )
+            .expect("one paper");
+            placed_at(Scaling::ActualSize, &arranged, per_sheet)
+        };
+        let shared = said(&[letter, (200.0, 200.0)], PagesPerSheet::Two);
+        assert!(shared.contains("1 of 2 page(s)"), "{shared}");
+        assert!(shared.contains("down to 50.0 %"), "{shared}");
+        assert_eq!(said(&[(200.0, 200.0); 2], PagesPerSheet::Two), "actual");
+        assert_eq!(said(&[(1224.0, 1584.0)], PagesPerSheet::One), "actual");
+        let (_, held) = scaling(
+            Some(Scaling::FitToPage),
+            PrintScaling::NoScaling,
+            true,
+            true,
+        );
+        assert!(
+            held.is_some_and(|note| !note.contains("print at")),
+            "what the pages print at is the placements' to say"
+        );
     }
 
     #[test]

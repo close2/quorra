@@ -2677,6 +2677,18 @@ void MainWindow::runThePrintDialogue()
     perSheet->addItem(QStringLiteral("4"), 4);
     form->addRow(QStringLiteral("Scaling"), scaling);
     form->addRow(QStringLiteral("Pages per sheet"), perSheet);
+    // A page that shares its sheet is no larger than its part of it, at actual size too, and the
+    // combo's word says otherwise (ADR 10039). The words are viewer_host's.
+    auto* shared = plainLabel(text(job.shared_label), options);
+    shared->setWordWrap(true);
+    form->addRow(shared);
+    const auto sayWhereShared = [scaling, perSheet, shared] {
+        shared->setVisible(scaling->currentData().toInt() == 0 &&
+                           perSheet->currentData().toInt() > 1);
+    };
+    connect(scaling, &QComboBox::currentIndexChanged, options, sayWhereShared);
+    connect(perSheet, &QComboBox::currentIndexChanged, options, sayWhereShared);
+    sayWhereShared();
     // ISO 32000-2 §12.2, Table 147's /PickTrayByPDFSize: "If PickTrayByPDFSize is true, the check
     // box in the print dialogue associated with input paper tray shall be checked". Qt's dialogue
     // has no such box, so this tab carries it; checked, each page goes onto paper of its own size,

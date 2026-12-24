@@ -305,6 +305,17 @@ fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
     lock.write().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// What a document is opened by, where it is encrypted.
+#[derive(Clone, Copy)]
+enum Credentials<'a> {
+    /// §7.6.4's password, empty for the default user password.
+    Password(&'a str),
+    /// §7.6.5's certificate and key.
+    Recipient(&'a crate::RecipientKey),
+    /// The key of another revision of the same file, which is open already.
+    KeyOf(&'a Document),
+}
+
 impl Document {
     /// Opens a document from its bytes.
     ///
@@ -350,7 +361,7 @@ impl Document {
         limits: Limits,
         password: &str,
     ) -> SyntaxResult<Self> {
-        Self::open_with_credentials(bytes.into(), limits, password, None)
+        Self::open_with_credentials(bytes.into(), limits, Credentials::Password(password))
     }
 
     /// Opens a document encrypted by a public-key security handler, as the reader `recipient`
@@ -373,19 +384,36 @@ impl Document {
         limits: Limits,
         recipient: &crate::RecipientKey,
     ) -> SyntaxResult<Self> {
-        Self::open_with_credentials(bytes.into(), limits, "", Some(recipient))
+        Self::open_with_credentials(bytes.into(), limits, Credentials::Recipient(recipient))
     }
 
-    /// The body of [`Self::open_with_password`] and [`Self::open_with_recipient`].
+    /// Opens `bytes`, another revision of this file, under this document's limits and by the key
+    /// this document was opened by.
+    ///
+    /// ISO 32000-2 §7.5.6 appends an update and leaves the bytes before it as they were, so a
+    /// revision is a prefix of any later one, encrypted as that is. Whoever opened one has given
+    /// what opens the other too, and this document keeps the key rather than the password.
+    /// The key is used only where the revision's encryption dictionary and the identifier
+    /// §7.6.4.3.2 hashes say what this document's say; any other revision is opened as
+    /// [`Self::open_with_limits`] opens it (ADR 10043).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_with_password`].
+    pub fn open_revision(&self, bytes: impl Into<FileBytes>) -> SyntaxResult<Self> {
+        Self::open_with_credentials(bytes.into(), self.limits, Credentials::KeyOf(self))
+    }
+
+    /// The body of [`Self::open_with_password`], [`Self::open_with_recipient`] and
+    /// [`Self::open_revision`].
     fn open_with_credentials(
         bytes: FileBytes,
         limits: Limits,
-        password: &str,
-        recipient: Option<&crate::RecipientKey>,
+        credentials: Credentials<'_>,
     ) -> SyntaxResult<Self> {
         let xref = crate::xref::read(&bytes, limits)?;
         let mut document = Self::around(bytes.clone(), xref, limits);
-        document.authenticate(password, recipient)?;
+        document.authenticate(credentials)?;
         // Nothing for a document whose table the file supplied, and §7.5.7's other half of the
         // recovery for one whose table came from a scan. It runs *after* authentication because
         // an object stream in an encrypted file is ciphertext until there is a key, and before
@@ -410,7 +438,7 @@ impl Document {
             // What reading the disproved table found is still this file's; the rebuild itself
             // is recorded by `xref::rebuild`.
             second.record_repairs(document.repairs(), 0, None);
-            if second.authenticate(password, recipient).is_ok() {
+            if second.authenticate(credentials).is_ok() {
                 second.recover_compressed_objects();
                 if second.catalog().is_ok() {
                     return Ok(second);

@@ -1229,9 +1229,9 @@ const NOTHING_TO_SAVE_ON: &[&str] = &[
     "xfa_filled_imm1344e.pdf",
 ];
 
-/// The saves §7.5.6 cannot honestly append, by name: twenty-three whose cross-reference table
-/// was rebuilt by scanning, and `scan-bad.pdf`, which states no `startxref`. A name that leaves
-/// this list is a document the writer began to chain to and is examined, not enjoyed.
+/// The saves §7.5.6 cannot honestly append, by name: each document's cross-reference table was
+/// rebuilt by scanning, so there is no section to chain to. A name that leaves this list is a
+/// document the writer began to chain to and is examined, not enjoyed.
 const SAVE_REFUSED_ON: &[&str] = &[
     "GHOSTSCRIPT-698804-1-fuzzed.pdf",
     "PDFBOX-3148-2-fuzzed.pdf",
@@ -1256,7 +1256,6 @@ const SAVE_REFUSED_ON: &[&str] = &[
     "named_dest_collision_for_editor.pdf",
     "outlines_for_editor.pdf",
     "poppler-742-0-fuzzed.pdf",
-    "scan-bad.pdf",
     "xref_command_missing.pdf",
 ];
 

@@ -13,12 +13,14 @@
               pass by doing nothing"
 )]
 
+use pdf_model::restriction::Operation;
 use std::sync::Arc;
 
 use pdf_model::view::{ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner};
 use viewer_core::{
-    Answer, Answered, Command, Committing, DocumentId, Edit, Entered, Event, PointerAction, Query,
-    ScriptRunners, Scripting, Viewer,
+    Answer, Answered, Command, Committing, DocumentId, Edit, Entered, Event, PointerAction,
+    Printing, Query, RestrictionLevel, RestrictionPolicy, RestrictionScope, ScriptRunners,
+    Scripting, Sheet, Viewer,
 };
 
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -414,4 +416,63 @@ fn undoing_everything_leaves_what_the_opening_s_scripts_set() {
         open.is(false, round);
         assert!(other(&open).contains("opened"), "{}", other(&open));
     }
+}
+
+/// Table 200's `/WS`, "before saving a document", and `/DS`, after it: a value either writes is on
+/// the page the save leaves in view, so the save asks for the page to be drawn again. The same
+/// scripts over a field that already holds what they write change nothing drawn and ask for none.
+#[test]
+fn a_value_a_saves_own_script_writes_is_drawn() {
+    for trigger in ["WS", "DS"] {
+        let mut open = Watched::open_with(
+            Scripting::Run(Arc::new(Setters)),
+            &format!("/AA << /{trigger} << /S /JavaScript /JS (stamped) >> >>"),
+            "",
+        );
+        open.send(Command::Presented);
+        let drawn_again = |open: &mut Watched| {
+            open.send(Command::Save)
+                .iter()
+                .any(|event| matches!(event, Event::NeedsRender(_)))
+        };
+        assert!(drawn_again(&mut open), "/{trigger} wrote a value");
+        assert!(
+            !drawn_again(&mut open),
+            "/{trigger} wrote the same value again"
+        );
+    }
+}
+
+/// The same of `/WP`, "before printing a document": the value its script writes is in the document
+/// from then on, whatever becomes of the print. A print that begins draws every page again; one that
+/// waits for the reader's answer about the scaling §12.2's `/Enforce` names does not, and there the
+/// value alone asks for it.
+#[test]
+fn a_value_a_prints_own_script_writes_is_drawn() {
+    let mut open = Watched::open_with(
+        Scripting::Run(Arc::new(Setters)),
+        "/AA << /WP << /S /JavaScript /JS (stamped) >> >> \
+         /ViewerPreferences << /PrintScaling /None /Enforce [/PrintScaling] >>",
+        "",
+    );
+    open.send(Command::Restrict(RestrictionScope::Window(
+        RestrictionPolicy::default().with(Operation::OverridePreference, RestrictionLevel::Ask),
+    )));
+    open.send(Command::Presented);
+    let sheet = Sheet {
+        media: None,
+        scale: 1.0,
+        page_scale: 1.0,
+    };
+    let events = open.send(Command::Print(Printing::Start(sheet)));
+    let any = |wanted: fn(&Event) -> bool| events.iter().any(wanted);
+    assert!(
+        any(|event| matches!(event, Event::Asking { .. }))
+            && !any(|event| matches!(event, Event::Printing { .. })),
+        "the print waits: {events:?}"
+    );
+    assert!(
+        any(|event| matches!(event, Event::NeedsRender(_))),
+        "the script wrote a value"
+    );
 }

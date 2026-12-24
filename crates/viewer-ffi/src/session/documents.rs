@@ -19,10 +19,6 @@ impl Session {
         password: Option<viewer_core::Secret>,
         fragment: Option<String>,
     ) -> Events {
-        // A document opens at the window's levels, so the mirror of its departures starts empty —
-        // the core's `Open` does exactly this, and a mirror that did not would build the next
-        // override on the last document's (ADR 1145).
-        self.departures = viewer_core::RestrictionOverride::NONE;
         match &password {
             Some(password) => self.kept.keep(DocumentId(id), password),
             None => self.kept.forget(DocumentId(id)),
