@@ -323,6 +323,9 @@ struct Host {
     /// document's `Opened`, where they are sent to the new worker rather than forgotten: a restart
     /// reopens the reader's document, it does not open another (ADR 7254).
     carried_departures: Option<viewer_core::RestrictionOverride>,
+    /// Whether another document opened in the window in the exchange whose events are being read, so
+    /// that what waits behind them was done to the one before it (ADR 9993).
+    another_opened: bool,
     /// What the reader asked the worker to write and it has not answered yet: a worker's `Saved` is
     /// written only while one is owed, so a worker cannot write beside the document unasked
     /// (review 2385's W01, ADR 4039).
@@ -452,6 +455,7 @@ impl Host {
             restrictions: viewer_core::RestrictionPolicy::default(),
             departures: viewer_core::RestrictionOverride::NONE,
             carried_departures: None,
+            another_opened: false,
             owed: viewer_host::saving::Owed::default(),
             typing: None,
             modifiers: winit::keyboard::ModifiersState::empty(),

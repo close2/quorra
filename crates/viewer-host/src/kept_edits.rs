@@ -29,6 +29,13 @@
 //! worker is told there that what it holds is on disk ([`Command::OnDisk`], ADR 9937). Its own word
 //! about unsaved work is then right, for whatever changes the document afterwards.
 //!
+//! # What waits, and which document it waits for
+//!
+//! A command given while the worker is busy is held by the window and is not in the list yet. It was
+//! given for the document in front then. [`Handed`] says what of it goes to another worker, and
+//! [`KeptEdits::opened`] where another document has taken the place, so that an edit, an answer, a
+//! password or a save reaches the document it was meant for or none (ADR 9993).
+//!
 //! # What ends the keeping
 //!
 //! The list is worth something only whole: an undo counts back through it, and an annotation it made
@@ -37,12 +44,13 @@
 
 use std::fmt::Write as _;
 
+use pdf_model::restriction::Operation;
 use pdf_model::view::{Entered, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    AttachHome, Command, Committing, DocumentId, Edit, Event, ONE_QUESTION_AT_A_TIME,
-    PointerAction, Printing, Purpose, QuestionNumber, RestrictionLevel, RestrictionOverride,
-    RestrictionPolicy, RestrictionScope, Selection, Viewing,
+    A_READ_ONLY_PRESS, AttachHome, Command, Committing, DocumentId, Edit, Event,
+    ONE_QUESTION_AT_A_TIME, PointerAction, Printing, Purpose, QuestionNumber, RestrictionLevel,
+    RestrictionOverride, RestrictionPolicy, RestrictionScope, Selection, Viewing,
 };
 
 /// The most commands kept for one document.
@@ -92,8 +100,17 @@ pub const SAVE_UNANSWERED: &str = "the save you asked for was not answered befor
 pub const WITHHELD: &str = "a link, a form, a file or a clip the document asked for while it was \
                             being put back as it was is passed over: it was asked for the first time";
 
+/// What a window says where the worker ended while it read what the document says of itself, which
+/// is the most likely place for a hostile signature to end one. It is not asked for again, so that
+/// one signature cannot end every worker (ADR 9994).
+pub const REPORT_UNANSWERED: &str = "the confined viewer ended while it was making its report on this document, and is not asked \
+     for it again: nothing was said of the document's signatures, nor whether they hold";
+
 /// What an import of form data the dead worker never answered is called.
 const IMPORT: &str = "the form data you imported";
+
+/// What form data is called that came for the document and had not been given to the worker.
+const ARRIVED: &str = "form data that had arrived for the document";
 
 /// Why the edits of a document are no longer kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -147,6 +164,52 @@ pub struct Death {
     pub lost: bool,
 }
 
+/// Which of the commands waiting in a window go with what has gone: each was given for a document,
+/// and is carried out in no other (ADR 9993).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goes {
+    /// The answers to what the last worker asked. The document is the same and has its edits.
+    Answers,
+    /// Those, the changes and the saves: the document is the same, and the edits they rest on are
+    /// lost.
+    Changes,
+    /// Everything done to the document or for it: the new worker has another one open.
+    Everything,
+    /// The same where another document opened in a viewer that goes on, which tells by itself an
+    /// answer that names its question.
+    AllButAnswers,
+}
+
+impl Goes {
+    /// Whether `command` goes.
+    #[must_use]
+    pub fn takes(self, command: &Command) -> bool {
+        let answers = crate::open_file::OpenFile::is_for_the_last_worker(command);
+        match self {
+            Self::Answers => answers,
+            Self::Changes => answers || is_a_change(command) || writes_the_document(command),
+            Self::Everything => answers || is_about_the_document(command),
+            Self::AllButAnswers => {
+                !matches!(command, Command::InAnswerTo { .. }) && is_about_the_document(command)
+            }
+        }
+    }
+}
+
+/// What a new worker handed the window's file means for what waited ([`KeptEdits::handed_again`]).
+#[derive(Debug, Default, PartialEq)]
+pub struct Handed {
+    /// What the window says, where something is not made again.
+    pub said: Option<String>,
+    /// Whether what the document held is gone.
+    pub lost: bool,
+    /// Whether the document that opens is the one the last worker showed, as it was.
+    pub same: bool,
+    /// The view to go back to in place of the last one seen, which was of a document embedded in
+    /// the file: where the reader was in the file itself as they left it.
+    pub view: Option<Viewing>,
+}
+
 /// One kept command.
 #[derive(Debug, Clone, PartialEq)]
 enum Act {
@@ -191,6 +254,30 @@ enum Chosen {
     Unstated,
 }
 
+/// A selection made in the window, with what it was made under.
+#[derive(Debug, Clone, Copy, Default)]
+struct Choice {
+    /// What was selected.
+    chosen: Chosen,
+    /// The page and viewport it was made on.
+    made_on: Option<Seen>,
+    /// The reader's levels then.
+    under: RestrictionPolicy,
+}
+
+/// The pointer's button, as far as a selection hangs on it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+enum Button {
+    /// It is up, or it went down where a drag selects nothing.
+    #[default]
+    Idle,
+    /// It went down here, and a drag selects from here.
+    DownAt((f32, f32)),
+    /// It went down on what the viewer put to the person first, and is not pressed for the viewer:
+    /// a drag moves the end of the selection that stood before.
+    Held,
+}
+
 /// A kept command, with what it was measured against.
 #[derive(Debug, Clone, PartialEq)]
 struct Kept {
@@ -200,15 +287,22 @@ struct Kept {
     seen: Option<Seen>,
     /// The selection a markup is over.
     chosen: Chosen,
+    /// The reader's levels as it was sent.
+    under: RestrictionPolicy,
+    /// The reader's levels as what it is measured against was made: a selection may be older than
+    /// the markup over it, and the levels changed between the two.
+    placed_under: RestrictionPolicy,
 }
 
 impl Kept {
-    /// A command measured against nothing.
-    const fn plain(act: Act) -> Self {
+    /// A command measured against nothing, sent `under` the reader's levels.
+    const fn plain(act: Act, under: RestrictionPolicy) -> Self {
         Self {
             act,
             seen: None,
             chosen: Chosen::Nothing,
+            under,
+            placed_under: under,
         }
     }
 
@@ -291,23 +385,50 @@ impl Kept {
         Some(crate::untrusted::said(&name, NAME_BYTES))
     }
 
-    /// The commands that do it again, in `commands`.
-    ///
-    /// The view first where a point or a selection is measured in it. A markup's selection is made
-    /// by what made it: everything on the page, or the drag, whose release waits for the markup.
-    fn done_again(&self, commands: &mut Vec<Command>) {
+    /// The commands that do it again, in `commands`, each part at the levels it is done at.
+    fn done_again(&self, commands: &mut Vec<Command>, told: &mut Told) {
+        if self.is_placed() {
+            told.tell(meanwhile(self.placed_under), commands);
+            self.placed(commands);
+        }
+        told.tell(let_through(self.under), commands);
+        self.acted(commands);
+        if self.chosen != Chosen::Nothing {
+            told.tell(meanwhile(self.placed_under), commands);
+            self.chosen.let_go(commands);
+        }
+    }
+
+    /// Whether [`Self::placed`] is anything.
+    const fn is_placed(&self) -> bool {
+        self.seen.is_some() || matches!(self.chosen, Chosen::All | Chosen::Swept(..))
+    }
+
+    /// What it is measured against: the view first where a point or a selection is measured in it.
+    /// A markup's selection is made by what made it: everything on the page, or the drag, whose
+    /// release waits for the markup.
+    fn placed(&self, commands: &mut Vec<Command>) {
         if let Some(seen) = self.seen {
             commands.extend(seen.shown());
         }
-        let pointer = |at, action| Command::Pointer { at, action };
         match self.chosen {
             Chosen::All => commands.push(Command::Select(Selection::All)),
             Chosen::Swept(from, to) => commands.extend([
-                pointer(from, PointerAction::Pressed),
-                pointer(to, PointerAction::Dragged),
+                Command::Pointer {
+                    at: from,
+                    action: PointerAction::Pressed,
+                },
+                Command::Pointer {
+                    at: to,
+                    action: PointerAction::Dragged,
+                },
             ]),
             Chosen::Nothing | Chosen::Unstated => {}
         }
+    }
+
+    /// The command itself.
+    fn acted(&self, commands: &mut Vec<Command>) {
         match &self.act {
             Act::Edit(edit) => commands.push(Command::Edit(edit.clone())),
             Act::Commit(field, by) => commands.push(Command::CommitField {
@@ -321,13 +442,64 @@ impl Kept {
             Act::Redo => commands.push(Command::Redo),
             Act::Left | Act::CommitsAll => {}
         }
-        match self.chosen {
-            Chosen::All => commands.push(Command::Select(Selection::None)),
-            Chosen::Swept(_, to) => commands.extend([
-                pointer(to, PointerAction::Released),
+    }
+}
+
+impl Chosen {
+    /// The commands that end the selection once what is over it was done.
+    fn let_go(self, commands: &mut Vec<Command>) {
+        match self {
+            Self::All => commands.push(Command::Select(Selection::None)),
+            Self::Swept(_, to) => commands.extend([
+                Command::Pointer {
+                    at: to,
+                    action: PointerAction::Released,
+                },
                 Command::Select(Selection::None),
             ]),
-            Chosen::Nothing | Chosen::Unstated => {}
+            Self::Nothing | Self::Unstated => {}
+        }
+    }
+}
+
+/// The levels `under` which a person had the document, for doing again what caused an action of the
+/// document's own then: a press that chose text, a page gone back to.
+///
+/// **What a level withheld then is withheld again, and no question is put** (ADR 10009). Two levels
+/// decide what an action does inside the document. At `on` a read-only annotation answers no
+/// pointer; at any other it did, for a press the reader was first asked about chose nothing and is
+/// in no list. And a script switches a locked layer at `off` and at `warn` alone. The other levels
+/// stand before what leaves the document, which [`KeptEdits::withholds`] stops whatever they are.
+fn meanwhile(under: RestrictionPolicy) -> RestrictionPolicy {
+    let read_only = match under.level(Operation::ChangeReadOnly) {
+        RestrictionLevel::On => RestrictionLevel::On,
+        RestrictionLevel::Off | RestrictionLevel::Ask | RestrictionLevel::Warn => {
+            RestrictionLevel::Off
+        }
+    };
+    let_through(under).with(Operation::ChangeReadOnly, read_only)
+}
+
+/// The levels for an edit that was made `under` those of a person: off, since the edit was let
+/// through or its question answered yes, but for the locked layers a script of its commit switches.
+fn let_through(under: RestrictionPolicy) -> RestrictionPolicy {
+    RestrictionPolicy::uniform(RestrictionLevel::Off).with(
+        Operation::SwitchLockedLayer,
+        under.level(Operation::SwitchLockedLayer),
+    )
+}
+
+/// The levels a worker was last told while the list is sent, so that they are told where they change
+/// and not at each command.
+#[derive(Debug, Default)]
+struct Told(Option<RestrictionPolicy>);
+
+impl Told {
+    /// Tells the worker `levels`, in `commands`, where it does not stand at them.
+    fn tell(&mut self, levels: RestrictionPolicy, commands: &mut Vec<Command>) {
+        if self.0 != Some(levels) {
+            self.0 = Some(levels);
+            commands.push(Command::Restrict(RestrictionScope::Window(levels)));
         }
     }
 }
@@ -362,6 +534,23 @@ impl Names {
         if let Some(name) = kept.name() {
             self.name(name);
         }
+    }
+
+    /// Adds a command that waited in the window, where a person would miss it.
+    fn waited(&mut self, command: &Command) {
+        let name = match command.bare() {
+            Command::Edit(edit) => {
+                let under = RestrictionPolicy::default();
+                return self.add(&Kept::plain(Act::Edit(edit.clone()), under));
+            }
+            Command::Save | Command::SaveFreshCopy { .. } => "a save",
+            Command::Extract { .. } => "an attached file to be written out",
+            Command::Archive(_) => "an archival copy",
+            Command::Print(Printing::Start(_)) => "a print",
+            command if imports(command) => ARRIVED,
+            _ => return,
+        };
+        self.name(name.to_owned());
     }
 
     /// Adds one name.
@@ -400,8 +589,27 @@ enum Phase {
     Reopening,
     /// The replacement is being sent the list, of which it has been sent this many entries.
     Sending(usize),
-    /// It has been sent the list, and last the exchange the dead worker did not answer.
+    /// It has been sent the list, and what the first edit of the exchange the dead worker did not
+    /// answer is measured against: a view, and the drag that chose its text. The dead worker did
+    /// answer those, so they are apart from the edit, and what they ask for was asked before.
+    Placed,
+    /// It has been sent the exchange the dead worker did not answer.
     SendingTheLast,
+    /// It has answered that, and is owed the end of the drag and the reader's view, which are apart
+    /// from the edit as [`Self::Placed`] is.
+    LettingGo,
+    /// It has been sent those.
+    LetGo,
+}
+
+/// How far a worker that replaced another has come back to where the document was. What the
+/// document asks for on the way was asked for before (ADR 9995).
+#[derive(Debug, Clone, Copy, Default)]
+struct ComingBack {
+    /// Whether the document has opened in it, which a question about the document may hold up.
+    opened: bool,
+    /// Whether it was sent the reader's view.
+    seen: bool,
 }
 
 /// What the exchange out with the worker carries.
@@ -421,8 +629,12 @@ struct Out {
     saves: bool,
     /// Whether form data is, which ends the keeping once the worker has answered for it.
     imports: bool,
-    /// Whether [`Command::Reopened`] is, so that what the document asks for was asked for before.
-    reopens: bool,
+    /// Whether a view the reader goes back to is.
+    views: bool,
+    /// Whether the document's report is.
+    reports: bool,
+    /// The selection there was before the press among the commands, where there is one.
+    before_press: Option<Choice>,
 }
 
 /// Which document an `Event::Opened` puts in the window.
@@ -485,10 +697,14 @@ pub struct KeptEdits {
     extent: Option<(u32, u32, f32)>,
     /// The view last answered.
     view: Option<Viewing>,
-    /// The selection, and the page and viewport it was made on.
-    chosen: (Chosen, Option<Seen>),
-    /// Where the pointer went down.
-    pressed: Option<(f32, f32)>,
+    /// The selection.
+    chosen: Choice,
+    /// The pointer's button.
+    pressed: Button,
+    /// The reader's levels last told, and what the document departs from them in.
+    levels: (RestrictionPolicy, RestrictionOverride),
+    /// The levels the new worker stands at while the list is sent.
+    sent_at: Told,
     /// How many entries the last save that reached the disk wrote.
     written: Option<usize>,
     /// Where a save answered by the exchange just taken in stands in the list.
@@ -507,6 +723,18 @@ pub struct KeptEdits {
     opening: bool,
     /// Whether the document is one embedded in the window's file, which a new worker does not open.
     embedded: bool,
+    /// Where the reader was in the window's file as they left it for the embedded one.
+    around: Option<Viewing>,
+    /// Whether a document has opened here, so that what it asks for as it opens was asked for.
+    was_open: bool,
+    /// The way back to where the document was, while a new worker is on it.
+    coming_back: Option<ComingBack>,
+    /// Which document stands here, of those that have: what is asked about one is answered for no
+    /// other.
+    standing: u64,
+    /// The selection the last edit was made over, to be let go behind it, and the levels it was
+    /// made under.
+    letting_go: (Chosen, RestrictionPolicy),
     /// The person's answer to whether the document's scripts run.
     scripts: Option<bool>,
     /// What goes to the worker ahead of the list, an exchange each.
@@ -610,52 +838,73 @@ impl KeptEdits {
         match command.bare() {
             Command::Edit(edit) => self.send_edit(edit),
             Command::CommitField { field, by } => {
-                self.out
-                    .acts
-                    .push(Kept::plain(Act::Commit(field.clone(), *by)));
+                self.send_plain(Act::Commit(field.clone(), *by));
             }
-            Command::CancelField { field } => {
-                self.out.acts.push(Kept::plain(Act::Cancel(field.clone())));
-            }
-            Command::Undo => self.out.acts.push(Kept::plain(Act::Undo)),
-            Command::Redo => self.out.acts.push(Kept::plain(Act::Redo)),
+            Command::CancelField { field } => self.send_plain(Act::Cancel(field.clone())),
+            Command::Undo => self.send_plain(Act::Undo),
+            Command::Redo => self.send_plain(Act::Redo),
             Command::Save | Command::SaveFreshCopy { .. } => {
-                self.out.acts.push(Kept::plain(Act::CommitsAll));
+                self.send_plain(Act::CommitsAll);
                 self.out.saves = true;
                 self.out.save_at.get_or_insert(self.out.acts.len());
             }
             // What is printed is the committed value, as what is saved is.
-            Command::Print(Printing::Start(_)) => {
-                self.out.acts.push(Kept::plain(Act::CommitsAll));
+            Command::Print(Printing::Start(_)) => self.send_plain(Act::CommitsAll),
+            Command::Focused(_) => self.send_plain(Act::Left),
+            Command::Restrict(RestrictionScope::Window(levels)) => self.levels.0 = *levels,
+            Command::Restrict(RestrictionScope::Document(departures)) => {
+                self.levels.1 = *departures;
             }
-            Command::Focused(_) => self.out.acts.push(Kept::plain(Act::Left)),
             Command::Resize {
                 width,
                 height,
                 scale,
             } => self.extent = Some((*width, *height, *scale)),
-            Command::Select(Selection::All) => self.chosen = (Chosen::All, self.seen()),
-            Command::Select(Selection::None) => self.chosen = (Chosen::Nothing, None),
+            Command::Select(Selection::All) => self.choose(Chosen::All, self.seen()),
+            Command::Select(Selection::None) => self.choose(Chosen::Nothing, None),
             // A fragment may have a word selected as the document opens (Annex O's `search`).
             Command::Find(_)
             | Command::Open {
                 fragment: Some(_), ..
-            } => {
-                self.chosen = (Chosen::Unstated, None);
-            }
+            } => self.choose(Chosen::Unstated, None),
             Command::Pointer { at, action } => self.send_pointer(*at, *action),
-            Command::Reopened { .. } => self.out.reopens = true,
+            Command::View(_) => self.out.views = true,
+            Command::Report => self.out.reports = true,
             command if imports(command) => self.out.imports = true,
             _ => {}
         }
     }
 
+    /// The levels the document is read under, its own departures included.
+    fn under(&self) -> RestrictionPolicy {
+        self.levels.0.under(self.levels.1)
+    }
+
+    /// Something measured against nothing goes out.
+    fn send_plain(&mut self, act: Act) {
+        self.out.acts.push(Kept::plain(act, self.under()));
+    }
+
+    /// The selection is `chosen` from here on, made on what `made_on` shows.
+    fn choose(&mut self, chosen: Chosen, made_on: Option<Seen>) {
+        self.chosen = Choice {
+            chosen,
+            made_on,
+            under: self.under(),
+        };
+    }
+
     /// An edit goes out, with the view and the selection it is measured against.
     fn send_edit(&mut self, edit: &Edit) {
-        let mut kept = Kept::plain(Act::Edit(edit.clone()));
+        let mut kept = Kept::plain(Act::Edit(edit.clone()), self.under());
         match edit {
             Edit::Markup { .. } => {
-                let (chosen, made_on) = self.chosen;
+                let Choice {
+                    chosen,
+                    made_on,
+                    under,
+                } = self.chosen;
+                kept.placed_under = under;
                 let page = |seen: Option<Seen>| seen.map(|seen| seen.view.page);
                 match chosen {
                     // The worker marks nothing where nothing is selected.
@@ -688,26 +937,48 @@ impl KeptEdits {
     fn send_pointer(&mut self, at: (f32, f32), action: PointerAction) {
         match action {
             PointerAction::Pressed => {
-                self.pressed = Some(at);
-                self.chosen = (Chosen::Nothing, self.seen());
-                self.out.acts.push(Kept::plain(Act::Left));
+                self.out.before_press = Some(self.chosen);
+                self.pressed = Button::DownAt(at);
+                self.choose(Chosen::Nothing, self.seen());
+                self.send_plain(Act::Left);
             }
             // A move with the button down is a drag in the viewer as well.
-            PointerAction::Moved | PointerAction::Dragged => {
-                if let Some(from) = self.pressed
-                    && action == PointerAction::Dragged
-                    && from != at
-                {
-                    let made_on = self.chosen.1;
+            PointerAction::Moved => {}
+            PointerAction::Dragged => match self.pressed {
+                Button::DownAt(from) if from != at => {
+                    let Choice { made_on, under, .. } = self.chosen;
                     self.chosen = if made_on == self.seen() {
-                        (Chosen::Swept(from, at), made_on)
+                        Choice {
+                            chosen: Chosen::Swept(from, at),
+                            made_on,
+                            under,
+                        }
                     } else {
-                        (Chosen::Unstated, None)
+                        Choice {
+                            chosen: Chosen::Unstated,
+                            made_on: None,
+                            under,
+                        }
                     };
                 }
-            }
-            PointerAction::Released => self.pressed = None,
+                Button::Held if self.chosen.chosen != Chosen::Nothing => {
+                    self.choose(Chosen::Unstated, None);
+                }
+                Button::Idle | Button::DownAt(_) | Button::Held => {}
+            },
+            PointerAction::Released => self.pressed = Button::Idle,
         }
+    }
+
+    /// The press just answered was not made: the viewer holds it behind a question about what it
+    /// landed on, or passed it over (ADR 4177). The selection there was stands.
+    fn the_press_was_held(&mut self, before: Choice) {
+        self.chosen = before;
+        self.pressed = match before.chosen {
+            // A drag goes on from where that one began.
+            Chosen::Swept(from, _) if before.made_on == self.seen() => Button::DownAt(from),
+            Chosen::Nothing | Chosen::All | Chosen::Swept(..) | Chosen::Unstated => Button::Held,
+        };
     }
 
     /// The viewport and the view as they are now, where both are known.
@@ -730,7 +1001,7 @@ impl KeptEdits {
     /// worker's focus is on `focus` after it, where that was asked ([`may_leave_a_field`]) and is on
     /// a widget the view shows. Answers what the window says.
     pub fn answered(&mut self, events: &[Event], focus: Option<ObjectId>) -> Option<String> {
-        self.replayed = self.out.reopens;
+        self.replayed = self.comes_back(events);
         self.opening = false;
         match self.phase {
             Phase::Sending(sent) => {
@@ -743,8 +1014,21 @@ impl KeptEdits {
                 }
                 Some(self.finished())
             }
+            Phase::Placed | Phase::LettingGo => {
+                self.replayed = true;
+                None
+            }
             Phase::SendingTheLast => {
+                self.replayed = false;
                 self.settle(events, focus);
+                if self.lets_go_apart() {
+                    self.phase = Phase::LettingGo;
+                    return None;
+                }
+                Some(self.finished())
+            }
+            Phase::LetGo => {
+                self.replayed = true;
                 Some(self.finished())
             }
             Phase::Together | Phase::Reopening => {
@@ -754,6 +1038,28 @@ impl KeptEdits {
                 Some(stopped.said().to_owned())
             }
         }
+    }
+
+    /// Whether the exchange answered with `events` is on the way back to where the document was in a
+    /// worker that has gone: until it is open again and the reader's view is on the screen.
+    fn comes_back(&mut self, events: &[Event]) -> bool {
+        let Some(way) = self.coming_back.as_mut() else {
+            return false;
+        };
+        way.opened |= events
+            .iter()
+            .any(|event| matches!(event, Event::Opened { .. }));
+        way.seen |= self.out.views;
+        if way.opened && way.seen {
+            self.coming_back = None;
+        }
+        true
+    }
+
+    /// Whether what follows the exchange the dead worker did not answer is sent apart from it: a
+    /// drag is to be ended, or a view gone back to that this worker has not shown.
+    fn lets_go_apart(&self) -> bool {
+        self.letting_go.0 != Chosen::Nothing || self.coming_back.is_some()
     }
 
     /// The list is with the new worker: what is said of it.
@@ -773,13 +1079,17 @@ impl KeptEdits {
             granted,
             save_at,
             imports,
+            before_press,
             ..
         } = std::mem::take(&mut self.out);
+        if let Some(before) = before_press.filter(|_| events.iter().any(holds_the_press)) {
+            self.the_press_was_held(before);
+        }
         let asking = events.iter().find_map(|event| match event {
             // §12.11.6's question is about a file that is not open, on which no edit waits.
             Event::Asking {
                 operation, number, ..
-            } if *operation != pdf_model::restriction::Operation::Process => Some(*number),
+            } if *operation != Operation::Process => Some(*number),
             _ => None,
         });
         let refused = events
@@ -891,7 +1201,10 @@ impl KeptEdits {
         self.typed = going_on;
         let ended: Vec<(QualifiedName, Option<ObjectId>)> = ended;
         for (field, _) in ended {
-            self.store(Kept::plain(Act::Commit(field, Committing::Unstated)));
+            self.store(Kept::plain(
+                Act::Commit(field, Committing::Unstated),
+                self.under(),
+            ));
         }
     }
 
@@ -968,6 +1281,9 @@ impl KeptEdits {
         if out.saves {
             death.said.push(SAVE_UNANSWERED.to_owned());
         }
+        if out.reports {
+            death.said.push(REPORT_UNANSWERED.to_owned());
+        }
         if self.phase == Phase::Reopening {
             // The new worker never had the document, so the list was not sent and is still owed.
             return death;
@@ -992,11 +1308,10 @@ impl KeptEdits {
         // The new worker says its own of the list; until it does, nothing is known of it.
         self.worker_dirty = false;
         self.first.clear();
-        self.pressed = None;
+        self.pressed = Button::Idle;
         self.focus = None;
-        self.chosen = (Chosen::Nothing, None);
-        let again = matches!(self.phase, Phase::Sending(_) | Phase::SendingTheLast);
-        if again || self.stopped.is_some() {
+        self.chosen = Choice::default();
+        if self.is_restoring() || self.stopped.is_some() {
             let why = match self.stopped {
                 Some(stopped) => stopped.reason(),
                 None => {
@@ -1037,6 +1352,12 @@ impl KeptEdits {
             extent: self.extent,
             view: self.view,
             scripts: self.scripts,
+            embedded: self.embedded,
+            around: self.around,
+            was_open: self.was_open,
+            coming_back: self.coming_back,
+            standing: self.standing,
+            levels: self.levels,
             ..Self::default()
         };
         names
@@ -1049,38 +1370,82 @@ impl KeptEdits {
         if self.phase == Phase::Together {
             return None;
         }
-        self.give_up("this window has stopped")
+        self.give_up(WINDOW_STOPPED)
     }
 
     /// The new worker is handed the file, which is `same` as the last was handed or has changed
-    /// since. Answers what is said where the edits are not made in a file they were not made in.
+    /// since. The edits are not made in a file they were not made in.
     ///
-    /// `waiting` takes out of the window's own queue the changes a person made while the last
-    /// worker was busy ([`is_a_change`]). It is called where the list was given up, and its changes
-    /// go the same way: each was made to a document that held what is lost, and where the file has
-    /// changed, the annotation or the point it names is another's (ADR 9938).
+    /// `waiting` takes out of the window's own queue what goes ([`Goes::takes`]): each command there
+    /// was given for the document that stood here. An answer is to a question the last worker asked.
+    /// Where the edits are lost, a change or a save rests on them. Where another document opens, an
+    /// annotation, a point or a page each names is another's (ADRs 9938, 9993).
     pub fn handed_again(
         &mut self,
         same: bool,
-        waiting: impl FnOnce() -> Vec<Command>,
-    ) -> Option<String> {
+        waiting: impl FnOnce(Goes) -> Vec<Command>,
+    ) -> Handed {
         let given_up = self.given_up.take();
-        let why = if self.embedded {
-            self.scripts = None;
-            "they were made in a document embedded in this file, and the file is what is open again"
-        } else if same {
-            given_up?
-        } else {
-            // Whether its scripts may run was answered about the file as it was.
-            self.scripts = None;
-            "the file on the disk has changed since you made them"
-        };
-        for command in waiting() {
-            if let Command::Edit(edit) = command {
-                self.untold.add(&Kept::plain(Act::Edit(edit)));
+        self.coming_back = self.was_open.then(ComingBack::default);
+        let around = self.around.take();
+        let (why, view) = if std::mem::take(&mut self.embedded) {
+            self.view = around;
+            (
+                "they were made in a document embedded in this file, and the file is what is open \
+                 again",
+                around,
+            )
+        } else if !same {
+            ("the file on the disk has changed since you made them", None)
+        } else if let Some(why) = given_up {
+            for command in waiting(Goes::Changes) {
+                self.untold.waited(&command);
             }
+            let said = self.give_up(why);
+            return Handed {
+                lost: said.is_some(),
+                said,
+                same: true,
+                view: None,
+            };
+        } else {
+            let arrived = waiting(Goes::Answers).iter().any(imports);
+            let mut said = None;
+            if arrived && self.phase == Phase::Reopening {
+                self.untold.name(ARRIVED.to_owned());
+            } else if arrived {
+                said = Some(format!(
+                    "{ARRIVED} was not taken in, because the confined viewer that asked for it ended"
+                ));
+            }
+            return Handed {
+                said,
+                lost: false,
+                same: true,
+                view: None,
+            };
+        };
+        // Whether its scripts may run was answered about the other document.
+        self.scripts = None;
+        self.standing = self.standing.wrapping_add(1);
+        for command in waiting(Goes::Everything) {
+            self.untold.waited(&command);
         }
-        self.give_up(why)
+        let said = self.give_up(why);
+        Handed {
+            lost: said.is_some(),
+            said,
+            same: false,
+            view,
+        }
+    }
+
+    /// Which of the documents that have stood here stands here now, for a question that is answered
+    /// later: a save asked for in one is made in no other. The same document in a worker that
+    /// replaced another is the same.
+    #[must_use]
+    pub const fn standing(&self) -> u64 {
+        self.standing
     }
 
     /// What a worker that replaces another is told of `document` as it opens it again, ahead of the
@@ -1101,22 +1466,42 @@ impl KeptEdits {
     ///
     /// The document a collection presents first (ISO 32000-2 §12.3.5.1) opens beside its container
     /// and at every opening of the file, so it is the window's own.
-    pub fn opened(&mut self, shown: Shown) {
+    ///
+    /// Answers whether it took another's place in the window, in the worker that goes on. What waits
+    /// there was done to the other, so the window takes [`Goes::AllButAnswers`] out and says of it
+    /// that it was [`not_done`].
+    #[must_use]
+    pub fn opened(&mut self, shown: Shown) -> bool {
         let beside_another = std::mem::replace(&mut self.opening, true);
+        self.was_open = true;
         match shown {
             Shown::ItsOwn => {
                 if self.phase == Phase::Reopening {
                     self.phase = Phase::Sending(0);
+                    self.sent_at = Told::default();
                 }
+                false
             }
-            Shown::Embedded if beside_another => {}
+            Shown::Embedded if beside_another => false,
             Shown::Embedded | Shown::Another => {
+                let embedded = shown == Shown::Embedded;
+                let left = if self.embedded {
+                    self.around
+                } else {
+                    self.view
+                };
                 *self = Self {
                     extent: self.extent,
                     opening: true,
-                    embedded: shown == Shown::Embedded,
+                    embedded,
+                    around: left.filter(|_| embedded),
+                    was_open: true,
+                    standing: self.standing.wrapping_add(1),
+                    // What a document departs from the window's levels in goes with it.
+                    levels: (self.levels.0, RestrictionOverride::NONE),
                     ..Self::default()
                 };
+                true
             }
         }
     }
@@ -1124,34 +1509,62 @@ impl KeptEdits {
     /// Whether the list is being sent, so that what a person does waits behind it.
     #[must_use]
     pub const fn is_restoring(&self) -> bool {
-        matches!(self.phase, Phase::Sending(_) | Phase::SendingTheLast)
+        !matches!(self.phase, Phase::Together | Phase::Reopening)
     }
 
     /// The next exchange that sends the list, the worker being free; `None` where none is owed.
     ///
-    /// **Every kept edit was let through by the reader's levels when it was made**, so the list is
-    /// sent with the levels off and nothing in it is asked or refused a second time. `levels`, the
-    /// reader's own, and `departures`, where this document's differ from them, are told again behind
-    /// it, and ahead of the exchange the dead worker did not answer, whose edit nobody has judged.
+    /// **Every kept edit was let through by the reader's levels when it was made**, so it is sent
+    /// with them off and is not asked about or refused a second time. What the document does by
+    /// itself on the way, at a press or a page shown again, is done as it was at the reader's levels
+    /// of then (`meanwhile`). `levels`, the reader's own, and `departures`, where this document's
+    /// differ from them, are told again behind it, and ahead of the edit the dead worker did not
+    /// answer, which nobody has judged.
     pub fn next_exchange(
         &mut self,
         document: DocumentId,
         levels: RestrictionPolicy,
         departures: RestrictionOverride,
     ) -> Option<Vec<Command>> {
-        let Phase::Sending(sent) = self.phase else {
+        if !self.is_restoring() {
             return None;
-        };
+        }
         // Alone, so that every event answering it is about it and about the file it may carry.
         if !self.first.is_empty() {
             return Some(vec![self.first.remove(0)]);
         }
         let mut commands = Vec::new();
-        let restrict = |levels, departures| {
-            [
-                Command::Restrict(RestrictionScope::Window(levels)),
-                Command::Restrict(RestrictionScope::Document(departures)),
-            ]
+        let now = levels.under(departures);
+        let mut told = std::mem::take(&mut self.sent_at);
+        let sent = match self.phase {
+            Phase::Sending(sent) => sent,
+            Phase::Placed => {
+                self.the_last(&mut commands, true);
+                return Some(commands);
+            }
+            Phase::LettingGo => {
+                self.phase = Phase::LetGo;
+                let (chosen, under) = std::mem::take(&mut self.letting_go);
+                let seen = self.seen();
+                if chosen != Chosen::Nothing || seen.is_some() {
+                    commands.push(no_departures());
+                }
+                if chosen != Chosen::Nothing {
+                    told.tell(meanwhile(under), &mut commands);
+                    chosen.let_go(&mut commands);
+                }
+                if let Some(seen) = seen {
+                    told.tell(meanwhile(now), &mut commands);
+                    commands.extend(seen.shown());
+                }
+                if !commands.is_empty() {
+                    commands.extend(restrict(levels, departures));
+                }
+                return Some(commands);
+            }
+            Phase::Together | Phase::Reopening | Phase::SendingTheLast | Phase::LetGo => {
+                return None;
+            }
         };
         let left = self.entries.get(sent..).unwrap_or_default();
         let on_disk = || Command::OnDisk { document };
@@ -1159,22 +1572,22 @@ impl KeptEdits {
             if self.entries.is_empty() && self.written.is_some() {
                 commands.push(on_disk());
             }
-            self.phase = Phase::SendingTheLast;
-            for kept in std::mem::take(&mut self.unanswered) {
-                kept.done_again(&mut commands);
-                self.out.acts.push(kept);
+            if let Some(kept) = self.unanswered.first().filter(|kept| kept.is_placed()) {
+                commands.push(no_departures());
+                told.tell(meanwhile(kept.placed_under), &mut commands);
+                kept.placed(&mut commands);
+                commands.extend(restrict(levels, departures));
+                self.phase = Phase::Placed;
+            } else {
+                self.the_last(&mut commands, false);
             }
-            commands.extend(self.seen().into_iter().flat_map(Seen::shown));
             return Some(commands);
         }
         if sent == 0 {
-            commands.extend(restrict(
-                RestrictionPolicy::uniform(RestrictionLevel::Off),
-                RestrictionOverride::NONE,
-            ));
+            commands.push(no_departures());
         }
         let mut bytes = 0_usize;
-        let now = left
+        let together = left
             .iter()
             .take(AT_ONCE)
             .take_while(|kept| {
@@ -1183,21 +1596,44 @@ impl KeptEdits {
             })
             .count()
             .max(1);
-        for (at, kept) in (sent..).zip(left.iter().take(now)) {
+        for (at, kept) in (sent..).zip(left.iter().take(together)) {
             if self.written == Some(at) {
                 commands.push(on_disk());
             }
-            kept.done_again(&mut commands);
+            kept.done_again(&mut commands, &mut told);
         }
-        if now == left.len() {
+        if together == left.len() {
             if self.written == Some(self.entries.len()) {
                 commands.push(on_disk());
             }
-            commands.extend(self.seen().into_iter().flat_map(Seen::shown));
+            if let Some(seen) = self.seen() {
+                told.tell(meanwhile(now), &mut commands);
+                commands.extend(seen.shown());
+            }
             commands.extend(restrict(levels, departures));
+            told = Told::default();
         }
-        self.phase = Phase::Sending(sent.saturating_add(now));
+        self.sent_at = told;
+        self.phase = Phase::Sending(sent.saturating_add(together));
         Some(commands)
+    }
+
+    /// The exchange the dead worker did not answer, in `commands`, whose first edit's place the
+    /// worker has where it is `placed`.
+    fn the_last(&mut self, commands: &mut Vec<Command>, placed: bool) {
+        self.phase = Phase::SendingTheLast;
+        for (index, kept) in std::mem::take(&mut self.unanswered).into_iter().enumerate() {
+            if placed && index == 0 {
+                self.letting_go = (kept.chosen, kept.placed_under);
+            }
+            // At the reader's levels, for nobody has judged it. What is measured against something is
+            // an exchange's only edit ([`together`]), so it is the first here and was placed.
+            kept.acted(commands);
+            self.out.acts.push(kept);
+        }
+        if !self.lets_go_apart() {
+            commands.extend(self.seen().into_iter().flat_map(Seen::shown));
+        }
     }
 
     /// `command`, unless it answers something the worker asked while the list is being sent: that
@@ -1210,8 +1646,10 @@ impl KeptEdits {
             self.first.push(command);
             return None;
         }
-        if matches!(self.phase, Phase::Sending(_))
-            && !imports(&command)
+        if matches!(
+            self.phase,
+            Phase::Sending(_) | Phase::Placed | Phase::LettingGo
+        ) && !imports(&command)
             && matches!(
                 command.bare(),
                 Command::Answer { .. }
@@ -1258,6 +1696,45 @@ impl KeptEdits {
     }
 }
 
+/// Takes out of `queue` what waits there for the file that stood in `document`'s tab, another having
+/// opened in its place: a command names the document in front or its own by a tab, and neither says
+/// which file was meant (ADR 9993). `front` is the document the window has in front.
+///
+/// A tab brought to the front waits in the queue as well, and what is ahead of it was given for the
+/// document the viewer has in front, which is the one whose file has just been replaced.
+pub fn take_what_waits_for_the_last_file(
+    queue: &mut std::collections::VecDeque<Command>,
+    document: DocumentId,
+    front: DocumentId,
+) -> Vec<Command> {
+    let turns = queue
+        .iter()
+        .any(|command| matches!(command, Command::Focus(_)));
+    let mut front = if turns { document } else { front };
+    let mut gone = Vec::new();
+    for command in std::mem::take(queue) {
+        if let Command::Focus(next) = &command {
+            front = *next;
+        }
+        let about = match &command {
+            Command::Written { document }
+            | Command::OnDisk { document }
+            | Command::SaveFreshCopy { document, .. }
+            | Command::Respond { document, .. }
+            | Command::Unanswered { document }
+            | Command::PolicyCopy { document, .. }
+            | Command::RevocationMaterial { document, .. } => *document,
+            _ => front,
+        };
+        if about == document && Goes::AllButAnswers.takes(&command) {
+            gone.push(command);
+        } else {
+            queue.push_back(command);
+        }
+    }
+    gone
+}
+
 /// Whether `command` changes the document as a person's own act, so that what it was done to has to
 /// be there when it is carried out.
 #[must_use]
@@ -1270,6 +1747,94 @@ pub fn is_a_change(command: &Command) -> bool {
             | Command::CommitField { .. }
             | Command::CancelField { .. }
     )
+}
+
+/// Whether `command` writes the document, or a copy of it, as a person's own act.
+fn writes_the_document(command: &Command) -> bool {
+    matches!(
+        command.bare(),
+        Command::Save | Command::SaveFreshCopy { .. } | Command::SaveRevocation
+    )
+}
+
+/// Whether `command` was given for the document in the window, so that it says nothing of another:
+/// it changes or writes that one, acts on what is at a place in it, or reports on it.
+///
+/// What moves the reader about, and a search, does no harm in another document and is not one. Nor
+/// is the release of a button, which does nothing without its press and which the viewer has to be
+/// told.
+fn is_about_the_document(command: &Command) -> bool {
+    is_a_change(command)
+        || writes_the_document(command)
+        || matches!(
+            command.bare(),
+            Command::Archive(_)
+                | Command::Print(_)
+                | Command::Extract { .. }
+                | Command::OpenSignedRevision { .. }
+                | Command::Written { .. }
+                | Command::OnDisk { .. }
+                | Command::Activate(_)
+                | Command::SetGroup { .. }
+                | Command::OpeningList { .. }
+                | Command::OpenedList { .. }
+                | Command::Select(_)
+                | Command::Respond { .. }
+                | Command::Unanswered { .. }
+                | Command::PolicyCopy { .. }
+                | Command::RevocationMaterial { .. }
+                | Command::Report
+                | Command::Presented
+                | Command::Pointer {
+                    action: PointerAction::Pressed,
+                    ..
+                }
+        )
+}
+
+/// Why what waited was not done, where another document opened in the window in the meantime.
+pub const ANOTHER_OPENED: &str =
+    "another document opened in this window before the confined viewer came to them";
+
+/// Why what waited was not done, where the window takes no more commands.
+pub const WINDOW_STOPPED: &str = "this window has stopped";
+
+/// What a window says of commands that `waited` in it and are not carried out, and `why`: `None`
+/// where there was none a person would miss (ADR 9993).
+#[must_use]
+pub fn not_done(waited: &[Command], why: &str) -> Option<String> {
+    let mut names = Names::default();
+    for command in waited {
+        names.waited(command);
+    }
+    names
+        .list()
+        .map(|names| format!("these were not done, because {why}: {names}"))
+}
+
+/// Whether `event`, answering a press, says that the viewer did not make it: it asks first, or
+/// passes the press over because another question waits (ADR 4177).
+fn holds_the_press(event: &Event) -> bool {
+    match event {
+        Event::Asking { operation, .. } => *operation == Operation::ChangeReadOnly,
+        Event::Reported { notes, .. } => notes.iter().any(|note| {
+            note.contains(ONE_QUESTION_AT_A_TIME) && note.to_lowercase().contains(A_READ_ONLY_PRESS)
+        }),
+        _ => false,
+    }
+}
+
+/// The reader's levels and what the document departs from them in, told to a worker.
+const fn restrict(levels: RestrictionPolicy, departures: RestrictionOverride) -> [Command; 2] {
+    [
+        Command::Restrict(RestrictionScope::Window(levels)),
+        Command::Restrict(RestrictionScope::Document(departures)),
+    ]
+}
+
+/// The document follows the levels told while the list is sent, whatever it departs from them in.
+const fn no_departures() -> Command {
+    Command::Restrict(RestrictionScope::Document(RestrictionOverride::NONE))
 }
 
 /// Whether `command` brings form data into the document (§12.7.6.4, §12.7.8).
@@ -1295,7 +1860,8 @@ mod tests {
     };
 
     use super::{
-        KeptEdits, MOST_BYTES, RESTORED, RESTORING, SAVE_UNANSWERED, Shown, Stopped, together,
+        ARRIVED, Goes, KeptEdits, MOST_BYTES, RESTORED, RESTORING, SAVE_UNANSWERED, Shown, Stopped,
+        take_what_waits_for_the_last_file, together,
     };
 
     const DOCUMENT: DocumentId = DocumentId(0);
@@ -1358,8 +1924,8 @@ mod tests {
     fn sent_again(kept: &mut KeptEdits) -> (Vec<String>, Option<String>) {
         let death = kept.worker_died();
         assert!(!death.lost, "{death:?}");
-        assert_eq!(kept.handed_again(true, Vec::new), None);
-        kept.opened(Shown::ItsOwn);
+        assert_eq!(kept.handed_again(true, |_| Vec::new()).said, None);
+        let _ = kept.opened(Shown::ItsOwn);
         let (mut sent, mut said) = (Vec::new(), None);
         while kept.is_restoring() {
             let commands = kept
@@ -1434,7 +2000,7 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         kept.sending(&[filled("b", "2")]);
         let _ = kept.worker_died();
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         let levels = RestrictionPolicy::uniform(RestrictionLevel::Ask);
         let departures =
             RestrictionOverride::NONE.with(Operation::FillInForm, Some(RestrictionLevel::On));
@@ -1451,8 +2017,8 @@ mod tests {
         assert_eq!(
             texts(&commands),
             texts(&[
-                window(RestrictionPolicy::uniform(RestrictionLevel::Off)),
                 document(RestrictionOverride::NONE),
+                window(RestrictionPolicy::uniform(RestrictionLevel::Off)),
                 filled("a", "1"),
                 window(levels),
                 document(departures),
@@ -1500,7 +2066,7 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         kept.sending(&[filled("b", "2")]);
         let _ = kept.worker_died();
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         let first = kept
             .next_exchange(
                 DOCUMENT,
@@ -1581,7 +2147,7 @@ mod tests {
     /// where the list is sent again.
     #[test]
     fn a_waiting_edit_is_not_sent_where_the_list_is_given_up() {
-        let waiting = || vec![Command::Undo, filled("b", "2")];
+        let waiting = |_| vec![Command::Undo, filled("b", "2")];
         let died = || {
             let mut kept = KeptEdits::default();
             let _ = exchange(&mut kept, filled("a", "1"), &[]);
@@ -1589,16 +2155,22 @@ mod tests {
             kept
         };
         let mut kept = died();
-        assert_eq!(kept.handed_again(true, || panic!("nothing is taken")), None);
-        let said = died().handed_again(false, waiting).expect("both are named");
+        let handed = kept.handed_again(true, |goes| {
+            assert_eq!(goes, Goes::Answers, "no change is taken");
+            Vec::new()
+        });
+        assert_eq!((handed.said, handed.lost, handed.same), (None, false, true));
+        let handed = died().handed_again(false, waiting);
+        assert!(handed.lost && !handed.same);
+        let said = handed.said.expect("both are named");
         assert!(
             said.contains("field a") && said.contains("field b"),
             "{said}"
         );
 
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         assert!(kept.worker_died().lost);
-        let said = kept.handed_again(true, waiting).expect("it is named");
+        let said = kept.handed_again(true, waiting).said.expect("it is named");
         assert!(
             said.contains("second time") && said.contains("field b"),
             "{said}"
@@ -1608,7 +2180,7 @@ mod tests {
         // Nothing was kept, and still the waiting edit was made in another file.
         let mut kept = KeptEdits::default();
         let _ = kept.worker_died();
-        let said = kept.handed_again(false, waiting).expect("it is named");
+        let said = kept.handed_again(false, waiting).said.expect("it is named");
         assert!(
             said.contains("has changed") && said.contains("field b"),
             "{said}"
@@ -1704,7 +2276,7 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[asking(1)]);
         kept.sending(&[answer(true, 1)]);
         let _ = kept.worker_died();
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         let commands = kept
             .next_exchange(
                 DOCUMENT,
@@ -1735,7 +2307,7 @@ mod tests {
             let _ = exchange(&mut kept, filled("a", text), &[]);
         }
         let _ = kept.worker_died();
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         let mut sizes = Vec::new();
         while let Some(commands) = kept.next_exchange(
             DOCUMENT,
@@ -1758,7 +2330,7 @@ mod tests {
         let mut kept = KeptEdits::default();
         let _ = exchange(&mut kept, filled("name", "1"), &[]);
         let _ = kept.worker_died();
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         let _ = kept.next_exchange(
             DOCUMENT,
             RestrictionPolicy::default(),
@@ -1767,7 +2339,7 @@ mod tests {
         let death = kept.worker_died();
         assert!(death.lost);
         assert!(death.said[0].contains("the field name"), "{death:?}");
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         assert!(!kept.is_restoring());
         assert!(
             kept.next_exchange(
@@ -1797,17 +2369,17 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         kept.scripts_answered(true);
         let _ = kept.worker_died();
-        let said = kept.handed_again(false, Vec::new).expect("said");
+        let said = kept.handed_again(false, |_| Vec::new()).said.expect("said");
         assert!(
             said.contains("changed") && said.contains("the field a"),
             "{said}"
         );
         assert!(kept.scripts_answered_again(DOCUMENT).is_none());
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         assert!(!kept.is_restoring());
 
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
-        kept.opened(Shown::Another);
+        let _ = kept.opened(Shown::Another);
         assert!(kept.worker_died().lost, "nothing to send");
     }
 
@@ -1970,7 +2542,7 @@ mod tests {
         let mut kept = KeptEdits::default();
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         let _ = kept.worker_died();
-        kept.opened(Shown::ItsOwn);
+        let _ = kept.opened(Shown::ItsOwn);
         let scripts = Command::AnswerScripts {
             document: DOCUMENT,
             proceed: true,
@@ -2011,5 +2583,108 @@ mod tests {
             .expect("the answer");
         assert_eq!(texts(&last), texts(&[answer()]));
         assert_eq!(kept.answered(&[], None).as_deref(), Some(RESTORED));
+    }
+
+    /// **What waits goes with what it was given for** (ADR 9993): an answer with the worker that
+    /// asked, a change and a save with the edits they rest on, and all that names a place in the
+    /// document with the document. What moves the reader stays.
+    #[test]
+    fn what_waits_goes_with_what_it_was_given_for() {
+        let every = [
+            Goes::Answers,
+            Goes::Changes,
+            Goes::Everything,
+            Goes::AllButAnswers,
+        ];
+        let arrived = || Command::Respond {
+            document: DOCUMENT,
+            answers: viewer_core::Answered::Submission,
+            source: "https://example.com/form".to_owned(),
+            format: pdf_model::action::DataFormat::Fdf,
+            bytes: Vec::new(),
+        };
+        let press = Command::Pointer {
+            at: (1.0, 1.0),
+            action: PointerAction::Pressed,
+        };
+        for (command, goes) in [
+            (answer(true, 1), [true, true, true, false]),
+            (arrived(), [true; 4]),
+            (filled("a", "1"), [false, true, true, true]),
+            (Command::Save, [false, true, true, true]),
+            (press, [false, false, true, true]),
+            (Command::Copy, [false; 4]),
+            (Command::View(page(1)), [false; 4]),
+        ] {
+            assert_eq!(
+                every.map(|which| which.takes(&command)),
+                goes,
+                "{command:?}"
+            );
+        }
+
+        // A server's answer that waited is named, with the list and without one.
+        let mut kept = KeptEdits::default();
+        let _ = kept.worker_died();
+        let handed = kept.handed_again(true, |_| vec![arrived()]);
+        assert!(!handed.lost, "no edit was");
+        assert!(handed.said.is_some_and(|said| said.contains(ARRIVED)));
+        let _ = exchange(&mut kept, filled("a", "1"), &[]);
+        let _ = kept.worker_died();
+        let handed = kept.handed_again(true, |_| vec![arrived()]);
+        assert_eq!(handed.said, None, "said behind the list");
+        assert_eq!(kept.untold.said, [ARRIVED]);
+    }
+
+    /// **What waits for a file is not done to the one that opened in its tab** (ADR 9993), and what
+    /// waits for another tab is that tab's.
+    #[test]
+    fn what_waits_for_a_file_is_not_done_to_the_next_in_its_tab() {
+        let other = DocumentId(7);
+        let mut queue = std::collections::VecDeque::from([
+            filled("a", "1"),
+            Command::Copy,
+            Command::Written { document: other },
+            Command::Focus(other),
+            filled("b", "2"),
+            Command::Unanswered { document: DOCUMENT },
+        ]);
+        let gone = take_what_waits_for_the_last_file(&mut queue, DOCUMENT, other);
+        assert_eq!(
+            texts(&gone),
+            texts(&[filled("a", "1"), Command::Unanswered { document: DOCUMENT }])
+        );
+        assert_eq!(queue.len(), 4, "{queue:?}");
+
+        let mut queue = std::collections::VecDeque::from([filled("a", "1")]);
+        assert!(take_what_waits_for_the_last_file(&mut queue, DOCUMENT, other).is_empty());
+        assert_eq!(
+            take_what_waits_for_the_last_file(&mut queue, DOCUMENT, DOCUMENT).len(),
+            1
+        );
+    }
+
+    /// **A restart over an embedded document goes back to where the reader was in the file around
+    /// it**, and to the last view seen for any other (ADR 9993).
+    #[test]
+    fn a_restart_over_an_embedded_document_goes_back_to_the_view_around_it() {
+        let mut kept = KeptEdits::default();
+        let _ = kept.opened(Shown::ItsOwn);
+        kept.looked(page(3));
+        let before = kept.standing();
+        let _ = kept.worker_died();
+        let handed = kept.handed_again(true, |_| Vec::new());
+        assert_eq!((handed.view, handed.same), (None, true));
+        assert_eq!(kept.standing(), before);
+        let _ = kept.answered(&[], None);
+        let _ = kept.opened(Shown::ItsOwn);
+
+        let _ = kept.answered(&[], None);
+        assert!(kept.opened(Shown::Embedded));
+        assert_ne!(kept.standing(), before);
+        kept.looked(page(9));
+        let _ = kept.worker_died();
+        let handed = kept.handed_again(true, |_| Vec::new());
+        assert_eq!((handed.view, handed.same), (Some(page(3)), false));
     }
 }

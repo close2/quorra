@@ -548,6 +548,22 @@ pub struct Owed {
 }
 
 impl Owed {
+    /// What is owed by a worker that was sent nothing yet, where `waiting` is what it will be sent:
+    /// a save the person asked for while the last worker was busy is asked for still (ADR 9993).
+    #[must_use]
+    pub fn of_waiting<'a>(waiting: impl IntoIterator<Item = &'a viewer_core::Command>) -> Self {
+        let mut owed = Self::default();
+        for command in waiting {
+            match command.bare() {
+                viewer_core::Command::Save => owed.asked_to_save(),
+                viewer_core::Command::SaveFreshCopy { .. } => owed.asked_for_a_copy(),
+                viewer_core::Command::Extract { .. } => owed.asked_to_extract(),
+                _ => {}
+            }
+        }
+        owed
+    }
+
     /// The person asked to save.
     pub fn asked_to_save(&mut self) {
         self.saves = self.saves.saturating_add(1);

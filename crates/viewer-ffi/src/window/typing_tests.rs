@@ -131,3 +131,47 @@ fn none_the_word_and_a_closed_question() {
     window.dispatch(viewer_core::Command::Save);
     assert_eq!(asked(&mut window).len(), 1, "the next save asks again");
 }
+
+/// **The save that waited for the language saves the document it was asked for** (ADR 9993): with
+/// another tab brought to the front while the question was up, that one is not saved instead.
+#[test]
+fn the_answer_saves_no_other_document() {
+    let (mut window, first) = typed_into("ffi-two");
+    let second = typing_question::claiming_document("ffi-two-other", &typed_note::part_1_file(""));
+    window
+        .state
+        .arrivals
+        .wait(viewer_host::Named::file(second.clone()), true);
+    window.open_the_next();
+    window.settle();
+    assert_eq!(window.state.documents.len(), 2, "control: two documents");
+    window.choose_document(1).expect("the second tab");
+    window.settle();
+    typing_question::type_a_note(&mut window, "Ein anderer Hinweis");
+    window.choose_document(0).expect("the first tab");
+    window.settle();
+    window.dispatch(viewer_core::Command::Save);
+    assert_eq!(asked(&mut window).len(), 1);
+    window.choose_document(1).expect("the second tab");
+    window.settle();
+    answer(&mut window, Some("de-AT"));
+    assert!(
+        typing_question::updates(&second).is_empty(),
+        "nobody asked to save this one"
+    );
+    assert!(
+        typing_question::updates(&first).is_empty(),
+        "nor is the first saved from behind"
+    );
+    assert!(
+        window.status().starts_with("not saved"),
+        "{}",
+        window.status()
+    );
+    window.choose_document(0).expect("the first tab");
+    window.settle();
+    window.dispatch(viewer_core::Command::Save);
+    let written = typing_question::updates(&first);
+    assert_eq!(written.len(), 1, "saved where it was asked for again");
+    assert!(typed_note::states_lang(&written[0], "de-AT"));
+}

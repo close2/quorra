@@ -29,6 +29,12 @@ use crate::viewer::DocumentId;
 /// about something that was done.
 pub const ONE_QUESTION_AT_A_TIME: &str = "one question is asked at a time";
 
+/// What a press is called that landed on a read-only annotation and is held behind the reader's
+/// question, or passed over behind another one: nothing is pressed, so it begins no selection
+/// (ADR 4177). A host that keeps account of the selection reads it in the report that passes a press
+/// over, beside [`ONE_QUESTION_AT_A_TIME`].
+pub const A_READ_ONLY_PRESS: &str = "a press on a read-only annotation";
+
 /// The name of one question a viewer asked: on the event that asks it, and on
 /// [`Command::InAnswerTo`].
 ///

@@ -364,9 +364,17 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void SetFreeText(string? text) =>
         Library.Check("quorra_window_set_free_text", Native.quorra_window_set_free_text(handle, text));
 
-    /// <summary>The file at <paramref name="path"/>, chosen in this host's picker, read by the library to be attached: carried to the next press on the page where <paramref name="toPage"/>, else into the document (ADRs 4147, 8430).</summary>
-    internal void AttachChosen(string path, bool toPage) =>
-        Library.Check("quorra_window_attach_chosen", Native.quorra_window_attach_chosen(handle, path, toPage));
+    /// <summary>Which file the document in front is, held while this host's picker is up for <see cref="AttachChosen"/> (ADR 10011).</summary>
+    internal ulong DocumentShown()
+    {
+        ulong shown = 0;
+        Library.Check("quorra_window_document_shown", Native.quorra_window_document_shown(handle, &shown));
+        return shown;
+    }
+
+    /// <summary>The file at <paramref name="path"/>, chosen in this host's picker over the document that was <paramref name="shown"/> then, read by the library to be attached: carried to the next press on the page where <paramref name="toPage"/>, else into the document. Where another document is in front by now it is attached to neither, which the library says (ADRs 4147, 8430, 10011).</summary>
+    internal void AttachChosen(ulong shown, string path, bool toPage) =>
+        Library.Check("quorra_window_attach_chosen_for", Native.quorra_window_attach_chosen_for(handle, shown, path, toPage));
 
     /// <summary>"Remove an attached file…": the names the library offers a removal from, kept by it, read in its order; none is said by the library and is an empty list (ADR 8494).</summary>
     internal IReadOnlyList<string> OfferDetach()

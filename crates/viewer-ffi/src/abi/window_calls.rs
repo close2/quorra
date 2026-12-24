@@ -2241,6 +2241,52 @@ pub unsafe extern "C" fn quorra_window_attach_chosen(
     }
 }
 
+/// Which file the document in front is, as a number no other file this program shows is given: what
+/// a caller holds while its file chooser is up, for [`quorra_window_attach_chosen_for`].
+///
+/// # Safety
+///
+/// See the module documentation. `shown` points to one writable `uint64_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_document_shown(
+    window: *const Window,
+    shown: *mut u64,
+) -> c_int {
+    let (Some(window), Some(shown)) = (window.as_ref(), shown.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    *shown = window.document_shown();
+    Status::Ok.code()
+}
+
+/// [`quorra_window_attach_chosen`] for the document that was `shown` as the chooser opened
+/// ([`quorra_window_document_shown`]). Where another is in front by now, a tab turned to or a file
+/// opened in its place, the file is attached to neither and that is owed as a sentence (ADRs 9993,
+/// 10011).
+///
+/// # Safety
+///
+/// See the module documentation. `path` is NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_window_attach_chosen_for(
+    window: *mut Window,
+    shown: u64,
+    path: *const c_char,
+    to_page: bool,
+) -> c_int {
+    let Some(window) = window.as_mut() else {
+        return Status::NullArgument.code();
+    };
+    match owned_text(path) {
+        Ok(Some(path)) => {
+            window.attach_chosen_for(shown, std::path::Path::new(&path), to_page);
+            Status::Ok.code()
+        }
+        Ok(None) => Status::NullArgument.code(),
+        Err(()) => Status::NotUtf8.code(),
+    }
+}
+
 /// "Remove an attached file…" (ADRs 4147, 8494): the names a removal is chosen from, as
 /// `viewer_host::attaching::detachable` lists them for every window, kept by the window and their
 /// count written to `count`. None is said, as the toolkit windows say it, and a count of zero.

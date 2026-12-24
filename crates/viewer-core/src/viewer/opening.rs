@@ -146,12 +146,7 @@ impl Viewer {
                         // focused: nothing has been processed, no `Event::Opened` has been
                         // raised, and a question about a document is not that document arriving —
                         // so one already open under the name stays open until the answer.
-                        let arriving = super::Arriving {
-                            open,
-                            fragment: fragment.map(str::to_owned),
-                            by_link: hold.is_some(),
-                            placed,
-                        };
+                        let arriving = super::Arriving::of(open, fragment, hold.is_some(), placed);
                         self.arriving.insert(id, arriving);
                         events.push(Event::Asking {
                             document: id,
@@ -216,6 +211,8 @@ impl Viewer {
             fragment,
             by_link,
             placed,
+            reopened,
+            view,
         } = arriving;
         if !proceed {
             return;
@@ -229,6 +226,14 @@ impl Viewer {
         self.documents.insert(id, open);
         self.process(id, fragment.as_deref(), events);
         events.extend(placed.map(|note| said_of(id, note)));
+        // What a host opening it again said meanwhile, in the order it says it of a document that
+        // opens at once (ADR 9995).
+        if let Some((presented, scripts)) = reopened {
+            self.reopened(id, presented, scripts, events);
+        }
+        if let Some(view) = view.filter(|_| self.focused == Some(id)) {
+            self.restore(view, events);
+        }
     }
 
     /// Hands a document this window has just acquired every answer its reader has already given.

@@ -246,7 +246,8 @@ In the order to build them, each with the test that closes it:
    its caller, the Windows host drawing the outline it reads (ADR 8398). `t`'s free text and a file carried
    to a page reach the same two hosts by the same `Annotating`: the confined window asks its worker
    `Query::FreeTextAt` and gives it the file's bytes (ADR 8429), and a `quorra_window` owes its caller the
-   editor and reads the path its picker named (ADR 8430). Removing an attached file reaches them too, from one
+   editor and reads the path its picker named (ADR 8430), for the
+   document the picker was opened over (ADR 10011). Removing an attached file reaches them too, from one
    list: `attaching::names_of` over the confined worker's `Query::Attachments` answer (ADR 8493), and a
    list a `quorra_window` keeps and takes a choice from by position (ADR 8494).
 

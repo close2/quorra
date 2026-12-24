@@ -223,6 +223,12 @@ impl Sitting {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
+
+    /// It as a number, for a caller that is no Rust to hold and give back (ADR 10011).
+    #[must_use]
+    pub const fn number(self) -> u64 {
+        self.0
+    }
 }
 
 impl Showing {
@@ -310,6 +316,9 @@ pub struct WindowState {
     /// answer copies whichever document is in front by then: the question may be one the window
     /// does not hold still (review 2470's V05, ADR 8417).
     pub fresh_copy_for: Option<DocumentId>,
+    /// The file a save was asked for of while the person is asked which language they type in: the
+    /// answer saves that one and no other (ADR 9993).
+    pub save_held_for: Option<crate::asker::Asker>,
     /// The page rasteriser, on a thread of its own.
     ///
     /// [`crate::Drawing`] is the whole arrangement; what is a toolkit's is the timer that asks it
@@ -581,6 +590,7 @@ impl WindowState {
             printing: None,
             answered_during_the_print: VecDeque::new(),
             fresh_copy_for: None,
+            save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
             // nothing page one does not need happens before page one.
             drawing: crate::Drawing::new(),
@@ -1251,7 +1261,7 @@ pub trait NativeWindow {
                   Splitting it would lose the exhaustive match this method exists for"
     )]
     fn react(&mut self, event: Event, queue: &mut VecDeque<Command>) {
-        crate::presentation_pump::follow_the_files(self, &event);
+        crate::presentation_pump::follow_the_files(self, &event, queue);
         match event {
             Event::Opened { document, pages } => {
                 // The core's plan went with the file that was here before this one.
@@ -3295,6 +3305,7 @@ pub trait NativeWindow {
         match step {
             Step::Run(first) => Ahead::Run(first),
             Step::Ask(question) => {
+                state.save_held_for = Some(state.asker(state.documents.focused()));
                 self.ask_typing_language(&question);
                 Ahead::Held
             }
@@ -3313,13 +3324,33 @@ pub trait NativeWindow {
             Ok((said, held)) => {
                 self.say(&said);
                 if held {
-                    self.dispatch(Command::Save);
+                    self.make_the_held_save();
                 }
             }
             Err(again) => {
                 self.say(&again.refused);
                 self.ask_typing_language(&again);
             }
+        }
+    }
+
+    /// The save that waited for the language, of the file it was asked for: where a tab brought to
+    /// the front or another file in that tab is what a save would write now, it is not made, and
+    /// the window says so (ADR 9993).
+    fn make_the_held_save(&mut self) {
+        let state = self.state_mut();
+        let front = state.asker(state.documents.focused());
+        if state
+            .save_held_for
+            .take()
+            .is_none_or(|asker| asker == front)
+        {
+            self.dispatch(Command::Save);
+        } else {
+            self.say(
+                "not saved: the document you asked to save is not the one in front any more; \
+                 bring it to the front and save again",
+            );
         }
     }
 

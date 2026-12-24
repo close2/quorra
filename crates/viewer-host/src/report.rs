@@ -35,11 +35,27 @@ pub const fn owed() -> [viewer_core::Command; 2] {
     ]
 }
 
+/// How far a document's report has come.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+enum Stands {
+    /// No document has opened, so none was asked for.
+    #[default]
+    Unopened,
+    /// It is owed.
+    Owed,
+    /// It was asked for, at a frame.
+    Asked,
+}
+
 /// Whether the document that is open still owes its report.
+///
+/// What it does not tell is whether an answer came: a report asked for and not answered when its
+/// viewer ends is said to be missing by [`crate::kept_edits::KeptEdits::worker_died`], which knows
+/// what each exchange carried (ADR 9994).
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Due {
-    /// Whether it is owed.
-    owed: bool,
+    /// How far it has come.
+    stands: Stands,
     /// Whether the document now opening was shown before, in a viewer that has ended.
     again: bool,
 }
@@ -51,18 +67,20 @@ impl Due {
     /// put a second document in front of the reader without restarting the program, and what the
     /// *new* file says about itself is a different set of sentences.
     /// Except one that opens again in the viewer that replaces an ended one
-    /// ([`Self::reopening`]): it is the same file, and its report was read.
+    /// ([`Self::reopening`]): it is the same file, and its report was asked for.
     pub const fn opened(&mut self) {
         if !self.again {
-            self.owed = true;
+            self.stands = Stands::Owed;
         }
     }
 
-    /// A viewer has ended and another opens the document, which is the `same` file. Answers
+    /// A viewer has ended and another opens the document, which is the `same` one. Answers
     /// whether the ended one had been told of its first frame, for
     /// [`crate::kept_edits::KeptEdits::reopened`]: nothing is then owed at the next.
+    ///
+    /// Not where the ended viewer never opened it: it was then told nothing.
     pub const fn reopening(&mut self, same: bool) -> bool {
-        self.again = same && !self.owed;
+        self.again = same && matches!(self.stands, Stands::Asked);
         self.again
     }
 
@@ -71,7 +89,7 @@ impl Due {
     /// front can be checked again.
     #[must_use]
     pub const fn is_owed(&self) -> bool {
-        self.owed
+        matches!(self.stands, Stands::Owed)
     }
 
     /// A frame has been presented; whether this is the moment to ask.
@@ -80,9 +98,33 @@ impl Due {
     /// open — it is a function of an immutable file — so a host that asked on every frame would
     /// print the same sentences at every scroll.
     pub const fn after_a_frame(&mut self) -> bool {
-        let owed = self.owed;
-        self.owed = false;
+        let owed = self.is_owed();
+        if owed {
+            self.stands = Stands::Asked;
+        }
         self.again = false;
         owed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Due;
+
+    /// **A document no viewer has opened was told nothing**, so where the first viewer ends before
+    /// the document opened, the next is owed its report (ADR 9994).
+    #[test]
+    fn a_viewer_that_ended_before_the_document_opened_was_told_nothing() {
+        let mut due = Due::default();
+        assert!(!due.reopening(true));
+        due.opened();
+        assert!(due.after_a_frame());
+        assert!(!due.after_a_frame(), "once");
+        assert!(due.reopening(true), "and this one was");
+        due.opened();
+        assert!(!due.after_a_frame());
+        assert!(!due.reopening(false), "another document was not");
+        due.opened();
+        assert!(due.after_a_frame());
     }
 }

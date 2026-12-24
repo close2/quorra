@@ -144,12 +144,13 @@ impl ConfinedWindow {
         let question = viewer_host::saving::fresh_copy_question(refusal, carried);
         self.say(&question.words);
         let (me, me_too) = (self.me.clone(), self.me.clone());
+        let asker = self.asker();
         crate::host::fresh_copy_chooser(
             self.window.upcast_ref(),
             &question,
             move || {
                 later(&me, move |window| {
-                    window.fresh_copy_chosen(document, CopyProtection::Carried);
+                    window.fresh_copy_chosen(document, CopyProtection::Carried, asker);
                 });
             },
             move |user: Secret, owner: Secret| {
@@ -160,6 +161,7 @@ impl ConfinedWindow {
                             user_password: user,
                             owner_password: owner,
                         },
+                        asker,
                     );
                 });
             },
@@ -167,8 +169,16 @@ impl ConfinedWindow {
     }
 
     /// The person chose a copy: the worker's viewer writes it of the document the offer named,
-    /// under `protection` (ADR 8417).
-    fn fresh_copy_chosen(&mut self, document: DocumentId, protection: CopyProtection) {
+    /// under `protection` (ADR 8417), where the file that `asker` stands for is here still.
+    pub(super) fn fresh_copy_chosen(
+        &mut self,
+        document: DocumentId,
+        protection: CopyProtection,
+        asker: viewer_host::asker::Asker,
+    ) {
+        if !self.still_asks(asker) {
+            return;
+        }
         self.owed.asked_for_a_copy();
         self.dispatch(Command::SaveFreshCopy {
             document,

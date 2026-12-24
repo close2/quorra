@@ -25,6 +25,29 @@ fn file_select_form() -> Vec<u8> {
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>",
     ];
+    assembled(&objects)
+}
+
+/// [`file_select_form`]'s first page with a push button beside the field, both on one layer, which
+/// the button's §12.6.4.13 action turns off: §8.11.3.3's `/OC` leaves a host no control to place.
+fn form_that_hides_its_controls() -> Vec<u8> {
+    assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 6 0 R] \
+         /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> \
+         /OCProperties << /OCGs [7 0 R] /D << >> >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 6 0 R] >>",
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (upload) /OC 7 0 R /Ff 1048576 \
+         /Rect [20 300 220 330] /DA (/Helv 12 Tf 0 g) >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Btn /T (hide) /OC 7 0 R /Ff 65536 \
+         /Rect [20 200 220 230] /A << /S /SetOCGState /State [/OFF 7 0 R] >> >>",
+        "<< /Type /OCG /Name (Form) >>",
+    ])
+}
+
+/// A file of these objects, numbered from one, the first its catalogue.
+fn assembled(objects: &[&str]) -> Vec<u8> {
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
     for (index, object) in objects.iter().enumerate() {
@@ -281,6 +304,45 @@ fn a_page_turned_under_the_typing_finishes_with_the_field() {
     ));
     super::drawn(&mut host);
     assert_eq!(held(&host), Some(chosen.to_string_lossy().into_owned()));
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&chosen);
+}
+
+/// §8.11.3.3: a layer turned off, by an action here as by a script, takes every control on it while
+/// the page stands. The field typed into is finished with once: as the controls are placed (ADR
+/// 9986), and not again by the window that sees them all go.
+#[test]
+fn controls_that_are_all_hidden_finish_with_the_field_once() {
+    let path = temporary("hidden.pdf");
+    std::fs::write(&path, form_that_hides_its_controls()).expect("the form is written");
+    let chosen = temporary("hidden-chosen.txt");
+    std::fs::write(&chosen, b"typed").expect("the chosen file is written");
+    let mut host = super::opened(&path);
+    let index = host.control_named("upload").expect("the field's control");
+    let before = viewer_host::chosen_reads();
+    host.set_control(index, &chosen.to_string_lossy());
+    assert_eq!(viewer_host::chosen_reads(), before, "the control stands");
+    let _ = host.take_update();
+
+    let button = pdf_syntax::ObjectId::new(6, 0);
+    host.dispatch(viewer_core::Command::Activate(button));
+    assert!(host.placed.is_empty(), "control: every control is gone");
+    assert!(host.take_update().controls, "the window is told they went");
+    assert!(
+        host.state.showing.typed_paths.is_empty(),
+        "nothing is left to be finished with a second time"
+    );
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the field was finished with once"
+    );
+    host.commit_control(index, true);
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the widget's own focus loss, said late, finishes with nothing"
+    );
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_file(&chosen);
 }

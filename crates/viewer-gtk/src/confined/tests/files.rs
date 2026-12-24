@@ -106,6 +106,96 @@ fn a_remote_go_to_opens_the_named_file_through_this_side() {
     let _ = std::fs::remove_file(&target);
 }
 
+/// [`a_link_to`]'s page in a document that has the file `kept.txt` attached (§7.7.4).
+fn a_link_beside_an_attached_file(name: &str) -> Vec<u8> {
+    a_document(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(kept.txt) 5 0 R] >> \
+             >> >>"
+                .to_owned(),
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R] >>".to_owned(),
+            format!(
+                "<< /Type /Annot /Subtype /Link /Rect [20 20 120 50] /Border [0 0 0] /A << /S \
+                 /GoToR /F ({name}) /D [1 /Fit] >> >>"
+            ),
+            "<< /Type /Filespec /F (kept.txt) /UF (kept.txt) /EF << /F 6 0 R >> >>".to_owned(),
+            "<< /Type /EmbeddedFile /Length 4 >>\nstream\nkept\nendstream".to_owned(),
+        ],
+        None,
+    )
+}
+
+/// **What was asked over one document is not answered for the next** (ADR 9993): with a link's file
+/// open in its place, a fresh copy agreed to, the save that waited for the language and a file
+/// chosen to be removed are none of them done, and the window says so of each.
+#[gtk4::test]
+fn an_answer_given_over_a_document_that_has_gone_is_no_answer_about_the_next() {
+    let (_, target, name) = a_pair("asked-over");
+    let from = written("asked-over", &a_link_beside_an_attached_file(&name));
+    let (window, mut viewer) = both_sides(&from);
+    window.borrow().window.close();
+    let window = a_window_confined(
+        &from,
+        None,
+        crate::confined::Confining {
+            remote_documents: viewer_host::RemoteDocuments::Open,
+            ..nothing_restricted()
+        },
+    );
+    turn_until(&window, "showed page one", |window| {
+        window.viewport.is_some() && window.at.is_some()
+    });
+    let (asker, standing) = {
+        let window = window.borrow();
+        (window.asker(), window.kept.standing())
+    };
+    let asks = window
+        .borrow()
+        .strip
+        .typing
+        .borrow_mut()
+        .ahead(&viewer_core::Command::Save, || true);
+    assert!(
+        matches!(asks, viewer_host::typing::Step::Ask(_)),
+        "control: the save waits"
+    );
+    window
+        .borrow_mut()
+        .ask_for_files(viewer_host::Files::Detach);
+    let removal = super::annotating::dialogue(&window, viewer_host::Files::Detach.title());
+    let _ = click_the_link(&window, &mut viewer);
+    turn_until(&window, "showed the named file at its page two", |window| {
+        window.at.as_ref().is_some_and(|at| at.0 == 1 && at.2 == 3)
+    });
+
+    let said = || window.borrow().said.clone().unwrap_or_default();
+    window.borrow_mut().fresh_copy_chosen(
+        crate::confined::DOCUMENT,
+        viewer_core::CopyProtection::Carried,
+        asker,
+    );
+    assert_eq!(said(), viewer_host::asker::ASKER_GONE, "the copy");
+    window.borrow_mut().say("between the two");
+    window.borrow_mut().typing_language_answered("en", standing);
+    assert_eq!(said(), viewer_host::asker::ASKER_GONE, "the save");
+    super::annotating::descendant::<gtk4::Button>(removal.upcast_ref(), &|button| {
+        button.label().as_deref() == Some("Remove")
+    })
+    .expect("the dialogue's Remove")
+    .emit_clicked();
+    turn_until(&window, "said that nothing was removed", |window| {
+        window.said.as_deref() == Some(viewer_host::attaching::OFFERED_BY_ANOTHER)
+    });
+    assert!(
+        window.borrow().held.is_empty(),
+        "nothing went to the worker"
+    );
+    assert!(!window.borrow().edits.unsaved());
+    let _ = std::fs::remove_file(&from);
+    let _ = std::fs::remove_file(&target);
+}
+
 /// **At `refuse`, nothing is read and the refusal is said** (ADR 5190): the same click, the
 /// in-process window's sentence, and the worker's viewer still on the document it was reading.
 #[gtk4::test]

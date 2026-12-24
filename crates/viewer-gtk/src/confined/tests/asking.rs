@@ -139,6 +139,10 @@ fn calculated(name: &str, calculation: &str) -> (String, Option<String>) {
     let path = written(name, &a_form_calculating(calculation));
     let window = a_window_confined(&path, None, confining);
     settled(&window);
+    // What the run asks for is the claim, not how soon it asks (ADR 8822).
+    for command in super::form_scripts::unhurried() {
+        window.borrow_mut().dispatch(command);
+    }
     window.borrow_mut().dispatch(Command::Edit(Edit::SetField {
         field: "A".into(),
         value: pdf_model::view::Entered::Text("21".to_owned()),

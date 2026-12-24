@@ -45,14 +45,24 @@ impl Host {
         }
     }
 
-    /// `gtk4::FileDialog`, whose file [`Self::attach_chosen`] reads.
+    /// `gtk4::FileDialog`, whose file [`Self::attach_chosen`] reads, for the document in front now
+    /// and for no other that took the front while the dialogue was up (ADR 9993).
     fn choose_a_file_to_attach(&self, to_page: bool) {
         let me = self.me.clone();
+        let sitting = self.state.showing.sitting();
         choose_a_file_to_attach(
             self.ui.window.upcast_ref(),
             to_page,
             self.state.showing.directory.as_deref(),
-            move |path| with(&me, |host| host.attach_chosen(&path, to_page)),
+            move |path| {
+                with(&me, |host| {
+                    if host.state.showing.sitting() == sitting {
+                        host.attach_chosen(&path, to_page);
+                    } else {
+                        host.say(attaching::ASKED_OF_ANOTHER);
+                    }
+                });
+            },
         );
     }
 

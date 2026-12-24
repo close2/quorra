@@ -1230,7 +1230,7 @@ impl Held {
             } => "saving a whole copy",
             Self::OpeningCancelled { .. } => "a field's opening",
             Self::Extract { .. } => "saving an embedded file",
-            Self::Press { .. } => "a press on a read-only annotation",
+            Self::Press { .. } => crate::questions::A_READ_ONLY_PRESS,
             Self::Copy { .. } => "copying text",
             Self::Import(_) => "importing form data",
         }

@@ -180,11 +180,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // form control again, and ADR 9837 two for the number of the question an event asks and the one
     // the next answer is to. ADR 9793 adds one for a question's title and its buttons' words, and
     // ADR 9794 a seventh helper and no entry point: a caller's array as a slice, or its refusal.
-    // ADR 9827 adds one that names the panels to be built again.
-    assert_eq!(no_mangle, 482, "one `#[unsafe(no_mangle)]` per entry point");
+    // ADR 9827 adds one that names the panels to be built again, and ADR 10011 two for a file chosen
+    // over one document: which document is in front, and the file attached to that one alone.
+    assert_eq!(no_mangle, 484, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 467,
-        "460 `unsafe` entry points and seven helpers"
+        signatures, 469,
+        "462 `unsafe` entry points and seven helpers"
     );
 }
 

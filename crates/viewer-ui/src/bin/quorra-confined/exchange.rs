@@ -40,10 +40,12 @@ use viewer_confined::{Confined, ConfinedError, Reply};
 use viewer_core::{Command, Event, Query, Viewing};
 use viewer_host::Loading;
 use viewer_host::drawing::WARN;
+use viewer_host::kept_edits::{ANOTHER_OPENED, Goes, not_done};
 use viewer_host::trace::Topic;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::arguments::brief;
+use crate::worker::take_what_goes;
 use crate::{DOCUMENT, Host};
 
 /// An errand out with the worker on a thread of its own: the worker comes back with what it
@@ -532,13 +534,24 @@ impl Host {
     /// the worker goes in front of it — a landing's own consequences, an open's first size, a
     /// restart's view.
     pub(crate) fn ahead_of_the_held(&mut self, work: impl FnOnce(&mut Self)) {
-        let later = std::mem::take(&mut self.held);
+        let mut later = std::mem::take(&mut self.held);
         work(self);
         if self.stopped.is_some() {
             self.held.clear();
             return;
         }
+        let another_opened = std::mem::take(&mut self.another_opened);
+        if another_opened {
+            // What was set aside was done to the document that stood here, and to no other.
+            let waited = take_what_goes(&mut later, &mut self.typing, Goes::AllButAnswers);
+            if let Some(said) = not_done(&waited, ANOTHER_OPENED) {
+                eprintln!("note: {said}");
+            }
+        }
         self.held.extend(later);
+        if another_opened {
+            self.owe_what_waits();
+        }
     }
 
     /// Does what was held, in order, until the worker is busy again or `WARN` of this thread has
@@ -1098,6 +1111,85 @@ pub(crate) mod tests {
         drop(host.exchanging.take());
         killed(&mut host);
         ends(host, directory);
+    }
+
+    /// **What waits as another document opens in the window is not done to that one** (ADR 9993):
+    /// neither the change, nor the save behind it, nor a key typed into a field, whose keyboard ends.
+    /// What the opening itself asks for stays.
+    #[test]
+    fn what_waits_is_not_done_to_a_document_that_opened_meanwhile() {
+        let mut host = a_host();
+        let opened = || viewer_core::Event::Opened {
+            document: DOCUMENT,
+            pages: 1,
+        };
+        host.the_answers(vec![opened()], None);
+        assert!(!host.another_opened, "control: the window's own");
+        let _open = opening(&mut host);
+        host.dispatch(Command::Edit(viewer_core::Edit::SetField {
+            field: pdf_model::view::QualifiedName::root("name"),
+            value: viewer_core::Entered::Text("Hedy".to_owned()),
+        }));
+        host.ask_to_save();
+        host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+        host.press(&Key::Character("e".into()));
+        assert_eq!(host.held.len(), 3, "control: {:?}", host.held);
+        host.ahead_of_the_held(|host| {
+            host.the_answers(vec![opened()], None);
+            host.dispatch(Command::Report);
+        });
+        let left: Vec<String> = host.held.iter().map(|held| format!("{held:?}")).collect();
+        assert!(
+            left.len() == 1 && left[0].contains("Report"),
+            "the opening's own: {left:?}"
+        );
+        assert!(host.typing.is_none());
+        let said = host.write_saved(DOCUMENT, b"anything");
+        assert!(said.contains("never asked for"), "{said}");
+    }
+
+    /// **A key that only moves the reader is done in the document that opened meanwhile** (ADR
+    /// 9993), and one that would change it is not.
+    #[test]
+    fn a_waiting_key_that_moves_the_reader_is_kept_for_the_next_document() {
+        let mut host = a_host();
+        let opened = || viewer_core::Event::Opened {
+            document: DOCUMENT,
+            pages: 1,
+        };
+        host.the_answers(vec![opened()], None);
+        let _open = opening(&mut host);
+        host.press(&Key::Named(NamedKey::PageDown));
+        host.modifiers = ModifiersState::CONTROL;
+        host.press(&Key::Character("z".into()));
+        host.modifiers = ModifiersState::empty();
+        assert_eq!(host.held.len(), 2, "control: {:?}", host.held);
+        host.ahead_of_the_held(|host| host.the_answers(vec![opened()], None));
+        let left: Vec<String> = host.held.iter().map(|held| format!("{held:?}")).collect();
+        assert!(
+            left.len() == 1 && left[0].contains("PageDown"),
+            "the page is turned and nothing is undone: {left:?}"
+        );
+    }
+
+    /// **A save the person asked for while the worker that ended was busy is made by the next**, with
+    /// the edits made again ahead of it (ADR 9993).
+    #[test]
+    fn a_save_that_waited_is_made_by_the_new_worker() {
+        let (mut host, directory) = a_form_on_disk("save-waited");
+        fill(&mut host, "Grace");
+        host.send(Command::GoTo(PageTarget::First));
+        host.ask_to_save();
+        assert_eq!(host.held.len(), 1, "control: it waits");
+        drop(host.exchanging.take());
+        killed(&mut host);
+        turns(&mut host, |_| false);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"));
+        let files = std::fs::read_dir(&directory).expect("listed").count();
+        assert_eq!(files, 2, "the document and the save");
+        assert!(!host.edits.unsaved());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     /// **A file supplied while the edits are being made again is taken for no later one** (review 3263,

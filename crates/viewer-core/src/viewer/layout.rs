@@ -89,6 +89,15 @@ impl Viewer {
     /// host composed for itself is held to the same bound as anything else, which is what keeps
     /// the public fields from being a way round the arrangement.
     pub(super) fn restore(&mut self, view: Viewing, events: &mut Vec<Event>) {
+        // The one document there is waits for §12.11.6's answer, and is shown at this view once it
+        // is given. With two, the view names neither.
+        if self.focused.is_none()
+            && self.arriving.len() == 1
+            && let Some(arriving) = self.arriving.values_mut().next()
+        {
+            arriving.view = Some(view);
+            return;
+        }
         if let (Some(layout), Some(open)) = (view.layout, self.focused_mut()) {
             open.layout = layout;
         }

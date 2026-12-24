@@ -108,7 +108,7 @@ impl ScriptRunners for Unhurried {
 
 /// Sequences held to [`OUT_OF_THE_WAY`] and scripts run by [`Unhurried`]'s runners: the commands
 /// both sides are given after the open.
-fn unhurried() -> [Command; 2] {
+pub(super) fn unhurried() -> [Command; 2] {
     [
         Command::SequenceBudget(OUT_OF_THE_WAY),
         Command::Scripts(Scripting::Run(Arc::new(Unhurried))),

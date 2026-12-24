@@ -278,7 +278,7 @@ impl OpenFile {
 
     /// Whether `command` answers something the last worker asked, or opens a file in it, and so is
     /// nothing to a worker that replaces it: what is held of these goes with the worker they were
-    /// for.
+    /// for. What a server answered is such an answer: the request was the last worker's.
     #[must_use]
     pub fn is_for_the_last_worker(command: &Command) -> bool {
         matches!(
@@ -290,6 +290,10 @@ impl OpenFile {
                 | Command::Answer { .. }
                 | Command::AnswerScripts { .. }
                 | Command::AnswerScript { .. }
+                | Command::Respond { .. }
+                | Command::Unanswered { .. }
+                | Command::PolicyCopy { .. }
+                | Command::RevocationMaterial { .. }
         )
     }
 
@@ -367,10 +371,15 @@ impl OpenFile {
     /// The bytes are those the worker was handed, so what the password opens is what was asked
     /// about whatever has been written to the path since.
     ///
+    /// The password is kept with its file. Where the window's own document is open and no file was
+    /// offered, the prompt is about one embedded in it, which is no file of the window's: the next
+    /// worker opens the document around it, whose password this is not.
+    ///
     /// # Errors
     ///
     /// The file system's, where the window's own file was never handed over and cannot be opened.
     pub fn retried(&mut self, password: &Secret) -> io::Result<FileBytes> {
+        let is_a_files = self.prompting.is_some() || !self.in_the_worker;
         let file = self
             .prompting
             .as_mut()
@@ -382,7 +391,9 @@ impl OpenFile {
             file.hand(bytes.clone());
             bytes
         };
-        file.password = Some(crate::password::copy(password));
+        if is_a_files {
+            file.password = Some(crate::password::copy(password));
+        }
         self.waiting.push_back(self.prompting.take());
         Ok(bytes)
     }
@@ -394,7 +405,10 @@ impl OpenFile {
         if let Some(offer) = self.prompting.take() {
             return Some(offer.purpose);
         }
-        self.file.password = None;
+        // One embedded in the window's document, once that is open, and not the document itself.
+        if !self.in_the_worker {
+            self.file.password = None;
+        }
         None
     }
 }
@@ -626,6 +640,41 @@ mod tests {
         offered(&mut file);
         assert!(file.opened());
         assert!(file.password().is_none(), "never another file's");
+    }
+
+    /// **The password of a document embedded in the window's is not the window's own** (ADR 10010):
+    /// the next worker opens the document around it, with the password that opened it. The prompt
+    /// for the embedded one, answered or closed, leaves that as it was.
+    #[test]
+    fn an_embedded_documents_password_does_not_replace_the_one_around_it() {
+        for answered in [true, false] {
+            let mut file = OpenFile::at(PathBuf::from(OWN), None);
+            file.handed_to_a_new_worker(FileBytes::from(b"own".to_vec()));
+            file.locked();
+            let bytes = file
+                .retried(&Secret::from("the container's".to_owned()))
+                .expect("its bytes are held");
+            file.sent(&an_open(bytes));
+            assert!(!file.opened());
+            file.answered();
+
+            file.locked();
+            if answered {
+                let bytes = file
+                    .retried(&Secret::from("the embedded one's".to_owned()))
+                    .expect("its bytes are held");
+                file.sent(&an_open(bytes));
+                assert!(!file.opened());
+            } else {
+                assert_eq!(file.declined(), None);
+            }
+            file.answered();
+            assert_eq!(
+                file.password().map(|kept| kept.reveal().to_owned()),
+                Some("the container's".to_owned()),
+                "answered {answered}"
+            );
+        }
     }
 
     /// A question about going on with the file offered (§12.11.6) keeps the offer until it is

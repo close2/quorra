@@ -526,16 +526,33 @@ public sealed partial class MainWindow : Window
 
     // "Attach a file to a page…", the in-process windows' Edit menu entry (ADR 4147): this host's
     // picker names the file, the library reads it and carries it to the next press on the page,
-    // where §12.5.6.15's annotation goes (ADR 8430). A picker dismissed names nothing.
+    // where §12.5.6.15's annotation goes (ADR 8430). A picker dismissed names nothing. The window
+    // goes on while the picker is up, so the file is for the document in front as it opened, and for
+    // no other (ADR 10011).
     private async void OnAttachToPage(object sender, RoutedEventArgs e)
     {
+        if (window is not QuorraWindow over)
+        {
+            return;
+        }
+        ulong shown = 0;
+        bool asked = false;
+        Guard("the document a file is chosen for", () =>
+        {
+            shown = over.DocumentShown();
+            asked = true;
+        });
+        if (!asked)
+        {
+            return;
+        }
         var picker = new Windows.Storage.Pickers.FileOpenPicker();
         picker.FileTypeFilter.Add("*");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         StorageFile? chosen = await picker.PickSingleFileAsync();
         if (chosen is not null)
         {
-            Commit("a file chosen to attach", open => open.AttachChosen(chosen.Path, true));
+            Commit("a file chosen to attach", open => open.AttachChosen(shown, chosen.Path, true));
             Area.Focus(FocusState.Programmatic);
         }
     }

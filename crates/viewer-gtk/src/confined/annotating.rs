@@ -198,9 +198,12 @@ impl ConfinedWindow {
         }
     }
 
-    /// One of the two attach entries chosen: the shared chooser, opening beside the document.
+    /// One of the two attach entries chosen: the shared chooser, opening beside the document. The
+    /// file is for the document that stands here now, and for none that opens in its place while
+    /// the chooser is up (ADR 9993).
     fn choose_a_file_to_attach(&self, to_page: bool) {
         let me = self.me.clone();
+        let standing = self.kept.standing();
         crate::host::annotating::choose_a_file_to_attach(
             self.window.upcast_ref(),
             to_page,
@@ -209,7 +212,11 @@ impl ConfinedWindow {
                 if let Some(this) = me.upgrade()
                     && let Ok(mut this) = this.try_borrow_mut()
                 {
-                    this.attach_chosen(&path, to_page);
+                    if this.kept.standing() == standing {
+                        this.attach_chosen(&path, to_page);
+                    } else {
+                        this.say(attaching::ASKED_OF_ANOTHER);
+                    }
                 }
             },
         );
@@ -231,6 +238,7 @@ impl ConfinedWindow {
             return;
         }
         let me = self.me.clone();
+        let standing = self.kept.standing();
         crate::host::annotating::choose_a_file_to_remove(
             self.window.upcast_ref(),
             names,
@@ -238,7 +246,11 @@ impl ConfinedWindow {
                 if let Some(this) = me.upgrade()
                     && let Ok(mut this) = this.try_borrow_mut()
                 {
-                    this.dispatch(attaching::detach(&name));
+                    if this.kept.standing() == standing {
+                        this.dispatch(attaching::detach(&name));
+                    } else {
+                        this.say(attaching::OFFERED_BY_ANOTHER);
+                    }
                 }
             },
         );

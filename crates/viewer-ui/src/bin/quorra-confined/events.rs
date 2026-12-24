@@ -84,7 +84,8 @@ impl Host {
                 // one the worker had embedded in the document it showed.
                 let replaces = self.file.is_open();
                 let supplied = self.file.opened();
-                self.kept
+                self.another_opened |= self
+                    .kept
                     .opened(viewer_host::kept_edits::Shown::of(replaces, supplied));
                 if supplied {
                     // Another document, of which nothing is unsaved and no save is owed.

@@ -500,6 +500,18 @@ internal static unsafe partial class Native
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_document_shown(nint window, ulong* shown);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
+    internal static partial int quorra_window_attach_chosen_for(
+        nint window,
+        ulong shown,
+        string? path,
+        [MarshalAs(UnmanagedType.U1)] bool to_page);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    [UnmanagedCallConv(CallConvs = new[] { typeof(CallConvCdecl) })]
     internal static partial int quorra_window_offer_detach(nint window, nuint* count);
 
     [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]

@@ -36,7 +36,7 @@ impl Host {
             self.say(attaching::NOTHING_TO_DETACH);
             return;
         }
-        self.removing_from = (files == Files::Detach).then(|| self.state.showing.sitting());
+        self.files_of = Some(self.state.showing.sitting());
         self.update.files = files_code(files);
     }
 
@@ -53,9 +53,15 @@ impl Host {
     }
 
     /// The file a person chose in the attach dialogue: into the document, or carried to the next
-    /// press on the page where `to_page`. Empty for a dialogue dismissed, which asks for nothing.
+    /// press on the page where `to_page`. Empty for a dialogue dismissed, which asks for nothing. The
+    /// file goes into the document the dialogue was opened over, as [`Self::detach_chosen`]'s does.
     pub(crate) fn attach_chosen(&mut self, path: &str, to_page: bool) {
+        let asked_of = self.files_of.take();
         if path.is_empty() {
+            return;
+        }
+        if asked_of != Some(self.state.showing.sitting()) {
+            self.say(attaching::ASKED_OF_ANOTHER);
             return;
         }
         match attaching::read_to_attach(std::path::Path::new(path)) {
@@ -79,7 +85,7 @@ impl Host {
     /// opened over: the dialogue runs an event loop of its own, in which another can take the front
     /// (ADR 9743).
     pub(crate) fn detach_chosen(&mut self, name: &str) {
-        let asked_of = self.removing_from.take();
+        let asked_of = self.files_of.take();
         if name.is_empty() {
             return;
         }

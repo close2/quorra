@@ -107,6 +107,25 @@ impl Window {
         self.settle();
     }
 
+    /// Which file the document in front is, of all this program has shown: what a caller holds
+    /// while its chooser is up, for [`Self::attach_chosen_for`].
+    #[must_use]
+    pub const fn document_shown(&self) -> u64 {
+        self.state.showing.sitting().number()
+    }
+
+    /// [`Self::attach_chosen`] for the document that was `shown` as the chooser opened
+    /// ([`Self::document_shown`]). Where another is in front by now the file goes into neither,
+    /// which is said (ADRs 9993, 10011).
+    pub fn attach_chosen_for(&mut self, shown: u64, path: &Path, to_page: bool) {
+        if shown == self.document_shown() {
+            self.attach_chosen(path, to_page);
+        } else {
+            self.say(attaching::ASKED_OF_ANOTHER);
+            self.settle();
+        }
+    }
+
     /// "Remove an attached file…": the names the removal is chosen from, kept for
     /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
     /// sentence, said, and a count of zero (ADR 8494).

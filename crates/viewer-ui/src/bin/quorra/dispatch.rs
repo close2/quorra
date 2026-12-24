@@ -895,7 +895,7 @@ answers in two places"
     fn react(&mut self, event: Event, queue: &mut VecDeque<Command>) {
         // Taken from the event itself, the one way a grant is had (ADR 8958).
         let print_grant = viewer_host::print_submission::PrintGrant::of(&event);
-        self.follow_the_files(&event);
+        self.follow_the_files(&event, queue);
         match event {
             // **Neither of these leaves the process**, on ADR 0545's argument: a window that exits
             // has told a person who launched it from a desktop nothing at all, and the two native

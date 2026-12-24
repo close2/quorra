@@ -58,8 +58,11 @@ impl ConfinedWindow {
     /// The language question, over this window, its answers given back to this document.
     fn ask_typing_language(&self, question: &viewer_host::typing::Question) {
         let me = self.me.clone();
+        let standing = self.kept.standing();
         let answered = move |text: String| {
-            later(&me, move |window| window.typing_language_answered(&text));
+            later(&me, move |window| {
+                window.typing_language_answered(&text, standing);
+            });
         };
         let me = self.me.clone();
         let withdrawn = move || later(&me, ConfinedWindow::typing_language_withdrawn);
@@ -68,14 +71,17 @@ impl ConfinedWindow {
 
     /// The person answered with `answer`: the window keeps it and says so, and makes the save
     /// that asked; a tag of the wrong shape puts the question again with the reason
-    /// (`NativeWindow::typing_language_answered`'s steps).
-    fn typing_language_answered(&mut self, answer: &str) {
+    /// (`NativeWindow::typing_language_answered`'s steps). A save asked for in the document that was
+    /// `standing` here is made in no other (ADR 9993).
+    pub(super) fn typing_language_answered(&mut self, answer: &str, standing: u64) {
         let answered = self.strip.typing.borrow_mut().answered(answer);
         match answered {
             Ok((said, held)) => {
                 self.say(&said);
-                if held {
+                if held && self.kept.standing() == standing {
                     self.save();
+                } else if held {
+                    self.say(viewer_host::asker::ASKER_GONE);
                 }
             }
             Err(again) => {

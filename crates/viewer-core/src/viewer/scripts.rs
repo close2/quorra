@@ -97,6 +97,12 @@ impl Viewer {
         scripts: Option<bool>,
         events: &mut Vec<Event>,
     ) {
+        // §12.11.6's question about it stands: what is said here holds once it is let go on, and
+        // until then no script of it runs.
+        if let Some(arriving) = self.arriving.get_mut(&id) {
+            arriving.reopened = Some((presented, scripts));
+            return;
+        }
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };

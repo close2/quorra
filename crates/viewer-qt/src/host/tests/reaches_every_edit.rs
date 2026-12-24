@@ -5,9 +5,10 @@
 use viewer_core::{Answer, Query};
 use viewer_host::Files;
 use viewer_host::menu::{Does, ENTRIES};
+use viewer_host::native_window::NativeWindow as _;
 
 use super::super::Host;
-use super::{committed, opened};
+use super::{committed, opened, untitled};
 
 /// The menu entry that asks for `files`' dialogue.
 fn files_entry(files: Files) -> usize {
@@ -64,6 +65,39 @@ fn a_file_is_attached_to_the_document_and_removed_from_the_menu() {
     assert!(host.detach_names().contains(&"notes.txt".to_owned()));
     host.detach_chosen("notes.txt");
     assert!(!attached(&host).contains(&"notes.txt".to_owned()));
+    std::fs::remove_dir_all(path.parent().expect("the folder")).expect("the folder is removed");
+}
+
+/// **A file goes into the document its dialogue was opened over**, and into no other whose tab came
+/// to the front while the dialogue was up (ADR 9993): `QFileDialog` runs an event loop of its own.
+#[test]
+fn a_file_chosen_for_one_document_is_attached_to_no_other() {
+    let path = a_file("meant-for-the-first.txt");
+    let second = path.with_file_name("second.pdf");
+    let first = path.with_file_name("first.pdf");
+    for document in [&first, &second] {
+        std::fs::write(document, untitled()).expect("the document is written");
+    }
+    let mut host = opened(&first);
+    host.state
+        .arrivals
+        .wait(viewer_host::Named::file(second), true);
+    host.open_the_next();
+    super::drawn(&mut host);
+    assert_eq!(host.documents().len(), 2, "control: two documents");
+    for (files, to_page) in [
+        (Files::AttachToDocument, false),
+        (Files::AttachToPage, true),
+    ] {
+        host.choose_document(0);
+        super::drawn(&mut host);
+        host.choose_command(files_entry(files));
+        host.choose_document(1);
+        super::drawn(&mut host);
+        host.attach_chosen(path.to_str().expect("a UTF-8 path"), to_page);
+        assert!(!edited(&host), "the second was asked for nothing");
+        assert_eq!(host.status(), viewer_host::attaching::ASKED_OF_ANOTHER);
+    }
     std::fs::remove_dir_all(path.parent().expect("the folder")).expect("the folder is removed");
 }
 

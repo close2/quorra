@@ -6,6 +6,7 @@ use std::time::Instant;
 
 use viewer_confined::{Canceller, Confined, ConfinedError, Reopen, Resume};
 use viewer_core::Command;
+use viewer_host::kept_edits::{Goes, WINDOW_STOPPED, not_done};
 use viewer_host::trace::Topic;
 
 use crate::exchange::Held;
@@ -139,6 +140,10 @@ impl Host {
         }
         self.edits_lost();
         // Nothing is left to do what the reader did meanwhile, and nothing is being waited for.
+        let waited = take_what_goes(&mut self.held, &mut self.typing, Goes::Changes);
+        if let Some(said) = not_done(&waited, WINDOW_STOPPED) {
+            eprintln!("note: {said}");
+        }
         self.held.clear();
         self.waiting = None;
         self.retitle();
@@ -240,21 +245,26 @@ impl Host {
                 return;
             }
         };
-        let same = self.file.is_the_same_again();
         let (held, typing) = (&mut self.held, &mut self.typing);
-        let said = self
+        let handed = self
             .kept
-            .handed_again(same, || take_the_changes(held, typing));
-        if let Some(said) = said {
+            .handed_again(self.file.is_the_same_again(), |goes| {
+                take_what_goes(held, typing, goes)
+            });
+        if let Some(said) = handed.said {
             eprintln!("note: {said}");
+        }
+        if handed.lost {
             self.edits_lost();
             self.retitle();
         }
+        if !handed.same {
+            // The levels the reader set for the document were set for the one that has gone.
+            self.departures = viewer_core::RestrictionOverride::NONE;
+            self.carried_departures = None;
+        }
+        self.owe_what_waits();
         let password = self.file.password();
-        self.held.retain(|held| {
-            !matches!(held, Held::Command { command, .. }
-                if viewer_host::open_file::OpenFile::is_for_the_last_worker(command))
-        });
         // The dead worker's question went with its viewer, and the new one's numbers begin again.
         self.follow_the_file(&viewer_core::Event::Closed(DOCUMENT));
         self.take_down_the_card();
@@ -319,12 +329,22 @@ impl Host {
                 fragment: None,
             });
             // Ahead of the view, which may be of a page the open sequence first ran without.
-            let presented = host.report_due.reopening(same);
+            let presented = host.report_due.reopening(handed.same);
             if let Some(reopened) = host.kept.reopened(DOCUMENT, presented) {
                 host.dispatch(reopened);
             }
-            host.dispatch(Command::View(reopen.view));
+            host.dispatch(Command::View(handed.view.unwrap_or(reopen.view)));
         });
+    }
+
+    /// The saves owed are those that wait to be sent, and no others: the worker that was sent the
+    /// rest, or the document they were of, has gone.
+    pub(crate) fn owe_what_waits(&mut self) {
+        let waiting = self.held.iter().filter_map(|held| match held {
+            Held::Command { command, .. } => Some(command),
+            _ => None,
+        });
+        self.owed = viewer_host::saving::Owed::of_waiting(waiting);
     }
 
     /// The reader's abort: ends the worker and takes back the drawing thread, blocking on
@@ -463,31 +483,62 @@ impl Host {
     }
 }
 
-/// Takes out of `held` every change a person made while a worker that has ended was busy, and every
-/// key with them: a key types into the field that has the keyboard, or undoes, and what it would
-/// have been typed behind is gone. `typing` ends with the edits it was one of; the keys typed there
-/// are named as the entry they were part of.
-fn take_the_changes(
+/// Takes what `goes` out of `held`, and where a change does, the keys with it: a key types into the
+/// field that has the keyboard, or undoes, and what it would have been typed behind is gone. `typing`
+/// ends with the edits it was one of; the keys typed there are named as the entry they were part of.
+/// A key that only moves the reader stays, as the command it means does ([`Goes::takes`]): pressed on
+/// the page and not in a field, it is as good in the document that opened. A point measured is one
+/// of the document's as well.
+pub(crate) fn take_what_goes(
     held: &mut std::collections::VecDeque<Held>,
     typing: &mut Option<pdf_model::view::QualifiedName>,
+    goes: Goes,
 ) -> Vec<Command> {
-    let mut typed = typing.take();
-    let mut changes = Vec::new();
+    let keys_go = goes != Goes::Answers;
+    let mut typed = if keys_go { typing.take() } else { None };
+    let typed_into_a_field = typed.is_some();
+    let mut gone = Vec::new();
     for one in std::mem::take(held) {
         match one {
-            Held::Command { command, .. } if viewer_host::kept_edits::is_a_change(&command) => {
-                changes.push(command);
-            }
-            Held::Key { .. } => {
+            Held::Command { command, .. } if goes.takes(&command) => gone.push(command),
+            Held::Key {
+                ref key, modifiers, ..
+            } if keys_go && (typed_into_a_field || !moves_the_reader(key, modifiers, goes)) => {
                 if let Some(field) = typed.take() {
-                    changes.push(Command::Edit(viewer_core::Edit::SetField {
+                    gone.push(Command::Edit(viewer_core::Edit::SetField {
                         field,
                         value: viewer_core::Entered::Cleared,
                     }));
                 }
             }
+            Held::Point { .. } if matches!(goes, Goes::Everything | Goes::AllButAnswers) => {}
             other => held.push_back(other),
         }
     }
-    changes
+    gone
+}
+
+/// Whether `key`, pressed on the page with `modifiers`, means a command that is not among those that
+/// `goes` takes, or a scroll.
+fn moves_the_reader(
+    key: &winit::keyboard::Key,
+    modifiers: winit::keyboard::ModifiersState,
+    goes: Goes,
+) -> bool {
+    let Some(stated) = viewer_ui::winit_input::stated(&key.as_ref()) else {
+        return false;
+    };
+    let held = viewer_ui::winit_input::held(modifiers);
+    match viewer_host::meaning(
+        stated,
+        held,
+        viewer_host::Mode::Reading,
+        viewer_host::Waiting::Nothing,
+    ) {
+        Some(viewer_host::Meaning::Send(command)) => !goes.takes(&command),
+        Some(viewer_host::Meaning::Window(act)) => {
+            matches!(act, viewer_host::WindowAct::ScrollBy(_))
+        }
+        None => false,
+    }
 }

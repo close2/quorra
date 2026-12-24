@@ -25,7 +25,7 @@ use crate::confined::ConfinedWindow;
 const EDITOR: &str = "Free text annotation";
 
 /// The visible dialogue titled `title`, once the loop has put it up.
-fn dialogue(window: &Rc<RefCell<ConfinedWindow>>, title: &str) -> gtk4::Window {
+pub(super) fn dialogue(window: &Rc<RefCell<ConfinedWindow>>, title: &str) -> gtk4::Window {
     let found = RefCell::new(None);
     super::turn_until(window, &format!("put up {title:?}"), |_| {
         let up = gtk4::Window::list_toplevels()
@@ -42,7 +42,7 @@ fn dialogue(window: &Rc<RefCell<ConfinedWindow>>, title: &str) -> gtk4::Window {
 }
 
 /// The first widget of type `W` under `root`, depth first, that `wanted` accepts.
-fn descendant<W: IsA<gtk4::Widget>>(
+pub(super) fn descendant<W: IsA<gtk4::Widget>>(
     root: &gtk4::Widget,
     wanted: &impl Fn(&W) -> bool,
 ) -> Option<W> {

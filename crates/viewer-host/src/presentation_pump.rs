@@ -381,6 +381,7 @@ impl<W: NativeWindow + ?Sized> PresentationPump for W {}
 pub(crate) fn follow_the_files<W: NativeWindow + ?Sized>(
     window: &mut W,
     event: &viewer_core::Event,
+    queue: &mut VecDeque<Command>,
 ) {
     let state = window.state_mut();
     let Some((document, withdrawn)) = state.pump.follow(event) else {
@@ -390,6 +391,16 @@ pub(crate) fn follow_the_files<W: NativeWindow + ?Sized>(
     if state.fresh_copy_for == Some(document) {
         state.fresh_copy_for = None;
     }
+    if matches!(event, viewer_core::Event::Opened { .. }) {
+        // What waited behind a page's read was given for the file that stood here (ADR 9993).
+        let front = state.documents.focused();
+        let waited = crate::kept_edits::take_what_waits_for_the_last_file(queue, document, front);
+        if let Some(said) = crate::kept_edits::not_done(&waited, crate::kept_edits::ANOTHER_OPENED)
+        {
+            window.say(&said);
+        }
+    }
+    let state = window.state_mut();
     let script_up = state.pump.take_script_up(document).is_some();
     if withdrawn > 0 {
         window.tell(&crate::asker::withdrawn(withdrawn));

@@ -395,6 +395,25 @@ struct Arriving {
     by_link: bool,
     /// What is said of the place the action named, once the document opens there.
     placed: Option<String>,
+    /// What [`Command::Reopened`] said of it: whether it was presented before, and the answer about
+    /// its scripts.
+    reopened: Option<(bool, Option<bool>)>,
+    /// The view [`Command::View`] goes back to, where no document was open to show it.
+    view: Option<crate::Viewing>,
+}
+
+impl Arriving {
+    /// `open`, of which nothing was said since it was read.
+    fn of(open: Open, fragment: Option<&str>, by_link: bool, placed: Option<String>) -> Self {
+        Self {
+            open,
+            fragment: fragment.map(str::to_owned),
+            by_link,
+            placed,
+            reopened: None,
+            view: None,
+        }
+    }
 }
 
 impl Viewer {

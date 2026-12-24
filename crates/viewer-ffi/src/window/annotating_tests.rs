@@ -163,6 +163,48 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
     );
 }
 
+/// **A file goes into the document its chooser was opened over** (ADR 10011): chosen once a second
+/// document is in front, it is attached to neither, carried to no press, and the window says why;
+/// back in front, the first takes it.
+#[test]
+fn a_file_chosen_for_one_document_goes_into_no_other_through_the_window() {
+    let mut window = opened("attach-first");
+    let filed = std::env::temp_dir().join(format!("quorra-meant-{}.txt", std::process::id()));
+    std::fs::write(&filed, b"meant for the first\n").expect("the test's file writes");
+    let beside = std::env::temp_dir().join(format!(
+        "quorra-annotating-attach-second-{}.pdf",
+        std::process::id()
+    ));
+    document(&beside);
+    let first = window.document_shown();
+    window.open_beside(&beside);
+    assert_ne!(
+        window.document_shown(),
+        first,
+        "control: the second is in front"
+    );
+    for to_page in [false, true] {
+        let _ = said(&mut window);
+        window.attach_chosen_for(first, &filed, to_page);
+        assert_eq!(said(&mut window), viewer_host::attaching::ASKED_OF_ANOTHER);
+        assert!(!window.state.showing.annotating.is_armed());
+    }
+    let filed_in = |window: &mut Window, tab| {
+        window.choose_document(tab).expect("a tab");
+        viewer_host::attaching::detachable(&window.state.viewer).len()
+    };
+    assert_eq!((filed_in(&mut window, 1), filed_in(&mut window, 0)), (0, 0));
+    assert_eq!(
+        window.document_shown(),
+        first,
+        "the same file, in front again"
+    );
+    window.attach_chosen_for(first, &filed, false);
+    assert_eq!((filed_in(&mut window, 0), filed_in(&mut window, 1)), (1, 0));
+    let _ = std::fs::remove_file(&filed);
+    let _ = std::fs::remove_file(&beside);
+}
+
 /// **A removal is answered for the file it was offered for** (ADR 9743): two documents each with an
 /// attachment of one name, the first's offered and answered once the second is in front, lose
 /// nothing and the window says why.

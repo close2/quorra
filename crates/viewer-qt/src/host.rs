@@ -288,8 +288,9 @@ pub struct Host {
     /// Ctrl + V pastes into a field — and this host pastes with `QLineEdit`'s own binding, so
     /// there is nothing here to keep.
     clipboard: String,
-    /// The file whose attachments the removal dialogue lists, while it is up (ADR 9743).
-    removing_from: Option<viewer_host::native_window::Sitting>,
+    /// The document the file dialogue that is up was opened over: the one whose attachments the
+    /// removal lists (ADR 9743), or the one a file is chosen for (ADR 9993).
+    files_of: Option<viewer_host::native_window::Sitting>,
     /// §12.5.6.6's annotation the free text editor is up on, and what it said when the editor
     /// opened, which the editor starts from (ADR 4148), with the file it is an object of: the
     /// editor's text goes to no other file's annotation of the same number (ADR 9603).
@@ -487,7 +488,7 @@ impl Host {
             // Table 147's and Table 29's own defaults, replaced by what the catalog states the
             // moment the document opens.
             clipboard: String::new(),
-            removing_from: None,
+            files_of: None,
             free_text: None,
         })
     }

@@ -8,18 +8,33 @@
 
 use std::fmt::Write as _;
 
-use viewer_core::{Command, DocumentId, Event, Viewer};
+use std::sync::{Arc, Mutex};
+
+use pdf_model::restriction::Operation;
+use pdf_model::view::{ScriptEvent, ScriptResult, ScriptRunner};
+use viewer_core::{
+    Answer, Command, DocumentId, Event, Query, RestrictionLevel, RestrictionPolicy,
+    RestrictionScope, ScriptRunners, Scripting, Viewer,
+};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 
 /// One page, and a catalog whose `/Names` holds one document-level script.
 fn scripted() -> Vec<u8> {
+    scripted_with("")
+}
+
+/// [`scripted`], of two pages, whose catalog states `more` as well.
+fn scripted_with(more: &str) -> Vec<u8> {
+    let catalog =
+        format!("<< /Type /Catalog /Pages 2 0 R {more} /Names << /JavaScript 4 0 R >> >>");
     let bodies = [
-        "<< /Type /Catalog /Pages 2 0 R /Names << /JavaScript 4 0 R >> >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        catalog.as_str(),
+        "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
         "<< /Names [(helpers) 5 0 R] >>",
         "<< /S /JavaScript /JS (function twice\\(x\\) { return 2 * x; }) >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
     ];
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
@@ -86,4 +101,94 @@ fn the_open_sequence_runs_at_the_first_present_and_once() {
     );
     let again: Vec<Event> = viewer.handle(Command::Presented).collect();
     assert!(sentences(&again).is_empty(), "{again:?}");
+}
+
+/// A maker of runners that write down each script they run.
+#[derive(Debug, Default)]
+struct Recorders(Arc<Mutex<Vec<String>>>);
+
+impl ScriptRunners for Recorders {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Recording(Arc::clone(&self.0)))
+    }
+}
+
+/// One of them.
+#[derive(Debug)]
+struct Recording(Arc<Mutex<Vec<String>>>);
+
+impl ScriptRunner for Recording {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        if let Ok(mut ran) = self.0.lock() {
+            ran.push(event.script.to_owned());
+        }
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: Vec::new(),
+            report: Vec::new(),
+        }
+    }
+}
+
+/// **What a host says of a document it opens again holds once a person has let the document go on**
+/// (review 3276's C04, ADR 9939): its opening scripts run, under the answer given for them, and it
+/// is at the view the host went back to. A window that is asked about §12.11.6's requirements sends
+/// both before the answer.
+#[test]
+fn what_is_said_of_a_document_opened_again_waits_for_the_question_about_it() {
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let mut send = |command| -> Vec<Event> { viewer.handle(command).collect() };
+    send(Command::Scripts(Scripting::Ask(Arc::new(Recorders(
+        Arc::clone(&ran),
+    )))));
+    send(Command::Restrict(RestrictionScope::Window(
+        RestrictionPolicy::default().with(Operation::Process, RestrictionLevel::Ask),
+    )));
+    let asked = send(Command::Open {
+        id: DOCUMENT,
+        // Two this program does not meet, together past the 100 of §12.11.3's last paragraph.
+        bytes: scripted_with(
+            "/Requirements [<< /S /Multimedia /Penalty 60 >> << /S /Markup /Penalty 55 >>]",
+        )
+        .into(),
+        password: None,
+        fragment: None,
+    });
+    assert!(
+        matches!(asked.as_slice(), [Event::Asking { .. }]),
+        "control: {asked:?}"
+    );
+    send(Command::Reopened {
+        document: DOCUMENT,
+        presented: true,
+        scripts: Some(true),
+    });
+    send(Command::View(viewer_core::Viewing {
+        page: 1,
+        zoom: viewer_core::Zoom::Scale(1.0),
+        scroll: (0.0, 0.0),
+        layout: None,
+    }));
+    assert!(
+        ran.lock().is_ok_and(|ran| ran.is_empty()),
+        "nobody said yes"
+    );
+    let opened = send(Command::Answer {
+        document: DOCUMENT,
+        proceed: true,
+    });
+    assert!(
+        !opened
+            .iter()
+            .any(|event| matches!(event, Event::AskingToRunScripts { .. })),
+        "that was answered: {opened:?}"
+    );
+    assert_eq!(ran.lock().map(|ran| ran.len()).ok(), Some(1), "{opened:?}");
+    let Answer::View(view) = viewer.query(Query::View) else {
+        panic!("a document is open");
+    };
+    assert_eq!(view.page, 1);
 }

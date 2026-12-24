@@ -28,7 +28,9 @@ use viewer_core::{
     PointerAction, Query, RestrictionLevel, RestrictionOverride, RestrictionPolicy,
     RestrictionScope, ScriptRunners, Scripting, Selection, Viewer,
 };
-use viewer_host::kept_edits::{KeptEdits, RESTORED, Shown, together};
+use viewer_host::kept_edits::{
+    ANOTHER_OPENED, Goes, KeptEdits, RESTORED, Shown, not_done, together,
+};
 use viewer_host::report::{Due, owed};
 
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -129,19 +131,26 @@ fn a_restricted_document() -> Vec<u8> {
 /// One page with a text field and, all over it, a link to [`a_document`], which is embedded in it;
 /// presented first where the file is a `collection` (ISO 32000-2 §12.3.5.1).
 fn a_container(collection: bool) -> Vec<u8> {
-    let inner = a_document().iter().fold(String::new(), |mut hex, byte| {
+    a_container_of(
+        &a_document(),
+        if collection {
+            "/Collection << /Type /Collection /D (inner.pdf) >>"
+        } else {
+            ""
+        },
+    )
+}
+
+/// [`a_container`] of the document `inner`, whose catalog states `more`.
+fn a_container_of(inner: &[u8], more: &str) -> Vec<u8> {
+    let inner = inner.iter().fold(String::new(), |mut hex, byte| {
         // Writing to a `String` cannot fail.
         let _ = write!(hex, "{byte:02x}");
         hex
     });
-    let first = if collection {
-        "/Collection << /Type /Collection /D (inner.pdf) >>"
-    } else {
-        ""
-    };
     a_file(&[
         format!(
-            "<< /Type /Catalog /Pages 2 0 R {first} /AcroForm << /Fields [5 0 R] /DR << /Font << \
+            "<< /Type /Catalog /Pages 2 0 R {more} /AcroForm << /Fields [5 0 R] /DR << /Font << \
              /F1 4 0 R >> >> /DA (/F1 12 Tf 0 g) >> /Names << /EmbeddedFiles << /Names [(inner.pdf) \
              7 0 R] >> >> >>"
         ),
@@ -180,8 +189,16 @@ struct Window {
     said: Vec<String>,
     /// How many requests for a file reached the window.
     files_asked: usize,
+    /// How many times a link the document followed by itself reached the window.
+    links_asked: usize,
     /// What the person says when asked whether the document's scripts run.
     says_to_scripts: bool,
+    /// How many times they were asked.
+    scripts_asked: usize,
+    /// What the person did while the viewer was busy.
+    waiting: Vec<Command>,
+    /// Whether each command of an opening is an exchange of its own, as in `quorra-confined`.
+    one_by_one: bool,
 }
 
 impl Window {
@@ -190,6 +207,26 @@ impl Window {
     }
 
     fn open_with(file: Vec<u8>, scripting: Scripting) -> Self {
+        let mut window = Self::unshown(file, scripting, false);
+        window.shows();
+        window
+    }
+
+    /// A window on `file` with the reader's levels at `levels`.
+    fn open_at(levels: RestrictionPolicy, file: Vec<u8>, scripting: Scripting) -> Self {
+        let mut window = Self::open_with(file, scripting);
+        window.set_levels(levels);
+        window
+    }
+
+    /// The reader sets the window's levels.
+    fn set_levels(&mut self, levels: RestrictionPolicy) {
+        self.levels = levels;
+        self.send(vec![Command::Restrict(RestrictionScope::Window(levels))]);
+    }
+
+    /// A window whose viewer has opened `file`, with no frame of it on the screen.
+    fn unshown(file: Vec<u8>, scripting: Scripting, one_by_one: bool) -> Self {
         let mut window = Self {
             file,
             scripting,
@@ -200,10 +237,21 @@ impl Window {
             report_due: Due::default(),
             said: Vec::new(),
             files_asked: 0,
+            links_asked: 0,
             says_to_scripts: true,
+            scripts_asked: 0,
+            waiting: Vec::new(),
+            one_by_one,
         };
         window.start(false);
         window
+    }
+
+    /// A frame of the document is on the screen.
+    fn shows(&mut self) {
+        if self.report_due.after_a_frame() {
+            self.send(owed().into());
+        }
     }
 
     /// A viewer that has the document, with what a window tells it ahead of one, and behind it
@@ -229,16 +277,28 @@ impl Window {
             },
         ];
         if again {
-            self.said.extend(self.kept.handed_again(true, Vec::new));
-            let presented = self.report_due.reopening(true);
+            let waiting = &mut self.waiting;
+            let handed = self.kept.handed_again(true, |goes| {
+                waiting.extract_if(.., |held| goes.takes(held)).collect()
+            });
+            self.said.extend(handed.said);
+            let presented = self.report_due.reopening(handed.same);
             opening.extend(self.kept.reopened(DOCUMENT, presented));
+            opening.push(Command::View(viewer_core::Viewing {
+                page: 0,
+                zoom: viewer_core::Zoom::Scale(1.0),
+                scroll: (0.0, 0.0),
+                layout: None,
+            }));
         }
-        self.kept.sending(&opening);
-        let events = self.perform(opening);
-        self.take(events);
-        // A frame of it is on the screen.
-        if self.report_due.after_a_frame() {
-            self.send(owed().into());
+        let at_once = if self.one_by_one { 1 } else { opening.len() };
+        while !opening.is_empty() {
+            let rest = opening.split_off(at_once);
+            self.kept.sending(&opening);
+            let events = self.perform(opening);
+            let events = self.take(events);
+            self.answer_about_scripts(&events);
+            opening = rest;
         }
     }
 
@@ -260,10 +320,19 @@ impl Window {
             if matches!(event, Event::NeedsFile { .. }) && !self.kept.withholds(event) {
                 self.files_asked = self.files_asked.saturating_add(1);
             }
+            if matches!(event, Event::OpenUri { .. }) && !self.kept.withholds(event) {
+                self.links_asked = self.links_asked.saturating_add(1);
+            }
             match event {
                 Event::Opened { .. } => {
                     let replaces = std::mem::replace(&mut self.open, true);
-                    self.kept.opened(Shown::of(replaces, false));
+                    if self.kept.opened(Shown::of(replaces, false)) {
+                        let waited: Vec<Command> = self
+                            .waiting
+                            .extract_if(.., |held| Goes::AllButAnswers.takes(held))
+                            .collect();
+                        self.said.extend(not_done(&waited, ANOTHER_OPENED));
+                    }
                     self.report_due.opened();
                 }
                 Event::Dirty { dirty, .. } => {
@@ -301,6 +370,7 @@ impl Window {
         }) else {
             return;
         };
+        self.scripts_asked = self.scripts_asked.saturating_add(1);
         let answer = self
             .kept
             .scripts_answered_again(DOCUMENT)
@@ -328,6 +398,22 @@ impl Window {
     fn dies(&mut self) {
         let death = self.kept.worker_died();
         assert!(!death.lost, "{death:?}");
+        self.starts_again();
+        assert_eq!(self.said.last().map(String::as_str), Some(RESTORED));
+    }
+
+    /// The viewer dies with or without edits kept, another opens the file, and what the person did
+    /// meanwhile is sent behind what is owed.
+    fn restarts(&mut self) {
+        let death = self.kept.worker_died();
+        self.said.extend(death.said);
+        self.starts_again();
+        let waiting = std::mem::take(&mut self.waiting);
+        self.send(waiting);
+    }
+
+    /// Another viewer opens the file and is sent the edits.
+    fn starts_again(&mut self) {
         self.start(true);
         while let Some(commands) =
             self.kept
@@ -338,7 +424,14 @@ impl Window {
             self.answer_about_scripts(&events);
         }
         assert!(!self.kept.is_restoring());
-        assert_eq!(self.said.last().map(String::as_str), Some(RESTORED));
+        self.shows();
+    }
+
+    /// Whether the window said something that holds every one of `words`.
+    fn has_said(&self, words: &[&str]) -> bool {
+        self.said
+            .iter()
+            .any(|said| words.iter().all(|word| said.contains(word)))
     }
 
     /// `commands` go out, the viewer performs them, and it dies before it answers the last of the
@@ -952,4 +1045,373 @@ fn an_edit_made_in_a_scripts_layout_is_made_there_again() {
         "control: the layout moves the box"
     );
     assert!(drive(true, true) == undisturbed);
+}
+
+/// A document with the text field `name` whose open action runs `script`.
+fn a_scripted_document(script: &str) -> Vec<u8> {
+    a_file(&[
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> /OpenAction << /S \
+             /JavaScript /JS ({script}) >> >>"
+        ),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada) /F 4 /P 3 0 R \
+         /Rect [10 10 210 40] >>"
+            .to_owned(),
+    ])
+}
+
+/// A maker of runners that write down each script they run.
+#[derive(Debug, Default)]
+struct Recorders(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ScriptRunners for Recorders {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Recording(Arc::clone(&self.0)))
+    }
+}
+
+#[derive(Debug)]
+struct Recording(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl ScriptRunner for Recording {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        self.0
+            .lock()
+            .expect("no runner has panicked")
+            .push(event.script.to_owned());
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: Vec::new(),
+            report: Vec::new(),
+        }
+    }
+}
+
+/// The middle of [`a_container`]'s link to the document in it.
+const INNER: (f32, f32) = (150.0, 100.0);
+
+/// **An edit that waits as the viewer ends is not made in the file around the document it was made
+/// in**, with no edit made there before it (review 3276's C01, ADR 9993).
+#[test]
+fn a_waiting_edit_of_an_embedded_document_is_not_made_in_its_container() {
+    let mut window = Window::open_with(a_container(false), Scripting::default());
+    window.clicks(INNER);
+    assert_eq!(value(&window, "name").as_deref(), Some("Ada"), "control");
+    window.waiting.push(filled("Grace"));
+    window.restarts();
+    assert_eq!(value(&window, "name").as_deref(), Some("Outer"));
+    assert!(
+        window.has_said(&["made in a document embedded in this file", "name"]),
+        "{:?}",
+        window.said
+    );
+}
+
+/// **The answer about an embedded document's scripts is not given for the file around it** (review
+/// 3276's C02, ADR 9939): the person said no to the file's and yes to the other's, and is asked
+/// about the file's again.
+#[test]
+fn an_answer_about_an_embedded_documents_scripts_is_not_its_containers() {
+    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let mut window = Window::unshown(
+        a_container_of(
+            &a_scripted_document("inner\\(\\)"),
+            "/OpenAction << /S /JavaScript /JS (outer\\(\\)) >>",
+        ),
+        Scripting::Ask(Arc::new(Recorders(Arc::clone(&ran)))),
+        false,
+    );
+    window.says_to_scripts = false;
+    window.shows();
+    window.clicks(INNER);
+    assert_eq!(value(&window, "name").as_deref(), Some("Ada"), "control");
+    window.says_to_scripts = true;
+    window.shows();
+    let has_run = |script: &str| {
+        ran.lock()
+            .expect("no runner has panicked")
+            .iter()
+            .any(|ran| ran.contains(script))
+    };
+    assert!(has_run("inner"), "control: a yes runs them");
+    assert_eq!(window.scripts_asked, 2, "control: once for each");
+    window.says_to_scripts = false;
+    window.restarts();
+    assert!(!has_run("outer"), "the person said no to these");
+    assert_eq!(window.scripts_asked, 3, "and is asked about them again");
+}
+
+/// **What the press at the start of a drag asks for is not asked for again where the markup over it
+/// was never answered** (review 3276's C06, ADR 9940), and the markup is there.
+#[test]
+fn a_drag_made_again_for_an_unanswered_markup_asks_for_no_file() {
+    let drive = |dies: bool| {
+        let mut window = Window::open_with(a_form_of_actions(), Scripting::default());
+        let commands = vec![
+            pointer((25.0, 45.0), PointerAction::Pressed),
+            pointer((70.0, 45.0), PointerAction::Dragged),
+            pointer((70.0, 45.0), PointerAction::Released),
+            marked(Markup::Highlight),
+        ];
+        if dies {
+            window.sends_and_dies(commands);
+        } else {
+            window.send(commands);
+        }
+        assert_eq!(window.files_asked, 1, "the press asks once, dies {dies}");
+        window.saved()
+    };
+    assert!(drive(true) == drive(false), "the markup is where it was");
+}
+
+/// A page with the text field `name`, the text field `code` whose value a script validates (Table
+/// 199's `/V`), and a line of text whose first word lies under a read-only annotation (Table 167's
+/// bit 7) that resets the form as it is pressed (Table 197's `/D`, §12.7.6.3); and a layer that is
+/// on and locked (Table 99's `/Locked`).
+fn a_guarded_document() -> Vec<u8> {
+    let line = "BT /F1 20 Tf 20 250 Td (Some words) Tj ET";
+    a_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] /DR << /Font << /F1 \
+         7 0 R >> >> /DA (/F1 12 Tf 0 g) >> /OCProperties << /OCGs [9 0 R] /D << /Order [9 0 R] \
+         /Locked [9 0 R] >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Resources << /Font << /F1 7 0 R >> \
+         >> /Contents 8 0 R /Annots [4 0 R 5 0 R 6 0 R] >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /P 3 0 R /Rect [10 10 210 40] >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (code) /F 4 /P 3 0 R /Rect [10 50 210 80] \
+         /AA << /V << /S /JavaScript /JS (hide\\(\\)) >> >> >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Square /F 68 /P 3 0 R /Rect [20 245 45 270] \
+         /AA << /D << /S /ResetForm >> >> >>"
+            .to_owned(),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        format!("<< /Length {} >>\nstream\n{line}\nendstream", line.len()),
+        "<< /Type /OCG /Name (Watermark) >>".to_owned(),
+    ])
+}
+
+/// The locked layer of [`a_guarded_document`].
+const LOCKED: ObjectId = ObjectId::new(9, 0);
+
+/// A drag over the text of [`a_guarded_document`], which begins on its read-only annotation.
+fn a_guarded_drag() -> Vec<Command> {
+    vec![
+        pointer((25.0, 45.0), PointerAction::Pressed),
+        pointer((70.0, 45.0), PointerAction::Dragged),
+        pointer((70.0, 45.0), PointerAction::Released),
+    ]
+}
+
+/// **What the reader's level withheld at a press is withheld as its drag is made again** (ADR
+/// 10009): a read-only annotation answers no pointer at `on`, so the form it would reset keeps its
+/// values, whether the markup was answered or on its way, and whether the levels stood since or were
+/// changed between the drag and the markup.
+#[test]
+fn a_drag_made_again_does_nothing_its_level_withheld() {
+    let on = RestrictionPolicy::default();
+    let off = RestrictionPolicy::uniform(RestrictionLevel::Off);
+    let drive = |dragged_at, marked_at, ends: fn(&mut Window, Vec<Command>)| {
+        let mut window = Window::open_at(dragged_at, a_guarded_document(), Scripting::default());
+        window.send(entered("name", "Grace"));
+        window.send(a_guarded_drag());
+        if marked_at != dragged_at {
+            window.set_levels(marked_at);
+        }
+        ends(&mut window, vec![marked(Markup::Highlight)]);
+        (value(&window, "name"), window.saved())
+    };
+    let undisturbed: fn(&mut Window, Vec<Command>) = |window, commands| {
+        window.send(commands);
+    };
+    let answered: fn(&mut Window, Vec<Command>) = |window, commands| {
+        window.send(commands);
+        window.dies();
+    };
+    let reset = drive(off, off, undisturbed);
+    assert_ne!(
+        reset.0.as_deref(),
+        Some("Grace"),
+        "control: at off it resets"
+    );
+    for (dragged_at, marked_at) in [(on, on), (on, off), (off, on), (off, off)] {
+        let as_it_was = drive(dragged_at, marked_at, undisturbed);
+        assert_eq!(
+            as_it_was.0.as_deref() == Some("Grace"),
+            dragged_at == on,
+            "control"
+        );
+        for ends in [answered, Window::sends_and_dies] {
+            let restarted = drive(dragged_at, marked_at, ends);
+            assert!(
+                restarted == as_it_was,
+                "dragged at {dragged_at:?}, marked at {marked_at:?}: {:?}",
+                restarted.0
+            );
+        }
+    }
+}
+
+/// **A press the viewer held behind its question chose nothing, so no markup over it is made
+/// again** (ADRs 4177, 10009), whichever way the question was answered.
+#[test]
+fn a_markup_over_a_press_that_was_held_is_not_made_by_a_restart() {
+    let asks = RestrictionPolicy::uniform(RestrictionLevel::Ask);
+    for proceed in [None, Some(false), Some(true)] {
+        let drive = |dies: bool| {
+            let mut window = Window::open_at(asks, a_guarded_document(), Scripting::default());
+            window.send(entered("name", "Grace"));
+            let untouched = window.saved();
+            let events = window.send(a_guarded_drag());
+            let number = events.iter().find_map(|event| match event {
+                Event::Asking { number, .. } => Some(*number),
+                _ => None,
+            });
+            let number = number.expect("control: the press is asked about");
+            window.send(vec![marked(Markup::Highlight)]);
+            if let Some(proceed) = proceed {
+                window.send(vec![
+                    Command::Answer {
+                        document: DOCUMENT,
+                        proceed,
+                    }
+                    .in_answer_to(number),
+                ]);
+            }
+            if dies {
+                window.dies();
+            }
+            (untouched, value(&window, "name"), window.saved())
+        };
+        let (untouched, name, saved) = drive(false);
+        assert_eq!(name.as_deref() == Some("Grace"), proceed != Some(true));
+        assert!(
+            proceed == Some(true) || untouched == saved,
+            "control: nothing was marked"
+        );
+        let restarted = drive(true);
+        // What the press released is no command of the window's, and is not made again (ADR 9825).
+        assert_eq!(restarted.1.as_deref(), Some("Grace"), "{proceed:?}");
+        assert!(
+            restarted.2 == untouched,
+            "{proceed:?}: something was marked"
+        );
+    }
+}
+
+/// A runner whose validation hides the layer [`LOCKED`].
+#[derive(Debug)]
+struct Hiding;
+
+impl ScriptRunner for Hiding {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let edits = if event.site == ScriptSite::Field(Trigger::Validate) {
+            vec![ScriptEdit::Layer {
+                number: LOCKED.number,
+                generation: LOCKED.generation,
+                on: false,
+            }]
+        } else {
+            Vec::new()
+        };
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits,
+            report: Vec::new(),
+        }
+    }
+}
+
+/// The host's maker of [`Hiding`] runners.
+#[derive(Debug)]
+struct Hiders;
+
+impl ScriptRunners for Hiders {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Hiding)
+    }
+}
+
+/// **A script that may not switch a locked layer may not as its edit is made again** (Table 99's
+/// `/Locked`, ADRs 8103, 10009), and one that might does.
+#[test]
+fn a_commit_made_again_switches_no_layer_its_level_kept() {
+    let shown = |window: &Window| {
+        let Answer::Layers(layers) = window.viewer.query(Query::Layers) else {
+            panic!("the document has a layer");
+        };
+        layers.iter().any(|layer| {
+            matches!(layer, viewer_core::Layer::Group { group, on: true, .. } if *group == LOCKED)
+        })
+    };
+    for (level, stays) in [
+        (RestrictionLevel::On, true),
+        (RestrictionLevel::Ask, true),
+        (RestrictionLevel::Off, false),
+    ] {
+        let levels = RestrictionPolicy::default()
+            .with(pdf_model::restriction::Operation::SwitchLockedLayer, level);
+        let mut window = Window::open_at(
+            levels,
+            a_guarded_document(),
+            Scripting::Run(Arc::new(Hiders)),
+        );
+        window.send(entered("code", "one"));
+        assert_eq!(shown(&window), stays, "control, {level:?}");
+        window.dies();
+        assert_eq!(shown(&window), stays, "made again, {level:?}");
+    }
+}
+
+/// **A report the viewer ended over is said to be missing** (review 3276's C03, ADR 9994), and is
+/// not asked for a second time: a signature that ends one viewer would end the next.
+#[test]
+fn a_report_the_viewer_ended_over_is_said_to_be_missing() {
+    let mut window = Window::unshown(a_document(), Scripting::default(), false);
+    assert!(window.report_due.after_a_frame(), "control: it is owed");
+    window.kept.sending(&owed());
+    let _unread = window.perform(owed().into());
+    window.restarts();
+    assert!(window.has_said(&["signatures"]), "{:?}", window.said);
+    assert!(!window.report_due.is_owed());
+}
+
+/// **What a document asks for by itself as it opens is not asked for again as it is opened again**
+/// (review 3276's C05, ADR 9995), whichever way the window parts the opening into exchanges.
+#[test]
+fn a_document_opened_again_follows_no_link_again() {
+    for one_by_one in [false, true] {
+        let mut file = String::from_utf8(a_scripted_document("x")).expect("ASCII");
+        file = file.replace(
+            "/S /JavaScript /JS (x)",
+            "/S /URI /URI (https://example.com/)",
+        );
+        let mut window = Window::unshown(file.into_bytes(), Scripting::default(), one_by_one);
+        window.shows();
+        assert_eq!(window.links_asked, 1, "control: the open asks once");
+        window.restarts();
+        assert_eq!(window.links_asked, 1, "one by one {one_by_one}");
+    }
+}
+
+/// **A change made while a link's document was on its way is not made in that document** (ADR 9993):
+/// it was made to the one the person saw, whose field has the same name here, and the window says
+/// that it was not made. A save waiting behind it writes nothing either.
+#[test]
+fn a_waiting_edit_is_not_made_in_the_document_that_opened_meanwhile() {
+    let mut window = Window::open_with(a_container(false), Scripting::default());
+    window.waiting = vec![filled("Grace"), Command::Save];
+    window.clicks(INNER);
+    let waiting = std::mem::take(&mut window.waiting);
+    window.send(waiting);
+    assert_eq!(value(&window, "name").as_deref(), Some("Ada"));
+    assert!(window.has_said(&["name", "a save"]), "{:?}", window.said);
 }

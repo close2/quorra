@@ -908,26 +908,27 @@ impl ConfinedWindow {
             }
         };
         if let Some(reopen) = reopen {
-            self.held
-                .retain(|held| !OpenFile::is_for_the_last_worker(held));
             // What the person did is made again in the file they did it to and in no other, and
             // what they did meanwhile goes the same way.
-            let same = self.file.is_the_same_again();
             let held = &mut self.held;
-            let said = self.kept.handed_again(same, || {
-                held.extract_if(.., |held| viewer_host::kept_edits::is_a_change(held))
-                    .collect()
-            });
-            if let Some(said) = said {
+            let handed = self
+                .kept
+                .handed_again(self.file.is_the_same_again(), |goes| {
+                    held.extract_if(.., |held| goes.takes(held)).collect()
+                });
+            if let Some(said) = handed.said {
                 self.say(&said);
+            }
+            if handed.lost {
                 self.edits_lost();
             }
+            self.owed = viewer_host::saving::Owed::of_waiting(&self.held);
             // Ahead of the view, which may be of a page the opening scripts first ran without.
-            let presented = self.report_due.reopening(same);
+            let presented = self.report_due.reopening(handed.same);
             opening.extend(self.kept.reopened(DOCUMENT, presented));
             // The view the reader was at, as the dead worker's viewer answered it — never the
             // command that killed it, which was in the batch that did not come back.
-            opening.push(Command::View(reopen.view));
+            opening.push(Command::View(handed.view.unwrap_or(reopen.view)));
             // The dead worker's questions went with its viewer, and the new one's numbers begin
             // again: what stands on the screen is about the file as that worker held it.
             self.follow_the_file(&Event::Closed(DOCUMENT));
@@ -1533,8 +1534,21 @@ impl ConfinedWindow {
             self.say(&said);
         }
         self.edits_lost();
+        self.waited_in_vain(
+            viewer_host::kept_edits::Goes::Changes,
+            viewer_host::kept_edits::WINDOW_STOPPED,
+        );
         self.held.clear();
         self.retitle();
+    }
+
+    /// Takes what `goes` out of what waits for the worker, and says that it was not done, and `why`.
+    fn waited_in_vain(&mut self, goes: viewer_host::kept_edits::Goes, why: &str) {
+        let waited: Vec<Command> = self.held.extract_if(.., |held| goes.takes(held)).collect();
+        self.owed = viewer_host::saving::Owed::of_waiting(&self.held);
+        if let Some(said) = viewer_host::kept_edits::not_done(&waited, why) {
+            self.say(&said);
+        }
     }
 
     /// The worker is gone, whether another is started or not, and with it the saves it owed and a
@@ -1709,8 +1723,17 @@ impl ConfinedWindow {
         // A file a link named, or one the worker's viewer had embedded in the file it showed.
         let replaces = self.file.is_open();
         let afresh = self.file.opened();
-        self.kept
-            .opened(viewer_host::kept_edits::Shown::of(replaces, afresh));
+        // The worker is not free until every event is read, so what is held here was done to the
+        // document that stood here, and to no other.
+        if self
+            .kept
+            .opened(viewer_host::kept_edits::Shown::of(replaces, afresh))
+        {
+            self.waited_in_vain(
+                viewer_host::kept_edits::Goes::AllButAnswers,
+                viewer_host::kept_edits::ANOTHER_OPENED,
+            );
+        }
         if replaces || afresh {
             self.place_controls_afresh();
         }

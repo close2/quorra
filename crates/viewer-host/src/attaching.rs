@@ -160,6 +160,11 @@ pub const NOTHING_TO_DETACH: &str =
 pub const OFFERED_BY_ANOTHER: &str = "nothing was removed: the list was of the files attached \
                                        to a document that is no longer in front";
 
+/// Said where a file to attach is chosen after another file took the front: the person asked to file
+/// it in the first, and it goes into no other (ADR 9993).
+pub const ASKED_OF_ANOTHER: &str = "nothing was attached: the file was chosen for a document that \
+                                     is no longer in front";
+
 /// The edit that takes the file filed under `name` out of the document.
 #[must_use]
 pub fn detach(name: &str) -> Command {

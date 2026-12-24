@@ -1,0 +1,40 @@
+[
+ {
+  "id": "3278-L01",
+  "kind": "more is lost than has to be",
+  "severity": "low",
+  "principle": "ISO 32000-2 section 12.5.2 (an annotation belongs to one page); ISO 19005 conversions report what they leave out",
+  "summary": "An annotation that two pages list, and that a conversion removes with nowhere on either page for its marks, has its page kept as a picture on neither. One entry is held per annotation, so the later page replaces the earlier, only one page is asked for, and the picture made is then thrown away as answering nothing. The loss itself is reported for each page.",
+  "code": [
+   "crates/pdf-archive-convert/src/prepare/appended_pages.rs:650",
+   "crates/pdf-archive-convert/src/prepare.rs:624",
+   "crates/pdf-archive-convert/src/fenced.rs:277",
+   "crates/pdf-archive-convert/src/fenced.rs:487",
+   "crates/pdf-archive-convert/src/lib.rs:1530",
+   "crates/pdf-archive-convert/src/lib.rs:1555"
+  ],
+  "evidence": "Read, not run. Unplaced.marks and Prepared.unplaced_marks are keyed by the annotation's object number and hold one page. The page fenced off drops its own entry, the other page's then stands under the same key, and answers_more compares 1 with 1.",
+  "failing_test": "Two pages listing one Sound annotation with an appearance, both pages' content unbalanced so that nothing can be appended. Both pages are kept as pictures, and no RemovedAnnotation says that marks were lost.",
+  "change": "Key both maps by the annotation and the page.",
+  "fix_group": "F1-the-converter (crates/pdf-archive-convert/src/{lib,fenced,prepare}.rs, prepare/appended_pages.rs)",
+  "round": "3267",
+  "status": "open"
+ },
+ {
+  "id": "3278-L02",
+  "kind": "a file goes into another document",
+  "severity": "low",
+  "principle": "ADR 9993; ISO 32000-2 section 7.11.4",
+  "summary": "In the Windows app a file chosen to attach goes to whichever document is in front when the picker closes. Every other window now compares it with the one the picker was opened over.",
+  "code": [
+   "hosts/windows/Quorra.App/MainWindow.xaml.cs:530",
+   "crates/viewer-ffi/src/window/annotating.rs:98"
+  ],
+  "evidence": "PickSingleFileAsync is awaited while the window runs, and a file that was on its way can take the front. AttachChosen carries a path and no document, and the library is not told that the picker opened, so it cannot tell. The removal beside it is offered by the library first and is guarded (ADR 9743).",
+  "failing_test": "Through the C interface's window: two documents, the attaching offered over the first, the second chosen, a path answered. The second holds no edit and the status line says why.",
+  "change": "A call that offers the attaching, as quorra_window_offer_detach offers the removal, whose document attach_chosen compares; the Windows host makes it before its picker.",
+  "fix_group": "F2-the-c-interface (crates/viewer-ffi, hosts/windows/Quorra.App)",
+  "round": "older",
+  "status": "fixed (ADR 10011; window::annotating_tests::a_file_chosen_for_one_document_goes_into_no_other_through_the_window)"
+ }
+]

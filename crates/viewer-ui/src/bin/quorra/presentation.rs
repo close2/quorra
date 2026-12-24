@@ -111,11 +111,24 @@ impl App {
     /// those that wait, the card that is up and the ones answered whose answer waits for a print to
     /// end — and are said withdrawn; what is on the wire for it is imported into no other file (ADRs
     /// 9837, 9930).
-    pub(crate) fn follow_the_files(&mut self, event: &viewer_core::Event) {
+    pub(crate) fn follow_the_files(
+        &mut self,
+        event: &viewer_core::Event,
+        queue: &mut std::collections::VecDeque<Command>,
+    ) {
         let Some(document) = self.files.follow(event) else {
             return;
         };
         self.submitter.file_gone(document);
+        if matches!(event, viewer_core::Event::Opened { .. }) {
+            use viewer_host::kept_edits;
+            // What waited behind a page's read was given for the file that stood here (ADR 9993).
+            let front = self.documents.focused();
+            let waited = kept_edits::take_what_waits_for_the_last_file(queue, document, front);
+            if let Some(said) = kept_edits::not_done(&waited, kept_edits::ANOTHER_OPENED) {
+                println!("note: {said}");
+            }
+        }
         let waiting = self.held.withdraw(|card| match card {
             Card::Question { about, .. } => about.goes_with(document, event),
             Card::Script { document: asks, .. } => *asks == document,

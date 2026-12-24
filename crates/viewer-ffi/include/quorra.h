@@ -2844,6 +2844,15 @@ int32_t quorra_window_set_free_text(quorra_window *window, const char *text);
  * where `to_page` carried to the next press on the page, which puts §12.5.6.15's annotation there.
  * A path that names no file to attach is owed as a sentence (ADRs 4147, 8430). */
 int32_t quorra_window_attach_chosen(quorra_window *window, const char *path, bool to_page);
+/* The same for the document the chooser was opened over. quorra_window_document_shown answers which
+ * file is in front, as a number no other file this program shows is given: take it as the chooser
+ * opens and give it back with the path. Where another document is in front by then, the file is
+ * attached to neither and that is owed as a sentence. A caller whose chooser lets the window go on
+ * uses these two and not the one above. New functions, so QUORRA_ABI_VERSION did not move (ADR
+ * 10011). */
+int32_t quorra_window_document_shown(const quorra_window *window, uint64_t *shown);
+int32_t quorra_window_attach_chosen_for(quorra_window *window, uint64_t shown, const char *path,
+                                        bool to_page);
 /* "Remove an attached file…": the names a removal is chosen from, kept by the window, and their
  * count; none is said as a sentence and counted zero. Each name by the two-call idiom
  * (QUORRA_OUT_OF_RANGE past them); quorra_window_detach removes the one at `index` and closes the
