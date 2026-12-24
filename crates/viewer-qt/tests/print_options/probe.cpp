@@ -2,11 +2,14 @@
 // Built and run by tests/print_system_options.rs, against a stand-in for CUPS.
 
 #include <cstdio>
+#include <cstdlib>
 
 #include <QtCore/QLibrary>
+#include <QtCore/QTimer>
 #include <QtGui/QPainter>
 #include <QtPrintSupport/QPrintDialog>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QMessageBox>
 
 #include "print_options.h"
 
@@ -38,6 +41,9 @@ int fileAfterAQueue(const QString& file)
     pages->setText(QStringLiteral("2,4-7"));
     printers->setCurrentIndex(printers->count() - 1);
     path->setText(file);
+    // Before Qt 6.8.2 the dialogue looks for the listed pages on the printer, where it only puts them
+    // once it is satisfied, and refuses every list a person types for the first time.
+    printer.setPageRanges(QPageRanges::fromString(QStringLiteral("1")));
     dialog.accept();
     if (printer.outputFormat() != QPrinter::PdfFormat) {
         std::fputs("Qt's dialogue chose no file\n", stderr);
@@ -76,6 +82,15 @@ int blankSide(const QString& file)
 int main(int argc, char** argv)
 {
     QApplication application(argc, argv);
+    // Nobody is there to answer a question of Qt's: its words are the test's failure.
+    QTimer unanswered;
+    QObject::connect(&unanswered, &QTimer::timeout, [] {
+        if (const auto* asked = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            std::fprintf(stderr, "Qt asks: %s\n", qPrintable(asked->text()));
+            std::_Exit(10);
+        }
+    });
+    unanswered.start(1000);
     const QStringList arguments = QCoreApplication::arguments();
     if (arguments.size() != 3) {
         std::fputs("two files to print to are asked for\n", stderr);
