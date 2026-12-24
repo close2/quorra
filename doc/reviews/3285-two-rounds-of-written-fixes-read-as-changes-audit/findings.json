@@ -1,0 +1,30 @@
+[
+ {
+  "id": "3285-C01",
+  "kind": "a decision the code carries out for one member of two",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.5.6.2 (a group is a primary annotation and its subordinates); ADR 9912: an import that replaces an annotation by its /NM \"does not delete the group: the arriving annotation takes the place of one member\"; CLAUDE.md principle 1 (nothing lost silently)",
+  "summary": "An import that replaces the primary annotation of a group deletes the group's other members. `replacing` starts from the named annotation alone (`Reach::Itself`), but `taken_along` then follows every markup annotation whose /IRT names it, and never reads /RT. A subordinate, /RT /Group, names the primary in exactly that entry, so it is taken as if it were a reply. Replacing a subordinate, the one direction the round tests, works, because nothing names a subordinate. So a caret replaced by a colleague's file takes the strike-out beside it out of the document. What followed the link before the round did the same; the ADR and the doc comment of `replace_annotation` (\"what answers it goes, and its group stays\") now say it does not.",
+  "code": "crates/pdf-model/src/view/comments.rs:595-607 (replace_annotation), :635-660 (replacing, taking), :990-1010 (taken_along: `answers` is any /IRT); callers crates/pdf-model/src/view/markup.rs:124 and :277",
+  "source": "Read here at the lines given. The deleted members are in `Replacement.gone`, so the host is told a count; it is not told that one of them was no reply.",
+  "failing_test": "crates/pdf-model/tests/rearranging.rs, beside `an_import_that_replaces_a_member_leaves_the_others_of_its_group`: the same two-member fixture with /NM (caret) on object 4, the primary; import one Square with /NM (caret). Object 5 must still be in /Annots of the saved page, and its /IRT must name the annotation that arrived. Today object 5 is gone.",
+  "change": "In a replacement, follow an /IRT only where its /RT is not Group, and point the remaining subordinates at the arriving annotation. Leaving their /IRT on the removed one would make a dangling reference where the clause requires the entry to refer to the primary.",
+  "fix_group": "G1-the-replaced-primary: crates/pdf-model/src/view/comments.rs, crates/pdf-model/src/view/markup.rs, crates/pdf-model/tests/rearranging.rs",
+  "execution": "every host that imports FDF or XFDF comments",
+  "status": "open"
+ },
+ {
+  "id": "3285-C02",
+  "kind": "two readings of one entry; a refusal whose reason is not true",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.5.5 and §7.5.6; ADR 0379 (a startxref further from the end than the window is still the file's); CLAUDE.md principle 1; the brief's question whether each reason in the refusal lists is true",
+  "summary": "The new list in the writer's walk says scan-bad.pdf has \"[n]o `startxref`, so there is no cross-reference section to chain to\". The file has one: `startxref 18241 %%EOF` at byte 18616 of 29832, followed by eleven kilobytes that are no PDF. The reader finds it, since ADR 0379 has it look through the whole file where the last 2048 bytes hold none, and opens the document without rebuilding it. The writer has its own `startxref`, which still looks at the last 2048 bytes only. So a person can open such a file, fill in a form or add a comment, and is then told on saving that the file \"states no startxref\". The walk now holds that fault as a property of the document. `save_round_trip.rs` holds the same sentence from before the round.",
+  "code": "crates/pdf-syntax/src/write.rs:1284-1296 (startxref, 2048 bytes), :452 (NoStartxref), :95 (the sentence); crates/pdf-syntax/src/xref.rs:3342-3352 (find_startxref, whole file); crates/pdf-transform/tests/writer_corpus.rs, UPDATE_REFUSED's last entry; crates/pdf-model/tests/save_round_trip.rs:1232-1259",
+  "source": "Both functions read here; the corpus file's bytes looked at. The walk itself was not run.",
+  "failing_test": "crates/pdf-syntax, a test of `incremental_update`: a one-page file with a correct table, then 3000 bytes of `x` after %%EOF. Control: it opens and `was_recovered()` is false. Replace one object: the update must be written, its /Prev must be the offset the file states, and the result must open with the new object. Today it is `UpdateError::NoStartxref`.",
+  "change": "One function for both: the writer asks the reader's `find_startxref`. Then take scan-bad.pdf off both lists, or, if something else refuses it, give that reason.",
+  "fix_group": "G2-the-writers-startxref: crates/pdf-syntax/src/write.rs, crates/pdf-syntax/src/xref.rs, crates/pdf-transform/tests/writer_corpus.rs, crates/pdf-model/tests/save_round_trip.rs",
+  "execution": "every save and every appended update of a file with more than two kilobytes after its last %%EOF",
+  "status": "open"
+ }
+]
