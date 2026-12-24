@@ -203,9 +203,12 @@ fn removed(bytes: &[u8], out: &[u8]) {
             .and_then(Object::as_name)
             .is_some_and(|name| name.as_bytes() == b"Image");
         if is_image {
-            assert!(
-                data.iter().all(|sample| *sample == 0),
-                "the image's samples are destroyed, not covered: {data:?}"
+            // Both samples of three bytes are still there, so what is held is that they are zero and
+            // not that there are none.
+            assert_eq!(
+                data.as_slice(),
+                [0; 6],
+                "the image's samples are destroyed, not covered"
             );
         }
     }

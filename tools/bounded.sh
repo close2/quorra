@@ -80,7 +80,8 @@
 #                forks past a task limit of its own, the lock's lanes, a build inside a hold, a long
 #                run pinned to the second lane, the second lane granted while a clock run waits
 #                for the first, walks granted in the order they asked, a wait
-#                stopped before its grant and a pipe that reaches the command — and
+#                stopped before its grant, a clock run behind thirty waiting walks and a pipe that
+#                reaches the command — and
 #                exit 0 only if every case holds. `tools/conformance/tests/bounded.rs` runs it under
 #                `cargo test -p conformance`, so the sequence's last line exercises the bound.
 #
@@ -388,7 +389,13 @@ watch_tree() {
 # walk granted there delays the clock run only by what of it is left when the first lane frees. The
 # clock run looks for the first lane under the gate, which it holds for that look only, and a walk
 # looks and is granted under the gate held shared, so that no walk is granted the second lane once the
-# clock run has the first: the two never look at once. The cost is the clock run's look, a poll
+# clock run has the first: the two never look at once. **A walk takes the queue's lock before the
+# gate** (ADR 9933), so that one walk at a time holds the gate, for its own look, and gives it back
+# before the queue's lock: a clock run waiting for it is woken while the next walk still waits for its
+# turn. Where each held the gate shared while it queued for the queue's lock, the holds of some twenty
+# waiting walks overlapped, the gate was never free, and nobody was granted the first lane for an hour
+# and a half. The clock turn and the first lane's claim are tested in the same turn, for the same
+# reason. The cost is the clock run's look, a poll
 # (half a second) at most after the first lane frees, where the kernel handed it over at once. A walk
 # polls rather than blocks, twice a second, because it waits for the gate and a lane at once and
 # `flock` waits for one file.
@@ -488,12 +495,16 @@ slept_field() {
 # wrapper in its parent chain, a daemon reparented away from the walk that started it — is said as
 # such, `held_by_a_process_outside_any_walk:_<pid>_<comm>`, and `lock_queued` says it in a sentence of
 # its own, so that a queue behind one is read in one line (trap 131, ADR 7573).
+#
+# A process may end between being found and being read. That is no error to print, so its standard error
+# is turned away before its file is opened: the shell says a redirection that failed where the
+# redirections to its left have put it.
 lock_holder() {
     local file=$1 inode pid said= holder
     inode=$(stat -L -c %i -- "$file" 2>/dev/null) || { echo unknown; return; }
     pid=$(awk -v ino="$inode" '$2 == "FLOCK" { n = split($6, at, ":"); if (at[n] == ino) { print $5; exit } }' /proc/locks 2>/dev/null)
     if [ -n "$pid" ] && [ -n "$(held_lock_fds "$pid" "$file")" ]; then
-        said=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)
+        said=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline")
     fi
     if [ -z "$said" ] && [ -s "$file.holder" ]; then
         read -r pid said < "$file.holder"
@@ -502,7 +513,7 @@ lock_holder() {
     if [ -z "$said" ]; then
         for holder in $(lock_holders "$file"); do
             if inside_a_walk "$holder"; then
-                said=$(tr '\0' ' ' < "/proc/$holder/cmdline" 2>/dev/null)
+                said=$(tr '\0' ' ' 2>/dev/null < "/proc/$holder/cmdline")
             else
                 said="held by a process outside any walk: $holder $(cat "/proc/$holder/comm" 2>/dev/null)"
                 break
@@ -549,7 +560,7 @@ inside_a_walk() {
     local pid=$1
     while [ "$pid" -gt 1 ]; do
         [ "$(cat "/proc/$pid/comm" 2>/dev/null)" != flock ] || return 0
-        case "$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)" in *bounded.sh\ *) return 0 ;; esac
+        case "$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline")" in *bounded.sh\ *) return 0 ;; esac
         pid=$(awk '$1 == "PPid:" { print $2; exit }' "/proc/$pid/status" 2>/dev/null)
         [ -n "$pid" ] || return 1
     done
@@ -647,7 +658,7 @@ lane_hold() {
 # the kernel hands the number to another one.
 proc_start() {
     local stat name=$2 state_name=${3:-}
-    read -r stat < "/proc/$1/stat" 2>/dev/null || return 1
+    read -r stat 2>/dev/null < "/proc/$1/stat" || return 1
     stat=${stat##*) }
     # shellcheck disable=SC2086
     set -- $stat
@@ -719,7 +730,7 @@ queue_leave() {
 # under an ancestor that holds the first lane, or under a bare `flock` of it, would keep the first
 # lane for the length the long run chose, so it is refused too: the outermost run declares `--long`.
 lock_take() {
-    local inherited ancestor gate_fd first_fd turn_fd fd lane earlier owed turn_held wanted=
+    local inherited ancestor gate_fd first_fd turn_fd fd lane earlier owed turn_held why wanted=
     asked_ms=$(now_ms) asked_slept=$(slept_ms)
     behind=-
     inherited=$(lock_open_in $$ "$lock_path") || inherited=
@@ -798,26 +809,25 @@ lock_take() {
         exec {queue_fd}>>"$queue_path" || return 1
         queue_ask || return 1
         while [ -z "$lanes" ]; do
-            # The files are tested shared, so two walks looking at once do not read each other as a
-            # clock run.
-            turn_held=
+            # One walk looks at a time, under the queue's lock: no two each read themselves first for
+            # the same lane, and no two hold the gate, the turn or the first lane's claim at once, so
+            # that a clock run waiting for one of those is let in between two looks (ADR 9933).
+            if ! flock -w "$queue_patience" "$queue_fd"; then
+                lock_queued "the queue's lock, held past ${queue_patience}s by a look that has not ended" "$(lock_holder "$queue_path")"
+                continue
+            fi
+            # The files are tested shared, so a bare reader of one is not read as a clock run.
+            turn_held= why= fd=
             { flock -s -n "$turn_fd" && flock -u "$turn_fd"; } || turn_held=1
             if [ "$kind" = long ] && [ -n "$turn_held" ]; then
-                lock_queued "a clock run waits for the second lane, and no long run is granted it meanwhile" "$(lock_holder "$clock_turn_path")"
+                why="a clock run waits for the second lane, and no long run is granted it meanwhile"
+                fd=$(lock_holder "$clock_turn_path")
             elif flock -s -n "$gate_fd"; then
                 # The gate is held shared through the look and the grant, so a clock run's look for
                 # the first lane never falls inside it. While a clock run owes the first lane, only
                 # the second is granted, and only to a small walk: a large walk takes no other.
-                owed=
+                owed= earlier=
                 { flock -s -n "$first_fd" && flock -u "$first_fd"; } || owed=1
-                # One look and at most one grant under the queue's lock, so that no two walks each
-                # read themselves first for the same lane; no grant without it.
-                fd= earlier=
-                if ! flock -w "$queue_patience" "$queue_fd"; then
-                    flock -u "$gate_fd"
-                    lock_queued "the queue's lock, held past ${queue_patience}s by a look that has not ended" "$(lock_holder "$queue_path")"
-                    continue
-                fi
                 queue_look "$turn_held"
                 for lane in $wanted; do
                     if [ "$lane" = 1 ] && [ -n "$owed" ]; then
@@ -832,15 +842,17 @@ lock_take() {
                         fd="${fd:+$fd+}$(lock_holder "$(lane_path "$lane")")"
                     fi
                 done
-                flock -u "$queue_fd"
                 flock -u "$gate_fd"
-                [ -n "$lanes" ] && break
-                lock_queued "lane ${wanted// / or }${long:+, the only lane a long run takes}${owed:+, the first owed to a clock run that waits for it}${earlier:+, behind an earlier ask}" "$fd"
+                why="lane ${wanted// / or }${long:+, the only lane a long run takes}${owed:+, the first owed to a clock run that waits for it}${earlier:+, behind an earlier ask}"
             else
                 # The clock run's claim on the first lane names it in both its phases, where the gate's
                 # own file is written only once the first lane is the clock run's.
-                lock_queued "a clock run holds the gate while it waits for the second lane" "$(lock_holder "$first_path")"
+                why="a clock run holds the gate while it waits for the second lane"
+                fd=$(lock_holder "$first_path")
             fi
+            flock -u "$queue_fd"
+            [ -z "$lanes" ] || break
+            lock_queued "$why" "$fd"
             sleep "$poll_interval"
         done
         for lane in $wanted; do
@@ -861,7 +873,7 @@ lock_take() {
 # file leaves a pid that is not, and that is no hold.
 long_holds_lane2() {
     local pid
-    [ -s "$lane2_path.long" ] && read -r pid < "$lane2_path.long" 2>/dev/null && kill -0 "$pid" 2>/dev/null
+    [ -s "$lane2_path.long" ] && read -r pid 2>/dev/null < "$lane2_path.long" && kill -0 "$pid" 2>/dev/null
 }
 
 # `lock_record STATUS` appends the run's one line, if it held the lock or waited for it. Shorter than
@@ -919,7 +931,7 @@ small_walk_overran() {
     local pid since
     [ "$kind" = small ] && [ "$lanes" = 2 ] || return 0
     [ $(( (ended_ms - held_ms) / 1000 )) -ge "$small_walk_ceiling" ] || return 0
-    [ -s "$gate_path.holder" ] && read -r pid _ < "$gate_path.holder" 2>/dev/null && kill -0 "$pid" 2>/dev/null || return 0
+    [ -s "$gate_path.holder" ] && read -r pid _ 2>/dev/null < "$gate_path.holder" && kill -0 "$pid" 2>/dev/null || return 0
     since=$(stat -c %Y -- "$gate_path.holder" 2>/dev/null) || return 0
     echo "bounded: this small walk held the second lane $(seconds $(( ended_ms - held_ms ))) s, past the ${small_walk_ceiling} s a small walk is stated to end within, and a clock run waited $(( ended_ms / 1000 - since )) s of it for that lane ($(lock_holder "$gate_path")); a walk this long declares --long (ADR 1869)" >&2
 }
@@ -1588,6 +1600,51 @@ print(f"all {born} forks succeeded", file=sys.stderr)
     [ "$(tr '\n' '|' < "$scratch/stdin.out")" = 'the first line of the pipe|the second|' ] ||
         fail "stdin: the command read \"$(tr '\n' '|' < "$scratch/stdin.out")\" of a two-line pipe"
     echo "bounded --self-test: a two-line pipe into the wrapper was the command's standard input, both lines in order"
+
+    # 16. Many waiting walks do not keep a clock run out (ADR 9933), on files of the case's own. A
+    #     large walk holds the first lane and thirty more wait for it, each looking twice a second. A
+    #     clock run asked behind them is granted both lanes once the holder ends: a waiter that holds
+    #     the gate shared while it queues for the queue's lock overlaps the next one, so that the gate
+    #     is never free, the clock run never looks, and nobody else is granted the lane it is owed. The
+    #     wait is bounded at a minute, against a grant in seconds.
+    crowd_case() { HEAVY_WALK_LOCK="$scratch/crowd" HEAVY_WALK_LOG="$scratch/crowd.log" "$self" --lock --data 1 --nice 0 "$@"; }
+    crowd_case --round 161 --tree 12 -- sh -c "$hold_until" "$scratch/crowd161" > /dev/null 2>&1 &
+    crowd_holder=$!
+    appears "$scratch/crowd.holder" . "crowd: the holder never took the first lane"
+    crowd=
+    for waiter in $(seq 30); do
+        HEAVY_WALK_LOCK="$scratch/crowd" HEAVY_WALK_LOG="$scratch/crowd.log" "$self" --lock --data 1 --nice 0 --round 162 --tree 12 -- true \
+            > /dev/null 2> "$scratch/crowd162.$waiter.err" &
+        crowd="$crowd $!"
+    done
+    trap 'kill $crowd 2>/dev/null; rm -rf "$scratch"' EXIT
+    for waiter in $(seq 30); do
+        appears "$scratch/crowd162.$waiter.err" 'queued for the heavy-walk lock' "crowd: a waiting walk never queued"
+    done
+    crowd_case --clock --round 163 --tree 1 -- sh -c ': > "$0"' "$scratch/crowd163" > /dev/null 2> "$scratch/crowd163.err" &
+    crowd_clock=$!
+    trap 'kill $crowd "$crowd_clock" 2>/dev/null; rm -rf "$scratch"' EXIT
+    appears "$scratch/crowd.first.holder" . "crowd: the clock run never claimed the first lane"
+    : > "$scratch/crowd161.go"
+    released_ms=$(now_ms)
+    appears "$scratch/crowd163" '' "crowd: a clock run behind thirty waiting walks was not granted the lanes within a minute of the first one's end"
+    granted_ms=$(( $(now_ms) - released_ms ))
+    wait "$crowd_clock"
+    # shellcheck disable=SC2086
+    kill $crowd 2>/dev/null
+    # shellcheck disable=SC2086
+    wait $crowd "$crowd_holder"
+    trap 'rm -rf "$scratch"' EXIT
+    grep ' round=163 ' "$scratch/crowd.log" | grep -q ' kind=clock lane=1+2 ' || fail "crowd: the clock run's line: $(grep ' round=163 ' "$scratch/crowd.log")"
+    echo "bounded --self-test: a clock run behind thirty waiting walks had both lanes $(seconds "$granted_ms") s after the first was free"
+
+    # 17. A process that ends between being found and being read is no error to print (ADR 9933). The
+    #     pid is of a child that has ended and been waited for.
+    true & gone=$!
+    wait "$gone"
+    said=$( { inside_a_walk "$gone"; proc_start "$gone" ended; lock_holder "$scratch/crowd" > /dev/null; } 2>&1 )
+    [ -z "$said" ] || fail "gone: a process that had ended was reported as an error: $said"
+    echo "bounded --self-test: a holder that has just ended is read without a word"
 
     echo "bounded --self-test: every case holds"
     exit 0

@@ -247,13 +247,13 @@ fn a_widget_a_hide_action_hid_is_not_asked_for_its_value_on_paper() {
 /// Each kind of field widget with no `/AP`, on paper: §12.7.4.3's "the PDF processor shall
 /// construct an appearance stream dynamically at rendering time" for variable text, and §12.5.5's
 /// normal appearance for the rest; what the construction lays out is on the page as text where the
-/// widget holds text, and a kind it cannot construct is named (ADR 4337 point 4).
+/// widget holds text.
 ///
 /// - a text field's value (§12.7.5.3), a combo box's (§12.7.5.4) and a push button's `/MK` caption
 ///   (Table 192's `/CA`, "the widget annotation's normal caption") are text on the paper;
-/// - a check box stating `/V /Yes` (§12.7.5.2.3) is drawn.
+/// - a check box stating `/V /Yes` (§12.7.5.2.3) and its mark, `/CA` too, is drawn.
 #[test]
-fn every_kind_of_field_with_no_appearance_prints_its_text_or_is_named() {
+fn every_kind_of_field_with_no_appearance_prints_what_it_holds() {
     let kinds = [
         ("/FT /Tx /T (t) /V (Jane)", Some("Jane")),
         (
@@ -264,7 +264,7 @@ fn every_kind_of_field_with_no_appearance_prints_its_text_or_is_named() {
             "/FT /Btn /T (p) /Ff 65536 /MK << /CA (Press) >>",
             Some("Press"),
         ),
-        ("/FT /Btn /T (b) /V /Yes /AS /Yes", None),
+        ("/FT /Btn /T (b) /V /Yes /AS /Yes /MK << /CA (4) >>", None),
     ];
     let mut wrong = Vec::new();
     for (entries, text) in kinds {
@@ -277,10 +277,6 @@ fn every_kind_of_field_with_no_appearance_prints_its_text_or_is_named() {
         let mut view = ViewState::of(&document);
         view.set_purpose(Purpose::Print);
         let interpretation = pdf_model::content::interpret_with(&document, &page, &view);
-        let named = interpretation
-            .unsupported
-            .iter()
-            .any(|item| matches!(item, pdf_model::Unsupported::Annotation { .. }));
         let drawn = !interpretation.display_list.commands().is_empty();
         let printed: String = interpretation
             .text
@@ -288,8 +284,8 @@ fn every_kind_of_field_with_no_appearance_prints_its_text_or_is_named() {
             .filter(|character| !character.is_whitespace())
             .collect();
         let right = match text {
-            Some(text) => printed.contains(text) || named,
-            None => drawn || named,
+            Some(text) => drawn && printed.contains(text),
+            None => drawn,
         };
         if !right {
             wrong.push((

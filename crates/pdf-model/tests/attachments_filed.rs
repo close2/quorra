@@ -388,3 +388,51 @@ fn object_numbers_are_never_reused_while_anything_allocated_is_held() {
         "the first number past the fixture's six objects"
     );
 }
+
+/// ADR 9894: a tree with more in it than this program reads is not written back short. The keys
+/// pass `pdf_syntax::tree::MAX_TREE_KEY_BYTES` — 1 025 of them naming one 64 KiB string — so a
+/// save after an edit would hold the files before the bound and no other; both edits of the tree
+/// are refused, and a file put on a page, which leaves the tree as it is, is taken.
+#[test]
+fn a_tree_read_short_is_neither_added_to_nor_taken_from() {
+    let names = "5 0 R 6 0 R ".repeat(1025);
+    let key = "k".repeat(1 << 16);
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>",
+        &format!("<< /Names [(old.txt) 6 0 R {names}] >>"),
+        &format!("({key})"),
+        "<< /Type /Filespec /F (old.txt) /UF (old.txt) /EF << /F 7 0 R >> >>",
+        "<< /Type /EmbeddedFile /Length 3 /Params << /Size 3 >> >>\nstream\nold\nendstream",
+    ]);
+    let mut view = ViewState::of(&doc);
+    let refused = view.attach(&doc, filing("new.txt", b"new", FilingHome::Document));
+    assert!(
+        matches!(refused, Err(AttachRefusal::TreeCut(_))),
+        "{refused:?}"
+    );
+    let detached = view.detach(&doc, "old.txt");
+    assert!(matches!(detached, Detached::TreeCut(_)), "{detached:?}");
+    assert!(view.attached().is_empty() && view.detached().next().is_none());
+
+    let page = page_of(&doc);
+    let rect = [0.0, 0.0, 20.0, 20.0];
+    view.attach(
+        &doc,
+        filing("new.txt", b"new", FilingHome::Page { page, rect }),
+    )
+    .expect("a page's file does not touch the tree");
+    let written = view.save(&doc).expect("the fixture can be updated");
+    let reopened = Document::open(written.bytes).expect("a PDF");
+    let catalog = reopened.catalog().expect("a catalog");
+    let names = reopened.get_key(&catalog, "Names");
+    assert_eq!(
+        names.as_dict().and_then(|names| names.get("EmbeddedFiles")),
+        Some(&Object::Reference(ObjectId {
+            number: 4,
+            generation: 0
+        })),
+        "the producer's tree is still the document's"
+    );
+}

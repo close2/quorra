@@ -1038,7 +1038,7 @@ pub struct PageStructure {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "seven independent facts about one reading, any of which may hold together; an enum \
+    reason = "eight independent facts about one reading, any of which may hold together; an enum \
               would answer one and a bit set would be this struct with its names taken off"
 )]
 pub struct StructureCut {
@@ -1065,6 +1065,9 @@ pub struct StructureCut {
     /// A table this page continues has more than [`Self::COUNTED`] elements off the page, so the
     /// rows and columns of the cells counted after them are not stated (ADR 9761).
     pub table_rows: bool,
+    /// The page's fields say more than [`Self::FIELD_TEXT`] bytes between them, one count for every
+    /// widget that shows them, and the text past it was left out (ADR 9934).
+    pub field_text: bool,
 }
 
 impl StructureCut {
@@ -1074,6 +1077,8 @@ impl StructureCut {
     pub const NODES: usize = crate::accessibility::MAX_NODES;
     /// How many options one page's choice fields publish, which [`Self::options`] names.
     pub const OPTIONS: usize = crate::accessibility::MAX_OPTIONS;
+    /// How many bytes of its fields' values one page publishes, which [`Self::field_text`] names.
+    pub const FIELD_TEXT: usize = crate::accessibility::MAX_FIELD_TEXT;
     /// How many elements off the page are counted to place a table's cells, which
     /// [`Self::table_rows`] names.
     pub const COUNTED: usize = crate::accessibility::MAX_COUNTED;
@@ -1087,7 +1092,8 @@ impl StructureCut {
             || self.page_route
             || self.recovered
             || self.options
-            || self.table_rows)
+            || self.table_rows
+            || self.field_text)
     }
 
     /// Both readings' cuts, as one: what either was cut by.
@@ -1101,6 +1107,7 @@ impl StructureCut {
             recovered: self.recovered || other.recovered,
             options: self.options || other.options,
             table_rows: self.table_rows || other.table_rows,
+            field_text: self.field_text || other.field_text,
         }
     }
 }

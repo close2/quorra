@@ -76,7 +76,7 @@ impl Reading {
         if let Some(nums) = document.get_key(node, "Nums").as_array() {
             for pair in nums.as_chunks::<2>().0 {
                 let [key, value] = pair;
-                let Some(key) = document.resolve(key).as_integer() else {
+                let Some(key) = document.resolve(key).as_integral() else {
                     continue;
                 };
                 self.greatest = Some(self.greatest.map_or(key, |greatest| greatest.max(key)));

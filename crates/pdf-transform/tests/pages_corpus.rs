@@ -99,6 +99,21 @@ mod corpus_passwords;
 /// document's rather than the suite's, and the walk fails on any difference it does not name.
 const HELD: &[(&str, &str)] = &[];
 
+/// The refusals every one of these walks holds by name.
+#[path = "support/populations.rs"]
+mod populations;
+
+/// The documents the page edits refuse by name.
+const EDIT_REFUSED: [&str; 3] = [
+    // §7.6.6's `/AuthEvent /EFOpen` keeps its embedded file's key until somebody gives it, and an
+    // edit that keeps the document's files cannot write a stream it cannot read.
+    "auth-event-ef-open.pdf",
+    // Its one page is object 10 under a `/Size` of 8, which Table 15 defines as missing.
+    "issue15716.pdf",
+    // Its `/Kids` holds the page itself where Table 30 asks for a reference to it.
+    "issue9105_other.pdf",
+];
+
 /// What the walk found.
 #[derive(Default)]
 struct Tally {
@@ -993,6 +1008,24 @@ fn every_corpus_document_survives_a_page_edit() {
     assert!(
         tally.identical > 0,
         "a corpus with no page to edit is not this corpus"
+    );
+    hold_the_refusals(&tally);
+}
+
+/// Holds what this walk refused as named populations, so that a document it takes cannot
+/// become a refusal unseen.
+fn hold_the_refusals(tally: &Tally) {
+    use populations::{PAGELESS, REFUSED_OPEN, names};
+    gate_ratchet::population(
+        "documents that do not open",
+        names(&tally.refused_open),
+        &REFUSED_OPEN,
+    );
+    gate_ratchet::population("documents with no page", names(&tally.pageless), &PAGELESS);
+    gate_ratchet::population(
+        "documents the page edits refuse",
+        names(&tally.edit_refused),
+        &EDIT_REFUSED,
     );
 }
 

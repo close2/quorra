@@ -136,17 +136,9 @@ pub(super) fn plan(
 
     let mut gone: BTreeSet<i64> = BTreeSet::new();
     if let Some(page) = victim {
-        gone.extend(
-            document
-                .get_key_of(page, "StructParents")
-                .and_then(|key| key.as_integer()),
-        );
+        gone.extend(crate::structure::page_key(document, page));
         for annotation in &victim_annotations {
-            gone.extend(
-                document
-                    .get_key_of(*annotation, "StructParent")
-                    .and_then(|key| key.as_integer()),
-            );
+            gone.extend(crate::structure::annotation_key(document, *annotation));
         }
     }
     let (holder_entries, holder_next) = parent_tree(document, &root)?;
@@ -447,10 +439,7 @@ fn parent_tree(
 /// One past the largest key `entries` holds, or the root's `/ParentTreeNextKey`, whichever is
 /// greater: Table 354 makes the latter "\[a]n integer greater than any key in the parent tree".
 fn next_key_of(document: &Document, root: &Dictionary, entries: &[(i64, Object)]) -> i64 {
-    let stated = document
-        .get_key(root, "ParentTreeNextKey")
-        .as_integer()
-        .unwrap_or(0);
+    let stated = document.integer_key(root, "ParentTreeNextKey").unwrap_or(0);
     entries
         .iter()
         .map(|(key, _)| key.saturating_add(1))
@@ -686,8 +675,15 @@ impl Prune<'_> {
     ) -> Result<Option<bool>, String> {
         let victim = self.victim;
         let on_victim = |page: Option<ObjectId>| page.is_some() && page == victim;
+        // A marked-content identifier, and one written as a real, which the reader reads as the
+        // integer it spells (ADR 9716).
+        if crate::structure::resolved_kid(self.document, kid)
+            .as_integer()
+            .is_some()
+        {
+            return Ok((!on_victim(page)).then_some(true));
+        }
         match kid {
-            Object::Integer(_) => Ok((!on_victim(page)).then_some(true)),
             Object::Reference(id) => {
                 let resolved = self.document.get(*id);
                 let Some(dict) = resolved.as_dict() else {

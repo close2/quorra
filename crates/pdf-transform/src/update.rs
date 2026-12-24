@@ -1592,7 +1592,7 @@ impl<'a> Carry<'a> {
         if !matches!(key.as_bytes(), b"StructParents" | b"StructParent") {
             return None;
         }
-        value
+        crate::structure::resolved_kid(self.incoming, value)
             .as_integer()
             .map(|key| Object::Integer(key.saturating_add(shift)))
     }

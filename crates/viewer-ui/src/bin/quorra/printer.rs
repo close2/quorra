@@ -79,7 +79,7 @@ impl App {
     /// ADR 4337 point 5 for the panel's job: its pages' losses counted and the reader's
     /// `--print-losses=` applied by the one decision every print route asks, and the paper they
     /// need settled, before anything is drawn for the printer (ADRs 4797, 9680).
-    fn hold_the_press_job(&mut self, route: PressRoute) {
+    pub(crate) fn hold_the_press_job(&mut self, route: PressRoute) {
         let Some(panel) = self.print_panel.as_mut() else {
             return;
         };
@@ -156,13 +156,21 @@ impl App {
                 for note in &notes {
                     println!("note: {note}");
                 }
-                self.dispatch(Command::Print(Printing::Finish));
-                self.printing = false;
+                self.finish_the_print();
                 println!("note: {ending}");
                 self.redraw();
                 false
             }
         }
+    }
+
+    /// Ends the print standing, job or preview: §8.11.4.5's "then all groups shall revert to their
+    /// prior states" ([`Printing::Finish`]), and the files that arrived meanwhile are let go, which
+    /// open on the event loop's own turn ([`Self::open_the_next`]).
+    pub(crate) fn finish_the_print(&mut self) {
+        self.dispatch(Command::Print(Printing::Finish));
+        self.printing = false;
+        self.arrival_due = true;
     }
 
     /// A key taken by `CLAUDE.md`'s question, or else by the print panel, ahead of a field being

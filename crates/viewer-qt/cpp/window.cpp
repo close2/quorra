@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -223,6 +224,11 @@ QString plainTip(const QString& said)
 /// emits `textEdited`: the characters past the limit that the change put in front of the cursor
 /// come out first, then any rest off the end, as the multiline control cuts (review 2392-Q06, ADR
 /// 4128).
+///
+/// **The limit is on what a person puts in.** The file may state a `/V` longer than its `/MaxLen`,
+/// and a Table 199 `/F` may display more than the field holds; a control that cut either would show
+/// less than the field and differ from it at every refresh. So text the window writes is admitted
+/// whole (`writeTheLine`), and an edit may shorten it and not lengthen it (ADR 9929).
 class CharacterCap final : public QValidator {
 public:
     CharacterCap(int cap, QObject* parent) : QValidator(parent), cap_(cap) {}
@@ -230,7 +236,8 @@ public:
     State validate(QString& input, int& pos) const override
     {
         std::u32string points = input.toStdU32String();
-        const auto cap = static_cast<std::size_t>(cap_);
+        const auto cap = std::max(static_cast<std::size_t>(cap_), held_);
+        held_ = std::min(points.size(), cap);
         if (points.size() <= cap) {
             return Acceptable;
         }
@@ -246,8 +253,17 @@ public:
         return Acceptable;
     }
 
+    /// Admits text of the window's own writing, however long.
+    void admit(const QString& written) const
+    {
+        held_ = written.toStdU32String().size();
+    }
+
 private:
     int cap_;
+    /// How many characters the line holds, which `validate` learns of each edit; `mutable` because
+    /// Qt validates through a const interface.
+    mutable std::size_t held_ = 0;
 };
 
 /// Holds `entry` to `cap` characters, where the field states one (a negative `cap` states none).
@@ -256,6 +272,15 @@ void capInCharacters(QLineEdit* entry, int cap)
     if (cap >= 0) {
         entry->setValidator(new CharacterCap(cap, entry));
     }
+}
+
+/// Writes `text` into a line edit whole, past any limit on what a person may put in it.
+void writeTheLine(QLineEdit* entry, const QString& text)
+{
+    if (const auto* cap = dynamic_cast<const CharacterCap*>(entry->validator()); cap != nullptr) {
+        cap->admit(text);
+    }
+    entry->setText(text);
 }
 
 /// `held` as a text editor holding it answers it.
@@ -292,7 +317,7 @@ void showTheLine(QLineEdit* line, const QString& shows, bool holds)
         return;
     }
     const bool whole = line->hasSelectedText() && line->selectedText() == line->text();
-    line->setText(shows);
+    writeTheLine(line, shows);
     if (holds && whole) {
         line->selectAll();
     }
@@ -310,6 +335,12 @@ void showTheChoice(QComboBox* combo, int row, const QString& shows, bool holds)
     QLineEdit* line = combo->lineEdit();
     if (line != nullptr && holds && line->text() == shows) {
         return;
+    }
+    if (line == nullptr && combo->placeholderText() != shows) {
+        // What a box with no option current shows: a value the file states that is none of its
+        // options, which an empty box would not tell of (ADR 9929). Before the index, because Qt
+        // chooses the first option of a box whose placeholder is emptied while none is current.
+        combo->setPlaceholderText(shows);
     }
     if (combo->currentIndex() != row) {
         combo->setCurrentIndex(row);
@@ -2827,9 +2858,10 @@ void MainWindow::runThePrintDialogue()
         pressed.by_page_size = byPageSize;
         pressed.paper_width = paperWidth;
         pressed.paper_height = paperHeight;
-        // Several pages a sheet and the tray are choices Qt's dialogue makes on
-        // its own tabs and keeps as options for the print system, names and values in turn. No
-        // public accessor answers them (ADR 9680).
+        // Several pages a sheet, the tray, and what the queue itself offers, such as its output bin
+        // and cover sheets, are choices Qt's dialogue makes on its own tabs and keeps as options for
+        // the print system, names and values in turn. No public accessor answers them (ADRs 9680,
+        // 9932).
         for (const QString& word : chosenPrintSystemOptions(printer)) {
             const QByteArray utf8 = word.toUtf8();
             pressed.options.push_back(
@@ -4175,8 +4207,12 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
     case 1: { // Table 231 bit 13: "the field may contain multiple lines of text"
         auto* entry = new QPlainTextEdit(page_);
         const int cap = control.max_len;
-        connect(entry, &QPlainTextEdit::textChanged, this, [this, index, entry, cap] {
+        // How many characters the control held before the change, which a value the window wrote
+        // may bring past the limit (`CharacterCap`).
+        const auto held = std::make_shared<qsizetype>(0);
+        connect(entry, &QPlainTextEdit::textChanged, this, [this, index, entry, cap, held] {
             if (busy_ || writing_) {
+                *held = cap >= 0 ? entry->toPlainText().toUcs4().size() : 0;
                 return;
             }
             Busy guard(busy_);
@@ -4188,9 +4224,10 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
             // Where the cursor has fewer characters before it than the excess, the rest
             // comes off the end, so the cap holds whatever the change was.
             if (cap >= 0) {
+                const qsizetype most = std::max<qsizetype>(cap, *held);
                 QTextCursor cursor = entry->textCursor();
                 for (int pass = 0; pass < 2; ++pass) {
-                    const qsizetype excess = entry->toPlainText().toUcs4().size() - cap;
+                    const qsizetype excess = entry->toPlainText().toUcs4().size() - most;
                     if (excess <= 0) {
                         break;
                     }
@@ -4203,6 +4240,7 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
                     cursor.removeSelectedText();
                 }
                 entry->setTextCursor(cursor);
+                *held = entry->toPlainText().toUcs4().size();
             }
             const QByteArray utf8 = entry->toPlainText().toUtf8();
             host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
@@ -4442,7 +4480,7 @@ void MainWindow::makeControlsAgain(const rust::Vec<std::uint32_t>& places)
         // afterwards, except into a password field, whose answer is no characters.
         writing_ = true;
         if (QLineEdit *from = lineOf(was), *into = lineOf(now); from != nullptr && into != nullptr) {
-            into->setText(from->text());
+            writeTheLine(into, from->text());
             into->setCursorPosition(from->cursorPosition());
         }
         if (auto *from = qobject_cast<QPlainTextEdit*>(was), *into = qobject_cast<QPlainTextEdit*>(now);
@@ -4482,6 +4520,9 @@ void MainWindow::nameControls()
 MainWindow::~MainWindow()
 {
     QAccessible::removeActivationObserver(this);
+    // The base class hides the window after `host_` is gone, and a control that has the keyboard
+    // commits as it loses it (`commitControl`); with no control known there is nothing to commit.
+    controls_.clear();
 }
 
 void MainWindow::accessibilityActiveChanged(bool active)
@@ -5463,7 +5504,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     MainWindow window(std::move(host));
     window.show();
     window.activateWindow();
-    constexpr std::size_t fields = 7;
+    constexpr std::size_t fields = 10;
     for (int look = 0; look < 250 && window.controls_.size() != fields; ++look) {
         turn(20);
     }
@@ -5624,6 +5665,45 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     const rust::Vec<std::uint32_t> chosen = window.host_->control_selection(2);
     if (chosen.size() != 1 || chosen[0] != 0) {
         fail(QStringLiteral("an option with an empty label was chosen and the field took nothing"));
+    }
+
+    // 3224-S02: a value the file states past its /MaxLen of 4 stands whole in its control, which
+    // takes no fifth character of a person's, and the field keeps what it held.
+    auto* code = qobject_cast<QLineEdit*>(window.controls_[7]);
+    auto* note = qobject_cast<QPlainTextEdit*>(window.controls_[8]);
+    if (code == nullptr || note == nullptr) {
+        fail(QStringLiteral("the limited fields' controls are not the kinds they were written as"));
+        return failed;
+    }
+    // The second states a carriage return, which its editor spells a line feed: the field keeps its
+    // own, however the two are compared.
+    const auto over = [&fail, &held](std::size_t at, const QString& shows, const QString& after) {
+        const QString stated = at == 8 ? QStringLiteral("abc\rdefg") : QStringLiteral("abcdefgh");
+        if (shows != asPlainText(stated) || held(at) != stated) {
+            fail(QStringLiteral("past its /MaxLen, control %1 shows \"%2\" of \"%3\" %4")
+                     .arg(at).arg(shows, held(at), after));
+        }
+    };
+    over(7, code->text(), QStringLiteral("as opened"));
+    over(8, note->toPlainText(), QStringLiteral("as opened"));
+    code->setFocus();
+    turn(20);
+    code->setCursorPosition(2);
+    code->insert(QStringLiteral("x"));
+    over(7, code->text(), QStringLiteral("after a refused character"));
+    QTextCursor inside = note->textCursor();
+    inside.setPosition(2);
+    note->setTextCursor(inside);
+    note->insertPlainText(QStringLiteral("x"));
+    over(8, note->toPlainText(), QStringLiteral("after a refused character"));
+
+    // 3224-S05: a drop-down says a value that is none of its options, and chooses none.
+    auto* size = qobject_cast<QComboBox*>(window.controls_[9]);
+    if (size == nullptr || size->currentIndex() != -1
+        || size->placeholderText() != QStringLiteral("z")) {
+        fail(QStringLiteral("a drop-down holding z, which is no option, shows \"%1\", option %2")
+                 .arg(size == nullptr ? QString() : size->placeholderText())
+                 .arg(size == nullptr ? -2 : size->currentIndex()));
     }
     return failed;
 }

@@ -45,6 +45,10 @@ pub(super) struct Marked {
     /// Where the page's records stood when the section opened, where it states an `/ActualText`:
     /// what was recorded since is what the replacement restates.
     pub(super) records: Option<super::text::RecordsMark>,
+    /// Where the replacement before this section ended when the section opened: the one §14.9.4
+    /// may make consecutive with this section's own. Kept from the opening because a section
+    /// inside this one ends a replacement of its own, which this one's then takes the place of.
+    pub(super) follows: Option<usize>,
     /// The structure element whose `/ActualText` [`Self::actual_text`] is, where it came from
     /// one that is an indirect object: §14.9.4 substitutes for the content the element
     /// encloses, once, so the second of its content items a page meets is replaced by nothing.
@@ -55,6 +59,10 @@ pub(super) struct Marked {
     /// `None` where the section states none of the three, which is what keeps an untagged page
     /// from allocating anything.
     pub(super) described: Option<Accessible>,
+    /// How many of the page's descriptions were recorded when a section with
+    /// [`Self::described`] opened: those recorded since are inside it, which the ranges do not
+    /// say where the section encloses no text.
+    pub(super) descriptions_before: usize,
     /// §14.8.2.2's `/Artifact` tag, with Table 363's property list where the section has one.
     pub(super) artifact: Option<crate::structure::Artifact>,
     /// §14.13.5's `/AF` tag: the files associated with the graphics objects it encloses.

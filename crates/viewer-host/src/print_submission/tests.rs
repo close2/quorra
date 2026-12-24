@@ -872,3 +872,133 @@ fn a_job_states_its_paper_its_tray_and_that_nothing_is_scaled() {
         Some(&b"none"[..])
     );
 }
+
+/// RFC 8011 sections 4.2.1.1 and 4.3.3.1: a job sent to this machine's print system and its
+/// cancelling both carry `requesting-user-name`, a `nameWithoutLanguage`, and the same one, so the
+/// print system sees the job's owner stopping it (ADR 9931).
+#[test]
+fn a_job_and_its_cancelling_are_sent_under_one_login_name() {
+    let (address, served) = endpoint(2, |request| {
+        let mut job = vec![0x02];
+        attribute(&mut job, 0x21, "job-id", &17_i32.to_be_bytes());
+        response(request, 0x0000, &job)
+    });
+    let printer = Printer {
+        user: Some("a-reader".to_owned()),
+        ..Printer::at(&address).expect("an ipp address")
+    };
+    printer
+        .submit(grant(), &pdf_in_colour(), b"%PDF-1.7\n".to_vec(), "a page")
+        .expect("the job is taken");
+    printer.cancel(grant(), 17).expect("and cancelled");
+    let received = served.join().expect("the endpoint");
+    let operations: Vec<u16> = received.iter().map(|one| one.operation).collect();
+    assert_eq!(operations, [PRINT_JOB, CANCEL_JOB]);
+    for request in &received {
+        assert!(
+            request
+                .attributes
+                .contains(&("requesting-user-name".to_owned(), b"a-reader".to_vec())),
+            "{request:?}"
+        );
+    }
+}
+
+/// The name is sent to a print system on this machine and to no other printer, and it is the one
+/// the session states: whole, or not at all.
+#[test]
+fn the_login_name_stays_on_this_machine() {
+    let here = |address: &str| super::on_this_machine(&address.parse().expect("a URI"));
+    assert!(here("ipp://localhost:631/printers/one"));
+    assert!(here("ipp://127.0.0.1/printers/one"));
+    assert!(here("ipp://[::1]:631/printers/one"));
+    assert!(!here("ipp://printer.example/ipp/print"));
+    assert!(!here("ipp://localhost.example/ipp/print"));
+    assert!(!here("ipp://192.0.2.1/ipp/print"));
+    let elsewhere = Printer::at("ipp://192.0.2.1/ipp/print").expect("an ipp address");
+    assert_eq!(elsewhere.user, None);
+
+    let stated = |pairs: &'static [(&str, &str)]| {
+        super::login_name(|wanted| {
+            pairs
+                .iter()
+                .find(|(name, _)| *name == wanted)
+                .map(|(_, value)| (*value).to_owned())
+        })
+    };
+    assert_eq!(stated(&[]), None);
+    assert_eq!(
+        stated(&[("LOGNAME", ""), ("USER", "ada")]).as_deref(),
+        Some("ada")
+    );
+    assert_eq!(
+        stated(&[("USER", "other"), ("LOGNAME", "ada")]).as_deref(),
+        Some("ada")
+    );
+    assert_eq!(stated(&[("USERNAME", "grace")]).as_deref(), Some("grace"));
+    assert_eq!(
+        super::login_name(|_| Some("a".repeat(255))).map(|name| name.len()),
+        Some(255)
+    );
+    assert_eq!(super::login_name(|_| Some("a".repeat(256))), None);
+}
+
+/// What the dialogue chose under the queue's own names goes to it under those names: an output bin
+/// of its PPD file as a name, both cover sheets, a hold and a quality in the syntax RFC 8011 gives
+/// them; and what the route states for itself is not stated twice (ADR 9932).
+#[test]
+fn a_job_carries_what_the_dialogue_chose_of_the_queue() {
+    let (address, served) = endpoint(1, |request| response(request, 0x0000, &[]));
+    let template = super::JobTemplate {
+        options: super::PrintOption::carried([
+            ("OutputBin", "Rear"),
+            ("job-sheets", "standard,none"),
+            ("job-hold-until", "18:00:00"),
+            ("print-quality", "5"),
+            ("InputSlot", "Tray2"),
+            ("Duplex", "DuplexNoTumble"),
+            ("number-up", "1"),
+            ("MediaType", ""),
+        ]),
+        ..super::JobTemplate::default()
+    };
+    Printer::at(&address)
+        .expect("an ipp address")
+        .submit_with(
+            grant(),
+            &pdf_in_colour(),
+            b"%PDF-1.7\n".to_vec(),
+            "options",
+            &template,
+        )
+        .expect("the job is taken");
+    let received = served.join().expect("the endpoint");
+    let attributes = &received[0].attributes;
+    let from = attributes
+        .iter()
+        .position(|(name, _)| name == "OutputBin")
+        .expect("the output bin");
+    let stated: Vec<(&str, &[u8])> = attributes[from..]
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_slice()))
+        .collect();
+    assert_eq!(
+        stated,
+        [
+            ("OutputBin", &b"Rear"[..]),
+            ("job-sheets", b"standard"),
+            // RFC 8010 section 3.1.5: a further value of one attribute has no name.
+            ("", b"none"),
+            ("job-hold-until", b"18:00:00"),
+            ("print-quality", &5_i32.to_be_bytes()),
+        ]
+    );
+    let long = super::JobTemplate {
+        options: super::PrintOption::carried([("OutputBin", "b".repeat(256).as_str())]),
+        ..super::JobTemplate::default()
+    };
+    assert!(matches!(
+        long.attributes(),
+        Err(SubmissionError::TooLong { octets: 256, .. })
+    ));
+}

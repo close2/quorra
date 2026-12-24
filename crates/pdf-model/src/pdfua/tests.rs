@@ -6,6 +6,8 @@
               make it something other than the standard's words"
 )]
 
+mod table_5;
+
 use std::collections::BTreeMap;
 
 use pdf_syntax::{Document, Object, ObjectId};
@@ -3364,8 +3366,9 @@ fn pair_breaches(parent: &str, child: &str, times: usize) -> Vec<&'static str> {
 /// ADR 4885: every row of ISO/TS 32005 Table 5, which carries ISO 32000-2 Annex L's Table L.2, is
 /// read from the table as data — for each parent row, every child it lists stands under it once
 /// unrefused, a child listed `0..1` or `1` standing twice is refused as more than once, and every
-/// type of the table the row does not list is refused as not listed. The fixtures are generated from the table, so a
-/// row edited out of it, or an entry whose reading changed, fails here by name.
+/// type of the table the row does not list is refused as not listed. The fixtures are generated
+/// from the program's copy, so this holds that the reader applies it; that the copy is the printed
+/// table is [`table_5`]'s.
 #[test]
 fn every_row_of_table_5_admits_what_it_lists_and_refuses_what_it_does_not() {
     use super::containment::{MORE_THAN_ONCE, NOT_LISTED, Occ, table::CHILDREN};

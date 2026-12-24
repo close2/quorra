@@ -293,9 +293,8 @@ fn is_image(document: &Document, dict: &Dictionary) -> bool {
 
 /// A positive integer entry of the image dictionary, as Table 87 states `/Width` and `/Height`.
 fn dimension(document: &Document, dict: &Dictionary, key: &str) -> Option<u32> {
-    dict.get(key)
-        .map(|value| document.resolve(value))
-        .and_then(|value| value.as_integer())
+    document
+        .integer_key(dict, key)
         .and_then(|value| u32::try_from(value).ok())
         .filter(|value| *value > 0)
 }
@@ -308,7 +307,7 @@ fn samples_of(document: &Document, stream: &Stream) -> Option<(Vec<u8>, DctCompo
     if resolved("ImageMask") == Some(Object::Boolean(true)) {
         return None;
     }
-    if resolved("BitsPerComponent").and_then(|value| value.as_integer()) != Some(8) {
+    if document.integer_key(dict, "BitsPerComponent") != Some(8) {
         return None;
     }
     if resolved("Mask").is_some_and(|mask| mask.as_array().is_some()) {
@@ -350,13 +349,7 @@ fn components_of(document: &Document, space: &Object) -> Option<DctComponents> {
         // the ICC profile data".
         b"ICCBased" => {
             let profile = document.resolve(family.get(1)?);
-            match profile
-                .as_stream()?
-                .dict
-                .get("N")
-                .map(|n| document.resolve(n))?
-                .as_integer()?
-            {
+            match document.integer_key(&profile.as_stream()?.dict, "N")? {
                 1 => Some(DctComponents::Gray),
                 3 => Some(DctComponents::Rgb),
                 _ => None,

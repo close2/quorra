@@ -972,12 +972,10 @@ fn every_flag_the_composition_does_not_apply_is_named() {
 /// > For push-button fields submitted in FDF, the value submitted shall be that of the AP entry
 /// > in the field's widget annotation dictionary.
 ///
-/// Named by `/Fields`, so the sentence above applies and the one after it does not — and what
-/// that value *is* is this document's appearance streams, which an FDF has no object space to
-/// carry. Owed rather than written, which is the difference between a gap that reports and one
-/// that ships.
+/// This one's widget states no `/AP`, so there is no value to submit, and a button the action asked
+/// for by name is named rather than dropped.
 #[test]
-fn a_push_button_named_by_the_action_is_owed_rather_than_dropped() {
+fn a_push_button_with_no_appearance_is_owed_rather_than_dropped() {
     let submission = composed(0, "/Fields [(send)]");
     assert_eq!(submission.fields, 0);
     assert!(
@@ -985,6 +983,117 @@ fn a_push_button_named_by_the_action_is_owed_rather_than_dropped() {
             .owed
             .iter()
             .any(|owed| owed.contains("push-button send") && owed.contains("/AP")),
+        "{:?}",
+        submission.owed
+    );
+}
+
+/// The button's faces: objects 16 (`/N`, naming the font 7 and the image 18) and 17 (`/D`, naming
+/// the same image), with the rest of the form as it was.
+fn form_with_a_drawn_button(normal: &str) -> Document {
+    let form = String::from_utf8(form()).expect("the fixture is ASCII");
+    let objects = form
+        .get(form.find("1 0 obj").unwrap_or(0)..form.find("xref\n").unwrap_or(0))
+        .expect("the fixture's objects")
+        .replace(
+            "/T (send)",
+            &format!("/T (send) /AP << /N {normal} /D 17 0 R >>"),
+        );
+    let body = format!(
+        "{objects}\
+         16 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 80 20] /Length 19 0 R \
+         /Resources << /Font << /Helv 7 0 R >> /XObject << /Im 18 0 R >> >> >>\nstream\n\
+         0 1 0 rg 0 0 80 20 re f\nendstream\nendobj\n\
+         17 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 80 20] /Length 6 \
+         /Resources << /XObject << /Im 18 0 R >> >> >>\nstream\n/Im Do\nendstream\nendobj\n\
+         18 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray /Length 1 >>\nstream\nx\nendstream\nendobj\n\
+         19 0 obj\n23\nendobj\n"
+    );
+    Document::open(pdf_syntax::FileBytes::from(assembled(&body))).expect("the fixture parses")
+}
+
+/// The same sentence, met: the button named by `/Fields` goes with its `/AP`, whose streams are
+/// objects of the FDF with the bytes the document's have, and whose resources are there to be
+/// reached. The image both faces name is one object of the FDF. What an importer of this file then
+/// draws is the button, which is the reason the clause has the value be the appearance.
+///
+/// "If the submit-form action dictionary contains no Fields entry, such pushbutton fields shall not
+/// be submitted" is the control.
+#[test]
+fn a_push_button_named_by_the_action_submits_its_appearance() {
+    let document = form_with_a_drawn_button("16 0 R");
+    let view = ViewState::of(&document);
+    let submission = compose(&document, &view, &action(0, "/Fields [(send)]"), None)
+        .expect("the composition succeeds");
+    assert_eq!(submission.fields, 1, "{:?}", submission.owed);
+    assert!(submission.owed.is_empty(), "{:?}", submission.owed);
+
+    let (sent, fdf) = fdf_dictionary(&submission);
+    let fields = sent.get_key(&fdf, "Fields");
+    let field = fields.as_array().and_then(|fields| fields.first());
+    let field = field.and_then(Object::as_dict).expect("Table 249's field");
+    assert_eq!(
+        field.get("T").and_then(Object::as_string),
+        Some(&b"send"[..])
+    );
+    assert!(field.get("V").is_none(), "a push-button has no /V");
+    let faces = sent.get_key(field, "AP");
+    let faces = faces.as_dict().expect("Table 249's /AP");
+    let image_of = |state: &str, content: &[u8]| {
+        let face = sent.get_key(faces, state);
+        let face = face.as_stream().expect("Table 249: a stream");
+        assert_eq!(&face.data[..], content, "/{state}");
+        let resources = sent.get_key(&face.dict, "Resources");
+        let objects = sent.get_key(resources.as_dict().expect("resources"), "XObject");
+        let named = objects
+            .as_dict()
+            .and_then(|objects| objects.get("Im"))
+            .cloned();
+        let named = named.expect("the image is named");
+        let image = sent.resolve(&named);
+        assert_eq!(
+            &image.as_stream().expect("the image crossed").data[..],
+            b"x"
+        );
+        named
+    };
+    let normal = image_of("N", b"0 1 0 rg 0 0 80 20 re f");
+    let down = image_of("D", b"/Im Do");
+    assert_eq!(normal, down, "one object, however many faces name it");
+    assert!(
+        fdf_data(&submission)
+            .fields
+            .iter()
+            .any(|field| field.name == "send"),
+        "and the importer reads the field"
+    );
+
+    let unnamed = compose(&document, &view, &action(0, ""), None).expect("composes");
+    assert!(!names(&unnamed, "send"), "no /Fields, no push-button");
+}
+
+/// Table 249: "the values of the N , R , and D entries shall all be streams". A subdictionary of
+/// states under `/N` does not go, and is named; the `/D` beside it does.
+#[test]
+fn a_push_button_s_face_that_is_not_a_stream_is_named_and_not_sent() {
+    let document = form_with_a_drawn_button("<< /Off 16 0 R >>");
+    let view = ViewState::of(&document);
+    let submission = compose(&document, &view, &action(0, "/Fields [(send)]"), None)
+        .expect("the composition succeeds");
+    let (sent, fdf) = fdf_dictionary(&submission);
+    let fields = sent.get_key(&fdf, "Fields");
+    let field = fields.as_array().and_then(|fields| fields.first());
+    let field = field.and_then(Object::as_dict).expect("Table 249's field");
+    let faces = sent.get_key(field, "AP");
+    let faces = faces.as_dict().expect("Table 249's /AP");
+    assert!(faces.get("N").is_none());
+    assert!(sent.get_key(faces, "D").as_stream().is_some());
+    assert!(
+        submission
+            .owed
+            .iter()
+            .any(|owed| owed.contains("send") && owed.contains("/N")),
         "{:?}",
         submission.owed
     );

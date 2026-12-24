@@ -251,6 +251,46 @@ fn a_state_is_set_for_its_user_and_a_second_change_answers_the_first() {
     assert_eq!(text(&saved, rejected, "State").as_deref(), Some("Rejected"));
 }
 
+/// §12.5.6.3's chain is one user's own, and Table 174 keeps two state models apart. So a second
+/// user's change answers the note and not the first user's reply, and so does the first user's own
+/// mark, which is not a later state of their review.
+#[test]
+fn another_user_s_change_and_another_model_s_answer_the_note() {
+    let bytes = fixture();
+    let document = Document::open(bytes.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    let mut set = |author: &str, state| {
+        view.set_annotation_author(Some(author.to_owned()));
+        view.set_state(&document, NOTE, state)
+            .expect("an author is set")
+    };
+    let ada_accepts = set("Ada", CommentState::Accepted);
+    let ben_rejects = set("Ben", CommentState::Rejected);
+    let ada_marks = set("Ada", CommentState::Marked);
+    let ada_cancels = set("Ada", CommentState::Cancelled);
+    let ben_marks = set("Ben", CommentState::Marked);
+    let ada_unmarks = set("Ada", CommentState::Unmarked);
+
+    let saved = saved(&document, &view, &bytes);
+    let answers = [
+        (ada_accepts, NOTE),
+        (ben_rejects, NOTE),
+        (ada_marks, NOTE),
+        (ada_cancels, ada_accepts),
+        (ben_marks, NOTE),
+        (ada_unmarks, ada_marks),
+    ];
+    for (change, answered) in answers {
+        assert_eq!(
+            raw(&saved, change, "IRT"),
+            Some(Object::Reference(answered)),
+            "{:?} by {:?}",
+            text(&saved, change, "State"),
+            text(&saved, change, "T")
+        );
+    }
+}
+
 /// The state is per user, so with no author there is no user to set it for: refused, naming the
 /// reason, and nothing is added.
 #[test]

@@ -161,7 +161,8 @@ const MAX_PAGES: u64 = 4096;
 /// `MAX_PAGES` times over (review 2496, B03).
 const MAX_TEMPLATES: u64 = 16 * MAX_PAGES;
 
-/// Most bytes of field names and `/Opt` text decoded out of one FDF file (review 2496, B04).
+/// Most bytes of field names, template page names and `/Opt` text decoded out of one FDF file
+/// (review 2496, B04).
 ///
 /// Each partial name and each option is a text string the file states once and may name from
 /// any number of places by reference, so what this counts is what the reader *decodes*, and it
@@ -387,9 +388,12 @@ fn read_scripts(document: &Document, entry: &Object, owed: &mut Vec<&'static str
     let mut script = |object: &Object| -> Option<String> {
         let bytes = match document.resolve(object) {
             Object::String(bytes) => Some(bytes.to_vec()),
+            // Decoded no further than a script may be long, whatever the stream holds.
             Object::Stream(stream) => document
-                .decoded_stream_data(&stream)
-                .map(|data| data.to_vec()),
+                .decoded_within(&stream, crate::view::MAX_SCRIPT_BYTES)
+                // not a repair: a script this reader does not read is named in `owed`.
+                .ok()
+                .map(|decoded| decoded.data.to_vec()),
             _ => None,
         };
         let read = bytes
@@ -752,7 +756,7 @@ impl FlagChange {
     ) -> Self {
         let mut integer = |key: &str| {
             let stated = document.get_key(field, key);
-            let flags = stated.as_integer();
+            let flags = document.integer(&stated, Site::WholeFile);
             if flags.is_none() && !stated.is_null() {
                 push_once(owed, NOT_AN_INTEGER_FLAG);
             }
@@ -1149,6 +1153,39 @@ impl Budget {
     }
 }
 
+/// What decoding a stream into what is left of an allowance came to
+/// ([`decoded_within_what_is_left`]).
+enum Within {
+    /// Every byte of it, which is to be charged.
+    Decoded(std::sync::Arc<[u8]>),
+    /// More than was left: a charge of this many bytes is refused.
+    Past(usize),
+    /// The stream does not decode, whatever the allowance.
+    Undecodable,
+}
+
+/// Decodes `stream` no further than `left` has room for.
+///
+/// **The charge is for the work, so the work is bounded by it**: a stream decoded whole and then
+/// charged costs up to the document's own limit, a gibibyte, for each time a file names it past
+/// the allowance, and one whose text comes to nothing would be charged nothing (ADR 9928).
+fn decoded_within_what_is_left(
+    document: &Document,
+    stream: &pdf_syntax::Stream,
+    left: &Allowance,
+) -> Within {
+    // not a repair: a figure past what this machine can address bounds nothing it could hold.
+    let most = usize::try_from(left.remaining()).unwrap_or(usize::MAX);
+    match document.decoded_within(stream, most) {
+        Ok(decoded) => Within::Decoded(decoded.data),
+        Err(pdf_syntax::StreamRefusal::Filter {
+            why: pdf_syntax::filter::FilterRefusal::TooLarge { limit },
+            ..
+        }) if limit == most => Within::Past(most.saturating_add(1)),
+        Err(_) => Within::Undecodable,
+    }
+}
+
 /// One of a [`Budget`]'s allowances that a reading stops at: its first refusal is recorded on the
 /// file's channel and named on `owed` (trap 5), and every charge after it is refused, so a cut is
 /// said once and what follows it is not read piecemeal.
@@ -1279,16 +1316,21 @@ fn read_embedded(
             );
             continue;
         }
-        let Some(bytes) = document.decoded_stream_data(&stream) else {
-            push_once(
-                owed,
-                "/EmbeddedFDFs: an embedded file stream this reader could not decode",
-            );
-            continue;
+        // Charged at what was decoded, which is no more than is left and the byte that passes it.
+        let (length, bytes) = match decoded_within_what_is_left(document, &stream, &budget.bytes) {
+            Within::Decoded(bytes) => (bytes.len(), Some(bytes)),
+            Within::Past(length) => (length, None),
+            Within::Undecodable => {
+                push_once(
+                    owed,
+                    "/EmbeddedFDFs: an embedded file stream this reader could not decode",
+                );
+                continue;
+            }
         };
         // not a repair: a widening of the decoded length this reader holds, not a value the file
         // states.
-        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        let length = u64::try_from(length).unwrap_or(u64::MAX);
         if let Err(cut) = budget.bytes.charge(length, at) {
             document.record_cut(cut);
             push_once(
@@ -1297,6 +1339,10 @@ fn read_embedded(
             );
             break;
         }
+        // Bytes past what was left were refused by the charge above.
+        let Some(bytes) = bytes else {
+            break;
+        };
         let Ok(inner) = Document::open(bytes.to_vec()) else {
             push_once(
                 owed,
@@ -1795,7 +1841,7 @@ fn read_field(
 }
 
 /// Table 249's `/RV` as text. The text is decoded for each field that names it, so it is charged as
-/// a copy; once the file's copies are cut, no further one is decoded.
+/// a copy ([`copied_text`]); once the file's copies are cut, no further one is decoded.
 fn rich_value(
     reading: &mut Reading<'_>,
     field: &Dictionary,
@@ -1813,37 +1859,61 @@ fn rich_value(
         return None;
     }
     let text = match &stated {
-        Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
-        other => crate::variable_text::value_text(document, other),
+        Object::String(bytes) => copied_text(reading, bytes, at),
+        Object::Stream(stream) => {
+            match decoded_within_what_is_left(document, stream, &reading.budget.copies.allowance) {
+                Within::Decoded(bytes) => copied_text(reading, &bytes, at),
+                Within::Past(length) => {
+                    // Refused, and the cut recorded with the figure that passed.
+                    let _ = charge_copy(reading, length, at);
+                    None
+                }
+                Within::Undecodable => {
+                    owed.push(NO_RICH_TEXT);
+                    return None;
+                }
+            }
+        }
+        _ => {
+            owed.push(NO_RICH_TEXT);
+            return None;
+        }
     };
-    let Some(text) = text else {
-        owed.push("/RV: neither the text string nor the text stream Table 249 requires");
-        return None;
-    };
-    if !charge_copy(reading, text.len(), at) {
+    if text.is_none() {
         owed.push(PAST);
+    }
+    text
+}
+
+/// Said where a field's `/RV` is of neither of Table 249's two types, or does not decode.
+const NO_RICH_TEXT: &str = "/RV: neither the text string nor the text stream Table 249 requires";
+
+/// A text string any number of fields may name, decoded for the one that names it here; `None`
+/// where the file's copies have no room for it.
+///
+/// Charged at the bytes it is decoded *from*, before it is decoded, and at what the text comes to
+/// beyond them. Neither alone will do: §7.9.2.2.2's language escape sequences are read out of the
+/// text and leave nothing of themselves in it, so the text may be empty after a megabyte of
+/// work, and one byte of `PDFDocEncoding` may be three of the text (ADR 9928).
+fn copied_text(reading: &mut Reading<'_>, bytes: &[u8], at: Site) -> Option<String> {
+    if !charge_copy(reading, bytes.len(), at) {
         return None;
     }
-    Some(text)
+    let text = pdf_syntax::text_string(bytes);
+    charge_copy(reading, text.len().saturating_sub(bytes.len()), at).then_some(text)
 }
 
 /// One Table 253 named page reference of an `/APRef`, whose names are decoded for each field that
-/// names it and charged as [`rich_value`]'s text is. `None` where it names no page, or is past the
-/// file's copies.
+/// names it, as [`copied_text`] decodes them. `None` where it names no page, or is past the file's
+/// copies.
 fn page_reference(
     reading: &mut Reading<'_>,
     state: &Dictionary,
     at: Site,
 ) -> Option<crate::named_page::Reference> {
-    if reading.budget.copies.cut {
-        return None;
-    }
-    let reference = crate::named_page::Reference::read(reading.document, state)?;
-    let held = reference
-        .name
-        .len()
-        .saturating_add(reference.file.as_ref().map_or(0, String::len));
-    charge_copy(reading, held, at).then_some(reference)
+    crate::named_page::Reference::read_through(reading.document, state, &mut |bytes| {
+        copied_text(reading, bytes, at)
+    })
 }
 
 /// A value of the FDF file as one that names no object of it, which is what §12.7.8.3.2 replaces
@@ -2002,7 +2072,12 @@ fn read_template(reading: &mut Reading<'_>, item: &Object) -> Option<FdfTemplate
     let resolved = document.resolve(item);
     let template = resolved.as_dict()?;
     let target = document.get_key(template, "TRef");
-    let reference = crate::named_page::Reference::read(document, target.as_dict()?)?;
+    // Any number of templates may name one string, so its bytes are charged as a field's name is.
+    let at = item.as_reference().map_or(Site::WholeFile, Site::Object);
+    let reference =
+        crate::named_page::Reference::read_through(document, target.as_dict()?, &mut |bytes| {
+            charge_text(reading, bytes.len(), at).then(|| pdf_syntax::text_string(bytes))
+        })?;
     let fields = read_field_tree(reading, &document.get_key(template, "Fields"));
     Some(FdfTemplate {
         reference,
@@ -2133,8 +2208,7 @@ fn read_annotation(
         // not a repair: a `/Page` absent, of another type or negative names no page, and
         // `FormsData::read` names every such annotation in `owed` (Table 254).
         page: document
-            .get_key(stated, "Page")
-            .as_integer()
+            .integer_key(stated, "Page")
             .and_then(|page| usize::try_from(page).ok()),
         subtype: document
             .get_key(stated, "Subtype")

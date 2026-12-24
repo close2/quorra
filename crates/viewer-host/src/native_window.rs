@@ -2399,7 +2399,7 @@ pub trait NativeWindow {
             // a file named, an embedded file §O.2.1's `ef` opened, a file §12.6.4.3 reached —
             // or the first, which is the only other document a prompt is put about (ADR 1332).
             crate::Supplied::Open(secret) if self.state().arrivals.is(document) => {
-                self.open_arriving(Some(secret));
+                self.open_arriving(secret);
             }
             crate::Supplied::Open(secret) if document == DOCUMENT => {
                 self.open_document(Some(secret));
@@ -3515,6 +3515,11 @@ pub trait NativeWindow {
                 return;
             }
         }
+        // Then the document whose password was typed meanwhile, which is on its way already.
+        if let Some(password) = self.state_mut().arrivals.take_typed() {
+            self.open_arriving(password);
+            return;
+        }
         if let Some(declined) = self.state_mut().arrivals.declined() {
             self.dispatch(declined);
         }
@@ -3552,8 +3557,17 @@ pub trait NativeWindow {
     }
 
     /// §7.6.4.1's second attempt, for the document on its way to a tab rather than the one in
-    /// front.
-    fn open_arriving(&mut self, password: Option<viewer_core::Secret>) {
+    /// front, whose fields are finished with first, as at [`Self::open_the_next`].
+    ///
+    /// **A print standing holds it** as it holds a document that has not started: the job is of the
+    /// document in front, and an open focuses what it opens. The password waits with the document
+    /// and is tried where the next arrival would open (ADRs 4363, 9930).
+    fn open_arriving(&mut self, password: viewer_core::Secret) {
+        if self.state().printing.is_some() {
+            self.say(crate::printing::HELD);
+            self.state_mut().arrivals.keep_typed(password);
+            return;
+        }
         let Some((id, bytes, fragment)) = self.state().arrivals.current().map(|arriving| {
             (
                 arriving.id,
@@ -3563,16 +3577,19 @@ pub trait NativeWindow {
         }) else {
             return;
         };
-        if let Some(password) = &password {
-            self.state_mut().kept.keep(id, password);
-        }
+        self.state_mut().kept.keep(id, &password);
         match bytes {
-            Ok(bytes) => self.dispatch(Command::Open {
-                id,
-                bytes,
-                password,
-                fragment,
-            }),
+            Ok(bytes) => {
+                if self.state().arrivals.current_takes_the_front() {
+                    self.leave_the_fields();
+                }
+                self.dispatch(Command::Open {
+                    id,
+                    bytes,
+                    password: Some(password),
+                    fragment,
+                });
+            }
             Err(refusal) => {
                 self.say(&refusal.to_string());
                 self.given_up(id);

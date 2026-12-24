@@ -139,8 +139,7 @@ fn movie_clip(
     // picture to be turned, which a player handed the file is not told, and which this program's
     // own player is (below).
     let rotate = document
-        .get_key(movie, "Rotate")
-        .as_integer()
+        .integer_key(movie, "Rotate")
         .filter(|degrees| *degrees != 0);
     if let Some(degrees) = rotate {
         unhonoured.push(format!("Table 306's /Rotate {degrees}"));
@@ -386,7 +385,7 @@ fn section(
 /// integer".
 fn time_and_scale(document: &Document, value: &Object) -> Option<(u64, Option<u32>)> {
     let time = |value: &Object| -> Option<u64> {
-        match value {
+        match &document.read_as_integer(value.clone(), pdf_syntax::Site::WholeFile) {
             // not a repair: a negative time or a string not of eight bytes is none of Table 307's
             // forms; the caller sets /Start and /Duration aside and says so.
             Object::Integer(time) => u64::try_from(*time).ok(),
@@ -400,9 +399,7 @@ fn time_and_scale(document: &Document, value: &Object) -> Option<(u64, Option<u3
     match value {
         Object::Array(items) => match &items[..] {
             [stated, units] => {
-                let units = document
-                    .resolve(units)
-                    .as_integer()
+                let units = document.integer(&document.resolve(units), pdf_syntax::Site::WholeFile)
                     // not a repair: a scale that is not a positive integer counts no time; the
                     // caller sets the entry aside and says so.
                     .and_then(|units| u32::try_from(units).ok())
@@ -462,8 +459,8 @@ fn floating(
     let pair = |object: &Object| -> Option<(i64, i64)> {
         match object.as_array()? {
             [first, second] => Some((
-                document.resolve(first).as_integer()?,
-                document.resolve(second).as_integer()?,
+                document.integer(&document.resolve(first), pdf_syntax::Site::WholeFile)?,
+                document.integer(&document.resolve(second), pdf_syntax::Site::WholeFile)?,
             )),
             _ => None,
         }

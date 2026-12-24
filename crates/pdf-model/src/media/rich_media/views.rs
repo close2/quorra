@@ -95,7 +95,10 @@ pub fn animation(document: &Document, activation: &Dictionary) -> Option<Animati
     if style == AnimationStyle::None {
         return Some(out);
     }
-    match document.get_key(dictionary, "PlayCount") {
+    match document.read_as_integer(
+        document.get_key(dictionary, "PlayCount"),
+        pdf_syntax::Site::WholeFile,
+    ) {
         Object::Null => {}
         // not a repair: a negative count is the table's own "the animation is infinitely
         //   repeated", which `None` stands for.

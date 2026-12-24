@@ -198,10 +198,8 @@ fn strokes(
 /// command strokes the very outline the record names (§11.5.2) — and no clip is the region.
 #[test]
 fn a_printed_path_stroked_with_a_tiling_records_its_stroke_and_its_shape() {
-    let printed = interpret(
-        document("/Pattern CS /P SCN 6 w 40 40 200 100 re S", CELL),
-        Purpose::Print,
-    );
+    const CLIPPED_STROKE: &str = "20 20 100 100 re W n /Pattern CS /P SCN 6 w 40 40 200 100 re S";
+    let printed = interpret(document(CLIPPED_STROKE, CELL), Purpose::Print);
     let strokes = strokes(&printed);
     assert_eq!(strokes.len(), 1, "{:?}", printed.tiled_fills);
     let (fill, stroke, shape) = strokes[0];
@@ -228,17 +226,17 @@ fn a_printed_path_stroked_with_a_tiling_records_its_stroke_and_its_shape() {
         "the record's own outline"
     );
     assert!(
+        fill.tiling.region_clip.is_some(),
+        "the page's clip is in force"
+    );
+    assert!(
         commands
             .iter()
-            .all(|command| inside(list, command, fill.tiling.region_clip)
-                || fill.tiling.region_clip.is_none()),
+            .all(|command| inside(list, command, fill.tiling.region_clip)),
         "the tiles are inside the clip in force"
     );
     assert!(!fill.tiling.cell.is_empty(), "the cell as drawn once");
-    let viewed = interpret(
-        document("/Pattern CS /P SCN 6 w 40 40 200 100 re S", CELL),
-        Purpose::View,
-    );
+    let viewed = interpret(document(CLIPPED_STROKE, CELL), Purpose::View);
     assert!(
         viewed.tiled_fills.is_empty(),
         "nothing is marked for the screen"

@@ -4,10 +4,12 @@
 //! here once and cached by the object's identity; showing its glyphs is [`super::text`]'s.
 
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use pdf_font::Code;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
+use sha2::{Digest as _, Sha256};
 
 use super::report::Unsupported;
 use super::{GraphicsState, Interpreter};
@@ -182,18 +184,43 @@ pub(super) enum FontKey {
 /// What tells two fonts of one resource name apart, for an account kept of each font
 /// ([`super::text::FontAccounts`]): the name is scoped to its resource dictionary by ISO 32000-2
 /// §7.8.3, and the loaded font's address is another one after an eviction.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum FontOrigin {
+    /// No font is selected.
+    #[default]
+    Unselected,
     /// A font this page keeps under a key.
     Keyed(FontKey),
-    /// A font a resource dictionary states directly, which is no object and is known by what it
-    /// states. An empty dictionary where no font is selected.
-    Stated(Dictionary),
+    /// A font a resource dictionary states directly, which is no object and is known by its
+    /// resource name and what it states: the digest [`FontOrigin::stated`] takes of the two.
+    ///
+    /// Shared, so that a saved graphics state holds one word of it.
+    Stated(Arc<[u8; 32]>),
 }
 
-impl Default for FontOrigin {
-    fn default() -> Self {
-        Self::Stated(Dictionary::default())
+impl FontOrigin {
+    /// The font a resource dictionary states directly under `name`.
+    ///
+    /// The entries are read here, once for a `Tf`, which reads them all to load the font anyway;
+    /// every show through the font then compares 32 bytes. Comparing the entries at each show
+    /// would cost a file of N widths and M strings N times M (ADR 9925). `Debug` spells every
+    /// byte and every number of an object, so two dictionaries that differ are spelled
+    /// differently, and SHA-256 is what keeps a file from choosing two that share an account.
+    pub(super) fn stated(name: &str, font: &Dictionary) -> Self {
+        /// Hands what is written to it to the digest, so that no spelling is held.
+        struct Spelled(Sha256);
+        impl std::fmt::Write for Spelled {
+            fn write_str(&mut self, text: &str) -> std::fmt::Result {
+                self.0.update(text.as_bytes());
+                Ok(())
+            }
+        }
+        #[cfg(test)]
+        super::text::read_stated_font();
+        let mut spelled = Spelled(Sha256::new());
+        // Infallible: the sink above answers `Ok` to every write.
+        let _ = write!(spelled, "{name:?} {font:?}");
+        Self::Stated(Arc::new(spelled.0.finalize().into()))
     }
 }
 
@@ -932,8 +959,9 @@ impl Interpreter<'_> {
         }
         let origin = match (&key, dict) {
             (Some(key), _) => FontOrigin::Keyed(key.clone()),
-            (None, Some(dict)) => FontOrigin::Stated(dict.clone()),
-            (None, None) => FontOrigin::default(),
+            (None, Some(dict)) => FontOrigin::stated(&label, dict),
+            // No dictionary at all: what tells it apart is the name it was asked for by.
+            (None, None) => FontOrigin::stated(&label, &Dictionary::new()),
         };
         Selected {
             font: self.load_font(key, dict, &label),

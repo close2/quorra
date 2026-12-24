@@ -3549,7 +3549,7 @@ fn positive_dim(
     key: &str,
     shown: &str,
 ) -> Result<usize, String> {
-    match document.get_key(dict, key).as_integer() {
+    match document.integer_key(dict, key) {
         Some(value) if value > 0 => usize::try_from(value)
             .map_err(|_| format!("the image /{shown}'s /{key} overflows; the page is refused")),
         _ => Err(format!(
@@ -4925,7 +4925,7 @@ fn plan_placement_keys(
             let key = document
                 .get(form.id)
                 .as_stream()
-                .and_then(|stream| document.get_key(&stream.dict, "StructParents").as_integer());
+                .and_then(|stream| document.integer_key(&stream.dict, "StructParents"));
             // Every copy, whether of one placement or of the whole form for this page: the
             // producer's form stays in the output for whatever else draws it, with its own key.
             let Some(key) = key.filter(|_| form.private) else {
@@ -4956,7 +4956,7 @@ fn plan_placement_keys(
     let at = stated_parents.as_reference();
     let parents = document.resolve(stated_parents);
     let parents = parents.as_dict()?;
-    let stated_next = document.get_key(tree, "ParentTreeNextKey").as_integer();
+    let stated_next = document.integer_key(tree, "ParentTreeNextKey");
     let extension = parent_tree::extend(document, (parents, at), stated_next, &copies)?;
     Some(Planned {
         extension,

@@ -46,6 +46,21 @@ fn stamp_of(root: &Path, also: &[&str]) -> u64 {
         .0
 }
 
+/// The crate's own source and the shared framing move the stamp, and each on its own: a host and a
+/// worker whose encoders or whose frames differ are two builds (ADR 0458, ADR 4123).
+#[test]
+fn the_stamp_moves_with_the_crate_s_own_source_and_with_the_framing() {
+    let root = tree("roots");
+    let mut last = stamp_of(&root, &[]);
+    for covered in ["worker/src/lib.rs", "confined-transport/src/frame.rs"] {
+        write(&root, covered, "// changed");
+        let now = stamp_of(&root, &[]);
+        assert_ne!(now, last, "{covered} moves the stamp");
+        last = now;
+    }
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// Review 2466-B07: `pdf-font`'s face-request encoding, which the framing carries on every pipe,
 /// moves every stamp; `pdf-script`'s wire moves the stamp of a crate that names it; and the rest
 /// of either crate, which reaches the wire only through those encoders, moves neither.

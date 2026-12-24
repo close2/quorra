@@ -541,12 +541,12 @@ pdf_syntax::bound_classes! {
     FDF_FIELDS = "model/fdf-fields",
         "fields listed, per outermost FDF file",
         "the fields past the allowance are not listed, and their values are not imported";
-    /// Bytes of text decoded out of an FDF file's field names and `/Opt` entries, over every
-    /// field it lists (review 2496, B04).
+    /// Bytes of text decoded out of an FDF file's field names, `/Opt` entries and template page
+    /// names, over every field and template it lists (review 2496, B04; ADR 9928).
     FDF_TEXT_BYTES = "model/fdf-text-bytes",
-        "bytes of field names and /Opt text decoded, per outermost FDF file",
-        "the field names and /Opt entries past the allowance are not decoded: such a field is not \
-         listed, and such an option is read as empty";
+        "bytes of field names, /Opt text and template page names decoded, per outermost FDF file",
+        "the names and /Opt entries past the allowance are not decoded: such a field or template \
+         is not listed, and such an option is read as empty";
     /// Table 251 pages read out of an FDF file's `/Pages`, its embedded files' included.
     FDF_PAGES = "model/fdf-pages",
         "Table 251 pages read, per outermost FDF file",

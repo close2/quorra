@@ -338,7 +338,7 @@ pub(super) fn window(
     set_aside: &mut Vec<String>,
 ) -> Option<Window> {
     let before = reasons.len();
-    let integer = |object: &Object| object.as_integer();
+    let integer = |object: &Object| document.integer(object, pdf_syntax::Site::WholeFile);
     let (monitor, from) = recognised(
         entry(document, screen, "M", false),
         "Table 294",
@@ -409,7 +409,7 @@ fn floating_window(
     reasons: &mut Vec<String>,
     set_aside: &mut Vec<String>,
 ) -> Option<Floating> {
-    let integer = |object: &Object| object.as_integer();
+    let integer = |object: &Object| document.integer(object, pdf_syntax::Site::WholeFile);
     let size = floating_size(document, screen, reasons, set_aside)?;
     let (relative, relative_from) = recognised(
         entry(document, screen, "RT", true),
@@ -527,9 +527,7 @@ fn floating_size(
             return None;
         };
         let side = |object: &Object| {
-            document
-                .resolve(object)
-                .as_integer()
+            document.integer(&document.resolve(object), pdf_syntax::Site::WholeFile)
                 // not a repair: a negative side is not /D's "non-negative integers", which the
                 // caller judges by §13.2.2's rule for MH and BE.
                 .and_then(|value| u32::try_from(value).ok())

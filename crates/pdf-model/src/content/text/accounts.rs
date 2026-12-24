@@ -7,10 +7,8 @@
 
 use std::collections::BTreeMap;
 
-use pdf_syntax::Dictionary;
-
 use super::Coverage;
-use crate::content::font::{FontKey, FontOrigin};
+use crate::content::font::FontOrigin;
 
 /// One font's coverage, with the name the page's report calls the font by.
 #[derive(Debug, Clone)]
@@ -21,75 +19,44 @@ struct Account {
     coverage: Coverage,
 }
 
-/// Every font the page has shown text through, and what its codes got out of each.
+/// Every font the page has shown text through, and what its codes got out of each, by which font
+/// of the file it is.
 #[derive(Debug, Clone, Default)]
-pub(in crate::content) struct FontAccounts {
-    /// Fonts the file states as objects, by the object, and the substitute for a null entry.
-    keyed: BTreeMap<FontKey, Account>,
-    /// Fonts a resource dictionary states directly, which have no identity but what they state:
-    /// by name, and under one name by the dictionary.
-    stated: BTreeMap<String, Vec<(Dictionary, Coverage)>>,
-}
+pub(in crate::content) struct FontAccounts(BTreeMap<FontOrigin, Account>);
 
 impl FontAccounts {
     /// Whether no text has been shown through any font.
     pub(in crate::content) fn is_empty(&self) -> bool {
-        self.keyed.is_empty() && self.stated.is_empty()
+        self.0.is_empty()
     }
 
     /// The account of the font `origin` says was selected, opened under `name` where this is the
     /// first show through it.
     ///
-    /// One lookup, and no allocation but where an account is opened: a page names two or three
-    /// fonts and shows thousands of strings through them, and an allocation per string cost
-    /// **2.2%** of interpretation on the specification's own page. A font stated directly is
-    /// compared by its entries, which is slower and which no document of the corpus reaches
-    /// (`Interpreter::load_font`).
+    /// One lookup, whichever way the file states the font, and no allocation but where an account
+    /// is opened: a page names two or three fonts and shows thousands of strings through them, and
+    /// an allocation per string cost **2.2%** of interpretation on the specification's own page.
     pub(super) fn of(&mut self, origin: &FontOrigin, name: &str) -> &mut Coverage {
-        match origin {
-            FontOrigin::Keyed(key) => {
-                &mut self
-                    .keyed
-                    .entry(key.clone())
-                    .or_insert_with(|| Account {
-                        name: name.to_owned(),
-                        coverage: Coverage::default(),
-                    })
-                    .coverage
-            }
-            FontOrigin::Stated(dictionary) => {
-                let under_name = self.stated.entry(name.to_owned()).or_default();
-                let known = under_name
-                    .iter()
-                    .position(|(stated, _)| stated == dictionary);
-                let at = if let Some(at) = known {
-                    at
-                } else {
-                    under_name.push((dictionary.clone(), Coverage::default()));
-                    under_name.len().saturating_sub(1)
-                };
-                &mut under_name[at].1
-            }
-        }
+        &mut self
+            .0
+            .entry(origin.clone())
+            .or_insert_with(|| Account {
+                name: name.to_owned(),
+                coverage: Coverage::default(),
+            })
+            .coverage
     }
 
     /// Every account with the name its report uses, in the order of the names.
     ///
-    /// Two fonts under one name keep the order of their objects, so that the page's reports come
-    /// in an order the file alone decides.
+    /// Two fonts under one name keep the order of their objects, and two stated directly that of
+    /// their digests, so that the page's reports come in an order the file alone decides.
     pub(in crate::content) fn into_named(self) -> Vec<(String, Coverage)> {
         let mut named: Vec<(String, Coverage)> = self
-            .keyed
+            .0
             .into_values()
             .map(|account| (account.name, account.coverage))
             .collect();
-        for (name, fonts) in self.stated {
-            named.extend(
-                fonts
-                    .into_iter()
-                    .map(|(_, coverage)| (name.clone(), coverage)),
-            );
-        }
         named.sort_by(|(one, _), (other, _)| one.cmp(other));
         named
     }
@@ -124,12 +91,26 @@ impl Coverage {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::content) mod tests {
     //! Two fonts of one resource name are two accounts (ADR 9712).
 
-    use pdf_syntax::{Dictionary, Name, Object, ObjectId};
+    use std::cell::Cell;
 
-    use super::{Coverage, FontAccounts, FontKey, FontOrigin};
+    use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
+
+    use super::{Coverage, FontAccounts, FontOrigin};
+    use crate::content::font::FontKey;
+
+    thread_local! {
+        /// How often the entries of a font stated directly have been read, on this thread, to say
+        /// which font it is.
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts one reading of such a font's entries.
+    pub(in crate::content) fn read_stated_font() {
+        READ.set(READ.get().saturating_add(1));
+    }
 
     /// A show string that drew `drawn` codes and found no outline for `empty`.
     fn counted(drawn: u32, empty: u32) -> Coverage {
@@ -148,14 +129,14 @@ mod tests {
         }))
     }
 
-    /// The font a resource dictionary states directly, called `base`.
+    /// The font a resource dictionary states directly as `/F1`, called `base`.
     fn stated(base: &str) -> FontOrigin {
         let mut dictionary = Dictionary::new();
         dictionary.insert(
             Name::new(b"BaseFont".to_vec()),
             Object::Name(Name::new(base.as_bytes().to_vec())),
         );
-        FontOrigin::Stated(dictionary)
+        FontOrigin::stated("F1", &dictionary)
     }
 
     /// The counts of every account, with its name.
@@ -190,9 +171,36 @@ mod tests {
         fonts.of(&stated("One"), "F1").add(counted(1, 0));
         fonts.of(&stated("Two"), "F1").add(counted(0, 2));
         fonts.of(&stated("One"), "F1").add(counted(4, 0));
-        assert_eq!(
-            accounts(fonts),
-            [("F1".to_owned(), 5, 0), ("F1".to_owned(), 0, 2)]
-        );
+        let mut accounts = accounts(fonts);
+        accounts.sort();
+        assert_eq!(accounts, [("F1".to_owned(), 0, 2), ("F1".to_owned(), 5, 0)]);
+    }
+
+    /// CLAUDE.md principle 3's bound on a file's own sizes: which font a font stated directly is
+    /// gets settled where the font is selected, so its entries are read as often as `Tf` selects it
+    /// and not once more for each string shown through it (ADR 9925).
+    #[test]
+    fn a_font_stated_directly_is_read_where_it_is_selected_and_at_no_show() {
+        for shows in [500, 1] {
+            let content = format!("BT /F1 12 Tf 10 10 Td\n{}ET", "(a) Tj\n".repeat(shows));
+            let body = format!(
+                "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                 2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+                 3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+                 /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 \
+                 /BaseFont /Helvetica >> >> >> >>\nendobj\n\
+                 4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+                 trailer\n<< /Root 1 0 R >>\n%%EOF\n",
+                content.len()
+            );
+            // No cross-reference table: §7.5.4's is rebuilt from the objects, which the count is
+            // not about.
+            let document = Document::open(body.into_bytes()).expect("the fixture opens");
+            let page = crate::Pages::new(&document).get(0).expect("one page");
+            READ.set(0);
+            let shown = crate::interpret(&document, &page);
+            assert_eq!(shown.text.matches('a').count(), shows);
+            assert_eq!(READ.get(), 1, "{shows} strings shown under one Tf");
+        }
     }
 }

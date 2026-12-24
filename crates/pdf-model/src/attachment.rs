@@ -818,7 +818,7 @@ pub fn read(document: &Document, specification: &Dictionary, name: String) -> Op
             .get_key(&stream.dict, "Subtype")
             .as_name()
             .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned()),
-        size: document.get_key(&parameters, "Size").as_integer(),
+        size: document.integer_key(&parameters, "Size"),
         created: text(&parameters, "CreationDate"),
         modified: text(&parameters, "ModDate"),
         checksum: match document.get_key(&parameters, "CheckSum") {

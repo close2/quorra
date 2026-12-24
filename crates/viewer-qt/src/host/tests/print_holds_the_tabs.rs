@@ -74,6 +74,36 @@ fn a_tab_chosen_while_the_print_stands_waits_and_the_strip_is_put_back() {
     std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
 }
 
+/// §7.6.4.1's password, typed while the print stands for a file already on its way, waits for the
+/// job as the file would have, and is tried once the job is over (ADR 9930).
+#[test]
+fn a_password_typed_while_the_print_stands_waits_for_the_job() {
+    let (mut host, directory) = two_documents("password");
+    let third = directory.join("third.pdf");
+    std::fs::write(&third, untitled()).expect("the third document is written");
+    host.state
+        .arrivals
+        .wait(viewer_host::Named::file(third), false);
+    assert!(
+        host.state
+            .arrivals
+            .start(&mut host.state.documents)
+            .is_some()
+    );
+    printing(&mut host);
+    host.open_arriving("typed".to_owned().into());
+    drawn(&mut host);
+    assert_eq!(host.documents().len(), 2, "nothing opened over the job");
+    assert_eq!(host.focused_document(), 0, "the printed document stays");
+    assert_eq!(host.status(), viewer_host::printing::HELD);
+
+    host.print_finish();
+    host.open_the_next();
+    drawn(&mut host);
+    assert_eq!(host.documents().len(), 3, "the job over, it opens");
+    std::fs::remove_dir_all(&directory).expect("the temporary directory is removed");
+}
+
 /// The dialogue's guard is taken before the job's first question to the host, and nothing else
 /// in the function takes one, so the dialogue's nested loop and the pages' draw are held alike.
 #[test]

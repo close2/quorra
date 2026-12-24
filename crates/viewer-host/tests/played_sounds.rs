@@ -328,7 +328,8 @@ fn a_document_s_sound_is_decoded_converted_and_handed_to_the_device() {
 
 /// A second sound stops the first (Table 210's `/Mix` at its default); closing another document
 /// leaves the sound; closing its own stops it; a stop with nothing sounding says nothing; and the
-/// device is opened once for them all.
+/// device is opened once for them all. Each stop that is said is one the device was told of: a
+/// player that says a sound was stopped and leaves it playing is what the count refuses.
 #[test]
 fn a_second_sound_stops_the_first_and_its_document_closing_stops_it() {
     let (mut player, recorded, woken) = player(
@@ -347,13 +348,20 @@ fn a_second_sound_stops_the_first_and_its_document_closing_stops_it() {
         matches!(second.as_slice(), [Heard::Stopped(said), Heard::Playing(_)] if said.contains("sound 1")),
         "{second:?}"
     );
+    assert_eq!(
+        record(&recorded).stops,
+        1,
+        "the device is told to stop the first"
+    );
     player.closed(DocumentId(1));
+    assert_eq!(record(&recorded).stops, 1, "another document's close");
     player.closed(DocumentId(2));
     let closed = heard(&mut player, &woken, 1);
     assert!(
         matches!(closed.as_slice(), [Heard::Stopped(said)] if said.contains("sound 2")),
         "{closed:?}"
     );
+    assert_eq!(record(&recorded).stops, 2, "the device is told to stop it");
     player.stop();
     drop(player);
     let record = record(&recorded);

@@ -198,7 +198,7 @@ pub fn hierarchy(document: &Document) -> Option<Hierarchy> {
         });
 
     Some(Hierarchy {
-        record_level: document.get_key(root, "RecordLevel").as_integer(),
+        record_level: document.integer_key(root, "RecordLevel"),
         node_names,
         parts,
     })

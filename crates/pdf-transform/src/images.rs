@@ -677,8 +677,7 @@ fn without_masks(stream: &Stream) -> Stream {
 /// Whether Table 87's `/SMaskInData` says the opacity came with the samples.
 fn smask_in_data(document: &Document, stream: &Stream) -> bool {
     document
-        .get_key(&stream.dict, "SMaskInData")
-        .as_integer()
+        .integer_key(&stream.dict, "SMaskInData")
         .is_some_and(|code| code != 0)
 }
 
@@ -990,11 +989,7 @@ impl Walk<'_> {
     ) -> Option<ImageEntry> {
         let document = self.document;
         let dict = &stream.dict;
-        let integer = |key: &str| {
-            dict.get(key)
-                .map(|object| document.resolve(object))
-                .and_then(|object| object.as_integer())
-        };
+        let integer = |key: &str| document.integer_key(dict, key);
         let width = u32::try_from(integer("Width")?).ok()?;
         let height = u32::try_from(integer("Height")?).ok()?;
         if u64::from(width).saturating_mul(u64::from(height)) < self.plan.min_pixels {

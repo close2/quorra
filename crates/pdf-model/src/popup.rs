@@ -39,6 +39,7 @@
 //! stating Table 175's `/Open true`, and that one's popup already states its own — so the pair of
 //! fixtures below differ only in the rule, which is trap 8's shape.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, ObjectId};
@@ -240,7 +241,11 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
     // annotation an import placed is drawn after the page's `/Annots` (§12.5.5), so it is read
     // here after them, and its `/Popup`, `/Parent` and `/IRT` — references to objects only this
     // session holds — are followed through [`Seen`].
-    let seen = Seen::of(document, view);
+    let worded = RefCell::default();
+    let seen = Seen {
+        worded: Some(&worded),
+        ..Seen::of(document, view)
+    };
     let annotations = view.seen_on(document, page);
     if annotations.is_empty() {
         return Vec::new();
@@ -320,12 +325,14 @@ pub fn popups(document: &Document, page: &Page, view: &crate::view::ViewState) -
             stands_alone: *stands_alone,
         })
         .collect();
-    let threads = thread(&identities);
+    let windows = candidates.into_iter().map(|(popup, _, _, _)| popup);
+    folded(windows.collect(), thread(&identities), view)
+}
+
+/// The windows `threads` shows of `candidates`, each with the replies folded into it.
+fn folded(candidates: Vec<Popup>, threads: Threads, view: &crate::view::ViewState) -> Vec<Popup> {
     // Each candidate is placed once at most, so each is taken from its slot once.
-    let mut slots: Vec<Option<Popup>> = candidates
-        .into_iter()
-        .map(|(popup, _, _, _)| Some(popup))
-        .collect();
+    let mut slots: Vec<Option<Popup>> = candidates.into_iter().map(Some).collect();
     let mut out: Vec<Popup> = threads
         .windows
         .iter()
@@ -677,11 +684,6 @@ fn has_its_own_window(seen: Seen<'_>, id: ObjectId, annotation: &Dictionary) -> 
         .get("Popup")
         .and_then(pdf_syntax::Object::as_reference)
         .is_some();
-    let has_words = || {
-        seen.view.and_then(|view| view.note_text(id)).is_some()
-            || text(document, annotation, "Contents").is_some()
-            || rich_text(document, annotation).is_some()
-    };
     opens_a_window(subtype)
         && annotation.get("IRT").is_none()
         && !states_a_popup
@@ -689,7 +691,7 @@ fn has_its_own_window(seen: Seen<'_>, id: ObjectId, annotation: &Dictionary) -> 
             crate::annotation::displayed(document, annotation, view.annotation(id))
         })
         && rectangle(document, annotation).is_some()
-        && (subtype != b"FileAttachment" || has_words())
+        && (subtype != b"FileAttachment" || seen.has_words(id, annotation))
 }
 
 /// Whether this annotation is Table 172's *reply* rather than a group's subordinate.
@@ -972,6 +974,9 @@ struct Seen<'a> {
     /// taken as shown, with the text the file states.
     view: Option<&'a crate::view::ViewState>,
     added: &'a [crate::view::Added],
+    /// Which annotations [`Self::has_words`] has read, and what it found; `None` where the caller
+    /// asks about one annotation and not a page of them.
+    worded: Option<&'a RefCell<BTreeMap<ObjectId, bool>>>,
 }
 
 impl<'a> Seen<'a> {
@@ -981,6 +986,7 @@ impl<'a> Seen<'a> {
             document,
             view: None,
             added: &[],
+            worded: None,
         }
     }
 
@@ -990,7 +996,32 @@ impl<'a> Seen<'a> {
             document,
             view: Some(view),
             added: view.additions(),
+            worded: None,
         }
+    }
+
+    /// Whether the annotation `id`, whose dictionary is `annotation`, has text a window would show:
+    /// a person's or a script's, its `/Contents` or its `/RC`.
+    ///
+    /// Told by decoding the text, whose length the file states, and asked by every reply to the
+    /// annotation and every annotation grouped with it, whose number the file states too; so a
+    /// page's windows remember the answer and read each text for it once (ADR 9928).
+    fn has_words(self, id: ObjectId, annotation: &Dictionary) -> bool {
+        if let Some(known) = self
+            .worded
+            .and_then(|worded| worded.borrow().get(&id).copied())
+        {
+            return known;
+        }
+        #[cfg(test)]
+        tests::words_looked_for();
+        let has = self.view.and_then(|view| view.note_text(id)).is_some()
+            || text(self.document, annotation, "Contents").is_some()
+            || rich_text(self.document, annotation).is_some();
+        if let Some(worded) = self.worded {
+            worded.borrow_mut().insert(id, has);
+        }
+        has
     }
 
     /// The object under `id`: an addition's dictionary, or the file's object.
@@ -1128,11 +1159,16 @@ fn is_open(document: &Document, dict: &Dictionary) -> bool {
 /// `pub(crate)` rather than inlined (ADR 0224).
 pub(crate) fn rich_text(document: &Document, dict: &Dictionary) -> Option<String> {
     let value = document.get_key(dict, "RC");
-    let bytes: Vec<u8> = match &value {
-        pdf_syntax::Object::String(bytes) => bytes.to_vec(),
+    let bytes: std::sync::Arc<[u8]> = match value {
+        pdf_syntax::Object::String(bytes) => bytes,
         // Table 172 gives `/RC` as "text string or text stream", and §7.9.3's text stream is a
-        // stream whose decoded bytes are a text string — so the same decoding follows either.
-        pdf_syntax::Object::Stream(stream) => document.decoded_stream_data(stream)?.to_vec(),
+        // stream whose decoded bytes are a text string — so the same decoding follows either. A
+        // stream past the bound below is decoded no further than the bound.
+        pdf_syntax::Object::Stream(stream) => {
+            let decoded = document.decoded_within(&stream, MAX_RICH_TEXT);
+            // not a repair: a stream that does not decode states no text, and none stands in.
+            decoded.ok()?.data
+        }
         _ => return None,
     };
     if bytes.len() > MAX_RICH_TEXT {
@@ -1314,6 +1350,7 @@ mod tests {
 
     use std::cell::Cell;
     use std::cmp::Ordering;
+    use std::fmt::Write as _;
 
     use super::{Threaded, Threads, popup_of, popups, thread};
 
@@ -1397,6 +1434,51 @@ mod tests {
             "{MANY} replies cost {many} comparisons against {FEW} replies' {few}: P² rather than \
              linear"
         );
+    }
+
+    thread_local! {
+        /// How often this thread has read an annotation's text to learn whether it states any.
+        static LOOKED_FOR: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts one such reading.
+    pub(super) fn words_looked_for() {
+        LOOKED_FOR.set(LOOKED_FOR.get().saturating_add(1));
+    }
+
+    /// Every reply to a file attachment, and every annotation grouped with one, asks whether it has
+    /// a window, which for this subtype is whether it states any text. The text is read for that
+    /// once, however many ask: read for each, R replies to an attachment of B bytes cost R times B
+    /// (ADR 9928).
+    #[test]
+    fn an_attachments_words_are_looked_for_once_however_many_reply() {
+        const ASKING: u32 = 60;
+        for text in ["/Contents (words)", "/RC (<p>words</p>)"] {
+            let mut listed = String::from("10 0 R");
+            let mut objects = format!(
+                "10 0 obj << /Type /Annot /Subtype /FileAttachment /Rect [10 10 30 30] {text} >> \
+                 endobj\n"
+            );
+            for number in 11..11 + ASKING {
+                let _ = write!(listed, " {number} 0 R");
+                let related = if number % 2 == 0 { "R" } else { "Group" };
+                let _ = writeln!(
+                    objects,
+                    "{number} 0 obj << /Type /Annot /Subtype /Text /Rect [10 10 30 30] /IRT 10 0 R \
+                     /RT /{related} /Contents (a reply) >> endobj"
+                );
+            }
+            let document = document(&listed, &objects);
+            let view = crate::view::ViewState::of(&document);
+            LOOKED_FOR.set(0);
+            let windows = popups(&document, &page(&document), &view);
+            assert_eq!(LOOKED_FOR.get(), 1, "{text}");
+            let [window] = windows.as_slice() else {
+                unreachable!("the attachment's window, with its thread in it: {windows:?}");
+            };
+            assert_eq!(window.text.as_deref(), Some("words"));
+            assert_eq!(window.replies.len(), 30, "{text}");
+        }
     }
 
     /// A one-page document with the annotations the caller spells, as PDF bytes.

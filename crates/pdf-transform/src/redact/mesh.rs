@@ -120,13 +120,11 @@ pub(super) fn read(document: &Document, stream: &Stream) -> Result<Mesh, String>
         )
     };
     let kind = document
-        .get_key(dict, "ShadingType")
-        .as_integer()
+        .integer_key(dict, "ShadingType")
         .ok_or_else(|| refused("states no /ShadingType"))?;
     let width = |key: &str, allowed: &[i64]| {
         document
-            .get_key(dict, key)
-            .as_integer()
+            .integer_key(dict, key)
             .filter(|bits| allowed.contains(bits))
             .and_then(|bits| u32::try_from(bits).ok())
     };
@@ -179,8 +177,7 @@ pub(super) fn read(document: &Document, stream: &Stream) -> Result<Mesh, String>
         4 => read_free_form(&mut reader, flag, &mut mesh.triangles)?,
         5 => {
             let per_row = document
-                .get_key(dict, "VerticesPerRow")
-                .as_integer()
+                .integer_key(dict, "VerticesPerRow")
                 .and_then(|count| usize::try_from(count).ok())
                 .filter(|count| *count >= 2)
                 .ok_or_else(|| refused("its /VerticesPerRow is not a count of two or more"))?;

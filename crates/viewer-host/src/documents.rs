@@ -603,6 +603,10 @@ pub struct Arriving {
     /// (`doc/questions/A1198`, ADR 3992): opened by `viewer_core::Command::OpenSignedRevision`
     /// rather than by `Command::Open`, from the prefix the core holds.
     signed: Option<(DocumentId, usize)>,
+    /// §7.6.4.1's password, typed while a print held the front: the second attempt is made with it
+    /// once the print has ended ([`Arrivals::take_typed`]). Kept here, so that it goes with a
+    /// document that will not arrive.
+    typed: Option<viewer_core::Secret>,
 }
 
 impl Arriving {
@@ -778,6 +782,7 @@ impl Arrivals {
             held: Some(offered.bytes),
             supplied_for: Some((offered.from, offered.purpose)),
             signed: None,
+            typed: None,
         });
         true
     }
@@ -824,6 +829,13 @@ impl Arrivals {
         self.offered = None;
     }
 
+    /// Whether a document is waiting to be opened, which a print standing keeps waiting (ADR
+    /// 4363).
+    #[must_use]
+    pub fn waits(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
     /// Whether [`Self::start`] would start a document that takes the front, which a window asks
     /// before it does: the fields of the one in front are finished with first (ADR 9752).
     #[must_use]
@@ -833,6 +845,13 @@ impl Arrivals {
                 .waiting
                 .front()
                 .is_some_and(|(_, behind, _, _)| !*behind)
+    }
+
+    /// Whether the document being opened takes the front, which a window asks before it opens one
+    /// again with §7.6.4.1's password: a person went on typing while the prompt stood.
+    #[must_use]
+    pub fn current_takes_the_front(&self) -> bool {
+        self.now.as_ref().is_some_and(|now| now.behind.is_none())
     }
 
     /// The next document to open, where nothing is being opened and something is waiting.
@@ -852,6 +871,7 @@ impl Arrivals {
             held,
             supplied_for: None,
             signed,
+            typed: None,
         };
         Some(self.now.insert(arriving))
     }
@@ -866,6 +886,19 @@ impl Arrivals {
     #[must_use]
     pub fn is(&self, id: DocumentId) -> bool {
         self.now.as_ref().is_some_and(|now| now.id == id)
+    }
+
+    /// Keeps §7.6.4.1's password for the document being opened until the print that holds the front
+    /// has ended (ADRs 4363, 9930).
+    pub fn keep_typed(&mut self, password: viewer_core::Secret) {
+        if let Some(now) = self.now.as_mut() {
+            now.typed = Some(password);
+        }
+    }
+
+    /// The password [`Self::keep_typed`] kept, taken so that one attempt is made with it.
+    pub fn take_typed(&mut self) -> Option<viewer_core::Secret> {
+        self.now.as_mut()?.typed.take()
     }
 
     /// The document being opened, where the name is its name.
@@ -900,6 +933,7 @@ impl Arrivals {
             held: Some(offered.bytes),
             supplied_for: None,
             signed: None,
+            typed: None,
         })
     }
 }

@@ -1554,8 +1554,8 @@ impl ViewState {
             .ok()
             .and_then(|catalog| document.get_key(&catalog, "AcroForm").as_dict().cloned());
         let max_len = inherited(document, &field.chain(), form.as_ref(), "MaxLen");
-        let char_limit = max_len
-            .as_integer()
+        let char_limit = document
+            .integer(&max_len, pdf_syntax::Site::WholeFile)
             .and_then(|limit| u32::try_from(limit).ok());
         // Table 232's `/MaxLen` is a non-negative integer; one of another type or out of range is
         // read as no limit, and logged.
@@ -1669,7 +1669,10 @@ impl ViewState {
             fill_color: characteristic("BG"),
             stroke_color: characteristic("BC"),
             border_style,
-            alignment: match inherited(document, &field.chain(), form, "Q").as_integer() {
+            alignment: match document.integer(
+                &inherited(document, &field.chain(), form, "Q"),
+                pdf_syntax::Site::WholeFile,
+            ) {
                 Some(1) => Alignment::Center,
                 Some(2) => Alignment::Right,
                 _ => Alignment::Left,

@@ -240,10 +240,17 @@ impl Walk<'_> {
                  /Resources /Pattern does not define it; the page is refused"
             ));
         };
-        match self.document.get_key(pattern, "PatternType").as_integer() {
+        match self.document.integer_key(pattern, "PatternType") {
             Some(2) => self.request_pattern(name, &entry, &pattern.clone()),
             Some(1) => self.enter_tiling_cell(name, &entry, painted)?,
-            _ => {}
+            kind => {
+                return Err(format!(
+                    "§8.7: a path painted in the pattern /{shown} meets the region, and its \
+                     /PatternType {} is none Table 74 or Table 75 states, so what it holds under \
+                     the region cannot be found; the page is refused",
+                    kind.map_or_else(|| "absent".to_owned(), |kind| kind.to_string())
+                ));
+            }
         }
         Ok(())
     }

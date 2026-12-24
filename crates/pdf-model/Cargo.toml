@@ -33,6 +33,9 @@ png.workspace = true
 # §8.9.5's per-sample colour conversion, on a photograph, is embarrassingly parallel; see
 # `image::rows_per_band` for the measurement that decided the threshold.
 rayon.workspace = true
+# Which font a page's text account is kept for, where the page states the font directly and so
+# under no object number: a digest of what it states (ADR 9925). Already in the tree for §7.6.
+sha2.workspace = true
 thiserror.workspace = true
 # §14.3.2's metadata stream, read by `xmp.rs`. See the workspace manifest for why this
 # tokenizer and doc/adr/0186 for the decision.
@@ -63,9 +66,6 @@ pdfref.workspace = true
 raster-compare.workspace = true
 read-fonts.workspace = true
 render-cpu.workspace = true
-# `tests/raster_golden.rs` names each page by a SHA-256 of its pixels (ADR 1016). A test's hash,
-# so a dev-dependency: nothing this crate ships computes one.
-sha2.workspace = true
 test-scenes.workspace = true
 
 [lints]

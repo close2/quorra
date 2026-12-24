@@ -409,7 +409,7 @@ impl Walk<'_> {
             .map(|entry| self.document.resolve(entry))
             .as_ref()
             .and_then(Object::as_dict)
-            .is_some_and(|dict| self.document.get_key(dict, "ShadingType").as_integer() == Some(2))
+            .is_some_and(|dict| self.document.integer_key(dict, "ShadingType") == Some(2))
     }
 
     /// The key a destruction of this stream's entry `name` would be written under.
@@ -562,7 +562,7 @@ impl Walk<'_> {
             Object::Stream(stream) => stream.dict.clone(),
             _ => return Ok(None),
         };
-        match self.document.get_key(&dict, "ShadingType").as_integer() {
+        match self.document.integer_key(&dict, "ShadingType") {
             Some(1) => self.build_function_based(entry, &dict, placements),
             Some(2) => Ok(None),
             Some(3) => self.build_radial(entry, &dict, placements),
@@ -679,7 +679,7 @@ impl Walk<'_> {
             _ => return Ok(None),
         };
         let regions = self.region_bounds();
-        match self.document.get_key(&dict, "FunctionType").as_integer() {
+        match self.document.integer_key(&dict, "FunctionType") {
             Some(0) => {
                 let Some(sampled) = Sampled::read(self.document, &object) else {
                     return Err(sampled_unreadable());
@@ -834,7 +834,7 @@ impl Walk<'_> {
                 _ => continue,
             };
             nodes = nodes.saturating_add(1);
-            if self.document.get_key(dict, "FunctionType").as_integer() != Some(3) {
+            if self.document.integer_key(dict, "FunctionType") != Some(3) {
                 continue;
             }
             if depth >= MAX_FUNCTION_DEPTH {
@@ -871,7 +871,7 @@ impl Walk<'_> {
         if used.is_empty() {
             return Ok(None);
         }
-        match self.document.get_key(&dict, "FunctionType").as_integer() {
+        match self.document.integer_key(&dict, "FunctionType") {
             Some(0) => {
                 let Some(sampled) = Sampled::read(self.document, &object) else {
                     return Err(sampled_unreadable());
@@ -1271,7 +1271,7 @@ impl Sampled {
             return None;
         }
         let outputs = super::numbers(document, dict, "Range")?.len() / 2;
-        let bits = usize::try_from(document.get_key(dict, "BitsPerSample").as_integer()?).ok()?;
+        let bits = usize::try_from(document.integer_key(dict, "BitsPerSample")?).ok()?;
         if !matches!(bits, 1 | 2 | 4 | 8 | 12 | 16 | 24 | 32) || outputs == 0 {
             return None;
         }
@@ -1297,7 +1297,7 @@ impl Sampled {
         if data.len() < total.checked_mul(bits)?.div_ceil(8) {
             return None;
         }
-        let cubic = document.get_key(dict, "Order").as_integer() == Some(3);
+        let cubic = document.integer_key(dict, "Order") == Some(3);
         Some(Self {
             size,
             domain,

@@ -154,26 +154,27 @@ pub(super) fn tagging_of(code: u8) -> Result<viewer_core::Tagging, ProtocolError
     }
 }
 
-/// Which bounds cut a page's structure answer, as one byte of seven flags (ADR 8974).
+/// Which bounds cut a page's structure answer, as eight flags of a word (ADR 8974).
 ///
 /// The bits in [`viewer_core::StructureCut`]'s field order, low first: depth, nodes, children,
-/// the page's route, recovered, options, table rows.
-pub(super) fn cut_code(cut: viewer_core::StructureCut) -> u8 {
-    u8::from(cut.depth)
-        | u8::from(cut.nodes) << 1
-        | u8::from(cut.children) << 2
-        | u8::from(cut.page_route) << 3
-        | u8::from(cut.recovered) << 4
-        | u8::from(cut.options) << 5
-        | u8::from(cut.table_rows) << 6
+/// the page's route, recovered, options, table rows, the fields' text.
+pub(super) fn cut_code(cut: viewer_core::StructureCut) -> u32 {
+    u32::from(cut.depth)
+        | u32::from(cut.nodes) << 1
+        | u32::from(cut.children) << 2
+        | u32::from(cut.page_route) << 3
+        | u32::from(cut.recovered) << 4
+        | u32::from(cut.options) << 5
+        | u32::from(cut.table_rows) << 6
+        | u32::from(cut.field_text) << 7
 }
 
 /// [`cut_code`]'s inverse, refusing a bit it does not write.
-pub(super) fn cut_of(code: u8) -> Result<viewer_core::StructureCut, ProtocolError> {
-    if code >> 7 != 0 {
+pub(super) fn cut_of(code: u32) -> Result<viewer_core::StructureCut, ProtocolError> {
+    if code >> 8 != 0 {
         return Err(ProtocolError::Unrecognised {
             what: "which bounds cut a page's structure",
-            value: u32::from(code),
+            value: code,
         });
     }
     Ok(viewer_core::StructureCut {
@@ -184,5 +185,6 @@ pub(super) fn cut_of(code: u8) -> Result<viewer_core::StructureCut, ProtocolErro
         recovered: code & 1 << 4 != 0,
         options: code & 1 << 5 != 0,
         table_rows: code & 1 << 6 != 0,
+        field_text: code & 1 << 7 != 0,
     })
 }

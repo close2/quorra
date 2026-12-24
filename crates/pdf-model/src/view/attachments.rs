@@ -3,7 +3,7 @@
 
 use pdf_syntax::{Document, Object};
 
-use super::{Added, AttachRefusal, Detached, Filed, Filing, FilingHome, ViewState};
+use super::{Added, AttachRefusal, Detached, Filed, Filing, FilingHome, TreeReadShort, ViewState};
 
 impl ViewState {
     /// §7.11.4: puts a file into the document, in one of §7.11.4.1's two homes.
@@ -19,10 +19,15 @@ impl ViewState {
     ///
     /// [`AttachRefusal::NameTaken`] where the document's tree — less what this viewing session
     /// detached — or this viewing session already files something under the name.
+    /// [`AttachRefusal::TreeCut`] where the home is the document and its tree was read short: a
+    /// file on a page leaves the tree as it is.
     pub fn attach(&mut self, document: &Document, filing: Filing) -> Result<(), AttachRefusal> {
         let key = pdf_syntax::text_string::encode_text_string(&filing.name);
         if self.attachment_named(document, &filing.name) {
             return Err(AttachRefusal::NameTaken);
+        }
+        if matches!(filing.home, FilingHome::Document) {
+            Self::embedded_files_read_whole(document).map_err(AttachRefusal::TreeCut)?;
         }
         let stream = self.allocate(document);
         let specification = self.allocate(document);
@@ -81,11 +86,36 @@ impl ViewState {
         };
         let tree =
             crate::attachment::filing::Tree::read(document, &catalog, &|id| document.get(id));
+        if let Some(cut) = tree.cut {
+            document.record_cut(cut);
+            return Detached::TreeCut(TreeReadShort(cut));
+        }
         if tree.holds(&key) {
             self.unfiled.push(key);
             return Detached::Unfiled;
         }
         Detached::Nothing
+    }
+
+    /// Whether the document's own `/EmbeddedFiles` tree was read to its end, which is what
+    /// putting a file into it or taking one out asks first.
+    ///
+    /// # Errors
+    ///
+    /// Where the reading stopped at a bound; the cut is recorded on the document's channel.
+    pub fn embedded_files_read_whole(document: &Document) -> Result<(), TreeReadShort> {
+        let Ok(catalog) = document.catalog() else {
+            return Ok(());
+        };
+        let tree =
+            crate::attachment::filing::Tree::read(document, &catalog, &|id| document.get(id));
+        match tree.cut {
+            None => Ok(()),
+            Some(cut) => {
+                document.record_cut(cut);
+                Err(TreeReadShort(cut))
+            }
+        }
     }
 
     /// Whether anything — the document's tree less what was detached, or this viewing session —

@@ -690,6 +690,7 @@ extern "C" {
 #define QUORRA_STRUCTURE_CUT_RECOVERED  16u  /* read from the whole tree: the two chains disagree */
 #define QUORRA_STRUCTURE_CUT_OPTIONS    32u  /* the page's choice fields: options past 65536 left out */
 #define QUORRA_STRUCTURE_CUT_TABLE_ROWS 64u  /* a long table's later cells state no row or column */
+#define QUORRA_STRUCTURE_CUT_FIELD_TEXT 128u /* the page's fields: text past 1048576 bytes left out */
 
 /* Which order quorra_structure_drawn's text is in. NONE is a page its structure reaches, a page not
  * yet read, or one that drew no text; PAGE_CONTENT is §14.8.2.5.1's order of the content stream;

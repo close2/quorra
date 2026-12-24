@@ -132,6 +132,22 @@ impl Host {
         let Some(placed) = self.placed.get(index) else {
             return;
         };
+        // The file may state a value past its own `/MaxLen`, and the control then takes no more
+        // characters. A keystroke it refused is no edit: sent, the value would be held to the
+        // limit and lose the rest (ADR 9929).
+        if let ControlKind::Entry {
+            max_len: Some(limit),
+            ..
+        } = &placed.kind
+            && usize::try_from(*limit).is_ok_and(|limit| value.chars().nth(limit).is_some())
+            && self
+                .widgets()
+                .nth(index)
+                .and_then(|(field, _)| field.value.as_ref())
+                .is_some_and(|held| as_the_editor_spells(&held.text) == as_the_editor_spells(value))
+        {
+            return;
+        }
         let field = placed.name.qualified.clone();
         // §12.7.5.3's file-select control takes a *file* where every other text field takes text,
         // and it takes it at `commit_control` rather than here: a read per keystroke is the one
@@ -550,4 +566,13 @@ fn shows_a_name(name: &pdf_model::view::FieldName) -> bool {
         || !name.qualified.is_empty(),
         |alternative| !alternative.is_empty(),
     )
+}
+
+/// `text` as a Qt text editor answers it, `asPlainText`'s rule in `cpp/window.cpp`: every line
+/// break is a line feed and a no-break space a space. A value and what the control says of it are
+/// compared so, because the value keeps the breaks its file states.
+fn as_the_editor_spells(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .replace(['\r', '\u{2028}', '\u{2029}'], "\n")
+        .replace('\u{a0}', " ")
 }

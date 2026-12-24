@@ -5,8 +5,9 @@
 //! `a`, U+0000, `b` is escaped upstream, where the title bar's text is made (ADR 4040, review
 //! 2501-I04), so the title that reaches the ABI holds the escape's characters and no zero byte.
 //! ADR 9030's U+001A copy in `abi/shared.rs` stands behind that for any text that still carries
-//! U+0000. This test checks that the C string is the whole title: its `strlen` plus one is
-//! `needed`, and no zero byte lies inside it.
+//! U+0000. The first test checks that the C string is the whole title: its `strlen` plus one is
+//! `needed`, and no zero byte lies inside it. The second reads what no layer above has escaped, a
+//! field's name and its value, and so reaches the copy itself.
 
 #![expect(
     clippy::expect_used,
@@ -18,7 +19,10 @@ use std::fmt::Write as _;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use viewer_ffi::{Status, Window};
+use pdf_model::form::Control;
+use pdf_model::view::{FieldName, QualifiedName, ShownValue};
+use viewer_core::FormField;
+use viewer_ffi::{Form, Status, TextKind, Window};
 
 /// A one-page document whose `/Info` title is `a`, U+0000, `b` as a UTF-16BE text string and whose
 /// catalog asks, by §12.2's `/DisplayDocTitle`, for that title in the title bar. UTF-16BE, because
@@ -112,4 +116,58 @@ fn a_title_holding_a_nul_reaches_c_whole_with_strlen_and_needed_agreeing() {
     assert!(!string.contains(&0), "no zero byte inside the C string");
     drop(window);
     std::fs::remove_dir_all(directory).expect("remove fixtures");
+}
+
+/// A field's value and its qualified name, each holding a U+0000 the document stated, through the
+/// two copies the C interface makes: one writes text whole, the other writes a name's partial names
+/// one by one. Each zero byte arrives as U+001A, one byte for one, so the only zero byte is the
+/// terminator `needed` counts (ADR 9030).
+#[test]
+fn a_zero_byte_in_a_field_s_value_and_name_is_written_as_the_substitute() {
+    let form = Form::of(&[FormField {
+        name: FieldName {
+            qualified: QualifiedName::root(std::sync::Arc::from("a\0b"))
+                .child(std::sync::Arc::from("\0c")),
+            alternative: None,
+        },
+        control: Control::Unstated,
+        value: Some(ShownValue {
+            text: "x\0y".to_owned(),
+            obscured: false,
+        }),
+        displayed: None,
+        read_only: false,
+        required: false,
+        no_export: false,
+        widgets: Vec::new(),
+    }]);
+    let mut value = [0x7F_u8; 4];
+    let mut needed = 0_usize;
+    // SAFETY: `form` is live, `value` is writable for the `cap` passed, and `needed` is writable.
+    let status = unsafe {
+        viewer_ffi::abi::quorra_field_value(
+            &raw const form,
+            0,
+            value.as_mut_ptr().cast::<c_char>(),
+            value.len(),
+            &raw mut needed,
+        )
+    };
+    assert_eq!((status, needed), (Status::Ok.code(), 4));
+    assert_eq!(&value, b"x\x1Ay\0");
+
+    let mut name = [0x7F_u8; 7];
+    // SAFETY: as above, with `name`.
+    let status = unsafe {
+        viewer_ffi::abi::quorra_field_name(
+            &raw const form,
+            0,
+            TextKind::Qualified as u32,
+            name.as_mut_ptr().cast::<c_char>(),
+            name.len(),
+            &raw mut needed,
+        )
+    };
+    assert_eq!((status, needed), (Status::Ok.code(), 7));
+    assert_eq!(&name, b"a\x1Ab.\x1Ac\0");
 }

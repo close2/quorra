@@ -154,7 +154,7 @@ impl Outline {
         let _ = reading.text.end(document);
         Self {
             items,
-            stated_count: document.get_key(root, "Count").as_integer(),
+            stated_count: document.integer_key(root, "Count"),
             language: crate::structure::document_language(document),
         }
     }
@@ -379,18 +379,20 @@ fn read_item(
     depth: usize,
     reading: &mut Reading,
 ) -> Option<Item> {
-    let count = document.get_key(dict, "Count").as_integer();
+    let count = document.integer_key(dict, "Count");
     // Table 151: `/F` is "Default value: 0"; one of another type is read as that default.
     let stated_flags = document.get_key(dict, "F");
-    let flags = stated_flags.as_integer().unwrap_or_else(|| {
-        if !stated_flags.is_null() {
-            document.record_repair(
-                &crate::repair::OUTLINE_ENTRY_UNUSABLE,
-                pdf_syntax::Site::Object(id),
-            );
-        }
-        0
-    });
+    let flags = document
+        .integer(&stated_flags, pdf_syntax::Site::WholeFile)
+        .unwrap_or_else(|| {
+            if !stated_flags.is_null() {
+                document.record_repair(
+                    &crate::repair::OUTLINE_ENTRY_UNUSABLE,
+                    pdf_syntax::Site::Object(id),
+                );
+            }
+            0
+        });
     let (title, title_languages) = match document.get_key(dict, "Title") {
         Object::String(bytes) => {
             if !reading

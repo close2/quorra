@@ -90,6 +90,128 @@ mod corpus_passwords;
 /// an `UpdateError` nor a page the document does not have. Empty is the state to keep.
 const HELD: &[(&str, &str)] = &[];
 
+/// The refusals every one of these walks holds by name.
+#[path = "support/populations.rs"]
+#[expect(
+    dead_code,
+    reason = "this walk asks the update first, so its pageless documents are a list of its own"
+)]
+mod populations;
+
+/// The documents an update can be appended to and that have no page 1 object to rewrite. The
+/// other pageless documents are among [`UPDATE_REFUSED`], which is asked first.
+const NO_PAGE_TO_FILE_ON: [&str; 2] = [
+    // Its one page is object 10 under a `/Size` of 8, which Table 15 defines as missing.
+    "issue15716.pdf",
+    // Its `/Kids` lost the bracket that made it an array, and names an object that does not parse.
+    "poppler-937-0-fuzzed.pdf",
+];
+
+/// The documents §7.5.6's update cannot be appended to.
+const UPDATE_REFUSED: [&str; 96] = [
+    // Read only by scanning for objects, so there is no cross-reference section for an update to
+    // chain to.
+    "Brotli-Prototype-FileA.pdf",
+    "GHOSTSCRIPT-698804-1-fuzzed.pdf",
+    "PDFBOX-3148-2-fuzzed.pdf",
+    "bug1011159.pdf",
+    "bug1027533.pdf",
+    "bug1028735.pdf",
+    "bug1046314.pdf",
+    "bug1068432.pdf",
+    "bug1250079.pdf",
+    "bug1392647.pdf",
+    "bug1606566.pdf",
+    "bug1795263.pdf",
+    "bug1811668_reduced.pdf",
+    "bug1953099.pdf",
+    "bug1980958.pdf",
+    "bug847420.pdf",
+    "bug850854.pdf",
+    "bug859204.pdf",
+    "bug860632.pdf",
+    "bug866395.pdf",
+    "bug868745.pdf",
+    "bug878026.pdf",
+    "bug893730.pdf",
+    "bug898853.pdf",
+    "bug903856.pdf",
+    "bug921409.pdf",
+    "close-path-bug.pdf",
+    "encrypted-attachment.pdf",
+    "glyph_accent.pdf",
+    "helloworld-bad.pdf",
+    "issue10084_reduced.pdf",
+    "issue10438_reduced.pdf",
+    "issue1045.pdf",
+    "issue11549_reduced.pdf",
+    "issue1171.pdf",
+    "issue13147.pdf",
+    "issue13316_reduced.pdf",
+    "issue14048.pdf",
+    "issue14462_reduced.pdf",
+    "issue14618.pdf",
+    "issue14953.pdf",
+    "issue15441.pdf",
+    "issue15443.pdf",
+    "issue15590.pdf",
+    "issue15893_reduced.pdf",
+    "issue15977_reduced.pdf",
+    "issue17147.pdf",
+    "issue17554.pdf",
+    "issue18986.pdf",
+    "issue19550.pdf",
+    "issue19695.pdf",
+    "issue19800.pdf",
+    "issue215.pdf",
+    "issue2537r.pdf",
+    "issue2833.pdf",
+    "issue2840.pdf",
+    "issue2931.pdf",
+    "issue3025.pdf",
+    "issue3323.pdf",
+    "issue3438.pdf",
+    "issue3566.pdf",
+    "issue3584.pdf",
+    "issue4304.pdf",
+    "issue4573.pdf",
+    "issue4630.pdf",
+    "issue4650.pdf",
+    "issue4668.pdf",
+    "issue4800.pdf",
+    "issue4801.pdf",
+    "issue4875.pdf",
+    "issue4934.pdf",
+    "issue5010.pdf",
+    "issue5039.pdf",
+    "issue5244.pdf",
+    "issue5291.pdf",
+    "issue5704.pdf",
+    "issue6069.pdf",
+    "issue7507.pdf",
+    "issue8187.pdf",
+    "issue8586.pdf",
+    "issue8707.pdf",
+    "issue8795_reduced.pdf",
+    "issue9105_reduced.pdf",
+    "issue9252.pdf",
+    "mesh_shading_empty.pdf",
+    "mmtype1.pdf",
+    "named_dest_collision_for_editor.pdf",
+    "outlines_for_editor.pdf",
+    "poppler-85140-0.pdf",
+    "xref_command_missing.pdf",
+    // The trailer names no catalog, so there is nowhere to put the tree.
+    "REDHAT-1531897-0.pdf",
+    "bug1020226.pdf",
+    "issue9105_other.pdf",
+    "poppler-742-0-fuzzed.pdf",
+    // §7.6.2's encryption of this file cannot be applied to what the update writes.
+    "auth-event-ef-open.pdf",
+    // No `startxref`, so there is no cross-reference section to chain to.
+    "scan-bad.pdf",
+];
+
 /// What one document's examination produced.
 #[derive(Default)]
 struct Tally {
@@ -563,5 +685,27 @@ fn every_corpus_document_takes_an_attachment_and_gives_it_back() {
     assert!(
         tally.attached > 0,
         "a corpus with no document to attach into is not this corpus"
+    );
+    hold_the_refusals(&tally);
+}
+
+/// Holds what this walk refused as named populations, so that a document it takes cannot
+/// become a refusal unseen.
+fn hold_the_refusals(tally: &Tally) {
+    use populations::{REFUSED_OPEN, names};
+    gate_ratchet::population(
+        "documents that do not open",
+        names(&tally.refused_open),
+        &REFUSED_OPEN,
+    );
+    gate_ratchet::population(
+        "documents with no page to file on",
+        names(&tally.pageless),
+        &NO_PAGE_TO_FILE_ON,
+    );
+    gate_ratchet::population(
+        "documents no attachment can be added to",
+        names(&tally.update_refused),
+        &UPDATE_REFUSED,
     );
 }

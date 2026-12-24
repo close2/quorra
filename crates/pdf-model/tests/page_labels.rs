@@ -331,3 +331,30 @@ fn a_tree_out_of_order_is_labelled_as_the_whole_read_labels_it() {
     );
     assert_eq!(shown.get(4).cloned().flatten().as_deref(), Some("B-2"));
 }
+
+/// §7.9.7 types a number tree's keys as integers, and a producer that writes every number as a real
+/// writes them so too: `0.0` is page index 0, as the page's own numbers are read (ADR 9716).
+#[test]
+fn a_range_whose_page_index_is_a_real_labels_its_pages() {
+    let labels_of = |tree: &str| -> Vec<Option<String>> {
+        let mut objects = vec![
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /PageLabels 4 0 R >>\nendobj\n".to_owned(),
+            pages_object(4),
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>\nendobj\n".to_owned(),
+            format!("4 0 obj\n{tree}\nendobj\n"),
+        ];
+        objects.extend(more_pages(4));
+        let document = file_of(&objects).expect("a valid file");
+        let labels = PageLabels::read(&document);
+        (0..4).map(|index| labels.label(index)).collect()
+    };
+    let stated = labels_of("<< /Nums [0 << /S /r >> 2 << /S /D >>] >>");
+    assert_eq!(
+        stated,
+        ["i", "ii", "1", "2"].map(|label| Some(label.to_owned()))
+    );
+    assert_eq!(
+        labels_of("<< /Nums [0.0 << /S /r >> 2.0 << /S /D >>] >>"),
+        stated
+    );
+}

@@ -104,9 +104,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_syntax::Document;
-use pdf_syntax::object::{Dictionary, Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::AssemblyError;
+use pdf_syntax::{Document, Site};
 
 use crate::{Refusal, Warning};
 
@@ -407,12 +407,7 @@ impl Carry {
                 .or_default()
                 .insert(page.source, page.placed);
             let source = host.source(page.at);
-            let old = source.and_then(|document| {
-                document
-                    .get_key_of(page.source, "StructParents")
-                    .as_ref()
-                    .and_then(Object::as_integer)
-            });
+            let old = source.and_then(|document| page_key(document, page.source));
             // A key the source's tree has no entry for would be carried as a key naming nothing in
             // a tree the output states, which [`Carry::object_key`] refuses for the same reason:
             // the page is written with no `/StructParents` and counted (ADR 0831).
@@ -574,13 +569,32 @@ pub(crate) fn states_a_tree(document: Option<&Document>) -> bool {
 /// §14.7.5.4's Table 359 gives the entry in one sentence:
 ///
 /// > The integer key of this object's entry in the structural parent tree.
-pub(crate) fn struct_parent(value: &Object) -> Option<i64> {
-    let dict = match value {
-        Object::Dictionary(dict) => dict,
-        Object::Stream(stream) => &stream.dict,
-        _ => return None,
-    };
-    dict.get("StructParent").and_then(Object::as_integer)
+///
+/// Read as the reader reads it (`pdf_model::structure`): through a reference, and a real of
+/// integral value as the integer it spells (ADR 9716). A key met and not read here would cross as
+/// written into a tree where that number is another object's (ADR 9927).
+fn struct_parent(document: &Document, dict: &Dictionary) -> Option<i64> {
+    document.integer_key(dict, "StructParent")
+}
+
+/// Table 359's `/StructParents` of the page `page`, read as [`struct_parent`] reads its key.
+pub(crate) fn page_key(document: &Document, page: ObjectId) -> Option<i64> {
+    let stated = document.get_key_of(page, "StructParents")?;
+    document.integer(&stated, Site::Object(page))
+}
+
+/// Table 359's `/StructParent` of the annotation `annotation`, read as [`struct_parent`] reads it.
+pub(crate) fn annotation_key(document: &Document, annotation: ObjectId) -> Option<i64> {
+    let stated = document.get_key_of(annotation, "StructParent")?;
+    document.integer(&stated, Site::Object(annotation))
+}
+
+/// `value` resolved, with a real of integral value read as the integer it spells: a child of an
+/// element's `/K`, where Table 355's integer is a content item and nothing else is told by being
+/// a number. `/K [0.0]` is the item `/K [0]` is to the reader (ADR 9716), so it is one here.
+pub(crate) fn resolved_kid(document: &Document, value: &Object) -> Object {
+    let at = value.as_reference().map_or(Site::WholeFile, Site::Object);
+    document.read_as_integer(document.resolve(value), at)
 }
 
 /// Table 359's key for a form `XObject` whose content stream holds marked-content sequences that
@@ -589,24 +603,59 @@ pub(crate) fn struct_parent(value: &Object) -> Option<i64> {
 /// §14.7.5.4's Table 359 gives `/StructParents` "for all content streams containing marked-content
 /// sequences that are structural content items", and a form `XObject` is the content stream that is
 /// an object of its own; its key is the closure walk's to restate, as a page's is the carry's.
-pub(crate) fn struct_parents(value: &Object) -> Option<i64> {
-    let Object::Stream(stream) = value else {
-        return None;
-    };
-    let form = stream
-        .dict
-        .get("Subtype")
-        .and_then(Object::as_name)
+fn struct_parents(document: &Document, dict: &Dictionary) -> Option<i64> {
+    let form = document
+        .get_key(dict, "Subtype")
+        .as_name()
         .is_some_and(|subtype| subtype.as_bytes() == b"Form");
-    stream
-        .dict
-        .get("StructParents")
-        .and_then(Object::as_integer)
-        .filter(|_| form)
+    form.then(|| document.integer_key(dict, "StructParents"))
+        .flatten()
 }
 
 /// Whether `value` states either of Table 359's keys a closure walk restates
 /// ([`struct_parent`], [`struct_parents`]).
-pub(crate) fn states_a_key(value: &Object) -> bool {
-    struct_parent(value).is_some() || struct_parents(value).is_some()
+pub(crate) fn states_a_key(document: &Document, value: &Object) -> bool {
+    let dict = match value {
+        Object::Dictionary(dict) => dict,
+        Object::Stream(stream) => &stream.dict,
+        _ => return false,
+    };
+    struct_parent(document, dict).is_some() || struct_parents(document, dict).is_some()
+}
+
+/// §14.7.5.4's keys for one object of the source at `at`, restated in the output's own parent
+/// tree: Table 359's `/StructParent`, and a form `XObject`'s `/StructParents`, whose array is
+/// carried as a page's is ([`Carry::stream_key`]).
+///
+/// Removed rather than kept where the carry has nothing to point the key at, because a key into a
+/// tree the output *does* state, naming nothing, tells an assistive processor that the content has
+/// a parent element and then hands it none (ADR 0831 section 2's distinction).
+pub(crate) fn restate_keys(
+    document: &Document,
+    at: usize,
+    mut carry: Option<&mut Carry>,
+    dict: &mut Dictionary,
+) {
+    if let Some(old) = struct_parents(document, dict) {
+        let key = carry
+            .as_mut()
+            .and_then(|carry| carry.stream_key(document, at, old));
+        write_key(dict, "StructParents", key);
+    }
+    if let Some(old) = struct_parent(document, dict) {
+        let key = carry.and_then(|carry| carry.object_key(document, at, old));
+        write_key(dict, "StructParent", key);
+    }
+}
+
+/// `entry` of `dict` stated as `key`, or taken out where there is none.
+fn write_key(dict: &mut Dictionary, entry: &str, key: Option<i64>) {
+    match key {
+        Some(key) => {
+            dict.insert(Name::new(entry.as_bytes()), Object::Integer(key));
+        }
+        None => {
+            dict.remove(entry);
+        }
+    }
 }

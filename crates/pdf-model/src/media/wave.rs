@@ -158,8 +158,8 @@ impl SampleFormat {
             Object::Null => 1,
             // not a repair: a /C that is not a channel count is refused with an error, nothing is
             // put in its place.
-            stated => stated
-                .as_integer()
+            stated => document
+                .integer(&stated, pdf_syntax::Site::WholeFile)
                 .and_then(|channels| u16::try_from(channels).ok())
                 .filter(|channels| *channels >= 1)
                 .ok_or_else(|| {
@@ -172,8 +172,8 @@ impl SampleFormat {
         // its place.
         let bits = match document.get_key(sound, "B") {
             Object::Null => 8,
-            stated => stated
-                .as_integer()
+            stated => document
+                .integer(&stated, pdf_syntax::Site::WholeFile)
                 .and_then(|bits| u8::try_from(bits).ok())
                 .filter(|bits| (1..=32).contains(bits))
                 .ok_or_else(|| {

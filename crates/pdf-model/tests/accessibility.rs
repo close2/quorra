@@ -343,6 +343,39 @@ fn consecutive_replacement_texts_are_not_separated() {
     assert_eq!(drawn.text.trim_end(), "Druc");
 }
 
+/// The same where the second sequence holds a replaced sequence of its own: the two that are
+/// consecutive are the first and the one that encloses the third, whose text is replaced with the
+/// rest of what the second encloses and stands nowhere.
+#[test]
+fn a_replacement_inside_the_second_sequence_does_not_part_the_two() {
+    let second = |inside: &str| {
+        interpret(
+            &format!(
+                "BT /F1 12 Tf 10 50 Td /Span << /ActualText (a) >> BDC (k) Tj EMC \
+                 30 0 Td /Span << /ActualText (b) >> BDC {inside} EMC ET"
+            ),
+            "",
+            "",
+            "",
+        )
+        .text
+    };
+    assert_eq!(second("(he) Tj (l) Tj").trim_end(), "ab");
+    assert_eq!(
+        second("(he) Tj /Span << /ActualText (x) >> BDC (l) Tj EMC").trim_end(),
+        "ab"
+    );
+    assert_eq!(
+        second("/Span << /ActualText (x) >> BDC (l) Tj EMC (he) Tj").trim_end(),
+        "ab"
+    );
+    // A section inside that states no replacement ends no replacement either.
+    assert_eq!(
+        second("/Span << /MCID 9 >> BDC (hel) Tj EMC").trim_end(),
+        "ab"
+    );
+}
+
 /// A sequence between two replacements ends their adjacency.
 ///
 /// The rule is about *consecutive* sequences, so text drawn between two of them is a word break
@@ -1136,4 +1169,40 @@ fn a_reading_that_defers_the_structure_draws_the_same_page_and_says_so() {
     drawing.set_structure_deferred(true);
     let drawn = pdf_model::content::interpret_with(&untagged, &page, &drawing);
     assert!(!drawn.structure_deferred, "nothing was left unread");
+}
+
+/// §14.9.3's `/Alt` is "a complete (or whole) word or phrase substitution for the current element",
+/// so a described group inside a described figure is spoken as the figure, though neither encloses a
+/// character; and §14.9.2.3's outer language governs an inner description that states none. Two
+/// figures in a row are still two.
+#[test]
+fn a_description_inside_a_description_of_no_text_is_not_spoken_beside_it() {
+    let spoken = |content: &str| {
+        // Without `interpret`, which holds a page to have shown a glyph: this one shows none.
+        let document = Document::open(fixture(content, "", "", "")).expect("a valid file");
+        let pages = pdf_model::Pages::new(&document);
+        let page = pages.get(0).expect("the fixture has one page");
+        runs(&pdf_model::interpret(&document, &page).speech())
+            .into_iter()
+            .map(|(said, language)| (said.trim().to_owned(), language.map(str::to_owned)))
+            .collect::<Vec<_>>()
+    };
+    let path = "0 0 10 10 re f";
+    let inner = format!("/Span << /Alt (wheel) >> BDC {path} EMC");
+    assert_eq!(
+        spoken(&format!(
+            "/Span << /Alt (bicycle) >> BDC {inner} {path} EMC"
+        )),
+        [("bicycle".to_owned(), None)]
+    );
+    assert_eq!(
+        spoken(&format!("/Span << /Lang (de-DE) >> BDC {inner} EMC")),
+        [("wheel".to_owned(), Some("de-DE".to_owned()))]
+    );
+    assert_eq!(
+        spoken(&format!(
+            "/Span << /Alt (bicycle) >> BDC {path} EMC {inner}"
+        )),
+        [("bicycle wheel".to_owned(), None)]
+    );
 }

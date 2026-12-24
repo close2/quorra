@@ -5,7 +5,7 @@ use super::operands::name_at;
 
 use pdf_syntax::{Dictionary, Name, Object};
 
-use crate::content::marked::Marked;
+use crate::content::marked::{Accessible, Marked};
 use crate::content::text::Replacement;
 
 use crate::content::reader::Operator;
@@ -49,7 +49,7 @@ impl Interpreter<'_> {
             // resource dictionary's `/Properties`; an inline dictionary cannot carry
             // one, so it governs nothing.
             Operator::BeginMarkedProperties => {
-                self.begin_marked_properties(operands, resources, marked);
+                self.begin_marked_properties(operands, resources, marked, *replaced_ends_at);
             }
             Operator::BeginMarked if marked.len() >= MAX_MARKED_DEPTH => {
                 self.note(Unsupported::LimitReached {
@@ -95,6 +95,7 @@ impl Interpreter<'_> {
         operands: &[Object],
         resources: &Dictionary,
         marked: &mut Vec<Marked>,
+        replaced_ends_at: Option<usize>,
     ) {
         // A *tag* is one of the standard's own names rather than a resource name, so
         // it is compared against an ASCII literal — as bytes, which §7.3.5 makes the
@@ -118,7 +119,8 @@ impl Interpreter<'_> {
         }
         let operand = operands.get(1);
         let list = self.property_list(resources, operand);
-        let section = self.read_property_list(tag, hides, list.as_ref(), resources, operand);
+        let mut section = self.read_property_list(tag, hides, list.as_ref(), resources, operand);
+        section.follows = replaced_ends_at;
         // §14.6.2: a property list named by the operand "shall be defined as a named resource
         // in the Properties subdictionary"; one the resources do not hold states nothing, and an
         // optional-content sequence naming it is shown (`hides` above). A resource that is an
@@ -201,6 +203,7 @@ impl Interpreter<'_> {
             hides,
             presence: Presence::of(hides || self.is_hidden()),
             starts_at: self.text.len(),
+            follows: None,
             mcid: list.and_then(|list| self.marked_content_identifier(list)),
             // §14.9.4's replacement text, which belongs to *extraction* and not to
             // drawing: the marks are unchanged and what a reader copies is not.
@@ -212,6 +215,7 @@ impl Interpreter<'_> {
             records: actual_text.as_ref().map(|_| self.records_mark()),
             actual_text: actual_text.map(|((text, _), _)| text),
             described,
+            descriptions_before: self.described.len(),
             artifact,
             reversed: tag == b"ReversedChars",
             associated,
@@ -265,14 +269,15 @@ impl Interpreter<'_> {
                 // content of either sequence — it is what the *placement* pass
                 // inferred from the gap the glyphs left, which the cut above kept at
                 // this section's start (ADR 1948) — so the clause is asking for it to
-                // go. Only whitespace is removed, and only where the previous
-                // section's replacement ended where this one's text began: a real
-                // character between the two means they are not consecutive.
+                // go. Only whitespace is removed, and only where the replacement before
+                // this section ended where this one's text began: a real character between
+                // the two means they are not consecutive. A replaced section inside this one
+                // is no such replacement, since this one's text takes its place.
                 let replaced_from = self.replace_content(&Replacement {
                     text: &replacement,
                     starts_at: section.starts_at,
                     records,
-                    follows: *replaced_ends_at,
+                    follows: section.follows,
                 });
                 // A space shown before the section and taken away with the word break is no longer
                 // text of the page, so nothing still open begins after it.
@@ -317,6 +322,9 @@ impl Interpreter<'_> {
                     .as_ref()
                     .or(described.expansion.as_ref())
                     .map_or_default(|(_, languages)| languages.clone());
+                if self.text.len() == section.starts_at {
+                    self.nest_descriptions_of_no_text(section.descriptions_before, &described);
+                }
                 self.described.push(crate::accessibility::Described {
                     range: section.starts_at..self.text.len(),
                     alt: described.alt.map(|(text, _)| text),
@@ -367,6 +375,30 @@ impl Interpreter<'_> {
             // Table 352's `BMC` and `BDC` are each "terminated by a balancing EMC operator",
             // and this one balances nothing.
             self.say_repair(&crate::repair::MARKED_CONTENT_UNBALANCED);
+        }
+    }
+}
+
+impl Interpreter<'_> {
+    /// Applies to the descriptions recorded since `from` what the section `outer` around them
+    /// states, where neither it nor they enclose any text: a described group of paths inside a
+    /// described figure.
+    ///
+    /// Their ranges are one empty range, so the list alone reads them as sequences in a row
+    /// (ADR 9758), and the nesting is known here only. A phrase of the outer one is spoken "for the
+    /// current element", all it encloses included, and its language governs what states none.
+    fn nest_descriptions_of_no_text(&mut self, from: usize, outer: &Accessible) {
+        if outer.alt.is_some() || outer.expansion.is_some() {
+            self.described.truncate(from.min(self.described.len()));
+            return;
+        }
+        if outer.language.is_none() {
+            return;
+        }
+        for inner in self.described.iter_mut().skip(from) {
+            if inner.language.is_none() {
+                inner.language.clone_from(&outer.language);
+            }
         }
     }
 }

@@ -535,7 +535,7 @@ impl Merge<'_> {
         // structural parent tree" — this file's tree, so the key is rewritten. A stream is the
         // one object that crosses rebuilt *and* keeps its bytes: the dictionary is rewritten and
         // the encoded data is the same `Arc` the source holds.
-        if self.restating_keys && structure::states_a_key(&value) {
+        if self.restating_keys && structure::states_a_key(document, &value) {
             return true;
         }
         if !matches!(value, Object::Dictionary(_)) {
@@ -837,50 +837,11 @@ impl Merge<'_> {
         }
     }
 
-    /// §14.7.5.4's key for one object, restated in the output's own parent tree.
-    ///
-    /// Removed rather than kept where the carry has nothing to point the key at, because a key
-    /// into a tree the output *does* state, naming nothing, tells an assistive processor that
-    /// the content has a parent element and then hands it none (ADR 0831 section 2's distinction).
-    ///
-    /// A form `XObject`'s `/StructParents` is restated the same way, its array carried as a page's
-    /// is ([`structure::Carry::stream_key`]).
+    /// §14.7.5.4's keys for one object, restated in the output's own parent tree
+    /// ([`structure::restate_keys`]).
     fn restate_structure_key(&mut self, from: usize, dict: &mut Dictionary) {
-        let Some(document) = self.documents.get(from) else {
-            return;
-        };
-        let form = dict
-            .get("Subtype")
-            .and_then(Object::as_name)
-            .is_some_and(|subtype| subtype.as_bytes() == b"Form");
-        if let Some(old) = dict
-            .get("StructParents")
-            .and_then(Object::as_integer)
-            .filter(|_| form)
-        {
-            let key = self
-                .structure
-                .as_mut()
-                .and_then(|carry| carry.stream_key(document, from, old));
-            dict.remove("StructParents");
-            if let Some(key) = key {
-                dict.insert(Name::new(&b"StructParents"[..]), Object::Integer(key));
-            }
-        }
-        let Some(old) = dict.get("StructParent").and_then(Object::as_integer) else {
-            return;
-        };
-        let key = self
-            .structure
-            .as_mut()
-            .and_then(|carry| carry.object_key(document, from, old));
-        match key {
-            Some(key) => {
-                dict.insert(Name::new(&b"StructParent"[..]), Object::Integer(key));
-            }
-            None => {
-                dict.remove("StructParent");
-            }
+        if let Some(document) = self.documents.get(from) {
+            structure::restate_keys(document, from, self.structure.as_mut(), dict);
         }
     }
 }
@@ -2227,7 +2188,7 @@ fn build_outline_root(
             })
             .and_then(|outlines| {
                 let dict = outlines.as_dict()?;
-                documents.get(at)?.get_key(dict, "Count").as_integer()
+                documents.get(at)?.integer_key(dict, "Count")
             })
             .unwrap_or(0);
         count = count.saturating_add(stated.max(0));
@@ -2540,7 +2501,7 @@ fn plan_field_defaults(documents: &[Document], contributing: &[usize]) -> FormDe
         if fields.is_empty() && appearance.is_null() && alignment.is_null() {
             continue;
         }
-        let quadding = alignment.as_integer().unwrap_or(0);
+        let quadding = document.integer_key(form, "Q").unwrap_or(0);
         let Some((kept_appearance, kept_quadding)) = &first else {
             let mut stated = Dictionary::new();
             for (key, value) in [("DA", &appearance), ("Q", &alignment)] {
@@ -3249,10 +3210,7 @@ fn read_form(
     // document's word is the union of its sources' — each source's as it is once its signatures
     // are removed, which clears bit 2 where none is left (`crate::signatures`).
     let unsigning = merge.unsigned.get(at);
-    let flags = document
-        .get_key(stated, "SigFlags")
-        .as_integer()
-        .unwrap_or(0);
+    let flags = document.integer_key(stated, "SigFlags").unwrap_or(0);
     form.signature_flags |= unsigning.map_or(flags, |unsigning| unsigning.flags(flags));
     if let Some(unsigning) = unsigning {
         warnings.extend(crate::signatures::warnings(unsigning, source, merge.output));

@@ -37,6 +37,7 @@ impl Viewer {
                     Some((nodes, named, mut cut)) => {
                         let widgets = self.unreached_widgets(open, on_screen, &fields, &named);
                         cut.options |= fields.options_cut();
+                        cut.field_text |= fields.text_cut();
                         let tagging = if !structured {
                             crate::Tagging::Untagged
                         } else if nodes.is_empty() {
@@ -55,6 +56,7 @@ impl Viewer {
                         crate::Tagging::Untagged,
                         crate::StructureCut {
                             options: fields.options_cut(),
+                            field_text: fields.text_cut(),
                             ..crate::StructureCut::default()
                         },
                     ),
@@ -253,9 +255,10 @@ impl Viewer {
                 let (field, widget) = fields.widget(*annotation)?;
                 // Where §12.7.4.3's layout placed each character, for the platform's text
                 // interface (ADR 1501).
-                let value_lines = field
-                    .value
+                let value = fields.value(field);
+                let value_lines = value
                     .as_ref()
+                    .filter(|value| !value.text.is_empty())
                     .and_then(|value| {
                         let glyphs = open.view.field_glyphs(&open.document, *annotation)?;
                         Some(crate::accessibility::value_lines(
@@ -281,7 +284,7 @@ impl Viewer {
                     bounds: self.device_rect(open, on_screen.page, widget.rect),
                     control: fields.control(*annotation),
                     field_flags: fields.flags(field),
-                    value: field.value.clone(),
+                    value,
                     value_lines,
                     annotation: Some(*annotation),
                     // A widget states no `/QuadPoints`: its rectangle is where a click lands.
@@ -364,7 +367,7 @@ impl Viewer {
             .iter()
             .any(|(_, element)| !element.objects.is_empty())
         {
-            referenced_objects(open, &on_screen.object, fields, &named)
+            referenced_objects(open, &on_screen.object)
         } else {
             Referenced::default()
         };
@@ -375,7 +378,7 @@ impl Viewer {
             languages: &referenced.languages,
             fields,
             contents: &referenced.contents,
-            glyphs: &referenced.glyphs,
+            glyphs: &|widget| open.view.field_glyphs(&open.document, widget),
         };
         // Where each element's children stand among its own content items, collected before the
         // elements are consumed: a child is finished on its own, and its parent needs the answer.
@@ -467,38 +470,22 @@ fn appearance_streams(open: &Open, annotation: &pdf_syntax::Object, out: &mut BT
 }
 
 /// What §14.7.5.3's object references can name on this page beside [`PageFields`]: §12.5.2's
-/// rectangles, `/Lang` and `/Contents`, and where the value of each widget in `named` was laid out.
-/// All are keyed by the annotation, which is what an object reference names.
+/// rectangles, `/Lang` and `/Contents`. All are keyed by the annotation, which is what an object reference names.
 ///
 /// Takes the page the arrangement is already holding rather than an index into the page tree:
 /// under a column this is asked once per page on the screen, and `Pages::get` is the walk ADR
 /// 0124 cached `OnScreen::object` to avoid.
-fn referenced_objects(
-    open: &Open,
-    shown: &pdf_model::Page,
-    fields: &PageFields,
-    named: &BTreeSet<ObjectId>,
-) -> Referenced {
+fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
     // The page as shown (ADR 8165): a moved annotation's element is placed where it now is.
     let places =
         pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, shown);
     let narrowed = narrowed_links(open, shown, &places);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
-    let glyphs = named
-        .iter()
-        .filter(|object| {
-            fields
-                .widget(**object)
-                .is_some_and(|(field, _)| field.value.is_some())
-        })
-        .filter_map(|widget| Some((*widget, open.view.field_glyphs(&open.document, *widget)?)))
-        .collect();
     Referenced {
         places,
         narrowed,
         languages,
         contents: annotation_contents(open, shown),
-        glyphs,
     }
 }
 
@@ -594,9 +581,6 @@ struct Referenced {
     languages: BTreeMap<ObjectId, String>,
     /// §14.9.3's alternate description of each annotation the page lists ([`annotation_contents`]).
     contents: BTreeMap<ObjectId, String>,
-    /// Where §12.7.4.3's layout placed each glyph of the value of each widget an element names, in
-    /// default user space (ADR 1501).
-    glyphs: BTreeMap<ObjectId, Vec<pdf_model::view::FieldGlyph>>,
 }
 
 /// The centre of a glyph's quadrilateral, in the display list's space.

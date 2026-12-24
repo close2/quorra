@@ -968,9 +968,19 @@ pub(super) fn read_script(document: &Document, action: &Dictionary) -> ScriptTex
     };
     let bytes = match document.resolve(entry) {
         Object::String(bytes) => bytes.to_vec(),
-        Object::Stream(stream) => match document.decoded_stream_data(&stream) {
-            Some(data) => data.to_vec(),
-            None => return unreadable(),
+        // Decoded no further than a script may be long, whatever the stream holds.
+        Object::Stream(stream) => match document.decoded_within(&stream, MAX_SCRIPT_BYTES) {
+            Ok(decoded) => decoded.data.to_vec(),
+            Err(pdf_syntax::StreamRefusal::Filter {
+                why: pdf_syntax::filter::FilterRefusal::TooLarge { .. },
+                ..
+            }) => {
+                return ScriptText::Unread(format!(
+                    "an ECMAScript action past the {MAX_SCRIPT_BYTES} bytes a script may be in \
+                     this program"
+                ));
+            }
+            Err(_) => return unreadable(),
         },
         _ => return unreadable(),
     };

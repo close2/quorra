@@ -91,6 +91,21 @@ mod corpus_passwords;
 /// document's rather than the suite's, and the walk fails on any difference it does not name.
 const HELD: &[(&str, &str)] = &[];
 
+/// The refusals every one of these walks holds by name.
+#[path = "support/populations.rs"]
+mod populations;
+
+/// The documents `merge` refuses by name.
+const MERGE_REFUSED: [&str; 3] = [
+    // §7.6.6's `/AuthEvent /EFOpen` keeps its embedded file's key until somebody gives it, and a
+    // merge that keeps the document's files cannot write a stream it cannot read.
+    "auth-event-ef-open.pdf",
+    // Its one page is object 10 under a `/Size` of 8, which Table 15 defines as missing.
+    "issue15716.pdf",
+    // Its `/Kids` holds the page itself where Table 30 asks for a reference to it.
+    "issue9105_other.pdf",
+];
+
 /// What the walk found.
 #[derive(Default)]
 struct Tally {
@@ -677,6 +692,24 @@ fn every_corpus_documents_first_page_survives_being_merged() {
         tally.exercised.iter().all(|count| *count > 0),
         "every reconciliation must have been exercised by some document: {:?}",
         tally.exercised
+    );
+    hold_the_refusals(&tally);
+}
+
+/// Holds what this walk refused as named populations, so that a document it takes cannot
+/// become a refusal unseen.
+fn hold_the_refusals(tally: &Tally) {
+    use populations::{PAGELESS, REFUSED_OPEN, names};
+    gate_ratchet::population(
+        "documents that do not open",
+        names(&tally.refused_open),
+        &REFUSED_OPEN,
+    );
+    gate_ratchet::population("documents with no page", names(&tally.pageless), &PAGELESS);
+    gate_ratchet::population(
+        "documents `merge` refuses",
+        names(&tally.merge_refused),
+        &MERGE_REFUSED,
     );
 }
 

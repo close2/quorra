@@ -2515,7 +2515,7 @@ impl App {
         // file named, an embedded file §O.2.1's `ef` opened, a file §12.6.4.3 reached — or the
         // first, which is the only other document a prompt is put about (ADR 1332).
         if self.arrivals.is(document) {
-            self.open_arriving(Some(secret));
+            self.open_arriving(secret);
             return;
         }
         if document != crate::DOCUMENT {

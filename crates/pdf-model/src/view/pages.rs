@@ -564,9 +564,11 @@ impl CarriedPages {
         forms
             .entry(id)
             .or_insert_with(|| {
-                let form = crate::named_page::page_as_form(source, pages, id)?;
-                // The form's content is decoded here, so it is held beside the file's own bytes.
-                copies.hold(source, form.as_stream()?.data.len())?;
+                let object = source.get(id);
+                let dict = object.as_dict()?;
+                let page = crate::named_page::page_under(pages, id, dict);
+                let content = supplied_content(source, &page, copies)?;
+                let form = crate::named_page::form_showing(&page, dict, content)?;
                 crate::forms_data::carried(source, &form, copies)
             })
             .clone()
@@ -818,6 +820,23 @@ fn layered_page(
     Some(out)
 }
 
+/// The whole `/Contents` of a page of a supplied file, decoded and so held beside the file's own
+/// bytes; `None` where a part of it did not decode, or `copies` has no room for it.
+///
+/// Any number of pages may name one stream, so what is decoded is charged whether or not the page
+/// can be used, and once the supply's copies are cut no further page is decoded (ADR 9928).
+fn supplied_content(
+    source: &Document,
+    page: &crate::page::Page,
+    copies: &mut crate::forms_data::Copies,
+) -> Option<Vec<u8>> {
+    // Refused where the allowance is already cut.
+    copies.hold(source, 0)?;
+    let (content, issues) = page.content_with_report(source);
+    copies.hold(source, content.len())?;
+    issues.is_empty().then_some(content)
+}
+
 /// §12.7.8.3.3's template page from a second file, copied into a page this document can hold.
 ///
 /// **Every entry is the other producer's own or a clause's**, which is the test `CLAUDE.md`'s
@@ -840,20 +859,8 @@ fn carried_page(
 ) -> Option<Dictionary> {
     let object = source.get(id);
     let dict = object.as_dict()?;
-    // A name in the `/Pages` tree is a page of the page tree and inherits up its `/Parent`; a
-    // `/Templates` name "shall have no Parent" and inherits nothing — §12.7.7's own division,
-    // read the way `page_as_form` reads it.
-    let page = pages
-        .index_of(id)
-        .and_then(|index| pages.get(index))
-        // not a repair: a page not in the page tree is read as a detached page of this program's
-        //   own, not a value the file states.
-        .unwrap_or_else(|| pages.detached(dict));
-    let (content, issues) = page.content_with_report(source);
-    if !issues.is_empty() {
-        return None;
-    }
-    copies.hold(source, content.len())?;
+    let page = crate::named_page::page_under(pages, id, dict);
+    let content = supplied_content(source, &page, copies)?;
     let name = |bytes: &[u8]| Name::new(bytes);
     let rectangle = |edges: [f32; 4]| {
         Object::Array(

@@ -1625,7 +1625,7 @@ fn geospatial(document: &Document, dict: &Dictionary) -> Geospatial {
                 .get_key(dict, "Type")
                 .as_name()
                 .is_some_and(|name| name.as_bytes() == b"PROJCS"),
-            epsg: document.get_key(dict, "EPSG").as_integer(),
+            epsg: document.integer_key(dict, "EPSG"),
             wkt: match document.get_key(dict, "WKT") {
                 Object::String(bytes) => {
                     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -2005,8 +2005,8 @@ fn number_format(document: &Document, dict: &Dictionary) -> Option<NumberFormat>
             // Table 268 types `/D` a positive integer and gives an absent one its defaults, 100
             // and 16; a stated value that is no positive integer is read as absent, and logged.
             let stated = document.get_key(dict, "D");
-            let read = stated
-                .as_integer()
+            let read = document
+                .integer(&stated, pdf_syntax::Site::WholeFile)
                 .and_then(|value| u32::try_from(value).ok())
                 .filter(|value| *value > 0);
             if read.is_none() && !matches!(stated, Object::Null) {

@@ -575,6 +575,9 @@ impl ViewState {
     /// which a deleted head leaves nowhere to show. A reply to a reply goes too, followed on this
     /// page alone, where Table 172 puts every annotation of a thread.
     ///
+    /// **And its group goes with it**, whichever of the group was named (ADR 9912): §12.5.6.2 has
+    /// an operation on any annotation in a group act "on the entire group".
+    ///
     /// # Errors
     ///
     /// [`RearrangeRefusal`]: no page holds it, it is a popup or a widget, or it files a file
@@ -585,7 +588,26 @@ impl ViewState {
         annotation: ObjectId,
     ) -> Result<Vec<ObjectId>, RearrangeRefusal> {
         let (page, gone) = self.removal(document, annotation)?;
-        for id in &gone {
+        self.take_away(page, &gone);
+        Ok(gone)
+    }
+
+    /// [`Self::remove_annotation`] for an annotation an import puts another in the place of: what
+    /// answers it goes, and its group stays, since the one that arrives under its name is what
+    /// stands in the group (ADR 9912).
+    pub(super) fn replace_annotation(
+        &mut self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Result<Vec<ObjectId>, RearrangeRefusal> {
+        let (page, gone) = self.replacing(document, annotation)?;
+        self.take_away(page, &gone);
+        Ok(gone)
+    }
+
+    /// Forgets those of `gone` this session added and marks the others deleted from `page`.
+    fn take_away(&mut self, page: ObjectId, gone: &[ObjectId]) {
+        for id in gone {
             if let Some(at) = self.added.iter().position(|added| added.id == *id) {
                 self.added.remove(at);
             } else {
@@ -594,7 +616,6 @@ impl ViewState {
             self.moved.remove(id);
             self.retyped.remove(id);
         }
-        Ok(gone)
     }
 
     /// What [`Self::remove_annotation`] would delete, and the page it is on, asked without deleting
@@ -609,18 +630,41 @@ impl ViewState {
         document: &Document,
         annotation: ObjectId,
     ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
+        self.taking(document, annotation, Reach::Group)
+    }
+
+    /// What [`Self::replace_annotation`] would delete, asked without deleting anything.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::remove_annotation`]'s.
+    pub(super) fn replacing(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+    ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
+        self.taking(document, annotation, Reach::Itself)
+    }
+
+    /// The page `annotation` is on and what a deletion of it, or of its group, takes along.
+    fn taking(
+        &self,
+        document: &Document,
+        annotation: ObjectId,
+        reach: Reach,
+    ) -> Result<(ObjectId, Vec<ObjectId>), RearrangeRefusal> {
         let (page, dict) = self.located(document, annotation)?;
         match subtype(document, &dict).as_deref() {
             Some(b"Popup") => return Err(RearrangeRefusal::Popup),
             Some(b"Widget") => return Err(RearrangeRefusal::Widget),
             _ => {}
         }
-        let pages = crate::Pages::new(document);
-        let seen = pages
-            .index_of(page)
-            .and_then(|index| pages.get(index))
-            .map_or_default(|page| self.seen_on(document, &page));
-        let gone = taken_along(&seen, annotation);
+        let seen = self.seen_on_page(document, page);
+        let whole = match reach {
+            Reach::Itself => vec![annotation],
+            Reach::Group => group_of(document, &seen, annotation),
+        };
+        let gone = taken_along(document, &seen, whole);
         if gone
             .iter()
             .any(|id| self.filed.iter().any(|filed| filed.annotation == Some(*id)))
@@ -628,6 +672,15 @@ impl ViewState {
             return Err(RearrangeRefusal::Filed);
         }
         Ok((page, gone))
+    }
+
+    /// The annotations of the page `page` names, as this session shows them.
+    fn seen_on_page(&self, document: &Document, page: ObjectId) -> Vec<(ObjectId, Dictionary)> {
+        let pages = crate::Pages::new(document);
+        pages
+            .index_of(page)
+            .and_then(|index| pages.get(index))
+            .map_or_default(|page| self.seen_on(document, &page))
     }
 
     /// Moves an annotation by `by`, in the page's default user space: Table 166's `/Rect` and every
@@ -640,6 +693,9 @@ impl ViewState {
     /// constructed again. Table 167's bit 8 is what may forbid it, asked by the host
     /// ([`crate::restriction::locked_in_place`]). A popup may be moved on its own, which is moving
     /// its window; a markup annotation's window stays where its `/Rect` puts it.
+    ///
+    /// Every annotation of its group moves by the same distance, §12.5.6.2 having a movement of any
+    /// of them act "on the entire group" (ADR 9912).
     ///
     /// # Errors
     ///
@@ -654,8 +710,18 @@ impl ViewState {
         if let Some(refused) = self.move_refused(document, annotation, by) {
             return Err(refused);
         }
-        self.place(document, annotation, Placement::translation(by));
+        self.place_group(document, annotation, Placement::translation(by));
         Ok(())
+    }
+
+    /// [`Self::place`] for `annotation` and every other of its group.
+    fn place_group(&mut self, document: &Document, annotation: ObjectId, step: Placement) {
+        let seen = self
+            .located(document, annotation)
+            .map_or_default(|(page, _)| self.seen_on_page(document, page));
+        for member in group_of(document, &seen, annotation) {
+            self.place(document, member, step);
+        }
     }
 
     /// Composes `step` onto where `annotation` already is: an added annotation's dictionary is
@@ -684,6 +750,11 @@ impl ViewState {
     /// 167's bit 8 gates it as it gates a move ([`crate::restriction::locked_in_place`]); a widget
     /// is refused, its place being its form's.
     ///
+    /// The others of its group go through the map that takes this one's rectangle to `to`, so the
+    /// group is scaled as one drawing and keeps its proportions. §12.5.6.2 has the operation act
+    /// "on the entire group" and does not say what a size given to one member makes of the others;
+    /// this is the choice (ADR 9912).
+    ///
     /// # Errors
     ///
     /// [`RearrangeRefusal::NotOnAPage`], [`RearrangeRefusal::Widget`],
@@ -695,7 +766,7 @@ impl ViewState {
         to: [f32; 4],
     ) -> Result<(), RearrangeRefusal> {
         let step = self.resizing(document, annotation, to)?;
-        self.place(document, annotation, step);
+        self.place_group(document, annotation, step);
         Ok(())
     }
 
@@ -850,39 +921,106 @@ impl ViewState {
     }
 }
 
-/// `annotation` and every annotation of `seen` a deletion of it takes along, each once:
-/// those whose `/IRT` or `/Parent` names one already taken, and those one already taken names as
-/// its `/Popup`.
+/// How much of a group a deletion is of.
+#[derive(Clone, Copy)]
+enum Reach {
+    /// The annotation alone, with what answers it.
+    Itself,
+    /// Every annotation of its group, with what answers any of them.
+    Group,
+}
+
+/// `annotation` first, and every other annotation of `seen` in its group.
+///
+/// ISO 32000-2 §12.5.6.2:
+///
+/// > The group consists of a primary annotation, which shall not have an IRT entry, and one or
+/// > more subordinate annotations, which shall have an IRT entry that refers to the primary
+/// > annotation and an RT entry whose value is Group .
+///
+/// and
+///
+/// > Operations that manipulate any annotation in a group, such as movement, cut, and copy, shall
+/// > be treated by interactive PDF processors as acting on the entire group.
+///
+/// A file whose subordinate refers to another subordinate has written one chain where the clause
+/// has one primary, and the chain is followed as the one group it states. A reply — `/RT` of `R`,
+/// or none, which is `R` — is in no group by it, and neither is an annotation that is no markup
+/// annotation: both entries are Table 172's, which states them for those alone, so a widget that
+/// writes them is neither moved nor deleted with a comment. The page is read once and each link
+/// followed at most twice.
+fn group_of(
+    document: &Document,
+    seen: &[(ObjectId, Dictionary)],
+    annotation: ObjectId,
+) -> Vec<ObjectId> {
+    let on_the_page: HashSet<ObjectId> = seen
+        .iter()
+        .filter(|(_, dict)| crate::submission::is_markup(document, dict))
+        .map(|(id, _)| *id)
+        .collect();
+    let mut grouped: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for (id, dict) in seen {
+        let Some(with) = dict
+            .get("IRT")
+            .and_then(Object::as_reference)
+            .filter(|with| on_the_page.contains(with) && on_the_page.contains(id))
+        else {
+            continue;
+        };
+        if document
+            .get_key(dict, "RT")
+            .as_name()
+            .is_some_and(|name| name.as_bytes() == b"Group")
+        {
+            grouped.entry(with).or_default().push(*id);
+            grouped.entry(*id).or_default().push(with);
+        }
+    }
+    followed(vec![annotation], grouped)
+}
+
+/// `whole`, and every annotation of `seen` a deletion of it takes along, each once: the markup
+/// annotations whose `/IRT` names one already taken, those whose `/Parent` does, and those one
+/// already taken names as its `/Popup`.
 ///
 /// The page is read once into an index of what each annotation takes, and the index is followed
-/// from `annotation`, so the work is one step for each of those three entries however the thread is
+/// from `whole`, so the work is one step for each of those three entries however the thread is
 /// ordered in `/Annots`; a thread that goes round ends where it returns to one taken (ADR 9539).
-fn taken_along(seen: &[(ObjectId, Dictionary)], annotation: ObjectId) -> Vec<ObjectId> {
+fn taken_along(
+    document: &Document,
+    seen: &[(ObjectId, Dictionary)],
+    whole: Vec<ObjectId>,
+) -> Vec<ObjectId> {
     let on_the_page: HashSet<ObjectId> = seen.iter().map(|(id, _)| *id).collect();
     let mut followers: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
     for (id, dict) in seen {
         let named = |key: &str| dict.get(key).and_then(Object::as_reference);
-        for key in ["IRT", "Parent"] {
-            if let Some(owner) = named(key) {
-                followers.entry(owner).or_default().push(*id);
-            }
+        let answers = named("IRT").filter(|_| crate::submission::is_markup(document, dict));
+        for owner in [answers, named("Parent")].into_iter().flatten() {
+            followers.entry(owner).or_default().push(*id);
         }
         if let Some(window) = named("Popup").filter(|window| on_the_page.contains(window)) {
             followers.entry(*id).or_default().push(window);
         }
     }
-    let mut taken = HashSet::from([annotation]);
-    let mut gone = vec![annotation];
+    followed(whole, followers)
+}
+
+/// `from`, and everything `links` leads to from it, each once and in the order met.
+fn followed(from: Vec<ObjectId>, mut links: HashMap<ObjectId, Vec<ObjectId>>) -> Vec<ObjectId> {
+    let mut met: HashSet<ObjectId> = from.iter().copied().collect();
+    let mut order = from;
     let mut at = 0_usize;
-    while let Some(owner) = gone.get(at).copied() {
+    while let Some(id) = order.get(at).copied() {
         at = at.saturating_add(1);
-        for id in followers.remove(&owner).into_iter().flatten() {
-            if taken.insert(id) {
-                gone.push(id);
+        for next in links.remove(&id).into_iter().flatten() {
+            if met.insert(next) {
+                order.push(next);
             }
         }
     }
-    gone
+    order
 }
 
 /// Table 166's `/Subtype`, as its bytes.

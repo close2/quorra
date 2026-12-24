@@ -746,6 +746,13 @@ impl Host {
                 .and_then(std::num::NonZeroU16::new),
             sides,
             paper: Some(paper),
+            options: viewer_host::print_submission::PrintOption::carried(
+                job.options
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .map(|[name, value]| (name.as_str(), value.as_str())),
+            ),
             ..viewer_host::print_submission::JobTemplate::default()
         };
         // The name the job goes into the queue under: the window's title, which names the

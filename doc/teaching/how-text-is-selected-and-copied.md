@@ -488,7 +488,8 @@ and so is one the screen neither shows nor lets a person reach, by its §12.5.3 
 (ADR 9757).
 The walk is bounded, and §14.7.2 bounds nothing, so a page whose structure was read only up to one of
 this reader's bounds — its depth, its node count, an element's fan-out, a route from the page to its
-elements, the options its lists show, the rows counted before a continued table's own (ADRs 9761, 9762)
+elements, the options its lists show, the rows counted before a continued table's own, the text its
+fields say (ADRs 9761, 9762 and 9934)
 — or from the whole tree, because the parent tree and the `/K` chain disagree, says which in
 `PageStructure::cut`, and the page's status group tells the person (ADR 8974).
 A page with no structure to walk — untagged, or one its document's structure does not reach — has

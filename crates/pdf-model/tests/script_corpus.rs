@@ -294,12 +294,21 @@ fn write_golden(path: &Path, lines: &BTreeMap<String, Line>) {
     std::fs::write(path, text).expect("the golden file can be written beside its test");
 }
 
-/// What a walk found: the lines, how many documents did not open, and which panicked.
+/// Why a document that was walked has no line.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Unmeasured {
+    /// It did not open, or is over the size bound.
+    NotOpened,
+    /// No field of it states a script at one of the four sites.
+    NoScript,
+}
+
+/// What a walk found: the lines, the documents walked that have none, and which panicked.
 struct Walked {
     /// Every document in the gate, by key.
     measured: BTreeMap<String, Line>,
-    /// Documents that could not be opened or were over the size bound.
-    unopened: usize,
+    /// Every document walked that has no line, and why.
+    unmeasured: BTreeMap<String, Unmeasured>,
     /// Documents whose examination panicked.
     panicked: Vec<String>,
 }
@@ -321,7 +330,7 @@ fn walk(files: &[PathBuf], root: &Path) -> Walked {
         .collect();
     let mut walked = Walked {
         measured: BTreeMap::new(),
-        unopened: 0,
+        unmeasured: BTreeMap::new(),
         panicked: Vec::new(),
     };
     for (key, examined) in results {
@@ -329,8 +338,12 @@ fn walk(files: &[PathBuf], root: &Path) -> Walked {
             Ok(Examined::Held(line)) => {
                 walked.measured.insert(key, line);
             }
-            Ok(Examined::Unopened) => walked.unopened = walked.unopened.saturating_add(1),
-            Ok(Examined::Outside) => {}
+            Ok(Examined::Unopened) => {
+                walked.unmeasured.insert(key, Unmeasured::NotOpened);
+            }
+            Ok(Examined::Outside) => {
+                walked.unmeasured.insert(key, Unmeasured::NoScript);
+            }
             Err(()) => walked.panicked.push(key),
         }
     }
@@ -357,29 +370,60 @@ fn regenerate(path: &Path, measured: &BTreeMap<String, Line>) {
     write_golden(path, measured);
 }
 
-/// Every line on disk that differs from the one held, and how many are unheld and absent.
-fn compare(
-    held: &BTreeMap<String, Line>,
-    measured: &BTreeMap<String, Line>,
-) -> (Vec<String>, usize, usize) {
+/// Every document walked whose line is not the one held, and how many are unheld and absent.
+///
+/// The corpora differ between machines, so a held document this machine does not have is counted
+/// and let be. One that was walked and has no line has lost it, and is as much a change as a line
+/// that reads differently.
+fn compare(held: &BTreeMap<String, Line>, walked: &Walked) -> (Vec<String>, usize, usize) {
     let mut moved = Vec::new();
-    let mut unheld = 0_usize;
-    for (key, line) in measured {
-        match held.get(key) {
-            Some(was) if was == line => {}
-            Some(was) => moved.push(format!(
-                "{key}: {} -> {}",
-                was.to_columns(),
-                line.to_columns()
-            )),
-            None => unheld = unheld.saturating_add(1),
-        }
+    let mut absent = 0_usize;
+    for (key, was) in held {
+        let now = match (walked.measured.get(key), walked.unmeasured.get(key)) {
+            (Some(line), _) if line == was => continue,
+            (Some(line), _) => line.to_columns(),
+            (None, Some(Unmeasured::NotOpened)) => "does not open".to_owned(),
+            (None, Some(Unmeasured::NoScript)) => "no field script found".to_owned(),
+            (None, None) => {
+                absent = absent.saturating_add(1);
+                continue;
+            }
+        };
+        moved.push(format!("{key}: {} -> {now}", was.to_columns()));
     }
-    let absent = held
+    let unheld = walked
+        .measured
         .keys()
-        .filter(|key| !measured.contains_key(*key))
+        .filter(|key| !held.contains_key(*key))
         .count();
     (moved, unheld, absent)
+}
+
+/// A held document that was walked and has no line any more is named, whichever way it was lost;
+/// one this machine does not have is counted.
+#[test]
+fn a_held_document_that_lost_its_line_is_a_change() {
+    let line = || Line::parse("1\t1\t0\t0\t0\t00").expect("a line of six columns");
+    let held = ["kept", "shut", "silent", "elsewhere"]
+        .map(|key| (key.to_owned(), line()))
+        .into_iter()
+        .collect();
+    let walked = Walked {
+        measured: BTreeMap::from([("kept".to_owned(), line()), ("new".to_owned(), line())]),
+        unmeasured: BTreeMap::from([
+            ("shut".to_owned(), Unmeasured::NotOpened),
+            ("silent".to_owned(), Unmeasured::NoScript),
+            ("never held".to_owned(), Unmeasured::NotOpened),
+        ]),
+        panicked: Vec::new(),
+    };
+    let (moved, unheld, absent) = compare(&held, &walked);
+    let named: Vec<&str> = moved
+        .iter()
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(named, ["shut", "silent"], "{moved:?}");
+    assert_eq!((unheld, absent), (1, 1));
 }
 
 #[test]
@@ -400,7 +444,11 @@ fn every_scripted_field_displays_what_it_displayed_when_held() {
         } else {
             ""
         },
-        walked.unopened,
+        walked
+            .unmeasured
+            .values()
+            .filter(|why| **why == Unmeasured::NotOpened)
+            .count(),
         measured.len(),
         sum(|line| line.run),
         sum(|line| line.not_run),
@@ -430,7 +478,7 @@ fn every_scripted_field_displays_what_it_displayed_when_held() {
             path.display()
         );
     };
-    let (moved, unheld, absent) = compare(&held, measured);
+    let (moved, unheld, absent) = compare(&held, &walked);
     println!(
         "{} held, {unheld} on disk and unheld, {absent} held and not on disk, {} moved; {} s",
         held.len(),
@@ -439,7 +487,7 @@ fn every_scripted_field_displays_what_it_displayed_when_held() {
     );
     assert!(
         moved.is_empty(),
-        "{} document(s) display different values from the ones held:\n{}",
+        "{} document(s) no longer display what is held of them:\n{}",
         moved.len(),
         moved.join("\n")
     );

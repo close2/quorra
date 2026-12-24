@@ -330,5 +330,5 @@ fn an_archive_to_pdf_a_2_takes_a_part_two_claim() {
 #[ignore = "needs the PDF/UA samples tools/places.sh names PDF_UA_SAMPLES, and veraPDF on PATH"]
 fn every_conversion_over_the_pdf_ua_corpus_keeps_the_claim_or_names_the_loss() {
     require_the_sandbox();
-    shared::walk(&operations(), run_naming_rewrites, false);
+    shared::walk(&operations(), run_naming_rewrites, false, None);
 }

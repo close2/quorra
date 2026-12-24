@@ -943,3 +943,272 @@ fn pages_of_a_supplied_file_share_its_copies() {
     });
     outcome.assert_within_bounds();
 }
+
+/// A megabyte of text string that comes to nothing: §7.9.2.2.2's language escape sequences, one
+/// after another, behind §7.9.2.2.1's UTF-8 marker. Each states a language and is no character of
+/// the text.
+fn text_of_escapes_alone() -> Vec<u8> {
+    let mut text = b"\xEF\xBB\xBF".to_vec();
+    while text.len() < 1 << 20 {
+        text.extend_from_slice(b"\x1Ben\x1B");
+    }
+    text
+}
+
+/// [`text_of_escapes_alone`] as a literal string of a file, or as the data of a stream.
+fn escapes_as(stream: bool) -> Vec<u8> {
+    let text = text_of_escapes_alone();
+    if stream {
+        let mut object = format!("<< /Length {} >>\nstream\n", text.len()).into_bytes();
+        object.extend_from_slice(&text);
+        object.extend_from_slice(b"\nendstream");
+        object
+    } else {
+        [b"(".as_slice(), &text, b")"].concat()
+    }
+}
+
+/// **A text is charged for what it is decoded from.** A thousand fields each naming one megabyte
+/// of escape sequences as its rich text: each
+/// decodes the megabyte and holds nothing, so a charge of what is held is no charge and the file
+/// buys a gibibyte of decoding with a thousand short fields. The one cut is the count: the file's
+/// copies ran out, which they do only where the bytes were charged (ADR 9928).
+#[test]
+fn text_that_decodes_to_nothing_is_charged_for_its_bytes() {
+    text_that_decodes_to_nothing("/RV 3 0 R", false);
+}
+
+/// The same, where the rich text is a stream.
+#[test]
+fn a_stream_of_text_that_decodes_to_nothing_is_charged_for_its_bytes() {
+    text_that_decodes_to_nothing("/RV 3 0 R", true);
+}
+
+/// The same, where the text is the name of a page an appearance is taken from.
+#[test]
+fn a_page_name_that_decodes_to_nothing_is_charged_for_its_bytes() {
+    text_that_decodes_to_nothing("/APRef << /N << /Name 3 0 R >> >>", false);
+}
+
+/// Reads a file of a thousand fields stating `entry`, whose object 3 is a megabyte of escape
+/// sequences, as a stream where `stream` says so.
+#[expect(
+    clippy::expect_used,
+    reason = "test code: a fixture that does not open is a failure"
+)]
+fn text_that_decodes_to_nothing(entry: &'static str, stream: bool) {
+    const FIELDS: usize = 1000;
+    let outcome = hostile_shapes::in_a_child(counted(), move || {
+        let objects = vec![
+            b"<< /FDF << /Fields 2 0 R >> >>".to_vec(),
+            format!("[{}]", format!("<< /T (x) {entry} >> ").repeat(FIELDS)).into_bytes(),
+            escapes_as(stream),
+        ];
+        let document = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the file opens");
+        let data = pdf_model::forms_data::FormsData::read(&document).expect("an FDF file");
+        assert_eq!(data.fields.len(), FIELDS, "every field is listed");
+        let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["model/fdf-copied-bytes"]);
+    });
+    outcome.assert_within_bounds();
+}
+
+/// The same for the page names of a file's templates, which are charged to the file's text as its
+/// fields' names are: a thousand templates naming one megabyte stop at 16 MiB of it, and the cut
+/// is named.
+#[test]
+fn template_page_names_are_charged_to_the_files_text() {
+    const TEMPLATES: usize = 1000;
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let template = "<< /TRef << /Name 2 0 R >> >> ";
+        let objects = vec![
+            format!(
+                "<< /FDF << /Pages [<< /Templates [{}] >>] >> >>",
+                template.repeat(TEMPLATES)
+            )
+            .into_bytes(),
+            format!("({})", "a".repeat(1 << 20)).into_bytes(),
+        ];
+        let document = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the file opens");
+        let data = pdf_model::forms_data::FormsData::read(&document).expect("an FDF file");
+        assert_eq!(data.pages[0].templates.len(), 16, "16 MiB of names");
+        let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["model/fdf-text-bytes"]);
+    });
+    outcome.assert_within_bounds();
+}
+
+/// A supplied page that cannot be used costs what it was decoded from. Two hundred template pages
+/// name one megabyte of content and, after it, a stream no filter here decodes, so each page is
+/// refused for content it lacks once the megabyte has been decoded for it. The supply's copies run
+/// out, and no page past them is decoded.
+#[test]
+fn a_supplied_page_refused_for_its_content_is_charged_for_what_was_decoded() {
+    const PAGES: usize = 200;
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let document = pdf_syntax::Document::open(hostile_shapes::file(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+            ],
+            1,
+            "",
+        ))
+        .expect("the document opens");
+        let mut names = String::new();
+        let mut templates = String::new();
+        for index in 0..PAGES {
+            let _ = write!(names, "(p{index:03}) {} 0 R ", 6 + index);
+            let _ = write!(
+                templates,
+                "<< /Templates [<< /TRef << /F (lib.pdf) /Name (p{index:03}) >> >>] >> "
+            );
+        }
+        let content = " ".repeat(1 << 20);
+        let mut objects = vec![
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Names << /Templates << /Names [{names}] >> >> >>"
+            )
+            .into_bytes(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            )
+            .into_bytes(),
+            b"<< /Length 1 /Filter /NoSuchFilter >>\nstream\nx\nendstream".to_vec(),
+        ];
+        for _ in 0..PAGES {
+            objects.push(
+                b"<< /Type /Template /MediaBox [0 0 100 100] /Contents [4 0 R 5 0 R] >>".to_vec(),
+            );
+        }
+        let library = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the library opens");
+        let file = pdf_syntax::Document::open(hostile_shapes::file(
+            &[format!("<< /FDF << /Pages [{templates}] >> >>").into_bytes()],
+            1,
+            "",
+        ))
+        .expect("the file opens");
+        let data = pdf_model::forms_data::FormsData::read(&file).expect("an FDF file");
+        let mut view = pdf_model::view::ViewState::of(&document);
+        view.import(&document, &data);
+        let supplied = view.supply_named_pages(&document, "lib.pdf", &library);
+        assert_eq!((supplied.pages, supplied.refused.len()), (0, PAGES));
+        let cuts: Vec<_> = library.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["model/fdf-copied-bytes"]);
+    });
+    outcome.assert_within_bounds();
+}
+
+/// A stream of 300 MiB of spaces after `text`, held in a few hundred kilobytes: more than a child
+/// may hold decoded, and less than the reader's own limit for one stream.
+#[expect(
+    clippy::expect_used,
+    reason = "test code: writing to a vector does not fail"
+)]
+fn a_stream_of_much_space(text: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut deflated = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    deflated.write_all(text).expect("the text is written");
+    let spaces = vec![b' '; 1 << 16];
+    for _ in 0..(300 << 20) / spaces.len() {
+        deflated.write_all(&spaces).expect("the spaces are written");
+    }
+    let data = deflated.finish().expect("the stream is written");
+    let mut object = format!(
+        "<< /Type /EmbeddedFile /Filter /FlateDecode /Length {} >>\nstream\n",
+        data.len()
+    )
+    .into_bytes();
+    object.extend_from_slice(&data);
+    object.extend_from_slice(b"\nendstream");
+    object
+}
+
+/// **A stream is decoded no further than what it may be charged.** One embedded forms data file and
+/// one script before the import, each a stream of 300 MiB in a few hundred kilobytes: neither is
+/// held whole to be refused by its length afterwards, and each is named (ADR 9928).
+#[test]
+fn an_embedded_file_and_a_script_are_decoded_no_further_than_they_may_be_long() {
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let objects = vec![
+            b"<< /FDF << /Fields [<< /T (a) /V (x) >>] /JavaScript << /Before 3 0 R >> \
+              /EmbeddedFDFs [<< /Type /Filespec /F (in.fdf) /EF << /F 2 0 R >> >>] >> >>"
+                .to_vec(),
+            a_stream_of_much_space(b"%FDF-1.2\n"),
+            a_stream_of_much_space(b"ran();"),
+        ];
+        let document = pdf_syntax::Document::open(hostile_shapes::file(&objects, 1, ""))
+            .expect("the file opens");
+        let data = pdf_model::forms_data::FormsData::read(&document).expect("an FDF file");
+        assert_eq!(data.fields.len(), 1, "the file's own field is read");
+        assert_eq!(data.embedded.len(), 0, "the long one is not read");
+        let named = |entry: &str| data.owed.iter().any(|line| line.contains(entry));
+        assert!(named("/JavaScript"), "{:?}", data.owed);
+        let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert_eq!(cuts, ["model/fdf-embedded-bytes"]);
+    });
+    outcome.assert_within_bounds();
+}
+
+/// A runner that runs nothing, so that a script is read for it.
+#[derive(Debug)]
+struct Idle;
+
+impl pdf_model::view::ScriptRunner for Idle {
+    fn run(&self, _event: &pdf_model::view::ScriptEvent<'_>) -> pdf_model::view::ScriptResult {
+        pdf_model::view::ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: Vec::new(),
+            report: Vec::new(),
+        }
+    }
+}
+
+/// The same of a field's own script, which a commit asks for: read as one call of the library where
+/// no scripts run, and as text for the runner where they do.
+#[test]
+fn a_fields_script_is_decoded_no_further_than_a_script_may_be_long() {
+    let outcome = hostile_shapes::in_a_child(counted(), || {
+        let document = pdf_syntax::Document::open(hostile_shapes::file(
+            &[
+                b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>".to_vec(),
+                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>".to_vec(),
+                b"<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /Rect [0 0 50 10] /P 3 0 R \
+                  /AA << /V << /S /JavaScript /JS 5 0 R >> >> >>"
+                    .to_vec(),
+                a_stream_of_much_space(b"ran();"),
+            ],
+            1,
+            "",
+        ))
+        .expect("the document opens");
+        let runner = std::sync::Arc::new(Idle) as std::sync::Arc<dyn pdf_model::view::ScriptRunner>;
+        for runner in [None, Some(runner)] {
+            let mut view = pdf_model::view::ViewState::of(&document);
+            view.run_scripts_with(runner);
+            view.set_field(
+                &document,
+                "a",
+                &pdf_model::view::Entered::Text("typed".to_owned()),
+            );
+            view.commit_field(&document, "a");
+            let said = view.script_reports();
+            assert!(
+                said.iter()
+                    .any(|line| line.contains("a script this tier does not run")),
+                "{said:?}"
+            );
+        }
+    });
+    outcome.assert_within_bounds();
+}

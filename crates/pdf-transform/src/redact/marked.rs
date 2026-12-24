@@ -80,7 +80,7 @@ pub(super) struct Reached {
 }
 
 /// The top-level entries of the inline dictionary that starts at `start`: each key, its byte
-/// range, and its value where that is an integer.
+/// range, and its value where that is an integer or spells one.
 fn entries(content: &[u8], start: usize) -> Vec<(Vec<u8>, usize, usize, Option<i64>)> {
     let mut lexer = Lexer::at(content, start);
     if lexer.next_token() != Some(Token::DictOpen) {
@@ -96,6 +96,8 @@ fn entries(content: &[u8], start: usize) -> Vec<(Vec<u8>, usize, usize, Option<i
         lexer.skip_whitespace();
         let integer = match lexer.next_token() {
             Some(Token::Integer(value)) => Some(value),
+            // The integer a real spells, as the reader reads the entry (ADR 9716).
+            Some(Token::Real(value)) => Object::Real(value).as_integral(),
             Some(Token::ArrayOpen) => {
                 collect_array(&mut lexer);
                 None
@@ -175,7 +177,7 @@ impl Walk<'_> {
                     .as_dict()
                     .map(|table| self.document.get_key(table, &String::from_utf8_lossy(name)));
                 if let Some(list) = list.as_ref().and_then(Object::as_dict) {
-                    open.mcid = self.document.get_key(list, "MCID").as_integer();
+                    open.mcid = self.document.integer_key(list, "MCID");
                     open.named_describes = list.iter().any(|(key, value)| {
                         DESCRIBING.contains(&key.as_bytes()) && *value != Object::Null
                     });

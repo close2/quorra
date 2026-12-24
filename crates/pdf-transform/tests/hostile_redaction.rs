@@ -190,14 +190,14 @@ fn a_form_drawn_twice_seventeen_deep_is_refused_by_the_walk_s_bound() {
 }
 
 /// W06: a form under the region shared with page 2, so page 1 is given a private copy, and page
-/// 1's `/Resources` naming `/Junk`, sixteen arrays each naming the next twice, the last the form —
-/// 2^16 paths to the form over sixteen objects, shallow enough that the old search's depth still
-/// found it. Each object that reaches the form is copied once, so the output is a few kilobytes,
-/// not 2^16 copies.
+/// 1's `/Resources` naming `/Junk`, twenty-eight arrays each naming the next twice, the last the
+/// form — 2^28 paths to the form over twenty-eight objects. What reaches the form is found by
+/// entering each object once, where a search along every path is past the processor bound; and
+/// each object that reaches it is copied once, so the output is a few kilobytes.
 #[test]
 fn a_graph_whose_paths_multiply_is_copied_once_an_object() {
-    const LEVELS: usize = 16;
-    // The form is object 6, drawing object 7, which paints; the arrays are objects 8 to 23, each
+    const LEVELS: usize = 28;
+    // The form is object 6, drawing object 7, which paints; the arrays are objects 8 to 35, each
     // naming the next, the last the form.
     let mut extras = vec![
         form("<< /XObject << /G 7 0 R >> >>", "/G Do"),
@@ -219,7 +219,7 @@ fn a_graph_whose_paths_multiply_is_copied_once_an_object() {
         assert!(!out.is_empty(), "the redaction writes");
         assert!(
             out.len() < 64 << 10,
-            "{} bytes written for a file of twenty-six objects",
+            "{} bytes written for a file of some forty objects",
             out.len()
         );
     });

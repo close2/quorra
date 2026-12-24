@@ -1945,6 +1945,13 @@ fn cut_notes(cut: viewer_core::StructureCut) -> Vec<String> {
             viewer_core::StructureCut::COUNTED
         ));
     }
+    if cut.field_text {
+        notes.push(format!(
+            "the form fields on this page hold more than {} bytes of text between them, and what \
+             comes after that is not read out",
+            viewer_core::StructureCut::FIELD_TEXT
+        ));
+    }
     notes
 }
 

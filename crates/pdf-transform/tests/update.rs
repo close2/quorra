@@ -1132,16 +1132,22 @@ fn every_referrer_to_a_deleted_page_is_counted_by_kind() {
         assert!(line.contains(kind), "{kind:?} in {line:?}");
     }
     let after = read(&updated);
-    let outline = after.get_key_of(
-        pdf_syntax::object::ObjectId {
-            number: 9,
-            generation: 0,
-        },
-        "First",
-    );
-    assert!(
-        outline.is_some(),
+    let object = |number| pdf_syntax::object::ObjectId {
+        number,
+        generation: 0,
+    };
+    let outline = after.get(object(9));
+    assert_eq!(
+        outline.as_dict().and_then(|dict| dict.get("First")),
+        Some(&pdf_syntax::Object::Reference(object(10))),
         "the outline item keeps its place: deleting it would rebuild the producer's chain"
+    );
+    assert_eq!(
+        after
+            .get_key_of(object(10), "Title")
+            .and_then(|title| title.as_string().map(<[u8]>::to_vec)),
+        Some(b"Three".to_vec()),
+        "and its heading"
     );
 }
 

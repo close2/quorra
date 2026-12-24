@@ -21,6 +21,8 @@ mod type3;
 mod word_gaps;
 
 pub(super) use accounts::FontAccounts;
+#[cfg(test)]
+pub(super) use accounts::tests::read_stated_font;
 pub(super) use readback::{RecordsMark, Replacement};
 pub(super) use word_gaps::WordGaps;
 

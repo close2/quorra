@@ -210,7 +210,7 @@ impl Carry {
             let Some(document) = host.source(at) else {
                 return Ok(Outcome::Dropped);
             };
-            document.resolve(child)
+            super::resolved_kid(document, child)
         };
         match &resolved {
             // §14.7.5.2's second form: "[a]n integer that specifies the marked-content

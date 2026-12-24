@@ -238,7 +238,7 @@ pub fn count_of(document: &Document, node: ObjectId) -> i64 {
     let stated = document
         .get_key_of(node, "Count")
         .map(|count| document.resolve(&count))
-        .and_then(|count| count.as_integer());
+        .and_then(|count| document.integer(&count, pdf_syntax::Site::WholeFile));
     let children = document
         .get_key_of(node, "Kids")
         .map(|kids| document.resolve(&kids))

@@ -718,7 +718,7 @@ fn schema(document: &Document, dict: &Dictionary) -> BTreeMap<String, Field> {
                         Object::String(bytes) => pdf_syntax::text_string(&bytes),
                         _ => String::new(),
                     },
-                    order: document.get_key(field, "O").as_integer(),
+                    order: document.integer_key(field, "O"),
                     visible: !matches!(document.get_key(field, "V"), Object::Boolean(false)),
                     editable: matches!(document.get_key(field, "E"), Object::Boolean(true)),
                 },
@@ -951,8 +951,7 @@ fn folder(
     // Table 159 makes `/ID` "(Required; PDF 2.0) A non-negative integer": a folder without one
     // is read as folder 0, and logged as `COLLECTION_ENTRY_UNUSABLE`.
     let id = document
-        .get_key(dict, "ID")
-        .as_integer()
+        .integer_key(dict, "ID")
         .and_then(|id| u32::try_from(id).ok())
         .unwrap_or_else(|| {
             collection_entry_unusable(document);

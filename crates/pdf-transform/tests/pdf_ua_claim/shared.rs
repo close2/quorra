@@ -436,6 +436,17 @@ fn reason(unshown: &Unshown) -> String {
     }
 }
 
+/// What a walk holds of the inputs its operations write nothing for, so that an operation that stops
+/// working over these documents is a failure and not a refusal among others.
+#[derive(Clone, Copy)]
+pub(crate) struct Declining<'a> {
+    /// Whether the input holds nothing for the operation to act on, read from the input and never
+    /// from what the operation said.
+    pub(crate) nothing_to_do: fn(&str, &Document) -> bool,
+    /// Every other pair of an operation and an input it declines, as `operation: input`.
+    pub(crate) named: &'a [&'a str],
+}
+
 /// What one operation did with one input, before veraPDF reads what was kept.
 enum Seen {
     /// A refusal, which writes no file and so no claim, and what it said.
@@ -461,7 +472,8 @@ enum Seen {
 /// walked: what neither reading agrees meets the part is not a witness of keeping it.
 ///
 /// `operations` are the verbs a crate's walk runs each input through, by `run`; the seam's walk
-/// also writes ADR 4219's whole copy (`with_fresh_copy`). `tools/state.sh writer` runs both crates'
+/// also writes ADR 4219's whole copy (`with_fresh_copy`). `declining` is what the walk holds of the
+/// refusals, `None` where the crate's walk holds none. `tools/state.sh writer` runs both crates'
 /// walks (`doc/todo/02` section 2); each names what it lacks and passes where the samples or
 /// veraPDF are not on the machine.
 #[expect(
@@ -475,6 +487,7 @@ pub(crate) fn walk<J: Sync>(
     operations: &[(&'static str, J, bool)],
     run: impl Fn(&[u8], &J, bool) -> Result<Ran, Refusal> + Sync,
     with_fresh_copy: bool,
+    declining: Option<Declining<'_>>,
 ) {
     let Some(root) = samples() else {
         println!("pdf-ua-corpus: {SAMPLES_VARIABLE} names no directory here; nothing to walk");
@@ -765,6 +778,31 @@ pub(crate) fn walk<J: Sync>(
         for line in &tally.inputs {
             println!("pdf-ua-corpus: {operation}: {line}");
         }
+    }
+    if let Some(declining) = declining {
+        let read: BTreeMap<String, Document> = walked
+            .into_iter()
+            .filter_map(|(path, _, bytes)| {
+                let named = path
+                    .strip_prefix(&root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                Some((named, Document::open(bytes).ok()?))
+            })
+            .collect();
+        let found = census.iter().flat_map(|(operation, tally)| {
+            tally
+                .refused
+                .values()
+                .flatten()
+                .filter(|input| {
+                    read.get(*input)
+                        .is_none_or(|document| !(declining.nothing_to_do)(operation, document))
+                })
+                .map(move |input| format!("{operation}: {input}"))
+        });
+        gate_ratchet::population("operations that declined an input", found, declining.named);
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }

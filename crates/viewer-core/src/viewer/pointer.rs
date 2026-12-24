@@ -713,7 +713,7 @@ fn is_push_button(document: &pdf_syntax::Document, annotation: ObjectId) -> bool
                 .map(|name| name.as_bytes() == b"Btn");
         }
         if flags.is_none() {
-            flags = document.get_key(dict, "Ff").as_integer();
+            flags = document.integer_key(dict, "Ff");
         }
         if field_type.is_some() && flags.is_some() {
             break;

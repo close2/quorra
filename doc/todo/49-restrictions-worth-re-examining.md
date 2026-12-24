@@ -211,17 +211,13 @@ change to *what* is bounded, and both need the argument before the code.
   rather than a wrong one. **And a chain of nested patterns is the same shape one level up**
   (ADR 0793): a cell filling with another pattern tiles nine cells of the inner tiling — the span
   takes a neighbour each side even for a fill inside one cell — so the chain is 9ⁿ commands, and
-  `examples/form_depth_cost --pattern --write 8` is 8 503 056 commands and **2 GiB** before
-  `MAX_OPERATIONS` stops it at four million operators; twelve deep fails its allocation past
-  4 GiB. The count that stops it is right and the cost of the count is two gibibytes, which is
-  this item's sentence with a witness a few kilobytes long. **The corpus has one**:
+  `examples/form_depth_cost --pattern --write 8` is 8 503 056 commands, and a deeper one is stopped by
+  `MAX_LIST_BYTES` at 2 GiB of list, with a report, from a file a few kilobytes long. **The corpus has one**:
   `ContentStreamCycleType3insideType3.pdf` cycles through a tiling cell, and every copy of the cell
   carries its clip, which no count of operators sees — 3.93 million commands and 2.05 million
   clips, a 1.8 GiB peak, and 3.16 GiB in the `page` fuzz target, which keeps two interpretations
-  alive. **`MAX_LIST_BYTES` bounds it in its own unit** (ADR 1507): 512 MiB of display list per
-  interpretation, charged as commands, copies and clips are made, 2.4 times the largest list a
-  first page of 90 150 builds inside every other bound (`examples/display_list_census`), and
-  moving no refusal a page of the five corpora had. The cycle now stops at 0.81 GiB and 2.4 s. What the bound is really for is the *loop* — an empty cell at 0.89 µs
+  alive. **`MAX_LIST_BYTES` bounds it in its own unit** (ADRs 1507, 1810): 2 GiB of display list
+  per interpretation, charged as commands, copies and clips are made. What the bound is really for is the *loop* — an empty cell at 0.89 µs
   a tile is four days at the trip count a file may state — so the shape wanted is a budget over
   cells replayed *and* operators executed, checked as the loop runs, with the same refusal by
   name at the end. The empty-cell measurement is the one that says the count cannot simply be

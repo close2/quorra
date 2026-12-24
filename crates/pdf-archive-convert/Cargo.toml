@@ -46,6 +46,9 @@ pdf-sandbox.workspace = true
 pdf-jpx-write.workspace = true
 
 [dev-dependencies]
+# `tests/pdf_ua_claim.rs` shares its walk with `pdf-transform`'s, which holds what it declines by
+# name through this crate.
+gate-ratchet.workspace = true
 # The corpus walk runs each input on a thread of its own, sized by the pool (`tests/archive_corpus.rs`).
 rayon.workspace = true
 # `tests/encrypted_sources.rs` writes an RC4 source by §7.6.4's algorithms, which the serializer

@@ -46,8 +46,10 @@ fn the_window_holds_no_dead_field_and_reads_no_document_as_markup() {
 /// combo boxes (Table 233 bit 18) — `country` over `/Opt [(a) (b)]` with no value; `city`, with bit
 /// 19's text box, over the same options and holding `z`, which is neither; `title`, whose first
 /// option has an empty label — then a multi-line text field (Table 231 bit 13), a drop-down and a
-/// list box, each holding 5 under a Table 199 `/V` that refuses a value outside 5 to 10; and a
-/// multi-line field whose lines end with carriage returns.
+/// list box, each holding 5 under a Table 199 `/V` that refuses a value outside 5 to 10; a
+/// multi-line field whose lines end with carriage returns; and a one-line and a multi-line field
+/// whose value is past their `/MaxLen`; and a drop-down holding `z`, which is none of its
+/// options.
 fn choices_form() -> Vec<u8> {
     let widget = "/Type /Annot /Subtype /Widget /P 3 0 R /DA (/Helv 12 Tf 0 g)";
     let refuses = "/V (5) /AA << /V << /S /JavaScript /JS \
@@ -60,10 +62,10 @@ fn choices_form() -> Vec<u8> {
     };
     written(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R \
-         11 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
+         11 0 R 12 0 R 13 0 R 14 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] \
-         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>",
+         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R] >>",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         &field("/FT /Ch /Ff 131072 /T (country) /Opt [(a) (b)]", 350),
         &field("/FT /Ch /Ff 393216 /T (city) /Opt [(a) (b)] /V (z)", 300),
@@ -78,6 +80,15 @@ fn choices_form() -> Vec<u8> {
             100,
         ),
         &field("/FT /Tx /Ff 4096 /T (lines) /V (one\\rtwo\\rthree)", 50),
+        &field("/FT /Tx /T (code) /MaxLen 4 /V (abcdefgh)", 5),
+        &format!(
+            "<< {widget} /FT /Tx /Ff 4096 /T (note) /MaxLen 4 /V (abc\\rdefg) \
+                  /Rect [230 5 390 90] >>"
+        ),
+        &format!(
+            "<< {widget} /FT /Ch /Ff 131072 /T (size) /Opt [(a) (b)] /V (z) \
+             /Rect [230 100 390 140] >>"
+        ),
     ])
 }
 

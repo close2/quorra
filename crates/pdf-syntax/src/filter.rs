@@ -381,7 +381,7 @@ impl ChainBudget {
 /// §7.4.4.4's predictor as one stage's Table 8 parameters state it, every value checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Prediction {
-    /// Table 10's code: 2 for TIFF, 10 to 15 for PNG.
+    /// Table 10's code: 2 for TIFF, 10 or more for PNG.
     predictor: i64,
     /// `/Colors`, at least one.
     colors: usize,
@@ -400,8 +400,8 @@ pub(crate) struct Prediction {
 /// parameters of any other stage is read by nothing, rather than run over that stage's output.
 ///
 /// **Every entry is checked against Table 8, and one it does not admit is refused by name**
-/// ([`FilterRefusal::Parameter`], ADR 3273): `/Predictor` is an integer Table 10 lists (1, 2,
-/// 10 to 15); `/Colors` is "1 or greater"; `/BitsPerComponent`'s "Valid values are 1, 2, 4, 8,
+/// ([`FilterRefusal::Parameter`], ADR 3273): `/Predictor` is 1, 2, or 10 or more (ADR 9910);
+/// `/Colors` is "1 or greater"; `/BitsPerComponent`'s "Valid values are 1, 2, 4, 8,
 /// and (PDF 1.5) 16"; `/Columns` is "\[t]he number of samples in each row", which a row of none
 /// is not. The last three "\[m]ay be used only if Predictor is greater than 1", so they are read
 /// only then. An absent entry is Table 8's default; a present one is the file's statement, and
@@ -423,7 +423,7 @@ pub(crate) fn prediction(
     let predictor = table_8_integer(parms, "Predictor", 1)?;
     match predictor {
         1 => return Ok(None),
-        2 | 10..=15 => {}
+        2 | 10.. => {}
         _ => return Err(FilterRefusal::Parameter { key: "Predictor" }),
     }
     // not a repair: a Table 8 parameter below one is refused by name, not replaced by a default.
@@ -507,12 +507,14 @@ pub fn apply_predictor(
         return None;
     }
 
-    // 2 is the TIFF predictor; 10..=15 are the PNG filters, which are selected per row by
-    // a leading byte, so the declared value only says "PNG" and is otherwise unused.
+    // 2 is the TIFF predictor. The PNG filters are selected per row by a leading byte, so the
+    // declared value only says "PNG" and is otherwise unused: "a Predictor value greater than or
+    // equal to 10 shall indicate that a PNG predictor is in use", which a value past Table 10's
+    // last, 15, does too (ADR 9910).
     if predictor == 2 {
         return tiff_predictor(data, (colors, columns), bits, row_len);
     }
-    if !(10..=15).contains(&predictor) {
+    if predictor < 10 {
         return None;
     }
 

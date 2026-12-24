@@ -6,7 +6,7 @@
 //! signature's name, so §12.7.6.3's reset, §12.7.6.4's import and §12.7.8's answer to a submission
 //! are each declined there out loud, while the current revision performs them. The fixture is two
 //! revisions: the first holds a text field whose `/V` is `Signed`, a push button whose `/A` is a
-//! reset of every field, and a signature whose `/ByteRange` covers it; the second, an incremental
+//! reset of every field, a second whose `/A` imports a file, and a signature whose `/ByteRange` covers it; the second, an incremental
 //! update, restates the text field with `/V (Changed)`. Whether the signature verifies is not this
 //! test's subject.
 
@@ -15,14 +15,18 @@
     reason = "a test asserts; a failed assertion is the point"
 )]
 
-use viewer_core::{Answer, Answered, Command, DocumentId, Event, PointerAction, Query, Viewer};
+use viewer_core::{
+    Answer, Answered, Command, DocumentId, Event, PointerAction, Purpose, Query, Viewer,
+};
 
 /// The two-revision document.
 const CURRENT: DocumentId = DocumentId(1);
 /// The view of its signed revision.
 const AS_SIGNED: DocumentId = DocumentId(2);
 /// The reset button's `/Rect`, on a page 200 high.
-const BUTTON: [f32; 4] = [20.0, 20.0, 80.0, 50.0];
+const RESET: [f32; 4] = [20.0, 20.0, 80.0, 50.0];
+/// The import button's.
+const IMPORT: [f32; 4] = [120.0, 20.0, 180.0, 50.0];
 
 /// A text field `name`, object 8, stating `value`.
 fn text_field(value: &str) -> String {
@@ -37,12 +41,12 @@ fn two_revisions() -> Vec<u8> {
     let content = "BT /F1 12 Tf 20 100 Td (Form) Tj ET";
     let contents_hex = "0".repeat(64);
     let objects = [
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 8 0 R 9 0 R] /SigFlags 3 \
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 8 0 R 9 0 R 10 0 R] /SigFlags 3 \
          /DA (/F1 12 Tf 0 g) /DR << /Font << /F1 7 0 R >> >> >> >>"
             .to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
-         /Resources << /Font << /F1 7 0 R >> >> /Annots [5 0 R 8 0 R 9 0 R] >>"
+         /Resources << /Font << /F1 7 0 R >> >> /Annots [5 0 R 8 0 R 9 0 R 10 0 R] >>"
             .to_owned(),
         format!(
             "<< /Length {} >>\nstream\n{content}\nendstream",
@@ -60,6 +64,9 @@ fn two_revisions() -> Vec<u8> {
         text_field("Signed"),
         "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (reset) /P 3 0 R /F 4 \
          /Rect [20 20 80 50] /A << /S /ResetForm >> >>"
+            .to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (import) /P 3 0 R /F 4 \
+         /Rect [120 20 180 50] /A << /S /ImportData /F (answers.fdf) >> >>"
             .to_owned(),
     ];
     let mut out: Vec<u8> = b"%PDF-1.7\n".to_vec();
@@ -152,14 +159,14 @@ fn shown(viewer: &Viewer) -> String {
     field.value.map_or_default(|value| value.text)
 }
 
-/// A press and release on the reset button of the focused document, and every event they raised.
-fn press_the_button(viewer: &mut Viewer) -> Vec<Event> {
+/// A press and release on the focused document's button at `button`, and every event they raised.
+fn press_the_button(viewer: &mut Viewer, button: [f32; 4]) -> Vec<Event> {
     let Answer::Geometry(geometry) = viewer.query(Query::PageGeometry(0)) else {
         panic!("the first page has geometry");
     };
     let at = (
-        geometry.origin.0 + f32::midpoint(BUTTON[0], BUTTON[2]) * geometry.scale,
-        geometry.origin.1 + (200.0 - f32::midpoint(BUTTON[1], BUTTON[3])) * geometry.scale,
+        geometry.origin.0 + f32::midpoint(button[0], button[2]) * geometry.scale,
+        geometry.origin.1 + (200.0 - f32::midpoint(button[1], button[3])) * geometry.scale,
     );
     let mut events: Vec<Event> = viewer
         .handle(Command::Pointer {
@@ -199,7 +206,7 @@ fn says_read_only(events: &[Event], word: &str) -> bool {
 fn a_reset_button_on_a_signed_revision_resets_nothing_and_says_so() {
     let mut viewer = opened();
     assert_eq!(shown(&viewer), "Signed", "the revision as signed");
-    let events = press_the_button(&mut viewer);
+    let events = press_the_button(&mut viewer, RESET);
     assert_eq!(
         shown(&viewer),
         "Signed",
@@ -209,7 +216,7 @@ fn a_reset_button_on_a_signed_revision_resets_nothing_and_says_so() {
 
     viewer.handle(Command::Focus(CURRENT)).for_each(drop);
     assert_eq!(shown(&viewer), "Changed", "the current revision");
-    press_the_button(&mut viewer);
+    press_the_button(&mut viewer, RESET);
     assert_eq!(
         shown(&viewer),
         "",
@@ -217,20 +224,59 @@ fn a_reset_button_on_a_signed_revision_resets_nothing_and_says_so() {
     );
 }
 
+/// Form data giving the text field the value `value`.
+fn form_data(value: &str) -> Vec<u8> {
+    format!(
+        "%FDF-1.2\n1 0 obj\n<< /FDF << /Fields [<< /T (name) /V ({value}) >>] >> >>\n\
+         endobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+    )
+    .into_bytes()
+}
+
+/// §12.7.6.4's import is declined out loud on the signed revision's view: no file is asked for,
+/// and one a host supplies all the same changes no value. The current revision, the control that
+/// the press reaches the button, asks for the file and takes its value.
+#[test]
+fn an_import_button_on_a_signed_revision_reads_no_file_and_says_so() {
+    let mut viewer = opened();
+    let asks_for_a_file = |events: &[Event]| {
+        events
+            .iter()
+            .any(|event| matches!(event, Event::NeedsFile { .. }))
+    };
+    let supply = |viewer: &mut Viewer| -> Vec<Event> {
+        viewer
+            .handle(Command::Supply {
+                purpose: Purpose::ImportData,
+                bytes: Some(form_data("Imported")),
+            })
+            .collect()
+    };
+    let events = press_the_button(&mut viewer, IMPORT);
+    assert!(says_read_only(&events, "ImportData"), "{events:?}");
+    assert!(!asks_for_a_file(&events), "{events:?}");
+    let events = supply(&mut viewer);
+    assert_eq!(shown(&viewer), "Signed", "ADR 3992: {events:?}");
+
+    viewer.handle(Command::Focus(CURRENT)).for_each(drop);
+    let events = press_the_button(&mut viewer, IMPORT);
+    assert!(asks_for_a_file(&events), "{events:?}");
+    let events = supply(&mut viewer);
+    assert_eq!(shown(&viewer), "Imported", "{events:?}");
+}
+
 /// §12.7.8's answer to a submission is not imported into the signed revision's view: it would be
 /// a value nobody signed shown under the signature's name (ADR 8183).
 #[test]
 fn a_submissions_answer_is_refused_on_a_signed_revision() {
     let mut viewer = opened();
-    let fdf = "%FDF-1.2\n1 0 obj\n<< /FDF << /Fields [<< /T (name) /V (Answered) >>] >> >>\n\
-               endobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
     let events: Vec<Event> = viewer
         .handle(Command::Respond {
             document: AS_SIGNED,
             answers: Answered::Submission,
             source: "https://example.invalid/submit".to_owned(),
             format: pdf_model::action::DataFormat::Fdf,
-            bytes: fdf.as_bytes().to_vec(),
+            bytes: form_data("Answered"),
         })
         .collect();
     assert!(

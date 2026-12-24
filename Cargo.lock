@@ -4043,6 +4043,7 @@ dependencies = [
 name = "pdf-archive-convert"
 version = "0.1.0"
 dependencies = [
+ "gate-ratchet",
  "md-5",
  "pdf-archive",
  "pdf-font",
@@ -4332,6 +4333,7 @@ name = "pdf-transform"
 version = "0.1.0"
 dependencies = [
  "confined-transport",
+ "gate-ratchet",
  "kurbo",
  "md-5",
  "pdf-archive",

@@ -669,7 +669,7 @@ fn version(document: &Document, dict: &Dictionary) -> Option<String> {
 /// "Default value is 100". One past the range is read as its nearer end, and one of another type
 /// as the default, each logged at the requirement (`REQUIREMENT_ENTRY_UNUSABLE`).
 fn penalty(document: &Document, dict: &Dictionary, at: pdf_syntax::Site) -> u8 {
-    let stated = document.get_key(dict, "Penalty");
+    let stated = document.read_as_integer(document.get_key(dict, "Penalty"), at);
     let (read, usable) = match stated {
         Object::Null => return 100,
         Object::Integer(value) => (value.clamp(0, 100), (0..=100).contains(&value)),
@@ -783,7 +783,7 @@ impl DeveloperExtension {
     fn read(document: &Document, dict: &Dictionary) -> Option<Self> {
         let base = document.get_key(dict, "BaseVersion");
         let base_version = String::from_utf8_lossy(base.as_name()?.as_bytes()).into_owned();
-        let level = document.get_key(dict, "ExtensionLevel").as_integer()?;
+        let level = document.integer_key(dict, "ExtensionLevel")?;
         Some(Self {
             base_version,
             level,

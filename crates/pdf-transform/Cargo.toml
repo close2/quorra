@@ -69,6 +69,9 @@ pdf-jpx-write.workspace = true
 # mupdf, and how those two are spawned — the flags, the budget, the version probe — is a reading
 # this tree has already paid for once (trap 3).
 [dev-dependencies]
+# The five corpus walks hold the documents each refuses by name, on the printed line every ratchet of
+# this tree puts on a run (ADRs 1075, 1401).
+gate-ratchet.workspace = true
 # Two tests read a seam verb's output against ISO 19005 (`tests/merge.rs`) or through the
 # converter (`tests/annexes_d_f_i_spec_audit.rs`, the owner's audit, which stays beside the
 # annexes it audits): the judgement and the converter are crates above this one, taken here for

@@ -90,6 +90,9 @@ struct Held {
     /// GTK reports the selected row once more after the answer to a choice has moved it
     /// ([`show_the_option`]), and that is no second choice.
     shown: Cell<Option<usize>>,
+    /// What the field displays where it holds none of its options, which a drop-down's own row
+    /// shows: empty for a field that holds nothing.
+    outside: RefCell<String>,
 }
 
 /// A control on the screen, and enough to know whether the next frame may keep it.
@@ -151,6 +154,7 @@ pub(crate) fn build(
     let held = Rc::new(Held {
         options: RefCell::new(options_held(field).to_vec()),
         shown: Cell::default(),
+        outside: RefCell::new(outside_the_options(field).to_owned()),
     });
     let control: gtk4::Widget = match &kind {
         ControlKind::Entry {
@@ -212,6 +216,15 @@ fn options_held(field: &FormField) -> &[usize] {
         Control::Choice(choice) => &choice.selected,
         _ => &[],
     }
+}
+
+/// What a choice field displays: the words a drop-down shows where they are none of its options.
+fn outside_the_options(field: &FormField) -> &str {
+    field
+        .displayed
+        .as_deref()
+        .or(field.value.as_ref().map(|shown| shown.text.as_str()))
+        .unwrap_or_default()
 }
 
 /// Table 227's bit 1 as the control takes no pointer, and bits 1 and 2 as GTK's accessibility tree
@@ -298,15 +311,19 @@ fn tooltip(name: &FieldName, required: bool) -> String {
 ///
 /// > The maximum length of the field's text, in characters.
 ///
-/// The control enforces it, which is what a native one is for, and it does so for every kind of
-/// text control the field can be shown as — single-line, password and multiline alike, since the
-/// entry sets no exception by flag. A person who cannot type the eleventh character is better
-/// served than one whose eleventh character disappears. Zero is a limit like any other: GTK reads
-/// a `max-length` of zero as "unlimited", so zero is enforced by refusing every insertion rather
-/// than by handing GTK the number (ADR 2816).
-fn limits_the_line(editable: &impl IsA<gtk4::Editable>, max: u32) {
+/// The control enforces it on what a person puts in, which is what a native one is for, and it
+/// does so for every kind of text control the field can be shown as — single-line, password and
+/// multiline alike, since the entry sets no exception by flag. A person who cannot type the
+/// eleventh character is better served than one whose eleventh character disappears. A limit of
+/// zero refuses every insertion (ADR 2816).
+///
+/// **What the window writes is not held to it** (`suppress`): the file may state a `/V` longer
+/// than its `/MaxLen`, and a Table 199 `/F` may display more than the field holds. A control that
+/// cut either would show less than the field, and differ from it at every refresh. So GTK's own
+/// `max-length`, which cuts whatever is written, is not used (ADR 9929).
+fn limits_the_line(editable: &impl IsA<gtk4::Editable>, max: u32, suppress: &Rc<Cell<bool>>) {
     // The characters are inserted into the delegate `GtkText`, which is the one widget a
-    // `GtkEntry` and a `GtkPasswordEntry` share and the one that owns the length property.
+    // `GtkEntry` and a `GtkPasswordEntry` share and the one whose insertion can be replaced.
     let Some(text) = editable
         .as_ref()
         .delegate()
@@ -314,21 +331,32 @@ fn limits_the_line(editable: &impl IsA<gtk4::Editable>, max: u32) {
     else {
         return;
     };
-    match i32::try_from(max) {
-        Ok(0) => {
-            text.connect_insert_text(|text, _, _| text.stop_signal_emission_by_name("insert-text"));
+    let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let suppress = Rc::clone(suppress);
+    text.connect_insert_text(move |text, inserted, at| {
+        if suppress.get() {
+            return;
         }
-        Ok(max) => text.set_max_length(max),
-        // Past `i32::MAX` characters no insertion GTK can hold reaches the limit.
-        Err(_) => {}
-    }
+        let held = text.text().chars().count();
+        let Some(fits) = fitting(inserted, max.saturating_sub(held)) else {
+            return;
+        };
+        text.stop_signal_emission_by_name("insert-text");
+        if !fits.is_empty() {
+            // The nested insertion re-enters this handler and fits, so it goes through.
+            text.insert_text(fits, at);
+        }
+    });
 }
 
-/// [`limits_the_line`] for a multiline control, whose `GtkTextBuffer` has no length property:
-/// an insertion that would pass the limit is replaced by the prefix of it that fits.
-fn limits_the_buffer(buffer: &gtk4::TextBuffer, max: u32) {
+/// [`limits_the_line`] for a multiline control, whose `GtkTextBuffer` is its own editable.
+fn limits_the_buffer(buffer: &gtk4::TextBuffer, max: u32, suppress: &Rc<Cell<bool>>) {
     let max = usize::try_from(max).unwrap_or(usize::MAX);
+    let suppress = Rc::clone(suppress);
     buffer.connect_insert_text(move |buffer, at, inserted| {
+        if suppress.get() {
+            return;
+        }
         let held = usize::try_from(buffer.char_count()).unwrap_or(0);
         let Some(fits) = fitting(inserted, max.saturating_sub(held)) else {
             return;
@@ -371,7 +399,7 @@ fn entry(
         // Table 227 bit 1 (ADR 8273): not editable, and still focusable, selectable and copied.
         view.set_editable(!field.read_only);
         if let Some(max) = max_len {
-            limits_the_buffer(&view.buffer(), max);
+            limits_the_buffer(&view.buffer(), max, suppress);
         }
         commits_on_leaving(&view, &name, suppress, change);
         abandons_on_escape(&view, &name, change);
@@ -390,6 +418,9 @@ fn entry(
             });
         });
         let scroller = gtk4::ScrolledWindow::new();
+        // As every other text control has one: a text view draws none of its own, so nothing would
+        // say where on the page the field begins and ends.
+        scroller.set_has_frame(true);
         scroller.set_child(Some(&view));
         return scroller.upcast();
     }
@@ -410,7 +441,7 @@ fn entry(
         secure.set_show_peek_icon(true);
         secure.set_editable(!field.read_only);
         if let Some(max) = max_len {
-            limits_the_line(&secure, max);
+            limits_the_line(&secure, max, suppress);
         }
         let name = field.name.qualified.clone();
         commits_on_enter(&secure, &name, change);
@@ -433,7 +464,7 @@ fn entry(
     entry.set_text(&value);
     entry.set_editable(!field.read_only);
     if let Some(max) = max_len {
-        limits_the_line(&entry, max);
+        limits_the_line(&entry, max, suppress);
     }
     let writing = Rc::clone(suppress);
     let typed = Rc::clone(change);
@@ -850,12 +881,14 @@ fn combo(
 }
 
 /// Shows in a drop-down of `count` options the first one a field holds, which is what `viewer_host`
-/// makes a combo box's, or an empty row where the field holds none.
+/// makes a combo box's, or a row of its own where the field holds none.
 ///
 /// ISO 32000-2 §12.7.5.4: "The default value of V is null , indicating that no item is currently
 /// selected." A `GtkDropDown` cannot say so itself: over a list with a row in it one is always
-/// selected, and `GTK_INVALID_LIST_POSITION` changes nothing. So the empty row stands above the
-/// options for as long as the field holds none of them, and goes with the first choice (ADR 9749).
+/// selected, and `GTK_INVALID_LIST_POSITION` changes nothing. So a row stands above the options for
+/// as long as the field holds none of them, and goes with the first choice (ADR 9749). It is empty
+/// for a field that holds nothing, and otherwise says the value the file states, which is no option
+/// of the list and which the person would not learn from an empty box (ADR 9929).
 fn show_the_option(drop: &gtk4::DropDown, count: usize, held: &Held) {
     let first = held.options.borrow().first().copied();
     held.shown.set(first);
@@ -863,10 +896,15 @@ fn show_the_option(drop: &gtk4::DropDown, count: usize, held: &Held) {
         return;
     };
     let option = first.and_then(|index| u32::try_from(index).ok());
-    match (option, has_an_empty_row(drop, count)) {
-        (None, false) => rows.splice(0, 0, &[""]),
+    match (option, has_a_row_of_its_own(drop, count)) {
+        (None, stands) => {
+            let outside = held.outside.borrow();
+            if !stands || rows.string(0).as_deref() != Some(outside.as_str()) {
+                rows.splice(0, u32::from(stands), &[outside.as_str()]);
+            }
+        }
         (Some(_), true) => rows.remove(0),
-        _ => {}
+        (Some(_), false) => {}
     }
     let row = option.unwrap_or(0);
     if drop.selected() != row {
@@ -874,16 +912,16 @@ fn show_the_option(drop: &gtk4::DropDown, count: usize, held: &Held) {
     }
 }
 
-/// The option of its `count` a drop-down shows, or `None` while it shows [`show_the_option`]'s empty
+/// The option of its `count` a drop-down shows, or `None` while it shows [`show_the_option`]'s own
 /// row.
 fn option_shown(drop: &gtk4::DropDown, count: usize) -> Option<usize> {
     let row = usize::try_from(drop.selected()).ok()?;
-    let option = row.checked_sub(usize::from(has_an_empty_row(drop, count)))?;
+    let option = row.checked_sub(usize::from(has_a_row_of_its_own(drop, count)))?;
     (option < count).then_some(option)
 }
 
-/// Whether [`show_the_option`]'s empty row stands above a drop-down's `count` options.
-fn has_an_empty_row(drop: &gtk4::DropDown, count: usize) -> bool {
+/// Whether [`show_the_option`]'s own row stands above a drop-down's `count` options.
+fn has_a_row_of_its_own(drop: &gtk4::DropDown, count: usize) -> bool {
     drop.model()
         .and_then(|rows| usize::try_from(rows.n_items()).ok())
         .is_some_and(|rows| rows > count)
@@ -1587,6 +1625,10 @@ pub(crate) fn write_back(placed: &Placed, field: &FormField, widget: &FormWidget
     if *placed.held.options.borrow() != held {
         *placed.held.options.borrow_mut() = held.to_vec();
     }
+    let outside = outside_the_options(field);
+    if *placed.held.outside.borrow() != outside {
+        outside.clone_into(&mut placed.held.outside.borrow_mut());
+    }
     if let Some(drop) = placed.widget.downcast_ref::<gtk4::DropDown>() {
         show_the_option(drop, listed(&placed.kind).len(), &placed.held);
         return;
@@ -1698,6 +1740,8 @@ mod file_select_reads;
 mod made_again;
 #[cfg(test)]
 mod max_len_audit;
+#[cfg(test)]
+mod past_the_limit;
 #[cfg(test)]
 mod selection_commits;
 

@@ -124,16 +124,27 @@ fn of_action(document: &Document, entry: &Object, trigger: Trigger) -> Site {
 }
 
 /// Table 221's `/JS`, as text, bounded by the grammar's own limit.
+///
+/// A script longer than any one call can be in either encoding is not read: the grammar would
+/// refuse it, and decoding it to say so is work a keystroke should not pay for. So a stream is
+/// decoded no further than that, whatever it holds (ADR 9928).
 fn script_text(document: &Document, action: &Dictionary) -> Option<String> {
+    const LONGEST: usize = super::call::MAX_CALL_BYTES.saturating_mul(2);
+    let too_long = || Some(String::from("\u{0}"));
     let bytes = match document.resolve(action.get("JS")?) {
         Object::String(bytes) => bytes.to_vec(),
-        Object::Stream(stream) => document.decoded_stream_data(&stream)?.to_vec(),
+        Object::Stream(stream) => match document.decoded_within(&stream, LONGEST) {
+            Ok(decoded) => decoded.data.to_vec(),
+            Err(pdf_syntax::StreamRefusal::Filter {
+                why: pdf_syntax::filter::FilterRefusal::TooLarge { .. },
+                ..
+            }) => return too_long(),
+            Err(_) => return None,
+        },
         _ => return None,
     };
-    if bytes.len() > super::call::MAX_CALL_BYTES.saturating_mul(2) {
-        // Longer than any one call can be in either encoding: the grammar would refuse it, and
-        // decoding it to say so is work a keystroke should not pay for.
-        return Some(String::from("\u{0}"));
+    if bytes.len() > LONGEST {
+        return too_long();
     }
     Some(pdf_syntax::text_string(&bytes))
 }

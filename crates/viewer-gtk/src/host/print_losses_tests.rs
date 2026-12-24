@@ -204,11 +204,11 @@ fn the_level_picked_in_the_restrictions_menu_is_the_one_the_job_is_held_at() {
 fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest() {
     use super::printing::press_job_of;
     use viewer_host::print_route::{
-        NOT_CURRENT, NOT_EVEN_ODD, NOT_N_UP, NOT_SCALED, NOT_UNCOLLATED, Paper, Route, Unpapered,
-        not_on_that_paper,
+        NOT_AT_AN_HOUR, NOT_CURRENT, NOT_EVEN_ODD, NOT_N_UP, NOT_SCALED, NOT_UNCOLLATED, Paper,
+        Route, Unpapered, not_on_that_paper,
     };
     use viewer_host::print_submission::{
-        Accepts, ListedSize, MediaSize, PaperSupport, Printer, Sides,
+        Accepts, ListedSize, MediaSize, PaperSupport, PrintOption, Printer, Sides,
     };
     // A4 and A3, as ISO 216 gives them in millimetres.
     let a4 = |_: usize| Some(pdf_render::Size::new(595.28, 841.89));
@@ -241,6 +241,10 @@ fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest(
     .expect("the press's route");
     let settings = gtk4::PrintSettings::new();
     settings.set("cups-InputSlot", Some("Tray2"));
+    settings.set("cups-OutputBin", Some("Rear"));
+    settings.set("cups-ColorModel", Some("gtk-ignore-value"));
+    settings.set("cover-before", Some("standard"));
+    settings.set("print-at", Some("on-hold"));
     settings.set_print_pages(gtk4::PrintPages::Ranges);
     settings.set_page_ranges(&[gtk4::PageRange::new(1, 3)]);
     settings.set_reverse(true);
@@ -287,6 +291,19 @@ fn the_press_s_route_carries_ranges_order_copies_and_sides_and_refuses_the_rest(
             settings.set_collate(false);
         }),
         Some(NOT_UNCOLLATED.to_owned())
+    );
+    assert_eq!(
+        refused(&|settings| settings.set("print-at", Some("at"))),
+        Some(NOT_AT_AN_HOUR.to_owned())
+    );
+    // The queue's own choices go back to it by its own names; the tray is the job's paper's.
+    assert_eq!(
+        chosen.template.options,
+        PrintOption::carried([
+            ("OutputBin", "Rear"),
+            ("job-sheets", "standard,none"),
+            ("job-hold-until", "indefinite"),
+        ])
     );
     let paper = chosen.template.paper.expect("a paper");
     assert_eq!(

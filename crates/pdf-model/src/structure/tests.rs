@@ -1463,6 +1463,13 @@ fn a_heading_carries_its_level_and_the_table_carries_the_rest() {
         None,
         "the clause's own bound is 1"
     );
+    for written in ["H07", "H01", "H00"] {
+        assert_eq!(
+            StandardType::read(written),
+            None,
+            "a leading zero: {written}"
+        );
+    }
     assert_eq!(StandardType::read("Hx"), None);
     assert_eq!(StandardType::read("Paragraph"), None, "not a standard name");
 

@@ -127,24 +127,26 @@ fn served(ends: bool) -> Result<Served, Box<dyn std::error::Error>> {
     Ok((helper, record, serving))
 }
 
-/// A report that sends `which` with every count of frames, and with `u64::MAX` at the end.
-fn ended_into(sender: std::sync::mpsc::Sender<(u32, u64)>, which: u32) -> Report {
+/// What a pass's report said, and of which pass.
+type Said = (u32, Progress);
+
+/// A report that sends everything it is told, with `which`.
+fn ended_into(sender: std::sync::mpsc::Sender<Said>, which: u32) -> Report {
     Box::new(move |said| {
-        let _ = sender.send(match said {
-            Progress::Played(frames) | Progress::Heard(frames) => (which, frames),
-            // No test here fails a pass through this report; one that did would see it end.
-            Progress::Ended | Progress::Failed(_) => (which, u64::MAX),
-        });
+        let _ = sender.send((which, said));
     })
 }
 
-/// The next sound to end, with the frame counts reported for it on the way.
-fn next(ends: &Receiver<(u32, u64)>) -> Option<(u32, Vec<u64>)> {
+/// The next sound to reach its end, with the frame counts reported for it on the way; the reason,
+/// where it failed or said nothing for ten seconds.
+fn next(ends: &Receiver<Said>) -> Result<(u32, Vec<u64>), String> {
     let mut played = Vec::new();
     loop {
-        match ends.recv_timeout(Duration::from_secs(10)).ok()? {
-            (which, u64::MAX) => return Some((which, played)),
-            (_, frames) => played.push(frames),
+        let said = ends.recv_timeout(Duration::from_secs(10));
+        match said.map_err(|error| error.to_string())? {
+            (which, Progress::Ended) => return Ok((which, played)),
+            (which, Progress::Failed(why)) => return Err(format!("pass {which} failed: {why}")),
+            (_, Progress::Played(frames) | Progress::Heard(frames)) => played.push(frames),
         }
     }
 }
@@ -177,17 +179,17 @@ fn a_sound_is_held_once_and_each_pass_reads_it() {
         .expect("started");
     // 100,000 samples of two channels are 50,000 frames: the device's counts cross the wire as
     // the media clock reads them (ADR 3342).
-    assert_eq!(next(&ended), Some((1, vec![25_000, 50_000])));
+    assert_eq!(next(&ended), Ok((1, vec![25_000, 50_000])));
     // A repeat is a pass over the same copy, which nothing sends again (ADR 3457).
     helper
         .play(49_999, 10, ended_into(ends.clone(), 2))
         .expect("started");
-    assert_eq!(next(&ended), Some((2, vec![0, 1])));
+    assert_eq!(next(&ended), Ok((2, vec![0, 1])));
     sent(&mut helper, &[0.5, -0.5]).expect("sent");
     helper
         .play(0, u64::MAX, ended_into(ends, 3))
         .expect("started");
-    assert_eq!(next(&ended), Some((3, vec![0, 1])));
+    assert_eq!(next(&ended), Ok((3, vec![0, 1])));
     drop(helper);
     serving
         .join()
@@ -215,7 +217,7 @@ fn a_pass_starts_before_its_sound_is_whole() {
         .append(&[0.3, 0.4, 0.5, 0.6])
         .expect("the second run");
     helper.complete().expect("its end");
-    assert_eq!(next(&ended), Some((1, vec![1, 3])));
+    assert_eq!(next(&ended), Ok((1, vec![1, 3])));
     drop(helper);
     serving
         .join()
@@ -281,7 +283,7 @@ fn a_sound_the_device_refuses_is_said() {
     helper
         .play(0, u64::MAX, ended_into(ends, 2))
         .expect("started");
-    assert_eq!(next(&ended), Some((2, vec![0, 1])));
+    assert_eq!(next(&ended), Ok((2, vec![0, 1])));
     drop(helper);
     serving
         .join()

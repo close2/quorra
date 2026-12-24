@@ -79,7 +79,9 @@ impl Host {
         }
         let owed = self.state.take_the_panels_owed();
         self.build_the_panels(&owed);
-        self.refresh();
+        if self.refresh() {
+            self.leave_the_fields();
+        }
         // The window has run dry and its update is flagged: the next page is read while it
         // rests, and the drawing timer, which `drawing_wait` keeps running while the read is out,
         // takes it in (ADR 4243).
@@ -208,7 +210,12 @@ impl Host {
     /// both native hosts make that choice: `Event::Damage` covers a moved page mapping in
     /// practice but is documented as "a bound on what changed", so a host that placed controls
     /// from it would be relying on a coincidence.
-    fn refresh(&mut self) {
+    ///
+    /// Answers whether every control goes while the document stays in front: a page turned, or a
+    /// field a script showed or hid. A widget that goes says nothing more of what was typed into
+    /// it, so the caller finishes with the fields; another document's were, before it took the
+    /// front (ADR 9752).
+    fn refresh(&mut self) -> bool {
         self.update.frame = true;
         self.update.chrome = true;
         let fields = match self.state.viewer.query(Query::Fields) {
@@ -279,5 +286,6 @@ impl Host {
             }
             self.popups_shown = popups;
         }
+        remade == Remake::Everything && !another
     }
 }

@@ -223,12 +223,17 @@ fn run(bytes: &[u8], plan: &Plan, second: bool) -> Result<(Report, Outputs), Ref
     Ok((report, sinks.into_outputs()))
 }
 
+/// The runs of the gate below that write no file, as `part: operation`. A refusal keeps no claim and
+/// names no loss, so each is named here with its reason, and a run that stops writing is a change.
+const WRITE_NOTHING: [&str; 0] = [];
+
 /// `doc/todo/81` section 3's gate over both parts' fixtures.
 #[test]
 fn every_operation_keeps_the_claim_and_the_part_or_names_the_loss() {
     let mut failures = Vec::new();
     let mut verdicts = Vec::new();
-    for part in [Part::One, Part::Two] {
+    let mut wrote_nothing = Vec::new();
+    for (number, part) in [(1, Part::One), (2, Part::Two)] {
         // Page 2's `/Redact` is what `redact` applies; every other operation carries it, so it is
         // tagged nowhere and the input itself fails part 1's section 7.18.1 — the gate reads the input
         // without it for every operation but redaction.
@@ -285,6 +290,7 @@ fn every_operation_keeps_the_claim_and_the_part_or_names_the_loss() {
                 Ok((report, outputs)) => {
                     // A plan that declines by name writes no file, and so no claim either.
                     if outputs.is_empty() {
+                        wrote_nothing.push(format!("{number}: {operation}"));
                         assert!(
                             !report.refused.is_empty(),
                             "{operation}: wrote nothing and refused nothing"
@@ -304,7 +310,10 @@ fn every_operation_keeps_the_claim_and_the_part_or_names_the_loss() {
                     }
                 }
                 // A refusal writes no file, so it writes no claim either.
-                Err(refusal) => verdicts.push(format!("{operation}: refused: {refusal}")),
+                Err(refusal) => {
+                    wrote_nothing.push(format!("{number}: {operation}"));
+                    verdicts.push(format!("{operation}: refused: {refusal}"));
+                }
             }
         }
     }
@@ -312,6 +321,7 @@ fn every_operation_keeps_the_claim_and_the_part_or_names_the_loss() {
         eprintln!("{verdict}");
     }
     assert!(failures.is_empty(), "{failures:#?}");
+    assert_eq!(wrote_nothing, WRITE_NOTHING, "{verdicts:#?}");
 }
 
 /// 2505-P04: ISO 32000-2 Table 43 requires `/Desc` of a file specification the `EmbeddedFiles`
@@ -1398,8 +1408,85 @@ fn every_operation_over_the_pdf_ua_corpus_keeps_the_claim_or_names_the_loss() {
             run(bytes, plan, second).map(|(report, outputs)| (report, outputs, Vec::new()))
         },
         true,
+        Some(shared::Declining {
+            nothing_to_do,
+            named: &DECLINED,
+        }),
     );
 }
+
+/// Whether `document` holds nothing for `operation` to act on: a removal needs a file the
+/// document's own tree or `/AF` states, not one an annotation carries, and a document's one page
+/// cannot be deleted, since §7.7.3.2's `/Kids` would be left empty.
+fn nothing_to_do(operation: &str, document: &Document) -> bool {
+    match operation {
+        "attachments --remove" => pdf_model::attachment::attachments(document).is_empty(),
+        "update DeletePage" => Pages::new(document).len() == 1,
+        _ => false,
+    }
+}
+
+/// Every operation and input of the walk of which the operation writes nothing, beside the inputs
+/// that hold nothing for it ([`nothing_to_do`]).
+const DECLINED: [&str; 53] = [
+    // Table 355 makes a structure element's `/ID` unique in a document, and a merge with itself holds each twice.
+    "merge: pdfua-reference-suite/PDFUA-Ref-2-03_AcademicAbstract.pdf",
+    "merge: pdfua-reference-suite/PDFUA-Ref-2-04_Presentation.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.1 General/7.1-t01-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.1 General/7.1-t02-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.1 General/7.21.3.1-t01-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.1 General/7.21.3.1-t01-pass-b.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.1 General/7.21.3.1-t01-pass-c.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.1 General/7.21.3.1-t01-pass-d.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.3 CMaps/7.21.3.3-t01-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.3 CMaps/7.21.3.3-t02-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.21 Fonts/7.21.3 Composite fonts/7.21.3.3 CMaps/7.21.3.3-t03-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.5 Tables/7.5-t01-pass-b.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.5 Tables/7.5-t01-pass-c.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.5 Tables/7.5-t01-pass-d.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.5 Tables/7.5-t01-pass-e.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.9 Notes and references/7.9-t01-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-1/7.9 Notes and references/7.9-t02-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.26 Table (Table, TR, TH, TD, THead, TBody, TFoot)/8.2.5.26-t05-pass-b.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.26 Table (Table, TR, TH, TD, THead, TBody, TFoot)/8.2.5.26-t05-pass-c.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.2 Logical structure/8.2.5 Additional requirements for specific structure types/8.2.5.26 Table (Table, TR, TH, TD, THead, TBody, TFoot)/8.2.5.26-t05-pass-d.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.3 Composite fonts/8.4.5.3.1 General/8.4.5.3.1-t01-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.3 Composite fonts/8.4.5.3.1 General/8.4.5.3.1-t01-pass-b.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.3 Composite fonts/8.4.5.3.1 General/8.4.5.3.1-t01-pass-c.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.3 Composite fonts/8.4.5.3.1 General/8.4.5.3.1-t01-pass-d.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.4 CMaps/8.4.5.4-t01-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.4 CMaps/8.4.5.4-t02-pass-a.pdf",
+    "merge: verapdf-corpus/PDF_UA-2/8.4 Text representation for content/8.4.5 Fonts/8.4.5.4 CMaps/8.4.5.4-t03-pass-a.pdf",
+    // The page put in is the document's own page 1, whose widget would be a second field of one name
+    // (§12.7.4.2).
+    "update InsertPages: pdfua-reference-suite/PDFUA-Ref-2-10_Form.pdf",
+    "update InsertPages: techniques-for-accessible-pdf/fundamentals/4-logical-content-order/G4_05-Tab-order-for-pages-with-annotations-correctly-set/UA1_Tpdf-G4_05.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t01-pass-b.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-a.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-b.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-c.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-d.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-e.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-f.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.3 Tab order/7-18.3-t01-pass-a.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.4 Forms/7.18.4-t01-pass-a.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.2 Text/7.2-t25-pass-a.pdf",
+    "update InsertPages: verapdf-corpus/PDF_UA-1/7.2 Text/7.2-t25-pass-b.pdf",
+    // As above.
+    "update ReplacePage: pdfua-reference-suite/PDFUA-Ref-2-10_Form.pdf",
+    "update ReplacePage: techniques-for-accessible-pdf/fundamentals/4-logical-content-order/G4_05-Tab-order-for-pages-with-annotations-correctly-set/UA1_Tpdf-G4_05.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t01-pass-b.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-a.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-b.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-c.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-d.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-e.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.1 General/7.18.1-t03-pass-f.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.3 Tab order/7-18.3-t01-pass-a.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.18 Annotations/7.18.4 Forms/7.18.4-t01-pass-a.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.2 Text/7.2-t25-pass-a.pdf",
+    "update ReplacePage: verapdf-corpus/PDF_UA-1/7.2 Text/7.2-t25-pass-b.pdf",
+];
 
 /// A fixture whose page 1 holds a link to page 2, tagged as ISO 14289-1 section 7.18.5 and ISO
 /// 14289-2 section 8.9.4.2 ask: a `Link` element holding the annotation's object reference, the

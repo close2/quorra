@@ -2142,29 +2142,48 @@ fn an_attachment_that_does_not_decode_is_refused_in_a_sentence() {
 #[test]
 fn a_stop_in_a_configuration_stands_until_the_command_line_accepts_its_loss() {
     let dir = scratch();
-    // A link stating no `/F` whose border Table 166's default draws, so giving it the Print flag
-    // section 6.3.2 asks for makes it print.
+    // The catalog and one element each state a language that is no `Language-Tag`, and restating
+    // either costs the one loss `language-identifier` (ISO 32000-2 §14.9.2.2; ISO 19005-2 section
+    // 6.7.4).
     let source = written(&[
-        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Annots [4 0 R] >>"
+        "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 4 0 R \
+         /Lang (en_GB) >>"
             .to_owned(),
-        "<< /Type /Annot /Subtype /Link /Rect [10 10 60 30] >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> >>".to_owned(),
+        "<< /Type /StructTreeRoot /K [5 0 R] >>".to_owned(),
+        "<< /Type /StructElem /S /P /P 4 0 R /K [] /Lang (de/AT) >>".to_owned(),
     ]);
     std::fs::write(dir.join("in.pdf"), source).expect("the source");
-    let config = dir.join("stop.toml");
-    std::fs::write(
-        &config,
-        "[site.\"annotations/flags-entry-present\"]\nremedy = \"stop\"\n",
-    )
-    .expect("the configuration");
-    let config = config.to_str().expect("utf-8");
-    let arguments = [
-        "archive", "in.pdf", "--to", "2b", "--config", config, "-o", "-",
-    ];
-    let (_, stdout, stderr) = run(&dir, &arguments);
-    assert!(stdout.is_empty(), "the stop writes nothing: {stderr}");
-    let flagged = [&arguments[..], &["--authorise", "annotation-printing"]].concat();
-    let (_, stdout, stderr) = run(&dir, &flagged);
-    assert!(stdout.starts_with(b"%PDF-"), "{stderr}");
+    // Each row answers for its own site alone. The one about the catalog accepts the loss; the one
+    // about the element accepts it too, or says stop.
+    let accepts =
+        "[site.\"logical-structure/catalog-language-identifier\"]\nremedy = \"discard\"\n";
+    let element = "[site.\"logical-structure/element-and-property-list-language-identifiers\"]\n";
+    let configured = |name: &str, rows: &str| {
+        let config = dir.join(name);
+        std::fs::write(&config, rows).expect("the configuration");
+        config.to_str().expect("utf-8").to_owned()
+    };
+    let archived = |config: &str, further: &[&str]| {
+        let arguments = [
+            "archive", "in.pdf", "--to", "2a", "--config", config, "-o", "-",
+        ];
+        let (_, stdout, stderr) = run(&dir, &[&arguments[..], further].concat());
+        (stdout.starts_with(b"%PDF-"), stdout.is_empty(), stderr)
+    };
+    let without = configured(
+        "accepts.toml",
+        &format!("{accepts}{element}remedy = \"discard\"\n"),
+    );
+    let (written, _, stderr) = archived(&without, &[]);
+    assert!(written, "with no stop the accepted loss is taken: {stderr}");
+    let with = configured(
+        "stops.toml",
+        &format!("{accepts}{element}remedy = \"stop\"\n"),
+    );
+    let (_, nothing, stderr) = archived(&with, &[]);
+    assert!(nothing, "the stop writes nothing: {stderr}");
+    let (written, _, stderr) = archived(&with, &["--authorise", "language-identifier"]);
+    assert!(written, "a person's answer comes after it: {stderr}");
 }

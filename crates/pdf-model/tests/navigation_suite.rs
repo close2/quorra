@@ -36,6 +36,7 @@ mod file_specifications_audit;
 mod guidelines;
 mod guidelines_decision_audit;
 mod indirect_file_parameters_spec_audit;
+mod integers_written_as_reals;
 mod logical_structure_example;
 mod marked_content_scope;
 mod measurement;

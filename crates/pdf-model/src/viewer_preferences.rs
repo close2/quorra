@@ -400,7 +400,7 @@ impl ViewerPreferences {
             ),
             pick_tray_by_pdf_size: flag("PickTrayByPDFSize"),
             print_page_range: page_range(document, preferences),
-            num_copies: document.get_key(preferences, "NumCopies").as_integer(),
+            num_copies: document.integer_key(preferences, "NumCopies"),
             enforce_print_scaling: enforced(document, preferences, "PrintScaling")
                 && print_scaling != PrintScaling::AppDefault,
         }
@@ -475,7 +475,7 @@ fn page_range(document: &Document, preferences: &Dictionary) -> Vec<(i64, i64)> 
     }
     let mut numbers = Vec::with_capacity(items.len());
     for item in items {
-        let Some(number) = document.resolve(item).as_integer() else {
+        let Some(number) = document.integer(&document.resolve(item), Site::WholeFile) else {
             return Vec::new();
         };
         if number < 1 {

@@ -179,3 +179,26 @@ fn a_language_inside_replaced_content_does_not_reach_the_replacement() {
     assert_eq!(paragraph.name, "hello");
     assert_eq!(paragraph.name_languages, [(0, "en-US".to_owned())]);
 }
+
+/// ISO 32000-2 §14.9.2.2: "all language tags shall be treated as case-insensitive." So a sequence
+/// that spells its element's language in other letters leaves it nowhere, and two neighbours that
+/// spell one language in two ways are one run of it.
+#[test]
+fn a_tag_in_other_letters_is_the_same_language() {
+    let paragraph = the_paragraph(a_paragraph_of(
+        "BT /F1 12 Tf 10 50 Td /P << /MCID 0 >> BDC (good ) Tj \
+         /Span << /Lang (EN-gb) >> BDC (day) Tj EMC EMC ET",
+    ));
+    assert_eq!(paragraph.name, "good day");
+    assert_eq!(paragraph.language.as_deref(), Some("en-GB"));
+    assert_eq!(paragraph.name_languages, []);
+    let line = paragraph.lines.first().expect("the paragraph drew a line");
+    assert_eq!(line.languages, []);
+
+    let paragraph = the_paragraph(a_paragraph_of(
+        "BT /F1 12 Tf 10 50 Td /P << /MCID 0 >> BDC /Span << /Lang (fr-FR) >> BDC (bon) Tj EMC \
+         /Span << /Lang (FR-fr) >> BDC (jour) Tj EMC EMC ET",
+    ));
+    assert_eq!(paragraph.name, "bonjour");
+    assert_eq!(paragraph.name_languages, [(0, "fr-FR".to_owned())]);
+}

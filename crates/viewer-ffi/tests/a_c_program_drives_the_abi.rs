@@ -339,41 +339,39 @@ fn a_c_program_opens_a_document_turns_a_page_asks_a_query_and_gets_pixels() {
         said.contains("archive: ") && !said.contains("archive: 0 byte(s) written"),
         "the conversion wrote its file:\n{said}"
     );
-    // `quorra_structure_layout` (ADR 3278) reached from C: a node past the last is refused by
-    // name on every page of structure the program walked, and a page it walked says so.
-    if said.contains("page(s) of structure") {
-        assert!(
-            said.contains("layout past the last node refused"),
-            "no page of structure was read for its layout:\n{said}"
-        );
-    }
+    a_page_s_structure_crosses(&said);
+}
+
+/// The readers of a page's structure, reached from C over a tagged document: each element's layout
+/// (`quorra_structure_layout`, ADR 3278), the languages inside its name
+/// (`quorra_structure_language_run`, ADR 8950) and what cut the tree (`quorra_structure_cut`, ADR
+/// 8974). A layout is answered for every element, and the note states an alignment on some; each
+/// reader refuses what is past the last. The note is in one language throughout, so no run of a
+/// name is answered here; `structure_layout_and_languages.rs` holds one that is.
+fn a_page_s_structure_crosses(said: &str) {
+    let page = said
+        .lines()
+        .find(|line| line.starts_with("  page 1: ") && line.contains(" node(s), root is "))
+        .unwrap_or_default();
     assert!(
-        !said.contains("layout past the last node ANSWERED"),
-        "a node past the last answered a layout:\n{said}"
+        !page.is_empty(),
+        "the document is tagged, and page one has a tree:\n{said}"
     );
-    // `quorra_structure_language_run` (ADR 8950) reached from C, refused past the last node.
-    if said.contains("page(s) of structure") {
-        assert!(
-            said.contains("language run past the last node refused"),
-            "no page of structure was read for its name languages:\n{said}"
-        );
+    let counted = |what: &str| -> Option<usize> {
+        page.split([',', ':'])
+            .find_map(|part| part.trim().strip_suffix(what)?.trim().parse().ok())
+    };
+    assert!(counted("node(s)") > Some(0), "{page}");
+    assert_eq!(counted("laid out"), counted("node(s)"), "{page}");
+    assert!(counted("aligned") > Some(0), "{page}");
+    for expected in [
+        "layout past the last node refused",
+        "language run past the last node refused",
+        "cut answered",
+        "cut past the last entry refused",
+    ] {
+        assert!(page.contains(expected), "expected {expected:?} in {page}");
     }
-    assert!(
-        !said.contains("language run past the last node ANSWERED"),
-        "a node past the last answered a language run:\n{said}"
-    );
-    // `quorra_structure_cut` (ADR 8974) reached from C: answered for each entry, refused past the
-    // last.
-    if said.contains("page(s) of structure") {
-        assert!(
-            said.contains("cut answered") && said.contains("cut past the last entry refused"),
-            "no page of structure was asked what cut it:\n{said}"
-        );
-    }
-    assert!(
-        !said.contains("cut REFUSED") && !said.contains("cut past the last entry ANSWERED"),
-        "the cut was refused for an entry, or answered past the last:\n{said}"
-    );
 }
 
 /// The numbers the C program printed, checked here rather than in the C.

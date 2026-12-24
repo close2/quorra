@@ -905,8 +905,7 @@ impl App {
                 }) {
                     viewer_host::PrintKey::Ask(command) => self.dispatch(command),
                     viewer_host::PrintKey::End(said) => {
-                        self.dispatch(Command::Print(viewer_core::Printing::Finish));
-                        self.printing = false;
+                        self.finish_the_print();
                         println!("note: {said}");
                     }
                 }

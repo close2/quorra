@@ -318,7 +318,7 @@ impl Piece<'_> {
         if self.unsigned.contains(&id)
             || self.cut_links.contains(&id)
             || self.form.kids_of(id).is_some()
-            || (self.tagged && structure::states_a_key(&self.document.get(id)))
+            || (self.tagged && structure::states_a_key(self.document, &self.document.get(id)))
         {
             let placed = self.assembly.replace(0, id).ok()?;
             self.to_rebuild.push_back((id, placed));
@@ -378,49 +378,10 @@ impl Piece<'_> {
             .is_some_and(|index| !self.held.contains(&index))
     }
 
-    /// §14.7.5.4's key for one object, restated in the piece's own parent tree.
-    ///
-    /// Removed rather than kept where the carry has nothing to point the key at: a key into a
-    /// tree the piece *does* state, naming nothing, tells an assistive processor that the
-    /// content has a parent element and then hands it none (ADR 0831 section 2's distinction).
-    ///
-    /// A form `XObject`'s `/StructParents` is restated the same way, its array carried as a page's
-    /// is ([`Carry::stream_key`]).
+    /// §14.7.5.4's keys for one object, restated in the piece's own parent tree
+    /// ([`structure::restate_keys`]).
     fn restate_structure_key(&mut self, dict: &mut Dictionary) {
-        let document = self.document;
-        let form = dict
-            .get("Subtype")
-            .and_then(Object::as_name)
-            .is_some_and(|subtype| subtype.as_bytes() == b"Form");
-        if let Some(old) = dict
-            .get("StructParents")
-            .and_then(Object::as_integer)
-            .filter(|_| form)
-        {
-            let key = self
-                .structure
-                .as_mut()
-                .and_then(|carry| carry.stream_key(document, 0, old));
-            dict.remove("StructParents");
-            if let Some(key) = key {
-                dict.insert(Name::new(&b"StructParents"[..]), Object::Integer(key));
-            }
-        }
-        let Some(old) = dict.get("StructParent").and_then(Object::as_integer) else {
-            return;
-        };
-        let key = self
-            .structure
-            .as_mut()
-            .and_then(|carry| carry.object_key(document, 0, old));
-        match key {
-            Some(key) => {
-                dict.insert(Name::new(&b"StructParent"[..]), Object::Integer(key));
-            }
-            None => {
-                dict.remove("StructParent");
-            }
-        }
+        structure::restate_keys(self.document, 0, self.structure.as_mut(), dict);
     }
 
     /// Whether an object is a page-tree node, which the walk stops at for the same reason a page
@@ -1293,7 +1254,7 @@ fn carry_form(piece: &mut Piece<'_>, job: &Job<'_>, value: &Object) -> (Object, 
             }
         }
     }
-    if let Some(stated) = job.document.get_key(form, "SigFlags").as_integer() {
+    if let Some(stated) = job.document.integer_key(form, "SigFlags") {
         let flags = job.unsigning.flags(stated);
         if flags != stated {
             edited.insert(Name::new(&b"SigFlags"[..]), Object::Integer(flags));

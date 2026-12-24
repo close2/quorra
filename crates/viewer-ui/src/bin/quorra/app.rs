@@ -1395,11 +1395,14 @@ impl App {
     /// lists, and two documents may name a field alike, so none may outlive its document's turn
     /// in front (ADR 9603). A file's line names an attached file of one document, or places a
     /// chosen one on it, and a count of matches is one document's (ADR 9746).
+    ///
+    /// [`Self::list_asked`] is not among them: it is no control on the page but a question the
+    /// core still holds, whose grant brings the document back and shows the list, so it is parked
+    /// with its document and ends where the file is replaced (ADR 9930).
     fn put_the_keyboard_away(&mut self) {
         self.typing = None;
         self.obscured = None;
         self.choosing = None;
-        self.list_asked = None;
         self.filing = crate::filing::Filing::default();
         self.find.note.clear();
     }
@@ -1407,10 +1410,11 @@ impl App {
     /// Lets go of what a person held of the page, of how far its signed revisions were gone through
     /// and of where its lists were left, where another document takes this one's place in its tab:
     /// a held annotation is an object number, and the number is another annotation's there (ADR
-    /// 9746).
+    /// 9746). A list asked for goes too: the field is the old file's, and so was the question.
     pub(crate) fn let_go_of_the_document(&mut self) {
         self.arranging = viewer_host::Annotating::default();
         self.drawing = None;
+        self.list_asked = None;
         self.signed_shown = 0;
         drop(self.panel.take_places());
     }
@@ -1556,6 +1560,8 @@ impl App {
                 self.path = path;
                 self.fragment = None;
                 self.put_the_keyboard_away();
+            } else if let Some(showing) = self.documents.parked_mut(id) {
+                showing.list_asked = None;
             }
             self.restrip();
             self.retitle();

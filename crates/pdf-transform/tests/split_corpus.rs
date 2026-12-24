@@ -81,6 +81,21 @@ mod corpus_passwords;
 /// document's rather than the suite's, and the walk fails on any difference it does not name.
 const HELD: &[(&str, &str)] = &[];
 
+/// The refusals every one of these walks holds by name.
+#[path = "support/populations.rs"]
+mod populations;
+
+/// The documents `split` refuses by name.
+const SPLIT_REFUSED: [&str; 2] = [
+    // Its one page is object 10 under a `/Size` of 8, which Table 15 defines as missing.
+    "issue15716.pdf",
+    // Its `/Kids` holds the page itself where Table 30 asks for a reference to it.
+    "issue9105_other.pdf",
+];
+
+/// The documents `split --at-bookmarks` refuses by name.
+const BOOKMARKS_REFUSED: [&str; 0] = [];
+
 /// What the walk found.
 #[derive(Default)]
 struct Tally {
@@ -721,6 +736,29 @@ fn every_corpus_documents_first_page_survives_being_split_out() {
     assert!(
         tally.identical > 0,
         "a corpus with no page to split is not this corpus"
+    );
+    hold_the_refusals(&tally);
+}
+
+/// Holds what this walk refused as named populations, so that a document it takes cannot
+/// become a refusal unseen.
+fn hold_the_refusals(tally: &Tally) {
+    use populations::{PAGELESS, REFUSED_OPEN, names};
+    gate_ratchet::population(
+        "documents that do not open",
+        names(&tally.refused_open),
+        &REFUSED_OPEN,
+    );
+    gate_ratchet::population("documents with no page", names(&tally.pageless), &PAGELESS);
+    gate_ratchet::population(
+        "documents `split` refuses",
+        names(&tally.split_refused),
+        &SPLIT_REFUSED,
+    );
+    gate_ratchet::population(
+        "documents `split --at-bookmarks` refuses",
+        names(&tally.bookmarks_refused),
+        &BOOKMARKS_REFUSED,
     );
 }
 

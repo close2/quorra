@@ -1204,3 +1204,115 @@ fn a_pages_lists_hold_a_bounded_number_of_options_between_them() {
     assert_eq!(published(&past), viewer_core::StructureCut::OPTIONS);
     assert!(past.cut.options, "{:?}", past.cut);
 }
+
+/// A page publishes at most [`viewer_core::StructureCut::FIELD_TEXT`] bytes of its fields' values,
+/// one count for every widget that shows them, each with the places of its characters, and says
+/// that it left some out (ADR 9934). A widget an element names and one none names are counted
+/// alike.
+#[test]
+fn a_pages_fields_say_a_bounded_number_of_bytes_between_them() {
+    const VALUE: usize = 1 << 13;
+    // Each character of the value is one byte but the first, which is two, so the count runs out
+    // inside a character where a page's last value is cut.
+    let text = format!("\u{e4}{}", "o".repeat(VALUE.saturating_sub(2)));
+    let stated = format!("\\344{}", "o".repeat(VALUE.saturating_sub(2)));
+    let page_of = |widgets: usize, tagged: bool, before: usize| {
+        let of = |first: usize| -> String {
+            (0..widgets)
+                .map(|at| format!("{} 0 R", at.saturating_add(first)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let kids = of(8);
+        let elements = of(widgets.saturating_add(8));
+        let structure = if tagged { "/StructTreeRoot 7 0 R" } else { "" };
+        let catalog = format!(
+            "<< /Type /Catalog /Pages 2 0 R {structure} /AcroForm << /Fields [4 0 R 6 0 R] \
+             /DA (/Helv 1 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>"
+        );
+        let field = format!("<< /FT /Tx /T (long) /V ({stated}) /Kids [{kids}] >>");
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [6 0 R {kids}] >>"
+        );
+        // A field whose own value takes `before` bytes of the count first.
+        let first = format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (first) /V ({}) /Rect [10 100 90 110] \
+             /P 3 0 R >>",
+            "a".repeat(before)
+        );
+        let tree = format!("<< /Type /StructTreeRoot /K [{elements}] >>");
+        let mut objects = vec![
+            catalog,
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+            page,
+            field,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            first,
+            tree,
+        ];
+        objects.extend((0..widgets).map(|_| {
+            "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /Rect [10 10 90 20] /P 3 0 R >>"
+                .to_owned()
+        }));
+        objects.extend((0..widgets).map(|at| {
+            format!(
+                "<< /Type /StructElem /S /Form /P 7 0 R /Pg 3 0 R /K << /Type /OBJR /Obj {} 0 R \
+                 /Pg 3 0 R >> >>",
+                at.saturating_add(8)
+            )
+        }));
+        let objects: Vec<&str> = objects.iter().map(String::as_str).collect();
+        answered(assembled(&objects))
+    };
+    let shown = |page: &PageStructure| -> (usize, usize) {
+        page.nodes
+            .iter()
+            .chain(&page.widgets)
+            .map(|node| {
+                let placed: usize = node.value_lines.iter().map(|line| line.text.len()).sum();
+                (
+                    node.value.as_ref().map_or(0, |value| value.text.len()),
+                    placed,
+                )
+            })
+            .fold((0, 0), |sum, one| {
+                (sum.0.saturating_add(one.0), sum.1.saturating_add(one.1))
+            })
+    };
+    let bound = viewer_core::StructureCut::FIELD_TEXT;
+    let fits = bound / VALUE;
+    for tagged in [false, true] {
+        let within = page_of(fits, tagged, 0);
+        assert_eq!(within.nodes.len(), if tagged { fits } else { 0 });
+        assert_eq!(within.widgets.len(), if tagged { 1 } else { fits + 1 });
+        assert_eq!(shown(&within).0, bound);
+        assert!(shown(&within).1 > 0, "the characters have places");
+        assert!(within.cut.is_whole(), "{:?}", within.cut);
+
+        let past = page_of(fits + 2, tagged, 0);
+        assert_eq!(
+            past.nodes.len() + past.widgets.len(),
+            fits + 3,
+            "every widget is still offered"
+        );
+        assert_eq!(shown(&past).0, bound);
+        assert!(shown(&past).1 <= bound);
+        assert!(past.cut.field_text, "{:?}", past.cut);
+        assert!(!past.cut.options, "{:?}", past.cut);
+    }
+    // One byte is left for the last value, which begins with a character of two.
+    let inside = page_of(fits, false, VALUE - 1);
+    let last = inside
+        .widgets
+        .last()
+        .and_then(|widget| widget.value.as_ref())
+        .expect("a text field");
+    assert_eq!(last.text, "", "no part of a character");
+    let whole = inside
+        .widgets
+        .get(1)
+        .and_then(|widget| widget.value.as_ref())
+        .expect("a text field");
+    assert_eq!(whole.text, text);
+    assert!(inside.cut.field_text, "{:?}", inside.cut);
+}

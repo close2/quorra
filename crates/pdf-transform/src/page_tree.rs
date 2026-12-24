@@ -172,7 +172,7 @@ fn refuse_a_count_other_than_its_leaves(document: &Document) -> Result<(), Refus
                 document
                     .get(*id)
                     .as_dict()
-                    .and_then(|node| document.get_key(node, "Count").as_integer())
+                    .and_then(|node| document.integer_key(node, "Count"))
                     .map_or_else(|| "no integer".to_owned(), |stated| stated.to_string()),
             )
         }
@@ -240,7 +240,7 @@ fn walk(
             }
         )));
     };
-    if held == Held::KidsAndCount && document.get_key(dict, "Count").as_integer().is_none() {
+    if held == Held::KidsAndCount && document.integer_key(dict, "Count").is_none() {
         return Err(Refusal::Reconstructed(format!(
             "§7.7.3.2's Table 30 makes a page tree node's /Count \"( Required ) The number of leaf \
              nodes (page objects) that are descendants of this node within the page tree.\", and \
@@ -690,7 +690,7 @@ impl Tally<'_> {
         if id.is_some() {
             self.path.pop();
         }
-        let stated = self.document.get_key(dict, "Count").as_integer();
+        let stated = self.document.integer_key(dict, "Count");
         self.record(id, stated, count);
         count
     }

@@ -108,8 +108,9 @@ impl App {
     }
 
     /// Follows `event`: where a file has gone from its tab, the questions it raised go with it —
-    /// those that wait and the card that is up — and are said withdrawn; what is on the wire for it
-    /// is imported into no other file (ADR 9837).
+    /// those that wait, the card that is up and the ones answered whose answer waits for a print to
+    /// end — and are said withdrawn; what is on the wire for it is imported into no other file (ADRs
+    /// 9837, 9930).
     pub(crate) fn follow_the_files(&mut self, event: &viewer_core::Event) {
         let Some(document) = self.files.follow(event) else {
             return;
@@ -130,7 +131,13 @@ impl App {
             self.question.answered();
             self.redraw();
         }
-        let withdrawn = waiting.saturating_add(usize::from(up));
+        let kept = self.answered_during_the_print.len();
+        self.answered_during_the_print
+            .retain(|(about, _)| !about.goes_with(document, event));
+        let answered = kept.saturating_sub(self.answered_during_the_print.len());
+        let withdrawn = waiting
+            .saturating_add(usize::from(up))
+            .saturating_add(answered);
         if withdrawn > 0 {
             println!("note: {}", viewer_host::asker::withdrawn(withdrawn));
         }

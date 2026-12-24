@@ -1395,7 +1395,8 @@ fn the_paper_of(setup: &gtk4::PageSetup) -> viewer_host::print_route::Paper {
 /// dialogue settled on, and `size_of` a page's print extent.
 ///
 /// What it carries: every page or the page ranges, the order, the copies and the sides (RFC 8011
-/// section 5.2's `copies` and `sides`), and the paper and its tray (ADR 9680). What it cannot carry
+/// section 5.2's `copies` and `sides`), the paper and its tray (ADR 9680), and what the queue itself
+/// offers, by its own names ([`queue_options_in`]). What it cannot carry
 /// is refused rather than dropped, so the job goes the toolkit's way instead of printing other
 /// paper than the dialogue showed: the current page or a selection, even or odd pages alone,
 /// several pages a sheet, a scale, uncollated copies (ADR 8958), and a paper or a tray the printer
@@ -1422,6 +1423,7 @@ pub(crate) fn press_job_of(
     if (settings.scale() - 100.0).abs() > f64::EPSILON {
         return Err(viewer_host::print_route::NOT_SCALED.to_owned());
     }
+    let options = queue_options_in(settings)?;
     let copies = u16::try_from(settings.n_copies().max(1)).unwrap_or(u16::MAX);
     if copies > 1 && !settings.is_collate() {
         return Err(viewer_host::print_route::NOT_UNCOLLATED.to_owned());
@@ -1469,9 +1471,59 @@ pub(crate) fn press_job_of(
             copies: std::num::NonZeroU16::new(copies),
             sides: Some(sides),
             paper: Some(paper),
+            options,
             ..viewer_host::print_submission::JobTemplate::default()
         },
     })
+}
+
+/// What the dialogue chose of the queue's own options, for the press's route to hand back to it.
+///
+/// GTK's CUPS backend keeps each as `cups-` and the option's name, and sends it to the queue as an
+/// attribute of that name, except one whose value is `gtk-ignore-value`. The cover sheets and the
+/// time the job is held until it keeps under GTK's names as well, `cover-before`, `cover-after` and
+/// `print-at`, and writes in the queue's form when it makes the job; where it has not, they are
+/// written so here.
+///
+/// # Errors
+///
+/// The sentence for a job to be printed at an hour GTK has not written in the queue's form: GTK's
+/// hour is this machine's and the queue's is UTC, and a job at the wrong hour is not what was
+/// chosen (ADR 9932).
+fn queue_options_in(
+    settings: &gtk4::PrintSettings,
+) -> Result<Vec<viewer_host::print_submission::PrintOption>, String> {
+    const IGNORED: &str = "gtk-ignore-value";
+    let mut chosen: Vec<(String, String)> = Vec::new();
+    settings.foreach(|key, value| {
+        if let Some(name) = key.strip_prefix("cups-").filter(|_| value != IGNORED) {
+            chosen.push((name.to_owned(), value.to_owned()));
+        }
+    });
+    // GTK keeps them in a hash table, whose order is no one's choice.
+    chosen.sort_unstable();
+    let has = |chosen: &[(String, String)], name: &str| chosen.iter().any(|(key, _)| key == name);
+    let cover = |key: &str| settings.get(key).map(String::from);
+    let (before, after) = (cover("cover-before"), cover("cover-after"));
+    if !has(&chosen, "job-sheets") && (before.is_some() || after.is_some()) {
+        let sheet = |cover: Option<String>| cover.unwrap_or_else(|| "none".to_owned());
+        chosen.push((
+            "job-sheets".to_owned(),
+            format!("{},{}", sheet(before), sheet(after)),
+        ));
+    }
+    if !has(&chosen, "job-hold-until") {
+        match settings.get("print-at").as_deref() {
+            Some("on-hold") => chosen.push(("job-hold-until".to_owned(), "indefinite".to_owned())),
+            Some("at") => return Err(viewer_host::print_route::NOT_AT_AN_HOUR.to_owned()),
+            _ => {}
+        }
+    }
+    Ok(viewer_host::print_submission::PrintOption::carried(
+        chosen
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str())),
+    ))
 }
 
 /// The pages, zero-based, `settings` print: its ranges where it chose ranges, otherwise every

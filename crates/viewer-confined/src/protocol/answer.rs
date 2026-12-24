@@ -395,7 +395,7 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
                 panels::encode_accessibility(&mut writer, &page.widgets);
                 writer.u8(tagging_code(page.tagging));
                 panels::encode_drawn(&mut writer, page.drawn.as_ref());
-                writer.u8(cut_code(page.cut));
+                writer.u32(cut_code(page.cut));
             }
         }
         Answer::Outline(outline) => {
@@ -795,7 +795,7 @@ pub(crate) fn decode_answer_reusing(
                 widgets: panels::decode_accessibility(reader)?,
                 tagging: tagging_of(reader.u8("which of four answers a page's structure is")?)?,
                 drawn: panels::decode_drawn(reader)?,
-                cut: cut_of(reader.u8("which bounds cut a page's structure")?)?,
+                cut: cut_of(reader.u32("which bounds cut a page's structure")?)?,
             })
         })?),
         value => {

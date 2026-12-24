@@ -155,7 +155,7 @@ impl Subject<'_> {
             {
                 return false;
             }
-            match self.document.resolve(kid) {
+            match crate::structure::resolved_kid(self.document, kid) {
                 Object::Dictionary(item) if item.get("MCID").is_some() => item
                     .get("Stm")
                     .and_then(Object::as_reference)
@@ -226,7 +226,7 @@ impl Subject<'_> {
             match self.document.resolve(&kid) {
                 Object::Dictionary(item) if item.get("MCID").is_some() => {
                     let form = item.get("Stm").and_then(Object::as_reference);
-                    let Some(mcid) = self.document.get_key(&item, "MCID").as_integer() else {
+                    let Some(mcid) = self.document.integer_key(&item, "MCID") else {
                         continue;
                     };
                     for (page, copy, _) in

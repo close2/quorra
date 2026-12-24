@@ -4,10 +4,11 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 use pdf_model::form::{ChoiceControl, Control, FormField, Widget};
+use pdf_model::view::ShownValue;
 use pdf_syntax::ObjectId;
 
 use super::geometry::as_displayed;
-use crate::accessibility::{FieldFlags, MAX_OPTIONS};
+use crate::accessibility::{FieldFlags, MAX_FIELD_TEXT, MAX_OPTIONS};
 use crate::open::Open;
 
 /// The fields with a widget on one page, read once for the elements that name their widgets and for
@@ -16,7 +17,8 @@ use crate::open::Open;
 /// **Its controls are made as they are asked for**, because each widget of a field shows the whole
 /// field: a page of widgets of one long list would otherwise copy the list once for each of them,
 /// asked for or not, and what a page publishes of its lists is counted against [`MAX_OPTIONS`]
-/// (ADR 9762).
+/// (ADR 9762). Its values are copied the same way and counted against [`MAX_FIELD_TEXT`] (ADR
+/// 9934).
 pub(crate) struct PageFields {
     fields: Vec<FormField>,
     /// Which of [`Self::fields`] each widget is of, and which of that field's widgets it is.
@@ -27,6 +29,10 @@ pub(crate) struct PageFields {
     options: Cell<usize>,
     /// Whether a field had more than that left for it.
     options_cut: Cell<bool>,
+    /// How many more bytes of its fields' values this page may publish.
+    text: Cell<usize>,
+    /// Whether a value was longer than that left for it.
+    text_cut: Cell<bool>,
 }
 
 impl PageFields {
@@ -47,6 +53,8 @@ impl PageFields {
             reaches_read_only: open.view.reaches_read_only(),
             options: Cell::new(MAX_OPTIONS),
             options_cut: Cell::new(false),
+            text: Cell::new(MAX_FIELD_TEXT),
+            text_cut: Cell::new(false),
         }
     }
 
@@ -105,6 +113,27 @@ impl PageFields {
     /// Whether an option was left out of a control this page published.
     pub(crate) fn options_cut(&self) -> bool {
         self.options_cut.get()
+    }
+
+    /// What `field` says, for one widget that shows it, with as much of the text as the page has
+    /// left: all of it, but on a page whose widgets show more than [`MAX_FIELD_TEXT`] between them.
+    pub(crate) fn value(&self, field: &FormField) -> Option<ShownValue> {
+        let value = field.value.as_ref()?;
+        // The text up to a whole character, so what is kept is the beginning of what the field says.
+        let kept = value.text.floor_char_boundary(self.text.get());
+        self.text.set(self.text.get().saturating_sub(kept));
+        if kept < value.text.len() {
+            self.text_cut.set(true);
+        }
+        Some(ShownValue {
+            text: value.text.get(..kept).unwrap_or_default().to_owned(),
+            obscured: value.obscured,
+        })
+    }
+
+    /// Whether part of a value was left out of what this page published.
+    pub(crate) fn text_cut(&self) -> bool {
+        self.text_cut.get()
     }
 
     /// Table 227's two flags of a field as an assistive technology is owed them (ADR 7407).

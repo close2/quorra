@@ -210,6 +210,12 @@ pub enum TreeKey<'a> {
     /// bytes it wrote, whatever they mean.
     Name(&'a [u8]),
     /// §7.9.7: a number tree's key.
+    ///
+    /// The clause's "keys shall be integers", and a key written as a real of integral value is
+    /// read as the integer it spells, as every entry that names one is: a page whose
+    /// `/StructParents 3.0` is 3 finds the entry its producer wrote under `3.0` (ADR 9716,
+    /// ADR 9926). Nothing is logged here, because this module reads a tree without a document to
+    /// log at.
     Number(i64),
 }
 
@@ -229,8 +235,8 @@ impl TreeKey<'_> {
     fn compare(&self, other: &Object) -> Option<std::cmp::Ordering> {
         match (self, other) {
             (Self::Name(key), Object::String(bytes)) => Some(key.cmp(&bytes.as_ref())),
-            (Self::Number(key), Object::Integer(value)) => Some(key.cmp(value)),
-            _ => None,
+            (Self::Number(key), other) => Some(key.cmp(&other.as_integral()?)),
+            (Self::Name(_), _) => None,
         }
     }
 }
@@ -407,7 +413,7 @@ pub fn number_pairs_within(
         &mut objects,
         &mut walk,
         &mut |key, value, out: &mut Vec<(i64, Object)>| {
-            if let Some(key) = key.as_integer() {
+            if let Some(key) = key.as_integral() {
                 out.push((key, resolve(&value)));
             }
         },
@@ -487,11 +493,8 @@ fn floor_under(
                         else {
                             return None;
                         };
-                        let (Some(Object::Integer(least)), Some(Object::Integer(greatest))) =
-                            (limits.first().map(resolve), limits.get(1).map(resolve))
-                        else {
-                            return None;
-                        };
+                        let least = resolve(limits.first()?).as_integral()?;
+                        let greatest = resolve(limits.get(1)?).as_integral()?;
                         Some((least, greatest, child.clone()))
                     });
                     let Visit::Entered(Some((least, greatest, child))) = read else {
@@ -542,7 +545,7 @@ fn floor_of_pairs(pairs: &Object, key: i64, resolve: &dyn Fn(&Object) -> Object)
     let mut found = None;
     let mut elder: Option<i64> = None;
     for [candidate, value] in pairs {
-        let Object::Integer(candidate) = resolve(candidate) else {
+        let Some(candidate) = resolve(candidate).as_integral() else {
             return Floor::Unsaid;
         };
         if elder.is_some_and(|elder| candidate <= elder) {
@@ -970,6 +973,77 @@ mod tests {
             Floor::Found(7, string("A-8"))
         );
         assert_eq!(number_floor(&root, -1, &direct), Floor::Below);
+    }
+
+    /// §7.9.7: a number tree's "keys shall be integers", and one written as a real of integral value
+    /// is read as the integer it spells, in the pairs and in `/Limits` alike (ADR 9716, ADR 9926).
+    /// One that spells none is no key.
+    #[test]
+    fn a_key_written_as_a_real_is_the_integer_it_spells() {
+        use super::{Floor, number_floor};
+        let real =
+            |keys: &[f64]| -> Vec<Object> { keys.iter().map(|key| Object::Real(*key)).collect() };
+        let leaf = |low: f64, high: f64| {
+            Object::Dictionary(node(&[
+                ("Limits", Object::Array(real(&[low, high]).into())),
+                (
+                    "Nums",
+                    Object::Array(
+                        vec![
+                            Object::Real(low),
+                            string("low"),
+                            Object::Real(high),
+                            string("high"),
+                        ]
+                        .into(),
+                    ),
+                ),
+            ]))
+        };
+        let tree = node(&[(
+            "Kids",
+            Object::Array(vec![leaf(0.0, 3.0), leaf(5.0, 9.0)].into()),
+        )]);
+        for (key, expected) in [(3, Some("high")), (5, Some("low")), (4, None)] {
+            assert_eq!(
+                lookup(&tree, &TreeKey::Number(key), &direct),
+                expected.map(string),
+                "key {key}"
+            );
+        }
+        assert_eq!(
+            number_pairs(&tree, &direct)
+                .iter()
+                .map(|(key, _)| *key)
+                .collect::<Vec<_>>(),
+            [0, 3, 5, 9]
+        );
+        assert_eq!(
+            number_floor(&tree, 7, &direct),
+            Floor::Found(5, string("low"))
+        );
+        // A `/Limits` read as nothing would let the search into a node that says it has no such
+        // key; the second leaf is misstated so that its pairs would answer.
+        let shut = node(&[(
+            "Kids",
+            Object::Array(
+                vec![Object::Dictionary(node(&[
+                    ("Limits", Object::Array(real(&[5.0, 9.0]).into())),
+                    (
+                        "Nums",
+                        Object::Array(vec![Object::Integer(3), string("misplaced")].into()),
+                    ),
+                ]))]
+                .into(),
+            ),
+        )]);
+        assert_eq!(lookup(&shut, &TreeKey::Number(3), &direct), None);
+        let half = node(&[(
+            "Nums",
+            Object::Array(vec![Object::Real(3.5), string("none")].into()),
+        )]);
+        assert_eq!(number_pairs(&half, &direct), []);
+        assert_eq!(number_floor(&half, 4, &direct), Floor::Unsaid);
     }
 
     /// A path that does not state its order is not answered: a floor from the wrong subtree

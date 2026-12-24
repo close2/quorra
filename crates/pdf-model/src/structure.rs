@@ -2220,17 +2220,15 @@ impl StandardType {
         // `Hn` before the table, because the table cannot hold an unbounded family: the clause
         // makes `n` "a sequence of digits representing an unsigned integer greater than or equal
         // to 1", so `H2` and `H17` are both standard and neither is a name anybody enumerated.
+        // It is written "without leading zeroes", so `H07` is a name nobody defined.
         if let Some(level) = name.strip_prefix('H')
             && !level.is_empty()
+            && !level.starts_with('0')
             && level.bytes().all(|byte| byte.is_ascii_digit())
         {
             // not a repair: a digit string too long for a heading level names no standard type,
             // which is an answer and no default.
-            return level
-                .parse()
-                .ok()
-                .filter(|level| *level >= 1)
-                .map(Self::Heading);
+            return level.parse().ok().map(Self::Heading);
         }
         Some(match name {
             "Document" => Self::Document,

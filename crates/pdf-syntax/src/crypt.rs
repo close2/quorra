@@ -797,6 +797,10 @@ impl Encryption {
     /// reader is not one of them, nothing, which is §7.6.6's "treat any attempt to access a stream
     /// for which authorization has failed as an error". A name that selects no filter
     /// ([`Self::named_method`]) is nothing too.
+    ///
+    /// Either key goes through Algorithm 1 for `V2` and `AESV2`, which Table 25 has the reader
+    /// "implicitly decrypt data with". §7.4.10's "the security handler shall decrypt the stream
+    /// using the key as is" is about the handler's own decryption, `/CFM` `None` (ADR 9911).
     pub(crate) fn decrypt_stream(
         &self,
         filter: &StreamFilter,

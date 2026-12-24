@@ -1363,7 +1363,7 @@ fn marks_of(
         hit
     };
     for (position, kid) in kids(document, dict).iter().enumerate() {
-        match document.resolve(kid) {
+        match crate::structure::resolved_kid(document, kid) {
             Object::Integer(mcid) => {
                 count(in_place(
                     reached(page, None, mcid).map(|item| item.reached.whole),
@@ -1372,7 +1372,7 @@ fn marks_of(
             Object::Dictionary(item) if item.get("MCID").is_some() => {
                 let at = item.get("Pg").and_then(Object::as_reference).or(page);
                 let stream = item.get("Stm").and_then(Object::as_reference);
-                let mcid = document.get_key(&item, "MCID").as_integer();
+                let mcid = document.integer_key(&item, "MCID");
                 count(in_place(
                     mcid.and_then(|mcid| reached(at, stream, mcid))
                         .map(|item| item.reached.whole),
@@ -1471,22 +1471,23 @@ fn gone_items(
     kids(document, dict)
         .iter()
         .enumerate()
-        .filter(|(_, kid)| match document.resolve(kid) {
-            Object::Integer(mcid) => gone(page, None, mcid),
-            Object::Dictionary(item) if item.get("MCID").is_some() => {
-                let at = item.get("Pg").and_then(Object::as_reference).or(page);
-                let stream = item.get("Stm").and_then(Object::as_reference);
-                document
-                    .get_key(&item, "MCID")
-                    .as_integer()
-                    .is_some_and(|mcid| gone(at, stream, mcid))
-            }
-            Object::Dictionary(item) if item.get("Obj").is_some() => item
-                .get("Obj")
-                .and_then(Object::as_reference)
-                .is_some_and(|object| removed.contains(&object)),
-            _ => false,
-        })
+        .filter(
+            |(_, kid)| match crate::structure::resolved_kid(document, kid) {
+                Object::Integer(mcid) => gone(page, None, mcid),
+                Object::Dictionary(item) if item.get("MCID").is_some() => {
+                    let at = item.get("Pg").and_then(Object::as_reference).or(page);
+                    let stream = item.get("Stm").and_then(Object::as_reference);
+                    document
+                        .integer_key(&item, "MCID")
+                        .is_some_and(|mcid| gone(at, stream, mcid))
+                }
+                Object::Dictionary(item) if item.get("Obj").is_some() => item
+                    .get("Obj")
+                    .and_then(Object::as_reference)
+                    .is_some_and(|object| removed.contains(&object)),
+                _ => false,
+            },
+        )
         .map(|(position, _)| position)
         .collect()
 }

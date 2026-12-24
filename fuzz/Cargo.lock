@@ -1844,6 +1844,7 @@ dependencies = [
  "pdf-syntax",
  "png",
  "rayon",
+ "sha2",
  "thiserror",
  "xfa-form",
  "xmlparser",

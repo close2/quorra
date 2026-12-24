@@ -1745,8 +1745,7 @@ fn screen_here(
         options.get("W")?;
         Some(
             document
-                .get_key(options, "W")
-                .as_integer()
+                .integer_key(options, "W")
                 .filter(|value| (0..=3).contains(value)),
         )
     };
@@ -2162,7 +2161,7 @@ fn read_offset(document: &Document, offset: &Object) -> Offset {
             Timespan::Unrecognised => Offset::Unrecognised("Table 300"),
             Timespan::Unviable => Offset::Unviable,
         },
-        Some(b"F") => match document.get_key(offset, "F").as_integer() {
+        Some(b"F") => match document.integer_key(offset, "F") {
             Some(frame) if frame >= 0 => Offset::Frame(frame),
             _ => Offset::Unviable,
         },

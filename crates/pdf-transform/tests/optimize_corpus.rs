@@ -103,6 +103,42 @@ const HELD: &[(&str, &str)] = &[];
 /// Empty is the state to keep, for [`HELD`]'s reason.
 const LINEAR_HELD: &[(&str, &str)] = &[];
 
+/// The refusals every one of these walks holds by name.
+#[path = "support/populations.rs"]
+mod populations;
+
+/// The documents `optimize` refuses by name.
+///
+/// All but `auth-event-ef-open.pdf` are documents only this reader's recovery finds the pages of:
+/// a rewrite would file what the recovery guessed as what the producer said.
+const OPTIMIZE_REFUSED: [&str; 12] = [
+    // Its page tree's `/Count` is not the pages beneath it.
+    "Pages-tree-refs.pdf",
+    // §7.6.6's `/AuthEvent /EFOpen` keeps its embedded file's key until somebody gives it, and a
+    // rewrite cannot write a stream it cannot read.
+    "auth-event-ef-open.pdf",
+    // Its `/Count` states one page, and the page is object 10 under a `/Size` of 8.
+    "issue15716.pdf",
+    // The catalog's `/Pages` resolves to no page tree node.
+    "issue19484_1.pdf",
+    "issue19484_2.pdf",
+    // The trailer states no `/Root` reference.
+    "issue9105_other.pdf",
+    // The catalog's `/Pages` resolves to no page tree node.
+    "issue9418.pdf",
+    "poppler-395-0-fuzzed.pdf",
+    // Its `/Count` states 9999999999.
+    "poppler-67295-0.pdf",
+    // Its `/Root` is not a dictionary.
+    "poppler-742-0-fuzzed.pdf",
+    // Its `/Count` is not an integer.
+    "poppler-91414-0-53.pdf",
+    "poppler-91414-0-54.pdf",
+];
+
+/// The documents `optimize --linearize` refuses by name.
+const LINEARIZE_REFUSED: [&str; 0] = [];
+
 /// What the walk found.
 #[derive(Default)]
 struct Tally {
@@ -996,6 +1032,29 @@ fn every_corpus_document_is_rewritten_smaller_and_says_the_same_thing() {
     assert!(
         tally.identical > 0,
         "a corpus with no page to draw is not this corpus"
+    );
+    hold_the_refusals(&tally);
+}
+
+/// Holds what this walk refused as named populations, so that a document it takes cannot
+/// become a refusal unseen.
+fn hold_the_refusals(tally: &Tally) {
+    use populations::{PAGELESS, REFUSED_OPEN, names};
+    gate_ratchet::population(
+        "documents that do not open",
+        names(&tally.refused_open),
+        &REFUSED_OPEN,
+    );
+    gate_ratchet::population("documents with no page", names(&tally.pageless), &PAGELESS);
+    gate_ratchet::population(
+        "documents `optimize` refuses",
+        names(&tally.refused),
+        &OPTIMIZE_REFUSED,
+    );
+    gate_ratchet::population(
+        "documents `optimize --linearize` refuses",
+        names(&tally.linear_refused),
+        &LINEARIZE_REFUSED,
     );
 }
 

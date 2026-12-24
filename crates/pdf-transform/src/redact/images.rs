@@ -58,8 +58,7 @@ impl Walk<'_> {
         let opacity_in_data = codec.as_deref() == Some(&b"JPXDecode"[..])
             && self
                 .document
-                .get_key(&stream.dict, "SMaskInData")
-                .as_integer()
+                .integer_key(&stream.dict, "SMaskInData")
                 .is_some_and(|code| code != 0);
         let masks = if opacity_in_data {
             StatedMasks::default()
@@ -894,11 +893,7 @@ impl Walk<'_> {
         stream: &Stream,
         codestream: &[u8],
     ) -> Result<(), String> {
-        match self
-            .document
-            .get_key(&stream.dict, "SMaskInData")
-            .as_integer()
-        {
+        match self.document.integer_key(&stream.dict, "SMaskInData") {
             None | Some(0..=2) => {}
             Some(other) => {
                 return Err(format!(
@@ -967,7 +962,7 @@ impl Walk<'_> {
                          components of; the page is refused"
                     )
                 })?;
-            let bits = match self.document.get_key(dict, "BitsPerComponent").as_integer() {
+            let bits = match self.document.integer_key(dict, "BitsPerComponent") {
                 Some(bits @ (1 | 2 | 4 | 8 | 16)) => usize::try_from(bits).unwrap_or(8),
                 _ => {
                     return Err(format!(

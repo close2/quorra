@@ -71,6 +71,11 @@ pub const NOT_SCALED: &str = "printing through the dialogue, as the screen shows
 pub const NOT_UNCOLLATED: &str = "printing through the dialogue, as the screen shows the page: \
                                   the press's route sends collated copies";
 
+/// What a job says where the dialogue chose an hour to print at that it did not hand to the print
+/// system.
+pub const NOT_AT_AN_HOUR: &str = "printing through the dialogue, as the screen shows the page: \
+                                  the press's route was not told the hour to print at";
+
 /// What a job says where the dialogue's paper is one this route cannot ask the printer for.
 #[must_use]
 pub fn not_on_that_paper(why: Unpapered) -> String {
@@ -677,7 +682,7 @@ impl Sending {
         let template = JobTemplate {
             paper,
             own_size: self.route.accepts.paper.keeps_the_size(),
-            ..self.template
+            ..self.template.clone()
         };
         match self.route.printer.submit_unless(
             self.grant,

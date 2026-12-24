@@ -438,12 +438,16 @@ fn a_chain_listed_as_siblings_is_refused_by_its_height() {
         objects.extend((0..count).map(|at| link(at.saturating_add(4))));
         file_of(objects)
     };
-    let error = Function::parse(&siblings(20), &object_3()).expect_err("twenty-one levels");
-    assert!(
-        format!("{error}").contains("nested deeper than"),
-        "the refusal should name the bound it hit, and said {error}"
-    );
-    // The root and seven levels below it are the eight the bound admits.
+    // The root and seven levels below it are the eight the bound admits, so eight below it is the
+    // first chain refused.
+    for below in [8, 20] {
+        let error = Function::parse(&siblings(below), &object_3())
+            .expect_err("a chain of more than eight levels");
+        assert!(
+            format!("{error}").contains("nested deeper than"),
+            "{below} below the root: the refusal should name the bound it hit, and said {error}"
+        );
+    }
     let function = Function::parse(&siblings(7), &object_3()).expect("eight levels");
     assert_eq!(function.eval(&[1.0]), vec![1.0]);
 }

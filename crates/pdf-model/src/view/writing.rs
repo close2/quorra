@@ -791,6 +791,9 @@ impl ViewState {
     /// of their cross-reference entries". The second half names every detached file whose stream
     /// another home still reaches, and which therefore stays in use.
     ///
+    /// The tree read here is whole: [`Self::attach`] and [`Self::detach`] refuse to edit one
+    /// that was read only as far as a bound (ADR 9894).
+    ///
     /// **First in the update, and through `Update::current`**, because the catalog is a holder
     /// this may rewrite and [`withdrawn_usage_rights`] may rewrite it after: two rewrites of one
     /// object compose only if the second reads the first.
@@ -2764,7 +2767,8 @@ fn xfa_change(
                 items
                     .iter()
                     .map(|item| {
-                        item.as_integer()
+                        document
+                            .integer(item, pdf_syntax::Site::WholeFile)
                             .and_then(|index| usize::try_from(index).ok())
                     })
                     .collect()

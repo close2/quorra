@@ -375,8 +375,10 @@ to a repair of the program (`glyph_lost_to_repair`, ADR 0808); did the evaluator
 (`outline_refusal`); is it a glyph the program holds and describes as blank; else the code reached
 no glyph at all. The answers are tallied per font into `Coverage`
 (`crates/pdf-model/src/content/text.rs`), once per string by `tally_glyphs`, under the object the font is and
-not its resource name, which a page and a form may each give to a font of their own (ADR 9712), beside a count of the
-codes drawn as a `.notdef` stand-in. When the page is complete,
+not its resource name, which a page and a form may each give to a font of their own (ADR 9712) — a
+font written into the resource dictionary itself is no object and is known by a digest of its name
+and its entries (`font.rs::FontOrigin::stated`, ADR 9925) — beside a count of the codes
+drawn as a `.notdef` stand-in. When the page is complete,
 `crates/pdf-model/src/content.rs::complete` calls `report_glyph_coverage`, which writes each
 font's tally as one `Unsupported::Font` sentence per kind of loss: glyphs lost to a repair, glyphs
 refused — "the evaluator refuses the outline of glyph …", with the evaluator's own reason and the
@@ -449,7 +451,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203 and 9712.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712 and 9925.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 

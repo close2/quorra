@@ -35,8 +35,8 @@ impl Tree {
     pub fn cell_span(&self, document: &Document, element: &Dictionary) -> (usize, usize) {
         let span = |name: &str| {
             let stated = self.table_attribute(document, element, name)?;
-            let span = stated
-                .as_integer()
+            let span = document
+                .integer(&stated, pdf_syntax::Site::WholeFile)
                 .and_then(|value| usize::try_from(value).ok())
                 .filter(|value| *value >= 1);
             if span.is_none() {

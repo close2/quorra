@@ -102,6 +102,14 @@ pub(crate) const MAX_NODES: usize = 8192;
 /// (ADR 9762).
 pub(crate) const MAX_OPTIONS: usize = 1 << 16;
 
+/// How many bytes of its fields' values one page publishes between them.
+///
+/// ISO 32000-2 bounds neither a value's length nor the widgets of one field, and every widget's
+/// node states the whole value and the place of each of its characters: 4096 widgets of a value of
+/// a megabyte are four gigabytes of text, from a file of two. A page of printed text is a few
+/// thousand bytes, so this is some hundreds of pages of it (ADR 9934).
+pub(crate) const MAX_FIELD_TEXT: usize = 1 << 20;
+
 /// How many elements off the page are looked at to place the cells of tables the page continues.
 ///
 /// Each is read and none is kept, so this bounds time rather than the answer. Reading one is about
@@ -1778,6 +1786,11 @@ impl Languages {
 /// language. The answer merges neighbours in one language, writes the unknown language as the
 /// empty tag §14.9.2.2 gives it, and is **empty where every run is in `own`**, so the ordinary
 /// text in one language costs nothing to carry; otherwise it starts at offset 0 (ADR 8950).
+///
+/// Two spellings of one tag are one language, and the first met is the one kept: ISO 32000-2
+/// §14.9.2.2 has it that
+///
+/// > all language tags shall be treated as case-insensitive.
 pub(crate) fn language_changes<'a>(
     starts: impl IntoIterator<Item = (usize, Option<&'a str>)>,
     own: Option<&str>,
@@ -1786,8 +1799,11 @@ pub(crate) fn language_changes<'a>(
     let mut departs = false;
     for (offset, tag) in starts {
         let tag = tag.unwrap_or_default();
-        departs |= tag != own.unwrap_or_default();
-        if runs.last().is_some_and(|(_, last)| last == tag) {
+        departs |= !tag.eq_ignore_ascii_case(own.unwrap_or_default());
+        if runs
+            .last()
+            .is_some_and(|(_, last)| last.eq_ignore_ascii_case(tag))
+        {
             continue;
         }
         let offset = if runs.is_empty() { 0 } else { offset };
@@ -2632,9 +2648,11 @@ pub(crate) struct Readback<'a> {
     /// the text a person retyped into it: §14.9.3's source of the annotation's alternate
     /// description.
     pub(crate) contents: &'a BTreeMap<ObjectId, String>,
-    /// Where §12.7.4.3's layout placed each glyph of the value of each widget an element is, in
-    /// default user space.
-    pub(crate) glyphs: &'a BTreeMap<ObjectId, Vec<pdf_model::view::FieldGlyph>>,
+    /// Where §12.7.4.3's layout placed each glyph of a widget's value, in default user space.
+    ///
+    /// Asked for one widget at a time and only where some of its value is published, because every
+    /// widget of a field is laid out with the whole value (ADR 9934).
+    pub(crate) glyphs: &'a dyn Fn(ObjectId) -> Option<Vec<pdf_model::view::FieldGlyph>>,
 }
 
 /// The name of an element with no text of its own: its title, else the field of a widget it
@@ -2754,7 +2772,7 @@ pub(crate) fn finish(
     let field = widget
         .and_then(|widget| page.fields.widget(widget))
         .map(|(field, _)| field);
-    let value = field.and_then(|field| field.value.as_ref());
+    let value = field.and_then(|field| page.fields.value(field));
     // That widget, else the first of this element's own references that names an annotation this
     // page lists: see `AccessibilityNode::annotation` for why one rather than the union `bounds`
     // takes.
@@ -2787,11 +2805,16 @@ pub(crate) fn finish(
         print_field: gathered.print_field,
         control: widget.and_then(|widget| page.fields.control(widget)),
         field_flags: field.map_or_default(|field| page.fields.flags(field)),
-        value: value.cloned(),
         // Where its layout placed any (ADR 1501).
         value_lines: value
-            .zip(widget.and_then(|widget| page.glyphs.get(&widget)))
-            .map_or_default(|(value, glyphs)| value_lines(&value.text, glyphs, &place)),
+            .as_ref()
+            .filter(|value| !value.text.is_empty())
+            .zip(widget)
+            .and_then(|(value, widget)| {
+                Some(value_lines(&value.text, &(page.glyphs)(widget)?, &place))
+            })
+            .unwrap_or_default(),
+        value,
         annotation,
         annotation_place: annotation
             .and_then(|object| {

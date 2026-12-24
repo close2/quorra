@@ -1070,8 +1070,9 @@ fn a_print_page_carries_its_tiling_records_across() {
 }
 
 /// ADR 5046: a tiling record the list does not hold is refused by the field it names — tiles past
-/// the list's commands, a cell past the body's, a lattice of no step — and never handed to a
-/// writer that would replace commands by it.
+/// the list's commands, a clip past its clips, a cell past the body's, a lattice of no step in
+/// either direction or with a number that is not one — and never handed to a writer that would
+/// replace commands by it.
 #[test]
 fn a_hostile_tiling_record_is_refused_by_name() {
     let viewer = printing(a_tiled_page());
@@ -1080,7 +1081,7 @@ fn a_hostile_tiling_record_is_refused_by_name() {
         panic!("a job is running, so page one prints: {answer:?}");
     };
     let sent = page.tiled_fills.first().expect("a record").clone();
-    let refusal = |edit: &dyn Fn(&mut pdf_render::TilingMark)| {
+    let encoded = |edit: &dyn Fn(&mut pdf_render::TilingMark)| {
         let mut tiling = sent.tiling.as_ref().clone();
         edit(&mut tiling);
         let marked = display_list::Marked {
@@ -1090,9 +1091,44 @@ fn a_hostile_tiling_record_is_refused_by_name() {
             }],
             ..display_list::Marked::default()
         };
-        let bytes = display_list::encode_marked(&page.list, &marked).expect("the page encodes");
-        display_list::decode_marked(&bytes).expect_err("the record is refused")
+        display_list::encode_marked(&page.list, &marked).expect("the page encodes")
     };
+    let refusal = |edit: &dyn Fn(&mut pdf_render::TilingMark)| {
+        display_list::decode_marked(&encoded(edit)).expect_err("the record is refused")
+    };
+    let clips = u32::try_from(page.list.clip_count()).expect("a page's clips are few");
+    assert!(matches!(
+        refusal(&|tiling| tiling.region_clip = Some(pdf_render::ClipId::new(clips))),
+        ProtocolError::OutOfTable {
+            what: "a tiling mark's clip",
+            ..
+        }
+    ));
+    // The cell is an index the encoder writes and no field of the record, so it is edited where it
+    // stands: after the record's commands and its absent clip. The body holds this record's cell
+    // alone, so the first index past it is one.
+    let mut bytes = encoded(&|tiling| tiling.region_clip = None);
+    let commands = &sent.tiling.commands;
+    let mut record = Vec::new();
+    for bound in [commands.start, commands.end] {
+        record.extend_from_slice(&(bound as u64).to_be_bytes());
+    }
+    record.extend_from_slice(&[0, 0, 0, 0, 0]);
+    let at = bytes
+        .windows(record.len())
+        .rposition(|window| window == record)
+        .expect("the record is in the body");
+    *bytes
+        .get_mut(at.saturating_add(record.len()).saturating_sub(1))
+        .expect("the cell's last byte") = 1;
+    assert!(matches!(
+        display_list::decode_marked(&bytes).expect_err("the record is refused"),
+        ProtocolError::OutOfTable {
+            what: "a tiling mark's cell",
+            index: 1,
+            held: 1,
+        }
+    ));
     let past = page.list.command_count().saturating_add(1);
     assert!(matches!(
         refusal(&|tiling| tiling.commands = 0..past),
@@ -1108,20 +1144,25 @@ fn a_hostile_tiling_record_is_refused_by_name() {
             ..
         }
     ));
-    assert!(matches!(
-        refusal(&|tiling| tiling.step = (0.0, 10.0)),
-        ProtocolError::Unbuildable {
-            what: "a tiling mark's lattice",
-            ..
-        }
-    ));
-    assert!(matches!(
-        refusal(&|tiling| tiling.site = (f32::NAN, 0.0)),
-        ProtocolError::Unbuildable {
-            what: "a tiling mark's lattice",
-            ..
-        }
-    ));
+    let lattices: [&dyn Fn(&mut pdf_render::TilingMark); 4] = [
+        &|tiling| tiling.step = (0.0, 10.0),
+        &|tiling| tiling.step = (10.0, 0.0),
+        &|tiling| tiling.site = (f32::NAN, 0.0),
+        &|tiling| tiling.bbox = Some([f32::NAN, 0.0, 1.0, 1.0]),
+    ];
+    for (which, edit) in lattices.into_iter().enumerate() {
+        let refused = refusal(edit);
+        assert!(
+            matches!(
+                refused,
+                ProtocolError::Unbuildable {
+                    what: "a tiling mark's lattice",
+                    ..
+                }
+            ),
+            "lattice {which}: {refused:?}"
+        );
+    }
 }
 
 /// A page that fills and strokes in one `ICCBased` space over sRGB2014 (§8.6.5.5), and fills once
@@ -1414,29 +1455,56 @@ fn a_print_page_carries_its_press_across_parsed_on_the_printers_side() {
         panic!("a print page answer decodes as one");
     };
     assert!(press.is_none(), "a page drawn through no intent names none");
-}
 
-/// The worker's profile is a claim: bytes that are no ICC profile of four components refuse the
-/// answer, rather than leave a spool converted through a profile nobody chose.
-#[test]
-fn a_print_page_whose_press_is_no_four_component_profile_is_refused() {
+    // A page that names a press and is not drawn in it says so.
     let encoded = with_a_print_page(|mut answer| {
         let Answer::PrintPage(page) = &mut answer else {
             panic!("a job is running, so page one prints: {answer:?}");
         };
-        let mut press = a_press();
-        press.bytes = std::sync::Arc::from(&b"not a profile"[..]);
-        page.press = Some(press);
+        page.press = Some(pdf_model::output_intent::PrintPress {
+            drawn_in: false,
+            ..a_press()
+        });
         encode_answer(&answer, &Marks::default()).expect("a print page crosses")
     });
-    assert!(
-        matches!(
-            decode_answer(&encoded),
-            Err(ProtocolError::Unbuildable {
-                what: "a press's profile",
-                ..
-            })
-        ),
-        "the claim is refused"
+    let Reply::PrintPage { press, .. } = decode_answer(&encoded).expect("it reads back") else {
+        panic!("a print page answer decodes as one");
+    };
+    let crate::CrossedPress(press) = *press.expect("the press crossed");
+    assert!(!press.drawn_in, "and so does its not being drawn there");
+}
+
+/// The worker's profile is a claim: bytes that are no ICC profile, and those of a real one of three
+/// components, refuse the answer, rather than leave a spool converted through a profile nobody
+/// chose.
+#[test]
+fn a_print_page_whose_press_is_no_four_component_profile_is_refused() {
+    let of_three = include_bytes!("../../../../../data/icc/sRGB2014.icc").as_slice();
+    assert_eq!(
+        pdf_model::icc::Profile::parse(of_three).map(|profile| profile.channels()),
+        Some(3),
+        "the second claim is a profile, and of three components"
     );
+    for claimed in [b"not a profile".as_slice(), of_three] {
+        let encoded = with_a_print_page(|mut answer| {
+            let Answer::PrintPage(page) = &mut answer else {
+                panic!("a job is running, so page one prints: {answer:?}");
+            };
+            let mut press = a_press();
+            press.bytes = std::sync::Arc::from(claimed);
+            page.press = Some(press);
+            encode_answer(&answer, &Marks::default()).expect("a print page crosses")
+        });
+        assert!(
+            matches!(
+                decode_answer(&encoded),
+                Err(ProtocolError::Unbuildable {
+                    what: "a press's profile",
+                    ..
+                })
+            ),
+            "the claim of {} bytes is refused",
+            claimed.len()
+        );
+    }
 }

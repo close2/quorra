@@ -611,7 +611,23 @@ pub enum AttachRefusal {
     /// homes, so that a detach by name is never ambiguous.
     #[error("a file is already embedded under this name (ISO 32000-2 §7.9.6)")]
     NameTaken,
+    /// The document's own tree was read only as far as a bound.
+    #[error(transparent)]
+    TreeCut(TreeReadShort),
 }
+
+/// The document's `/EmbeddedFiles` tree has more in it than this program reads.
+///
+/// A save writes the tree again whole from the entries read, so an edit of a tree read short
+/// would take every file filed past the bound out of the document, unsaid. Both of its edits are
+/// refused instead (ADR 9894).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "this document's /EmbeddedFiles tree (ISO 32000-2 §7.9.6) was read only as far as {} ({} of \
+     {}), and saving the change would leave out the files past that point",
+    .0.bound.name, .0.spent, .0.limit
+)]
+pub struct TreeReadShort(pub pdf_syntax::repair::Cut);
 
 /// What [`ViewState::detach`] did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -620,6 +636,8 @@ pub enum Detached {
     Filed,
     /// A file the document's own tree names will be left out of the tree the next save writes.
     Unfiled,
+    /// The document's own tree was read only as far as a bound, so nothing was taken out of it.
+    TreeCut(TreeReadShort),
     /// Nothing is embedded under this name in the tree or in this viewing session, so nothing
     /// happened.
     ///

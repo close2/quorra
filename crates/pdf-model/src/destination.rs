@@ -228,7 +228,9 @@ impl Destination {
         let target = match items.first()? {
             Object::Reference(id) => Target::Object(*id),
             // An integer first entry is the remote form; anything else states no page.
-            other => Target::Number(document.resolve(other).as_integer()?),
+            other => Target::Number(
+                document.integer(&document.resolve(other), pdf_syntax::Site::WholeFile)?,
+            ),
         };
         let name = document.resolve(items.get(1)?);
         let name = name.as_name()?;
@@ -576,7 +578,7 @@ fn kid_page(
     own_page: Option<ObjectId>,
     walk: &mut Walk,
 ) -> Option<ObjectId> {
-    let kid = document.resolve(kid);
+    let kid = document.read_as_integer(document.resolve(kid), pdf_syntax::Site::WholeFile);
     match &kid {
         // An integer is a marked-content identifier in this element's own page.
         Object::Integer(_) => {

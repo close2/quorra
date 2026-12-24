@@ -444,6 +444,7 @@ static void exercise_the_other_half(quorra_viewer *viewer)
             printf(", %zu decorated, %zu raised or lowered", decorated, shifted);
             /* Table 379's alignment and Table 378's background, which a text interface sets on
              * the same lines; here counted, and a node past the last refused by name. */
+            size_t laid_out = 0;
             size_t aligned = 0;
             size_t filled = 0;
             for (size_t node = 0; node < nodes; ++node) {
@@ -452,12 +453,14 @@ static void exercise_the_other_half(quorra_viewer *viewer)
                 bool has_background = false;
                 if (quorra_structure_layout(structure, entry, node, &alignment, background,
                                             &has_background) == QUORRA_OK) {
+                    ++laid_out;
                     aligned += alignment != QUORRA_ALIGNMENT_NONE;
                     filled += has_background;
                 }
             }
-            printf(", %zu aligned, %zu on a stated background, layout past the last node %s",
-                   aligned, filled,
+            printf(", %zu laid out, %zu aligned, %zu on a stated background, layout past the last "
+                   "node %s",
+                   laid_out, aligned, filled,
                    quorra_structure_layout(structure, entry, nodes, NULL, NULL, NULL) ==
                            QUORRA_OUT_OF_RANGE
                        ? "refused"

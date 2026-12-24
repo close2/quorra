@@ -1315,6 +1315,7 @@ fn every_panel_answer_round_trips() {
                 recovered: true,
                 options: false,
                 table_rows: true,
+                field_text: false,
             },
         },
         viewer_core::PageStructure {
@@ -1341,6 +1342,7 @@ fn every_panel_answer_round_trips() {
                 recovered: false,
                 options: true,
                 table_rows: false,
+                field_text: true,
             },
         },
     ];
@@ -1772,7 +1774,7 @@ fn a_printed_pages_size_crosses_and_an_impossible_one_does_not() {
     }
 }
 
-/// A page's cut is one byte of seven flags, and a byte with a bit this side never writes is refused
+/// A page's cut is a word of eight flags, and a word with a bit this side never writes is refused
 /// rather than read as a page read whole (ADR 8974).
 #[test]
 fn a_cut_with_a_bit_no_build_writes_is_refused() {
@@ -1794,23 +1796,24 @@ fn a_cut_with_a_bit_no_build_writes_is_refused() {
         recovered: true,
         options: true,
         table_rows: true,
+        field_text: true,
     };
     let mut encoded = encode_answer(&Answer::Accessibility(page(every)), &Marks::default())
         .expect("this answer crosses");
     assert_eq!(
-        encoded.last(),
-        Some(&0b111_1111),
-        "the cut is the page's last byte"
+        encoded.last_chunk(),
+        Some(&0b1111_1111_u32.to_be_bytes()),
+        "the cut is the page's last word"
     );
     let Ok(Reply::Accessibility(read)) = decode_answer(&encoded) else {
         panic!("every flag at once crosses");
     };
     assert_eq!(read.first().map(|page| page.cut), Some(every));
-    if let Some(last) = encoded.last_mut() {
-        *last = 1 << 7;
+    if let Some(last) = encoded.last_chunk_mut() {
+        *last = (1_u32 << 8).to_be_bytes();
     }
     assert!(
         decode_answer(&encoded).is_err(),
-        "an eighth flag is no cut this build knows"
+        "a ninth flag is no cut this build knows"
     );
 }

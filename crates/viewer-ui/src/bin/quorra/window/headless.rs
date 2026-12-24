@@ -47,6 +47,8 @@ mod searches;
 mod the_panel_of_the_document_in_front;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
+#[path = "headless/what_waits.rs"]
+mod what_waits;
 
 /// A file under the system's temporary directory, named for this process and `name`.
 fn temporary(name: &str) -> PathBuf {

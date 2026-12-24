@@ -85,6 +85,11 @@ fn pages_of_files(blank_after: bool) -> Vec<u8> {
     if blank_after {
         objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>".to_owned());
     }
+    assembled(&objects)
+}
+
+/// A file of `objects`, numbered from 1, the first of them its catalog.
+fn assembled(objects: &[String]) -> Vec<u8> {
     let mut out = String::from("%PDF-2.0\n");
     let mut offsets = Vec::new();
     for (index, body) in objects.iter().enumerate() {
@@ -651,5 +656,54 @@ fn a_file_with_related_files_hands_them_over_beside_it() {
         files,
         expected.map(|(name, bytes)| (name.to_owned(), bytes.to_vec())),
         "{events:?}"
+    );
+}
+
+/// ADR 9894: an `/EmbeddedFiles` tree with more in it than this program reads is not written back
+/// short, so a file is neither put into it nor taken out of it, and the person is told which of the
+/// two did not happen and that the document is as it was. The keys pass the reader's bound: 1025 of
+/// them name one string of 64 KiB.
+#[test]
+fn a_file_refused_by_a_tree_read_short_is_said_to_the_person() {
+    let [spec, stream] = file("old.txt", 7, "old");
+    let mut viewer = open_bytes(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>".to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>".to_owned(),
+        format!(
+            "<< /Names [(old.txt) 6 0 R {}] >>",
+            "5 0 R 6 0 R ".repeat(1025)
+        ),
+        format!("({})", "k".repeat(1 << 16)),
+        spec,
+        stream,
+    ]));
+    let mut said = |edit: viewer_core::Edit| -> Vec<String> {
+        viewer
+            .handle(Command::Edit(edit))
+            .flat_map(|event| match event {
+                Event::Reported { notes, .. } => notes,
+                Event::Dirty { .. } => panic!("nothing was changed"),
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    let attached = said(viewer_core::Edit::Attach {
+        bytes: b"new".to_vec().into(),
+        name: "new.txt".to_owned(),
+        description: None,
+        mime: None,
+        home: viewer_core::AttachHome::Document,
+    });
+    assert!(
+        matches!(attached.as_slice(), [one] if one.ends_with("nothing was attached")),
+        "{attached:?}"
+    );
+    let detached = said(viewer_core::Edit::Detach {
+        name: "old.txt".to_owned(),
+    });
+    assert!(
+        matches!(detached.as_slice(), [one] if one.ends_with("nothing was detached")),
+        "{detached:?}"
     );
 }

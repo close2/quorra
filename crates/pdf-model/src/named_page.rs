@@ -263,18 +263,34 @@ impl Reference {
     /// reference naming no page has stated nothing to resolve.
     #[must_use]
     pub fn read(document: &Document, dict: &pdf_syntax::Dictionary) -> Option<Self> {
-        let name = pdf_syntax::text_string(document.get_key(dict, "Name").as_string()?);
+        Self::read_through(document, dict, &mut |bytes| {
+            Some(pdf_syntax::text_string(bytes))
+        })
+    }
+
+    /// [`Self::read`], each text string decoded by `decode`; `None` where that refuses one, so
+    /// that a caller that reads one string for every reference that names it can bound the whole.
+    pub(crate) fn read_through(
+        document: &Document,
+        dict: &pdf_syntax::Dictionary,
+        decode: &mut dyn FnMut(&[u8]) -> Option<String>,
+    ) -> Option<Self> {
+        let name = decode(document.get_key(dict, "Name").as_string()?)?;
         // §7.11.3's file specification, in both its forms, as §12.7.6.4's `/F` is read.
         let stated = document.get_key(dict, "F");
         let file = match &stated {
-            Object::String(bytes) => Some(pdf_syntax::text_string(bytes)),
-            Object::Dictionary(specification) => ["UF", "F"].iter().find_map(|key| {
-                document
-                    .get_key(specification, key)
-                    .as_string()
-                    .map(pdf_syntax::text_string)
+            Object::String(bytes) => Some(bytes.clone()),
+            Object::Dictionary(specification) => ["UF", "F"].iter().find_map(|key| match document
+                .get_key(specification, key)
+            {
+                Object::String(bytes) => Some(bytes),
+                _ => None,
             }),
             _ => None,
+        };
+        let file = match file {
+            Some(bytes) => Some(decode(&bytes)?),
+            None => None,
         };
         Some(Self { name, file })
     }
@@ -329,19 +345,39 @@ pub fn page_as_form(
 ) -> Option<Object> {
     let object = document.get(id);
     let dict = object.as_dict()?;
-    // A name in the `/Pages` tree is a page of the page tree, so §7.7.3.4's inheritance runs up
-    // its `/Parent`; a `/Templates` name is outside the tree and "shall have no Parent", so it
-    // inherits nothing. `Pages::get` is the first reading and `Pages::detached` the second.
-    // not a repair: a page this reader builds when the tree reaches none, not a value the file
-    // states.
-    let page = pages
-        .index_of(id)
-        .and_then(|index| pages.get(index))
-        .unwrap_or_else(|| pages.detached(dict));
+    let page = page_under(pages, id, dict);
     let (content, issues) = page.content_with_report(document);
     if !issues.is_empty() {
         return None;
     }
+    form_showing(&page, dict, content)
+}
+
+/// The page `id`, whose dictionary is `dict`, as the name tree that names it makes it.
+///
+/// A name in the `/Pages` tree is a page of the page tree, so §7.7.3.4's inheritance runs up its
+/// `/Parent`; a `/Templates` name is outside the tree and "shall have no Parent", so it inherits
+/// nothing. `Pages::get` is the first reading and `Pages::detached` the second.
+pub(crate) fn page_under(
+    pages: &crate::page::Pages<'_>,
+    id: ObjectId,
+    dict: &pdf_syntax::Dictionary,
+) -> crate::page::Page {
+    // not a repair: a page this reader builds when the tree reaches none, not a value the file
+    // states.
+    pages
+        .index_of(id)
+        .and_then(|index| pages.get(index))
+        .unwrap_or_else(|| pages.detached(dict))
+}
+
+/// [`page_as_form`]'s form for `page`, whose dictionary is `dict` and whose decoded `/Contents` is
+/// `content`.
+pub(crate) fn form_showing(
+    page: &crate::page::Page,
+    dict: &pdf_syntax::Dictionary,
+    content: Vec<u8>,
+) -> Option<Object> {
     let mut form = pdf_syntax::Dictionary::new();
     let name = |bytes: &[u8]| Object::Name(pdf_syntax::Name::new(bytes));
     form.insert(pdf_syntax::Name::new(&b"Type"[..]), name(b"XObject"));

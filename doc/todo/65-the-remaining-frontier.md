@@ -59,10 +59,9 @@ tray box among them (ADR 2919), and the WinUI window's print dialogue is `doc/to
   and submitted as the field's value (ADR 1216), and the dialogue over that typing is built:
   `viewer-gtk` a `gtk4::FileDialog` and `viewer-qt` a `QFileDialog`, each inside the widget's own
   §12.5.2 rectangle, behind `viewer_host::policy::may_choose_file` (ADRs 1070, 1122, 1240).
-- **Beside this bucket and not in it** — §12.7.8.3.3 is `departed`: Table 252's `/Rename` `true`,
-  which asks for fields under names this document has not got. Table 253's `/F` is no longer the
-  residue — a template page in another file is asked of a host under `--remote-documents=` and
-  copied whole, and no second `pdf_syntax::Document` reaches the interpreter (ADR 1239).
+- **Beside this bucket and not in it** — §12.7.8.3.3 is `departed`: a template page in another file
+  is asked of a host under `--remote-documents=` and copied whole but for its annotations, so
+  Table 252's `/Fields` have no copy to land on there and are refused by name (ADR 1239).
 
 ### 2. External-dependency-blocked — a crate release or an unheld specification
 

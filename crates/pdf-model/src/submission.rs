@@ -77,6 +77,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+mod body;
+
+use self::body::Body;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
 use crate::action::{ResetTarget, SubmitForm};
@@ -243,6 +246,9 @@ struct Entry {
     /// Whether the field is a multi-line text field, Table 231 bit 13, whose line ends XFDF
     /// writes in a way of its own.
     multiline: bool,
+    /// Table 249's `/AP`, where the field is a push-button: [`submitted_appearance`], still
+    /// naming this document's objects.
+    appearance: Option<Dictionary>,
 }
 
 /// §12.7.5.3's file-select control, with the file the field's value names.
@@ -290,10 +296,9 @@ struct SelectedFile {
 /// > the field's widget annotation dictionary. If the submit-form action dictionary contains no
 /// > Fields entry, such pushbutton fields shall not be submitted.
 ///
-/// A push-button *named* by `/Fields` is owed rather than submitted: its value would be its
-/// appearance streams, which live in this document's object space, and carrying them into an FDF
-/// is the second-document question §12.7.8.3.2's row leaves open. The value of every other field
-/// is "specified by the V entry" — whichever of the four statements about it this view holds
+/// A push-button of an action that states `/Fields` goes into an FDF with Table 249's `/AP`, its
+/// appearance streams and what they reach copied as objects of that file (ADR 9913). The value of
+/// every other field is "specified by the V entry" — whichever of the four statements about it this view holds
 /// current, which is why this takes a [`ViewState`] and not a document alone.
 ///
 /// # Errors
@@ -902,10 +907,18 @@ fn chosen(
         }
         if matches!(field.kind, Some(FieldKind::Button { toggling: false })) {
             if action.fields.is_some() && format == Format::Fdf {
-                owed.push(format!(
-                    "push-button {shown}: its submitted value would be its /AP appearance \
-                     streams, which are this document's objects and are not carried into an FDF"
-                ));
+                let appearance =
+                    submitted_appearance(document, view.annotation(*widget), dict, shown, owed);
+                if appearance.is_some() || flags.include_no_value_fields() {
+                    chosen.entries.push(Entry {
+                        name: name.clone(),
+                        value: None,
+                        file: None,
+                        rich: None,
+                        multiline: false,
+                        appearance,
+                    });
+                }
             }
             continue;
         }
@@ -963,6 +976,7 @@ fn chosen(
                     file: None,
                     rich: None,
                     multiline: false,
+                    appearance: None,
                 });
             }
             continue;
@@ -980,10 +994,57 @@ fn chosen(
             file: None,
             rich,
             multiline: matches!(field.kind, Some(FieldKind::Text)) && field.is_multiline(),
+            appearance: None,
         });
     }
 
     chosen
+}
+
+/// The `/AP` a push-button submits: its widget's, or the one an FDF file imported in its place.
+///
+/// ISO 32000-2 §12.7.6.2:
+///
+/// > For push-button fields submitted in FDF, the value submitted shall be that of the AP entry in
+/// > the field's widget annotation dictionary.
+///
+/// Table 249 has "the values of the N , R , and D entries shall all be streams", so an entry that
+/// is a subdictionary of states, which a push-button has none of, is left out and named. `None`,
+/// said on `owed`, where nothing is left.
+fn submitted_appearance(
+    document: &Document,
+    annotation: crate::view::AnnotationView<'_>,
+    widget: &Dictionary,
+    shown: &str,
+    owed: &mut Vec<String>,
+) -> Option<Dictionary> {
+    let stated = document.get_key(widget, "AP");
+    let mut out = Dictionary::new();
+    if let Some(appearance) = annotation.imported_appearance.or_else(|| stated.as_dict()) {
+        for state in ["N", "R", "D"] {
+            let Some(value) = appearance.get(state) else {
+                continue;
+            };
+            match document.resolve(value) {
+                Object::Stream(_) => {
+                    out.insert(Name::new(state.as_bytes()), value.clone());
+                }
+                Object::Null => {}
+                _ => owed.push(format!(
+                    "push-button {shown}: its /AP's /{state} is not a stream, which Table 249 \
+                     requires, so it is not submitted"
+                )),
+            }
+        }
+    }
+    if out.is_empty() {
+        owed.push(format!(
+            "push-button {shown}: its submitted value is its /AP appearance streams, and it \
+             states none"
+        ));
+        return None;
+    }
+    Some(out)
 }
 
 /// The field's Table 228 `/RV`, where it may travel beside `value`.
@@ -1115,8 +1176,7 @@ fn stated_indices(document: &Document, field: &Field) -> Option<Vec<usize>> {
         .iter()
         .map(|index| {
             document
-                .resolve(index)
-                .as_integer()
+                .integer(&document.resolve(index), pdf_syntax::Site::WholeFile)
                 .and_then(|index| usize::try_from(index).ok())
         })
         .collect();
@@ -1223,6 +1283,7 @@ fn file_entry(
                 file: Some(file),
                 rich: None,
                 multiline: false,
+                appearance: None,
             }),
             // §7.11.1's string form, "just the name of the target file in a standard
             // format". The pathname a person typed is written as typed: §7.11.2's
@@ -1234,6 +1295,7 @@ fn file_entry(
                 file: None,
                 rich: None,
                 multiline: false,
+                appearance: None,
             }),
             Selected::Nothing => {}
         },
@@ -1247,6 +1309,7 @@ fn file_entry(
                 file: Some(file),
                 rich: None,
                 multiline: false,
+                appearance: None,
             }),
             // A pathname and no file. Submitting the pathname as the value would be the
             // wrong value under the right name — the clause asks for the contents — so
@@ -1271,6 +1334,7 @@ fn file_entry(
                 file: Some(file),
                 rich: None,
                 multiline: false,
+                appearance: None,
             }),
             Selected::Elsewhere(pathname) => owed.push(format!(
                 "field {shown}: a file-select control naming {}, a file outside this \
@@ -1899,6 +1963,8 @@ struct Node {
     rich: Option<String>,
     /// [`Entry::multiline`].
     multiline: bool,
+    /// [`Entry::appearance`].
+    appearance: Option<Dictionary>,
     /// Whether this node is a field the submission names, as against an ancestor it passes
     /// through on the way to one.
     named: bool,
@@ -1928,23 +1994,23 @@ impl Node {
     /// The body is written to rather than returned from because a file-select control's `/V` is
     /// "a file specification (7.11, "File specifications") identifying the selected file", and a
     /// specification that carries its file carries §7.11.4's *stream* — which §7.3.8 makes an
-    /// indirect object, so the tree cannot hold it inline.
-    fn dictionary(self, partial: &str, body: &mut Vec<Object>) -> Dictionary {
+    /// indirect object, so the tree cannot hold it inline. A push-button's `/AP` is the same case;
+    /// one that is not copied is named on `owed` and its field goes by name.
+    fn dictionary(self, partial: &str, body: &mut Body<'_>, owed: &mut Vec<String>) -> Dictionary {
         let mut dict = Dictionary::new();
         dict.insert(
             Name::new(&b"T"[..]),
             Object::String(pdf_syntax::text_string::encode_text_string(partial).into()),
         );
         if let Some(file) = self.file {
-            let id = ObjectId::new(next_object(body.len()), 0);
+            let id = body.add(stream(
+                embedded_file_dictionary(file.bytes.len(), &file.media_type),
+                file.bytes,
+            ));
             dict.insert(
                 Name::new(&b"V"[..]),
                 embedded_file_spec(id, file.name.as_deref()),
             );
-            body.push(stream(
-                embedded_file_dictionary(file.bytes.len(), &file.media_type),
-                file.bytes,
-            ));
         } else if let Some(value) = self.value {
             dict.insert(Name::new(&b"V"[..]), value);
             if let Some(rich) = self.rich {
@@ -1954,13 +2020,24 @@ impl Node {
                 );
             }
         }
+        if let Some(appearance) = &self.appearance {
+            match body.copy(appearance) {
+                Ok(copied) => {
+                    dict.insert(Name::new(&b"AP"[..]), Object::Dictionary(copied));
+                }
+                Err(why) => owed.push(format!(
+                    "push-button {partial}: its /AP appearance is not submitted: {}",
+                    why.sentence()
+                )),
+            }
+        }
         if !self.kids.is_empty() {
             dict.insert(
                 Name::new(&b"Kids"[..]),
                 Object::Array(
                     self.kids
                         .into_iter()
-                        .map(|(name, kid)| Object::Dictionary(kid.dictionary(&name, body)))
+                        .map(|(name, kid)| Object::Dictionary(kid.dictionary(&name, body, owed)))
                         .collect(),
                 ),
             );
@@ -1992,16 +2069,16 @@ fn fdf(
     owed: &mut Vec<String>,
 ) -> Vec<u8> {
     let root = tree(entries, owed);
-    // The body's indirect objects after the catalog, which is object 1. Written to first by the
-    // field tree, whose file-select controls each need §7.11.4's stream.
-    let mut body: Vec<Object> = Vec::new();
+    // Written to first by the field tree, whose file-select controls each need §7.11.4's stream
+    // and whose push-buttons need their appearances.
+    let mut body = Body::new(document);
     let mut fdf = Dictionary::new();
     fdf.insert(
         Name::new(&b"Fields"[..]),
         Object::Array(
             root.kids
                 .into_iter()
-                .map(|(name, kid)| Object::Dictionary(kid.dictionary(&name, &mut body)))
+                .map(|(name, kid)| Object::Dictionary(kid.dictionary(&name, &mut body, owed)))
                 .collect(),
         ),
     );
@@ -2025,27 +2102,25 @@ fn fdf(
     }
 
     if let Some(differences) = &carried.differences {
-        let id = ObjectId::new(next_object(body.len()), 0);
+        let id = body.add(stream(Dictionary::new(), differences.clone()));
         fdf.insert(Name::new(&b"Differences"[..]), Object::Reference(id));
-        body.push(stream(Dictionary::new(), differences.clone()));
     }
     if let Some(file) = &carried.embedded {
-        let id = ObjectId::new(next_object(body.len()), 0);
-        fdf.insert(Name::new(&b"F"[..]), embedded_file_spec(id, None));
-        body.push(stream(
+        let id = body.add(stream(
             embedded_file_dictionary(file.len(), "application/pdf"),
             file.clone(),
         ));
+        fdf.insert(Name::new(&b"F"[..]), embedded_file_spec(id, None));
     }
 
     let mut out = b"%FDF-1.2\n".to_vec();
-    let mut offsets = Vec::with_capacity(body.len().saturating_add(1));
+    let mut offsets = Vec::with_capacity(body.objects.len().saturating_add(1));
     for (index, object) in std::iter::once(&Object::Dictionary({
         let mut catalog = Dictionary::new();
         catalog.insert(Name::new(&b"FDF"[..]), Object::Dictionary(fdf));
         catalog
     }))
-    .chain(body.iter())
+    .chain(body.objects.iter())
     .enumerate()
     {
         offsets.push(out.len());
@@ -2131,6 +2206,7 @@ fn tree(entries: &[Entry], owed: &mut Vec<String>) -> Node {
         node.value.clone_from(&entry.value);
         node.rich.clone_from(&entry.rich);
         node.multiline = entry.multiline;
+        node.appearance.clone_from(&entry.appearance);
         node.file = entry.file.as_ref().map(|file| SelectedFile {
             name: file.name.clone(),
             media_type: file.media_type.clone(),
@@ -2381,13 +2457,6 @@ fn excluded_by_xfdf(flags: crate::action::SubmitFlags, owed: &mut Vec<String>) {
             owed.push(why.to_owned());
         }
     }
-}
-
-/// The object number of the next thing written after the catalog, which is object 1.
-// not a repair: an object number this reader counted for the file it writes, not a value the file
-// states.
-fn next_object(written: usize) -> u32 {
-    u32::try_from(written).unwrap_or(u32::MAX).saturating_add(2)
 }
 
 /// One indirect stream object, with the `/Length` §7.3.8.2 makes required of one.

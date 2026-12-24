@@ -13,6 +13,7 @@
               pass by doing nothing"
 )]
 
+use pdf_model::forms_data::FormsData;
 use pdf_model::restriction::{Operation, Restriction, asserted, locked_in_place};
 use pdf_model::view::{RearrangeRefusal, ReplyRefusal, ViewState};
 use pdf_syntax::object::ObjectId;
@@ -286,5 +287,167 @@ fn table_167_bit_8_is_asserted_against_a_deletion_or_a_move_and_only_there() {
         !asserted(&document, Operation::Annotate, None, Some(LOCKED))
             .contains(&Restriction::AnnotationLocked),
         "bit 8 is not bit 10"
+    );
+}
+
+/// A caret and the strike-out grouped with it, which is how a replacement of text is marked, beside
+/// a second pair that says `reply` instead of `Group`: objects 4 and 5, and 6 and 7. The strike-out
+/// is object 5 and the caret its primary; a comment, object 8, answers the caret.
+fn grouped(flags: &str) -> Vec<u8> {
+    assembled(&format!(
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+         2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] \
+         /Annots [4 0 R 5 0 R 6 0 R 7 0 R 8 0 R] >> endobj\n\
+         4 0 obj << /Type /Annot /Subtype /Caret /Rect [100 100 110 110] {flags} >> endobj\n\
+         5 0 obj << /Type /Annot /Subtype /StrikeOut /Rect [60 100 100 110] \
+         /QuadPoints [60 110 100 110 60 100 100 100] /IRT 4 0 R /RT /Group /NM (cut) >> endobj\n\
+         6 0 obj << /Type /Annot /Subtype /Caret /Rect [100 200 110 210] >> endobj\n\
+         7 0 obj << /Type /Annot /Subtype /StrikeOut /Rect [60 200 100 210] \
+         /QuadPoints [60 210 100 210 60 200 100 200] /IRT 6 0 R /RT /R >> endobj\n\
+         8 0 obj << /Type /Annot /Subtype /Text /Rect [100 100 110 110] /Contents (why) \
+         /IRT 4 0 R >> endobj\n"
+    ))
+}
+
+/// ISO 32000-2 §12.5.6.2: "Operations that manipulate any annotation in a group, such as movement,
+/// cut, and copy, shall be treated by interactive PDF processors as acting on the entire group."
+/// Moving either member moves both, the subordinate named no less than the primary, and the pair
+/// whose `/RT` is `R` — a reply, and no group — moves one at a time. A reply to the group stays.
+#[test]
+fn a_group_moves_as_one_whichever_member_is_moved() {
+    for named in [id(4), id(5)] {
+        let bytes = grouped("");
+        let document = Document::open(bytes.clone()).expect("the fixture opens");
+        let mut view = ViewState::of(&document);
+        view.move_annotation(&document, named, [10.0, -5.0])
+            .expect("the group moves");
+        view.move_annotation(&document, id(7), [10.0, -5.0])
+            .expect("the reply moves");
+        let reopened = saved(&document, &view, &bytes);
+        let rect = |number| numbers(&reopened, id(number), "Rect");
+        assert_eq!(rect(4), [110.0, 95.0, 120.0, 105.0], "{named:?}");
+        assert_eq!(rect(5), [70.0, 95.0, 110.0, 105.0], "{named:?}");
+        assert_eq!(
+            numbers(&reopened, id(5), "QuadPoints"),
+            [70.0, 105.0, 110.0, 105.0, 70.0, 95.0, 110.0, 95.0]
+        );
+        assert_eq!(rect(6), [100.0, 200.0, 110.0, 210.0], "answered, not moved");
+        assert_eq!(rect(7), [70.0, 195.0, 110.0, 205.0]);
+        assert_eq!(
+            rect(8),
+            [100.0, 100.0, 110.0, 110.0],
+            "a reply to the group"
+        );
+    }
+}
+
+/// What is in no group: a widget that writes Table 172's two entries, which that table states for
+/// markup annotations alone, and a member another page lists, since the table has both annotations
+/// "on the same page". The caret moves, and is deleted, and each of them stays.
+#[test]
+fn a_widget_and_a_member_on_another_page_are_in_no_group() {
+    let bytes = assembled(
+        "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n\
+         2 0 obj << /Type /Pages /Kids [3 0 R 7 0 R] /Count 2 >> endobj\n\
+         3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R] >> \
+         endobj\n\
+         4 0 obj << /Type /Annot /Subtype /Caret /Rect [100 100 110 110] >> endobj\n\
+         5 0 obj << /Type /Annot /Subtype /Widget /FT /Tx /T (a) /Rect [60 100 100 110] \
+         /IRT 4 0 R /RT /Group >> endobj\n\
+         6 0 obj << /Type /Annot /Subtype /Square /Rect [60 100 100 110] /IRT 4 0 R /RT /Group >> \
+         endobj\n\
+         7 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [6 0 R] >> endobj\n",
+    );
+    let document = Document::open(bytes.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    view.move_annotation(&document, id(4), [10.0, 10.0])
+        .expect("the caret moves");
+    let reopened = saved(&document, &view, &bytes);
+    let rect = |number| numbers(&reopened, id(number), "Rect");
+    assert_eq!(rect(4), [110.0, 110.0, 120.0, 120.0]);
+    for number in [5, 6] {
+        assert_eq!(rect(number), [60.0, 100.0, 100.0, 110.0], "object {number}");
+    }
+    let gone = view
+        .remove_annotation(&document, id(4))
+        .expect("the caret is deleted");
+    assert_eq!(gone, [id(4)], "a deletion takes neither along");
+}
+
+/// The same sentence for a size, by ADR 9912's choice: the group is scaled as one drawing. The
+/// caret doubled about its lower left corner, (100, 100), doubles the strike-out about that corner.
+#[test]
+fn a_group_is_resized_as_one_drawing() {
+    let bytes = grouped("");
+    let document = Document::open(bytes.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    view.resize_annotation(&document, id(4), [100.0, 100.0, 120.0, 120.0])
+        .expect("the caret is resized");
+    let reopened = saved(&document, &view, &bytes);
+    assert_eq!(
+        numbers(&reopened, id(4), "Rect"),
+        [100.0, 100.0, 120.0, 120.0]
+    );
+    assert_eq!(
+        numbers(&reopened, id(5), "Rect"),
+        [20.0, 100.0, 100.0, 120.0]
+    );
+}
+
+/// The same sentence for a deletion: either member takes the other, and what answers the group goes
+/// with it (Table 172's `/IRT`), while a deleted reply leaves the annotation it answers.
+#[test]
+fn a_group_is_deleted_as_one_whichever_member_is_deleted() {
+    for named in [id(4), id(5)] {
+        let bytes = grouped("");
+        let document = Document::open(bytes.clone()).expect("the fixture opens");
+        let mut view = ViewState::of(&document);
+        let gone = view
+            .remove_annotation(&document, named)
+            .expect("the group is deleted");
+        assert_eq!(gone.first(), Some(&named), "the one named comes first");
+        view.remove_annotation(&document, id(7))
+            .expect("the reply is deleted");
+        assert_eq!(annots(&saved(&document, &view, &bytes)), [id(6)]);
+    }
+}
+
+/// Table 167's bit 8 set on one member is asserted against what is done to any, since it is done to
+/// all: what a host asks of a move is [`ViewState::removal`]'s list.
+#[test]
+fn a_locked_member_locks_its_group_in_place() {
+    let document = Document::open(grouped("/F 132")).expect("the fixture opens");
+    let view = ViewState::of(&document);
+    let (_, touched) = view
+        .removal(&document, id(5))
+        .expect("the strike-out can be deleted");
+    assert_eq!(
+        locked_in_place(&document, &view, &touched),
+        [Restriction::AnnotationPropertiesLocked]
+    );
+}
+
+/// An import puts its annotation in the place of the one its `/NM` names (ADR 8357), which is no
+/// deletion of the group that one stands in: the strike-out goes and the caret stays.
+#[test]
+fn an_import_that_replaces_a_member_leaves_the_others_of_its_group() {
+    let bytes = grouped("");
+    let document = Document::open(bytes.clone()).expect("the fixture opens");
+    let mut view = ViewState::of(&document);
+    let fdf = Document::open(
+        b"%FDF-1.2\n1 0 obj\n<< /FDF << /Annots [ << /Type /Annot /Subtype /Square /Page 0 \
+          /NM (cut) /Rect [60 100 100 110] >> ] >> >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+            .to_vec(),
+    )
+    .expect("an FDF file is opened by the PDF reader");
+    let data = FormsData::read(&fdf).expect("an FDF catalog");
+    let outcome = view.import(&document, &data);
+    assert_eq!(outcome.annotations, 1, "{outcome:?}");
+    let left = annots(&saved(&document, &view, &bytes));
+    assert!(!left.contains(&id(5)), "the one it names is replaced");
+    assert!(
+        left.contains(&id(4)),
+        "its primary is not deleted: {left:?}"
     );
 }

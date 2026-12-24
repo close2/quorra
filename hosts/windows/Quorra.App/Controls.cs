@@ -329,6 +329,12 @@ internal sealed class PageControls
                 {
                     combo.Text = field.Displayed ?? field.Value ?? string.Empty;
                 }
+                // Without that box, a value the file states that is none of the options is what the
+                // box shows while nothing is chosen, which an empty one would not tell of (ADR 9929).
+                if (!combo.IsEditable)
+                {
+                    combo.PlaceholderText = field.Displayed ?? field.Value ?? string.Empty;
+                }
                 break;
             case ListBox list:
                 for (int option = 0; option < list.Items.Count && option < field.Selected.Count; option++)

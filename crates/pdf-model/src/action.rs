@@ -22,10 +22,10 @@
 //! | `Launch` | §12.6.4.6 | where `/F` names a file — named as `GoToR`'s is, opened only if it proves to be a PDF |
 //! | `Trans` | §12.6.4.15 | yes — read as §12.4.4's transition; playing one is a window's job |
 //! | `GoToDp` | §12.6.4.5 | yes — the page §14.12's document part begins at |
-//! | `Rendition` | §12.6.4.14 | read, and its rendition judged by §13.2.2 — [`crate::media`]; the playing is excluded |
+//! | `Rendition` | §12.6.4.14 | read, and its rendition judged by §13.2.2 — [`crate::media`]; playing it is the host's |
 //! | `SubmitForm` | §12.7.6.2 | yes — read here, composed by [`crate::submission`], transmitted by whoever has a network |
-//! | `Movie` | §12.6.4.10 | read, and the movie's file handed over by [`crate::media::movie`]; the playing is excluded |
-//! | `Sound` | §12.6.4.9 | read, and the sound's file handed over by [`crate::media::sound`]; the playing is excluded |
+//! | `Movie` | §12.6.4.10 | read, and the movie's file handed over by [`crate::media::movie`]; playing it is the host's |
+//! | `Sound` | §12.6.4.9 | read, and the sound's file handed over by [`crate::media::sound`]; playing it is the host's |
 //! | everything else | | [`Action::Refused`], by name |
 //!
 //! The refusals are not laziness and they are not uniform. A `Launch` whose file is an
@@ -33,8 +33,8 @@
 //! 0014); `JavaScript` is run beside this path, by the runner a host supplies at the reader's
 //! level, and its refusal here is what is said where no runner was handed it (ADRs 1752, 1904);
 //! `GoTo3DView` and `RichMediaExecute` are clause 13's 3D and multimedia, excluded by `CLAUDE.md`'s
-//! closed list; `Rendition` is read, because the entry admits §13.2.2's viability and the hand-off
-//! of the clip it names, and only its playing stays excluded (ADR 1960); its `/JS` goes to the
+//! closed list; `Rendition` is read, and the clip it names is played by the host or handed to this
+//! machine's own player (ADRs 1960, 3350); its `/JS` goes to the
 //! same runner as `JavaScript`'s, with `/OP` the fallback where there is none (ADR 2988). Each keeps its own name in
 //! the refusal so that a caller can say which, rather than "an action".
 //!
@@ -46,10 +46,9 @@
 //! > by the general multimedia framework described in 13.2, "Multimedia".
 //!
 //! So the clause that defines them says where they now live, and what `CLAUDE.md`'s clause 13
-//! entry admits there — the media file handed to this machine's own player at the reader's level —
-//! is what they receive: the file a movie or a sound names crosses through the hand-off a
-//! rendition's clip uses, and the playing stays the entry's exclusion (`doc/questions/A631`, ADR
-//! 2382). §12.6.4.6's `Launch` is handed to no other clause, but it does say what a processor
+//! entry admits there — a clip this program plays, or the media file handed to this machine's own
+//! player at the reader's level — is what they receive: what a movie or a sound names crosses to
+//! the host as a rendition's clip does (`doc/questions/A631`, `A1006`; ADRs 2382, 3301, 3594). §12.6.4.6's `Launch` is handed to no other clause, but it does say what a processor
 //! does with an action whose target it cannot name — "it shall do nothing" — and Table 207's `/F`
 //! may name "the document that shall be opened", which is a PDF this reader opens under the same
 //! four levels as `GoToR`'s. `launch` is where the three part (ADRs 1368, 1358).
@@ -230,7 +229,7 @@ pub enum RenditionOperation {
 /// supplied, which is when this processor cannot run scripts (ADR 2988). A `/JS` alone is
 /// [`RenditionOperation::None`], said by whoever performs it where nothing runs it.
 fn rendition(document: &Document, dict: &Dictionary) -> Action {
-    let operation = match document.get_key(dict, "OP").as_integer() {
+    let operation = match document.integer_key(dict, "OP") {
         Some(0) => RenditionOperation::Play,
         Some(4) => RenditionOperation::PlayOrResume,
         Some(1) => RenditionOperation::Stop,
@@ -1319,12 +1318,12 @@ fn child_step(document: &Document, step: &Dictionary) -> Option<TargetStep> {
     if let Some(name) = document.get_key(step, "N").as_string() {
         return Some(TargetStep::NamedChild(name.to_vec()));
     }
-    let page = match document.get_key(step, "P") {
+    let page = match document.read_as_integer(document.get_key(step, "P"), Site::WholeFile) {
         Object::Integer(index) => AttachmentPage::Index(index_or_logged(document, index)?),
         Object::String(bytes) => AttachmentPage::Named(pdf_syntax::text_string(&bytes)),
         _ => return None,
     };
-    let annotation = match document.get_key(step, "A") {
+    let annotation = match document.read_as_integer(document.get_key(step, "A"), Site::WholeFile) {
         Object::Integer(index) => AttachmentIndex::Index(index_or_logged(document, index)?),
         Object::String(bytes) => AttachmentIndex::Name(pdf_syntax::text_string(&bytes)),
         _ => return None,
@@ -1978,8 +1977,7 @@ fn reset_form(document: &Document, dict: &Dictionary) -> ResetForm {
         fields,
         // Table 242 numbers "from 1 (low-order)", so bit 1 is the value 1.
         exclude: document
-            .get_key(dict, "Flags")
-            .as_integer()
+            .integer_key(dict, "Flags")
             .is_some_and(|flags| flags & 1 != 0),
     }
 }
@@ -2010,8 +2008,8 @@ fn submit_form(document: &Document, dict: &Dictionary) -> Option<Action> {
     // Table 237 defaults an absent `/Flags` to 0; one that is no 32-bit flag word is read the
     // same way, and logged as `ACTION_ENTRY_UNUSABLE`.
     let stated = document.get_key(dict, "Flags");
-    let flags = stated
-        .as_integer()
+    let flags = document
+        .integer(&stated, Site::WholeFile)
         .and_then(|flags| u32::try_from(flags).ok());
     if flags.is_none() && !stated.is_null() {
         action_entry_unusable(document);
@@ -2121,7 +2119,7 @@ fn thread(document: &Document, dict: &Dictionary) -> Option<Action> {
         // A reference is the thread itself; `document.get_key` would resolve it away, and the
         // clause names the *object*.
         Object::Reference(id) => ThreadTarget::Object(*id),
-        stated => match document.resolve(stated) {
+        stated => match document.read_as_integer(document.resolve(stated), Site::WholeFile) {
             Object::Integer(index) => ThreadTarget::Index(index_or_logged(document, index)?),
             Object::String(bytes) => ThreadTarget::Title(pdf_syntax::text_string(&bytes)),
             _ => return None,
@@ -2129,7 +2127,7 @@ fn thread(document: &Document, dict: &Dictionary) -> Option<Action> {
     };
     let bead = match dict.get("B") {
         Some(Object::Reference(id)) => Some(BeadTarget::Object(*id)),
-        Some(stated) => match document.resolve(stated) {
+        Some(stated) => match document.read_as_integer(document.resolve(stated), Site::WholeFile) {
             Object::Integer(index) => Some(BeadTarget::Index(index_or_logged(document, index)?)),
             _ => None,
         },

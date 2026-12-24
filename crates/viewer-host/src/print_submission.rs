@@ -40,9 +40,11 @@ use ipp::request::IppRequestResponse;
 use ipp::value::{IPP_NAME_LENGTH, IPP_STRING_MAX_LENGTH, IppKeywordLiteral, IppNameLiteral};
 
 mod media;
+mod options;
 mod wire;
 
 pub use media::{JobPaper, ListedSize, MediaSize, PaperSupport};
+pub use options::PrintOption;
 
 /// How long a printer is waited for before the job is said to have failed.
 ///
@@ -342,6 +344,9 @@ pub struct JobTemplate {
     /// Whether the printer is told not to scale a page to its paper, `print-scaling` `none`: what
     /// a spool whose every page is drawn at its own size asks (ADR 9680).
     pub own_size: bool,
+    /// What the dialogue chose under the print system's own names, handed to it as chosen: its
+    /// output bin, paper type, quality, cover sheets and the time to hold the job until (ADR 9932).
+    pub options: Vec<PrintOption>,
 }
 
 /// RFC 8011 section 5.2.8's `sides`: how pages are placed on the sides of a sheet.
@@ -360,7 +365,8 @@ impl JobTemplate {
     ///
     /// # Errors
     ///
-    /// [`SubmissionError::TooLong`] for a tray whose name no keyword holds.
+    /// [`SubmissionError::TooLong`] for a tray whose name no keyword holds, and for an option IPP
+    /// has no room for.
     fn attributes(&self) -> Result<Vec<ipp::attribute::IppAttribute>, SubmissionError> {
         // Constants, so that `const_new`'s length check is the compiler's and not a run's.
         const COPIES: IppNameLiteral = IppNameLiteral::const_new("copies");
@@ -392,6 +398,9 @@ impl JobTemplate {
         if self.own_size {
             attributes.push(media::at_its_own_size());
         }
+        for option in &self.options {
+            attributes.push(option.attribute()?);
+        }
         Ok(attributes)
     }
 }
@@ -419,6 +428,9 @@ pub struct Printer {
     trust: Trust,
     /// How long it is waited for.
     patience: &'static Patience,
+    /// The login name a job and its cancelling are sent under ([`login_name`]), for a print system
+    /// on this machine alone.
+    user: Option<String>,
 }
 
 /// The roots an `ipps` printer's certificate must chain to.
@@ -471,10 +483,14 @@ impl Printer {
                 most: IPP_STRING_MAX_LENGTH,
             });
         }
+        let user = on_this_machine(&uri)
+            .then(|| login_name(|variable| std::env::var(variable).ok()))
+            .flatten();
         Ok(Self {
             uri,
             trust: Trust::Machine,
             patience: &Patience::USUAL,
+            user,
         })
     }
 
@@ -588,7 +604,9 @@ impl Printer {
     ///
     /// The spool is RFC 0009 section 2.8's container, a PDF whatever its colourants, so a printer
     /// that takes no PDF is not sent it in RGB instead: it is sent nothing (ADR 4095). `title` is
-    /// the job's `job-name`, cut where it is longer than a name (`job_name`, ADR 6334).
+    /// the job's `job-name`, cut where it is longer than a name (`job_name`, ADR 6334). To a print
+    /// system on this machine it goes under the person's login name, as [`Self::cancel`] does, so
+    /// that the job is theirs to stop (ADR 9931).
     ///
     /// Returns the job as the printer took it: its `job-id` where it states one, and what it says
     /// it did not do as asked.
@@ -615,7 +633,7 @@ impl Printer {
     /// # Errors
     ///
     /// As [`Self::submit`], and [`SubmissionError::TooLong`] for a tray whose name no keyword
-    /// holds, before anything is sent.
+    /// holds or an option IPP has no room for, before anything is sent.
     pub fn submit_with(
         &self,
         grant: PrintGrant,
@@ -650,10 +668,14 @@ impl Printer {
             // Not exact where `usize` is wider than 64 bits, which no spool's budget reaches.
             .upload(u64::try_from(spool.len()).unwrap_or(u64::MAX));
         let payload = IppPayload::new(std::io::Cursor::new(spool));
-        let operation = IppOperationBuilder::print_job(self.uri.clone(), payload)
+        let mut operation = IppOperationBuilder::print_job(self.uri.clone(), payload)
             .job_title(job_name(title))
             .document_format(PDF)
-            .attributes(template.attributes()?)
+            .attributes(template.attributes()?);
+        if let Some(user) = &self.user {
+            operation = operation.user_name(user);
+        }
+        let operation = operation
             .build()
             .map_err(|error| SubmissionError::Exchange(error.to_string()))?;
         let sent = self.send_within(operation, within, recalled);
@@ -672,13 +694,18 @@ impl Printer {
     /// printed. "Since a Job might already be printing by the time a Cancel-Job is received, some
     /// Media Sheet pages might be printed before the Job is actually terminated."
     ///
-    /// Sent under no name, as the job was, so to the printer the two come from one person.
+    /// Sent under the name the job was sent under, or under none as the job was, so to the printer
+    /// the two come from one person: a print system may let nobody but a job's owner cancel it.
     ///
     /// # Errors
     ///
     /// [`SubmissionError::NotCancelled`], with the printer's status or what became of the exchange.
     pub fn cancel(&self, _grant: PrintGrant, id: i32) -> Result<(), SubmissionError> {
-        let operation = IppOperationBuilder::cancel_job(self.uri.clone(), id)
+        let mut operation = IppOperationBuilder::cancel_job(self.uri.clone(), id);
+        if let Some(user) = &self.user {
+            operation = operation.user_name(user);
+        }
+        let operation = operation
             .build()
             .map_err(|error| SubmissionError::NotCancelled(error.to_string()))?;
         let response = self.send(operation).map_err(|broken| {
@@ -810,6 +837,34 @@ impl<R: std::io::Read> std::io::Read for Outgoing<'_, R> {
         }
         Ok(read)
     }
+}
+
+/// Whether `uri` names this machine: `localhost`, or an address of its loopback network.
+fn on_this_machine(uri: &Uri) -> bool {
+    uri.host().is_some_and(|host| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .trim_matches(['[', ']'])
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|address| address.is_loopback())
+    })
+}
+
+/// The person's login name as the session states it, for RFC 8011's `requesting-user-name`; `None`
+/// where it states none that attribute can hold, and a job then goes under no name.
+///
+/// Section 4.2.1.1 has a client send it with a Print-Job and section 4.3.3.1 with a Cancel-Job, and
+/// section 5.4.2 says what a printer makes of its absence: "the Printer assumes that the
+/// authenticated user is 'anonymous'". A name too long for the attribute's 255 octets is not cut,
+/// because the name cut is another person's.
+///
+/// `variable` reads the environment: POSIX's `LOGNAME`, then `USER`, which a session that sets one
+/// sets too, and Windows' `USERNAME`.
+fn login_name(variable: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["LOGNAME", "USER", "USERNAME"]
+        .into_iter()
+        .find_map(|name| variable(name).filter(|user| !user.is_empty()))
+        .filter(|user| user.len() <= IPP_NAME_LENGTH)
 }
 
 /// `title` as a job's `job-name`: whole where it fits RFC 8011 section 5.1.3's `name`, which is

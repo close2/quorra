@@ -1484,6 +1484,14 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
                      keys shall not overlap (ISO 32000-2 §7.9.6) — nothing was attached"
             )
         }
+        crate::command::Edit::Attach {
+            home: crate::command::AttachHome::Document,
+            ..
+        } => {
+            let short =
+                pdf_model::view::ViewState::embedded_files_read_whole(&open.document).err()?;
+            format!("{short} — nothing was attached")
+        }
         // Table 231 bit 21 is what makes a pathname a *value*; without it a file-select
         // control is an ordinary text field and the bytes behind the path belong to nothing.
         // Said rather than applied as text, which would be the wrong value under the right
@@ -1547,6 +1555,18 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
                 "annotation {} {}: {refused} — nothing was resized",
                 annotation.number, annotation.generation
             )
+        }
+        // A file this session put on a page is let go of without the tree being written.
+        crate::command::Edit::Detach { name }
+            if !open
+                .view
+                .attached()
+                .iter()
+                .any(|filed| filed.filing.name == *name)
+                && let Err(short) =
+                    pdf_model::view::ViewState::embedded_files_read_whole(&open.document) =>
+        {
+            format!("{short} — nothing was detached")
         }
         crate::command::Edit::Detach { name }
             if !open.view.attachment_named(&open.document, name) =>

@@ -121,9 +121,9 @@ impl ViewState {
                 continue;
             };
             if !taken.contains(&replaces.annotation) {
-                match self.remove_annotation(document, replaces.annotation) {
+                match self.replace_annotation(document, replaces.annotation) {
                     Ok(gone) => replaces.gone = gone,
-                    // `targets` asked `Self::removal` of this same state, less only what the
+                    // `targets` asked `Self::replacing` of this same state, less only what the
                     // deletions before this one took, so a refusal here is one no deletion
                     // can have caused; it is said rather than assumed away.
                     Err(refusal) => {
@@ -274,7 +274,7 @@ impl ViewState {
         let name = name.clone();
         let replaces = match holder {
             None => None,
-            Some(Some(held)) => match self.removal(document, held) {
+            Some(Some(held)) => match self.replacing(document, held) {
                 Ok((_, gone)) => Some(Replacement {
                     name: name.clone(),
                     page: ordinal,

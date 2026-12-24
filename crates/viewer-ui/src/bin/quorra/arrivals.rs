@@ -99,7 +99,24 @@ impl App {
     /// `viewer_core::Command::Open` under the name `viewer_host::Arrivals` reserved, so the core
     /// hands the document every answer this reader has given exactly as it did the first
     /// (`Viewer::adopt`, ADR 1263); the tab is added when `Event::Opened` names it.
+    ///
+    /// **A print standing holds it**, with a job on the paper or as the preview alone: a print is
+    /// of the document in front, and an open focuses what it opens, so the job's next page would be
+    /// asked of the wrong one. What waited opens once [`Self::finish_the_print`] has ended it, after
+    /// the answers given meanwhile, which were asked for first (ADRs 4363, 9930).
     pub(crate) fn open_the_next(&mut self) {
+        self.answer_what_waited_for_the_print();
+        if self.printing {
+            if self.arrivals.waits() {
+                println!("note: {}", viewer_host::printing::HELD);
+            }
+            return;
+        }
+        // The document whose password was typed during the print, which is on its way already.
+        if let Some(password) = self.arrivals.take_typed() {
+            self.open_arriving(password);
+            return;
+        }
         if let Some(declined) = self.arrivals.declined() {
             self.dispatch(declined);
         }
@@ -132,8 +149,14 @@ impl App {
     }
 
     /// §7.6.4.1's second attempt, for the document on its way to a tab rather than the one in
-    /// front.
-    pub(crate) fn open_arriving(&mut self, password: Option<viewer_core::Secret>) {
+    /// front. A print standing holds it, and the password with it, as it holds a document that has
+    /// not started ([`Self::open_the_next`]).
+    pub(crate) fn open_arriving(&mut self, password: viewer_core::Secret) {
+        if self.printing {
+            println!("note: {}", viewer_host::printing::HELD);
+            self.arrivals.keep_typed(password);
+            return;
+        }
         let Some((id, bytes, fragment)) = self.arrivals.current().map(|arriving| {
             (
                 arriving.id,
@@ -143,14 +166,12 @@ impl App {
         }) else {
             return;
         };
-        if let Some(password) = &password {
-            self.kept.keep(id, password);
-        }
+        self.kept.keep(id, &password);
         match bytes {
             Ok(bytes) => self.dispatch(Command::Open {
                 id,
                 bytes,
-                password,
+                password: Some(password),
                 fragment,
             }),
             Err(refusal) => {

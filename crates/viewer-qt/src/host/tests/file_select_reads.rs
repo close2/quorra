@@ -12,16 +12,18 @@ use viewer_core::{Answer, Query};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{ReaderWords, Scripts, Settings, trace::Trace};
 
-/// A one-page form whose one field is a single-line text field with Table 231 bit 21 set.
+/// A form whose one field, on its first page of two, is a single-line text field with Table 231
+/// bit 21 set.
 fn file_select_form() -> Vec<u8> {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] \
          /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 5 0 R >> >> >> >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>",
         "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (upload) /Ff 1048576 \
          /Rect [20 300 220 330] /DA (/Helv 12 Tf 0 g) >>",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>",
     ];
     let mut bytes = b"%PDF-1.7\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
@@ -196,5 +198,75 @@ fn a_path_typed_before_a_tab_change_is_read_for_the_document_it_was_typed_in() {
         "the first form's field was finished with"
     );
     assert_eq!(held(&host), Some(chosen.to_string_lossy().into_owned()));
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// Table 197's `/Bl`: "the annotation loses the input focus". A page turned under the typing takes
+/// the control away with the keyboard in it, and the widget that goes says nothing, so the field
+/// is finished with as the controls are; a refresh that keeps them finishes with nothing.
+#[test]
+fn a_page_turned_under_the_typing_finishes_with_the_field() {
+    let path = temporary("turned.pdf");
+    std::fs::write(&path, file_select_form()).expect("the form is written");
+    let chosen = temporary("turned-chosen.txt");
+    std::fs::write(&chosen, b"typed").expect("the chosen file is written");
+    let mut host = super::opened(&path);
+    let index = host.control_named("upload").expect("the field's control");
+    let before = viewer_host::chosen_reads();
+    host.set_control(index, &chosen.to_string_lossy());
+    assert_eq!(viewer_host::chosen_reads(), before, "the control stands");
+
+    host.dispatch(viewer_core::Command::GoTo(viewer_core::PageTarget::Next));
+    super::drawn(&mut host);
+    assert_eq!(host.control_named("upload"), None, "control: it is gone");
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the field was finished with"
+    );
+    host.dispatch(viewer_core::Command::GoTo(
+        viewer_core::PageTarget::Previous,
+    ));
+    super::drawn(&mut host);
+    assert_eq!(held(&host), Some(chosen.to_string_lossy().into_owned()));
+    let _ = std::fs::remove_file(&path);
+    let _ = std::fs::remove_file(&chosen);
+}
+
+/// The person goes on typing while §7.6.4.1's prompt about an arriving file stands, and the
+/// password that opens it takes the front away: the field is finished with first (ADR 9752).
+#[test]
+fn a_password_given_for_an_arrival_finishes_with_the_field_typed_meanwhile() {
+    let directory = temporary("arriving-while-typing");
+    std::fs::create_dir_all(&directory).expect("a temporary directory");
+    let (first, second) = (directory.join("first.pdf"), directory.join("second.pdf"));
+    let chosen = directory.join("chosen.txt");
+    std::fs::write(&first, file_select_form()).expect("the first form is written");
+    std::fs::write(&second, file_select_form()).expect("the second form is written");
+    std::fs::write(&chosen, b"typed").expect("the chosen file is written");
+    let mut host = super::opened(&first);
+    // On its way and not open, which is where a file that asks for its password waits.
+    host.state
+        .arrivals
+        .wait(viewer_host::Named::file(second), false);
+    assert!(
+        host.state
+            .arrivals
+            .start(&mut host.state.documents)
+            .is_some()
+    );
+    let index = host.control_named("upload").expect("the first's control");
+    host.set_control(index, &chosen.to_string_lossy());
+    let before = viewer_host::chosen_reads();
+
+    host.open_arriving(String::new().into());
+    super::drawn(&mut host);
+    assert_eq!(host.documents().len(), 2, "the second form took the front");
+    assert_eq!(held(&host), None, "nothing reached the second form");
+    assert_eq!(
+        viewer_host::chosen_reads(),
+        before.saturating_add(1),
+        "the first form's field was finished with"
+    );
     let _ = std::fs::remove_dir_all(&directory);
 }

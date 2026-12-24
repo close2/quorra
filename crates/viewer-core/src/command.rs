@@ -1543,7 +1543,8 @@ pub enum Edit {
     /// by §7.5.6's update as the page's `/Annots` without them and each object marked free
     /// (`pdf_model::view::ViewState::remove_annotation`, ADR 8125). Table 167's bit 8, `Locked`,
     /// is asked at the reader's level for annotating, never refused at the call; a popup, a widget
-    /// or an annotation on no page is said rather than deleted.
+    /// or an annotation on no page is said rather than deleted. An annotation of a group takes the
+    /// whole group (§12.5.6.2, ADR 9912), as it does in [`Edit::Move`] and [`Edit::Resize`].
     Delete {
         /// The annotation deleted: the file's own, or one this session added.
         annotation: ObjectId,

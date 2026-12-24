@@ -342,3 +342,38 @@ fn a_password_field_emptied_empties_its_control() {
     window.answered(&secret(""), &[]);
     assert_eq!(entry.text(), "");
 }
+
+/// 3224-S05: a `/V` that is none of Table 234's `/Opt` is the field's value all the same, so the
+/// drop-down says it, in a row that chooses nothing, and lets it go with the first choice.
+#[gtk4::test]
+fn a_drop_down_says_a_value_that_is_none_of_its_options() {
+    let words = |window: &Window| -> Vec<String> {
+        let drop = window.placed[0].widget.downcast_ref::<gtk4::DropDown>();
+        let rows = drop
+            .and_then(gtk4::DropDown::model)
+            .and_downcast::<gtk4::StringList>()
+            .expect("a drop-down over its options");
+        (0..rows.n_items())
+            .filter_map(|row| rows.string(row))
+            .map(String::from)
+            .collect()
+    };
+    let stating = |text: &str| {
+        let mut field = a_choice(&combo_box(), &[]);
+        field.displayed = Some(text.to_owned());
+        field.value = Some(ShownValue {
+            text: text.to_owned(),
+            obscured: false,
+        });
+        field
+    };
+    let window = Window::over(&stating("z"));
+    assert_eq!(words(&window), ["z", "a", "b", "c"]);
+    assert_eq!(window.drop_downs(), [None, None], "it is no option");
+    window.answered(&stating("y"), &[]);
+    assert_eq!(words(&window), ["y", "a", "b", "c"]);
+    window.answered(&a_choice(&combo_box(), &[1]), &[]);
+    assert_eq!(words(&window), ["a", "b", "c"]);
+    assert_eq!(window.drop_downs(), [Some(1), Some(1)]);
+    assert!(window.sent.borrow().is_empty(), "nobody chose anything");
+}

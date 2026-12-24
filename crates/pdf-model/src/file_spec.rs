@@ -14,18 +14,13 @@
 //! it declined has to read the statement before it can decline it. Every place in this tree that
 //! puts a file's *name* in front of a person reads it out of one of these: §12.5.6.15's file
 //! attachment annotation, §7.11.4's embedded files and §14.13's associated ones, §12.6.4.4's
-//! embedded go-to, and §12.7.6.4's import-data action.
+//! embedded go-to, §12.7.6.4's import-data action, §12.6.4's remote go-to, launch and thread
+//! actions, and §8.10.4's reference `XObject` ([`crate::reference`]), whose target page is drawn
+//! where a host supplies the file (ADR 1101).
 //!
-//! **Three refusals that look like file references name no file at all**, and are not on that
-//! list. §7.3.8's external stream data is a bare
-//! [`pdf_syntax::StreamRefusal::External`], decided in a crate that cannot depend on this one;
-//! §12.6.4.6's launch is a fixed sentence, "Launch: running an application, which the sandbox
-//! withholds", as `GoToR`'s and `Thread`'s are; and §8.10.4's reference `XObject` reads nothing —
-//! nothing in `crates/`, `tools/` or `fuzz/` names `/Ref`, which is §8.10.4.1's own provision for
-//! a processor that draws the proxy instead ([`crate::content`], and
-//! `pdf-model/tests/reference_xobjects.rs` holds it). What would make them name a file is a
-//! refusal carrying an owned string rather than a `&'static str`; that is a change to
-//! [`crate::action`]'s boundary and not to this module, and it is not owed by any clause.
+//! **One refusal that looks like a file reference names no file**: §7.3.8's external stream data
+//! is a bare [`pdf_syntax::StreamRefusal::External`], decided in a crate that cannot depend on this
+//! one.
 //!
 //! # What this module is not
 //!
@@ -36,9 +31,9 @@
 //! > system without interpretation or conversion of any sort.
 //!
 //! So [`FileSpec::components`] are `Vec<u8>` and stay that way. Table 43 makes `/UF` a *text
-//! string* (§7.9.2.2) and `/F` a byte string, and the difference is real: three call sites in
-//! this crate used to decode `/F` with `text_string` and hand the result on as a name, which
-//! corrupts a file name in every locale whose bytes are not UTF-8 or `PDFDocEncoding`.
+//! string* (§7.9.2.2) and `/F` a byte string, and the difference is real: decoding `/F` with
+//! `text_string` corrupts a file name in every locale whose bytes are not UTF-8 or
+//! `PDFDocEncoding`.
 //! [`FileSpec::display_name`] is the one place a byte string becomes text, and it says so.
 
 use pdf_syntax::{Dictionary, Document, Object};

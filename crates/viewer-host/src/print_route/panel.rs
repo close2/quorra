@@ -227,7 +227,7 @@ enum Phase {
     /// The reader's level asks about the marks the job leaves out.
     Holding {
         /// The route the job takes on *print*.
-        route: PressRoute,
+        route: Box<PressRoute>,
         /// The question, as `crate::printing::hold` worded it.
         question: crate::Question,
         /// What is said on *do not print*.
@@ -495,7 +495,7 @@ impl Panel {
             }
             Held::Ask { question, declined } => {
                 self.phase = Phase::Holding {
-                    route,
+                    route: Box::new(route),
                     question,
                     declined,
                 };
@@ -559,7 +559,7 @@ impl Panel {
                     queue: route.queue().to_owned(),
                     page: None,
                 };
-                Enter::Print(route)
+                Enter::Print(*route)
             }
             other => {
                 self.phase = other;
