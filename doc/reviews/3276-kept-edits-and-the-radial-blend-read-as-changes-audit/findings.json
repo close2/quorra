@@ -1,0 +1,126 @@
+[
+ {
+  "id": "3276-C01",
+  "kind": "an edit made in another document",
+  "severity": "medium",
+  "principle": "ADR 9938 (\"Edits made in an embedded document that a link opened are not sent to the file that holds it\")",
+  "summary": "A person opens an embedded document by a link and makes their first edit there while the worker is busy, so the edit waits in the window. If the worker dies, the edit is sent to the container, which is what the new worker has open. A field of the same name is filled there, or an object of the same number changed or deleted. Nothing says so.",
+  "code": [
+   "crates/viewer-host/src/kept_edits.rs:1036",
+   "crates/viewer-host/src/kept_edits.rs:1062"
+  ],
+  "evidence": "worker_died calls give_up where no edit was kept or unanswered, where the keeping had stopped, and where a second worker ended. give_up rebuilds the value with extent, view and scripts only, so `embedded` is false before handed_again reads it. The file is the same and, with nothing named, given_up is None, so `given_up?` returns before `waiting()` is called. The held commands stay in the window's queue. The existing test, an_edit_of_an_embedded_document_is_not_made_in_its_container, keeps an edit first and so never takes this branch.",
+  "failing_test": "In edits_made_again.rs, beside the existing test: open the embedded document by its link, keep no edit, end the worker with a filled field waiting, and hand the same file again. handed_again must take the waiting edit and name it, and the container's field must keep its value.",
+  "change": "Carry `embedded` through worker_died to handed_again (give_up keeps it, handed_again clears it), and have an embedded document take the waiting changes whether or not anything was named.",
+  "fix_group": "F1-the-restart-over-an-embedded-document (crates/viewer-host/src/kept_edits.rs, crates/viewer-host/tests/edits_made_again.rs)",
+  "round": "3264",
+  "status": "open"
+ },
+ {
+  "id": "3276-C02",
+  "kind": "an answer given for one document is used for another",
+  "severity": "medium",
+  "principle": "ADR 9939 (\"An answer is about the file it was given for.\")",
+  "summary": "The answer about an embedded document's scripts is given for its container after a restart with no kept edit. At level `ask`, a yes to the embedded document runs the container's opening scripts without a question, also where the person had answered no for the container.",
+  "code": [
+   "crates/viewer-host/src/kept_edits.rs:1036",
+   "crates/viewer-host/src/kept_edits.rs:1091"
+  ],
+  "evidence": "The same loss of `embedded` as 3276-C01. handed_again clears `scripts` only where `embedded` is set or the file changed; give_up keeps `scripts`. reopened() then sends the embedded document's answer with the container's id. This reaches the confined GTK window, which offers scripts; the other confined window has them off.",
+  "failing_test": "Scripts at ask, a container and an embedded document that both have an opening script. Answer no for the container, open the embedded document, answer yes, end the worker with no edit kept. The new worker must not run the container's script.",
+  "change": "The change of 3276-C01 covers it. Assert the `scripts` field of the command reopened() answers.",
+  "fix_group": "F1-the-restart-over-an-embedded-document (crates/viewer-host/src/kept_edits.rs, crates/viewer-host/tests/edits_made_again.rs)",
+  "round": "3264",
+  "status": "open"
+ },
+ {
+  "id": "3276-C03",
+  "kind": "something owed is never said",
+  "severity": "medium",
+  "principle": "ADR 9942 (a signed report said once); ISO 32000-2 section 12.8.3.4.5",
+  "summary": "The report on a document's signatures is taken as said when it is asked for, not when it is answered. If the worker dies while it verifies the signatures, the new worker is told that the document was presented and says nothing of them. The person sees a signed document with no word about its signatures and no word that the word is missing.",
+  "code": [
+   "crates/viewer-host/src/report.rs:64",
+   "crates/viewer-host/src/report.rs:82",
+   "crates/viewer-gtk/src/confined.rs:2083",
+   "crates/viewer-ui/src/bin/quorra-confined/frames.rs:296"
+  ],
+  "evidence": "after_a_frame clears `owed` as the windows dispatch Report and Presented. An exchange in flight dies with its worker. reopening(same) then answers true, because owed is false; opened() leaves owed false, and Reopened{presented: true} marks the report as said in the core. The comment's reason, that the report was read, is not known at that point. Verification is the most likely place for a hostile signature to end a worker. Before this round quorra-confined asked again at every opening, and the GTK window never asked.",
+  "failing_test": "Open a signed file, present a frame, send what is owed, and end the worker before it answers. After the reopening, either the report is said or a sentence says that the viewer ended while it was being made.",
+  "change": "Keep three states: owed, asked, answered. Only an answered exchange makes the next opening `presented`. Where a report ended the worker, say that instead of asking a second time, so that one file cannot end every worker.",
+  "fix_group": "F2-what-is-owed-after-a-restart (crates/viewer-host/src/report.rs, crates/viewer-core/src/viewer/{opening,scripts}.rs, crates/viewer-gtk/src/confined.rs, crates/viewer-ui/src/bin/quorra-confined/{worker,exchange,frames}.rs)",
+  "round": "3264",
+  "status": "open"
+ },
+ {
+  "id": "3276-C04",
+  "kind": "a command that names no document is dropped",
+  "severity": "medium",
+  "principle": "ADR 9939 and ADR 9942; ISO 32000-2 section 12.11.6",
+  "summary": "Where the reader set processing to `ask` and the document states a requirement this program does not meet, a restart leaves the document's opening scripts unrun for good. The document waits for the answer, `Reopened` arrives before it and finds no document, and nothing is sent after the yes.",
+  "code": [
+   "crates/viewer-core/src/viewer/scripts.rs:93",
+   "crates/viewer-core/src/viewer/opening.rs:149",
+   "crates/viewer-host/src/report.rs:55"
+  ],
+  "evidence": "Open puts the document in `arriving`, not in `documents`, and asks. reopened() looks in `documents` and returns without an event. Due.again keeps opened() from setting `owed`, so no later frame sends Presented or Report. By ADR 1750 no script of a document runs before its opening sequence, so its form calculates nothing, and edits made again are made without the scripts that judged them. The GTK window sends Reopened in the batch that opens the file, so it always meets this.",
+  "failing_test": "A document with an unmet /Requirements entry, processing at ask. Answer yes, present, end the worker, answer yes again. The opening sequence must have run and the scripts' answer must be in force.",
+  "change": "Hold what Reopened says beside the arriving document and apply it as the document is admitted.",
+  "fix_group": "F2-what-is-owed-after-a-restart (crates/viewer-host/src/report.rs, crates/viewer-core/src/viewer/{opening,scripts}.rs, crates/viewer-gtk/src/confined.rs, crates/viewer-ui/src/bin/quorra-confined/{worker,exchange,frames}.rs)",
+  "round": "3264",
+  "status": "open"
+ },
+ {
+  "id": "3276-C05",
+  "kind": "something leaves the document while it is opened again",
+  "severity": "low",
+  "principle": "ADR 9940 (\"An edit made again reaches nothing outside the document\")",
+  "summary": "In quorra-confined, each restart asks again for what the document's open action and the opened page's action ask for: a link, a form submission, a file, a clip. The GTK window withholds them.",
+  "code": [
+   "crates/viewer-ui/src/bin/quorra-confined/worker.rs:314",
+   "crates/viewer-ui/src/bin/quorra-confined/exchange.rs:294",
+   "crates/viewer-host/src/kept_edits.rs:733"
+  ],
+  "evidence": "withholds() asks `replayed`, which an exchange sets where it held Reopened or part of the list. In the GTK window one batch holds Open, Reopened and View. In quorra-confined each command is an exchange of its own, so the answers to Open (the /OpenAction chain) and to View (the page's /O) come with `replayed` false. The reader's levels still judge each, so at `ask` they get a second question and at `on` or `warn` a form is sent twice. Older than this round; ADR 9940 does not name it.",
+  "failing_test": "In quorra-confined's tests: a document whose /OpenAction submits a form, submissions at the level that sends, one restart. One submission must be asked for.",
+  "change": "Withhold from the reopening until the view is restored, not by what one exchange held.",
+  "fix_group": "F2-what-is-owed-after-a-restart (crates/viewer-host/src/report.rs, crates/viewer-core/src/viewer/{opening,scripts}.rs, crates/viewer-gtk/src/confined.rs, crates/viewer-ui/src/bin/quorra-confined/{worker,exchange,frames}.rs)",
+  "round": "older",
+  "status": "open"
+ },
+ {
+  "id": "3276-C06",
+  "kind": "something leaves the document while the list is made again",
+  "severity": "low",
+  "principle": "ADR 9940 rule 1 (\"While the list is sent, no event that would take the window outside the document is passed on\")",
+  "summary": "A markup whose exchange the dead worker never answered is made again as its drag, and what the press at the start of that drag asks for is passed on a second time.",
+  "code": [
+   "crates/viewer-host/src/kept_edits.rs:747",
+   "crates/viewer-host/src/kept_edits.rs:298"
+  ],
+  "evidence": "answered() sets `replayed` for Phase::Sending. For Phase::SendingTheLast, the exchange that carries the unanswered edits, it stays at `out.reopens`, which is false. done_again sends the press for it too, though the press itself was answered by the first worker. a_drag_made_again_asks_for_no_file ends the worker only after the markup was answered.",
+  "failing_test": "The same test with the worker ended while the markup is unanswered. One file is asked for, not two.",
+  "change": "Withhold what the replayed press asks for and pass on what the edit itself asks for: send the drag of an unanswered markup in an exchange of its own.",
+  "fix_group": "F1-the-restart-over-an-embedded-document (crates/viewer-host/src/kept_edits.rs, crates/viewer-host/tests/edits_made_again.rs)",
+  "round": "3264",
+  "status": "open"
+ },
+ {
+  "id": "3276-C07",
+  "kind": "a page loses text it kept before",
+  "severity": "medium",
+  "principle": "ISO 19005-2 section 6.1.13 as this program's own table states it (\"A file shall not nest q and Q pairs more than 28 levels deep.\", part 2 only); ADR 9946 point 4",
+  "summary": "A conversion to PDF/A-4 no longer puts a removed annotation's marks into a page whose balanced content nests 28 states. PDF/A-4 has no such limit. The marks go to an appended page, or the page becomes a picture and loses its text, or the marks are lost.",
+  "code": [
+   "crates/pdf-archive-convert/src/preserve.rs:866",
+   "crates/pdf-archive-convert/src/prepare/appended_pages.rs:2120",
+   "crates/pdf-archive/src/table/file_structure.rs:642"
+  ],
+  "evidence": "bracket_depths asks whether the deepest state plus one passes NESTING_LIMIT, and takes no target. The requirement implementation-limits/graphics-state-nesting is Clauses::only_two, and the constant's own comment says ISO 32000-2 prints no such table. The decision's reason, an output refused for 29, exists for part 2 alone. Before this round the depth left open was asked, which is 0 for balanced content, so the marks went into the page for both parts. a_page_whose_marks_no_picture_holds_is_not_kept_as_one now asserts the picture for both.",
+  "failing_test": "Target PDF/A-4, one page whose balanced content nests 28 states, one Sound with an appearance. The marks are in the page's content and the page is not in `photographed`. The same page for part 2 takes the next step.",
+  "change": "Ask the limit only where the target's table holds the file to it, and give the test's second page an obstacle that both parts share.",
+  "fix_group": "F3-the-nesting-limit-by-part (crates/pdf-archive-convert/src/preserve.rs, crates/pdf-archive-convert/src/prepare/appended_pages.rs, crates/pdf-archive-convert/tests/archive/marks_kept_as_shown.rs)",
+  "round": "3267",
+  "status": "open"
+ }
+]
