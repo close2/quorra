@@ -5,6 +5,7 @@ use super::{CodeMapping, GlyphNameOrigin, LoadedFont, MAX_ADDRESSABLE_CODES, Nam
 use crate::cmap::{CMap, Code};
 use crate::encoding;
 use crate::post::PostNames;
+use crate::stated::UNUSABLE_VALUES;
 use crate::truetype::invert_charmap;
 use skrifa::FontRef;
 use skrifa::raw::TableProvider;
@@ -17,8 +18,59 @@ use std::sync::OnceLock;
 enum Answer {
     /// The file's, and where it has none a choice of this reader's, as §9.10.2 permits.
     Chosen,
-    /// The file's alone.
+    /// The file's alone, and a character: U+FFFD, which says that the character is unknown, is none.
     Stated,
+    /// The file's alone, U+FFFD included: asked once no source has given [`Self::Stated`] anything.
+    StatedUnknown,
+}
+
+/// The character Unicode defines for one that is unknown. A source holding it for a code has said
+/// that it knows none.
+const REPLACEMENT_CHARACTER: char = '\u{FFFD}';
+
+impl Answer {
+    /// Whether `text`, which one source gave, settles the question, or the next source is asked.
+    ///
+    /// ISO 32000-2 §9.10.2 has a processor use its methods "in the priority given", and any value a
+    /// method gives ends the search for a reader of text. What is written down as the file's
+    /// statement is held to ISO 19005-2 section 6.2.11.7.2 as well, which refuses three values and
+    /// says why: a map's values are to be "useful values and not simply placeholders". A source
+    /// holding a placeholder has therefore stated no character, and the next is asked (ADR 10098).
+    #[inline]
+    fn is_settled_by(self, text: &str) -> bool {
+        match self {
+            Self::Chosen => true,
+            Self::Stated => !says_nothing(text),
+            Self::StatedUnknown => !text.contains(UNUSABLE_VALUES),
+        }
+    }
+
+    /// [`Self::is_settled_by`] for one character, which most programs state for a glyph, without
+    /// the string: the reader's question asks it of nearly every code a page shows.
+    #[inline]
+    fn is_settled_by_character(self, character: char) -> bool {
+        match self {
+            Self::Chosen => true,
+            Self::Stated => {
+                !UNUSABLE_VALUES.contains(&character) && character != REPLACEMENT_CHARACTER
+            }
+            Self::StatedUnknown => !UNUSABLE_VALUES.contains(&character),
+        }
+    }
+
+    /// Whether what one of Adobe's published tables gives settles the question.
+    ///
+    /// The file names the table and does not hold it, so a U+FFFD in it is Adobe's word for a CID
+    /// of no character and not a statement of the file's, which [`Self::StatedUnknown`] asks for.
+    fn is_settled_by_a_published_table(self, text: &str) -> bool {
+        self == Self::Chosen || !says_nothing(text)
+    }
+}
+
+/// Whether `text` names no character: it holds one of the three values ISO 19005-2 section
+/// 6.2.11.7.2 refuses, or U+FFFD.
+fn says_nothing(text: &str) -> bool {
+    text.contains(UNUSABLE_VALUES) || text.contains(REPLACEMENT_CHARACTER)
 }
 
 /// What the embedded program says a glyph is.
@@ -31,6 +83,14 @@ pub(super) enum ProgramText {
     Character(char),
     /// A name's several.
     Several(Box<str>),
+    /// A name that states no character (`uni0000`, `uniFFFD`), and the character the Unicode `cmap`
+    /// gives the same glyph.
+    Overruled {
+        /// What the name spells, which answers a reader of text.
+        name: char,
+        /// What the `cmap` says, which answers whoever asks for the file's statement.
+        character: char,
+    },
 }
 
 impl ProgramText {
@@ -41,6 +101,20 @@ impl ProgramText {
         match (characters.next(), characters.next()) {
             (Some(only), None) => Some(Self::Character(only)),
             _ => Some(Self::Several(text.into_boxed_str())),
+        }
+    }
+
+    /// This, a name's text, over what the program's Unicode `cmap` says of the same glyph.
+    ///
+    /// The name is the first of the two, and one that names no character leaves the other standing.
+    fn over(self, of_the_cmap: Option<&Self>) -> Self {
+        match (self, of_the_cmap) {
+            (Self::Character(name), Some(&Self::Character(character)))
+                if UNUSABLE_VALUES.contains(&name) || name == REPLACEMENT_CHARACTER =>
+            {
+                Self::Overruled { name, character }
+            }
+            (name, _) => name,
         }
     }
 }
@@ -106,26 +180,64 @@ impl LoadedFont {
     ///
     /// [`Self::text`] without this reader's own choices, for a caller that writes the answer down
     /// as the file's: a `/ToUnicode` holding a guess reads as the producer's statement to
-    /// everybody after it (ADR 10001). What answers is
+    /// everybody after it (ADR 10001).
     ///
-    /// - §9.10.2's three methods, the second only where the file or a clause gives the code its
-    ///   glyph name ([`Self::stated_glyph_name`]);
-    /// - what the program the file embeds says of the glyph the code reached, its name or its
-    ///   Unicode `cmap` — never a stand-in's, which speaks of the glyph this reader picked by the
-    ///   character it assumed;
-    /// - the name a symbolic `TrueType` font's `/Encoding` writes for the code. §9.6.5.4 has it
-    ///   select no glyph, and the producer named the character all the same.
+    /// # The order of the sources
     ///
-    /// Not the code itself read as a character, which nobody states.
+    /// The one place it is stated (ADR 10098), and the first that gives a character answers:
+    ///
+    /// 1. the font's `/ToUnicode`, with the map it is based on;
+    /// 2. the glyph name the code selects, where the file or a clause gives the code that name
+    ///    ([`Self::stated_glyph_name`]), or the registered collection its CID belongs to;
+    /// 3. what the program the file embeds says of the glyph the code reached, its name and then
+    ///    its Unicode `cmap` — never a stand-in's, which speaks of the glyph this reader picked by
+    ///    the character it assumed;
+    /// 4. the name a symbolic `TrueType` font's `/Encoding` writes for the code. §9.6.5.4 has it
+    ///    select no glyph, and the producer named the character all the same.
+    ///
+    /// The first two are §9.10.2's methods in its own priority. The clause leaves what follows
+    /// them to the processor, and these are what the file itself still says. The code read as a
+    /// character is none of them, since nobody states it.
+    ///
+    /// U+0000, U+FEFF and U+FFFE are no character wherever they stand, a glyph called `uni0000` and
+    /// a collection's published table included, and the source that gives one is passed over. So is
+    /// one that gives U+FFFD, which says that the character is unknown. Where nothing else names it,
+    /// that is the answer if the file itself says it; a published table's U+FFFD never is, since
+    /// it is Adobe's word for a CID of no character and the file holds none of it.
+    ///
+    /// An `/ActualText` is not asked here. §14.9.4 has it replace what a sequence of the content
+    /// shows, so it speaks of a place on a page, and this is asked about a code wherever it stands.
     pub fn stated_text(&self, code: Code, out: &mut String) -> bool {
-        self.text_by(Answer::Stated, code, out)
+        self.text_by(Answer::Stated, code, out) || self.text_by(Answer::StatedUnknown, code, out)
     }
 
-    /// [`Self::text`] and [`Self::stated_text`], one route so that the two cannot disagree about a
-    /// code the file does state.
+    /// Whether `text`, which the `/ToUnicode` gave for `code`, settles `answer`.
+    ///
+    /// A U+FFFD that the map has from one of Adobe's tables is no more the file's word than one the
+    /// font's collection has from it.
+    #[cold]
+    fn the_map_settles(&self, answer: Answer, code: Code, text: &str) -> bool {
+        answer.is_settled_by_a_published_table(text)
+            || (answer.is_settled_by(text) && self.to_unicode.is_the_files_word(code))
+    }
+
+    /// [`Self::text`] and [`Self::stated_text`]: one route, so that the two cannot disagree about a
+    /// code a source of the file does state. The first source whose text settles `answer` gives it.
+    ///
+    /// A page's every shown code is asked this for [`Answer::Chosen`]. So the `/ToUnicode` is looked
+    /// up here and nowhere else in the route, and a character is written by one `push` in each
+    /// step: a second call of either kept the compiler from inlining it, and cost 88 000
+    /// instructions on page 101 of ISO 32000-2 and 45 000 on `issue19802.pdf` (`turn_path`).
     fn text_by(&self, answer: Answer, code: Code, out: &mut String) -> bool {
+        let from = out.len();
         if self.to_unicode.append(code, out) {
-            return true;
+            // not a repair: `append` only lengthens `out`, so `from` is always inside it.
+            if answer == Answer::Chosen
+                || self.the_map_settles(answer, code, out.get(from..).unwrap_or_default())
+            {
+                return true;
+            }
+            out.truncate(from);
         }
         // §9.10.2's third method, read here before its second: the second is a simple font's
         // glyph name and the third a composite font's registered collection, and a font is one
@@ -137,9 +249,15 @@ impl LoadedFont {
         // that defines the CID is present.
         if let Some(table) = self.collection.as_ref()
             && let Some(cid) = self.cmap().and_then(|cmap| cmap.cid(code))
-            && table.append(cid, out)
         {
-            return true;
+            let from = out.len();
+            // not a repair: `append` only lengthens `out`, so `from` is always inside it.
+            if table.append(cid, out)
+                && answer.is_settled_by_a_published_table(out.get(from..).unwrap_or_default())
+            {
+                return true;
+            }
+            out.truncate(from);
         }
         let encoding = self
             .glyph_names
@@ -174,11 +292,29 @@ impl LoadedFont {
                     })
                 })
         });
-        if let Some(text) = resolved {
+        if let Some(text) = resolved
+            && answer.is_settled_by(text)
+        {
             out.push_str(text);
             return true;
         }
+        // The annex names the glyphs of an embedded ZapfDingbats font too. Asked only for what is
+        // written down as the file's: a reader of text goes on to the program (ADR 10151).
+        if answer != Answer::Chosen && resolved.is_none() && self.text_of_a_dingbat(name, out) {
+            return true;
+        }
         self.text_from_program(answer, code, out)
+    }
+
+    /// The character Annex D.6 gives a glyph name, in a font that is a `ZapfDingbats` one by its name.
+    #[cold]
+    fn text_of_a_dingbat(&self, name: &str, out: &mut String) -> bool {
+        let character = self
+            .dingbats_by_name
+            .then(|| encoding::SymbolicEncoding::ZapfDingbats.character_for(name))
+            .flatten();
+        out.extend(character);
+        character.is_some()
     }
 
     /// Which of §9.10.2's methods could have named a code and did not, or `None` where
@@ -375,10 +511,10 @@ impl LoadedFont {
     /// a guess about a code — it is the program's statement about a glyph the file's own tables
     /// selected.
     ///
-    /// Under [`Answer::Stated`] a stand-in's program is not asked and the code is not read as its
-    /// character: [`Self::stated_text`] says why.
+    /// Under every answer but [`Answer::Chosen`] a stand-in's program is not asked and the code is
+    /// not read as its character: [`Self::stated_text`] says why.
     fn text_from_program(&self, answer: Answer, code: Code, out: &mut String) -> bool {
-        if answer == Answer::Stated && self.substituted {
+        if answer != Answer::Chosen && self.substituted {
             return false;
         }
         let glyph = match &self.mapping {
@@ -393,12 +529,23 @@ impl LoadedFont {
             // the document's own to ask about.
             CodeMapping::Substituted { .. } | CodeMapping::MetricsOnly { .. } => None,
         };
-        match glyph.and_then(|glyph| self.program_characters().get(&glyph)) {
-            Some(ProgramText::Character(character)) => {
-                out.push(*character);
-                true
-            }
-            Some(ProgramText::Several(text)) => {
+        let said = glyph.and_then(|glyph| self.program_characters().get(&glyph));
+        let character = match said {
+            Some(&ProgramText::Character(character)) => Some(character),
+            Some(&ProgramText::Overruled { name, character }) => Some(match answer {
+                Answer::Chosen => name,
+                Answer::Stated | Answer::StatedUnknown => character,
+            }),
+            Some(ProgramText::Several(_)) | None => None,
+        };
+        if let Some(character) = character
+            && answer.is_settled_by_character(character)
+        {
+            out.push(character);
+            return true;
+        }
+        match said {
+            Some(ProgramText::Several(text)) if answer.is_settled_by(text) => {
                 out.push_str(text);
                 true
             }
@@ -406,9 +553,9 @@ impl LoadedFont {
             // their choosing" — is a *reader's* choice, and this reader declines it for a font
             // whose glyphs are not on the page: a choice made for a code no mark stands for is
             // text the file never stated. See [`Self::metrics_only`] and ADR 8709.
-            None if self.is_metrics_only() => false,
-            None => {
-                self.text_from_an_unselected_name(code, out)
+            _ if self.is_metrics_only() => false,
+            _ => {
+                self.text_from_an_unselected_name(answer, code, out)
                     || (answer == Answer::Chosen && Self::text_from_the_code(code, out))
             }
         }
@@ -430,7 +577,7 @@ impl LoadedFont {
     /// `issue8229.pdf` and `issue14497.pdf` in the pdf.js corpus are subsets flagged symbolic
     /// whose (3, 0) subtable is the only `cmap` and whose `/Differences` names every code; the
     /// code itself is a control character in all three (ADR 4263).
-    fn text_from_an_unselected_name(&self, code: Code, out: &mut String) -> bool {
+    fn text_from_an_unselected_name(&self, answer: Answer, code: Code, out: &mut String) -> bool {
         // not a repair: a width conversion that declines where the value does not fit; nothing is
         // substituted.
         let Some(text) = usize::try_from(code.value())
@@ -439,6 +586,7 @@ impl LoadedFont {
             .and_then(|(index, names)| names.get(index))
             .filter(|name| !name.is_empty())
             .and_then(|name| encoding::text_for(name))
+            .filter(|text| answer.is_settled_by(text))
         else {
             return false;
         };
@@ -450,7 +598,8 @@ impl LoadedFont {
     ///
     /// [`LoadedFont::text_from_program`] states the two sources and their order; this is where
     /// they are read. The `post` table is applied second so that it overwrites the inverted
-    /// `cmap`, which is that order.
+    /// `cmap`, which is that order; a name that states no character leaves the `cmap`'s entry
+    /// beside it ([`ProgramText::Overruled`]).
     ///
     /// **Both are read at once, rather than inverting the `cmap` only for a glyph the `post`
     /// table left unanswered.** A subset embedded for a composite font is normally `post`
@@ -480,6 +629,7 @@ impl LoadedFont {
                     .filter(|name| !name.is_empty())
                     .and_then(ProgramText::of_name)
                 {
+                    let text = text.over(by_glyph.get(&glyph));
                     by_glyph.insert(glyph, text);
                 }
             }
@@ -725,20 +875,26 @@ mod tests {
                 hex.len().saturating_add(1)
             ),
         ];
+        loaded(&objects)
+    }
+
+    /// The font whose dictionary is the first of `objects`, which are numbered from 1.
+    fn loaded(objects: &[String]) -> LoadedFont {
         let mut out = String::from("%PDF-1.7\n");
         let mut offsets = Vec::new();
-        for object in &objects {
+        for object in objects {
             offsets.push(out.len());
             out.push_str(object);
         }
         let xref_at = out.len();
-        out.push_str("xref\n0 3\n0000000000 65535 f \n");
+        let size = objects.len().saturating_add(1);
+        let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
         for offset in offsets {
             let _ = writeln!(out, "{offset:010} 00000 n ");
         }
         let _ = write!(
             out,
-            "trailer\n<< /Size 3 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
         );
         let document = pdf_syntax::Document::open(out.into_bytes()).expect("a valid PDF");
         let dict = document
@@ -861,5 +1017,147 @@ mod tests {
         let symbolic = truetype_font(entries, "/Flags 4", &[]);
         assert_eq!(text(&symbolic, b'A').as_deref(), Some("A"));
         assert_eq!(stated(&symbolic, b'A'), (None, None));
+    }
+
+    /// `font`'s `/ToUnicode` maps codes 1 and 2 to `map`, over a program that says U+0416 and
+    /// U+0417 of them by its Unicode subtable, or over one that says nothing.
+    fn mapped_font(map: &str, says: bool) -> LoadedFont {
+        let subtables: &[(u16, u16)] = if says {
+            &[(0, 0xF001), (1, 0x0416)]
+        } else {
+            &[(0, 0xF001)]
+        };
+        let map = format!("2 beginbfchar <01> <{map}> <02> <{map}> endbfchar");
+        let mut font = symbolic_font("", &program(cmap_of(subtables), None));
+        font.to_unicode = crate::tounicode::ToUnicode::parse(map.as_bytes());
+        font
+    }
+
+    /// ISO 32000-2 §9.10.2 puts the `/ToUnicode` first, and a reader of text takes whatever it
+    /// gives. ISO 19005-2 section 6.2.11.7.2 refuses three values as placeholders, so for a caller
+    /// that writes the file's statement down the next source is asked (ADR 10098); U+FFFD, which it
+    /// does not refuse and which says that the character is unknown, stays where no other names it.
+    #[test]
+    fn a_placeholder_is_text_to_a_reader_and_no_statement_of_the_files() {
+        for (map, value) in [("0000", "\0"), ("FEFF", "\u{FEFF}"), ("FFFE", "\u{FFFE}")] {
+            let font = mapped_font(map, true);
+            assert_eq!(text(&font, 1).as_deref(), Some(value), "what search meets");
+            assert_eq!(stated(&font, 1).0.as_deref(), Some("\u{416}"), "{map}");
+            assert_eq!(stated(&mapped_font(map, false), 1).0, None, "{map}");
+        }
+        let font = mapped_font("FFFD", true);
+        assert_eq!(text(&font, 1).as_deref(), Some("\u{FFFD}"));
+        assert_eq!(stated(&font, 1).0.as_deref(), Some("\u{416}"));
+        assert_eq!(
+            stated(&mapped_font("FFFD", false), 1).0.as_deref(),
+            Some("\u{FFFD}")
+        );
+        // A character the map does state is the answer, whatever the program says.
+        let font = mapped_font("0041", true);
+        assert_eq!(stated(&font, 1).0.as_deref(), Some("A"));
+    }
+
+    /// By the Adobe Glyph List Specification `uni0000` spells U+0000, so the name of a code states
+    /// no character, and what the program says of the glyph is next.
+    #[test]
+    fn a_name_that_spells_a_placeholder_is_no_statement() {
+        let encoding = "/Encoding << /Differences [1 /uni0000] >>";
+        let silent = symbolic_font(encoding, &program(cmap_of(&[(0, 0xF001)]), None));
+        assert_eq!(text(&silent, 1).as_deref(), Some("\0"));
+        assert_eq!(stated(&silent, 1).0, None);
+    }
+
+    /// The program's name for a glyph is asked before its Unicode `cmap`, and a name that spells no
+    /// character, or the one for an unknown character, does not hide what the `cmap` says of the
+    /// same glyph. A reader of text is answered by the name, as by any name (ADR 10098).
+    #[test]
+    fn a_programs_name_that_states_nothing_does_not_hide_its_unicode_subtable() {
+        for (name, read) in [
+            ("uni0000", "\0"),
+            ("uniFEFF", "\u{FEFF}"),
+            ("uniFFFD", "\u{FFFD}"),
+        ] {
+            let named = program(cmap_of(&[(0, 0xF001), (1, 0x0416)]), Some(post(1, name)));
+            let font = symbolic_font("", &named);
+            assert_eq!(text(&font, 1).as_deref(), Some(read), "{name}");
+            assert_eq!(stated(&font, 1).0.as_deref(), Some("\u{416}"), "{name}");
+        }
+        // A name that does state a character is still the first asked.
+        let named = program(cmap_of(&[(0, 0xF001), (1, 0x0416)]), Some(post(1, "A")));
+        assert_eq!(
+            stated(&symbolic_font("", &named), 1).0.as_deref(),
+            Some("A")
+        );
+    }
+
+    /// A composite font of Adobe's collection `ordering` whose CID `cid` is glyph 1 of a program
+    /// that says U+0416 of it, or nothing.
+    fn font_of_a_collection(ordering: &str, cid: u16, says: bool) -> LoadedFont {
+        let subtable = if says { (1, 0x0416) } else { (0, 0xF001) };
+        let hex = |bytes: &[u8]| {
+            bytes.iter().fold(String::new(), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02X}");
+                hex
+            })
+        };
+        let stream = |number: usize, data: &str| {
+            format!(
+                "{number} 0 obj\n<< /Filter /ASCIIHexDecode /Length {} >>\nstream\n{data}>\n\
+                 endstream\nendobj\n",
+                data.len().saturating_add(1)
+            )
+        };
+        let glyphs = format!("{}0001", "0000".repeat(usize::from(cid)));
+        loaded(&[
+            format!(
+                "1 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Fixture /Encoding /Identity-H \
+                 /DescendantFonts [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Fixture \
+                 /CIDSystemInfo << /Registry (Adobe) /Ordering ({ordering}) /Supplement 0 >> \
+                 /DW 500 /CIDToGIDMap 3 0 R /FontDescriptor << /Flags 4 /FontFile2 2 0 R >> >>] \
+                 >>\nendobj\n"
+            ),
+            stream(2, &hex(&program(cmap_of(&[subtable]), None))),
+            stream(3, &glyphs),
+        ])
+    }
+
+    /// The registered collection is asked the question every source is (ADR 10098). Adobe's
+    /// published tables hold U+FFFD for a CID of no character (`Adobe-CNS1-UCS2`'s 0x7C) and
+    /// `Adobe-KR-UCS2` U+0000 (0x2DB8): each names none, and the program is asked next.
+    #[test]
+    fn a_collections_table_that_names_no_character_is_passed_over() {
+        for (ordering, cid, read) in [("CNS1", 0x007C, "\u{FFFD}"), ("KR", 0x2DB8, "\0")] {
+            for says in [true, false] {
+                let font = font_of_a_collection(ordering, cid, says);
+                let codes = font.decode(&cid.to_be_bytes());
+                let &[code] = codes.as_slice() else {
+                    panic!("one code of two bytes: {codes:?}");
+                };
+                let mut stated = String::new();
+                let answers = font.stated_text(code, &mut stated);
+                let wanted = if says { "\u{416}" } else { "" };
+                assert_eq!((answers, stated.as_str()), (says, wanted), "{ordering}");
+                // What a reader of text is given is the clause's third method's, as before.
+                let mut text = String::new();
+                assert!(font.text(code, &mut text));
+                assert_eq!(text, read, "{ordering}");
+            }
+        }
+    }
+    /// A `/ToUnicode` that is only a base of the file's own, whose U+FFFD is the file's word, and one
+    /// that is only a published base, whose U+FFFD is Adobe's: `Adobe-CNS1-UCS2` holds it for a CID
+    /// of no character, and the file names the table and does not hold it.
+    #[test]
+    fn an_unknown_character_of_a_published_base_is_not_the_files_statement() {
+        let unknown = b"1 beginbfchar <01> <FFFD> endbfchar";
+        for (published, wanted) in [(false, Some("\u{FFFD}")), (true, None)] {
+            let mut font = symbolic_font("", &program(cmap_of(&[(0, 0xF001)]), None));
+            let mut base = crate::tounicode::ToUnicode::parse(unknown);
+            if published {
+                base = base.into_published();
+            }
+            font.to_unicode = crate::tounicode::ToUnicode::parse_on(b"", Some(base));
+            assert_eq!(stated(&font, 1).0.as_deref(), wanted, "{published}");
+        }
     }
 }

@@ -17,6 +17,7 @@
 //! no process-wide switch: the two files that turn the machine's fonts off are binaries of their own
 //! (ADR 3130).
 
+mod assumed_text;
 mod cid_map_stream_spec_audit;
 mod composite_font_fixtures;
 mod composite_fonts;

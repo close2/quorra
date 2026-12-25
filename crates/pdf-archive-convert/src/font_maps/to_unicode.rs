@@ -62,7 +62,8 @@ pub(super) struct Written {
 }
 
 /// `read` — the reader's reading of the `/ToUnicode` stream `stream`, whose decoded data is
-/// `data` — written again as a map of what it read, proved to read alike.
+/// `data` — written again as a map of what it read, proved to read alike, and based on `based_on`, what
+/// was not read of the producer's ([`super::based_on`]).
 ///
 /// # Errors
 ///
@@ -72,12 +73,16 @@ pub(super) fn written(
     stream: &Stream,
     data: &[u8],
     read: &ToUnicode,
+    based_on: Option<Object>,
 ) -> Result<Written, &'static str> {
     let program = program_as_read(data, read)?;
     let mut dict = stream.dict.clone();
     // The entries that describe the old bytes' encoding, and the base the new map now holds.
     for entry in ["Filter", "DecodeParms", "Length", "DL", "UseCMap"] {
         dict.remove(entry);
+    }
+    if let Some(base) = based_on {
+        dict.insert(Name::new(b"UseCMap".as_slice()), base);
     }
     Ok(Written {
         stream: stream_object(dict, program),
@@ -155,13 +160,21 @@ fn codespace(data: &[u8], read: &ToUnicode) -> Vec<(Vec<u8>, Vec<u8>)> {
 fn program(codespace: &[(Vec<u8>, Vec<u8>)], read: &ToUnicode) -> Option<Vec<u8>> {
     let mut singles: Vec<String> = Vec::new();
     let mut spans: Vec<String> = Vec::new();
-    // A code the map and its base both state is answered by the map's own (Table 118), which
-    // `mappings` gives first; the reader keeps the last of two singles, so only the first is kept.
-    let mut seen: BTreeSet<(u32, u8)> = BTreeSet::new();
+    // A code the map and its base both state is answered by the map's own (Table 118). The reader
+    // keeps the last of two singles and asks them before any span, so a single of the base's is
+    // written only where it is what the two together answer.
+    let answers = |code: u32, length: u8, text: &str| {
+        let code = SourceCode {
+            value: code,
+            length: Some(length),
+        };
+        let mut now = String::new();
+        read.append(code, &mut now) && now == text
+    };
     for mapping in read.mappings() {
         match mapping {
             Mapping::Single { code, length, text } => {
-                if seen.insert((code, length)) {
+                if answers(code, length, text) {
                     singles.push(format!("{} <{}>", code_hex(code, length), utf16be(text)));
                 }
             }
@@ -330,7 +343,7 @@ mod tests {
             2 beginbfrange\n<0010> <0012> <0061>\n<0020> <0021> [<0062> <00>]\nendbfrange\n";
         let read = ToUnicode::parse(source);
         assert!(read.damaged());
-        let written = written(&stream(), source, &read).expect("the reading is written");
+        let written = written(&stream(), source, &read, None).expect("the reading is written");
         assert_eq!(written.dropped_count, 2);
         let program = program_of(source, &read);
         let text = String::from_utf8(program.clone()).expect("the program is text");
@@ -348,6 +361,27 @@ mod tests {
         assert_eq!(answer(&new, 3).as_deref(), Some("\u{1F600}"));
     }
 
+    /// A base's single for a code the map on top covers with a *range* is the replaced value (Table
+    /// 118), and a reader asks singles first: written, it would come back.
+    #[test]
+    fn a_bases_single_under_a_range_of_the_map_on_top_is_not_written() {
+        let base = b"1 begincodespacerange <00> <FF> endcodespacerange\n\
+            2 beginbfchar <42> <0058> <44> <0044> endbfchar";
+        let source = b"1 begincodespacerange <00> <FF> endcodespacerange\n\
+            1 beginbfrange <41> <43> <0061> endbfrange";
+        let read = ToUnicode::parse_on(source, Some(ToUnicode::parse(base)));
+        let program = program_as_read(source, &read).expect("the two are one map");
+        let new = ToUnicode::parse(&program);
+        let answer = |code: u32| {
+            let mut out = String::new();
+            new.append(code, &mut out).then_some(out)
+        };
+        assert_eq!(
+            [0x41, 0x42, 0x43, 0x44].map(answer),
+            ["a", "b", "c", "D"].map(|text| Some(text.to_owned()))
+        );
+    }
+
     /// A map whose section the stream ends inside is written closed, with the codespace derived
     /// from the one width its codes use.
     #[test]
@@ -355,7 +389,7 @@ mod tests {
         let source = b"2 beginbfchar\n<01> <0041>\n<02>";
         let read = ToUnicode::parse(source);
         assert!(read.damaged());
-        let written = written(&stream(), source, &read).expect("the reading is written");
+        let written = written(&stream(), source, &read, None).expect("the reading is written");
         let text = String::from_utf8(program_of(source, &read)).expect("the program is text");
         assert!(text.contains("1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"));
         assert!(text.contains("1 beginbfchar\n<01> <0041>\nendbfchar\n"));
@@ -372,6 +406,9 @@ mod tests {
         }
         let read = ToUnicode::parse(&source);
         assert!(read.truncated().is_some());
-        assert_eq!(written(&stream(), &source, &read).err(), Some(NOT_WRITTEN));
+        assert_eq!(
+            written(&stream(), &source, &read, None).err(),
+            Some(NOT_WRITTEN)
+        );
     }
 }

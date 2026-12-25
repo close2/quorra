@@ -1,7 +1,7 @@
 //! What the operator loop says about what it could not run: the report's entry points and the
 //! translation of a nested stream's damage into the words a form, a pattern or a glyph can use.
 
-use crate::content::font::{FontKey, FontOrigin};
+use crate::content::font::FontOrigin;
 use crate::content::ledger::Undrawn;
 use crate::content::report::{DamagedStream, KeywordNote, Unsupported};
 
@@ -30,12 +30,7 @@ impl Interpreter<'_> {
     ) {
         if let Some(ledger) = self.ledger {
             ledger.borrow_mut().lacks(Undrawn {
-                font: match origin {
-                    FontOrigin::Keyed(FontKey::Referenced(id)) => Some(*id),
-                    FontOrigin::Keyed(FontKey::NullSubstitute)
-                    | FontOrigin::Stated(_)
-                    | FontOrigin::Unselected => None,
-                },
+                font: origin.object(),
                 name: name.to_owned(),
                 detail: detail(),
             });

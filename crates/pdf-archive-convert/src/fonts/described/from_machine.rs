@@ -25,14 +25,14 @@ use pdf_archive::survey::SelectedFont;
 use pdf_font::LoadedFont;
 use pdf_font::substitute::{Family, Format};
 use pdf_syntax::Document;
-use pdf_syntax::object::Object;
+use pdf_syntax::object::{Object, ObjectId};
 
 use super::super::super::decision::{Because, Loss, Losses};
 use super::super::super::prepare::Spare;
 use super::super::{
     FaceAuthority, FaceWidths, Fitting, MACHINE_FACE_NOT_RESTATABLE, MetricRoute, NO_SPARE_OBJECT,
-    PROGRAM_NOT_ENCODED, SubstitutedFont, Substitutes, base_font, face_widths, gains, key_for,
-    machine_face, name_of, no_row, notices, program_stream, proves, renamed_modified_face,
+    PROGRAM_NOT_ENCODED, SubstitutedFont, Substitutes, Table124, base_font, face_widths, gains,
+    key_for, machine_face, name_of, no_row, notices, program_stream, proves, renamed_modified_face,
     selected, shared_programs, subtype_dictionary,
 };
 use super::{
@@ -160,30 +160,13 @@ pub(super) fn described_from_machine(
         &program,
     )?;
 
-    let digest = shared_programs::digest(&program);
-    let program_at = if let Some(at) = substitutes.embedded.find(row, &digest) {
-        at
-    } else {
-        let at = spare
-            .take(document)
-            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
-        let mut stream = program_stream(
-            subtype_dictionary(row).as_ref(),
-            &program,
-            row.key == "FontFile2",
-        )
-        .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
-        notices::attach(
-            document,
-            face.program(),
-            &mut stream,
-            spare,
-            &mut substitutes.written,
-        )?;
-        substitutes.written.insert(at, stream);
-        substitutes.embedded.insert(row, digest, at);
-        at
-    };
+    let program_at = program_written(
+        document,
+        row,
+        (&program, face.program()),
+        spare,
+        substitutes,
+    )?;
     descriptor.insert(
         pdf_syntax::object::Name::new(row.key.as_bytes()),
         Object::Reference(program_at),
@@ -223,4 +206,37 @@ pub(super) fn described_from_machine(
         font: selected(used),
     });
     Ok(true)
+}
+
+/// The object holding `program`'s stream under `row`: the one a font before it was given the same
+/// bytes in, or one of its own, carrying the licence and copyright records of `face`, the face the
+/// program was written from.
+///
+/// # Errors
+///
+/// [`Because::NotBuiltYet`] where no object is spare or the stream cannot be encoded.
+pub(super) fn program_written(
+    document: &Document,
+    row: Table124,
+    (program, face): (&[u8], &[u8]),
+    spare: &mut Spare,
+    substitutes: &mut Substitutes,
+) -> Result<ObjectId, Because> {
+    let digest = shared_programs::digest(program);
+    if let Some(at) = substitutes.embedded.find(row, &digest) {
+        return Ok(at);
+    }
+    let at = spare
+        .take(document)
+        .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+    let mut stream = program_stream(
+        subtype_dictionary(row).as_ref(),
+        program,
+        row.key == "FontFile2",
+    )
+    .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
+    notices::attach(document, face, &mut stream, spare, &mut substitutes.written)?;
+    substitutes.written.insert(at, stream);
+    substitutes.embedded.insert(row, digest, at);
+    Ok(at)
 }

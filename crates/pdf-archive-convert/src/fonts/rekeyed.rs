@@ -74,7 +74,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_archive::survey::SelectedFont;
 use pdf_font::LoadedFont;
 use pdf_font::substitute::{Format, Request};
-use pdf_font::tounicode::ToUnicode;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::serialize::flate_encode;
@@ -528,13 +527,15 @@ const COMPACT: Table124 = Table124 {
 /// ([`every_string_read`]).
 fn shown(document: &Document, used: &SelectedFont) -> Result<BTreeMap<u16, (char, f32)>, Because> {
     every_string_read(used)?;
-    let Object::Stream(stream) = document.get_key(&used.dict, "ToUnicode") else {
+    if document
+        .get_key(&used.dict, "ToUnicode")
+        .as_stream()
+        .is_none()
+    {
         return Err(Because::NotBuiltYet(VALUE_NOT_USABLE));
-    };
-    let data = document
-        .decoded_stream_data(&stream)
-        .ok_or(Because::NotBuiltYet(VALUE_NOT_USABLE))?;
-    let map = ToUnicode::parse(&data);
+    }
+    // With the map it is based on, which holds the codes this one does not repeat (§9.10.3).
+    let map = pdf_font::to_unicode(document, &used.dict);
     let font = LoadedFont::metrics_only(document, &used.dict, &used.name)
         .ok_or(Because::NotBuiltYet(NOT_READ))?;
     let mut shown = BTreeMap::new();

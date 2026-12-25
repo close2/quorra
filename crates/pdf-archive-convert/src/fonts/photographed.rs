@@ -154,6 +154,10 @@ pub(super) struct Deferred {
 
 /// One page this conversion photographed: what the report and the file's history name.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "a record for the report, which says each of them by itself"
+)]
 pub struct PhotographedPage {
     /// The page's number, from one.
     pub page: usize,
@@ -164,9 +168,16 @@ pub struct PhotographedPage {
     pub dots_per_inch: u16,
     /// How many images the picture is written as: one, or the parts of a large page.
     pub parts: usize,
-    /// How many of the page's character codes name no character, so that they are only in the
-    /// picture. Every other code's characters lie invisible under it.
+    /// How many of the page's character codes name no character. Every other code's characters lie
+    /// invisible under the picture; these are only in it, or lie there as U+FFFD
+    /// ([`Self::unknown_characters`]).
     pub unnamed_codes: usize,
+    /// How many of those are shown in each font, by its `/BaseFont`, or its resource name where it
+    /// states none.
+    pub unnamed_in: Vec<(String, usize)>,
+    /// Whether the page shows a string none of whose codes this reader read, so that what it says is
+    /// not known and is not under the picture.
+    pub text_unread: bool,
     /// How many characters of the page's text lie off the page or are clipped away, so that neither
     /// the picture shows them nor the text under it holds them.
     pub unseen_characters: usize,
@@ -176,7 +187,8 @@ pub struct PhotographedPage {
     /// Whether any of the page's text lies under the picture.
     pub text_laid: bool,
     /// Whether the target asks a character of every code shown and this page has one that names
-    /// none: the loss [`crate::Loss::UnknownCharacter`], U+FFFD lying under the picture for it.
+    /// none, or a string that was not read: the loss [`crate::Loss::UnknownCharacter`], U+FFFD lying
+    /// under the picture for each such code.
     pub unknown_characters: bool,
     /// What the picture does not show although the page asks for it, because this reader could not
     /// draw it, as far as [`MAX_MISSING_NAMED`]: the loss [`crate::Loss::PictureIncomplete`].
@@ -334,18 +346,33 @@ impl PhotographedPage {
     /// that showed none.
     #[must_use]
     pub fn text_layer_named(&self) -> String {
+        let fonts = self.unnamed_in_named();
         let mut named = match (self.text_laid, self.unnamed_codes) {
             (false, 0) if self.text.is_empty() => String::new(),
             (false, 0) => "no text lies under the picture".to_owned(),
             (false, codes) => format!(
-                "{codes} character codes on it name no character, so its text is only in the picture"
+                "{codes} character codes on it name no character{fonts}, so its text is only in the \
+                 picture"
             ),
             (true, 0) => "its text lies invisible under the picture".to_owned(),
+            (true, codes) if self.unknown_characters => format!(
+                "its text lies invisible under the picture, U+FFFD standing in it for each of \
+                 {codes} character codes that name no character{fonts}"
+            ),
             (true, codes) => format!(
                 "its text lies invisible under the picture but for {codes} character codes that \
-                 name no character"
+                 name no character{fonts}"
             ),
         };
+        if self.text_unread {
+            if !named.is_empty() {
+                named.push_str("; ");
+            }
+            named.push_str(
+                "it shows text whose character codes were not read, for want of a font this reader \
+                 could load, and that text is not under the picture",
+            );
+        }
         for (count, because) in [
             (
                 self.unseen_characters,
@@ -365,6 +392,24 @@ impl PhotographedPage {
             }
         }
         named
+    }
+
+    /// The fonts of the codes that name no character, as an aside; nothing where none is known.
+    fn unnamed_in_named(&self) -> String {
+        if self.unnamed_in.is_empty() {
+            return String::new();
+        }
+        let named: Vec<String> = self
+            .unnamed_in
+            .iter()
+            .take(MAX_MISSING_NAMED)
+            .map(|(font, codes)| format!("{codes} in {font}"))
+            .collect();
+        let more = match self.unnamed_in.len().saturating_sub(MAX_MISSING_NAMED) {
+            0 => String::new(),
+            more => format!(" and more in {more} other fonts"),
+        };
+        format!(" ({}{more})", named.join(", "))
     }
 
     /// What became of the annotations drawn into the picture that stay on the page, as a clause;
@@ -778,6 +823,8 @@ fn pages_to_photograph(
             (&text, &missing),
         );
         record.unknown_characters = unknown;
+        record.unnamed_in = unnamed_in(document, &text);
+        record.text_unread = ledger.text_unread();
         record.took_along(along, gate.fenced);
         record.optional_content = stated.layered.then(|| {
             fixed_groups(
@@ -845,6 +892,22 @@ fn text_under(
         return Err(Because::NotBuiltYet(TEXT_HAS_NO_CHARACTER));
     }
     Ok((text, unknown))
+}
+
+/// How many codes without a character `layer` counts in each font, by the name the report gives a font.
+/// Two fonts of one name are one line.
+fn unnamed_in(document: &Document, layer: &text_layer::Layer) -> Vec<(String, usize)> {
+    let mut out: BTreeMap<String, usize> = BTreeMap::new();
+    for (font, codes) in &layer.unnamed_in {
+        let dict = font.font.map(|id| document.get(id));
+        let name = dict.as_ref().and_then(Object::as_dict).map_or_else(
+            || font.name.clone(),
+            |dict| crate::to_unicode::unknown::font_name(document, dict, &font.name),
+        );
+        let counted = out.entry(name).or_default();
+        *counted = counted.saturating_add(*codes);
+    }
+    out.into_iter().collect()
 }
 
 /// The places in a page's `/Annots` of the annotations of `along`.
@@ -1040,6 +1103,8 @@ fn photographed_page(
         bytes: 0,
         parts: 0,
         unnamed_codes: layer.unnamed,
+        unnamed_in: Vec::new(),
+        text_unread: false,
         unseen_characters: layer.unseen,
         unplaced_characters: layer.unplaced,
         text_laid: !layer.operators.is_empty(),
@@ -1617,7 +1682,7 @@ fn said_of(at: usize, page: &PhotographedPage) -> String {
     // Where the whole text lies under the picture the file still says it, and the history
     // says only that.
     reasons.push(match (page.text.is_empty(), page.unnamed_codes) {
-        (true, 0) => "the page showing no text".to_owned(),
+        (true, 0) if !page.text_unread => "the page showing no text".to_owned(),
         (true, _) => page.text_layer_named(),
         (false, 0) => format!("and {}", page.text_layer_named()),
         (false, _) if at < MOST_TEXTS_RECORDED => format!(

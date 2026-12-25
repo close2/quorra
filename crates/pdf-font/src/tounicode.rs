@@ -124,6 +124,45 @@ pub const CUT_BY_RANGES: &str = "max_tounicode_ranges";
 /// What [`ToUnicode::truncated`] answers when one section's operands outran the buffer.
 pub const CUT_BY_OPERANDS: &str = "max_tounicode_operands";
 
+/// Why a map of a `/ToUnicode` chain (ISO 32000-2 §9.10.3's `/UseCMap`) was not read at all, so that
+/// the codes it maps are not known here (ADR 10100).
+///
+/// Each is told apart from a file that states nothing, because the file named a map.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapUnread {
+    /// It stands past the depth this reader follows a chain to, a bound of its own.
+    PastTheDepth,
+    /// Its data does not decode, or stops short of what its filters describe: a filter's refusal, a
+    /// decryption's, or the decode budget's.
+    NotDecoded,
+    /// It is named, and is none of the published `CMap`s this program carries.
+    NotCarried,
+}
+
+impl MapUnread {
+    /// The word a machine-readable report says it with.
+    #[must_use]
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::PastTheDepth => "past-the-depth",
+            Self::NotDecoded => "not-decoded",
+            Self::NotCarried => "not-carried",
+        }
+    }
+
+    /// The clause a report says it with, its subject being the font's `/ToUnicode`.
+    #[must_use]
+    pub const fn describe(self) -> &'static str {
+        match self {
+            Self::PastTheDepth => {
+                "it is a chain of maps based on each other, longer than this reader follows"
+            }
+            Self::NotDecoded => "the data of one of its maps could not be decoded whole",
+            Self::NotCarried => "it is based on a map it names and this program does not carry",
+        }
+    }
+}
+
 /// The cut [`ToUnicode::truncated`]'s answer is, for a map read at `at` (ADR 9630).
 pub(crate) fn cut(bound: &'static str, at: pdf_syntax::Site) -> pdf_syntax::Cut {
     let (class, limit) = match bound {
@@ -239,10 +278,15 @@ pub struct ToUnicode {
     /// Boxed because the type is otherwise recursive, and owned rather than shared because a
     /// chain is at most a handful of maps deep and each is read once per font.
     base: Option<Box<ToUnicode>>,
+    /// Whether this is one of Adobe's published `CMap`s, read from the copy this program carries.
+    published: bool,
     /// Which bound discarded a mapping the file stated, in the vocabulary of
     /// [`ToUnicode::truncated`]. The first bound to cut is kept, because a report names one
     /// limit.
     truncated: Option<&'static str>,
+    /// Why a map of the chain was not read at all. There is one at most, because the chain is
+    /// followed no further than it.
+    unread_map: Option<MapUnread>,
     /// Whether the map departs from §9.10.3's grammar: a section left open at the end of the
     /// stream, or an entry whose operands do not read (ADR 3565).
     damaged: bool,
@@ -301,6 +345,32 @@ impl ToUnicode {
     #[must_use]
     pub fn parse(bytes: &[u8]) -> Self {
         Self::parse_on(bytes, None)
+    }
+
+    /// This map, marked as one of Adobe's published `CMap`s.
+    pub(crate) fn into_published(mut self) -> Self {
+        self.published = true;
+        self
+    }
+
+    /// This map, marked as one whose chain holds a map that was not read, for the reason given.
+    pub(crate) fn with_a_map_unread(mut self, why: MapUnread) -> Self {
+        self.unread_map.get_or_insert(why);
+        self
+    }
+
+    /// Why a map this one is based on, or this one itself, was not read, or `None` where every map
+    /// of the chain was: with [`Self::truncated`] and [`Self::unread_count`], what this reader does
+    /// not know of what the file states.
+    #[must_use]
+    pub fn unread_map(&self) -> Option<MapUnread> {
+        self.unread_map
+    }
+
+    /// Whether this map is one of Adobe's published `CMap`s, which a file names and does not hold.
+    #[must_use]
+    pub fn is_published(&self) -> bool {
+        self.published
     }
 
     /// Parses a `/ToUnicode` `CMap` stream that states only its differences from `base`.
@@ -378,6 +448,7 @@ impl ToUnicode {
         // so that a file which cut on its own bound reports its own — [`Self::cut_by`] keeps the
         // first — which is the one a reader of *this* stream can act on.
         map.damaged |= map.base.as_ref().is_some_and(|base| base.damaged);
+        map.unread_map = map.base.as_ref().and_then(|base| base.unread_map);
         if let Some(base) = map.base.as_deref() {
             let room = MAX_UNREAD_KEPT.saturating_sub(map.unread.len());
             let inherited: Vec<Box<str>> = base.unread.iter().take(room).cloned().collect();
@@ -771,6 +842,21 @@ impl ToUnicode {
         self.own(code).is_some() || self.base.as_ref().is_some_and(|base| base.states(code))
     }
 
+    /// Whether what [`Self::append`] gives a code is written in the file, and not in one of Adobe's
+    /// published `CMap`s, which the file names and does not hold.
+    #[must_use]
+    pub fn is_the_files_word(&self, code: impl Into<SourceCode>) -> bool {
+        let code = code.into();
+        let mut part = Some(self);
+        while let Some(map) = part {
+            if matches!(map.own(code), Some(Own::Text(_) | Own::Scalar(Some(_)))) {
+                return !map.published;
+            }
+            part = map.base.as_deref();
+        }
+        false
+    }
+
     /// Returns the single character a code represents, when it represents exactly one.
     ///
     /// This is what font substitution needs: a `cmap` is keyed by character, so a code
@@ -814,19 +900,30 @@ impl ToUnicode {
         let mut next = Some(self);
         while let Some(map) = next {
             chain.push(map);
-            next = map.base.as_deref();
+            next = map.base();
         }
-        chain.into_iter().flat_map(|map| {
-            map.singles
-                .iter()
-                .map(|(&(code, length), text)| Mapping::Single { code, length, text })
-                .chain(map.ranges.iter().map(|span| Mapping::Span {
-                    low: span.low,
-                    high: span.high,
-                    first: span.first,
-                    length: span.length,
-                }))
-        })
+        chain.into_iter().flat_map(Self::own_mappings)
+    }
+
+    /// The statements this `CMap` makes itself, without those of the one it builds on
+    /// ([`Self::base`]): the codes that "differ from the referenced `CMap`", where it has one.
+    pub fn own_mappings(&self) -> impl Iterator<Item = Mapping<'_>> {
+        self.singles
+            .iter()
+            .map(|(&(code, length), text)| Mapping::Single { code, length, text })
+            .chain(self.ranges.iter().map(|span| Mapping::Span {
+                low: span.low,
+                high: span.high,
+                first: span.first,
+                length: span.length,
+            }))
+    }
+
+    /// The `CMap` this one states only its differences from (§9.10.3's `/UseCMap`), where it
+    /// names one that was read.
+    #[must_use]
+    pub fn base(&self) -> Option<&Self> {
+        self.base.as_deref()
     }
 
     /// Whether the `CMap` said nothing at all.

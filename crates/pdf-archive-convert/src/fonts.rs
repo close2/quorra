@@ -839,7 +839,8 @@ pub(super) struct Substitutes {
     /// The `TrueType` fonts embedded over a face Table 124 admits under the file's own
     /// dictionary whose stated encoding and `/Flags` reach, through the face's `cmap`, another
     /// glyph than the window drew for a code the page shows. Each is owed the `cmap` restatement
-    /// that sends every code to the shipped face's own glyph (`truetype_cmap`, `doc/adr/2744`),
+    /// that sends every code to the face's own glyph (`truetype_cmap`, `doc/adr/2744`; for the
+    /// machine's face ADR 10175),
     /// and the substitution stands only where that restatement is prepared for it
     /// ([`owed_routes_restated`], `doc/adr/6685`).
     pub(super) owed_route: BTreeSet<ObjectId>,
@@ -890,6 +891,13 @@ impl Substitutes {
             .get(&descendant)?
             .get("FontDescriptor")?
             .as_reference()
+    }
+
+    /// Whether `font` was given the machine's face the window drew it from.
+    fn gave_the_windows_face(&self, font: ObjectId) -> bool {
+        self.done.iter().any(|done| {
+            done.authority == FaceAuthority::Machine && done.font == Outcome::Reference(font)
+        })
     }
 
     /// Whether every program this preparation writes is one written as read (ADR 3569): no face
@@ -2003,10 +2011,16 @@ fn embed_simple(
     } = *routes;
     let requested = base_font(document, &used.dict);
     if document.get_key(&used.dict, "FontDescriptor").is_null() {
-        // The descriptor written here describes the face this program ships, so a program the
-        // operator named is not one it can stand beside.
-        if named_program(supplied, &requested).is_some() {
-            return Err(Because::NotBuiltYet(NO_DESCRIPTOR_FOR_A_SUPPLIED_PROGRAM));
+        // The operator's face first, as beside a descriptor of the file's: it goes in with a
+        // descriptor measured off that face (`doc/adr/10101`).
+        if let Some((named, program)) = named_program(supplied, &requested) {
+            return described::described_from_operator(
+                document,
+                used,
+                spare,
+                substitutes,
+                (named, program),
+            );
         }
         // A standard font whose shown codes only the pack's face draws is given that face and
         // a descriptor measured off it (`doc/adr/2938`).
@@ -2327,7 +2341,7 @@ fn embed_simple(
         program
     };
     if let (Face::Machine(_, _, shipped), None, None) = (&face, &restated, &made) {
-        described::machine_face_proved(
+        match described::machine_face_proved(
             document,
             reading,
             (&font, shipped),
@@ -2336,7 +2350,20 @@ fn embed_simple(
                 &program,
                 fitting_written.as_ref().map(|(_, stretch)| *stretch),
             ),
-        )?;
+        ) {
+            Ok(()) => {}
+            // The file's `/Flags` and `/Encoding` reach other glyphs through the face's `cmap`
+            // (§9.6.5.4), as they may in a shipped face below, and the same restatement is owed
+            // (ADR 10175).
+            Err(refusal)
+                if described::drew_differently(&refusal)
+                    && row.key == "FontFile2"
+                    && let Some(id) = used.id =>
+            {
+                substitutes.owed_route.insert(id);
+            }
+            Err(refusal) => return Err(refusal),
+        }
     }
     // A font made symbolic is proved as it is written, below; the restatement's own proof
     // reads the non-symbolic encoding it no longer states.
@@ -3738,13 +3765,6 @@ const DESCRIPTOR_NOT_A_DICTIONARY: &str = "this rendered font states a FontDescr
      a dictionary, and ISO 32000-2 \u{a7}9.6.2.1's Table 109 makes the entry a font descriptor \
      dictionary; a program is embedded by writing it into a copy of that dictionary, so there is \
      no descriptor here to write it beside";
-
-/// Why a program the operator named for a font that stated no descriptor is not embedded.
-const NO_DESCRIPTOR_FOR_A_SUPPLIED_PROGRAM: &str = "--font names a program for a font that states \
-     no FontDescriptor. The descriptor this conversion writes for one of the standard 14 is read \
-     off the face this program ships and holds the page to what this reader draws with it, so it \
-     describes that face and not the named one; without --font for this font the shipped face is \
-     embedded";
 
 /// Why no face covers a document's characters.
 const NO_SHIPPED_FACE_COVERS_IT: &str = "this document renders a font it does not embed, and no \

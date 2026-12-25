@@ -226,6 +226,54 @@ fn a_to_unicode_cmap_mapping_a_code_to_the_byte_order_mark_is_unusable() {
     assert_eq!(to_unicode_owed(&document, &font, &[]), ToUnicodeOwed::No);
 }
 
+/// ISO 32000-2 Table 118: a `CMap` with a `/UseCMap` "shall specify only the character mappings that
+/// differ from the referenced `CMap`", so a forbidden value of the base's is one the pair specifies,
+/// and one the referencing map replaces is not.
+#[test]
+fn a_forbidden_value_of_the_map_a_to_unicode_is_based_on_counts_unless_it_is_replaced() {
+    for (own, wanted) in [
+        ("<02> <0042>", vec![(1, '\u{0}')]),
+        ("<01> <0041>", Vec::new()),
+    ] {
+        let own = format!("1 beginbfchar\n{own}\nendbfchar\n");
+        let own = format!(
+            "2 0 obj\n<< /UseCMap 3 0 R /Length {} >>\nstream\n{own}endstream\nendobj",
+            own.len()
+        );
+        let (document, font) = document_of(&[
+            b"1 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /F /ToUnicode 2 0 R >>\nendobj",
+            own.as_bytes(),
+            b"3 0 obj\n<< /Length 39 >>\nstream\n\
+              1 beginbfrange\n<01> <01> <0000>\nendbfrange\n\
+              endstream\nendobj",
+        ]);
+        assert_eq!(
+            unusable_to_unicode_values(&document, &font),
+            wanted,
+            "{own}"
+        );
+    }
+}
+
+/// ISO 32000-2 §9.10.3 lets a `/ToUnicode` be based on a published map by its name. That map states
+/// U+0000 for CIDs of its own (`Adobe-KR-UCS2`), and a file naming it has specified no such value.
+#[test]
+fn a_published_map_a_to_unicode_is_based_on_specifies_no_value_of_the_files() {
+    let held = ["Japan1", "GB1", "CNS1", "Korea1", "KR"]
+        .into_iter()
+        .filter_map(|ordering| crate::predefined::cid_to_unicode("Adobe", ordering))
+        .map(|map| {
+            let states = map.own_mappings().any(|mapping| {
+                matches!(mapping, Mapping::Single { text, .. } if text.contains(UNUSABLE_VALUES))
+            });
+            let based = ToUnicode::parse_on(b"1 beginbfchar <0001> <0041> endbfchar", Some(map));
+            assert_eq!(unusable_values(&based), []);
+            states
+        })
+        .collect::<Vec<_>>();
+    assert!(held.contains(&true), "the case this is about: {held:?}");
+}
+
 /// ISO 19005-2 section 6.2.11.7.2's first exemption is a font that uses a predefined encoding,
 /// and ISO 32000-1 section 9.10.2 states that route apart from "an encoding whose Differences array
 /// includes only character names taken from the Adobe standard Latin character set and the set

@@ -28,6 +28,7 @@
 //! does not walk, and a selection made under it is not one the survey failed to judge.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use pdf_syntax::{Object, ObjectId};
 
@@ -127,6 +128,15 @@ pub struct Undrawn {
     pub detail: String,
 }
 
+/// A font as a page shows text in it: what a caller finds the font's own name by.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ShownFont {
+    /// The font's object, or `None` for one a resource dictionary states directly.
+    pub font: Option<ObjectId>,
+    /// The resource name it was selected by.
+    pub name: String,
+}
+
 /// A marked-content sequence whose content ISO 32000-2 section 14.9.4's `/ActualText` replaces.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Replaced {
@@ -168,8 +178,13 @@ pub struct Ledger {
     /// What the marks and the shown strings came to, where the caller asked for it
     /// ([`Ledger::surveying`]).
     survey: Option<Survey>,
-    /// The entries of [`super::Interpretation::text_layer`] whose text the file does not state.
-    assumed_text: BTreeSet<usize>,
+    /// The entries of [`super::Interpretation::text_layer`] whose text the file does not state, with
+    /// the font each is shown in.
+    assumed_text: BTreeMap<usize, Arc<ShownFont>>,
+    /// The fonts of `assumed_text`, each held once.
+    assumed_fonts: BTreeSet<Arc<ShownFont>>,
+    /// The entries whose text is a placeholder, with the characters the file states elsewhere.
+    stated_text: BTreeMap<usize, String>,
     /// The entries of [`super::Interpretation::text_layer`] the clip in force left nothing of.
     clipped_away: BTreeSet<usize>,
     /// The sequences a replacement was written for, in the order of their text.
@@ -219,10 +234,18 @@ impl Ledger {
     /// The entries of [`super::Interpretation::text_layer`] whose text is this reader's own choice
     /// and no statement of the file's (`pdf_font::LoadedFont::stated_text`), or that have none
     /// because nothing names their code, for a caller that writes a page's text into a file (ADR
-    /// 10001).
+    /// 10001). Each with the font it is shown in, for that caller to name.
     #[must_use]
-    pub const fn assumed_text(&self) -> &BTreeSet<usize> {
+    pub const fn assumed_text(&self) -> &BTreeMap<usize, Arc<ShownFont>> {
         &self.assumed_text
+    }
+
+    /// What the file states for the entry `at` of [`super::Interpretation::text_layer`], where that is
+    /// other than the text the page reads back there: a map that gives a placeholder answers a reader
+    /// of text, and is no character to write down (`pdf_font::LoadedFont::stated_text`, ADR 10098).
+    #[must_use]
+    pub fn stated_text(&self, at: usize) -> Option<&str> {
+        self.stated_text.get(&at).map(String::as_str)
     }
 
     /// Every font through which the page shows text that is not drawn, or not all of it, with why:
@@ -289,7 +312,7 @@ impl Ledger {
     /// were at the place gone back to.
     pub(super) fn rewind(&mut self, at: usize, from: usize, unread: usize) {
         self.text_unread = self.text_unread.min(unread);
-        self.assumed_text.split_off(&at);
+        self.stated_from(at);
         self.clipped_away.split_off(&at);
         // The sequences are in the order of their text and none holds another's, so those to forget
         // are the last ones.
@@ -334,14 +357,29 @@ impl Ledger {
         self.text_unread = self.text_unread.saturating_add(1);
     }
 
-    /// Records the entry `at` of the text layer as one whose text this reader assumed.
-    pub(super) fn assumed(&mut self, at: usize) {
-        self.assumed_text.insert(at);
+    /// Records the entries `at` of the text layer, all shown in `font`, as ones whose text this reader
+    /// assumed.
+    pub(super) fn assumed(&mut self, at: impl IntoIterator<Item = usize>, font: ShownFont) {
+        let font = if let Some(held) = self.assumed_fonts.get(&font) {
+            Arc::clone(held)
+        } else {
+            let font = Arc::new(font);
+            self.assumed_fonts.insert(Arc::clone(&font));
+            font
+        };
+        self.assumed_text
+            .extend(at.into_iter().map(|at| (at, Arc::clone(&font))));
+    }
+
+    /// Records `text` as what the file states for the entry `at` of the text layer.
+    pub(super) fn stated(&mut self, at: usize, text: String) {
+        self.stated_text.insert(at, text);
     }
 
     /// The file states the text of every entry from `at` on, by a replacement written over them.
     pub(super) fn stated_from(&mut self, at: usize) {
         self.assumed_text.split_off(&at);
+        self.stated_text.split_off(&at);
     }
 
     /// The streams being run, outermost first, and the survey, for the interpreter to fill.

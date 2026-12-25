@@ -45,8 +45,14 @@ use super::{ArchivePlan, Authorisations, Converted, SiteAnswers};
 /// built in memory, the file and the copy of it both.
 pub const MOST_ENCLOSED_BYTES: usize = 1 << 28;
 
-/// The longest name written, in bytes: what the file systems a name comes from admit.
-const MOST_NAME_BYTES: usize = 255;
+/// The longest name written, in units of UTF-16: NTFS and exFAT, which count a name so, admit 255 of
+/// them, and a file system counting 255 bytes of UTF-8 admits no name with more. It is also what
+/// keeps the page one page ([`NOT_ONE_PAGE`]).
+const MOST_NAME_UNITS: usize = 255;
+
+/// The longest ending taken for a file name's extension, in units of UTF-16 with its full stop. A
+/// longer one is a full stop inside the name.
+const MOST_EXTENSION_UNITS: usize = 16;
 
 /// The document the page is laid out over: one page of ISO 216's A4, to the nearest point, which
 /// [`preserve::compose`] measures and the envelope does not keep.
@@ -84,14 +90,18 @@ pub enum Unconvertible {
     /// ISO 32000-2 §7.5.2: no header, so it is no PDF file.
     NotAPdf,
     /// It opens and holds no page (`doc/questions/A775`).
-    NoPage,
+    NoPage {
+        /// How many pages the file states, where it states any: a file cut short, or one whose
+        /// pages this reader cannot find.
+        stated: Option<usize>,
+    },
 }
 
 impl Unconvertible {
     /// The kind of `refusal`, where it is one an envelope is offered for.
     fn of(refusal: &Refusal) -> Option<Self> {
         match (refusal, refusal.unopened()) {
-            (Refusal::HoldsNoPage(_), _) => Some(Self::NoPage),
+            (Refusal::HoldsNoPage { stated, .. }, _) => Some(Self::NoPage { stated: *stated }),
             (_, Some((_, Unopened::PasswordRequired))) => Some(Self::PasswordRequired),
             (_, Some((_, Unopened::NotAPdf))) => Some(Self::NotAPdf),
             _ => None,
@@ -104,7 +114,7 @@ impl Unconvertible {
         match self {
             Self::PasswordRequired => "password-required",
             Self::NotAPdf => "not-a-pdf",
-            Self::NoPage => "no-page",
+            Self::NoPage { .. } => "no-page",
         }
     }
 
@@ -121,7 +131,12 @@ impl Unconvertible {
                  32000-2, 7.5.2).",
                 "A person, to say what kind of file it is and which program reads it.",
             ),
-            Self::NoPage => (
+            Self::NoPage { stated: Some(_) } => (
+                "It is a PDF file that states pages, and none of them could be found in it.",
+                "A person, to ask the sender for the same file again: one cut short on its way is \
+                 like this.",
+            ),
+            Self::NoPage { stated: None } => (
                 "It is a PDF file that holds no page, so there is nothing in it to show.",
                 "A person, to ask the sender for the document that was meant.",
             ),
@@ -132,7 +147,7 @@ impl Unconvertible {
     /// otherwise the clause's own value for a type that is not known.
     const fn media_type(self) -> &'static str {
         match self {
-            Self::PasswordRequired | Self::NoPage => SIGNED_ORIGINAL_MEDIA_TYPE,
+            Self::PasswordRequired | Self::NoPage { .. } => SIGNED_ORIGINAL_MEDIA_TYPE,
             Self::NotAPdf => MEDIA_TYPE,
         }
     }
@@ -143,8 +158,10 @@ impl Unconvertible {
 pub struct Enveloped {
     /// Why the file was not opened.
     pub why: Unconvertible,
-    /// The name it is attached under, cleaned.
+    /// The name it is attached under, cleaned, and cut where it was too long.
     pub file_name: String,
+    /// How many characters the name had, where it was cut.
+    pub file_name_cut_from: Option<usize>,
     /// Its size in bytes.
     pub bytes: usize,
     /// The SHA-256 of its bytes, in lower-case hexadecimal.
@@ -158,9 +175,10 @@ impl Enveloped {
         format!(
             "NOT CONVERTED, AND IT NEEDS A PERSON: the document could not be opened ({why}). The \
              file written is an envelope: one page saying so, and the document inside as it \
-             arrived\n  \"{name}\", {bytes} bytes, SHA-256 {sha256}\n",
+             arrived\n  \"{name}\"{cut}, {bytes} bytes, SHA-256 {sha256}\n",
             why = self.why.word(),
             name = escaped(&self.file_name),
+            cut = self.name_was_cut().unwrap_or_default(),
             bytes = self.bytes,
             sha256 = self.sha256,
         )
@@ -174,11 +192,21 @@ impl Enveloped {
             ("needs_a_person".to_owned(), Value::Bool(true)),
             ("file_name".to_owned(), Value::text(&self.file_name)),
             (
+                "file_name_cut_from".to_owned(),
+                Value::optional_count(self.file_name_cut_from),
+            ),
+            (
                 "bytes".to_owned(),
                 Value::Integer(i64::try_from(self.bytes).unwrap_or(i64::MAX)),
             ),
             ("sha256".to_owned(), Value::text(&self.sha256)),
         ])
+    }
+
+    /// What the report says beside a name that was cut. The page says it in fixed words.
+    fn name_was_cut(&self) -> Option<String> {
+        self.file_name_cut_from
+            .map(|characters| format!(" (cut from {characters} characters)"))
     }
 
     /// The page's text.
@@ -191,7 +219,16 @@ impl Enveloped {
              nothing of what the file holds, and the file is not archived as a document until a \
              person has seen to it.\n\n",
         );
-        let _ = writeln!(out, "File name: {}", escaped(&self.file_name));
+        let _ = writeln!(
+            out,
+            "File name: {}{}",
+            escaped(&self.file_name),
+            if self.file_name_cut_from.is_some() {
+                " (the name is longer, and is cut here)"
+            } else {
+                ""
+            }
+        );
         let _ = writeln!(out, "Size: {} bytes", self.bytes);
         let _ = writeln!(out, "SHA-256: {}", self.sha256);
         let _ = writeln!(out, "Why it was not opened: {why}");
@@ -245,13 +282,7 @@ pub(super) fn instead_of(
             ),
         ));
     }
-    let name = sanitise(&asked.file_name);
-    if name.len() > MOST_NAME_BYTES {
-        return Err(without(
-            refusal,
-            format!("Its name is longer than the {MOST_NAME_BYTES} bytes an envelope writes"),
-        ));
-    }
+    let (name, cut_from) = bounded(sanitise(&asked.file_name));
     let bytes = match source.whole() {
         Ok(bytes) => bytes,
         Err(error) => return Err(without(refusal, error.to_string())),
@@ -259,6 +290,7 @@ pub(super) fn instead_of(
     let enveloped = Enveloped {
         why,
         file_name: name,
+        file_name_cut_from: cut_from,
         bytes: bytes.len(),
         sha256: hex(&Sha256::digest(bytes)),
     };
@@ -297,6 +329,31 @@ pub(super) fn instead_of(
     });
     done.conversion.enveloped = Some(enveloped);
     Ok(done)
+}
+
+/// `name`, and where it is longer than [`MOST_NAME_UNITS`] its beginning with its extension kept,
+/// beside the number of characters it had. It is cut between characters, never inside one.
+fn bounded(name: String) -> (String, Option<usize>) {
+    let units = |text: &str| text.encode_utf16().count();
+    if units(&name) <= MOST_NAME_UNITS {
+        return (name, None);
+    }
+    let extension = name
+        .rfind('.')
+        .and_then(|at| name.get(at..))
+        .filter(|ending| units(ending) <= MOST_EXTENSION_UNITS)
+        .unwrap_or_default();
+    let mut room = MOST_NAME_UNITS.saturating_sub(units(extension));
+    let mut cut: String = name
+        .chars()
+        .take_while(|character| {
+            let left = room.checked_sub(character.len_utf16());
+            room = left.unwrap_or(0);
+            left.is_some()
+        })
+        .collect();
+    cut.push_str(extension);
+    (cut, Some(name.chars().count()))
 }
 
 /// The plan the envelope itself is written by: the asked one's name, target and clock, and none of

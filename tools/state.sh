@@ -924,6 +924,10 @@ section_archive() {
         '^veraPDF census: |^disagreements: |^bounded:' \
         walk long -- env PYTHONDONTWRITEBYTECODE=1 python3 -I -B tools/verapdf-census.py "$outputs"
     rm -rf "$outputs"
+    run "the converter over real files with the machine's face, a face held in the tree (ADR 10103)" \
+        '^held face |^    |not here|^bounded:' \
+        walk long --build '--profile gates -p pdf-sandbox --bins' -- \
+        cargo test --profile gates -p pdf-archive-convert --test archive_held_face_corpus -- --ignored --nocapture
     run "the survey's resource selections held to the interpreter's (A61, ADR 1055)" \
         '^cross-check: |not here|^bounded:' \
         walk long -- cargo test --profile gates -p pdf-archive --test cross_check -- --ignored --nocapture

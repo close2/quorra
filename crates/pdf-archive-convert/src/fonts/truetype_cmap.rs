@@ -31,6 +31,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use pdf_font::substitute::Format;
 use pdf_font::{Code, LoadedFont};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
@@ -43,8 +44,8 @@ use super::super::shown_fonts::ShownByObject;
 use super::super::sites::{
     dictionary_of, forfeits_the_to_unicode_exemption, loaded_as_stated, objects_named,
 };
-use super::Substitutes;
 use super::notdef_glyph::{NewOutline, Outlines};
+use super::{FaceAuthority, Substitutes};
 use super::{cff_notdef_glyph, cid_cff_notdef_glyph, cid_notdef_glyph, notdef_glyph};
 
 /// The requirements a font's restated `cmap` answers.
@@ -849,6 +850,19 @@ fn restate_one(
     let on_nothing = on_nothing.unwrap_or_default();
     let (restated, given) =
         program_restated(&before, &program, &reached, (&on_notdef, &on_nothing))?;
+    // A face embedded by this conversion is modified here, whatever was done to it before, and a
+    // modified copy keeps none of the names its licence may reserve (ADR 10018, ADR 10175).
+    let restated = match (&written.embedded_face, written.windows_face) {
+        (None, _) => restated,
+        (Some(_), windows) => {
+            let authority = if windows {
+                FaceAuthority::Machine
+            } else {
+                FaceAuthority::Shipped
+            };
+            super::renamed_modified_face(&restated, Format::Sfnt, authority).ok()?
+        }
+    };
     let new_program = super::program_stream(Some(&stream.dict), &restated, true)?;
 
     let mut new_descriptor = descriptor.clone();
@@ -989,6 +1003,8 @@ struct AsWritten {
     /// The face the substitution embeds as that program, as it writes it, where the program is
     /// one this conversion embeds rather than the file's own.
     embedded_face: Option<std::sync::Arc<pdf_syntax::Stream>>,
+    /// Whether that face is the machine's one the window drew the font from.
+    windows_face: bool,
 }
 
 /// The font the conversion writes for `dict`, where it carries a `/FontFile2` program.
@@ -1041,6 +1057,7 @@ fn as_written(
         descriptor,
         program,
         embedded_face,
+        windows_face: substitutes.is_some_and(|substitutes| substitutes.gave_the_windows_face(id)),
     })
 }
 
@@ -1054,6 +1071,9 @@ fn as_written(
 /// program embedded, which may be the face with its advances restated or glyphs added; a code
 /// the table leaves without a glyph keeps the one the embedded program gives it, which is the
 /// substitution's own (`doc/adr/2744`).
+///
+/// Where the substitution embeds the machine's face the window drew the font from, that face and
+/// the glyphs the window reached in it are the table instead (ADR 10175).
 fn codes_drawn(
     document: &Document,
     source: &Dictionary,
@@ -1082,20 +1102,30 @@ fn codes_drawn(
     }
     let face = document.decoded_stream_data(embedded)?;
     let shipped = pdf_font::standard::shipped_face(document, source, "").ok()?;
+    let drawn_from = if written.windows_face {
+        drawn.substitute_program()?
+    } else {
+        shipped.program
+    };
     let as_embedded = embedded_as_written(document, written, embedded)?;
     let mut reached = codes_reached(&as_embedded);
     // The face with the viewer's fitting written into it, where the substitution embedded that
-    // (`doc/adr/2769`): its glyphs are the shipped ones scaled, by the same writer.
+    // (`doc/adr/2769`): its glyphs are the face's own scaled, by the same writer.
     let fitted = (drawn.stretch().to_bits() != 1.0_f32.to_bits())
-        .then(|| pdf_font::stretch::sfnt_outlines(shipped.program, drawn.stretch()).ok())
+        .then(|| pdf_font::stretch::sfnt_outlines(drawn_from, drawn.stretch()).ok())
         .flatten();
     // A face without `glyf` outlines has none to compare, and every glyph asked of it refuses.
-    let shipped_outlines = Outlines::of(shipped.program);
+    let face_outlines = Outlines::of(drawn_from);
     let embedded_outlines = Outlines::of(&face);
     let fitted_outlines = fitted.as_deref().and_then(Outlines::of);
     for byte in 0..=u8::MAX {
-        if let Some(glyph) = shipped.glyph(byte).filter(|glyph| *glyph != NOTDEF) {
-            let outline = shipped_outlines
+        let glyph = if written.windows_face {
+            drawn.glyph_index(Code::single_byte(byte))
+        } else {
+            shipped.glyph(byte)
+        };
+        if let Some(glyph) = glyph.filter(|glyph| *glyph != NOTDEF) {
+            let outline = face_outlines
                 .as_ref()
                 .and_then(|outlines| outlines.glyph(glyph));
             let embedded = embedded_outlines

@@ -24,7 +24,7 @@ fn piece(text: &str, quad: Quad, span: Range<usize>, stands: Stands) -> Piece<'_
     Piece {
         text,
         quad,
-        assumed: false,
+        assumed: None,
         span,
         stands,
     }

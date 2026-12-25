@@ -198,6 +198,7 @@ impl LoadedFont {
             to_unicode: stated,
             collection: None,
             symbolic_set: requested.and_then(|request| symbolic_set(request.family)),
+            dingbats_by_name: substitute::is_a_dingbats_font(document, dict),
             glyph_names: names.map(|names| SelectedNames {
                 names,
                 program_named,
@@ -425,6 +426,7 @@ impl LoadedFont {
             // §9.6.5.1 gives the two symbolic standard-14 fonts *simple* built-in encodings, and
             // a composite font has none of them.
             symbolic_set: None,
+            dingbats_by_name: false,
             glyph_names: None,
             unselected_names: None,
             // A composite font's substitute is §9.7.6.3's CID 0, applied in `glyph_for`.

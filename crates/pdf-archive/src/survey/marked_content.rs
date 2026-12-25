@@ -21,17 +21,24 @@ impl Walk<'_> {
             PropertyList::Absent => Mark::default(),
             PropertyList::Unreadable => Mark {
                 settles: true,
-                identifier: None,
-                suppressed: 0,
+                ..Mark::default()
             },
             PropertyList::Read(list) => {
                 self.note_language(&list, context.page);
+                let replacement = self.document.get_key(&list, "ActualText");
                 Mark {
                     // §14.9.4 puts the entry in the property list of a sequence, and what it
                     // replaces is everything the sequence encloses. The *value* is not read
                     // here: whether it is a text string or a name is that rule's question, and
                     // this one is only whether the entry stands.
-                    settles: !self.document.get_key(&list, "ActualText").is_null(),
+                    settles: !replacement.is_null(),
+                    //
+                    // The clause attaches it "with a Span tag", and Errata Collection 3 with an
+                    // Artifact one: under another tag a reader need not take it (ADR 10150).
+                    replaces: matches!(replacement, Object::String(_))
+                        && operands
+                            .first()
+                            .is_some_and(|tag| matches!(tag.as_slice(), b"Span" | b"Artifact")),
                     identifier: self
                         .document
                         .get_key(&list, "MCID")

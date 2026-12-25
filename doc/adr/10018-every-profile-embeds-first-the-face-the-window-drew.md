@@ -1,5 +1,7 @@
 # 10018 — Every profile embeds first the face the window drew
 
+> **Amended by ADR 10101**: `--font` goes in for a font without a descriptor too, and a face without outlines Table 124 carries is not said to be barred by its licence.
+
 Status: accepted, 2026-12-24. Context: ISO 19005-2 section 6.2.11.4.1 and ISO 19005-4 section 6.2.10.4.1; ISO 32000-2
 §9.5 and §9.9.1; the owner's `doc/questions/A2746`. Supersedes ADR 2774; amends ADRs 2770, 2807 and 2828 where they rest on
 it. Code: `crates/pdf-archive-convert/src/fonts/machine_bar.rs`, `prepare/font_rewrites.rs`. Tests:

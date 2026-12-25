@@ -35,6 +35,10 @@
 //! the program it embeds, and [`unknown::map_of_every_code`] reads both before it says that a code is
 //! unknown.
 //!
+//! **Which source answers first is stated in one place**, `pdf_font::LoadedFont::stated_text`
+//! (ADR 10098), and every route here keeps that order. The derivation by names is its first two
+//! sources, taken where they name every shown code; a Type 3 font has only those two.
+//!
 //! **The font's kind is what decides which way it goes, rather than how wide a code came out.** The two
 //! disagree for a composite font whose text happens to show small CIDs: every code fits in a byte,
 //! and a rule written about the byte would send such a font to a refusal about *glyph names* —
@@ -57,7 +61,11 @@
 //! the derived `CMap` unchanged. It is the producer's statement about their own file and this
 //! converter has no better evidence than the person who made the document; what is replaced is
 //! only the codes the clause calls placeholders — zero, U+FEFF and U+FFFE — and the codes the
-//! table never held.
+//! table never held. A U+FFFD of the producer's own is no refused value and says that the character
+//! is unknown: a glyph name or the program answers before it, and it stays where neither does.
+//!
+//! The map read is the one the stream states with the map its `/UseCMap` names (§9.10.3), which
+//! holds the codes the stream does not repeat.
 
 use core::fmt::Write as _;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,6 +75,7 @@ use pdf_archive::{Part, Target};
 use pdf_font::LoadedFont;
 use pdf_font::cmap::Code;
 use pdf_font::encoding::{self, SymbolicEncoding};
+use pdf_font::stated::{unusable_value_of, unusable_values};
 use pdf_font::tounicode::ToUnicode;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::{Document, serialize::flate_encode};
@@ -165,15 +174,10 @@ pub(super) fn derive(
             Ok(stream) => stream,
             Err(why) => {
                 let unread = selected.contains(id) || survey.content_unread();
-                if let Some(stream) = restated(document, *id, used, unread, target, as_read) {
-                    stream
-                } else {
-                    let (stream, left) = used
-                        .and_then(|used| unknown::map_of_every_code(document, used, target))
-                        .ok_or(why)?;
-                    maps.unknown.extend(left);
-                    stream
-                }
+                let (stream, left) =
+                    restated_or_read(document, (*id, used), unread, target, as_read).ok_or(why)?;
+                maps.unknown.extend(left);
+                stream
             }
         };
         let at = spare
@@ -185,16 +189,45 @@ pub(super) fn derive(
     Ok(maps)
 }
 
-/// The font's own `/ToUnicode` `CMap` without its placeholder values, where `target` admits the
-/// codes that leaves unmapped.
+/// The map of a font whose names do not answer for every code shown in it, with what it holds
+/// U+FFFD for; `None` where there is none to write.
+///
+/// The producer's own map without its placeholders comes first, because it keeps what the producer
+/// said of codes no page shows. It is written where every shown code still has a character by it.
+/// Where one has not, the map read from every source ([`unknown::map_of_every_code`]) is written if
+/// the file states a character for that code elsewhere; part 4 asks no more, and takes the
+/// producer's map without the code where the file states none.
+fn restated_or_read(
+    document: &Document,
+    (id, used): (ObjectId, Option<&pdf_archive::survey::SelectedFont>),
+    unread: bool,
+    target: Target,
+    as_read: bool,
+) -> Option<(Object, Option<unknown::UnknownCharacters>)> {
+    let own = restated(document, id, used, unread, target, as_read);
+    let (own, left_out) = match own {
+        Some((stream, left_out)) if left_out.is_empty() => return Some((stream, None)),
+        Some((stream, left_out)) => (Some(stream), left_out),
+        None => (None, BTreeSet::new()),
+    };
+    let own = own.filter(|_| target.part() == Part::Four);
+    let read = used.and_then(|used| unknown::map_of_every_code(document, used, target));
+    match (own, read) {
+        (Some(own), Some(read)) if left_out.is_disjoint(&read.named) => Some((own, None)),
+        (_, Some(read)) => Some((read.stream, read.unknown)),
+        (own, None) => own.map(|own| (own, None)),
+    }
+}
+
+/// The font's own `/ToUnicode` `CMap` without its placeholder values, and the codes the pages show
+/// that this leaves without a character.
 ///
 /// ISO 19005-4 section 6.2.10.7 states its mapping of every referenced code as a `should`, so a
 /// part 4 file may leave any code unmapped. ISO 19005-2 section 6.2.11.7.2 states it as a `shall`
-/// of every referenced glyph, so a part 2 target takes the restatement only where none of the codes
-/// it unmaps was shown — read off the font's whole set of shown strings, decoded by the font
-/// itself. `None` keeps the reason the derivation gave, which is the one the refusal names.
-/// `may_be_shown` is whether a font that is not among those read whole may show text: some content
-/// stream selected it, or was left unread.
+/// of every referenced glyph, so at part 2 a font whose shown codes are not known, because it is
+/// not among those read whole, has no restatement. `may_be_shown` is whether such a font may show
+/// text at all: some content stream selected it, or was left unread. The codes are read off the
+/// font's whole set of shown strings, decoded by the font itself.
 ///
 /// **A map this reader read past entries of is restated from what it read** (ADR 3794): the
 /// placeholders are taken out of the program `super::font_maps` writes as read, so the map the
@@ -202,6 +235,13 @@ pub(super) fn derive(
 /// against the reading before it. `as_read` is whether the conversion writes maps as read
 /// (`Rewrite::FontMapsAsRead`); where it does not, a damaged map is not restated here, since the
 /// map written would still hold what this reader read past.
+///
+/// The map this one is based on (§9.10.3's `/UseCMap`) is another stream, which another font may
+/// name, so what it says of a code cannot be taken out here. Where that matters the two are written
+/// as one map first, and it matters in three cases (ADR 10099): the base states a placeholder; a
+/// published base gives one to a code the page shows; or the base states a character for a code
+/// whose placeholder goes. In the last the map on top had replaced that character (Table 118), and
+/// without its statement the base's would be read again.
 fn restated(
     document: &Document,
     id: ObjectId,
@@ -209,7 +249,7 @@ fn restated(
     may_be_shown: bool,
     target: Target,
     as_read: bool,
-) -> Option<Object> {
+) -> Option<(Object, BTreeSet<u32>)> {
     let Object::Stream(stream) = document.get_key_of(id, "ToUnicode")? else {
         return None;
     };
@@ -219,23 +259,44 @@ fn restated(
         return None;
     }
     let data = document.decoded_stream_data(&stream)?;
-    let restated = without_placeholders_as_read(&data, &read).ok()?;
-    if target.part() == Part::Two {
-        // An unshown font references no glyph, and one not read whole leaves the question open.
-        if let Some(used) = used {
-            let font = LoadedFont::load(document, &used.dict, &used.name).ok()?;
-            let shown = used
-                .shown
-                .keys()
-                .flat_map(|text| font.decode(text))
-                .any(|code| restated.unmapped.contains(&code.value()));
-            if shown {
-                return None;
+    let mut whole = read.damaged();
+    let mut restated = without_placeholders_as_read(&data, &read);
+    let shown = used.map(|used| shown_codes(document, used));
+    if let Some(base) = read.base()
+        && !whole
+    {
+        // Its own statements may hold no placeholder at all, and then there was nothing to take out
+        // of them.
+        let own = restated.as_ref().map_or(&*data, |written| &written.data);
+        let after = ToUnicode::parse_on(own, Some(base.clone()));
+        let a_placeholder_stands = !unusable_values(&after).is_empty()
+            || shown
+                .iter()
+                .flatten()
+                .flatten()
+                .any(|&code| unusable_value_of(&after, code.into()).is_some());
+        let a_replaced_value_returns = restated
+            .as_ref()
+            .is_ok_and(|written| written.unmapped.iter().any(|&code| base.states(code)));
+        if a_placeholder_stands || a_replaced_value_returns {
+            let one = super::font_maps::as_one_map(&data, &read)
+                .and_then(|program| placeholders::restate(&program));
+            // A font whose strings were not read has no other map to fall back on, and a map past the
+            // proof's budget is no reason to refuse the document: the base's character then stands.
+            if one.is_ok() || a_placeholder_stands || used.is_some() {
+                whole = true;
+                restated = one;
             }
-        } else if may_be_shown {
-            return None;
         }
     }
+    let restated = restated.ok()?;
+    let left_out = match shown {
+        Some(Some(shown)) => shown.intersection(&restated.unmapped).copied().collect(),
+        // An unshown font references no glyph.
+        None if !may_be_shown => BTreeSet::new(),
+        _ if target.part() == Part::Four => BTreeSet::new(),
+        _ => return None,
+    };
     // §9.10.3's Table 118 gives `UseCMap` as the one entry of the stream dictionary that means
     // anything here, so the producer's dictionary is kept but for the entries that describe the
     // encoding of the old bytes rather than the map.
@@ -243,11 +304,41 @@ fn restated(
     for entry in ["Filter", "DecodeParms", "Length", "DL"] {
         dict.remove(entry);
     }
-    if read.damaged() {
-        // The map written as read holds its base's mappings itself.
+    if whole {
+        // The map written holds what was read of its base, and names what was not.
         dict.remove("UseCMap");
+        if let Some(base) = super::font_maps::based_on(document, &stream.dict, &read) {
+            dict.insert(Name::new(b"UseCMap".as_slice()), base);
+        }
     }
-    Some(stream_object_with(dict, restated.data))
+    Some((stream_object_with(dict, restated.data), left_out))
+}
+
+/// The codes the pages show in `used`; `None` where the font does not load, which leaves its
+/// strings undivided.
+fn shown_codes(
+    document: &Document,
+    used: &pdf_archive::survey::SelectedFont,
+) -> Option<BTreeSet<u32>> {
+    if subtype_is(document, &used.dict, b"Type3") {
+        // §9.4.3: each byte of a simple font's string is a code, and §9.6.1 has a Type 3 font be one.
+        return Some(
+            used.shown
+                .keys()
+                .flatten()
+                .copied()
+                .map(u32::from)
+                .collect(),
+        );
+    }
+    let font = LoadedFont::load(document, &used.dict, &used.name).ok()?;
+    Some(
+        used.shown
+            .keys()
+            .flat_map(|text| font.decode(text))
+            .map(Code::value)
+            .collect(),
+    )
 }
 
 /// `data`, a `/ToUnicode` program read as `read`, written as read where it is damaged
@@ -278,17 +369,18 @@ fn derive_one(
                 // reaching this is a font that says it is simple and decodes like a composite one.
                 return Err(Because::NotThisTarget(NOT_A_SIMPLE_FONT));
             };
-            if let Some(kept) = stated
-                .as_ref()
-                .and_then(|stated| usable(stated, code.value()))
-            {
+            if let Some(kept) = stated.as_ref().and_then(|stated| usable(stated, code)) {
                 out.insert(byte, kept);
                 continue;
             }
             let name = naming
                 .name(code)
                 .ok_or(Because::NotThisTarget(NO_GLYPH_NAME))?;
-            let characters = characters_for(name).ok_or(Because::NotThisTarget(NAME_NOT_LISTED))?;
+            // A name that spells U+FFFD says that the character is unknown, and the program may
+            // know it (ADR 10098).
+            let characters = characters_for(document, &used.dict, name)
+                .filter(|text| !text.contains(unknown::UNKNOWN))
+                .ok_or(Because::NotThisTarget(NAME_NOT_LISTED))?;
             out.insert(byte, characters);
         }
     }
@@ -367,42 +459,61 @@ fn subtype_is(document: &Document, font: &Dictionary, name: &[u8]) -> bool {
         .is_some_and(|subtype| subtype.as_bytes() == name)
 }
 
-/// The `/ToUnicode` `CMap` the producer wrote, where the font states one this reader can parse.
+/// What the producer's `/ToUnicode` `CMap` maps, the map it is based on included (§9.10.3), where
+/// the font states one.
 fn producer_map(document: &Document, font: &Dictionary) -> Option<ToUnicode> {
-    let Object::Stream(stream) = document.get_key(font, "ToUnicode") else {
-        return None;
-    };
-    let data = document.decoded_stream_data(&stream)?;
-    Some(ToUnicode::parse(&data))
+    document.get_key(font, "ToUnicode").as_stream()?;
+    Some(pdf_font::to_unicode(document, font))
 }
 
-/// What the producer's own `CMap` says one code means, where that is a usable value.
+/// The character the producer's own `CMap` gives one code, where it gives one.
 ///
-/// `None` for a code the table does not hold, for one it maps to nothing, and for one it maps to
-/// a value ISO 19005-2 section 6.2.11.7.2 names as a placeholder. Those three are exactly the
-/// cases the derivation is for; every other value is the producer's and is kept.
-fn usable(stated: &ToUnicode, code: u32) -> Option<String> {
+/// `None` for a code the table does not hold, for one it maps to nothing, for one it maps to
+/// a value ISO 19005-2 section 6.2.11.7.2 names as a placeholder, and for one it maps to U+FFFD
+/// ([`said_unknown`]). Those are the cases the derivation is for; every other value is the
+/// producer's and is kept.
+fn usable(stated: &ToUnicode, code: Code) -> Option<String> {
     let mut text = String::new();
-    if !stated.append(code, &mut text) || text.is_empty() {
-        return None;
-    }
-    text.chars()
-        .all(|character| !UNUSABLE.contains(&character))
-        .then_some(text)
+    (stated.append(code, &mut text)
+        && !text.is_empty()
+        && !text.contains(UNUSABLE)
+        && !text.contains(unknown::UNKNOWN))
+    .then_some(text)
 }
 
-/// The characters a glyph name stands for, by the two lists the exemption's second bullet names.
+/// What the producer's own `CMap` gives a code it says is unknown: a value with U+FFFD in it, which
+/// the clause does not refuse and which any other source of the file answers before.
+fn said_unknown(stated: &ToUnicode, code: Code) -> Option<String> {
+    let mut text = String::new();
+    (stated.append(code, &mut text)
+        && text.contains(unknown::UNKNOWN)
+        && !text.contains(UNUSABLE)
+        && stated.is_the_files_word(code))
+    .then_some(text)
+}
+
+/// The characters a glyph name of `font` stands for.
 ///
 /// The Adobe Glyph List first, by its own specification's algorithm — so `f_f_i` and `oacute.sc`
-/// resolve — and then Annex D.6's `ZapfDingbats` set, whose `a1` and `a192` that list does not
-/// hold. `Symbol`'s own names are Adobe Glyph List names, which is why only one of the two
-/// symbolic sets appears here.
-pub(super) fn characters_for(name: &str) -> Option<String> {
-    encoding::text_for(name).or_else(|| {
-        SymbolicEncoding::ZapfDingbats
-            .character_for(name)
-            .map(|character| character.to_string())
-    })
+/// resolve — and then, in a `ZapfDingbats` font alone, Annex D.6's set, whose `a1` and `a192` that
+/// list does not hold. `Symbol`'s own names are Adobe Glyph List names, which is why only one of the
+/// two symbolic sets appears here.
+///
+/// **The annex names the glyphs of one font**, and in any other `a65` is a label: `dvips` calls every
+/// glyph of its Type 3 fonts `a` and the code, and a dingbat written for one would be a character
+/// nobody stated (ADR 10151).
+///
+/// `None` as well for a name that spells one of the three values the clause refuses, as `uni0000`
+/// does by that algorithm: whoever asks writes the answer into a map, and no map may hold it.
+pub(super) fn characters_for(document: &Document, font: &Dictionary, name: &str) -> Option<String> {
+    encoding::text_for(name)
+        .or_else(|| {
+            SymbolicEncoding::ZapfDingbats
+                .character_for(name)
+                .filter(|_| pdf_font::substitute::is_a_dingbats_font(document, font))
+                .map(|character| character.to_string())
+        })
+        .filter(|text| !text.is_empty() && !text.contains(UNUSABLE))
 }
 
 /// The code-to-text table a simple font's stated encoding gives every code it names, for a font
@@ -447,11 +558,7 @@ pub(super) fn from_stated_encoding(
     }
     let mapping: BTreeMap<u8, String> = names
         .into_iter()
-        .filter_map(|(code, name)| {
-            let text = characters_for(&name)?;
-            (!text.is_empty() && !text.chars().any(|character| UNUSABLE.contains(&character)))
-                .then_some((code, text))
-        })
+        .filter_map(|(code, name)| Some((code, characters_for(document, font, &name)?)))
         .collect();
     (!mapping.is_empty()).then_some(mapping)
 }
@@ -479,7 +586,7 @@ pub(super) fn from_removed_encoding(
     font: Option<&LoadedFont>,
     shown: &BTreeSet<u8>,
 ) -> Option<BTreeMap<u8, String>> {
-    let mapping = from_stated_encoding(document, dict).or_else(|| {
+    let mut mapping = from_stated_encoding(document, dict).or_else(|| {
         let font = font?;
         let mapping: BTreeMap<u8, String> = (0..=u8::MAX)
             .filter_map(|code| {
@@ -487,17 +594,36 @@ pub(super) fn from_removed_encoding(
                 if name.is_empty() || name == ".notdef" {
                     return None;
                 }
-                let text = characters_for(name)?;
-                (!text.is_empty() && !text.chars().any(|character| UNUSABLE.contains(&character)))
-                    .then_some((code, text))
+                Some((code, characters_for(document, dict, name)?))
             })
             .collect();
         (!mapping.is_empty()).then_some(mapping)
     })?;
+    if let Some(font) = font {
+        ask_past_an_unknown_name(font, &mut mapping);
+    }
     shown
         .iter()
         .all(|code| mapping.contains_key(code))
         .then_some(mapping)
+}
+
+/// Gives each code of `mapping` whose glyph name spells U+FFFD what `font` states of it: such a name
+/// says that the character is unknown, and the program may know it (ADR 10098). Where nothing of the
+/// file's does, the name's word stands.
+fn ask_past_an_unknown_name(font: &LoadedFont, mapping: &mut BTreeMap<u8, String>) {
+    for (&code, text) in mapping {
+        if !text.contains(unknown::UNKNOWN) {
+            continue;
+        }
+        let mut stated = String::new();
+        if font.stated_text(Code::single_byte(code), &mut stated)
+            && !stated.is_empty()
+            && !stated.contains(UNUSABLE)
+        {
+            *text = stated;
+        }
+    }
 }
 
 /// One `/ToUnicode` `CMap` stream, in the shape §9.10.3 requires of one.

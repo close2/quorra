@@ -461,6 +461,45 @@ fn folded_base_font(document: &Document, dict: &Dictionary) -> String {
     folded
 }
 
+/// Whether a font is a `ZapfDingbats` one by the name its `/BaseFont` gives it, so that the glyph
+/// names of ISO 32000-2 Annex D.6 are its own: `a12` is a character of that set, and in any other
+/// font a label.
+///
+/// Another question than [`Request::derive`]'s, which chooses a face to stand in and passes over the
+/// name where `/Encoding` states a Latin base encoding. The base encoding says what the codes
+/// `/Differences` leaves out select; the names it holds are the font's all the same. `D050000L` is
+/// the clone's name, which holds none of the letters.
+///
+/// Never a Type 3 font, whose glyph names are its own procedures' (§9.6.4).
+///
+/// Asked of every simple font a page selects, so the name is read where it stands, folded as
+/// `folded_base_font` folds one and not copied.
+#[must_use]
+pub fn is_a_dingbats_font(document: &Document, dict: &Dictionary) -> bool {
+    let type3 = document
+        .get_key(dict, "Subtype")
+        .as_name()
+        .is_some_and(|subtype| subtype.as_bytes() == b"Type3");
+    let base = document.get_key(dict, "BaseFont");
+    let stated = base.as_name().map_or(&[][..], |value| value.as_bytes());
+    // §9.9.2's subset tag: six uppercase letters and a plus sign.
+    let name = match stated.split_at_checked(7) {
+        Some((tag, name)) if tag.ends_with(b"+") && tag[..6].iter().all(u8::is_ascii_uppercase) => {
+            name
+        }
+        _ => stated,
+    };
+    let begins = |at: usize, word: &[u8]| {
+        name.iter()
+            .skip(at)
+            .filter(|byte| byte.is_ascii_alphanumeric())
+            .take(word.len())
+            .map(u8::to_ascii_lowercase)
+            .eq(word.iter().copied())
+    };
+    !type3 && (begins(0, b"d050000l") || (0..name.len()).any(|at| begins(at, b"dingbat")))
+}
+
 /// A weight word a folded name carries, on Table 120's scale.
 ///
 /// Longest first, so that `extralight` is not read as `light` nor `semibold` as `bold`. The words

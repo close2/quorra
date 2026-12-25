@@ -97,15 +97,33 @@ impl Pages<'_> {
             "Content stream requirements answered",
             self.pages.iter().flat_map(|page| &page.requirements),
         )?;
-        let unnamed = self
-            .pages
-            .iter()
-            .fold(0_usize, |sum, page| sum.saturating_add(page.unnamed_codes));
-        if unnamed > 0 {
+        let unnamed = |as_unknown: bool| {
+            self.pages
+                .iter()
+                .filter(|page| page.unknown_characters == as_unknown)
+                .fold(0_usize, |sum, page| sum.saturating_add(page.unnamed_codes))
+        };
+        for (count, where_they_are) in [
+            (unnamed(false), "and so not under the photograph"),
+            (
+                unnamed(true),
+                "each under the photograph as U+FFFD, which says that the character is unknown",
+            ),
+        ] {
+            if count > 0 {
+                let _ = writeln!(
+                    out,
+                    "   Characters shown that the file gives no Unicode value, {where_they_are}: \
+                     {count}"
+                );
+            }
+        }
+        let unread = self.pages.iter().filter(|page| page.text_unread).count();
+        if unread > 0 {
             let _ = writeln!(
                 out,
-                "   Characters shown that the file gives no Unicode value, and so not under the \
-                 photograph: {unnamed}"
+                "   Pages with text whose character codes were not read, and so not under the \
+                 photograph: {unread}"
             );
         }
         let annotations = self.pages.iter().fold(0_usize, |sum, page| {
@@ -277,7 +295,7 @@ const fn line(loss: Loss) -> Option<&'static str> {
              the viewer drew it from"
         }
         Loss::UnknownCharacter => {
-            "the file states no character for some of the codes shown in the font, and its \
+            "no character was found for some of the codes shown in the font, and its \
              ToUnicode map holds U+FFFD for each of them, which says that the character is unknown"
         }
         Loss::LayoutFromThisViewer => {

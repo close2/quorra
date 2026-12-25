@@ -15,8 +15,8 @@ use pdf_syntax::object::ObjectId;
 use crate::repairs;
 
 use super::{
-    Context, FontKey, Glyph, GlyphsShown, Mark, Operands, Replacement, SHOWN_BUDGET, SelectedFont,
-    State, Walk, WrittenBy, widen,
+    Context, Enclosure, FontKey, Glyph, GlyphsShown, Mark, Operands, Replacement, SHOWN_BUDGET,
+    SelectedFont, State, Walk, WrittenBy, widen,
 };
 
 impl Walk<'_> {
@@ -452,7 +452,7 @@ pub fn standard_font_definition(name: &[u8]) -> Option<Dictionary> {
 /// Adds one text-showing operator's strings to a font's record of what it drew.
 ///
 /// The marks are read once rather than per string: every string a single text-showing operator
-/// draws stands inside the same sequences. The stack is lent to `widen` rather than collected
+/// draws stands inside the same sequences. The stack is lent ([`Enclosure`]) rather than collected
 /// into a list, because collecting one would be a heap allocation per text-showing operator on a
 /// tagged page — which is most of them. The strings go to the walk's hash map for the font, which
 /// `Walk::settle_shown` hands to [`SelectedFont::shown`] when the walk is done.
@@ -466,15 +466,13 @@ fn note_shown(
     marks: &[Mark],
     budget: &mut usize,
 ) -> bool {
-    let settled = marks.iter().any(|mark| mark.settles);
-    let bare = !settled && !marks.iter().any(|mark| mark.identifier.is_some());
-    let enclosing: &[Mark] = if settled { &[] } else { marks };
+    let enclosure = Enclosure::of(marks);
     entry.rendered |= rendered;
     let mut kept = operands.strings_complete;
     entry.shown_complete &= kept;
     for text in operands.strings {
         if let Some(replacement) = shown.get_mut(text) {
-            widen(replacement, rendered, bare, enclosing);
+            widen(replacement, rendered, &enclosure);
             continue;
         }
         if text.len() > *budget {
@@ -485,7 +483,7 @@ fn note_shown(
         }
         *budget = budget.saturating_sub(text.len());
         let mut replacement = Replacement::default();
-        widen(&mut replacement, rendered, bare, enclosing);
+        widen(&mut replacement, rendered, &enclosure);
         shown.insert(text.clone(), replacement);
     }
     kept

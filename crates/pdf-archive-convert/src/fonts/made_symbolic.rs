@@ -133,7 +133,8 @@ pub(super) fn to_unicode(
             if name.is_empty() || name == ".notdef" {
                 return None;
             }
-            super::super::to_unicode::characters_for(name).map(|text| (byte, text))
+            super::super::to_unicode::characters_for(document, &used.dict, name)
+                .map(|text| (byte, text))
         })
         .collect();
     (!mapping.is_empty()).then(|| super::super::to_unicode::cmap_stream(&mapping))

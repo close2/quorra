@@ -46,6 +46,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pdf_font::stated::UNUSABLE_VALUES;
 use pdf_render::{Point, Transform};
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
@@ -593,17 +594,57 @@ impl Type3Font {
         // sends every other simple font to. `pr4922.pdf`'s Type 3 font names its twenty glyphs
         // `/P`, `/a`, `/colon`, `/five`, `/hyphen`, `/slash` and so on, and nothing in it is
         // invented.
-        // not a repair: a character code beyond one byte names no glyph (§9.6.4), so it has no
-        // name to look up.
-        if let Some(text) = u8::try_from(code)
-            .ok()
-            .and_then(|code| self.encoding.get(&code))
-            .and_then(|name| pdf_font::encoding::text_for(name.as_str()?))
-        {
+        if let Some(text) = self.text_of_the_name(code) {
             out.push_str(&text);
             return true;
         }
         Self::text_from_the_code(code, out)
+    }
+
+    /// Appends the characters the *file* states for a character code, reporting whether it states
+    /// any: [`Self::text`] without the guess that ends it, as `pdf_font::LoadedFont::stated_text`
+    /// is for a font with a program (ADR 10152).
+    ///
+    /// The `/ToUnicode` map is asked and then the glyph's name, in §9.10.2's order. A source that
+    /// answers with a placeholder has stated no character and the next is asked; a U+FFFD the file
+    /// itself writes is its word for a character it does not know, and stands where neither source
+    /// names one (ADR 10098). A code read as the character it would be in `StandardEncoding` is this
+    /// reader's assumption and never an answer here.
+    pub fn stated_text(&self, code: u32, out: &mut String) -> bool {
+        let mut mapped = String::new();
+        let mapped = self
+            .to_unicode
+            .append(code, &mut mapped)
+            .then_some(mapped)
+            .filter(|text| !text.contains(UNUSABLE_VALUES))
+            .filter(|text| {
+                // One of Adobe's tables, which the map is based on, is not the file's word.
+                !text.contains(char::REPLACEMENT_CHARACTER)
+                    || self.to_unicode.is_the_files_word(code)
+            });
+        // The name says nothing for a refused font, as in [`Self::text`].
+        let named = (!self.metrics_only)
+            .then(|| self.text_of_the_name(code))
+            .flatten()
+            .filter(|text| !text.contains(UNUSABLE_VALUES));
+        let sources = [mapped, named];
+        let stated = sources
+            .iter()
+            .flatten()
+            .find(|text| !text.contains(char::REPLACEMENT_CHARACTER))
+            .or_else(|| sources.iter().flatten().next());
+        stated.is_some_and(|text| {
+            out.push_str(text);
+            true
+        })
+    }
+
+    /// What the Adobe Glyph List says the name `/Encoding` gives `code` stands for.
+    fn text_of_the_name(&self, code: u32) -> Option<String> {
+        // not a repair: a character code beyond one byte names no glyph (§9.6.4), so it has no
+        // name to look up.
+        let name = self.encoding.get(&u8::try_from(code).ok()?)?;
+        pdf_font::encoding::text_for(name.as_str()?)
     }
 
     /// Which of §9.10.2's methods could have named a code and did not, or `None` where one did.
@@ -1090,6 +1131,69 @@ mod tests {
         let mut beyond = String::new();
         assert!(!font.text(256, &mut beyond));
         assert_eq!(beyond, "");
+    }
+
+    /// What the file states is the map's value and then the name's, a placeholder being neither
+    /// (ISO 19005-2 section 6.2.11.7.2); a code that only `StandardEncoding` would read is stated by
+    /// nothing, though a reader is given a guess at it.
+    #[test]
+    fn a_code_this_reader_guessed_at_is_not_the_files_statement() {
+        let map = b"1 begincodespacerange <00> <FF> endcodespacerange 5 beginbfchar <61> <0416> \
+                    <62> <0000> <63> <FFFD> <64> <FFFD> <65> <FEFF> endbfchar";
+        let named = |code: u8, name: &'static [u8]| (code, Name::new(name));
+        let font = Type3Font {
+            font_matrix: Transform::new(0.001, 0.0, 0.0, 0.001, 0.0, 0.0),
+            font_bbox: None,
+            encoding: BTreeMap::from([
+                named(0x61, b"A"),
+                named(0x62, b"B"),
+                named(0x63, b"C"),
+                named(0x64, b"g17"),
+                named(0x65, b"g18"),
+                named(0x66, b"F"),
+                named(0x67, b"g19"),
+                named(0x68, b"uni0000"),
+            ]),
+            char_procs: Dictionary::default(),
+            char_procs_damage: None,
+            widths: Vec::new(),
+            first_char: 0,
+            resources: None,
+            to_unicode: pdf_font::tounicode::ToUnicode::parse(map),
+            metrics_only: false,
+        };
+        let stated = |font: &Type3Font, code: u32| {
+            let mut out = String::new();
+            font.stated_text(code, &mut out).then_some(out)
+        };
+        for (code, expected) in [
+            (0x61, Some("\u{416}")),
+            (0x62, Some("B")),
+            (0x63, Some("C")),
+            (0x64, Some("\u{FFFD}")),
+            (0x65, None),
+            (0x66, Some("F")),
+            (0x67, None),
+            (0x68, None),
+            (0x69, None),
+            (0x161, None),
+        ] {
+            assert_eq!(stated(&font, code).as_deref(), expected, "{code:#x}");
+        }
+        let mut guessed = String::new();
+        assert!(font.text(0x67, &mut guessed), "a reader is given a guess");
+        assert_eq!(guessed, "g");
+
+        let refused = Type3Font {
+            metrics_only: true,
+            ..font
+        };
+        assert_eq!(stated(&refused, 0x61).as_deref(), Some("\u{416}"));
+        assert_eq!(
+            stated(&refused, 0x66),
+            None,
+            "no procedure was selected by name"
+        );
     }
 
     /// A document whose catalog's `/F` is a Type 3 font dictionary holding `entries` beside a

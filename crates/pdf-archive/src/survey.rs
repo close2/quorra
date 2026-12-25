@@ -875,7 +875,12 @@ impl SelectedFont {
 /// **A showing an enclosing sequence covered outright contributes nothing.** Where an open
 /// sequence stated `/ActualText` in its property list — or stated a property list this walk
 /// could not read, which is the same answer for the purpose of not inventing a failure — that
-/// showing of the string is settled where it stands and adds only [`Self::painted`] here.
+/// showing of the string is settled where it stands and adds only [`Self::painted`] here, and
+/// [`Self::unreplaced`] where no list was read to state the entry.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four independent facts of one string's showings, each asked by a requirement of its own"
+)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Replacement {
     /// Whether some showing of the string was in a text rendering mode other than 3.
@@ -894,6 +899,13 @@ pub struct Replacement {
     pub identifiers: Vec<MarkedIdentifier>,
     /// Whether an identifier was dropped for `MAX_IDENTIFIERS`, so the list above is a prefix.
     pub elided: bool,
+    /// Whether some showing of the string stood in no sequence whose property list was read to state
+    /// an `/ActualText`: inside none, inside one that states no such entry, or inside one whose list
+    /// could not be read.
+    ///
+    /// Where it is false, whoever reads the text back meets the replacement at every showing. What
+    /// a structure element's own entry covers is not known to this walk, so such a showing counts.
+    pub unreplaced: bool,
 }
 
 /// One `/MCID`, and the content stream it stands in.
@@ -1952,6 +1964,8 @@ struct Mark {
     /// that is no dictionary. The two are one field because they have one consequence: a rule
     /// that may not invent a failure has to stay silent for both.
     settles: bool,
+    /// Whether its property list was read and states an `/ActualText` text string.
+    replaces: bool,
     /// §14.7.5.4's `/MCID`, where the property list states one, with the stream it stands in.
     identifier: Option<MarkedIdentifier>,
     /// How many sequences opened under this one were not given a stack entry of their own.
@@ -2124,14 +2138,40 @@ struct Origin {
     object: Option<ObjectId>,
 }
 
+/// What the open marked-content sequences say of every string one text-showing operator draws.
+struct Enclosure<'m> {
+    /// Whether no sequence was read to state an `/ActualText` ([`Replacement::unreplaced`]).
+    unreplaced: bool,
+    /// Whether nothing encloses the strings ([`Replacement::bare`]).
+    bare: bool,
+    /// The sequences whose identifiers are still to be asked: none where one settled the question.
+    sequences: &'m [Mark],
+}
+
+impl<'m> Enclosure<'m> {
+    /// Reads `marks`, the stack of open sequences.
+    fn of(marks: &'m [Mark]) -> Self {
+        let settled = marks.iter().any(|mark| mark.settles);
+        Self {
+            unreplaced: !marks.iter().any(|mark| mark.replaces),
+            bare: !settled && !marks.iter().any(|mark| mark.identifier.is_some()),
+            sequences: if settled { &[] } else { marks },
+        }
+    }
+}
+
 /// Widens what is known about one string by one showing of it.
 ///
-/// A showing an enclosing sequence settled contributes its rendering mode alone: `bare` is false
-/// and `enclosing` is empty. See [`Replacement`].
-fn widen(replacement: &mut Replacement, painted: bool, bare: bool, enclosing: &[Mark]) {
+/// See [`Replacement`].
+fn widen(replacement: &mut Replacement, painted: bool, enclosure: &Enclosure<'_>) {
     replacement.painted |= painted;
-    replacement.bare |= bare;
-    for identifier in enclosing.iter().filter_map(|mark| mark.identifier) {
+    replacement.unreplaced |= enclosure.unreplaced;
+    replacement.bare |= enclosure.bare;
+    for identifier in enclosure
+        .sequences
+        .iter()
+        .filter_map(|mark| mark.identifier)
+    {
         if replacement.identifiers.contains(&identifier) {
             continue;
         }
@@ -4037,6 +4077,7 @@ mod tests {
                 bare: true,
                 identifiers: Vec::new(),
                 elided: false,
+                unreplaced: true,
             }],
             "nothing encloses it, so nothing can replace it"
         );
@@ -4047,6 +4088,7 @@ mod tests {
                 bare: false,
                 identifiers: vec![page_identifier(3)],
                 elided: false,
+                unreplaced: true,
             }],
             "§14.7.5.4's identifier is the route to the structure element, and it is kept"
         );
@@ -4057,6 +4099,7 @@ mod tests {
                 bare: false,
                 identifiers: vec![page_identifier(7)],
                 elided: false,
+                unreplaced: true,
             }],
             "§14.6.2's property list may be named through the resources instead"
         );
@@ -4072,9 +4115,12 @@ mod tests {
         );
         assert_eq!(
             shown("/Span /Absent BDC (x) Tj EMC"),
-            vec![settled.clone()],
+            vec![Replacement {
+                unreplaced: true,
+                ..settled.clone()
+            }],
             "a property list this walk cannot read settles it too, because a rule that may not \
-             invent a failure has to stay silent for both"
+             invent a failure has to stay silent for both; nobody read a replacement there"
         );
         assert_eq!(
             shown("/Artifact BMC (x) Tj EMC"),
@@ -4083,6 +4129,7 @@ mod tests {
                 bare: true,
                 identifiers: Vec::new(),
                 elided: false,
+                unreplaced: true,
             }],
             "`BMC` opens a sequence with no property list at all, which can replace nothing"
         );
@@ -4093,6 +4140,7 @@ mod tests {
                 bare: true,
                 identifiers: Vec::new(),
                 elided: false,
+                unreplaced: true,
             }],
             "the sequence closed before the string was shown"
         );

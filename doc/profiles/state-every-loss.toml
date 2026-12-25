@@ -897,7 +897,7 @@ try = ["picture:page"]
 
 # A code the pages show of which neither the file nor the program it embeds states a character, such
 # as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every
-# code shown, at Levels U and A only. Every character the file does state is written in either case.
+# code shown, at Levels U and A only. Every character read from the file is written in either case.
 # This profile maps each such code to U+FFFD, the character that says the value is unknown, and states the
 # loss `unknown-character` on the appended page (doc/adr/10021). A font whose codes cannot be read has no
 # map to write, and the page showing it is kept as a picture, with U+FFFD under it. The other mitigation

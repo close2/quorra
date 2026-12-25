@@ -48,7 +48,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_font::LoadedFont;
-use pdf_font::tounicode::ToUnicode;
 use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::serialize::flate_encode;
@@ -1510,13 +1509,10 @@ fn a_face_the_document_carries(document: &Document, text: &str) -> Option<Face> 
             // page would have to carry those too. Out of scope rather than impossible.
             continue;
         }
-        let Some(stream) = document.get_key(&dict, "ToUnicode").as_stream().cloned() else {
+        if document.get_key(&dict, "ToUnicode").as_stream().is_none() {
             continue;
-        };
-        let Some(bytes) = document.decoded_stream_data(&stream) else {
-            continue;
-        };
-        let unicode = ToUnicode::parse(&bytes);
+        }
+        let unicode = pdf_font::to_unicode(document, &dict);
         let Ok(font) = LoadedFont::load(document, &dict, "preserved") else {
             continue;
         };
@@ -1529,6 +1525,14 @@ fn a_face_the_document_carries(document: &Document, text: &str) -> Option<Face> 
                 return false;
             };
             if unicode.char_for(code.value()) != Some(*character) {
+                return false;
+            }
+            // The map may stand on one of Adobe's (§9.10.3), which names far more characters than a
+            // subset holds glyphs for.
+            if font
+                .glyph_index(code)
+                .is_none_or(|glyph| glyph == pdf_font::NOTDEF_GLYPH)
+            {
                 return false;
             }
             let advance = font.advance(code);

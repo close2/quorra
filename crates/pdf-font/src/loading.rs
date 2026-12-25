@@ -23,10 +23,11 @@ use crate::name_keyed::NameKeyed;
 use crate::program::{Program, parsed_type1, simple_units_per_em};
 use crate::runs::Runs;
 use crate::substituted::{script_sample, substitute_encoding_names};
+use crate::tounicode::MapUnread;
 use crate::vertical::Downward;
 use crate::{cff, encoding, metrics, predefined, substitute, tounicode, type1};
 use pdf_render::{Path, PathCommand, Point};
-use pdf_syntax::filter::FilterRefusal;
+use pdf_syntax::filter::{Damage, FilterRefusal};
 use pdf_syntax::{Dictionary, Document, Object, StreamRefusal, Visit, Walk};
 use skrifa::outline::OutlinePen;
 use std::collections::BTreeMap;
@@ -995,6 +996,10 @@ fn class_faces(
 /// interpretations of page 101 of ISO 32000-2 and **+0.140%** over twenty distinct pages of it,
 /// the display lists identical command for command. What it buys is `pdf_model::FontCache`
 /// and −14.9% of interpreting those same twenty pages. ADR 0710.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "four facts of a font dictionary, each asked by itself and none excluding another"
+)]
 pub struct LoadedFont {
     /// The embedded font program, which the reader borrows from on each use.
     data: Arc<[u8]>,
@@ -1059,6 +1064,10 @@ pub struct LoadedFont {
     /// Annex D documents. An embedded program brings its own built-in encoding (§9.6.5.1), which
     /// the annex says nothing about, so it is left `None` rather than assumed to be this one.
     symbolic_set: Option<encoding::SymbolicEncoding>,
+    /// Whether the font is a `ZapfDingbats` one by its name ([`substitute::is_a_dingbats_font`]),
+    /// embedded or not, which [`Self::stated_text`] asks of a glyph name the Adobe Glyph List does
+    /// not hold. [`Self::text`] answers by [`Self::symbolic_set`] alone.
+    dingbats_by_name: bool,
     /// The glyph name each code selects, for simple fonts.
     ///
     /// The fallback for extraction when there is no `/ToUnicode`: a glyph name identifies
@@ -1401,6 +1410,7 @@ impl LoadedFont {
             to_unicode: to_unicode(document, dict),
             collection,
             symbolic_set: None,
+            dingbats_by_name: false,
             glyph_names: None,
             unselected_names: None,
             notdef: None,
@@ -1684,7 +1694,8 @@ struct Chain {
 /// `/Encoding`'s chain is (ADR 4395): a `/UseCMap` naming a map already in the chain sets
 /// `chain.cycle` and is read as building on nothing, and one past the depth is a cut, read the
 /// same way. A stream that does not decode and a name this binary does not carry are each read as
-/// no map and set their flag in `chain`, so that the entry says why it reads as less (ADR 9127).
+/// no map and set their flag in `chain`, so that the entry says why it reads as less (ADR 9127); the
+/// map handed back says it too, with the depth's cut ([`tounicode::ToUnicode::unread_map`]).
 fn read_to_unicode(
     document: &Document,
     object: &Object,
@@ -1696,15 +1707,22 @@ fn read_to_unicode(
     };
     let Ok(decoded) = document.decoded_stream_data_reported(stream) else {
         chain.undecoded = true;
-        return tounicode::ToUnicode::default();
+        return tounicode::ToUnicode::default().with_a_map_unread(MapUnread::NotDecoded);
     };
+    // Data that stops short of what its filters describe is read as far as it goes, and what it would
+    // have said past that is no more known than a map that gave no data at all.
+    let cut_short = matches!(decoded.damage, Some(Damage::Truncated | Damage::Corrupt));
     let bytes = decoded.data;
 
     // not a repair: an absent /UseCMap is Null, the entry's absence.
     let written = stream.dict.get("UseCMap").cloned().unwrap_or(Object::Null);
-    let named = |name: &str, chain: &mut Chain| {
+    let mut unread = None;
+    let mut named = |name: &str, chain: &mut Chain| {
         let base = predefined::unicode_cmap(name);
-        chain.unknown_base |= base.is_none();
+        if base.is_none() {
+            chain.unknown_base = true;
+            unread = Some(MapUnread::NotCarried);
+        }
         base
     };
     let base = match document.resolve(&written) {
@@ -1718,10 +1736,18 @@ fn read_to_unicode(
                 chain.cycle = true;
                 None
             }
-            Visit::Remembered(_) | Visit::Cut => None,
+            Visit::Cut => {
+                unread = Some(MapUnread::PastTheDepth);
+                None
+            }
+            Visit::Remembered(_) => None,
         },
     };
-    tounicode::ToUnicode::parse_on(&bytes, base)
+    let map = tounicode::ToUnicode::parse_on(&bytes, base);
+    match unread.or(cut_short.then_some(MapUnread::NotDecoded)) {
+        Some(why) => map.with_a_map_unread(why),
+        None => map,
+    }
 }
 
 /// Collects glyph outlines into a [`Path`], scaling to em-normalised coordinates.

@@ -8,6 +8,7 @@ use pdf_render::{ClipId, Transform};
 
 use crate::content::clipped::leaves_nothing_of;
 use crate::content::font::Font;
+use crate::content::ledger::ShownFont;
 use crate::content::overprint::FirstBullet;
 use crate::content::report::{Placed, Presence, Unsupported};
 use crate::content::{GraphicsState, Interpreter, TextState};
@@ -162,41 +163,61 @@ impl Interpreter<'_> {
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
         if self.ledger.is_some() {
-            self.note_assumed_text(&font, &codes, placed);
+            self.note_assumed_text(&font, &state.text, &codes, placed);
             self.note_clipped_text(state.clip, placed);
         }
     }
 
     /// Records, where the caller keeps a ledger, which of the codes just placed from `placed` on
-    /// were read as characters this reader chose and the file does not state (ADR 10001).
+    /// were read as characters this reader chose and the file does not state (ADR 10001), and which
+    /// read back as a placeholder where the file states a character elsewhere (ADR 10098).
     ///
     /// Asked once for a show string, after it, so that a page nobody writes down pays one test.
     #[cold]
-    fn note_assumed_text(&self, font: &Font, codes: &[Code], placed: usize) {
+    fn note_assumed_text(&self, font: &Font, text: &TextState, codes: &[Code], placed: usize) {
         let Some(ledger) = self.ledger else {
             return;
         };
         let entries = placed..self.text_layer.len();
         // §14.8.2.5.3's reversed string is placed last code first.
         let reversed = self.text_of_a_show() == TextOf::Reversed;
-        let mut stated = String::new();
+        let (mut stated, mut read) = (String::new(), String::new());
+        let mut assumed = Vec::new();
         for (nth, at) in entries.clone().enumerate() {
             let nth = if reversed {
                 entries.len().saturating_sub(nth.saturating_add(1))
             } else {
                 nth
             };
-            stated.clear();
-            // A Type 3 font has no program to guess by: what it reads back is what the file says.
-            let read_from_the_file = |code: Code, out: &mut String| match font {
-                Font::Program(program) => program.stated_text(code, out),
-                Font::Type3(_) => font.text(code, out),
+            let Some(&code) = codes.get(nth) else {
+                continue;
             };
-            if let Some(code) = codes.get(nth)
-                && !read_from_the_file(*code, &mut stated)
-            {
-                ledger.borrow_mut().assumed(at);
+            stated.clear();
+            let read_from_the_file = match font {
+                Font::Program(program) => program.stated_text(code, &mut stated),
+                Font::Type3(type3) => type3.stated_text(code.value(), &mut stated),
+            };
+            if !read_from_the_file {
+                // §9.3.3 has word spacing apply to a one-byte code 32 of any simple font, so the file
+                // treats it as a space whatever a glyph is named for it (ADR 10152).
+                if !code.takes_word_spacing() {
+                    assumed.push(at);
+                    continue;
+                }
+                stated.push(' ');
             }
+            read.clear();
+            font.text(code, &mut read);
+            if stated != read {
+                ledger.borrow_mut().stated(at, stated.clone());
+            }
+        }
+        if !assumed.is_empty() {
+            let shown_in = ShownFont {
+                font: text.font_origin.object(),
+                name: text.font_name.clone(),
+            };
+            ledger.borrow_mut().assumed(assumed, shown_in);
         }
     }
 
@@ -975,7 +996,7 @@ impl Interpreter<'_> {
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
         if self.ledger.is_some() {
-            self.note_assumed_text(font, &codes, placed);
+            self.note_assumed_text(font, &state.text, &codes, placed);
             self.note_clipped_text(state.clip, placed);
         }
         if owes_marks {

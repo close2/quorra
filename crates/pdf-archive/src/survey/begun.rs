@@ -87,6 +87,8 @@ pub(super) struct TextStart {
     spaced: (bool, bool),
     /// Whether an open marked-content sequence settles §14.9.4's question for what it encloses.
     settled: bool,
+    /// Whether one of them was read to state the replacement text.
+    replaced: bool,
     /// The marked-content identifiers open, outermost first.
     enclosing: Vec<MarkedIdentifier>,
 }
@@ -103,6 +105,7 @@ impl TextStart {
             mode: state.mode,
             spaced: (state.char_spaced, state.word_spaced),
             settled: marks.iter().any(|mark| mark.settles),
+            replaced: marks.iter().any(|mark| mark.replaces),
             enclosing: marks.iter().filter_map(|mark| mark.identifier).collect(),
         }
     }

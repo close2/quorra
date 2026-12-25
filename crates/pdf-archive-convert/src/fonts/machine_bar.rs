@@ -9,8 +9,10 @@
 //!
 //! - **the licence**: the face's `OS/2` table permits no embedding of its outlines (ISO 32000-2
 //!   §9.9.1). Another copy of the font under another licence, named with `--font`, goes in;
-//! - **the form**: the face is a font collection, or no route writes it so that every shown code
-//!   reaches the glyph the window drew at the file's width. The proof's own refusal says which.
+//! - **the form**: its outlines are in no table a row of Table 124 carries, or no route writes it
+//!   so that every shown code reaches the glyph the window drew at the file's width, and the
+//!   proof's own refusal says why. A face out of a font collection is no bar: it is read out as one
+//!   program before anything draws from it (ADR 3066).
 //!
 //! In both the route that would have been taken anyway follows, the shipped face at the loss
 //! `machine-face` or a page kept as its picture, and only where the profile accepts that loss.
@@ -91,7 +93,7 @@ pub(super) fn name_what_was_left(
     };
     let left = MachineFaceLeft {
         face: machine_face_named(&program),
-        why: licence_or_collection(&program)
+        why: licence_or_outlines(&program)
             .or_else(|| refused.map(Because::sentence))
             .unwrap_or(NO_ROUTE_WRITES_IT),
     };
@@ -102,11 +104,16 @@ pub(super) fn name_what_was_left(
 
 /// What the face itself says against embedding it, before any route is tried; `None` where it says
 /// nothing.
-pub(super) fn licence_or_collection(program: &[u8]) -> Option<&'static str> {
-    if !pdf_font::embed::may_be_embedded(program) {
+///
+/// The licence is asked first and by itself: ISO 32000-2 §9.9.1 has an embedding obey the
+/// permissions the face states ([`pdf_font::embed::outlines_permitted`]). What
+/// [`pdf_font::embed::may_be_embedded`] refuses beyond that is a face without `glyf` or `CFF `
+/// outlines, which is a fact about its form.
+fn licence_or_outlines(program: &[u8]) -> Option<&'static str> {
+    if !pdf_font::embed::outlines_permitted(program) {
         Some(LICENCE)
-    } else if program.starts_with(b"ttcf") {
-        Some(COLLECTION)
+    } else if !pdf_font::embed::may_be_embedded(program) {
+        Some(NO_OUTLINES)
     } else {
         None
     }
@@ -125,10 +132,69 @@ const LICENCE: &str = "the face's own OS/2 table permits no embedding of its out
      19005-2 section 6.2.11.4.1 admits only a program that may lawfully be embedded; a face named \
      with --font goes in on the operator's authority";
 
-/// Why a collection is not embedded.
-const COLLECTION: &str = "the face is held in a font collection, which no row of ISO 32000-2 Table \
-     124 admits as a font program";
+/// Why a face without outlines Table 124 carries is not embedded.
+const NO_OUTLINES: &str = "the face's outlines are in neither a glyf table nor a CFF one - a \
+     variable font's CFF2 table is the usual case, bitmaps alone another - and ISO 32000-2 Table \
+     124 admits no other as a font program; another copy of the font, named with --font, goes in";
 
 /// Why a face was left where no route gave a reason of its own.
 const NO_ROUTE_WRITES_IT: &str = "no route of this conversion writes a font of this kind around \
      that face";
+
+#[cfg(test)]
+mod tests {
+    use super::licence_or_outlines;
+
+    /// The synthetic `glyf` face: `fsType` 0x0004, preview-and-print embedding.
+    const GLYF: &[u8] =
+        include_bytes!("../../../pdf-model/tests/fixtures/opentype-selection/glyf.ttf");
+
+    /// [`GLYF`] with the table record tagged `from` tagged `to`.
+    fn retagged(from: [u8; 4], to: [u8; 4]) -> Vec<u8> {
+        let mut face = GLYF.to_vec();
+        // The table directory is records of sixteen bytes after a header of twelve.
+        let record = face[12..]
+            .as_chunks_mut::<16>()
+            .0
+            .iter_mut()
+            .find(|record| record.starts_with(&from))
+            .expect("the fixture's table");
+        record[..4].copy_from_slice(&to);
+        face
+    }
+
+    /// ISO 32000-2 Table 124 carries `glyf` and `CFF ` outlines. A face holding neither is kept out
+    /// by its form, and its licence, which permits embedding here, is not what is named.
+    #[test]
+    fn a_face_whose_outlines_no_row_carries_is_not_said_to_be_barred_by_its_licence() {
+        assert_eq!(licence_or_outlines(GLYF), None);
+        let why = licence_or_outlines(&retagged(*b"glyf", *b"CFF2")).expect("no outlines");
+        assert!(
+            why.contains("outlines are in neither") && !why.contains("permits no embedding"),
+            "{why}"
+        );
+    }
+
+    /// `fsType`'s two refusals, restricted-licence embedding (bit 1) and bitmaps only (bit 9), are
+    /// the licence's own.
+    #[test]
+    fn a_licence_that_permits_no_outlines_is_said_as_the_licence() {
+        let record = GLYF[12..]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .find(|record| record.starts_with(b"OS/2"))
+            .expect("the fixture's OS/2 table");
+        let table = u32::from_be_bytes([record[8], record[9], record[10], record[11]]);
+        let table = usize::try_from(table).expect("an offset");
+        for fs_type in [0x0002_u16, 0x0204] {
+            let mut face = GLYF.to_vec();
+            face[table..][8..10].copy_from_slice(&fs_type.to_be_bytes());
+            let why = licence_or_outlines(&face).expect("the licence bars it");
+            assert!(
+                why.contains("permits no embedding"),
+                "{fs_type:#06x}: {why}"
+            );
+        }
+    }
+}

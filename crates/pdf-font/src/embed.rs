@@ -241,13 +241,19 @@ pub fn has_cff_outlines(program: &[u8]) -> bool {
 /// `false` here is drawn by nothing a person typed, so no save meets the licence's refusal.
 #[must_use]
 pub fn may_be_embedded(program: &[u8]) -> bool {
+    outlines_permitted(program)
+        && sfnt_tables(program).is_some_and(|tables| {
+            tables.contains_key(b"glyf".as_slice()) || tables.contains_key(b"CFF ".as_slice())
+        })
+}
+
+/// Whether the face's licence permits its outlines to be embedded, which is the first half of
+/// [`may_be_embedded`] and says nothing of whether this program can write them: its `fsType` is
+/// neither restricted-licence embedding nor bitmaps only ([`permission`]).
+#[must_use]
+pub fn outlines_permitted(program: &[u8]) -> bool {
     let permitted = permission(program);
-    if permitted.licence == Licence::Restricted || permitted.bitmaps_only {
-        return false;
-    }
-    sfnt_tables(program).is_some_and(|tables| {
-        tables.contains_key(b"glyf".as_slice()) || tables.contains_key(b"CFF ".as_slice())
-    })
+    permitted.licence != Licence::Restricted && !permitted.bitmaps_only
 }
 
 /// Whether each of `glyphs`, shown as a CID equal to its index in the face, reaches that glyph

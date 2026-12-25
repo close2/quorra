@@ -228,9 +228,9 @@ Grouped by the code one build unlocks, not by clause; every site's own entry in
   for more than one. What `--font` still does not reach, each refused with the clause that refuses
   it: a `glyf`-based face under a `Type1` or `MMType1` dictionary, which Table 124 opens no key to
   at all; a CMap that is neither `Identity-H` nor `Identity-V`; a CID-keyed program, whose own
-  character collection this converter may not copy into `/CIDSystemInfo`; a `/CIDToGIDMap` the
-  producer wrote beside a program that was never in the file; and a font stating no
-  `/FontDescriptor`, which `--font` names no descriptor for.
+  character collection this converter may not copy into `/CIDSystemInfo`; and a `/CIDToGIDMap`
+  the producer wrote beside a program that was never in the file. A simple font stating no
+  `/FontDescriptor` is given one measured off the named program (ADR 10101).
 - **Implementation limits**: *none* for nine of the ten, and **not** for
   `implementation-limits/page-boundary-sizes` — §7.7.3.3's Table 31 makes four of §14.11.2's five
   boxes optional and §14.11.2.1 gives each a default that is another box in the file, so removing

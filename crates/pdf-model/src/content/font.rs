@@ -199,6 +199,15 @@ pub(super) enum FontOrigin {
 }
 
 impl FontOrigin {
+    /// The font's object, or `None` for one a resource dictionary states directly and for none at
+    /// all.
+    pub(super) const fn object(&self) -> Option<ObjectId> {
+        match self {
+            Self::Keyed(FontKey::Referenced(id)) => Some(*id),
+            Self::Keyed(FontKey::NullSubstitute) | Self::Stated(_) | Self::Unselected => None,
+        }
+    }
+
     /// The font a resource dictionary states directly under `name`.
     ///
     /// The entries are read here, once for a `Tf`, which reads them all to load the font anyway;

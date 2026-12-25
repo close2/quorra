@@ -5890,13 +5890,24 @@ fn a_code_whose_glyph_name_is_nobodys_is_unknown_rather_than_given_a_meaning() {
     // `doc/pdf-a-conversion-limits.md` section 4.3: a code whose meaning is not derivable is a
     // refusal, not an invention. The fixture's `/Differences` gives code 0x41 a subsetter's
     // private label, which is in neither list ISO 19005-2 section 6.2.11.7.2's second exemption
-    // names — so the name says which glyph was drawn and not which character it stands for.
+    // names — so the name says which glyph was drawn and not which character it stands for. The
+    // font is a Type 3 one, which has no program to say it either.
+    let map = unknown_only_where_accepted(
+        &a_type_three_font_naming("g4711"),
+        "fonts/to-unicode-values-are-usable",
+    );
+    assert!(map.contains("<41> <FFFD>"), "{map}");
+}
+
+/// Under a name that is nobody's, the program inside the file may still state the character of the
+/// glyph drawn: the (3, 1) `cmap` of Liberation Sans names it `A` (ADR 10098).
+#[test]
+fn a_code_whose_glyph_name_is_nobodys_is_what_the_embedded_program_says_of_its_glyph() {
     let source = a_font_whose_cmap_states(
         "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /g4711] >>",
         "<41> <0000>",
     );
-    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
-    assert!(map.contains("<41> <FFFD>"), "{map}");
+    keeps_what_the_file_states(&source, Target::Two(Level::U), &[0x41], &["A"]);
 }
 
 #[test]
@@ -6109,24 +6120,59 @@ fn a_type_three_font_naming(name: &str) -> Vec<u8> {
     .build()
 }
 
+/// The streams of a `/ToUnicode` and the maps it is based on, objects `first` on: each of `maps` is
+/// the lines of one `beginbfchar` section, and each stream's `/UseCMap` names the next (ISO 32000-2
+/// §9.10.3).
+fn to_unicode_chain(codespace: &str, maps: &[&str], first: usize) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut left = maps.iter().zip(first..).peekable();
+    while let Some((mapping, _)) = left.next() {
+        let cmap = format!(
+            "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+             /CMapName /Test def\n/CMapType 2 def\n\
+             1 begincodespacerange\n{codespace}\nendcodespacerange\n\
+             {} beginbfchar\n{mapping}\nendbfchar\n\
+             endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n",
+            mapping.lines().count()
+        );
+        let base = left
+            .peek()
+            .map_or_else(String::new, |(_, next)| format!("/UseCMap {next} 0 R"));
+        out.push(stream(
+            &format!("{base} /Length {}", cmap.len()),
+            cmap.as_bytes(),
+        ));
+    }
+    out
+}
+
 /// A Type 3 font showing codes 0x41 and 0x42, whose `/Differences` names them `A` and `name`, with
 /// a producer's `/ToUnicode` that maps 0x41 alone — the Type 3 twin of
 /// [`a_type1_font_mapping_one_of_two_codes_with`], reaching `fonts/to-unicode-maps-every-shown-code`
 /// through the validator's reading of a Type 3 font's codes as its bytes (ADR 5886).
 fn a_type_three_font_mapping_one_of_two_codes_with(name: &str) -> Vec<u8> {
+    a_type_three_font_mapped_by(name, &["<41> <0041>"])
+}
+
+/// The font above with a `/ToUnicode` of the first of `maps`, based through its `/UseCMap` on the
+/// next.
+fn a_type_three_font_mapped_by(name: &str, maps: &[&str]) -> Vec<u8> {
+    a_type_three_font_showing("(AB) Tj", name, to_unicode_chain("<00> <FF>", maps, 10))
+}
+
+/// The font above shown by `shows`, with the streams `maps`, objects 10 on, whose first is its
+/// `/ToUnicode`.
+fn a_type_three_font_showing(shows: &str, name: &str, maps: Vec<Vec<u8>>) -> Vec<u8> {
     let glyph = b"1000 0 0 0 1000 1000 d1\n0 0 1000 1000 re f\n".to_vec();
-    let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
-         /CMapName /Test def\n/CMapType 2 def\n\
-         1 begincodespacerange\n<00> <FF>\nendcodespacerange\n\
-         1 beginbfchar\n<41> <0041>\nendbfchar\n\
-         endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    let mut binary_objects = vec![stream(&format!("/Length {}", glyph.len()), &glyph)];
+    binary_objects.extend(maps);
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
             .to_owned(),
         contents: Some((
             String::new(),
-            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (AB) Tj ET".to_vec(),
+            format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td {shows} ET").into_bytes(),
         )),
         objects: vec![
             "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
@@ -6136,10 +6182,7 @@ fn a_type_three_font_mapping_one_of_two_codes_with(name: &str) -> Vec<u8> {
             format!("<< /A 9 0 R /{name} 9 0 R >>"),
             format!("<< /Type /Encoding /Differences [65 /A /{name}] >>"),
         ],
-        binary_objects: vec![
-            stream(&format!("/Length {}", glyph.len()), &glyph),
-            stream(&format!("/Length {}", cmap.len()), cmap.as_bytes()),
-        ],
+        binary_objects,
         ..Conforming::part_two()
     }
     .build()
@@ -6294,6 +6337,41 @@ fn a_type_three_fonts_digit_names_state_no_character() {
 /// A composite font over Liberation Sans, embedded, whose page shows CID `code`, `width` wide, and
 /// which states no `/ToUnicode`.
 fn a_composite_font_without_a_map(code: u16, width: u16) -> Vec<u8> {
+    a_composite_font_mapped_by(code, width, &[])
+}
+
+/// The font above with a `/ToUnicode` of the first of `maps`, each a line of `beginbfchar`, based
+/// through its `/UseCMap` on the next.
+fn a_composite_font_mapped_by(code: u16, width: u16, maps: &[&str]) -> Vec<u8> {
+    let maps = to_unicode_chain("<0000> <FFFF>", maps, 10);
+    a_font_of_a_collection("Identity", (code, code), width, maps)
+}
+
+/// The font above of Adobe's collection `ordering`, whose page shows the CID and whose
+/// `/CIDToGIDMap` sends it to the glyph given; `maps` are the streams of its `/ToUnicode`, objects 10
+/// on.
+fn a_font_of_a_collection(
+    ordering: &str,
+    (code, glyph): (u16, u16),
+    width: u16,
+    maps: Vec<Vec<u8>>,
+) -> Vec<u8> {
+    let glyphs = maps.len().saturating_add(10);
+    let has_a_map = !maps.is_empty();
+    let mut binary_objects = vec![stream(
+        &format!("/Length {}", LIBERATION_SANS.len()),
+        LIBERATION_SANS,
+    )];
+    binary_objects.extend(maps);
+    let glyphs = if code == glyph {
+        "/Identity".to_owned()
+    } else {
+        let mut map = vec![0_u8; usize::from(code) * 2];
+        map.extend_from_slice(&glyph.to_be_bytes());
+        binary_objects.push(stream(&format!("/Length {}", map.len()), &map));
+        format!("{glyphs} 0 R")
+    };
+    let to_unicode = if has_a_map { "/ToUnicode 10 0 R" } else { "" };
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
@@ -6303,23 +6381,21 @@ fn a_composite_font_without_a_map(code: u16, width: u16) -> Vec<u8> {
             format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <{code:04X}> Tj ET").into_bytes(),
         )),
         objects: vec![
-            "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
-             /DescendantFonts [7 0 R] >>"
-                .to_owned(),
+            format!(
+                "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+                 /DescendantFonts [7 0 R] {to_unicode} >>"
+            ),
             format!(
                 "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo \
-                 << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
-                 /DW 1000 /W [{code} [{width}]] /CIDToGIDMap /Identity >>"
+                 << /Registry (Adobe) /Ordering ({ordering}) /Supplement 0 >> /FontDescriptor 8 0 R \
+                 /DW 1000 /W [{code} [{width}]] /CIDToGIDMap {glyphs} >>"
             ),
             "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 4 \
              /FontBBox [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 \
              /CapHeight 716 /StemV 80 /FontFile2 9 0 R >>"
                 .to_owned(),
         ],
-        binary_objects: vec![stream(
-            &format!("/Length {}", LIBERATION_SANS.len()),
-            LIBERATION_SANS,
-        )],
+        binary_objects,
         ..Conforming::part_two()
     }
     .build()
@@ -6349,6 +6425,488 @@ fn a_composite_fonts_codes_are_read_through_its_programs_own_unicode_table() {
     assert!(map.contains("<0024> <0041>"), "{map}");
     let map = unknown_only_where_accepted(&a_composite_font_without_a_map(1, 0), row);
     assert!(map.contains("<0001> <FFFD>"), "{map}");
+}
+
+/// What the font of `output` maps `codes` to, read as a reader reads it: the map and the one it is
+/// based on.
+fn mapped(output: &[u8], codes: &[u32]) -> Vec<Option<String>> {
+    let held = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
+    let font = held
+        .xref()
+        .object_numbers()
+        .map(|number| held.get(ObjectId::new(number, 0)))
+        .find_map(|object| {
+            let dict = object.as_dict()?;
+            dict.get("ToUnicode").is_some().then(|| dict.clone())
+        })
+        .expect("a font states a map");
+    let map = pdf_font::to_unicode(&held, &font);
+    codes
+        .iter()
+        .map(|code| {
+            let mut text = String::new();
+            map.append(*code, &mut text).then_some(text)
+        })
+        .collect()
+}
+
+/// `source` converts to `target` with nothing lost, and its font then maps `codes` to `wanted`.
+fn keeps_what_the_file_states(source: &[u8], target: Target, codes: &[u32], wanted: &[&str]) {
+    let (report, output) = convert(source, target, Authorisations::default());
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(drawn(source), drawn(&output));
+    assert_eq!(conversion(&report).unknown_characters, []);
+    let wanted: Vec<Option<String>> = wanted.iter().map(|&text| Some(text.to_owned())).collect();
+    assert_eq!(mapped(&output, codes), wanted);
+}
+
+/// ISO 19005-2 section 6.2.11.7.2 refuses U+0000, U+FEFF and U+FFFE as "simply placeholders", so a
+/// map that gives a code one of them has not said what it stands for. The program inside the file
+/// has: the (3, 1) `cmap` of Liberation Sans names glyph 36 `A` (ADR 10098). Part 4 recommends the
+/// mapping (section 6.2.10.7), and the character is written there as well.
+#[test]
+fn a_placeholder_in_the_producers_map_does_not_hide_what_the_program_states() {
+    for placeholder in ["0000", "FEFF", "FFFE"] {
+        let source = a_composite_font_mapped_by(36, 667, &[&format!("<0024> <{placeholder}>")]);
+        for target in [Target::Two(Level::U), Target::Four(Flavour::Plain)] {
+            keeps_what_the_file_states(&source, target, &[0x24], &["A"]);
+        }
+    }
+}
+
+/// ISO 32000-2 §9.10.3 lets a `/ToUnicode` be based on another through its `/UseCMap`, and Table 118
+/// has it hold only what differs. A code whose character stands in the base is mapped, whichever
+/// other code brings the font to be rewritten (ADR 10099).
+#[test]
+fn a_character_the_map_a_to_unicode_is_based_on_states_is_the_files() {
+    let target = Target::Two(Level::U);
+    // The first map leaves nothing to do, and the second has a placeholder the name answers for.
+    for own in ["<41> <0041>", "<41> <0000>"] {
+        let source = a_type_three_font_mapped_by("C66", &[own, "<42> <0042>"]);
+        keeps_what_the_file_states(&source, target, &[0x41, 0x42], &["A", "B"]);
+    }
+    // A placeholder of the base's, of a code the page shows and of one it does not.
+    let source = a_type_three_font_mapped_by("C66", &["<41> <0041>", "<42> <0000>"]);
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
+    assert!(
+        map.contains("<41> <0041>") && map.contains("<42> <FFFD>"),
+        "{map}"
+    );
+    let source =
+        a_composite_font_mapped_by(36, 667, &["<0024> <0041>\n<0025> <0042>", "<0026> <0000>"]);
+    for target in [target, Target::Four(Flavour::Plain)] {
+        keeps_what_the_file_states(&source, target, &[0x24, 0x25], &["A", "B"]);
+    }
+}
+
+/// By the Adobe Glyph List Specification `uni0000` spells U+0000, which ISO 19005-2 section
+/// 6.2.11.7.2 refuses in a map: the name states no character, and the document converts with the code
+/// unknown.
+#[test]
+fn a_glyph_name_that_spells_a_refused_value_states_no_character() {
+    for name in ["uni0000", "uniFEFF", "uniFFFE"] {
+        let map = unknown_only_where_accepted(
+            &a_type_three_font_naming(name),
+            "fonts/to-unicode-values-are-usable",
+        );
+        assert!(map.contains("<41> <FFFD>"), "{name}: {map}");
+    }
+}
+
+/// `source`, whose Type 3 font shows two codes, converted at Level U with an unknown character
+/// accepted: the line of the report about the font.
+fn said_of_the_unknown(source: &[u8]) -> String {
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    // A map with an entry nobody can read is written as it was read, at a loss of its own.
+    authorised.authorise(Loss::FontMapsAsRead);
+    // A stream that does not decode is written as what was read of it, whatever it is for.
+    authorised.authorise(Loss::DamagedDataAsDecoded);
+    let (report, output) = convert(source, Target::Two(Level::U), authorised);
+    let said = conversion(&report).render();
+    assert!(output.is_some(), "{said}");
+    let at = said
+        .find("each mapped to U+FFFD")
+        .unwrap_or_else(|| panic!("a font is named: {said}"));
+    said[at..].lines().nth(1).expect("the font").to_owned()
+}
+
+/// A map this reader stopped reading, or read past an entry of, may name the code, so the report
+/// says what was not read and never that the file is silent (ADR 10100). The bound is
+/// `ToUnicode`'s 65 536 single mappings, met here by codes of four bytes the page does not show.
+#[test]
+fn a_map_not_read_whole_is_said_so_and_not_given_out_as_the_files_silence() {
+    let mut map = String::from("<41> <0000>");
+    for code in 0..65_536 {
+        let _ =
+            std::fmt::Write::write_fmt(&mut map, format_args!("\n<{:08X}> <0058>", code + 65_536));
+    }
+    map.push_str("\n<42> <0042>");
+    let said = said_of_the_unknown(&a_type_three_font_mapped_by("C66", &[&map]));
+    assert!(said.contains("max_tounicode_singles"), "{said}");
+    assert!(!said.contains("states no character"), "{said}");
+
+    let said = said_of_the_unknown(&a_type_three_font_mapped_by(
+        "C66",
+        &["<41> <0000>\n<42> /B"],
+    ));
+    assert!(said.contains("could not be read"), "{said}");
+    assert!(!said.contains("states no character"), "{said}");
+
+    let said = said_of_the_unknown(&a_type_three_font_mapped_by("C66", &["<41> <0041>"]));
+    assert!(said.contains("states no character"), "{said}");
+}
+
+/// A map the font's own is based on may name the code as well, and a base this reader did not read is
+/// no silence of the file's (ADR 10100). Three ways to that: a chain of `/UseCMap` past the depth this
+/// reader follows, a base whose data does not decode, and a published name this program does not
+/// carry.
+#[test]
+fn a_base_that_was_not_read_is_not_given_out_as_the_files_silence() {
+    let own = "<41> <0000>";
+    let filler = "<43> <0043>";
+    let chain = [own, filler, filler, filler, filler, filler, "<42> <0042>"];
+    let based_on = |base: &str| {
+        let map = format!("1 beginbfchar\n{own}\nendbfchar\n");
+        let own = stream(
+            &format!("/UseCMap {base} /Length {}", map.len()),
+            map.as_bytes(),
+        );
+        let undecodable = stream("/Filter /FlateDecode /Length 4", b"junk");
+        a_type_three_font_showing("(AB) Tj", "C66", vec![own, undecodable])
+    };
+    for (source, why) in [
+        (a_type_three_font_mapped_by("C66", &chain), "a chain of"),
+        (based_on("11 0 R"), "could not be decoded"),
+        (based_on("/No-Such-UCS2"), "does not carry"),
+    ] {
+        let said = said_of_the_unknown(&source);
+        assert!(said.contains(why), "{said}");
+        assert!(!said.contains("states no character"), "{said}");
+    }
+}
+
+/// A `/ToUnicode` written again keeps its way to a base past the depth this reader follows, because
+/// what that base states is the file's (ADR 10174). A base named and published by nobody is no part of
+/// an archive (ISO 32000-2 §9.10.3, ISO 19005-2 section 5.1), and the report says that it went.
+#[test]
+fn a_map_written_again_keeps_the_way_to_a_base_nobody_read() {
+    let map = "1 beginbfchar\n<41> <D800>\nendbfchar\n";
+    let own = stream(
+        &format!("/UseCMap /No-Such-UCS2 /Length {}", map.len()),
+        map.as_bytes(),
+    );
+    let source = a_type_three_font_showing("(A) Tj", "C66", vec![own]);
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::FontMapsAsRead);
+    let (report, output) = convert(&source, Target::Two(Level::B), authorised);
+    let output = written(&report, output);
+    assert_eq!(
+        holds(&output, Target::Two(Level::B)).verdict(),
+        Verdict::Conforms
+    );
+    let said = conversion(&report).render();
+    assert!(said.contains("names it no more"), "{said}");
+    assert!(said.contains("does not carry"), "{said}");
+
+    let filler = "<44> <0044>";
+    let chain = [
+        "<41> <0041>",
+        "<43> <0000>",
+        filler,
+        filler,
+        filler,
+        filler,
+        "<42> <0042>",
+    ];
+    let source = a_type_three_font_mapped_by("C66", &chain);
+    let four = Target::Four(Flavour::Plain);
+    let (report, output) = convert(&source, four, Authorisations::default());
+    let output = written(&report, output);
+    assert_eq!(holds(&output, four).verdict(), Verdict::Conforms);
+    // Read by this reader, whose depth the map on top no longer spends: the character is met.
+    let character = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        mapped(&output, &[0x41, 0x42, 0x43]),
+        [character("A"), character("B"), None]
+    );
+    keeps_what_the_file_states(&source, Target::Two(Level::U), &[0x41, 0x42], &["A", "B"]);
+}
+
+/// Adobe's published tables hold U+FFFD for a CID of no character (`Adobe-CNS1-UCS2`, 0x7C) and
+/// `Adobe-KR-UCS2` U+0000 (0x2DB8), so a collection's answer is asked what every source's is (ADR
+/// 10098). Where the program names the glyph, its character is written; where nothing does, the code
+/// is the loss `unknown-character`, and part 4, which only recommends the mapping, leaves it out.
+#[test]
+fn a_collections_table_that_names_no_character_states_none() {
+    let four = Target::Four(Flavour::Plain);
+    let font = |ordering: &str, code: u16, glyph: u16, width: u16| {
+        let map = format!("<{code:04X}> <0000>");
+        let maps = to_unicode_chain("<0000> <FFFF>", &[&map], 10);
+        a_font_of_a_collection(ordering, (code, glyph), width, maps)
+    };
+    for (ordering, code) in [("CNS1", 0x007C_u16), ("KR", 0x2DB8)] {
+        for target in [Target::Two(Level::U), four] {
+            let source = font(ordering, code, 36, 667);
+            keeps_what_the_file_states(&source, target, &[u32::from(code)], &["A"]);
+        }
+        // Glyph 1 of Liberation Sans, whose program says nothing of it.
+        let source = font(ordering, code, 1, 0);
+        let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
+        assert!(map.contains(&format!("<{code:04X}> <FFFD>")), "{map}");
+        let (report, output) = convert(&source, four, Authorisations::default());
+        let output = written(&report, output);
+        assert_eq!(mapped(&output, &[u32::from(code)]), [None], "{ordering}");
+    }
+}
+
+/// ISO 32000-2 Table 118: a map with a `/UseCMap` "shall specify only the character mappings that
+/// differ from the referenced `CMap`", so the child's mapping of a code stands in the base's place, a
+/// placeholder's as any other. Taking the placeholder out does not bring the base's character back:
+/// the code reads as unknown before the conversion and after it, at each target (ADR 10099).
+#[test]
+fn a_character_the_map_on_top_replaced_does_not_come_back() {
+    let four = Target::Four(Flavour::Plain);
+    let source = a_type_three_font_mapped_by("C66", &["<41> <0041>\n<42> <0000>", "<42> <0058>"]);
+    let (report, output) = convert(&source, four, Authorisations::default());
+    let output = written(&report, output);
+    assert_eq!(holds(&output, four).verdict(), Verdict::Conforms);
+    let character = Some("A".to_owned());
+    assert_eq!(mapped(&output, &[0x41, 0x42]), [character, None]);
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
+    assert!(
+        map.contains("<41> <0041>") && map.contains("<42> <FFFD>"),
+        "{map}"
+    );
+    // A code no page shows, where nothing is lost and the producer's map is what is restated: what
+    // else the base maps is kept.
+    let source = a_composite_font_mapped_by(
+        36,
+        667,
+        &[
+            "<0024> <0041>\n<0025> <0000>",
+            "<0025> <0058>\n<0026> <0043>",
+        ],
+    );
+    for target in [Target::Two(Level::U), four] {
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = written(&report, output);
+        let character = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            mapped(&output, &[0x24, 0x25, 0x26]),
+            [character("A"), None, character("C")],
+            "{target}"
+        );
+    }
+}
+
+/// `Adobe-KR-UCS2` states U+0000 for some of its CIDs. A file that names it as the base of its
+/// `/ToUnicode` holds no such value, so the row on the map's values has nothing to say; a code the
+/// page shows is read through it all the same, and ISO 19005-2 section 6.2.11.7.2 asks a usable value
+/// of every referenced glyph (ADR 10099).
+#[test]
+fn a_shown_code_a_published_base_maps_to_nothing_usable_is_found_and_mended() {
+    let row = "fonts/to-unicode-maps-every-shown-code";
+    let target = Target::Two(Level::U);
+    let font = |code: u16, glyph: u16, width: u16| {
+        let map = "1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+                   1 beginbfchar\n<0024> <0041>\nendbfchar\n";
+        let map = stream(
+            &format!("/UseCMap /Adobe-KR-UCS2 /Length {}", map.len()),
+            map.as_bytes(),
+        );
+        a_font_of_a_collection("Identity", (code, glyph), width, vec![map])
+    };
+    let failed = |source: &[u8]| -> Vec<&'static str> {
+        holds(source, target)
+            .failures()
+            .map(|failed| failed.id)
+            .filter(|id| id.starts_with("fonts/"))
+            .collect()
+    };
+    assert_eq!(failed(&font(0x24, 0x24, 667)), [] as [&str; 0]);
+
+    let source = font(0x2DB8, 0x24, 667);
+    assert_eq!(failed(&source), [row]);
+    keeps_what_the_file_states(&source, target, &[0x2DB8], &["A"]);
+    let map = unknown_only_where_accepted(&font(0x2DB8, 1, 0), row);
+    assert!(map.contains("<2DB8> <FFFD>"), "{map}");
+}
+
+/// ISO 32000-2 Table D.6 lists `a12` as a glyph of `ZapfDingbats`, and it is a character by that
+/// table in that font alone. `dvips` calls the glyphs of its Type 3 fonts `a` and the code, which is
+/// a label: the file states no character by it.
+#[test]
+fn a_dingbats_name_in_another_font_is_nobodys_character() {
+    let source = a_type_three_font_naming("a12");
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
+    assert!(map.contains("<41> <FFFD>"), "{map}");
+}
+
+/// Foxit's Dingbats, whose glyph names are those of ISO 32000-2 Table D.6.
+const FOXIT_DINGBATS: &[u8] = include_bytes!("../../../data/standard-fonts/FoxitDingbats.pfb");
+
+/// An embedded Type 1 font named `base_font`, of codes 0x41 and 0x42 under `encoding`, that states no
+/// `/ToUnicode`; its page shows `shows`.
+fn an_embedded_dingbats_font(base_font: &str, encoding: &str, shows: &str) -> Vec<u8> {
+    Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td ({shows}) Tj ET").into_bytes(),
+        )),
+        objects: vec![
+            format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{base_font} /FirstChar 65 /LastChar 66 \
+                 /Widths [939 939] /FontDescriptor 7 0 R /Encoding << /Type /Encoding {encoding} >> \
+                 >>"
+            ),
+            format!(
+                "<< /Type /FontDescriptor /FontName /{base_font} /Flags 4 /FontBBox [-1 -143 981 \
+                 820] /ItalicAngle 0 /Ascent 820 /Descent -143 /CapHeight 700 /StemV 80 /FontFile3 \
+                 8 0 R >>"
+            ),
+        ],
+        binary_objects: vec![stream(
+            &format!("/Subtype /Type1C /Length {}", FOXIT_DINGBATS.len()),
+            FOXIT_DINGBATS,
+        )],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// Table D.6 gives `a12` the character U+261E. A font named for that table keeps its names' meaning
+/// whatever base encoding stands under its `/Differences`, by the clones' names of it as well, and
+/// when another of its names is nobody's (ADR 10151).
+#[test]
+fn a_dingbats_name_in_a_dingbats_font_is_its_tables_character() {
+    let latin = "/BaseEncoding /WinAnsiEncoding /Differences [65 /a12]";
+    for (base_font, encoding) in [
+        ("ZapfDingbats", latin),
+        ("ABCDEF+ZapfDingbats", "/Differences [65 /a12]"),
+        ("D050000L", "/Differences [65 /a12]"),
+    ] {
+        let source = an_embedded_dingbats_font(base_font, encoding, "A");
+        let target = Target::Two(Level::U);
+        keeps_what_the_file_states(&source, target, &[0x41], &["\u{261E}"]);
+    }
+    let source = an_embedded_dingbats_font("ZapfDingbats", "/Differences [65 /a12 /g4711]", "AB");
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    let (report, output) = convert(&source, Target::Two(Level::U), authorised);
+    let map = derived_cmap(&written(&report, output));
+    assert!(
+        map.contains("<41> <261E>") && map.contains("<42> <FFFD>"),
+        "{map}"
+    );
+}
+
+/// A name that spells U+FFFD, `uniFFFD` by the Adobe Glyph List Specification, says that the character
+/// is unknown, and the methods after it are still asked: the program's own Unicode `cmap` names the
+/// glyph (ADR 10098). Two ways a map is written from names: of a font that keeps its encoding, and of a
+/// TrueType one made symbolic, whose encoding goes.
+#[test]
+fn a_glyph_name_that_says_unknown_does_not_hide_what_the_program_states() {
+    // One of the names Foxit Symbol's program holds, whose five letters are respelled in place.
+    let mut symbol = include_bytes!("../../../data/standard-fonts/FoxitSymbol.pfb").to_vec();
+    let at = symbol
+        .windows(5)
+        .position(|window| window == b"alpha")
+        .expect("the program's glyph name");
+    symbol.splice(at..at.saturating_add(5), b"uFFFD".iter().copied());
+    let program = cff_flavoured_opentype(&symbol);
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                    [0.9505 1.0 1.089] >>] >>"
+            .to_owned(),
+        contents: Some((
+            String::new(),
+            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (A) Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type1 /BaseFont /FoxitSymbol /FirstChar 65 /LastChar 65 \
+             /Widths [631] /FontDescriptor 7 0 R /Encoding << /Type /Encoding /Differences [65 \
+             /uFFFD] >> >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /FoxitSymbol /Flags 4 /FontBBox [-180 -293 1090 \
+             1010] /ItalicAngle 0 /Ascent 1010 /Descent -293 /CapHeight 700 /StemV 80 /FontFile3 8 \
+             0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream(
+            &format!("/Subtype /OpenType /Length {}", program.len()),
+            &program,
+        )],
+        ..Conforming::part_two()
+    }
+    .build();
+    keeps_what_the_file_states(&source, Target::Two(Level::U), &[0x41], &["\u{416}"]);
+
+    // Liberation Sans's glyph of U+0400 is given the name in its `post` table.
+    let mut source = a_truetype_font(
+        "32",
+        "/Encoding << /Differences [65 /uniFFFD] >>",
+        Some("A"),
+    );
+    let at = source
+        .windows(8)
+        .position(|window| window == b"\x07uni0400")
+        .expect("the program's glyph name");
+    source.splice(at..at.saturating_add(8), b"\x07uniFFFD".iter().copied());
+    let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
+    let map = derived_cmap(&written(&report, output));
+    assert!(map.contains("<41> <0400>"), "{map}");
+}
+
+/// ISO 32000-2 §14.9.4 has an `/ActualText` stand in the place of what its sequence shows, so a code
+/// shown nowhere else loses no character where the file names none for it: whoever searches, copies
+/// or reads aloud meets the replacement. The map holds U+FFFD for it all the same, because ISO 19005-2
+/// section 6.2.11.7.2 asks a value of every code. Shown once outside such a sequence, inside one whose
+/// property list cannot be read, or under a tag the clause gives the entry no meaning for, the code is
+/// unknown there.
+#[test]
+fn a_code_shown_only_under_a_replacement_text_loses_no_character() {
+    let font = |shows: &str| {
+        let maps = to_unicode_chain("<00> <FF>", &["<41> <0041>"], 10);
+        a_type_three_font_showing(shows, "C66", maps)
+    };
+    let replaced = "(A) Tj /Span << /ActualText (b) >> BDC (B) Tj EMC";
+    let source = font(replaced);
+    let target = Target::Two(Level::U);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).unknown_characters, []);
+    let map = derived_cmap(&output);
+    assert!(
+        map.contains("<41> <0041>") && map.contains("<42> <FFFD>"),
+        "{map}"
+    );
+    let row = "fonts/to-unicode-maps-every-shown-code";
+    for shows in [
+        format!("{replaced} (B) Tj"),
+        "(A) Tj /Span /NoSuchList BDC (B) Tj EMC".to_owned(),
+        "(A) Tj /P << /ActualText (b) >> BDC (B) Tj EMC".to_owned(),
+    ] {
+        let map = unknown_only_where_accepted(&font(&shows), row);
+        assert!(map.contains("<42> <FFFD>"), "{shows}: {map}");
+    }
+}
+
+/// The loss's own text, which a person reads before accepting it, promises no more than was read
+/// (ADR 10100).
+#[test]
+fn the_loss_of_an_unknown_character_promises_what_this_reader_read() {
+    let said = Loss::UnknownCharacter.describe();
+    assert!(
+        said.contains("every character this reader read from the file is written"),
+        "{said}"
+    );
+    assert!(!said.contains("the file does state"), "{said}");
 }
 
 /// A part 4 fixture under the header given, whose one composite font embeds its `TrueType`
@@ -11275,6 +11833,11 @@ fn a_dated_document_carrying(packet: String, catalog: String, info: Option<Strin
         ..Conforming::part_two()
     }
     .build();
+    on_a_page_people_print(built)
+}
+
+/// `built` with its one page of the size people print.
+fn on_a_page_people_print(built: Vec<u8>) -> Vec<u8> {
     // The builder's page is 200 units square, and an appended page is the size of the document's
     // first — so this fixture states a page of the size people print, and the packet is set on
     // one page rather than five. The rectangle is the same number of bytes as the builder's, so
@@ -11315,6 +11878,65 @@ fn page_contents(bytes: &[u8]) -> Vec<Vec<u8>> {
                 .to_vec()
         })
         .collect()
+}
+
+/// The packet of [`a_packet_a_predefined_schema_rejects`], in a document whose one font states an
+/// `@` for a code its program has no glyph for: code `<0000>` is glyph 0 under Identity-H, `.notdef`.
+fn a_packet_whose_at_sign_has_no_glyph() -> Vec<u8> {
+    let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
+         /CMapName /Test def\n/CMapType 2 def\n\
+         1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
+         3 beginbfrange\n<0003> <0022> <0020>\n<0024> <0061> <0041>\n<0000> <0000> <0040>\n\
+         endbfrange\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
+    let packet = a_packet_a_predefined_schema_rejects_packet().replace("shipped it", "shipped @");
+    let built = Conforming {
+        metadata: Packet::Stated(packet),
+        resources: "/Font << /F1 6 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"0 g BT /F1 12 Tf 10 100 Td <0024> Tj ET".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
+             /DescendantFonts [7 0 R] /ToUnicode 9 0 R >>"
+                .to_owned(),
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo << \
+                 /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /CIDToGIDMap /Identity \
+                 /DW 1000 /W [3 [{LIBERATION_SANS_ADVANCES}]] /FontDescriptor 8 0 R >>"
+            ),
+            "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 4 \
+             /FontBBox [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 \
+             /CapHeight 716 /StemV 80 /FontFile2 10 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![
+            stream(&format!("/Length {}", cmap.len()), cmap.as_bytes()),
+            stream(
+                &format!("/Length {}", LIBERATION_SANS.len()),
+                LIBERATION_SANS,
+            ),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    on_a_page_people_print(built)
+}
+
+/// ISO 19005-2 section 6.2.11.8 forbids a reference to `.notdef`, so a kept page is not set in the
+/// document's own font where that font names a character of the text and has no glyph for it. A
+/// subset over one of Adobe's maps names thousands of those (`issue5010.pdf`).
+#[test]
+fn a_kept_page_is_not_set_in_a_font_that_lacks_a_glyph_for_a_character_it_names() {
+    let plan = plan_from(&a_preserve_configuration(), Target::Two(Level::B));
+    let (report, output) = convert_with_plan(&a_packet_whose_at_sign_has_no_glyph(), &plan);
+    let said = conversion(&report).render();
+    let output = output.unwrap_or_else(|| panic!("{said}"));
+    assert_eq!(page_contents(&output).len(), 2, "{said}");
+    assert!(
+        said.contains("in a face this document does not carry: Liberation Sans Regular"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -14835,7 +15457,7 @@ fn cff_flavoured_opentype(cff: &[u8]) -> Vec<u8> {
 ///
 /// Format 12, because its groups are a list of (first code, last code, first glyph) and need no
 /// segment arithmetic; the Adobe Glyph List names a Latin letter's glyph by the letter itself, so
-/// the name this looks up is the character.
+/// the name this looks up is the character. A glyph called `uFFFD` is mapped as the letter U+0416.
 fn unicode_cmap(cff: &[u8]) -> Vec<u8> {
     let pdf_font::cff::CodeToGlyph::Named(keyed) =
         pdf_font::cff::CodeToGlyph::read(cff).expect("a compiled-in face parses")
@@ -14848,6 +15470,7 @@ fn unicode_cmap(cff: &[u8]) -> Vec<u8> {
             groups.push((u32::from(character), *glyph));
         }
     }
+    groups.extend(keyed.by_name.get("uFFFD").map(|glyph| (0x0416, *glyph)));
     groups.sort_unstable();
     let mut subtable = 12_u16.to_be_bytes().to_vec();
     subtable.extend_from_slice(&0_u16.to_be_bytes());

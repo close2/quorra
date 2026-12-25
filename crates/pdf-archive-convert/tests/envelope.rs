@@ -99,6 +99,15 @@ fn a_document(pages: usize) -> Vec<u8> {
     .into_bytes()
 }
 
+/// [`a_document`] whose page tree counts five pages and names one, and which ends before that one: a
+/// file cut short on its way.
+fn five_pages_stated_and_none_held() -> Vec<u8> {
+    String::from_utf8(a_document(0))
+        .expect("ASCII")
+        .replace("/Kids [] /Count 0", "/Kids [3 0 R] /Count 5")
+        .into_bytes()
+}
+
 /// [`a_document`] of one page, encrypted under a user password.
 fn under_a_password() -> Vec<u8> {
     use pdf_syntax::serialize::{Assembly, Form, Options};
@@ -185,16 +194,21 @@ fn each_of_the_three_kinds_is_given_one_page_of_facts_with_the_file_inside() {
         (NO_PDF.to_vec(), Unconvertible::NotAPdf, "It is no PDF file"),
         (
             a_document(0),
-            Unconvertible::NoPage,
+            Unconvertible::NoPage { stated: None },
             "It is a PDF file that holds no page",
+        ),
+        (
+            five_pages_stated_and_none_held(),
+            Unconvertible::NoPage { stated: Some(5) },
+            "It is a PDF file that states pages, and none of them could be found in it. What it \
+             needs: A person, to ask the sender for the same file again",
         ),
     ] {
         let (converted, output) = convert(&bytes, FOUR_F, Some("letter (2).pdf"));
         let converted = converted.unwrap_or_else(|error| panic!("{why:?}: {error}"));
         let output = output.expect("the envelope is written");
         if let Some(directory) = std::env::var_os("PDF_ARCHIVE_ARTIFACTS") {
-            let path =
-                std::path::Path::new(&directory).join(format!("envelope-{}.pdf", why.word()));
+            let path = std::path::Path::new(&directory).join(format!("envelope-{why:?}.pdf"));
             std::fs::write(path, &output).expect("the artifact is written");
         }
         let held = Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("it opens");
@@ -228,12 +242,23 @@ fn each_of_the_three_kinds_is_given_one_page_of_facts_with_the_file_inside() {
             let fact: String = fact.split_whitespace().collect();
             assert!(text.contains(&fact), "{why:?}: {fact}: {text}");
         }
+        assert_eq!(
+            text.contains("thereisnothinginittoshow"),
+            why == Unconvertible::NoPage { stated: None },
+            "{why:?}: only a file stating no page is said to hold nothing: {text}"
+        );
         // It is no converted document, in the status, the seam's report and the converter's own.
         assert_eq!(converted.report.exit(false, true), Exit::Partial, "{why:?}");
         let [declined] = converted.report.refused.as_slice() else {
             panic!("{why:?}: {:?}", converted.report.refused);
         };
         assert!(declined.detail.contains("needs a person"), "{declined:?}");
+        // How many pages the file states is the report's to say; the page keeps to its fixed words.
+        assert_eq!(
+            declined.detail.contains("5 pages"),
+            why == Unconvertible::NoPage { stated: Some(5) },
+            "{declined:?}"
+        );
         let enveloped = converted.conversion.enveloped.as_ref().expect("said");
         assert_eq!((enveloped.why, &enveloped.sha256), (why, &digest));
         assert!(
@@ -321,7 +346,7 @@ fn a_file_refused_for_another_reason_is_given_no_envelope() {
 /// The name is the sender's. It is cleaned as an attachment's is before it names a file, and the
 /// page spells what is outside ASCII instead of choosing glyphs for it.
 #[test]
-fn a_name_is_cleaned_before_it_is_written_and_its_length_is_bounded() {
+fn a_name_is_cleaned_before_it_is_written() {
     let (converted, output) = convert(NO_PDF, FOUR_F, Some("../a\u{202E}b/Grüße.doc"));
     converted.expect("an envelope");
     let output = output.expect("written");
@@ -335,10 +360,45 @@ fn a_name_is_cleaned_before_it_is_written_and_its_length_is_bounded() {
     let (converted, output) = convert(NO_PDF, FOUR_F, Some(&"a".repeat(255)));
     converted.expect("the longest name a file system admits still leaves one page");
     assert!(output.is_some());
-    let (converted, output) = convert(NO_PDF, FOUR_F, Some(&"a".repeat(256)));
-    let said = converted.expect_err("refused").to_string();
-    assert!(said.contains("255 bytes"), "{said}");
-    assert!(output.is_none());
+}
+
+/// NTFS and exFAT admit a name of 255 units of UTF-16, so 104 characters of Japanese are an ordinary
+/// name, whatever they are in bytes. A longer name is no reason to leave the file without its
+/// envelope: its beginning and its extension are written, and the page says that it was cut.
+#[test]
+fn a_long_name_is_written_whole_or_cut_and_said_to_be() {
+    let named = |name: &str| {
+        let (converted, output) = convert(NO_PDF, FOUR_F, Some(name));
+        let enveloped = converted
+            .unwrap_or_else(|error| panic!("{error}"))
+            .conversion
+            .enveloped
+            .expect("said");
+        let output = output.expect("written");
+        let (carried, _, bytes) = carried(&output);
+        assert_eq!(bytes, NO_PDF);
+        assert_eq!(carried, enveloped.file_name);
+        (carried, enveloped.file_name_cut_from, page_text(&output))
+    };
+    for whole in [
+        format!("{}.pdf", "\u{66F8}".repeat(100)),
+        format!("{}.pdf", "\u{66F8}".repeat(251)),
+    ] {
+        let (carried, cut, text) = named(&whole);
+        assert_eq!((&carried, cut), (&whole, None));
+        assert!(!text.contains("thenameislonger"), "{text}");
+    }
+    for (character, kept, extension) in [
+        ("\u{66F8}", 251, ".pdf"),
+        // Two units each, of which a cut leaves whole ones: 251 units hold 125.
+        ("\u{20BB7}", 125, ".pdf"),
+        ("a", 255, ""),
+    ] {
+        let (carried, cut, text) = named(&format!("{}{extension}", character.repeat(10_000)));
+        assert_eq!(carried, format!("{}{extension}", character.repeat(kept)));
+        assert_eq!(cut, Some(10_000 + extension.len()));
+        assert!(text.contains("(thenameislonger,andiscuthere)"), "{text}");
+    }
 }
 
 /// `CLAUDE.md` principle 3: the size is asked before the bytes are.

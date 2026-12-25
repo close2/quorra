@@ -124,10 +124,11 @@ pub(super) fn obstacle(
     }
     // A face the machine lent the window is embedded only where its own licence says it may be;
     // the faces this program ships carry no `OS/2` where they are bare compact fonts, and ship
-    // under licences that admit a copy.
+    // under licences that admit a copy. The table its outlines are in is no obstacle: the font is
+    // written from the outlines as they were drawn, and not from its program.
     if let Some(program) = font.substitute_program()
         && !is_a_shipped_face(program)
-        && !pdf_font::embed::may_be_embedded(program)
+        && !pdf_font::embed::outlines_permitted(program)
     {
         return Some(NOT_EMBEDDABLE);
     }

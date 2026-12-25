@@ -30,8 +30,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::Arc;
 
-use pdf_model::content::ledger::{Ledger, Marks};
+use pdf_model::content::ledger::{Ledger, Marks, ShownFont};
 use pdf_model::content::{Interpretation, Placed, Presence};
 use pdf_render::{Point, Size};
 
@@ -47,8 +48,9 @@ pub(super) struct Piece<'a> {
     pub(super) text: &'a str,
     /// Its box, in the display list's space.
     pub(super) quad: Quad,
-    /// Whether its characters are this reader's assumption and not the file's to state.
-    pub(super) assumed: bool,
+    /// The font it is shown in, where its characters are this reader's assumption and not the file's
+    /// to state.
+    pub(super) assumed: Option<&'a ShownFont>,
     /// Where in the page's text it is.
     span: Range<usize>,
     /// What its box was read from.
@@ -101,7 +103,7 @@ enum Glyphs {
 /// A page may state as many replacements as it has glyphs, and both counts are the file's to choose,
 /// so each glyph and each replacement is looked at once and found by its place in the text (ADR
 /// 10068).
-pub(super) fn of_page<'a>(read: &'a Interpretation, ledger: &Ledger) -> Pieces<'a> {
+pub(super) fn of_page<'a>(read: &'a Interpretation, ledger: &'a Ledger) -> Pieces<'a> {
     let (mut pieces, mut spans) = of_glyphs(read, ledger);
     let mut unplaced: BTreeSet<Span> = BTreeSet::new();
     for replaced in ledger.replaced() {
@@ -155,7 +157,7 @@ pub(super) fn of_page<'a>(read: &'a Interpretation, ledger: &Ledger) -> Pieces<'
 /// The pieces the page's glyphs make, and what became of the glyphs of each span of its text.
 fn of_glyphs<'a>(
     read: &'a Interpretation,
-    ledger: &Ledger,
+    ledger: &'a Ledger,
 ) -> (Vec<Piece<'a>>, BTreeMap<Span, Glyphs>) {
     let size = read.display_list.page_size;
     let mut pieces: Vec<Piece<'a>> = Vec::new();
@@ -182,10 +184,17 @@ fn of_glyphs<'a>(
         // What has no text and was not found to lack it reads back as nothing, by a replacement.
         let assumed = group
             .first()
-            .is_some_and(|(at, _)| ledger.assumed_text().contains(at));
-        if text.is_empty() && !assumed {
+            .and_then(|(at, _)| ledger.assumed_text().get(at))
+            .map(Arc::as_ref);
+        if text.is_empty() && assumed.is_none() {
             continue;
         }
+        // A code its font's map gives a placeholder reads back as it, and the file may name the
+        // character elsewhere. A replacement is no code's, and the ledger has nothing beside it.
+        let text = group
+            .first()
+            .and_then(|(at, _)| ledger.stated_text(*at))
+            .unwrap_or(text);
         let key = (first.span.start, first.span.end);
         let mut shown = group
             .iter()
@@ -233,7 +242,7 @@ fn drawing(read: &Interpretation, span: Range<usize>, place: [f32; 4]) -> Option
         Piece {
             text,
             quad,
-            assumed: false,
+            assumed: None,
             span,
             stands: Stands::Drawn,
         },

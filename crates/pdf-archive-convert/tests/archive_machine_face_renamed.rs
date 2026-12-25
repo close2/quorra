@@ -34,7 +34,7 @@ use pdf_archive::{Level, Target};
 use pdf_archive_convert::Converted;
 use pdf_archive_convert::{
     ArchivePlan, Authorisations, Decision, FaceAuthority, FormAnswers, LgcPack, Loss, Losses,
-    PackFiles,
+    MetricRoute, PackFiles,
 };
 use pdf_syntax::{Document, Limits};
 use pdf_transform::tool::ToolOutputs;
@@ -143,15 +143,21 @@ fn a_page_showing(text: &str, entries: &str, described: (&str, u32)) -> Vec<u8> 
 }
 
 /// [`a_page_showing`] with the operators `shown` after the first font is selected and `second` as
-/// object 8, the font `/F2`.
+/// object 8, the font `/F2` where it is one.
 fn a_page_of(shown: &str, entries: &str, (base_font, flags): (&str, u32), second: &str) -> Vec<u8> {
     let content = format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td {shown} ET");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << \
-         /Font << /F1 6 0 R /F2 8 0 R >> /ColorSpace << /CS0 5 0 R >> >> >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << \
+             /Font << /F1 6 0 R{} >> /ColorSpace << /CS0 5 0 R >> >> >>",
+            if second.contains("/Type /Font") {
+                " /F2 8 0 R"
+            } else {
+                ""
+            }
+        ),
         format!(
             "<< /Length {} >>\nstream\n{content}\nendstream",
             content.len()
@@ -684,4 +690,162 @@ fn a_barred_face_whose_character_no_shipped_face_draws_names_the_pack() {
     );
     let sentence = refused(Some(LgcPack::new(Arc::new(NotThePack))));
     assert!(sentence.contains("SHA-256"), "{sentence}");
+}
+
+/// Table 109 has the descriptor carry the program, so a font stating no descriptor is given one
+/// beside the face the operator named with `--font`, measured off that face, and the face the window
+/// drew the font from has no part in it (ADR 10101). The operator names the `CFF ` fixture for a font
+/// the window draws from the `glyf` one: Table 124 then has the dictionary be a `Type1` one.
+#[test]
+fn a_font_without_a_descriptor_is_given_the_face_the_operator_named() {
+    faces_from_the_fixtures();
+    for (named, key, subtype, width, route) in [
+        (GLYF, "FontFile2", "TrueType", 500, MetricRoute::FaceMetrics),
+        (CFF, "FontFile3", "Type1", 500, MetricRoute::FaceMetrics),
+        (
+            GLYF,
+            "FontFile2",
+            "TrueType",
+            400,
+            MetricRoute::RestatedProgram,
+        ),
+        (CFF, "FontFile3", "Type1", 400, MetricRoute::RestatedProgram),
+    ] {
+        for stated in ["TrueType", "Type1"] {
+            let source = a_page_showing(
+                "AB",
+                &format!(
+                    "/Type /Font /Subtype /{stated} /BaseFont /AuditSans /FirstChar 65 /LastChar \
+                     66 /Widths [{width} {width}] /Encoding /WinAnsiEncoding"
+                ),
+                ("AuditSans", 32),
+            );
+            let mut plan = a_plan(TWO_B, Authorisations::default());
+            plan.supplied_fonts
+                .insert("AuditSans".to_owned(), Arc::from(named));
+            let (report, output) = convert_with(&source, &plan);
+            let output = written(&report, output);
+            let font = substituted(&report);
+            assert_eq!(
+                (font.authority, font.losses, font.route, font.face.as_str()),
+                (
+                    FaceAuthority::Operator,
+                    Losses::default(),
+                    route,
+                    "AuditSans"
+                ),
+                "{stated} given {key} at {width}"
+            );
+            let (written_under, program) = embedded(&output);
+            assert_eq!(written_under, key, "{stated}");
+            if width == 500 {
+                assert_eq!(
+                    program, named,
+                    "{stated}: the program goes in as it was named"
+                );
+            }
+            let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+            let font = the_font(&document);
+            let name = |key: &str| {
+                document
+                    .get_key(&font, key)
+                    .as_name()
+                    .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            };
+            assert_eq!(name("Subtype").as_deref(), Some(subtype), "{stated}");
+            assert_eq!(name("BaseFont").as_deref(), Some("AuditSans"), "{stated}");
+        }
+    }
+}
+
+/// A program the operator named that draws none of what the page shows is refused as that program's,
+/// and no other face is put in its place unsaid.
+#[test]
+fn a_face_the_operator_named_that_lacks_a_shown_code_is_refused() {
+    faces_from_the_fixtures();
+    let source = a_page_showing(
+        "AC",
+        "/Type /Font /Subtype /TrueType /BaseFont /AuditSans /FirstChar 65 /LastChar 67 /Widths \
+         [500 500 500] /Encoding /WinAnsiEncoding",
+        ("AuditSans", 32),
+    );
+    let mut plan = a_plan(TWO_B, another_face_accepted());
+    plan.supplied_fonts
+        .insert("AuditSans".to_owned(), Arc::from(GLYF));
+    let (report, output) = convert_with(&source, &plan);
+    assert!(output.is_none(), "{:#?}", report.conversion.substituted);
+    let refused: Vec<(&str, &str)> = report
+        .conversion
+        .decided
+        .iter()
+        .filter_map(|decided| match &decided.decision {
+            Decision::Refused(why) => Some((decided.requirement, why.sentence())),
+            _ => None,
+        })
+        .collect();
+    let [(requirement, why)] = refused.as_slice() else {
+        panic!("one requirement is refused: {refused:#?}");
+    };
+    assert_eq!(*requirement, "fonts/font-programs-embedded");
+    assert!(
+        why.starts_with("the font program named with --font has no glyph for every code"),
+        "{why}"
+    );
+}
+
+/// The composite route names the bar as the simple ones do: an `Adobe-Identity` font the window drew
+/// from a face whose licence forbids embedding is re-keyed over a face this program ships, and the
+/// report says which face was left and that its licence kept it out.
+#[test]
+fn a_composite_font_names_the_licence_that_kept_the_windows_face_out() {
+    faces_from_the_fixtures();
+    let map = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /M def \
+               /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange 2 beginbfchar \
+               <0001> <0041> <0002> <0042> endbfchar endcmap end end";
+    let source = a_page_of(
+        "<00010002> Tj",
+        "/Type /Font /Subtype /Type0 /BaseFont /AuditMono /Encoding /Identity-H /DescendantFonts \
+         [<< /Type /Font /Subtype /CIDFontType2 /BaseFont /AuditMono /CIDSystemInfo << /Registry \
+         (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 500 /CIDToGIDMap /Identity \
+         /FontDescriptor 7 0 R >>] /ToUnicode 8 0 R",
+        ("AuditMono", 33),
+        &format!("<< /Length {} >>\nstream\n{map}\nendstream", map.len()),
+    );
+    let mut authorised = Authorisations::default();
+    for loss in Loss::ALL {
+        authorised.authorise(loss);
+    }
+    let (report, output) = convert(&source, TWO_B, authorised);
+    let _ = written(&report, output);
+    let font = substituted(&report);
+    assert_eq!(font.authority, FaceAuthority::Shipped);
+    let left = font.machine_face_left.as_ref().expect("the face left out");
+    assert!(
+        left.face.contains("restricted embedding") && left.why.contains("permits no embedding"),
+        "{left:?}"
+    );
+}
+
+/// The face's `cmap` is written for the codes of a font whose descriptor states the Symbolic flag
+/// beside an `/Encoding` (ISO 32000-2 §9.6.5.4, ADR 10175). That is a modified copy, at the face's own
+/// widths too, and keeps none of the face's names.
+#[test]
+fn a_machines_face_given_a_cmap_for_a_symbolic_font_names_no_face() {
+    faces_from_the_fixtures();
+    let (report, output) = convert(
+        &a_page("TrueType", "AuditSans", 4, 500),
+        TWO_B,
+        Authorisations::default(),
+    );
+    let output = written(&report, output);
+    let font = substituted(&report);
+    assert_eq!(
+        (font.authority, font.losses),
+        (FaceAuthority::Machine, Losses::default())
+    );
+    let (key, program) = embedded(&output);
+    assert_eq!(key, "FontFile2");
+    let names = identities(&program);
+    assert_ne!(names, [] as [String; 0], "the copy states its identity");
+    assert!(names.iter().all(|name| name == "QuorraText"), "{names:?}");
 }

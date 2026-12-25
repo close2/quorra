@@ -1119,11 +1119,12 @@ impl Loss {
                  producer's program with --font to keep its own glyphs instead"
             }
             Self::UnknownCharacter => {
-                "a code the pages show, of which neither the file nor the program it embeds states \
-                 a character, is mapped to U+FFFD, the character that says the value is unknown: \
-                 no mark on any page moves, every character the file does state is written, and \
+                "a code the pages show, for which no character was found in the file nor in the \
+                 program it embeds, is mapped to U+FFFD, the character that says the value is unknown: \
+                 no mark on any page moves, every character this reader read from the file is written, and \
                  searching, copying and reading aloud meet U+FFFD where the text has the others. \
-                 The report names each font and how many of its codes these are. PDF/A-2b asks \
+                 The report names each font, how many of its codes these are, and whether this \
+                 reader read the font's own map whole. PDF/A-2b asks \
                  nothing of text extraction and needs no such map"
             }
             Self::LayoutFromThisViewer => {

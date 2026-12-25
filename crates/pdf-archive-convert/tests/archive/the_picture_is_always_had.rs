@@ -477,6 +477,10 @@ fn a_character_this_reader_assumed_is_not_laid_under_the_picture() {
     let output = written(&report, output);
     let pages = &conversion(&report).photographed;
     assert_eq!((pages.len(), pages[0].unnamed_codes), (1, 3));
+    assert_eq!(pages[0].unnamed_in, [("Marks".to_owned(), 3)]);
+    let named = pages[0].text_layer_named();
+    assert!(named.contains("but for 3 character codes"), "{named}");
+    assert!(named.contains("(3 in Marks)"), "{named}");
     assert_eq!(read_back(&output).trim(), "Hello");
     // Level U asks a value of each code: the one that says the character is unknown, never the guess.
     let (report, output) =
@@ -485,7 +489,102 @@ fn a_character_this_reader_assumed_is_not_laid_under_the_picture() {
     let under = read_back(&output);
     assert!(!under.contains("abc"), "{under}");
     assert_eq!(under.matches('\u{FFFD}').count(), 3, "{under}");
-    assert!(conversion(&report).photographed[0].unknown_characters);
+    let page = &conversion(&report).photographed[0];
+    assert!(page.unknown_characters);
+    // What lies under the picture is not said to be left out of it.
+    let named = page.text_layer_named();
+    assert!(
+        named.contains("U+FFFD standing in it for each of 3"),
+        "{named}"
+    );
+    assert!(named.contains("(3 in Marks)"), "{named}");
+    assert!(!named.contains("but for"), "{named}");
+}
+
+#[test]
+fn a_value_that_says_nothing_is_not_laid_under_the_picture_where_the_file_says_the_character() {
+    // ISO 19005-2 section 6.2.11.7.2 calls U+0000, U+FEFF and U+FFFE "simply placeholders", and
+    // ISO 32000-2 section 9.10.2 has WinAnsiEncoding name code 0x48 `H` (ADR 10173).
+    for placeholder in ["0000", "FEFF", "FFFE"] {
+        let map = format!("1 beginbfchar <48> <{placeholder}> endbfchar");
+        let source = Conforming {
+            resources: "/Font << /F1 6 0 R >>".to_owned(),
+            contents: Some((
+                String::new(),
+                b"BT /F1 12 Tf 10 100 Td (Hello) Tj ET 1 2 Frobnicate".to_vec(),
+            )),
+            objects: vec![HELVETICA.replace(">>", "/ToUnicode 7 0 R >>")],
+            binary_objects: vec![stream(&format!("/Length {}", map.len()), map.as_bytes())],
+            ..Conforming::part_two()
+        }
+        .build();
+        for target in [TWO_B, Target::Two(Level::U)] {
+            let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+            let output = written(&report, output);
+            assert_eq!(read_back(&output), "Hello", "{target} {placeholder}");
+            assert_eq!(conversion(&report).photographed[0].unnamed_codes, 0);
+        }
+    }
+}
+
+#[test]
+fn text_this_reader_did_not_read_is_said_so_and_never_that_the_page_shows_none() {
+    // The page names a font its resources do not hold (ISO 32000-2 section 9.3.1), so no code of the
+    // string is read; what the page says there is known to nobody (ADR 10173).
+    for (content, laid) in [
+        ("BT /F9 12 Tf 10 100 Td (abc) Tj ET", false),
+        (
+            "BT /F1 12 Tf 10 100 Td (Hello) Tj /F9 12 Tf (abc) Tj ET",
+            true,
+        ),
+    ] {
+        let source = a_page_showing(content);
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+        written(&report, output);
+        let said = conversion(&report);
+        let page = &said.photographed[0];
+        assert_eq!((page.text_laid, page.text_unread), (laid, true));
+        let named = page.text_layer_named();
+        assert!(named.contains("were not read"), "{named}");
+        let said = said.render();
+        assert!(!said.contains("showing no text"), "{said}");
+    }
+    let (report, output) = convert_with_plan(
+        &a_page_showing("BT /F1 12 Tf 10 100 Td (Hello) Tj ET"),
+        &shipped("at-least-a-scan", TWO_B),
+    );
+    written(&report, output);
+    assert!(!conversion(&report).photographed[0].text_unread);
+}
+
+#[test]
+fn the_statement_page_says_of_an_unknown_character_where_it_is() {
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R /F2 7 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"BT /F1 12 Tf 10 100 Td (Hello) Tj /F2 12 Tf 0 -20 Td (abc) Tj ET 1 2 Frobnicate"
+                .to_vec(),
+        )),
+        objects: symbolic_beside_helvetica(),
+        ..Conforming::part_two()
+    }
+    .build();
+    for (target, says, says_not) in [
+        (TWO_B, "and so not under the photograph: 3", "as U+FFFD"),
+        (
+            Target::Two(Level::U),
+            "each under the photograph as U+FFFD",
+            "not under the photograph",
+        ),
+    ] {
+        let (report, output) = convert_with_plan(&source, &shipped("state-every-loss", target));
+        let output = written(&report, output);
+        let statement = conversion(&report).statement.as_ref().expect("a statement");
+        let said = stated(&output, statement);
+        assert!(holds_fact(&said, says), "{target}: {said}");
+        assert!(!holds_fact(&said, says_not), "{target}: {said}");
+    }
 }
 
 /// An operator no standard defines beside an image behind a filter this reader does not run.

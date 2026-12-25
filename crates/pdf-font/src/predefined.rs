@@ -126,7 +126,7 @@ fn resolve_unicode(name: &str, depth: u32) -> Option<crate::tounicode::ToUnicode
             // name the file they differ from, exactly as §9.10.3 lets a producer do.
             let used =
                 used_by(&source).and_then(|used| resolve_unicode(&used, depth.saturating_add(1)));
-            crate::tounicode::ToUnicode::parse_on(&source, used)
+            crate::tounicode::ToUnicode::parse_on(&source, used).into_published()
         })
         .filter(|table| !table.is_empty());
     if let Ok(mut held) = ucs2_cache().lock() {

@@ -3,24 +3,36 @@
 //! ISO 19005-2 section 6.2.11.7.2 asks a value for every code shown at Levels U and A, and
 //! ISO 32000-2 §9.10.2 has methods that find none for some codes: a subsetter's `g37` drawn by
 //! index says which glyph is painted and not which character it stands for. Every character the
-//! file does state is written, from its dictionary or the program it embeds, and each code it
+//! file does state is written, from its dictionary or the program it embeds, in the order
+//! `pdf_font::LoadedFont::stated_text` states (ADR 10098), and each code it
 //! states none for is mapped to U+FFFD, the character Unicode defines for a value that is unknown.
 //! That value is greater than zero and neither of the two the clause refuses, and it is a
 //! placeholder all the same, which is what the clause's own note says a map should not hold: so it
 //! is written only at the loss [`super::super::Loss::UnknownCharacter`], and no character is
 //! guessed (ADR 10021).
+//!
+//! **A code shown only under an `/ActualText` loses nothing.** ISO 32000-2 §14.9.4 has that entry
+//! stand in the place of what its sequence shows, so whoever reads the text back meets the
+//! replacement and never the map's value; the code is mapped to U+FFFD, because the clause asks a
+//! value of it, and is not counted as unknown (ADR 10150).
+//!
+//! **Where this reader did not read the font's own map whole, the file may state the character**
+//! past this reader's bound, in an entry it could not read or in a base it did not read, and
+//! [`UnknownCharacters`] says that (ADR 10100).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use pdf_archive::survey::SelectedFont;
 use pdf_archive::{Level, Part, Target};
+use pdf_font::tounicode::{MapUnread, ToUnicode};
 use pdf_font::{Code, LoadedFont};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object};
 
 use super::super::shown_fonts::distinct_codes;
 use super::by_code::{lengths_by_first_byte, to_unicode_text};
-use super::{UNUSABLE, characters_for, producer_map, stream_object, subtype_is, usable};
+use super::{characters_for, producer_map, said_unknown, stream_object, subtype_is, usable};
 
 /// The three requirements a `/ToUnicode` map answers, each of which may take the loss.
 pub(in super::super) const UNICODE_REQUIREMENTS: [&str; 3] = [
@@ -32,26 +44,71 @@ pub(in super::super) const UNICODE_REQUIREMENTS: [&str; 3] = [
 /// What a code is mapped to where the file states no character for it.
 pub(in super::super) const UNKNOWN: &str = "\u{FFFD}";
 
-/// A font whose map holds `UNKNOWN`.
+/// A font whose map holds `UNKNOWN`, and what of its own map this reader did not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownCharacters {
     /// The font's `/BaseFont`, or its resource name where it states none.
     pub font: String,
-    /// How many of the codes shown in it the file states no character for.
+    /// How many of the codes shown in it no character was found for.
     pub unknown: usize,
     /// How many different codes are shown in it.
     pub codes: usize,
+    /// The bound of this reader's that stopped it reading the font's own `/ToUnicode`, which may
+    /// map some of those codes past it.
+    pub map_cut_by: Option<&'static str>,
+    /// How many entries of the font's own `/ToUnicode` this reader could not read.
+    pub map_entries_unread: usize,
+    /// Why this reader did not read one of the maps the font's `/ToUnicode` is, or is based on.
+    pub map_unread: Option<MapUnread>,
 }
 
 impl UnknownCharacters {
-    /// The font and the count, as the report, the history and the statement page say them.
+    /// The font, the count and whose silence it is, as the report and the statement page say them:
+    /// "the file states none" is said only of a map this reader read whole.
     #[must_use]
     pub fn describe(&self) -> String {
-        format!(
+        let mut out = format!(
             "{}: {} of the {} codes shown in it",
             self.font, self.unknown, self.codes
-        )
+        );
+        // Writing into a `String` cannot fail.
+        if let Some(bound) = self.map_cut_by {
+            let _ = write!(
+                out,
+                "; this reader stopped reading the font's ToUnicode map at a bound of its own \
+                 ({bound}), and the rest of that map may name them"
+            );
+        }
+        if self.map_entries_unread > 0 {
+            let _ = write!(
+                out,
+                "; {} entries of the font's ToUnicode map could not be read, and may have been \
+                 meant for them",
+                self.map_entries_unread
+            );
+        }
+        if let Some(why) = self.map_unread {
+            let _ = write!(
+                out,
+                "; part of the font's ToUnicode was not read, because {}, and may name them",
+                why.describe()
+            );
+        }
+        if self.map_cut_by.is_none() && self.map_entries_unread == 0 && self.map_unread.is_none() {
+            out.push_str(", for which the file states no character");
+        }
+        out
     }
+}
+
+/// The map [`map_of_every_code`] writes.
+pub(super) struct Read {
+    /// The `/ToUnicode` stream.
+    pub(super) stream: Object,
+    /// The codes the file states a character for.
+    pub(super) named: BTreeSet<u32>,
+    /// What the map holds [`UNKNOWN`] for.
+    pub(super) unknown: Option<UnknownCharacters>,
 }
 
 /// The map over every code `used` shows, and what it holds [`UNKNOWN`] for; `None` where the font
@@ -63,59 +120,90 @@ pub(super) fn map_of_every_code(
     document: &Document,
     used: &SelectedFont,
     target: Target,
-) -> Option<(Object, Option<UnknownCharacters>)> {
-    let characters = characters(document, used, target)?;
+) -> Option<Read> {
+    let producer = producer_map(document, &used.dict);
+    let characters = characters(document, used, producer.as_ref(), target)?;
     let codes = characters.len();
-    let unknown = characters.iter().filter(|(_, text)| text.is_none()).count();
-    let lengths = lengths_by_first_byte(characters.iter().map(|(code, _)| *code))?;
-    let placeholder = (target.part() == Part::Two).then_some(UNKNOWN);
-    let named: Vec<(Code, &str)> = characters
+    let named: BTreeSet<u32> = characters
         .iter()
-        .filter_map(|(code, text)| Some((*code, text.as_deref().or(placeholder)?)))
+        .filter(|shown| shown.text.is_some())
+        .map(|shown| shown.code.value())
         .collect();
-    if named.is_empty() {
+    let unknown = characters
+        .iter()
+        .filter(|shown| shown.text.is_none() && shown.read_back)
+        .count();
+    let lengths = lengths_by_first_byte(characters.iter().map(|shown| shown.code))?;
+    let placeholder = (target.part() == Part::Two).then_some(UNKNOWN);
+    let mapped: Vec<(Code, &str)> = characters
+        .iter()
+        .filter_map(|shown| Some((shown.code, shown.text.as_deref().or(placeholder)?)))
+        .collect();
+    if mapped.is_empty() {
         return None;
     }
-    let stream = stream_object(to_unicode_text(&lengths, named).into_bytes());
-    let left = (unknown > 0 && placeholder.is_some()).then(|| UnknownCharacters {
+    let stream = stream_object(to_unicode_text(&lengths, mapped).into_bytes());
+    let unknown = (unknown > 0 && placeholder.is_some()).then(|| UnknownCharacters {
         font: font_name(document, &used.dict, &used.name),
         unknown,
         codes,
+        map_cut_by: producer.as_ref().and_then(ToUnicode::truncated),
+        map_entries_unread: producer.as_ref().map_or(0, ToUnicode::unread_count),
+        map_unread: producer.as_ref().and_then(ToUnicode::unread_map),
     });
-    Some((stream, left))
+    Some(Read {
+        stream,
+        named,
+        unknown,
+    })
 }
 
-/// Each code `used` shows, once, with the characters the file states for it.
+/// One code a font shows.
+struct ShownCode {
+    /// The code.
+    code: Code,
+    /// The characters the file states for it.
+    text: Option<String>,
+    /// Whether some showing of it is read back through the map, and not through an `/ActualText`
+    /// around it (§14.9.4).
+    read_back: bool,
+}
+
+/// Each code `used` shows, once, with the characters the file states for it, `producer` being what
+/// its own `/ToUnicode` maps.
 fn characters(
     document: &Document,
     used: &SelectedFont,
+    producer: Option<&ToUnicode>,
     target: Target,
-) -> Option<Vec<(Code, Option<String>)>> {
-    let producer = producer_map(document, &used.dict);
-    let kept = |code: Code| {
-        producer
-            .as_ref()
-            .and_then(|stated| usable(stated, code.value()))
+) -> Option<Vec<ShownCode>> {
+    let read_back = || {
+        let strings = used.shown.iter();
+        strings.filter_map(|(text, around)| around.unreplaced.then_some(text))
     };
+    let kept = |code: Code| producer.and_then(|stated| usable(stated, code));
     if subtype_is(document, &used.dict, b"Type3") {
-        // §9.6.4's font has no program to ask: its `/Differences` names each glyph procedure.
+        // §9.6.4's font has no program to ask: its `/Differences` names each glyph procedure, and
+        // what is left of `LoadedFont::stated_text`'s order is the map and then that name.
         let names: BTreeMap<i64, String> = pdf_archive::type3_encoding(document, &used.dict)
             .into_iter()
             .collect();
-        let mut shown: Vec<u8> = used.shown.keys().flatten().copied().collect();
-        shown.sort_unstable();
-        shown.dedup();
+        let shown: BTreeSet<u8> = used.shown.keys().flatten().copied().collect();
+        let read_back: BTreeSet<u8> = read_back().flatten().copied().collect();
         return Some(
             shown
                 .into_iter()
                 .map(|byte| {
                     let code = Code::single_byte(byte);
-                    let characters = || {
-                        names
-                            .get(&i64::from(byte))
-                            .and_then(|name| characters_for(name))
-                    };
-                    (code, kept(code).or_else(characters))
+                    let by_name =
+                        || characters_for(document, &used.dict, names.get(&i64::from(byte))?);
+                    ShownCode {
+                        code,
+                        text: kept(code)
+                            .or_else(by_name)
+                            .or_else(|| said_unknown(producer?, code)),
+                        read_back: read_back.contains(&byte),
+                    }
                 })
                 .collect(),
         );
@@ -124,18 +212,27 @@ fn characters(
     let mut codes = distinct_codes(&font, used);
     codes.sort_by_key(|code| (code.length(), code.value()));
     codes.dedup_by_key(|code| (code.length(), code.value()));
+    let read_back: BTreeSet<(u8, u32)> = read_back()
+        .flat_map(|text| font.decode(text))
+        .map(|code| (code.length(), code.value()))
+        .collect();
     Some(
         codes
             .into_iter()
             .map(|code| {
+                // Asked apart from the producer's map only for the private-use test below, which
+                // is about what this conversion would be adding to the file.
                 let read = || {
                     let mut text = String::new();
                     let stated = font.stated_text(code, &mut text);
                     let private = target == Target::Two(Level::A) && text.contains(is_private);
-                    (stated && !text.is_empty() && !text.contains(UNUSABLE) && !private)
-                        .then_some(text)
+                    (stated && !text.is_empty() && !private).then_some(text)
                 };
-                (code, kept(code).or_else(read))
+                ShownCode {
+                    code,
+                    text: kept(code).or_else(read),
+                    read_back: read_back.contains(&(code.length(), code.value())),
+                }
             })
             .collect(),
     )
@@ -152,7 +249,7 @@ fn is_private(character: char) -> bool {
 }
 
 /// How a report names the font.
-fn font_name(document: &Document, font: &Dictionary, resource: &str) -> String {
+pub(crate) fn font_name(document: &Document, font: &Dictionary, resource: &str) -> String {
     document.get_key(font, "BaseFont").as_name().map_or_else(
         || resource.to_owned(),
         |name| String::from_utf8_lossy(name.as_bytes()).into_owned(),

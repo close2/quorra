@@ -23,7 +23,7 @@
 use pdf_syntax::{Dictionary, Document, Lexer, Object, ObjectId, Stream, Token};
 
 use crate::cmap::CMap;
-use crate::tounicode::{Mapping, ToUnicode};
+use crate::tounicode::{Mapping, SourceCode, ToUnicode};
 
 /// ISO 32000-2 §9.7.5.2's Table 116, the `CMaps` a file may name instead of embedding.
 ///
@@ -594,46 +594,90 @@ pub fn to_unicode_owed(
 pub static UNUSABLE_VALUES: [char; 3] = ['\u{0}', '\u{FEFF}', '\u{FFFE}'];
 
 /// Each forbidden value a font's `/ToUnicode` `CMap` maps a code to, once per value, with the
-/// first code mapped to it; empty where the font states no `CMap` this tree can decode.
+/// first code mapped to it; empty where the font states no `CMap` stream this tree can decode.
+///
+/// Read with the map it is based on ([`crate::to_unicode`]), because ISO 32000-2 §9.10.3 and Table
+/// 118 make the two one statement in two files ([`unusable_values`]).
 #[must_use]
 pub fn unusable_to_unicode_values(document: &Document, font: &Dictionary) -> Vec<(u32, char)> {
-    let Object::Stream(stream) = document.get_key(font, "ToUnicode") else {
+    if document.get_key(font, "ToUnicode").as_stream().is_none() {
         return Vec::new();
-    };
-    let Some(bytes) = document.decoded_stream_data(&stream) else {
-        return Vec::new();
-    };
-    let map = ToUnicode::parse(&bytes);
+    }
+    unusable_values(&crate::to_unicode(document, font))
+}
+
+/// Each of [`UNUSABLE_VALUES`] `map` holds, once per value, with the first code mapped to it.
+///
+/// The map's own statements all count, since the clause is about the values a `CMap` specifies. One
+/// the base makes counts only where the code reads as it: Table 118 has the referencing `CMap`
+/// state what differs, so a value it replaces is specified by neither.
+///
+/// A base that is one of Adobe's published `CMap`s is not asked: the file names it and holds none of
+/// its values, and `Adobe-KR-UCS2` states U+0000 for some of its CIDs. What a *shown* code reads as
+/// through such a base is [`unusable_value_of`]'s question.
+#[must_use]
+pub fn unusable_values(map: &ToUnicode) -> Vec<(u32, char)> {
     let mut found: Vec<(u32, char)> = Vec::new();
-    let mut note = |code: u32, character: char| {
-        if UNUSABLE_VALUES.contains(&character) && !found.iter().any(|(_, seen)| *seen == character)
-        {
-            found.push((code, character));
-        }
-    };
-    for mapping in map.mappings() {
-        match mapping {
-            Mapping::Single { code, text, .. } => {
-                for character in text.chars() {
-                    note(code, character);
-                }
+    let mut part = Some(map);
+    while let Some(stating) = part {
+        let of_the_base = !std::ptr::eq(stating, map);
+        let mut note = |code: u32, length: u8, character: char| {
+            let stands = || {
+                let mut text = String::new();
+                let code = SourceCode {
+                    value: code,
+                    length: Some(length),
+                };
+                !of_the_base || (map.append(code, &mut text) && text.contains(character))
+            };
+            if UNUSABLE_VALUES.contains(&character)
+                && !found.iter().any(|(_, seen)| *seen == character)
+                && stands()
+            {
+                found.push((code, character));
             }
-            Mapping::Span {
-                low, high, first, ..
-            } => {
-                // The span runs `first` upwards, one scalar per code, so a forbidden value is
-                // stated exactly when it lies within that many steps of the first.
-                let last = first.saturating_add(high.saturating_sub(low));
-                for &character in &UNUSABLE_VALUES {
-                    let value = u32::from(character);
-                    if value >= first && value <= last {
-                        note(low.saturating_add(value.saturating_sub(first)), character);
+        };
+        for mapping in stating.own_mappings() {
+            match mapping {
+                Mapping::Single { code, text, length } => {
+                    for character in text.chars() {
+                        note(code, length, character);
+                    }
+                }
+                Mapping::Span {
+                    low,
+                    high,
+                    first,
+                    length,
+                } => {
+                    // The span runs `first` upwards, one scalar per code, so a forbidden value is
+                    // stated exactly when it lies within that many steps of the first.
+                    let last = first.saturating_add(high.saturating_sub(low));
+                    for &character in &UNUSABLE_VALUES {
+                        let value = u32::from(character);
+                        if value >= first && value <= last {
+                            let code = low.saturating_add(value.saturating_sub(first));
+                            note(code, length, character);
+                        }
                     }
                 }
             }
         }
+        part = stating.base().filter(|base| !base.is_published());
     }
     found
+}
+
+/// The one of [`UNUSABLE_VALUES`] that `code` reads as through `map` and every map it is based on, a
+/// published one included; `None` where it reads as something usable or as nothing.
+///
+/// The question ISO 19005-2 section 6.2.11.7.2 asks of a glyph the file references, whichever
+/// file holds the answer: a code mapped to a placeholder has no useful value (ADR 10099).
+#[must_use]
+pub fn unusable_value_of(map: &ToUnicode, code: SourceCode) -> Option<char> {
+    let mut text = String::new();
+    map.append(code, &mut text);
+    text.chars().find(|value| UNUSABLE_VALUES.contains(value))
 }
 
 #[cfg(test)]

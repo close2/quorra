@@ -1,5 +1,7 @@
 # 10001 — A character this reader assumed is not written as the file's
 
+> **Amended by ADR 10098**: the order in which the file's statements are asked, and that a placeholder answers nothing.
+
 Status: accepted, 2026-12-24; built in `crates/pdf-font/src/glyph_names.rs` (`assumed_names`),
 `crates/pdf-font/src/loading/codes.rs` (`stated_text`, `stated_glyph_name`) and the writers of
 `/ToUnicode` in `crates/pdf-archive-convert`.

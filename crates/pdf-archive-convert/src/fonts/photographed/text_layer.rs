@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use pdf_model::content::Interpretation;
-use pdf_model::content::ledger::Ledger;
+use pdf_model::content::ledger::{Ledger, ShownFont};
 use pdf_render::{Point, Transform};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
@@ -70,8 +70,10 @@ pub(super) struct Layer {
     pub(super) operators: String,
     /// The fonts it selects, by their names in the page's resources.
     pub(super) fonts: Dictionary,
-    /// How many of the page's codes name no character and are not in it.
+    /// How many of the page's codes name no character: they are not in it, or U+FFFD is.
     pub(super) unnamed: usize,
+    /// How many of those are shown in each font.
+    pub(super) unnamed_in: BTreeMap<ShownFont, usize>,
     /// How many characters of the page's text it does not show, so that they are not in it.
     pub(super) unseen: usize,
     /// How many characters stand for content this reader could not draw and could not place.
@@ -156,9 +158,13 @@ impl Fonts {
         let mut laid = Vec::new();
         for piece in &pieces.shown {
             // A character this reader chose for itself is not the file's to state (ADR 10001).
-            let named = is_usable(piece.text) && !piece.assumed;
+            let named = is_usable(piece.text) && piece.assumed.is_none();
             if !named {
                 layer.unnamed = layer.unnamed.saturating_add(1);
+                if let Some(font) = piece.assumed {
+                    let codes = layer.unnamed_in.entry(font.clone()).or_default();
+                    *codes = codes.saturating_add(1);
+                }
                 if !unknown {
                     continue;
                 }

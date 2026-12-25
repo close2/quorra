@@ -1235,7 +1235,10 @@ fn fonts_are_stated(plan: &ArchivePlan) -> bool {
 /// [`Refusal::Reconstructed`] with that sentence (exit 4).
 fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<(), Refusal> {
     match pdf_archive::NoPageHeld::of(document) {
-        Some(none_held) => Err(Refusal::HoldsNoPage(none_held.to_string())),
+        Some(none_held) => Err(Refusal::HoldsNoPage {
+            sentence: none_held.to_string(),
+            stated: Some(none_held.stated),
+        }),
         None => Ok(()),
     }
 }
@@ -1248,7 +1251,10 @@ fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<()
 /// [`Refusal::HoldsNoPage`].
 fn refuse_a_document_of_no_page(document: &Document) -> Result<(), Refusal> {
     if Pages::new(document).is_empty() {
-        return Err(Refusal::HoldsNoPage(COUNTS_NO_PAGE.to_owned()));
+        return Err(Refusal::HoldsNoPage {
+            sentence: COUNTS_NO_PAGE.to_owned(),
+            stated: None,
+        });
     }
     Ok(())
 }

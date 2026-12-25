@@ -51,8 +51,10 @@
 //! route the proof above refuses.
 
 use core::cell::RefCell;
+use core::fmt::Write as _;
 use std::collections::{BTreeMap, BTreeSet};
 
+use pdf_font::tounicode::MapUnread;
 use pdf_font::{Code, LoadedFont, PERMITTED_ENCODING_NAMES};
 use pdf_model::type3::Type3Font;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
@@ -334,6 +336,47 @@ pub(super) fn map_as_read(
     }
 }
 
+/// `read`, the reading of the `/ToUnicode` program `data` with the map it is based on, as one
+/// program that is based on none.
+///
+/// # Errors
+///
+/// [`to_unicode::NOT_WRITTEN`] where the map is not written as read.
+pub(super) fn as_one_map(
+    data: &[u8],
+    read: &pdf_font::tounicode::ToUnicode,
+) -> Result<Vec<u8>, &'static str> {
+    to_unicode::program_as_read(data, read)
+}
+
+/// What a `/ToUnicode` map written whole from `read`, the reading of the map whose dictionary `dict`
+/// is, is based on: the map of its chain that stands past the depth this reader follows. `None` where
+/// every one was read, because the map written then holds them all, and where the one not read does not
+/// decode or is named and none of the published: section 5.1 admits neither in an archive.
+///
+/// ISO 32000-2 Table 118's `/UseCMap` names what a map is based on, and each map of a chain names the
+/// next. The map written stands in the place of all that were read, so it is based on what the last of
+/// them names: another reader may read it, and this one says that it did not (ADR 10174).
+pub(super) fn based_on(
+    document: &Document,
+    dict: &Dictionary,
+    read: &pdf_font::tounicode::ToUnicode,
+) -> Option<Object> {
+    if read.unread_map() != Some(MapUnread::PastTheDepth) {
+        return None;
+    }
+    let mut named = dict.get("UseCMap").cloned();
+    let mut part = read;
+    while let Some(base) = part.base() {
+        named = named.map(|entry| document.resolve(&entry)).and_then(|at| {
+            at.as_stream()
+                .and_then(|next| next.dict.get("UseCMap").cloned())
+        });
+        part = base;
+    }
+    named
+}
+
 /// A font's `/ToUnicode` stream this reader read past entries of, written again as read at its own
 /// object ([`to_unicode`]); a stream two fonts name is written once, its reading being the
 /// stream's own.
@@ -362,7 +405,10 @@ fn restate_damaged_map(
         return Ok(());
     }
     let data = document.decoded_stream_data(&stream).ok_or(refused)?;
-    let written = to_unicode::written(&stream, &data, &read).map_err(Because::NotBuiltYet)?;
+    let based_on = based_on(document, &stream.dict, &read);
+    let still_based = based_on.is_some();
+    let written =
+        to_unicode::written(&stream, &data, &read, based_on).map_err(Because::NotBuiltYet)?;
     let mut line = format!(
         "{label}: ToUnicode object {} {} written as read, {} entries read past dropped",
         at.number, at.generation, written.dropped_count
@@ -370,6 +416,18 @@ fn restate_damaged_map(
     for dropped in &written.dropped {
         line.push_str("; ");
         line.push_str(dropped);
+    }
+    if let Some(why) = read.unread_map() {
+        let _ = write!(
+            line,
+            "; what it is based on was not read, and it {}: {}",
+            if still_based {
+                "still names it"
+            } else {
+                "names it no more"
+            },
+            why.describe()
+        );
     }
     restated.entries.push(line);
     restated.streams.insert(at, written.stream);

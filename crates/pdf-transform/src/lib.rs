@@ -849,11 +849,16 @@ pub enum Refusal {
     #[error("{0}")]
     Reconstructed(String),
     /// The document holds no page, so a verb that keeps its pages has nothing to keep: its page
-    /// tree counts pages the file does not hold, or counts none. The sentence says which.
+    /// tree counts pages the file does not hold, or counts none.
     ///
     /// Exit 4, as [`Refusal::Reconstructed`] is.
-    #[error("{0}")]
-    HoldsNoPage(String),
+    #[error("{sentence}")]
+    HoldsNoPage {
+        /// Which of the two it is, as a person is told it.
+        sentence: String,
+        /// How many pages the file states, where it states any: none of them was found.
+        stated: Option<usize>,
+    },
     /// `refusal`, of a document whose caller asked for an envelope in its place (`doc/adr/10022`),
     /// and why there is none. It is about the same source and has the same status.
     #[error("{refusal}. No envelope was written in its place: {why}")]
@@ -1189,7 +1194,7 @@ impl Refusal {
             | Self::StructureConflict { .. }
             | Self::DuplicateWidget { .. }
             | Self::Reconstructed(_)
-            | Self::HoldsNoPage(_)
+            | Self::HoldsNoPage { .. }
             | Self::Linearization(_) => Exit::Refused,
             Self::NoSuchSource { .. }
             | Self::Unopenable { .. }

@@ -69,8 +69,10 @@ pub(super) use pdf_font::shipped_program::{Measured, restated_encoding, state_wi
 use pdf_font::shipped_program::{ResolvedCopy, postscript_name, truetype_encoding};
 
 mod from_machine;
+mod from_operator;
 mod from_pack;
 mod undrawn;
+pub(super) use from_operator::described_from_operator;
 pub(super) use from_pack::described_from_pack;
 pub(crate) use undrawn::undrawn;
 
@@ -431,7 +433,27 @@ pub(super) fn operator_face_proved(
     program: &[u8],
 ) -> Result<(), Because> {
     let descriptor = held_descriptor(document, used, gains, program)?;
-    let converted = loaded_as_written(document, used, entries, &descriptor, row, program)?;
+    operator_glyphs_selected(
+        document,
+        used,
+        (source, glyph),
+        row,
+        (entries, &descriptor),
+        program,
+    )
+}
+
+/// [`operator_face_proved`] over a descriptor given whole: the file's own as it is written, or the
+/// one [`from_operator`] measures off the operator's face for a font stating none.
+fn operator_glyphs_selected(
+    document: &Document,
+    used: &SelectedFont,
+    (source, glyph): (&LoadedFont, &dyn Fn(u8) -> Option<u16>),
+    row: Table124,
+    (entries, descriptor): (&Dictionary, &Dictionary),
+    program: &[u8],
+) -> Result<(), Because> {
+    let converted = loaded_as_written(document, used, entries, descriptor, row, program)?;
     same_metrics(source, &converted)?;
     let drawn = |glyph: Option<u16>| glyph.filter(|glyph| *glyph != pdf_font::NOTDEF_GLYPH);
     for code in distinct_codes(source, used) {

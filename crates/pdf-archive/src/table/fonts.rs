@@ -140,14 +140,15 @@ use pdf_font::stated::{
     carries_a_program, cid_to_gid_map, cmap_collection, collection_disagreements,
     collection_omissions, descendant, descriptor, is_symbolic, non_symbolic_truetype_encoding,
     subtype, symbolic_truetype_states_encoding, to_unicode_owed, undefined_cmap,
-    unlisted_differences, unusable_to_unicode_values, use_cmap, write_modes,
+    unlisted_differences, unusable_to_unicode_values, unusable_value_of, unusable_values, use_cmap,
+    write_modes,
 };
 pub use pdf_font::stated::{cmap_is_predefined, owes_a_cid_to_gid_map};
 // One reading of a Type 3 font's encoding, `/Differences` over its base as ISO 32000-2 §9.6.4's
 // step a) and §9.6.5.3 read it, for this validator, the converter and ISO 14289's checks alike
 // (ADR 6560).
 pub use pdf_font::shown::type3_encoding;
-use pdf_font::tounicode::{Mapping, SourceCode, ToUnicode};
+use pdf_font::tounicode::{MapUnread, Mapping, SourceCode, ToUnicode};
 use pdf_model::structure::ParentTree;
 use pdf_syntax::{Dictionary, Document, Lexer, Name, Object, ObjectId, Stream, Token, text_string};
 
@@ -4054,6 +4055,20 @@ impl ShownCodes {
     }
 }
 
+/// What a font's `/ToUnicode` stream maps its codes to, the map it is based on included; `None`
+/// where the font states no such stream or its data does not decode.
+///
+/// `pdf_font::to_unicode` reads it, as it does for the page, because a map read without the one its
+/// `/UseCMap` names (ISO 32000-2 §9.10.3) is not the map the file states: Table 118 has it hold
+/// only what differs. [`load_every_font`] has read each of them for the log already.
+fn stated_map(document: &Document, font: &Dictionary) -> Option<ToUnicode> {
+    let Object::Stream(stream) = document.get_key(font, "ToUnicode") else {
+        return None;
+    };
+    document.decoded_stream_data(&stream)?;
+    Some(pdf_font::to_unicode(document, font))
+}
+
 /// ISO 19005-2 section 6.2.11.7.2, the half [`to_unicode_present`] does not ask: what the map
 /// says.
 ///
@@ -4063,6 +4078,17 @@ impl ShownCodes {
 /// ([`crate::survey::SelectedFont::shown`]), in every rendering mode, as the clause says whatever
 /// the mode; a code the map states anything about, through a
 /// `usecmap` base included, is mapped ([`ToUnicode::states`]).
+///
+/// **A code mapped to a placeholder by a published base alone is reported here.** The file names that
+/// base and holds none of its values, so [`to_unicode_values_are_usable`] has nothing to say of it;
+/// what a shown code reads as is the referenced glyph's value all the same (ADR 10099).
+///
+/// **A map this reader stopped reading at a bound of its own fails no font.** What it maps past the
+/// bound is not known here, and "maps it to no value" would give this reader's limit out as the
+/// file's silence. The cut stands in the report, which says there that the file was not read whole
+/// (ADR 10100). A chain past the depth followed is such a bound. A base whose data does not decode
+/// and one named that this program does not carry are the file's to answer for, and the finding says
+/// which it was.
 ///
 /// # The exemptions are the presence row's, asked of the dictionary without its map
 ///
@@ -4078,7 +4104,7 @@ fn to_unicode_maps_every_shown_code(exam: &Examination<'_>, findings: &mut Findi
     let document = exam.document;
     let mut reported: BTreeSet<(Option<ObjectId>, u32)> = BTreeSet::new();
     for used in exam.survey().fonts() {
-        let Object::Stream(stream) = document.get_key(&used.dict, "ToUnicode") else {
+        let Some(map) = stated_map(document, &used.dict) else {
             continue;
         };
         let mut bare = used.dict.clone();
@@ -4099,26 +4125,41 @@ fn to_unicode_maps_every_shown_code(exam: &Examination<'_>, findings: &mut Findi
                 }
             }
         }
-        let Some(bytes) = document.decoded_stream_data(&stream) else {
+        if map.truncated().is_some() || map.unread_map() == Some(MapUnread::PastTheDepth) {
             continue;
-        };
-        let map = ToUnicode::parse(&bytes);
+        }
         let Some(reader) = ShownCodes::of(document, used) else {
             continue;
         };
+        let published = map.base().is_some() && unusable_values(&map).is_empty();
+        let not_read = map
+            .unread_map()
+            .map_or_default(|why| format!(" that was read: {}", why.describe()));
         for text in used.shown.keys() {
             for code in reader.codes(text) {
-                if map.states(code) || !reported.insert((used.id, code.value)) {
+                let placeholder = published.then(|| unusable_value_of(&map, code)).flatten();
+                if (map.states(code) && placeholder.is_none())
+                    || !reported.insert((used.id, code.value))
+                {
                     continue;
                 }
+                let to = placeholder.map_or_else(
+                    || format!("no Unicode value{not_read}"),
+                    |value| {
+                        format!(
+                            "U+{:04X}, through the published CMap it is based on, which is a \
+                             placeholder and no usable value",
+                            u32::from(value)
+                        )
+                    },
+                );
                 findings.record(
                     used.id.map_or_else(
                         || Where::page(used.page).named("ToUnicode"),
                         |id| Where::object(id).named("ToUnicode"),
                     ),
                     format!(
-                        "code {} is shown with a {} font whose ToUnicode CMap maps it to no \
-                         Unicode value",
+                        "code {} is shown with a {} font whose ToUnicode CMap maps it to {to}",
                         code.value,
                         subtype(document, &used.dict).unwrap_or_default()
                     ),
@@ -4225,6 +4266,13 @@ fn private_use_codes(map: &ToUnicode, mut shown: BTreeSet<u32>) -> BTreeMap<u32,
                 }
             }
         }
+    }
+    if map.base().is_some() {
+        // A value the referencing map replaces is not what the code stands for (Table 118).
+        out.retain(|&code, _| {
+            let mut text = String::new();
+            map.append(code, &mut text) && text.contains(is_private_use)
+        });
     }
     out
 }
@@ -4345,13 +4393,9 @@ fn actual_text_covers_private_use_characters(exam: &Examination<'_>, findings: &
     let mut unenclosed: Vec<(usize, u32, u32)> = Vec::new();
     let fonts: Vec<&SelectedFont> = exam.survey().fonts().collect();
     for (at, used) in fonts.iter().enumerate() {
-        let Object::Stream(stream) = document.get_key(&used.dict, "ToUnicode") else {
+        let Some(map) = stated_map(document, &used.dict) else {
             continue;
         };
-        let Some(bytes) = document.decoded_stream_data(&stream) else {
-            continue;
-        };
-        let map = ToUnicode::parse(&bytes);
         if !reaches_private_use(&map) {
             continue;
         }
@@ -6224,6 +6268,71 @@ mod tests {
                  and no ActualText entry covers the text it was shown in"
             ]
         );
+    }
+
+    /// A page whose Type 3 font maps its two codes by `own`, based through `/UseCMap` on `base`.
+    fn type3_page_mapped_over(own: &str, base: &str) -> Document {
+        let mapped = format!(
+            "{own}\nendstream\nendobj\n8 0 obj\n<< /Length {} >>\nstream\n{base}",
+            base.len()
+        );
+        let length = own.len();
+        page_with(
+            "BT /F1 12 Tf (AB) Tj ET",
+            &format!(
+                "5 0 obj\n<< /Type /Font /Subtype /Type3 /FontBBox [0 0 750 750] \
+                 /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /G 6 0 R >> \
+                 /Encoding << /Differences [65 /C65 /C66] >> /FirstChar 65 /LastChar 66 \
+                 /Widths [750 750] /ToUnicode 7 0 R >>\nendobj\n\
+                 6 0 obj\n<< /Length 15 >>\nstream\n750 0 d0 0 0 m\nendstream\nendobj\n\
+                 7 0 obj\n<< /UseCMap 8 0 R /Length {length} >>\nstream\n{mapped}\nendstream\n\
+                 endobj\n"
+            ),
+        )
+    }
+
+    /// ISO 32000-2 §9.10.3 and Table 118: a `/ToUnicode` based on another holds only what differs,
+    /// so each row about what the map says is asked of the two together (ADR 10099).
+    #[test]
+    fn the_rows_about_a_map_read_the_map_it_is_based_on() {
+        let whole = type3_page_mapped_over(
+            "1 beginbfchar <41> <0041> endbfchar",
+            "1 beginbfchar <42> <0042> endbfchar",
+        );
+        let nothing = [] as [String; 0];
+        assert_eq!(findings(&whole, to_unicode_maps_every_shown_code), nothing);
+        for (forbidden, row) in [
+            (
+                "0000",
+                to_unicode_values_are_usable as fn(&Examination<'_>, &mut Findings),
+            ),
+            ("E000", actual_text_covers_private_use_characters),
+        ] {
+            let stated = format!("1 beginbfchar <42> <{forbidden}> endbfchar");
+            let stands = type3_page_mapped_over("1 beginbfchar <41> <0041> endbfchar", &stated);
+            assert_eq!(findings(&stands, row).len(), 1, "{forbidden}");
+            let replaced =
+                type3_page_mapped_over("2 beginbfchar <41> <0041> <42> <0042> endbfchar", &stated);
+            assert_eq!(findings(&replaced, row), nothing, "{forbidden}");
+        }
+    }
+
+    /// A map past this reader's bound is not read whole, so no code is called unmapped by it; the
+    /// report's cut says that the file was not (ADR 10100).
+    #[test]
+    fn a_map_this_reader_stopped_reading_calls_no_code_unmapped() {
+        let mut map = String::from("65537 beginbfchar\n");
+        for code in 65_536..131_072 {
+            let _ = writeln!(map, "<{code:08X}> <0058>");
+        }
+        map.push_str("<41> <0041>\n<42> <0042>\nendbfchar");
+        let document = type3_page_mapped("/C65 /C66", &map);
+        assert_eq!(
+            findings(&document, to_unicode_maps_every_shown_code),
+            [] as [String; 0]
+        );
+        let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+        assert!(cuts.contains(&"font/to-unicode-singles"), "{cuts:?}");
     }
 
     /// ISO 19005-2 section 6.2.11.7.2 over ISO 32000-1 section 9.10.2 and Table 112: a Type 3 font's

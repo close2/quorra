@@ -1611,7 +1611,7 @@ pub struct Conversion {
     /// that default honest — a reader of the output can see which of its typefaces are the
     /// producer's and which are this program's.
     pub substituted: Vec<SubstitutedFont>,
-    /// The fonts whose `/ToUnicode` map holds U+FFFD, for codes the file states no character for
+    /// The fonts whose `/ToUnicode` map holds U+FFFD, for codes no character was found for
     /// ([`crate::Loss::UnknownCharacter`]).
     pub unknown_characters: Vec<crate::UnknownCharacters>,
     /// The envelope written in place of an archive, where the document could not be opened: this
@@ -3170,7 +3170,7 @@ impl Conversion {
         if !self.unknown_characters.is_empty() {
             let _ = writeln!(
                 out,
-                "  {} font(s) show codes the file states no character for, each mapped to U+FFFD:",
+                "  {} font(s) show codes no character was found for, each mapped to U+FFFD:",
                 self.unknown_characters.len()
             );
             for font in &self.unknown_characters {
@@ -3609,6 +3609,25 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
             count(page.unnamed_codes),
         ),
         (
+            "codes_without_a_character_by_font".to_owned(),
+            Value::Array(
+                page.unnamed_in
+                    .iter()
+                    .map(|(font, codes)| {
+                        Value::Object(vec![
+                            ("font".to_owned(), Value::text(font)),
+                            ("codes".to_owned(), count(*codes)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "codes_without_a_character_read_as_unknown".to_owned(),
+            Value::Bool(page.unknown_characters && page.text_laid && page.unnamed_codes > 0),
+        ),
+        ("text_not_read".to_owned(), Value::Bool(page.text_unread)),
+        (
             "fonts".to_owned(),
             Value::Array(page.fonts.iter().cloned().map(Value::text).collect()),
         ),
@@ -3643,13 +3662,26 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
     ])
 }
 
-/// One font with codes the file states no character for, as JSON.
+/// One font with codes no character was found for, as JSON, and what of its own map was not read.
 fn unknown_characters_to_json(font: &crate::UnknownCharacters) -> Value {
     let count = |n: usize| Value::Integer(i64::try_from(n).unwrap_or(i64::MAX));
     Value::Object(vec![
         ("font".to_owned(), Value::text(&font.font)),
         ("unknown".to_owned(), count(font.unknown)),
         ("codes".to_owned(), count(font.codes)),
+        (
+            "map_cut_by".to_owned(),
+            font.map_cut_by.map_or(Value::Null, Value::text),
+        ),
+        (
+            "map_entries_unread".to_owned(),
+            count(font.map_entries_unread),
+        ),
+        (
+            "map_unread".to_owned(),
+            font.map_unread
+                .map_or(Value::Null, |why| Value::text(why.word())),
+        ),
     ])
 }
 
