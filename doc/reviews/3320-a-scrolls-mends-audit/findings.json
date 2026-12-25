@@ -1,0 +1,74 @@
+[
+ {
+  "id": "3320-C01",
+  "kind": "typed text lost",
+  "severity": "high",
+  "new_with": "the mends (ae1d0695d)",
+  "principle": "CLAUDE.md, *What done means*: filling a field is in scope; ADR 10155 (\"It costs whoever is typing or zooming the rest of one read\", which is said to be the whole cost)",
+  "summary": "After two reads were dropped, `waits` holds an edit back until the third has landed. quorra keeps no text of its own while a person types: each key reads the field's value from the viewer, puts the key into it, and sends the whole value. While the edit waits, the viewer still answers the old value, and the caret is set back to it. So \"a\" and \"b\" typed during that read are queued as SetField(\"a\") and SetField(\"b\") on an empty field, and the field ends as \"b\". Of all the keys pressed during that read only the last is kept. That is the case this mend was made for: typing beside a page that is slow to read. Paste, cut, a choice and a password go through the same reading of the current value. GTK's and Qt's own entry controls send their whole text and should not lose any.",
+  "code": "crates/viewer-host/src/loading.rs:817-833 (`waits`, `spoils_no_read`); crates/viewer-core/src/viewer/anticipation.rs:392-394; crates/viewer-ui/src/bin/quorra/typing.rs:454-480 (`aimed`); crates/viewer-ui/src/bin/quorra/typing/keys.rs:26-45, 193-222 (`send_typed`)",
+  "source": "Tried to refute: `aimed` asks `Query::FieldAt` and `Query::FreeTextAt` and nothing else; the queue `behind_the_turn` is not consulted by either; `send_typed` reads the value back after the dispatch and clamps the caret to it. In the base and in 3307 an edit waited only behind a command that turns the page, so typing alone never queued itself. `take_the_turn` carries the queued values out in order, so the last whole value wins. That typing changes the ink during every read is what 3312-C04 describes and what the new test reproduces.",
+  "failing_test": "quorra, headless: a page with an empty text field beside a page still being read; two edits that drop two reads; then, with the third read out, the keys \"a\" and \"b\" through `App::typed`; land the read. Expected value \"ab\"; the code gives \"b\". The same with a free text annotation.",
+  "fix_group": "G1, reads that must land: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/native_window/closing.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/{dispatch,app}.rs, crates/viewer-ui/src/bin/quorra/typing/keys.rs, doc/adr/10155"
+ },
+ {
+  "id": "3320-C02",
+  "kind": "work lost unasked",
+  "severity": "medium",
+  "new_with": "the mends, for typing; before them only behind a turn",
+  "principle": "ADR 10054: a window asks before it ends work that is in no file",
+  "summary": "An edit that waits for the third read has not reached the viewer, so no `Event::Dirty` was raised. Both `may_close` decisions look at `dirty` alone. A person who fills a field and closes the window during that read is asked nothing, and the text is gone. It holds for the native windows as for quorra.",
+  "code": "crates/viewer-ui/src/bin/quorra/app.rs:1665-1690; crates/viewer-host/src/native_window/closing.rs:17, 74-80; crates/viewer-host/src/loading.rs:817-822",
+  "source": "Tried to refute: neither decision reads the queue of waiting commands, and `dirty` is set only from `Event::Dirty` (native_window.rs:1365, quorra dispatch.rs:1206-1210). It needs the document to be clean before, and the close to fall within one read; a document with an earlier edit does ask. By then two edits have usually been carried out, which is why this is medium: it is certain only where the two dropped reads came from zooms or a pointer's appearance.",
+  "failing_test": "viewer-host/tests/moving_beside_a_read.rs with a native test window: two zooms over a tiling page drop two reads, the third is out, `Edit::SetField` is dispatched and waits, then `may_close(Closing::Window)`. Expected: the question; the code answers that it may close.",
+  "fix_group": "G1, reads that must land: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/native_window/closing.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/{dispatch,app}.rs, crates/viewer-ui/src/bin/quorra/typing/keys.rs, doc/adr/10155"
+ },
+ {
+  "id": "3320-C03",
+  "kind": "a mend that does not reach the person",
+  "severity": "medium",
+  "new_with": "the mends; the base stood still too",
+  "principle": "ADR 10155 (\"buys that the page is read at all\"); ISO 32000-2 §8.7.3.1 (a tiling's cell, which makes a page depend on the magnification)",
+  "summary": "In quorra the third read lands and the zoom that waited for it is carried out in the same call, before any frame is drawn. The zoom takes the page's reading away again, a new read goes out, `withholds_frames` is true again and `spoiled` starts from 0. So in a long zoom over a page with a tiling the window shows no new picture, as before the mend, and now also holds back every zoom for the length of each third read. 3312-C04 is mended for edits read one at a time and not for this half.",
+  "code": "crates/viewer-ui/src/bin/quorra/dispatch.rs:104-155 (`take_the_turn`: the land, then `behind_the_turn` pumped, then `redraw`); crates/viewer-host/tests/moving_beside_a_read.rs:664-690",
+  "source": "Tried to refute: `redraw` at the end only asks for a frame, so it is drawn after the pump. The test passes because it takes the queue out by hand and looks at the page before it handles the zoom; the window has no such moment. The native windows start a drawing of the landed page before the queue is taken, so the page can reach the screen there. The end state is right in every window once the zoom stops.",
+  "failing_test": "The same test with the queue handled by `Desk::land` as `take_the_turn` does it, and a check of `withholds_frames` at each point where a window could draw. Expected: one drawable frame per third read; there is none.",
+  "fix_group": "G1, reads that must land: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/native_window/closing.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/{dispatch,app}.rs, crates/viewer-ui/src/bin/quorra/typing/keys.rs, doc/adr/10155"
+ },
+ {
+  "id": "3320-C04",
+  "kind": "a wrong price",
+  "severity": "medium",
+  "new_with": "the mends (ae1d0695d)",
+  "principle": "ADR 10142 and ADR 10154: a margin is drawn where the frame and the margin fit into one refresh",
+  "summary": "After each sharp pass the thread takes that pass's time as the price of the margin, over a margin it had really measured. At the default supersampling the sharp pass draws four times the pixels of the whole window, and the margin is about one window more. Every rest ends in a sharp pass, so after the first rest the condition is the frame and the sharp pass within one refresh. A margin that would fit is not drawn, so its true price is not learned again until the pages or the magnification change. The rule that runs is not the rule the two ADRs state.",
+  "code": "crates/viewer-device/src/renderer/thread.rs:386; crates/viewer-device/src/renderer/margin.rs:236-292 (`Aside`, `fits`)",
+  "source": "Tried to refute: `learn_from_a_first_frame` keeps what is held if it speaks of the pages, so it does not repair the price; the only other writer is a drawn margin, which `fits` prevents. The error is to the careful side: no frame waits, no picture is wrong. How often a page falls between the two prices was not measured; the ratio of four is the pixel count and not a time.",
+  "failing_test": "Thread test beside those in margin.rs: a measured margin of 1 ms, then a sharp pass of 4 ms for the same pages, 2 ms free. Expected: the margin fits; `fits` says no.",
+  "fix_group": "G2, the margin: crates/viewer-device/src/renderer.rs, crates/viewer-device/src/renderer/{margin,asked,thread,window,retained}.rs, crates/viewer-ui/src/bin/quorra/{cadence,surface}.rs, crates/viewer-ui/src/bin/quorra/surface/device_frame.rs, doc/adr/10142, doc/adr/10154"
+ },
+ {
+  "id": "3320-C05",
+  "kind": "an optimisation without a number",
+  "severity": "medium",
+  "new_with": "3307's draft (c8b400fb2), kept by the mends",
+  "principle": "CLAUDE.md, *On the tension between 2 and 4*: \"An optimization must be justified by a benchmark and explained by a comment.\"",
+  "summary": "The margin (item 5) has no benchmark, and its own ADR says it gives no smoother picture. Since it is drawn only where a correct frame already lands within the refresh, the pages it serves are those that scroll well without it, and the heavy page of 3303-P03 gains nothing. For that it adds two modules of 848 lines, a second kind of message to the render thread, a second kind of present and a texture of about one window. Four of review 3312's eight findings and 3320-C04 are about it alone. Recommended: leave it out.",
+  "code": "crates/viewer-device/src/renderer/margin.rs (631 lines); crates/viewer-device/src/renderer/asked.rs (217 lines); doc/adr/10142:43, 57-60",
+  "source": "Tried to refute: ADR 10142 names work and power saved. No row in the draft counts either, and the draft says no clock was read as evidence. The count of frames not asked for on a light page is real, but each saved frame is a cheap one, and each margin costs a drawing of its own.",
+  "failing_test": "None: it is a decision. If the margin stays, the test owed is a counted row, the drawing work of a hundred steps over a light page with the margin and without, which must fall by more than the margins cost.",
+  "fix_group": "G2, the margin: crates/viewer-device/src/renderer.rs, crates/viewer-device/src/renderer/{margin,asked,thread,window,retained}.rs, crates/viewer-ui/src/bin/quorra/{cadence,surface}.rs, crates/viewer-ui/src/bin/quorra/surface/device_frame.rs, doc/adr/10142, doc/adr/10154"
+ },
+ {
+  "id": "3320-C06",
+  "kind": "a sentence that does not hold",
+  "severity": "low",
+  "new_with": "the mends (ae1d0695d)",
+  "principle": "ADR 10155: \"A scroll changes no page and goes on.\"",
+  "summary": "While the third read is out, a scroll goes on only as long as nothing waits. A pointer move, a tick or an edit is held back, and then `already` holds back everything behind it, scrolls and answers about frames too. A hand on the mouse sends pointer moves all the time, so in use the window stands still for the length of that read.",
+  "code": "crates/viewer-host/src/loading.rs:817-833; doc/adr/10155:28",
+  "source": "Tried to refute: the order must be kept, so `already` is right in itself; the fault is that a pointer move which changes no appearance counts as one that spoils the read. It ends when the read lands.",
+  "failing_test": "moving_beside_a_read.rs: with the third read out, a pointer move over bare page and then a scroll. Expected: the view has moved before the read lands; it has not.",
+  "fix_group": "G1, reads that must land: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/native_window/closing.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/{dispatch,app}.rs, crates/viewer-ui/src/bin/quorra/typing/keys.rs, doc/adr/10155"
+ }
+]
