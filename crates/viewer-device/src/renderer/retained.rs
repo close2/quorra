@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use pdf_render::Interrupt;
 use raster_gpu::wgpu;
-use render_raster::{PresentFrame, QuorraRasterError, QuorraWindowRenderer, WindowTextures};
+use render_raster::{PresentFrame, QuorraRasterError, QuorraWindowRenderer};
 
 use super::lanes::{Kept, RefusedLanes, device_gone, remembered};
 use super::thread::Idle;
@@ -14,9 +14,6 @@ use super::{Finished, Job};
 
 /// The render thread's own record of the whole pages it holds pictures of.
 type Store = crate::stale::Proxies<Arc<wgpu::Texture>>;
-
-/// The chrome lane's target for a whole page drawn on the device, kept per page shape.
-type Scratch = Option<(u32, u32, wgpu::Texture)>;
 
 /// The coverage lane a retained picture is drawn under on the device.
 ///
@@ -42,10 +39,9 @@ pub(super) enum Turn {
 pub(super) fn retain_one(
     renderer: &mut QuorraWindowRenderer,
     (showing, on_the_processor): (&[crate::stale::Placed], &[crate::stale::Picture]),
-    (proxies, no_proxy, scratch, lanes): (
+    (proxies, no_proxy, lanes): (
         &mut Store,
         &mut Vec<crate::stale::Picture>,
-        &mut Scratch,
         &mut RefusedLanes,
     ),
     idle: &Idle,
@@ -65,7 +61,7 @@ pub(super) fn retain_one(
         renderer,
         &page,
         frame_on_the_processor,
-        (scratch, lanes),
+        lanes,
         idle,
         (jobs, done),
     ) {
@@ -102,33 +98,21 @@ pub(super) fn retain_one(
 /// cannot spin, and it is not paid twice: the caller keeps the page out of every later idle turn
 /// for as long as its ink stands (ADR 1821), and a refused lane out of every later picture (ADR
 /// 1984). The lane is [`LANE`], which [`retain`] has set.
+///
+/// **Beside the window's scene rather than through it** (ADR 10140): a picture drawn while nobody
+/// waits may not cost the next frame somebody waits for the encode it would have replayed.
 fn draw_whole_page(
     renderer: &mut QuorraWindowRenderer,
     page: &crate::stale::Placed,
-    scratch: &mut Option<(u32, u32, wgpu::Texture)>,
 ) -> Option<Result<crate::stale::Retained<Arc<wgpu::Texture>>, QuorraRasterError>> {
     let target = crate::stale::proxy_target(&page.list)?;
     let (width, height) = (target.width, target.height);
-    let chrome = match scratch.take() {
-        Some((held_width, held_height, texture))
-            if (held_width, held_height) == (width, height) =>
-        {
-            texture
-        }
-        // The chrome lane needs a target even where there is no chrome to draw, and
-        // `Target::Texture` wants one sized exactly to the frame — so a page of another shape
-        // costs one texture and every page of one document costs one between them.
-        _ => match renderer.layer_texture("a retained page's unused chrome", width, height) {
-            Ok(texture) => texture,
-            Err(problem) => return Some(Err(problem)),
-        },
-    };
     let texture = match renderer.layer_texture("a retained page", width, height) {
         Ok(texture) => texture,
         Err(problem) => return Some(Err(problem)),
     };
     let placed = [(&page.list, target)];
-    let drawn = renderer.render(
+    let drawn = renderer.render_aside(
         PresentFrame {
             width,
             height,
@@ -136,13 +120,9 @@ fn draw_whole_page(
             raster: None,
             overlays: &[],
         },
-        WindowTextures {
-            page: &texture,
-            chrome: &chrome,
-        },
+        &texture,
     );
-    *scratch = Some((width, height, chrome));
-    Some(drawn.map(|()| crate::stale::Retained {
+    Some(drawn.map(|_| crate::stale::Retained {
         of: page.of,
         target,
         pixels: Arc::new(texture),
@@ -176,7 +156,7 @@ fn retain(
     renderer: &mut QuorraWindowRenderer,
     page: &crate::stale::Placed,
     frame_on_the_processor: bool,
-    (scratch, lanes): (&mut Scratch, &mut RefusedLanes),
+    lanes: &mut RefusedLanes,
     idle: &Idle,
     (jobs, done): (&Receiver<Job>, &Sender<Finished>),
 ) -> Drawn {
@@ -186,7 +166,7 @@ fn retain(
         // chrome, which the compute assist does not take (ADR 1984).
         renderer.set_coverage(LANE);
         if !lanes.refused(LANE) {
-            match draw_whole_page(renderer, page, scratch) {
+            match draw_whole_page(renderer, page) {
                 Some(Ok(retained)) => return Drawn::Picture(retained),
                 Some(Err(problem)) => {
                     let said = problem.to_string();
@@ -242,7 +222,7 @@ fn draw_whole_page_on_the_processor(
     let Ok(texture) = renderer.layer_texture("a retained page", target.width, target.height) else {
         return Drawn::Refused;
     };
-    let uploaded = renderer.render_page_only(
+    let uploaded = renderer.render_aside(
         PresentFrame {
             width: target.width,
             height: target.height,

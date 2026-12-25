@@ -194,9 +194,22 @@ impl Viewer {
             magnification,
         ));
         if magnified.supersedes_ink() {
-            open.stale();
+            open.stale_by_zoom();
         } else if magnified.needs_interpreting() {
             open.reinterpret();
+        }
+        // **A page this took the reading of while a read is out is one to hand out next** (ADR
+        // 10155), as a page the view uncovers is (ADR 10139): reading it here would stop the view
+        // for the length of a read. Not a page whose content half is held, which is placed again in
+        // no time that anyone would see.
+        if (magnified.supersedes_ink() || magnified.needs_interpreting())
+            && self.out.as_ref().is_some_and(|out| out.document == id)
+        {
+            for on_screen in &mut open.on_screen {
+                if on_screen.interpreted.is_none() && on_screen.replaceable.is_none() {
+                    on_screen.revision = 0;
+                }
+            }
         }
 
         // §6.3.2.2's "unless otherwise instructed", carried to whichever document is on screen.
@@ -272,7 +285,12 @@ impl Viewer {
         let Some(chosen) = open.pending_selection else {
             return;
         };
-        if open.interpretation(chosen.from.page).is_none() {
+        // Its text is what the place is known from, which a page shown as an older state of the
+        // document had it may not have yet.
+        if open
+            .on(chosen.from.page)
+            .is_none_or(|page| page.interpreted.is_none() || page.behind.is_some())
+        {
             return;
         }
         open.pending_selection = None;
@@ -318,7 +336,7 @@ impl Viewer {
             .out
             .as_ref()
             .filter(|out| out.document == id)
-            .map_or_default(|out| out.pages.clone());
+            .map(|out| out.pages.clone());
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
@@ -361,6 +379,7 @@ impl Viewer {
                 raster: placed.raster,
                 interpreted: None,
                 replaceable: None,
+                behind: None,
                 revision: 0,
                 shown: None,
                 frame: None,
@@ -384,7 +403,7 @@ impl Viewer {
         }
 
         if !unread {
-            Self::interpret_arranged(open, id, &out, events);
+            Self::interpret_arranged(open, id, out.as_deref(), events);
         }
     }
 
@@ -393,18 +412,33 @@ impl Viewer {
     /// [`Self::arrange`]'s second half, and [`Self::anticipate`]'s whole: one description of what
     /// interpreting an arranged page does — its reports, its readback, its revision — so that a
     /// page interpreted ahead of the first viewport is the page the first arrangement would have
-    /// interpreted (ADR 1531). `out` is the pages a host is reading on a thread of its own, which
-    /// are left unread here because their read is already running (ADRs 2344, 2360).
+    /// interpreted (ADR 1531). `out` is the pages a host is reading on a thread of its own, where
+    /// one is: they are left unread here because their read is already running (ADRs 2344, 2360),
+    /// **and so is every page that has not been read since it came onto the screen**, which a view
+    /// moved while that read runs uncovers: the host hands those out next (ADR 10139), where
+    /// reading them here would stop the view for the length of the read. A page read before and
+    /// dropped since for its ink — an edit, a layer switched — is read here at once whatever is out,
+    /// because the ink a command changed is never left waiting behind a page nobody has seen; one
+    /// dropped for the magnification is handed out ([`Self::settle`]). And a page shown as an older
+    /// state of the document had it has its read out or next while one is out (ADR 10181), and is read
+    /// here where none is.
     pub(super) fn interpret_arranged(
         open: &mut Open,
         id: DocumentId,
-        out: &[usize],
+        out: Option<&[usize]>,
         events: &mut Vec<Event>,
     ) {
+        let mut read_one = false;
         for index in 0..open.on_screen.len() {
-            if open.on_screen[index].interpreted.is_some()
-                || out.contains(&open.on_screen[index].page)
-            {
+            let on_screen = &open.on_screen[index];
+            // An entry is made at revision zero and every read installed gives it another.
+            let left_out = out.is_some_and(|out| {
+                on_screen.revision == 0
+                    || on_screen.behind.is_some()
+                    || out.contains(&on_screen.page)
+            });
+            let read = on_screen.interpreted.is_some() && on_screen.behind.is_none();
+            if read || left_out {
                 continue;
             }
             let page = open.on_screen[index].page;
@@ -412,6 +446,10 @@ impl Viewer {
                 continue;
             };
             Self::install(open, id, index, read, events);
+            read_one = true;
+        }
+        if read_one {
+            Self::yield_to_the_memo(open);
         }
     }
 
@@ -429,14 +467,15 @@ impl Viewer {
         };
         let mut requests = Vec::new();
         let mut refusals = Vec::new();
-        // Read once, outside the loop, because it is a fact about the document rather than about
-        // one of its pages: every request this pass makes is of the same ink.
-        let ink = open.ink;
+        // Read outside the loop, because it is a fact about the document: every request this pass
+        // makes is of this ink, but for a page shown as an older state of the document had it.
+        let current = open.ink;
         for on_screen in &mut open.on_screen {
             let Some(interpreted) = on_screen.interpreted.as_ref() else {
                 continue;
             };
             let list = Arc::clone(&interpreted.list);
+            let ink = on_screen.behind.map_or(current, |behind| behind.ink);
             let target = match TargetSpec::for_page(&list, magnification, budget) {
                 Ok(target) => target,
                 // Named rather than clamped, because a page silently drawn at a scale nobody chose
@@ -458,8 +497,13 @@ impl Viewer {
             };
             on_screen.refused = None;
             let showing = on_screen.shown == Some((target, on_screen.revision));
+            // **A page shown as an older state had it is asked for one picture at a time** (ADR 10192):
+            // its next reading is no reason to give up the picture being drawn, or a page slower to
+            // draw than to read would never be seen while somebody types. Once that picture is in,
+            // this asks for the reading there is; the page as it stands takes the drawing over at once.
             let asked = on_screen.pending.as_ref().is_some_and(|pending| {
-                pending.target == target && pending.revision == on_screen.revision
+                pending.target == target
+                    && (pending.revision == on_screen.revision || on_screen.behind.is_some())
             });
             if showing || asked {
                 continue;

@@ -924,7 +924,9 @@ pub struct RenderRequest {
     /// It counts changes rather than naming them, and it is per document — `crate::open::Open`
     /// increments it in the one place that already decides what "the ink is stale" means. So the
     /// identity of a page's picture is `(document, page, ink)`: equal means the same commands,
-    /// different means a picture to throw away.
+    /// different means a picture to throw away. A page read while the document changed is asked for
+    /// under the older ink it was read under until it is read again (ADR 10181,
+    /// [`crate::Viewer::is_behind`]), so two requests made at once may carry two inks.
     ///
     /// It says nothing about the *target*: the same ink at a new magnification is the same
     /// picture at a different size, which is exactly the case [`Self::list`] is shared for.

@@ -61,6 +61,29 @@ fn a_check_box_turned_in_the_window_runs_its_action() {
     std::fs::remove_file(&path).expect("the document is removed");
 }
 
+/// A change made in a control that waits behind a page's read is not in the viewer's answer yet: the
+/// window is told, and writes nothing into that control (ADR 10192).
+#[test]
+fn a_control_whose_change_waits_is_not_written() {
+    let (mut host, path) = a_window_at("waits", RestrictionLevel::Off);
+    let index = host.control_named("name").expect("the field is placed");
+    let waits = |host: &Host| -> Vec<bool> {
+        let controls = host.controls();
+        controls.iter().map(|control| control.unanswered).collect()
+    };
+    assert!(!waits(&host).contains(&true));
+    host.state
+        .behind_the_turn
+        .push_back(Command::Edit(viewer_core::Edit::SetField {
+            field: "name".into(),
+            value: viewer_core::Entered::Text("typed".to_owned()),
+        }));
+    let waiting = waits(&host);
+    assert!(waiting[index]);
+    assert_eq!(waiting.iter().filter(|waits| **waits).count(), 1);
+    std::fs::remove_file(&path).expect("the document is removed");
+}
+
 /// A window over [`a_form`] with filling in a form at `level`.
 fn a_window_at(name: &str, level: RestrictionLevel) -> (Host, std::path::PathBuf) {
     let path = std::env::temp_dir().join(format!(

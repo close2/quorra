@@ -50,6 +50,15 @@ impl App {
         Some(self.held_under(&field, echo))
     }
 
+    /// The characters this window holds of the password being typed, for a test to read.
+    #[cfg(test)]
+    pub(crate) fn typed_password(&self, typing: Typing) -> Option<String> {
+        match self.password_held(typing)? {
+            Held::Typed(text) => Some(text),
+            Held::Unread(_) => None,
+        }
+    }
+
     /// What stands under the `echo` the password field `field` shows.
     fn held_under(&self, field: &QualifiedName, echo: String) -> Held {
         if echo.is_empty() {

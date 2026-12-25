@@ -83,6 +83,9 @@ pub(super) fn sharp_pass_cost(last_built: Option<Duration>) -> Option<Duration> 
 /// The likeliest refusal, `2 × window` past the adapter's texture side, is refused by
 /// [`QuorraWindowRenderer::layer_texture`] before the device is asked, so it is not heard either
 /// as a device complaint about the next present (ADR 4316).
+///
+/// Drawn beside the window's scene (ADR 10140), so that the view it sharpens is still a replay when
+/// the next frame of it is asked for.
 pub(super) fn draw_sharp(
     renderer: &mut QuorraWindowRenderer,
     showing: &[crate::stale::Placed],
@@ -130,7 +133,7 @@ pub(super) fn draw_sharp(
         .layer_texture("the sharpened page", width, height)
         .ok()?;
     renderer
-        .render_page_only(
+        .render_aside(
             PresentFrame {
                 width,
                 height,

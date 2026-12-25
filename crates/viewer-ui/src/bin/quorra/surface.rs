@@ -140,11 +140,9 @@ impl App {
     /// not the frame plus the bridge plus the timeline's own printing: on a page turn the tree is
     /// rebuilt and published, and that work is not the graphics device's.
     pub(crate) fn redraw_requested(&mut self) {
-        // **No frame while a turn's read is out** (ADR 2360): the arrangement then holds a page
-        // the core has not read and asked for nothing of, so a frame would put the window's
-        // ground where the page is. The window keeps the picture it last presented, and the read
-        // taken in asks for the redraw this declines.
-        if self.turning.is_some() {
+        // **No frame while a turn's read is out** (ADR 2360): the window keeps the picture it last
+        // presented, and the read taken in asks for the redraw this declines.
+        if self.withholds_frames() {
             return;
         }
         // **The clock's gate, and it is on every frame rather than only on the ones that follow
@@ -163,8 +161,11 @@ impl App {
         }
         self.cadence.serviced();
         // Before the frame rather than after it: a tick can advance the page, and a page that
-        // advanced after its frame was drawn would be one frame late for the whole slide show.
-        self.drive_the_clock();
+        // advanced after its frame was drawn would be one frame late for the whole slide show. Not
+        // while a read is out: its tick would wait behind the read, and every scroll after it.
+        if self.turning.is_none() {
+            self.drive_the_clock();
+        }
         let started = std::time::Instant::now();
         let mut stages = Stages::default();
         let outcome = self.present(&mut stages);

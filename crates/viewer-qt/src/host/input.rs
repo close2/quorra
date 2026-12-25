@@ -68,8 +68,6 @@ impl Host {
             self.say(held);
             return;
         }
-        let mode = viewer_host::Mode::of(&self.state.presenting);
-        let waiting = self.waiting();
         let held = viewer_host::Modifiers {
             shift: shift || keys::shifted_by_name(code),
             ctrl,
@@ -78,6 +76,12 @@ impl Host {
         // no toolkit button stands over one to take them (ADR 1357). A key a placed control had
         // the keyboard for never arrives: `MainWindow::keyPressEvent` keeps Enter from one.
         let page = viewer_host::Keyboard::Page;
+        if let Some(gone) = self.ready_for_the_key(stated, held, page) {
+            self.act_on(gone);
+            return;
+        }
+        let mode = viewer_host::Mode::of(&self.state.presenting);
+        let waiting = self.waiting();
         let decided = viewer_host::decide(&self.state.viewer, stated, held, mode, waiting, page);
         self.act_on(decided);
     }

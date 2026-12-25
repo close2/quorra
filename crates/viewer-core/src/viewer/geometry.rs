@@ -741,21 +741,18 @@ impl Viewer {
         self.placed_geometry(open, index)
     }
 
-    /// [`Self::geometry`], and for the page a host is reading on a thread of its own as well
-    /// ([`Self::read_out`]): that page's frame is asked for the moment its read is taken in, or
-    /// read here if the read is dropped, so the promise is kept, and a window shows what it
-    /// retains of the page where the page will be until the frame lands (ADR 2344).
+    /// [`Self::geometry`], and while a host reads on a thread of its own ([`Self::read_out`]) for
+    /// every other page of the arrangement as well, which is being read or is read next (ADR
+    /// 10155). A page's frame is asked for the moment its read is taken in, or read here if the
+    /// read is dropped, so the promise is kept, and a window shows what it retains of the page
+    /// where the page will be until the frame lands (ADR 2344).
     pub(super) fn shown_geometry(
         &self,
         open: &Open,
         id: DocumentId,
         index: usize,
     ) -> Option<PageGeometry> {
-        if self
-            .out
-            .as_ref()
-            .is_some_and(|out| out.document == id && out.pages.contains(&index))
-        {
+        if self.out.as_ref().is_some_and(|out| out.document == id) {
             return self.placed_geometry(open, index);
         }
         self.geometry(open, index)

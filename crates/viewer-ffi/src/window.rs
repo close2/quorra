@@ -60,6 +60,8 @@ mod held_tests;
 #[cfg(test)]
 mod hold_tests;
 #[cfg(test)]
+mod in_order_tests;
+#[cfg(test)]
 mod kept_pixels_tests;
 #[cfg(test)]
 mod made_again_tests;
@@ -481,15 +483,20 @@ impl Window {
             self.settle();
             return (ActKind::Nothing, 0.0);
         }
+        // The page has the keyboard: a control the caller placed over it that has it keeps its own
+        // keys, and does not pass them here.
+        let page = viewer_host::Keyboard::Page;
+        if let Some(viewer_host::Decided::Say(gone)) = self.ready_for_the_key(key, held, page) {
+            self.say(&gone);
+            self.settle();
+            return (ActKind::Nothing, 0.0);
+        }
         let mode = if self.state.presenting.full_screen() {
             viewer_host::Mode::Presenting
         } else {
             viewer_host::Mode::Reading
         };
         let waiting = self.waiting();
-        // The page has the keyboard: a control the caller placed over it that has it keeps its own
-        // keys, and does not pass them here.
-        let page = viewer_host::Keyboard::Page;
         let answer = match viewer_host::decide(&self.state.viewer, key, held, mode, waiting, page) {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));

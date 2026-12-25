@@ -131,16 +131,22 @@ impl<P> Proxies<P> {
     /// `None` where every one of them is held, and `None` for an extent of zero — a store that
     /// keeps nothing must not ask for anything, or the render thread would draw a proxy per idle
     /// turn and throw each one away.
+    ///
+    /// **Nor for a page of an older ink than another here**: a page changed while it was read stands on
+    /// the screen as it was read until it is read again (ADR 10181). [`Self::keep`] holds pictures of
+    /// one ink, so a picture of it would push the others out and each of theirs would push it out, one
+    /// at every idle turn.
     #[must_use]
     pub fn wanted(&self, pages: &[Placed]) -> Option<Placed> {
         if self.extent == 0 {
             return None;
         }
+        let newest = pages.iter().map(|placed| placed.of.ink).max();
         // A transition frame is not a picture of its page at any placement (`Depicts`), so it is
         // never the page this layer keeps.
         pages
             .iter()
-            .filter(|placed| placed.depicts == Depicts::Page)
+            .filter(|placed| placed.depicts == Depicts::Page && Some(placed.of.ink) == newest)
             .find(|placed| !self.held.iter().any(|held| held.of == placed.of))
             .cloned()
     }

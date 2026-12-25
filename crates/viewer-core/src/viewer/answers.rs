@@ -274,9 +274,12 @@ impl Viewer {
             // host that showed the first for the second would be reassuring a person about a
             // page it has not looked at. `Answer::None` stays what it is for every question here
             // — no document is focused.
+            // Not of a page shown as an older state of the document had it (ADR 10181): nothing of the
+            // page as it stands has been read, and its counts come with the read that is out.
             Query::Readback => Answer::Readback(
                 open.on_screen
                     .iter()
+                    .filter(|on_screen| on_screen.behind.is_none())
                     .filter_map(|on_screen| {
                         Some(PageReadback {
                             page: on_screen.page,
@@ -285,7 +288,7 @@ impl Viewer {
                     })
                     .collect(),
             ),
-            // The same population and the same empty list as `Readback`, for its reason.
+            // The same empty list as `Readback`, for its reason.
             Query::Text => Answer::Text(
                 open.on_screen
                     .iter()

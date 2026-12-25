@@ -1,5 +1,5 @@
-//! The next page read while the reader looks at this one, and the page just left kept
-//! (`doc/questions/A1203`, ADRs 4227 and 4228).
+//! The next page read while the reader looks at this one, and the pages left kept
+//! (`doc/questions/A1203`, ADRs 4227, 4228 and 10138).
 //!
 //! Every expectation is one of the owner's conditions for the read ahead, or the rule that a page
 //! kept off the screen draws exactly what reading it again would — no clause decides either,
@@ -27,7 +27,11 @@ const FILLS: usize = 3_000;
 
 /// Four pages, each `FILLS` rectangle fills of its own grey.
 fn four_pages() -> Vec<u8> {
-    let pages = 4_usize;
+    pages_of(4)
+}
+
+/// `pages` pages, each `FILLS` rectangle fills of its own grey.
+fn pages_of(pages: usize) -> Vec<u8> {
     let mut objects = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         format!(
@@ -337,4 +341,71 @@ fn a_cancelled_read_ahead_is_dropped() {
     let read = ahead.read();
     assert!(read.cancelled());
     assert!(!viewer.read_ahead_done(read));
+}
+
+/// A viewer showing Table 29's `OneColumn` of `pages` pages from the top, presented.
+fn presenting_a_column(pages: usize) -> Viewer {
+    let mut viewer = Viewer::new(600, 800, 1.0);
+    let opened: Vec<Event> = viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: pages_of(pages).into(),
+            password: None,
+            fragment: None,
+        })
+        .collect();
+    present_all(&mut viewer, &opened);
+    let arranged: Vec<Event> = viewer
+        .handle(Command::Layout(
+            pdf_model::viewer_preferences::PageLayout::OneColumn,
+        ))
+        .collect();
+    present_all(&mut viewer, &arranged);
+    viewer
+}
+
+/// Scrolls by `dy` `ticks` times, presenting what each asks for, and answers how many of the
+/// ticks interpreted a page.
+fn ticks_that_read(viewer: &mut Viewer, dy: f32, ticks: usize) -> usize {
+    (0..ticks)
+        .filter(|_| {
+            let (events, operators) = watched(viewer, Command::Scroll { dx: 0.0, dy });
+            present_all(viewer, &events);
+            operators > 0
+        })
+        .count()
+}
+
+/// A column scrolled to its end and back reads no page again on the way back, while the memo's
+/// budget has room for the pages left (ADR 10138). The way down is the control: each page after
+/// the first is read on the tick that uncovers it.
+#[test]
+fn a_scroll_back_over_pages_left_reads_none_of_them_again() {
+    let mut viewer = presenting_a_column(12);
+    assert_eq!(ticks_that_read(&mut viewer, 100.0, 90), 11, "the way down");
+    assert_eq!(ticks_that_read(&mut viewer, -100.0, 90), 0, "the way back");
+}
+
+/// The pages left go with the ink they were read under, all of them, and not only the last
+/// (ADR 10138): nothing kept from before a change is drawn after it.
+#[test]
+fn a_change_of_ink_drops_every_page_left() {
+    let mut viewer = presenting_a_column(6);
+    ticks_that_read(&mut viewer, 100.0, 45);
+    let changed: Vec<Event> = viewer.handle(Command::Separations(true)).collect();
+    present_all(&mut viewer, &changed);
+    assert!(
+        ticks_that_read(&mut viewer, -100.0, 45) >= 4,
+        "a page kept under the old ink was drawn"
+    );
+}
+
+/// A memo budget of zero keeps none of the pages left, so the way back reads them as the way
+/// down did.
+#[test]
+fn a_memo_budget_of_zero_keeps_none_of_the_pages_left() {
+    let mut viewer = presenting_a_column(6);
+    viewer.handle(Command::MemoBudget(0)).for_each(drop);
+    assert_eq!(ticks_that_read(&mut viewer, 100.0, 45), 5, "the way down");
+    assert_eq!(ticks_that_read(&mut viewer, -100.0, 45), 5, "the way back");
 }

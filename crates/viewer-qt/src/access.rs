@@ -240,7 +240,7 @@ impl Host {
                 // `Edit::Turn` `Host::toggle_control` sends, decided by the same function (ADRs 0630,
                 // 10147).
                 Act::Click { at } => {
-                    if !self.click_page(at) {
+                    if self.ready_for_the_click(at) && !self.click_page(at) {
                         self.dispatch(Command::Pointer {
                             at,
                             action: PointerAction::Pressed,

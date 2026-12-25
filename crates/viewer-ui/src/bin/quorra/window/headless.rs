@@ -51,6 +51,8 @@ mod closing;
 mod the_panel_of_the_document_in_front;
 #[path = "headless/two_questions.rs"]
 mod two_questions;
+#[path = "headless/typed_during_a_read.rs"]
+mod typed_during_a_read;
 #[path = "headless/typing_and_its_field.rs"]
 mod typing_and_its_field;
 #[path = "headless/what_waits.rs"]

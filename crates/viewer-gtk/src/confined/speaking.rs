@@ -102,6 +102,8 @@ impl ConfinedWindow {
                 width,
                 height,
                 place: self.heard.place_of(*page),
+                // The worker answers an exchange once its pages are read, so none is ever unread.
+                read: 0,
             };
             let origin = self.origin();
             // The reading was asked for before the worker had said where the page would be, and the

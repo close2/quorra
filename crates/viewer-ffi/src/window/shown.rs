@@ -268,6 +268,7 @@ impl Window {
             self.say(&said);
         }
         if let viewer_host::Clicked::Toggles { name, entered, .. } = clicked {
+            self.catch_up();
             self.dispatch(viewer_host::form::turned(
                 annotation,
                 name.qualified,

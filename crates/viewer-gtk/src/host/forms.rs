@@ -10,6 +10,7 @@ use crate::controls::FieldChange;
 use pdf_model::view::QualifiedName;
 use viewer_host::ControlFit;
 use viewer_host::form::Remake;
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::trace::Topic;
 
 use crate::controls;
@@ -98,8 +99,8 @@ impl Host {
             &self.placed,
             fields,
             (scale, focused.as_ref()),
-            // The viewer is in this process, so its answer holds every change made here.
-            &[],
+            // What waits behind a page's read is not in the viewer's answer yet (ADR 10192).
+            &viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn),
             &self.suppress,
             |widget, (x, y)| fixed.move_(widget, x, y),
         );
@@ -239,6 +240,7 @@ impl Host {
                     value,
                 } => {
                     let at = host.on_a_control.clicked();
+                    host.catch_up();
                     host.dispatch(viewer_host::form::turned(annotation, field, value, at));
                 }
                 // The button keeps its value, and was clicked all the same: what its press and its

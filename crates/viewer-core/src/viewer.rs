@@ -1781,47 +1781,63 @@ mod tests {
         assert_eq!(asked(&events), expected);
     }
 
-    /// A read out that comes back to a view changed while it ran is dropped, and the page is then
-    /// read by the viewer under the view as it stands — the same page a turn handled whole after
-    /// the change asks for (ADR 2344). Planted: with the view's check taken out of
-    /// `Viewer::anticipated`, the stale read is installed and the page is not read again.
+    /// A read out that comes back to a view changed while it ran is shown as it was read, under the
+    /// ink it was read under, and the page is handed out once more and then asked for under the view
+    /// as it stands (ADR 10181). Planted: with the reading installed as the present one, nothing is
+    /// handed out a second time; with it dropped, nothing is asked for after the first read.
     #[test]
-    fn a_read_out_under_a_view_changed_since_is_dropped_and_read_again() {
+    fn a_read_out_under_a_view_changed_since_is_shown_and_the_page_read_again() {
+        let inks = |events: &[crate::Event]| -> Vec<(usize, u64)> {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    crate::Event::NeedsRender(request) => Some((request.page, request.ink)),
+                    _ => None,
+                })
+                .collect()
+        };
         let mut viewer = showing_page_one();
         viewer
             .handle_unread(Command::GoTo(crate::PageTarget::Next))
             .for_each(drop);
-        let read_out = viewer
+        let first = viewer
             .read_out((300, 200), 1.0)
-            .expect("the page the turn brought on is handed out");
-        let read = read_out.read(&pdf_model::progress::Parts::new());
+            .expect("the page the turn brought on is handed out")
+            .read(&pdf_model::progress::Parts::new());
+        let ink = |viewer: &Viewer| {
+            viewer
+                .documents
+                .get(&DocumentId(1))
+                .expect("the document is open")
+                .ink
+        };
+        let read_under = ink(&viewer);
         viewer
             .handle(Command::Delegate(
                 pdf_model::view::WidgetAppearances::Delegated,
             ))
             .for_each(drop);
-        let revision = viewer
-            .documents
-            .get(&DocumentId(1))
-            .map(|open| open.revision);
-        let mut events: Vec<crate::Event> = viewer.anticipated(read, None).collect();
+        let now = ink(&viewer);
+        assert_ne!(read_under, now, "the command changed the ink");
+
+        let mut events: Vec<crate::Event> = viewer.anticipated(first, None).collect();
+        assert!(viewer.is_behind(1) && viewer.awaits_a_read());
+        let second = viewer
+            .read_out((300, 200), 1.0)
+            .expect("a page behind is handed out once more");
+        assert_eq!((second.page(), second.pages()), (1, 1));
         events.extend(viewer.read_the_rest());
         assert_eq!(
-            asked(&events)
-                .iter()
-                .map(|&(page, ..)| page)
-                .collect::<Vec<_>>(),
-            [1],
-            "page two is read again and asked for once"
+            inks(&events),
+            [(1, read_under)],
+            "page two is shown as it was read"
         );
-        assert_eq!(
-            viewer
-                .documents
-                .get(&DocumentId(1))
-                .map(|open| open.revision),
-            revision.map(|revision| revision.saturating_add(1)),
-            "by one interpretation under the changed view, not by the stale read"
-        );
+
+        let second = second.read(&pdf_model::progress::Parts::new());
+        let mut events: Vec<crate::Event> = viewer.anticipated(second, None).collect();
+        events.extend(viewer.read_the_rest());
+        assert_eq!(inks(&events), [(1, now)], "and then as it stands");
+        assert!(!viewer.is_behind(1) && !viewer.awaits_a_read());
     }
 
     /// A page interpreted ahead under a host's delegated widgets is the page the first `Resize`

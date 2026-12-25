@@ -4,6 +4,7 @@
 use viewer_core::{Answer, Command, Entered, FormField, PointerAction, Query};
 use viewer_host::ControlFit;
 use viewer_host::form::{Built, ControlKind, control_kind};
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::trace::Topic;
 
 use crate::bridge::ffi::{QtControl, QtMeasure, QtQuad};
@@ -239,6 +240,7 @@ impl Host {
         }
         match clicked {
             viewer_host::Clicked::Toggles { name, entered, .. } => {
+                self.catch_up();
                 self.dispatch(viewer_host::form::turned(
                     annotation,
                     name.qualified,
@@ -380,6 +382,7 @@ impl Host {
     /// Every control the page's form wants.
     pub(crate) fn controls(&self) -> Vec<QtControl> {
         let mut controls = Vec::with_capacity(self.placed.len());
+        let unanswered = viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn);
         for (placed, (field, widget)) in self.placed.iter().zip(self.widgets()) {
             let (x, y, width, height) = viewer_host::bounds(widget.quad);
             let (kind, max_len, multi, editable) = describe_kind(&placed.kind);
@@ -401,6 +404,7 @@ impl Host {
                         .map_or_else(String::new, |shown| shown.text.clone())
                 }),
                 obscured: field.value.as_ref().is_some_and(|shown| shown.obscured),
+                unanswered: unanswered.contains(&field.name.qualified),
                 read_only: field.read_only,
                 on: widget.on || (on_by_value(&placed.kind) && widget.on_state.is_none()),
                 max_len,

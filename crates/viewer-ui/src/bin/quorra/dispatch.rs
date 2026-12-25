@@ -48,7 +48,15 @@ impl App {
         let certain = viewer_host::loading::turns_whatever_it_meets(&command);
         let mut events: Vec<Event> = self.viewer.handle_unread(command).collect();
         let turned = certain || viewer_host::loading::turned(&events);
-        if !turned && !uncovering {
+        // A read put off for one round of the loop's other work stays put off while that work is done,
+        // of which this is some, unless it brought on a page nobody has seen (ADR 10192).
+        if !turned && self.viewer.puts_off_a_read() && !self.viewer.awaits_a_first_read() {
+            events.extend(self.viewer.read_the_rest());
+            return events;
+        }
+        // A page uncovered while this command waited behind a read is handed out here too, whatever
+        // the command did (ADR 10155).
+        if !turned && !uncovering && !self.viewer.awaits_a_read() {
             events.extend(self.viewer.read_the_rest());
             return events;
         }
@@ -70,12 +78,8 @@ impl App {
             );
             // The thread wakes the loop when the read ends, which is when `about_to_wait` takes
             // it in; a loop with no proxy yet has no window to turn a page in.
-            let waker = self.waker.clone();
-            self.turning = Some(ahead.read_out(read_out, move || {
-                if let Some(waker) = waker {
-                    let _ = waker.send_event(());
-                }
-            }));
+            self.hand_out(ahead, read_out);
+            self.moved_beside_the_read = uncovering || !turned;
             return events;
         }
         events.extend(ahead.anticipate(&mut self.viewer));
@@ -88,28 +92,102 @@ impl App {
         events
     }
 
+    /// Runs `read_out` on a thread of its own, the page drawn beside it in `ahead`, whose end wakes
+    /// the loop.
+    fn hand_out(&mut self, ahead: viewer_host::Ahead, read_out: viewer_core::ReadOut) {
+        let waker = self.waker.clone();
+        self.turning = Some(ahead.read_out(read_out, move || {
+            if let Some(waker) = waker {
+                let _ = waker.send_event(());
+            }
+        }));
+    }
+
     /// Takes in a turn's read once it has ended — [`Self::turn`]'s second half — answers what it
     /// raised, and hands on the commands that waited for it (ADR 2344). The drawing it was drawn
     /// beside goes to the renderer first, so that the request the read raises is finished from it.
+    /// Pages the view uncovered while it ran go out in the next read (ADR 10139).
     pub(crate) fn take_the_turn(&mut self) {
-        if !self
+        if self
             .turning
             .as_ref()
             .is_some_and(viewer_host::loading::Turning::ended)
         {
+            self.land_the_turn();
+        }
+    }
+
+    /// Carries out whatever waits that an edit would wait behind, by taking in the reads that hold it
+    /// up here and now ([`viewer_host::loading::holds_an_edit_up`]).
+    ///
+    /// **This window keeps no text of its own**: a key or a choice is made into an edit out of the
+    /// value the viewer answers with (ADR 0197), so an edit made while another waits would be made out
+    /// of the value before it and undo it (ADR 10181). It costs a person who followed a link or
+    /// clicked behind a turn, and then types, the rest of the reads: the window stands still for as
+    /// long as they take. An edit behind a turn or a scroll waits for nothing and never comes here.
+    pub(crate) fn catch_up_before_an_edit(&mut self) {
+        while self.turning.is_some()
+            && viewer_host::loading::holds_an_edit_up(&self.behind_the_turn)
+        {
+            self.land_the_turn();
+        }
+    }
+
+    /// Carries out everything that waits behind a read, by taking the reads in here and now: for a press
+    /// or a key that is made into a command out of what the viewer holds and what stands on the page
+    /// ([`viewer_host::in_order`]).
+    pub(crate) fn catch_up(&mut self) {
+        while self.turning.is_some() && !self.behind_the_turn.is_empty() {
+            self.land_the_turn();
+        }
+    }
+
+    /// Hands out the read [`Self::land_the_turn`] put off, now that the loop has done one round of its
+    /// other work: a step of a search, a script's timer, a question's deadline, the next document (ADR
+    /// 10192).
+    pub(crate) fn hand_out_what_was_put_off(&mut self) {
+        if self.turning.is_some() || !self.viewer.puts_off_a_read() {
             return;
         }
+        let window = self.window_now();
+        let (events, next) = viewer_host::loading::read_again(&mut self.viewer, window);
+        self.hand_on(next);
+        let mut queue = VecDeque::new();
+        for event in events {
+            self.react(event, &mut queue);
+        }
+        self.pump(queue);
+    }
+
+    /// Runs the next read, where there is one, on a thread of its own. What is on the screen has been
+    /// read, and goes up beside it.
+    fn hand_on(&mut self, next: Option<viewer_core::ReadOut>) {
+        if let (Some(next), Some(window)) = (next, self.window_now()) {
+            let ahead = crate::drawing_ahead();
+            ahead.window_is(window);
+            self.hand_out(ahead, next);
+            self.moved_beside_the_read = true;
+        }
+    }
+
+    /// [`Self::take_the_turn`] for a read whose end is waited for where it has not come.
+    fn land_the_turn(&mut self) {
         let Some(turning) = self.turning.take() else {
             return;
         };
         let (page, read) = (turning.page(), turning.since());
         let (mut events, ahead) = turning.land(&mut self.viewer);
-        events.extend(self.viewer.read_the_rest());
+        let window = self.window_now();
+        let waiting = self.behind_the_turn.front();
+        // This loop always has other work: it does nothing but frames while a read is out.
+        let (asked, next) = viewer_host::loading::read_on(&mut self.viewer, window, waiting, true);
+        events.extend(asked);
         if let Some(window) = self.device_window() {
             window.draw_ahead(ahead);
         } else if let Some(composer) = self.composer() {
             composer.draw_ahead(ahead);
         }
+        self.hand_on(next);
         self.trace.say(
             Topic::Frames,
             format_args!(
@@ -130,8 +208,31 @@ impl App {
         }
         queue.extend(std::mem::take(&mut self.behind_the_turn));
         self.pump(queue);
+        self.mind_the_keyboard();
         // The frames held back while the read was out (`App::redraw_requested`).
         self.redraw();
+    }
+
+    /// Whether this window puts up no frame for now, because a read is out and what is on the
+    /// screen has not been read (ADRs 2360, 10139).
+    ///
+    /// **A turn's frame waits for its page, and a moved view's does not.** A frame drawn in the
+    /// middle of a turn would put the window's ground where the page is, so the picture last
+    /// presented stays; a person scrolling or zooming is looking at the pages that are read, which
+    /// go on moving, and the ground stands only where a page has still to be read. Where the view
+    /// has left every page that is read, the last picture stays there too.
+    ///
+    /// **And no frame goes up over a page that has lost its reading** (ADR 10155): a zoom takes it
+    /// from a page whose marks the magnification places or whose layers it switches, and what this
+    /// window holds of the page is then the old marks at the old size. The last picture is that
+    /// page as it was, whole, until the page is read again.
+    pub(crate) fn withholds_frames(&self) -> bool {
+        self.turning.is_some()
+            && !(self.moved_beside_the_read
+                && viewer_host::loading::draws_beside_the_read(
+                    &self.viewer,
+                    &self.requests.iter().map(|request| request.page),
+                ))
     }
 
     /// Reads the page after this one on a thread of its own while the window rests, and takes in
@@ -265,15 +366,15 @@ impl App {
     pub(crate) fn pump(&mut self, mut queue: VecDeque<Command>) {
         while let Some(command) = queue.pop_front() {
             // **A second turn waits for the first turn's read, and every command after it**, in
-            // order (ADR 2344): the core cannot stop a read part-way, so two reads handed out
-            // would read two pages at once on the same cores, and a command let past a turn that
-            // waits would be handled before it. A tick waits as a turn does, because §12.4.4.1's
-            // `/Dur` turns the page inside one (ADR 2360). Before the clock below, which is read
-            // for the command when it is handled.
+            // order (ADR 2344), and a scroll, zoom or resize does not (ADR 10139), nor an edit behind
+            // a view that waits (ADR 10181):
+            // `viewer_host::loading::waits` is the rule, once for this window and the toolkits'. A
+            // tick waits as a turn does, because §12.4.4.1's `/Dur` turns the page inside one (ADR
+            // 2360). Before the clock below, which is read for the command when it is handled.
             // A preparation whose document this closes or replaces is stopped (ADR 6845).
             viewer_host::Preparing::forget_if_superseded(&mut self.preparing, &command);
-            let turn = viewer_host::loading::may_turn(&command);
-            if self.turning.is_some() && (turn || !self.behind_the_turn.is_empty()) {
+            let out = self.turning.is_some();
+            if out && viewer_host::loading::waits(&command, &self.viewer, &self.behind_the_turn) {
                 if self.trace.on(Topic::Events) {
                     self.trace.say(
                         Topic::Events,
@@ -288,6 +389,12 @@ impl App {
                 }
                 self.behind_the_turn.push_back(command);
                 continue;
+            }
+            // A page turned takes the keyboard out of the field it is in (ADR 7939), here and not
+            // where the key was pressed: until a turn that waits is made the field is on the screen
+            // and typed into.
+            if matches!(command, Command::GoTo(_) | Command::History(_)) {
+                self.leave_field(None);
             }
             // Table 166's `/M` is what §7.5.6's update writes it into, so the clock is read on
             // the way there rather than kept. Which command that is is
@@ -335,7 +442,10 @@ impl App {
                 command.bare(),
                 Command::Supply { .. } | Command::SupplyFor { .. }
             );
-            let events: Vec<Event> = if turn {
+            // While a read is out no second one is handed out, so what comes past the test above
+            // is handled whole and what it uncovers waits for `Self::take_the_turn`.
+            self.moved_beside_the_read |= out && viewer_host::loading::uncovers(&command);
+            let events: Vec<Event> = if !out && viewer_host::loading::may_turn(&command) {
                 self.turn(command)
             } else {
                 self.viewer.handle(command).collect()

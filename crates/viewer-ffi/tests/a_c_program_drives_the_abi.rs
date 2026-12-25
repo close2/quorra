@@ -490,8 +490,9 @@ fn what_it_printed(said: &str) {
          sentence(s): Table 240 bit 11's ExclNonUserAnnots shall be used only when",
         // A page past `MAX_PIXELS` under `QUORRA_OVERSIZE_LISTED`: asked for whole at 40 logical
         // pixels per unit rather than refused, and drawn as a window of the viewport grown by a
-        // quarter on each side — 1200 x 1500 and the pixel either span reaches into.
-        "oversize: page 2 is 23812x33676, a window 1201x1501 at ",
+        // quarter on each side — 1200 x 1500, and no pixel more, since the page stands on a whole
+        // one (ADR 10141).
+        "oversize: page 2 is 23812x33676, a window 1200x1500 at ",
         // And what the window's draw declined handed back, which for this page is nothing
         // (ADR 2316); `session`'s own test draws a window that declines a mark.
         "oversize: what the window declined, told: 0 event(s)",

@@ -1526,6 +1526,29 @@ fn a_picture_of_superseded_ink_leaves_the_store_when_the_next_one_arrives() {
     assert_eq!(proxies.placements(&alone(&edited, 1.0)).len(), 1);
 }
 
+/// Two pages of two inks beside each other, one of them read before a change (ADR 10181): the store
+/// wants the page of the newer ink and then nothing, whichever comes first in the arrangement.
+#[test]
+fn a_page_of_an_older_ink_beside_a_newer_one_is_not_wanted() {
+    let (older, other) = (page(), page());
+    let newer = other.after_an_edit();
+    let both = [alone(&older, 1.0), alone(&newer, 1.0)];
+    for arrangement in [
+        both.concat(),
+        both.iter().rev().flatten().cloned().collect(),
+    ] {
+        let mut proxies = Proxies::new(2);
+        let wanted = proxies.wanted(&arrangement).expect("the newer page");
+        assert_eq!(wanted.of, newer.of);
+        proxies.keep(Retained {
+            of: wanted.of,
+            target: super::proxy_target(&wanted.list).expect("a page with an extent"),
+            pixels: 9,
+        });
+        assert!(proxies.wanted(&arrangement).is_none(), "and no other");
+    }
+}
+
 /// **Rule 4, on one surface and on one surface only** (ADR 0391 deleted it, ADR 0457 restored
 /// it for the processor's window, ADR 0461 re-derived it once that window had a composing
 /// thread). A resample there runs on the presenting thread beside the frame it stands in for,

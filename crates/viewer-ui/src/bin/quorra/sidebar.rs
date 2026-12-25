@@ -388,7 +388,12 @@ impl App {
             Some(Hit::Extract(name)) => self.dispatch(Command::Extract { name }),
             // §8.11.2.2: switching a group re-decides what the page draws, so this goes to the
             // core and comes back as a render rather than as a repaint of the panel.
-            Some(Hit::SetGroup { group, on }) => self.dispatch(Command::SetGroup { group, on }),
+            // What waits behind a read is done first, so that the next click is on the switch as this
+            // one leaves it (ADR 10192).
+            Some(Hit::SetGroup { group, on }) => {
+                self.catch_up();
+                self.dispatch(Command::SetGroup { group, on });
+            }
             // §12.3.4: a click on a page's miniature shows that page. A page index rather than
             // a destination — the thumbnail *is* the page, so there is nothing to resolve.
             Some(Hit::GoTo(page)) => self.dispatch(Command::GoTo(PageTarget::Index(page))),
@@ -484,6 +489,7 @@ impl App {
                 if self.typing.is_some_and(Typing::is_a_field_unfocused) {
                     self.leave_field(None);
                     self.typing = None;
+                    self.obscured = None;
                 }
                 self.dispatch(Command::Scroll { dx: across, dy: by });
             }

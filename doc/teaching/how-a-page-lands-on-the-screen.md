@@ -662,7 +662,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    `crates/viewer-core/src/viewer/anticipation.rs`), and so is a page a window's command brings
    onto the screen unread — a turn, a link followed, or a scroll, zoom or resize that uncovers it
    — which the window handles with `handle_unread` and whose read `Viewer::read_out` hands to a
-   thread the window spawns (ADRs 2344, 8342, 8365). `first_read` always reaches
+   thread the window spawns (ADRs 2344, 8342, 8365). A turn then waits for that read; a scroll, a
+   zoom or a resize goes on moving the pages already read, and reads nothing itself
+   (`crates/viewer-host/src/loading.rs`'s `waits`, ADR 10139). `first_read` always reaches
    `pdf_model::content::interpret_replaceable`, stage 3, and `interpret_to_draw` does wherever the
    page has no replacement to start from; where it has one, `pdf_model::content::replace` starts
    from it.

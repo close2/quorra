@@ -9,7 +9,7 @@ use crate::app::App;
 
 /// The window on a form of `objects`, whose 1 is the catalogue naming `fields` and whose 2 is the
 /// page tree of `pages`.
-fn form(name: &str, fields: &str, pages: (&str, usize), objects: &[&str]) -> App {
+pub(super) fn form(name: &str, fields: &str, pages: (&str, usize), objects: &[&str]) -> App {
     let document = temporary(name);
     let catalogue = format!(
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [{fields}] {} >> >>",
@@ -26,21 +26,22 @@ fn form(name: &str, fields: &str, pages: (&str, usize), objects: &[&str]) -> App
 }
 
 /// A press and its release at a point of page one's own space.
-fn press(app: &mut App, x: f32, y: f32) {
+pub(super) fn press(app: &mut App, x: f32, y: f32) {
     let point = at(app, x, y);
     app.click_page(point, ElementState::Pressed);
     app.click_page(point, ElementState::Released);
 }
 
 /// `text`, one key at a time.
-fn type_in(app: &mut App, text: &str) {
+pub(super) fn type_in(app: &mut App, text: &str) {
     for character in text.chars() {
         let mut typed = [0; 4];
         app.pressed(&Key::Character(character.encode_utf8(&mut typed)));
     }
 }
 
-const TEXT: &str = "/Type /Annot /Subtype /Widget /FT /Tx /DA (/Helv 12 Tf 0 g)";
+/// What the text fields here share.
+pub(super) const TEXT: &str = "/Type /Annot /Subtype /Widget /FT /Tx /DA (/Helv 12 Tf 0 g)";
 
 /// ISO 32000-2 Table 197, `/Bl`: "An action that shall be performed when the annotation loses the
 /// input focus" — which is where the core commits the field. A page turned by a key takes the

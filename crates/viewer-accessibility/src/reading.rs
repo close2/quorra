@@ -29,7 +29,7 @@ use viewer_core::{Answer, Query};
 use viewer_host::answering::Answering;
 
 /// What decides whether the tree already published is still the right one: the page, the viewport,
-/// and where the page is in it.
+/// where the page is in it, and how far the pages on the screen have been read.
 ///
 /// **Every place in the tree is in the viewport's own pixels**, and an assistive technology's click
 /// is answered from the tree last published ([`crate::Act`]). So a page that moved or changed its
@@ -41,6 +41,12 @@ use viewer_host::answering::Answering;
 /// deliberate: under Table 29's continuous arrangements the set of pages showing changes exactly
 /// when the current page does, because `viewer_core::layout` derives one from the other. Its place
 /// answers for the others' too: they are laid out from one origin and one magnification.
+///
+/// A page can be on the screen before it is read — its read runs on a thread of its own while the
+/// view stands or moves (ADRs 2344, 10139) — and a tree published then says nothing of it. It can
+/// also be shown as an older state of the document had it until it is read once more (ADR 10181).
+/// The page read is the same page in the same place, so how far each has been read is what
+/// publishes it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Showing {
     /// The page a person is on, zero-based.
@@ -52,6 +58,9 @@ pub struct Showing {
     /// The current page's place in the viewport, `[x0, y0, x1, y1]` in device pixels, or `None`
     /// where the viewer does not say — a page whose size is not read yet.
     pub place: Option<[f32; 4]>,
+    /// How many of the pages on the screen have been read, and how many as they stand: the sum of the
+    /// two, which only a page read further moves while the page and its place are the same.
+    pub read: usize,
 }
 
 impl Showing {
@@ -67,10 +76,26 @@ impl Showing {
                 width,
                 height,
                 place: placed(viewer, index),
+                read: read_so_far(viewer),
             }),
             _ => None,
         }
     }
+}
+
+/// How far the pages on the screen have been read, for [`Showing::read`]: one for a page with a
+/// reading, which has reports, and one more for a reading of the page as it stands, which has its
+/// readback counted.
+fn read_so_far(viewer: &dyn Answering) -> usize {
+    let shown = match viewer.query(Query::Reports) {
+        Answer::Reports(reports) => reports.len(),
+        _ => 0,
+    };
+    let standing = match viewer.query(Query::Readback) {
+        Answer::Readback(pages) => pages.len(),
+        _ => 0,
+    };
+    shown.saturating_add(standing)
 }
 
 /// One page of a [`Reading`], owning what the borrowed [`crate::PageView`] points at.

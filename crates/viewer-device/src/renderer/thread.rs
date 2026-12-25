@@ -164,10 +164,6 @@ fn draw_until_told_to_stop(
     // will, which is the same reading the event thread makes for rule 5's prediction
     // (`quorra::surface`'s `adopt`, ADR 0384).
     let mut last_built: Option<Duration> = None;
-    // The chrome lane needs a target of its own even where there is no chrome, so one scratch
-    // texture is kept for whatever size the proxies are and remade when a page of another shape
-    // arrives. One allocation per page shape rather than one per proxy.
-    let mut scratch: Option<(u32, u32, wgpu::Texture)> = None;
     // The pages whose whole-page picture the device would not draw, which are not asked for again
     // (ADR 1821). `draw_whole_page`'s silence stays: a proxy is a picture nobody asked for. What
     // changes is that its refusal stops being paid once per frame — on a page the device refuses
@@ -368,12 +364,7 @@ fn draw_until_told_to_stop(
         match retain_one(
             &mut renderer,
             (&showing, &on_the_processor),
-            (
-                &mut proxies,
-                &mut no_proxy,
-                &mut scratch,
-                &mut refused_lanes,
-            ),
+            (&mut proxies, &mut no_proxy, &mut refused_lanes),
             idle,
             jobs,
             done,
@@ -389,12 +380,11 @@ fn draw_until_told_to_stop(
         // **The idle build, last** (ADR 2134): a window opened zoomed culled the lines its first
         // frame did not show, so every step from it would walk them all again; the page walked once
         // more at the view it was left at, culling none, while nobody waits, is what the next step
-        // keeps its lines from (ADR 2056). Last because every picture above is drawn through the
-        // same scene — the sharp pass at twice the view, a whole page small — and would put its own
-        // encode in the build's place. It cannot be taken back once begun, so it waits out the
-        // frame it repeats first, the sharp pass's rent-or-buy bound (ADR 1289), and a job arriving
-        // in that time is drawn instead. Never before the first frame: only a frame the device drew
-        // asks for it.
+        // keeps its lines from (ADR 2056). Last because every picture above stands in for a view
+        // the person may ask for next and costs less than this does. It cannot be taken back once
+        // begun, so it waits out the frame it repeats first, the sharp pass's rent-or-buy bound
+        // (ADR 1289), and a job arriving in that time is drawn instead. Never before the first
+        // frame: only a frame the device drew asks for it.
         if let Some((stillness, lane)) = whole_due.take() {
             match jobs.recv_timeout(stillness) {
                 Ok(job) => {
@@ -700,6 +690,52 @@ mod tests {
             at_end,
             super::super::gpu_lock_hook::held(&device),
             "device memory was freed after the device's lifetime section ended"
+        );
+    }
+
+    /// **The first frame after a rest replays** (ADR 10140): the thread draws the page small, and
+    /// the view at twice its size where the machine affords it, while nobody waits; and the frame
+    /// that ends the rest is of a page neither of them touched.
+    #[test]
+    fn the_frame_after_a_rest_replays_the_page() {
+        super::super::gpu_lock_hook::install();
+        let Ok(renderer) = QuorraWindowRenderer::new_headless() else {
+            panic!("no adapter for raster — this test does not skip");
+        };
+        let idle = Idle {
+            proxy_pages: 4,
+            supersample: 2,
+            coverage: crate::lane::CoverageChoice::Fixed(raster_gpu::Coverage::Compute),
+            interrupt: Arc::default(),
+            closing: Arc::default(),
+        };
+        let link = spawn(renderer, idle, None).expect("this machine starts the render thread");
+        let list = lines();
+        let next = || match link.done.recv_timeout(Duration::from_mins(2)) {
+            Ok(finished) => finished,
+            Err(error) => panic!("nothing came back: {error}"),
+        };
+        assert!(link.jobs.send(job(placed(&list, 1.0))).is_ok());
+        // The page small is the idle turn's last picture: the sharp pass goes before it.
+        let mut drawn = false;
+        loop {
+            match next() {
+                Finished::Frame(first) => drawn = first.device_drew.is_some(),
+                Finished::Page(_) => break,
+                _ => {}
+            }
+        }
+        assert!(drawn, "the device drew the first frame");
+        assert!(link.jobs.send(job(placed(&list, 1.0))).is_ok());
+        let after = loop {
+            if let Finished::Frame(after) = next() {
+                break after;
+            }
+        };
+        assert_eq!(
+            after.cost.encode_source,
+            Some(raster_gpu::EncodeSource::Replayed),
+            "the page did not change while nobody waited"
         );
     }
 

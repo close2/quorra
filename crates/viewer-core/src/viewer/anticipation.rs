@@ -11,6 +11,7 @@ use crate::RenderRequest;
 use crate::command::Command;
 use crate::event::Event;
 use crate::open::Open;
+use crate::open::kept::KeptPage;
 
 impl Viewer {
     /// What the focused document still has to read that page one does not need, for a host to
@@ -91,6 +92,7 @@ impl Viewer {
                     raster: (0, 0),
                     interpreted: None,
                     replaceable: None,
+                    behind: None,
                     revision: 0,
                     shown: None,
                     frame: None,
@@ -99,7 +101,7 @@ impl Viewer {
                 });
                 open.on_screen.sort_by_key(|on_screen| on_screen.page);
             }
-            Self::interpret_arranged(open, id, &[], &mut events);
+            Self::interpret_arranged(open, id, None, &mut events);
         }
         events.into_iter()
     }
@@ -125,10 +127,11 @@ impl Viewer {
     /// [`Self::anticipating`]'s set-up, with every other unread page of the arrangement named
     /// beside the read where `more` admits them — [`Self::read_out`]'s, for a turn that brings on
     /// more than one page (ADR 2360). Where `more` admits them and the page stands interpreted,
-    /// the first unread page of the arrangement is the read (ADR 8365). `None` where nothing is
-    /// unread, where the read's page or another unread page holds a replacement (its read is
-    /// `crate::open::interpret`'s, not the first read), or where other pages are unread and `more`
-    /// is false.
+    /// the first unread page of the arrangement is the read (ADR 8365), and where none is unread,
+    /// the pages shown as an older state of the document had them (ADR 10181): those have a picture
+    /// and an unread one has none. `None` where nothing is to be read, where the read's page or
+    /// another unread page holds a replacement (its read is `crate::open::interpret`'s, not the
+    /// first read), or where other pages are unread and `more` is false.
     fn set_up_the_read(
         &mut self,
         more: bool,
@@ -150,6 +153,7 @@ impl Viewer {
                 raster: (0, 0),
                 interpreted: None,
                 replaceable: None,
+                behind: None,
                 revision: 0,
                 shown: None,
                 frame: None,
@@ -162,25 +166,36 @@ impl Viewer {
         // uncovers an unread one beside it: where `more` admits it, the first unread page in page
         // order is the read handed out and drawn beside it, so that such a page leaves the host's
         // thread as a turned-to one does (ADR 8365).
-        let page = match open.on(page)? {
-            standing if standing.interpreted.is_none() => page,
-            _ if more => {
-                open.on_screen
-                    .iter()
-                    .find(|on_screen| on_screen.interpreted.is_none())?
-                    .page
-            }
-            _ => return None,
+        let unread = |on_screen: &crate::open::OnScreen| on_screen.interpreted.is_none();
+        let behind = |on_screen: &crate::open::OnScreen| on_screen.behind.is_some();
+        let standing = open.on(page)?;
+        // Which pages this read is of: those with no reading, or else those with an older one.
+        let wanted: &dyn Fn(&crate::open::OnScreen) -> bool = if unread(standing) {
+            &unread
+        } else if !more {
+            return None;
+        } else if open.on_screen.iter().any(unread) {
+            &unread
+        } else {
+            &behind
+        };
+        let page = if wanted(standing) {
+            page
+        } else {
+            open.on_screen
+                .iter()
+                .find(|on_screen| wanted(on_screen))?
+                .page
         };
         let on_screen = open.on(page)?;
-        if on_screen.interpreted.is_some() || on_screen.replaceable.is_some() {
+        if on_screen.replaceable.is_some() {
             return None;
         }
         let object = on_screen.object.clone();
         let others: Vec<&crate::open::OnScreen> = open
             .on_screen
             .iter()
-            .filter(|on_screen| on_screen.page != page && on_screen.interpreted.is_none())
+            .filter(|on_screen| on_screen.page != page && wanted(on_screen))
             .collect();
         if others.iter().any(|other| other.replaceable.is_some()) || (!more && !others.is_empty()) {
             return None;
@@ -215,9 +230,11 @@ impl Viewer {
     /// **Until the read comes back, no `settle` reads the page**, so a command handled in the
     /// meantime — a frame answered, a zoom, a tick — neither reads it a second time on the host's
     /// thread nor asks for it to be drawn; [`Self::anticipated`] takes it in, and
-    /// [`Self::read_the_rest`] then asks for its frame. The read is of the view as it stands now,
-    /// and a read that comes back to a view changed since is dropped, after which `settle` reads
-    /// the page as it always did.
+    /// [`Self::read_the_rest`] then asks for its frame. **A page the view uncovers meanwhile is
+    /// left unread too** (ADR 10139): the host calls this again once the read is in, before
+    /// [`Self::read_the_rest`], and is handed those. The read is of the ink as it stands now, and a
+    /// page whose read comes back to other ink is shown as it was read and handed out once more (ADR
+    /// 10181).
     ///
     /// **Every page the command brought on unread is handed out**, the page it stands at first and
     /// the rest of the arrangement's unread pages after it in page order, so that a turn of Table
@@ -225,11 +242,15 @@ impl Viewer {
     /// first is the one foretold and drawn beside its read. **And a page a scroll, zoom or resize
     /// uncovered beside the one the view stands at** (ADR 8365): where that page is already
     /// interpreted, the first unread page in page order is the one foretold. `None` where nothing
-    /// is unread, or where an unread page holds §12.5.3's replacement, whose read is not the first
-    /// read; the host then reads as [`Self::anticipate`] does.
+    /// is to be read, or where an unread page holds §12.5.3's replacement, whose read is not the
+    /// first read; the host then reads as [`Self::anticipate`] does.
     ///
     /// **The core still spawns nothing** (rule 4): the thread is the host's.
     pub fn read_out(&mut self, viewport: (u32, u32), scale: f32) -> Option<ReadOut> {
+        // What was put off is asked for here, whatever it comes to.
+        if self.puts_off_a_read() {
+            self.out = None;
+        }
         let serial = self.next_out;
         let read_out = {
             let (anticipating, more) = self.set_up_the_read(true)?;
@@ -246,6 +267,8 @@ impl Viewer {
                 serial,
                 foreseen,
                 more,
+                ink: open.ink,
+                layers: open.layers_by_zoom,
             }
         };
         self.next_out = serial.wrapping_add(1);
@@ -255,6 +278,7 @@ impl Viewer {
                 .chain(read_out.more.iter().map(|&(page, _)| page))
                 .collect(),
             serial,
+            put_off: false,
         });
         Some(read_out)
     }
@@ -263,8 +287,17 @@ impl Viewer {
     /// would have, and names the list to `parts` so that a drawer handed it later knows it for
     /// the one it drew.
     ///
-    /// A read out ([`Self::read_out`]) is taken in only where the page still waits for it under
-    /// the view it was read under; whether taken or dropped, the page is then `settle`'s again.
+    /// A read out ([`Self::read_out`]) is taken in where the page still waits for it, **and no
+    /// change since drops it** (ADR 10181). A scroll changes nothing about it, nor does a zoom where
+    /// the page has no mark that depends on the magnification (ADR 10139); where §12.5.3's `NoZoom`
+    /// makes it depend, its annotations are placed again from the read's own content half. Otherwise
+    /// the ink has moved, or the magnification has over a page it marks, and the page goes up as it
+    /// was read: a state the document had, and the one a person would have seen had the read ended
+    /// before the change. It is behind then ([`Self::is_behind`]), and handed out once more. **Not
+    /// where a zoom would then show a mark wrong**: with a layer the magnification switched meanwhile,
+    /// or a `NoZoom` mark that cannot be placed again, the reading is of no state the document had at
+    /// this size, so it is dropped, the last picture of the page stands and it is read again. A page
+    /// that has left the screen is kept off it where the ink still stands (`crate::open::kept`).
     pub fn anticipated(
         &mut self,
         read: Anticipated,
@@ -279,46 +312,181 @@ impl Viewer {
             out,
             more,
         } = read;
-        if let Some((serial, _)) = &out
-            && self.out.as_ref().is_some_and(|out| out.serial == *serial)
+        if let Some(read_under) = &out
+            && self
+                .out
+                .as_ref()
+                .is_some_and(|out| out.serial == read_under.serial)
         {
             self.out = None;
         }
         let Some(open) = self.documents.get_mut(&id) else {
             return events.into_iter();
         };
-        if !Arc::ptr_eq(&open.document, &document)
-            || out.as_ref().is_some_and(|(_, view)| *view != open.view)
-        {
+        if !Arc::ptr_eq(&open.document, &document) {
             return events.into_iter();
         }
+        let ink_moved = out
+            .as_ref()
+            .is_some_and(|read_under| read_under.ink != open.ink);
+        let magnified = out
+            .as_ref()
+            .is_some_and(|read_under| read_under.magnification != open.view.magnification());
+        let layers_moved = out
+            .as_ref()
+            .is_some_and(|read_under| read_under.layers != open.layers_by_zoom);
         // The page drawn beside the read first, so that the list named to `parts` is its own.
         let reads = read
             .map(|done| (page, done, true))
             .into_iter()
             .chain(more.into_iter().map(|(page, done)| (page, done, false)));
-        for (page, done, drawn) in reads {
+        for (page, mut done, drawn) in reads {
             let Some(index) = open
                 .on_screen
                 .iter()
                 .position(|on_screen| on_screen.page == page)
             else {
+                if let Some(read_under) = &out
+                    && !ink_moved
+                {
+                    let budget = open.kept_budget();
+                    open.kept.came_late(
+                        KeptPage::ahead(page, done, read_under.ink, read_under.magnification),
+                        budget,
+                    );
+                }
                 continue;
             };
+            let on_screen = &mut open.on_screen[index];
+            // Read as the document stands since the read was handed out: a kept page brought back.
             if out.is_some()
-                && (open.on_screen[index].interpreted.is_some()
-                    || open.on_screen[index].replaceable.is_some())
+                && ((on_screen.interpreted.is_some() && on_screen.behind.is_none())
+                    || on_screen.replaceable.is_some())
             {
                 continue;
             }
-            if let Some(list) = Self::install(open, id, index, done, &mut events)
+            let moved_marks = magnified && done.interpretation.view_dependent;
+            if moved_marks && !ink_moved && done.replaceable.is_some() {
+                on_screen.object = done.object.clone();
+                on_screen.replaceable = done.replaceable.take();
+                if let Some(replaced) = crate::open::interpret_to_draw(open, page) {
+                    Self::install(open, id, index, replaced, &mut events);
+                    continue;
+                }
+            }
+            // What the page was read under, where that is not how the document stands.
+            let behind = out
+                .as_ref()
+                .filter(|_| ink_moved || moved_marks)
+                .map(|read_under| crate::open::Behind {
+                    ink: read_under.ink,
+                    fixed: done.interpretation.view_dependent
+                        && open.view.any_no_zoom(&open.document, &done.object),
+                });
+            if layers_moved || behind.is_some_and(|behind| moved_marks && behind.fixed) {
+                open.on_screen[index].is_read_again();
+                continue;
+            }
+            if behind.is_some() {
+                // A content half of another state of the document re-places nothing in this one.
+                done.replaceable = None;
+                open.on_screen[index].replaceable = None;
+            }
+            let list = Self::install(open, id, index, done, &mut events);
+            if behind.is_some() {
+                open.on_screen[index].behind = behind;
+                // Nor is its text what a search of the document as it stands finds.
+                open.readbacks.forget(page);
+            }
+            if let Some(list) = list
                 && drawn
                 && let Some(parts) = parts
             {
                 parts.keep(&list);
             }
         }
+        Self::yield_to_the_memo(open);
         events.into_iter()
+    }
+
+    /// Whether the pages on the screen include one that waits for a read of its own: one the view
+    /// uncovered while another read was out, one that a magnification changed then took its reading
+    /// from (ADRs 10139, 10155), or one shown as an older state of the document had it (ADR 10181).
+    /// The host hands it out with [`Self::read_out`].
+    #[must_use]
+    pub fn awaits_a_read(&self) -> bool {
+        self.focused().is_some_and(|open| {
+            open.on_screen.iter().any(|on_screen| {
+                on_screen.behind.is_some()
+                    || (on_screen.interpreted.is_none() && on_screen.revision == 0)
+            })
+        })
+    }
+
+    /// Puts off the next read where every page that waits for one is shown as an older state of the
+    /// document had it, and answers whether it did (ADR 10192).
+    ///
+    /// For a host whose loop has other work — a search's next step, a script's timer — which it does
+    /// only while no read is out: somebody typing beside a slow page has one page read after another,
+    /// and none of that work would ever come round. The host does one round of it and hands the read
+    /// out with [`Self::read_out`]. Until then the pages are left as they are, as they are while a read
+    /// is out: nothing handled in between reads one in place.
+    pub fn put_off_the_read(&mut self) -> bool {
+        if self.out.is_some() {
+            return self.puts_off_a_read();
+        }
+        let Some(document) = self.focused else {
+            return false;
+        };
+        if !self.awaits_a_read() || self.awaits_a_first_read() {
+            return false;
+        }
+        self.out = Some(Out {
+            document,
+            pages: Vec::new(),
+            serial: self.next_out,
+            put_off: true,
+        });
+        self.next_out = self.next_out.wrapping_add(1);
+        true
+    }
+
+    /// Whether a read is put off ([`Self::put_off_the_read`]) and has still to be handed out.
+    #[must_use]
+    pub fn puts_off_a_read(&self) -> bool {
+        self.out.as_ref().is_some_and(|out| out.put_off)
+    }
+
+    /// Whether a page on the screen that waits for a read ([`Self::awaits_a_read`]) has no picture of
+    /// its own to stand until then.
+    #[must_use]
+    pub fn awaits_a_first_read(&self) -> bool {
+        self.focused().is_some_and(|open| {
+            open.on_screen
+                .iter()
+                .any(|on_screen| on_screen.interpreted.is_none() && on_screen.revision == 0)
+        })
+    }
+
+    /// Whether `page` stands on the screen as it was read under an older state of the document,
+    /// because something changed while it was read; the read of it as it stands is out or handed
+    /// out next (ADR 10181). A picture of it is not one of the document's ink now, which a host that
+    /// retains pictures by the ink asks before it takes a request's for that.
+    #[must_use]
+    pub fn is_behind(&self, page: usize) -> bool {
+        self.focused()
+            .and_then(|open| open.on(page))
+            .is_some_and(|on_screen| on_screen.behind.is_some())
+    }
+
+    /// Whether `page` stands on the screen without the reading a frame of it is drawn from. What a
+    /// host still holds of such a page was read for another magnification or another state of the
+    /// document, and is not the page (ADR 10155).
+    #[must_use]
+    pub fn is_unread(&self, page: usize) -> bool {
+        self.focused()
+            .and_then(|open| open.on(page))
+            .is_some_and(|on_screen| on_screen.interpreted.is_none())
     }
 
     /// [`Self::handle`], with the read of the pages the command brings onto the screen left to the
@@ -349,6 +517,38 @@ impl Viewer {
         self.say_whether_the_files_moved(&mut events);
         self.say_whether_the_layers_moved(&mut events);
         events.into_iter()
+    }
+
+    /// [`Self::read_the_rest`] without the reading: asks for what is to be drawn of the pages
+    /// already read and leaves the others unread.
+    ///
+    /// For a host that has taken a read in while commands wait behind it (ADR 10139): the first of
+    /// them is handled next and may take the view elsewhere, so reading what the view uncovered
+    /// meanwhile would hold that command up for a page it leaves. A host owes the viewer a
+    /// [`Self::read_the_rest`] after it, as after [`Self::handle_unread`].
+    pub fn ask_for_what_is_read(&mut self) -> impl Iterator<Item = Event> + use<> {
+        self.unread = true;
+        let events: Vec<Event> = self.read_the_rest().collect();
+        self.unread = false;
+        events.into_iter()
+    }
+
+    /// Whether a scroll, zoom or resize may be handled while a read is out ([`Self::read_out`]),
+    /// rather than wait for it (ADR 10139).
+    ///
+    /// It may, unless the read will move the view itself once it is in: §12.3.2's destination
+    /// whose place on the page is known only from the page's contents, or an occurrence a search
+    /// landed on. Those come first in the order the person gave them, and a scroll handled before
+    /// them would be undone by them. Nor may it where the read is of a document no longer in
+    /// front, whose end hands the one in front no read of its own until then.
+    #[must_use]
+    pub fn view_moves_beside_the_read(&self) -> bool {
+        self.out
+            .as_ref()
+            .is_none_or(|out| self.focused == Some(out.document))
+            && self.focused().is_none_or(|open| {
+                open.pending_views.is_empty() && open.pending_selection.is_none()
+            })
     }
 }
 
@@ -394,11 +594,24 @@ pub struct Anticipated {
     /// is told apart (trap 104).
     document: Arc<pdf_syntax::Document>,
     read: Option<crate::open::Read>,
-    /// For a [`ReadOut`]'s read, its serial and the view it was read under, which the viewer may
-    /// have moved past while it ran.
-    out: Option<(u64, pdf_model::view::ViewState)>,
+    /// For a [`ReadOut`]'s read, what it was read under, which the viewer may have moved past
+    /// while it ran.
+    out: Option<ReadUnder>,
     /// The other pages a [`ReadOut`] read after the first, in page order (ADR 2360).
     more: Vec<(usize, crate::open::Read)>,
+}
+
+/// What a [`ReadOut`]'s pages were read under.
+#[derive(Debug, Clone, Copy)]
+struct ReadUnder {
+    /// The read's serial.
+    serial: u64,
+    /// [`Open::ink`] when it was handed out.
+    ink: u64,
+    /// The magnification its view stated.
+    magnification: Option<f32>,
+    /// [`Open::layers_by_zoom`] when it was handed out.
+    layers: u64,
 }
 
 /// A page turn's read, owned, for a thread of the host's choosing while the viewer goes on
@@ -420,6 +633,10 @@ pub struct ReadOut {
     foreseen: Option<Foreseen>,
     /// The arrangement's other unread pages, read after the first (ADR 2360).
     more: Vec<(usize, pdf_model::Page)>,
+    /// [`Open::ink`] when it was handed out.
+    ink: u64,
+    /// [`Open::layers_by_zoom`] when it was handed out.
+    layers: u64,
 }
 
 /// The pages a [`ReadOut`] is reading, as the viewer remembers them until the read comes back.
@@ -428,6 +645,8 @@ pub(super) struct Out {
     pub(super) document: DocumentId,
     pub(super) pages: Vec<usize>,
     serial: u64,
+    /// Whether no read is running: the host does other work first ([`Viewer::put_off_the_read`]).
+    put_off: bool,
 }
 
 impl ReadOut {
@@ -447,7 +666,12 @@ impl ReadOut {
             page: self.page,
             document: Arc::clone(&self.document),
             read: Some(read),
-            out: Some((self.serial, self.view.clone())),
+            out: Some(ReadUnder {
+                serial: self.serial,
+                ink: self.ink,
+                magnification: self.view.magnification(),
+                layers: self.layers,
+            }),
             more,
         }
     }

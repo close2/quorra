@@ -111,6 +111,11 @@ impl App {
 
     /// [`Self::click_page`], `whole` where both ends are one act and no button is held between.
     fn click(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
+        // Everything below makes a command out of what stands under the point.
+        if element == ElementState::Pressed && !self.ready_for_the_press(at) {
+            self.dragging = false;
+            return;
+        }
         // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
         // "follow the link underneath" (ADR 8389).
         if self.arranging.is_arranging() {
@@ -249,6 +254,7 @@ impl ApplicationHandler for App {
         let printing = self.look_at_the_printing();
         self.answer_what_waited_for_the_print();
         self.come_to_rest(event_loop);
+        self.hand_out_what_was_put_off();
         if let Some(due) = printing
             .then(|| std::time::Instant::now().checked_add(viewer_host::printing::POLL))
             .flatten()
@@ -727,6 +733,7 @@ impl App {
         // `window/headless.rs` holds the order to that: `a_typed_path_is_read_once_at_enter`
         // types a path holding `o` and `/` and reads every character back, and
         // `question_mark_and_escape_go_to_the_field_being_typed_into` presses the other two.
+        self.ready_for_what_is_typed();
         // An editable combo box is the one field with both a caret and a list: its characters are
         // typed and its arrows select, as a native one's do (ADR 10053).
         if self.typing.is_some() && (self.arrow_in_a_combo(key) || self.typed(key)) {
@@ -836,12 +843,15 @@ impl App {
 
     /// Carries out what a key means once no chrome over the page has claimed it.
     fn key_on_the_page(&mut self, stated: viewer_host::Key) {
-        let mode = viewer_host::Mode::of(&self.presenting);
-        let waiting = self.waiting();
         let held = viewer_host::Modifiers {
             shift: self.shift,
             ctrl: self.control,
         };
+        if !self.ready_for_the_key(stated, held) {
+            return;
+        }
+        let mode = viewer_host::Mode::of(&self.presenting);
+        let waiting = self.waiting();
         // A field §12.5.1's focus is on takes the keys that operate it before the page does, which
         // is the keyboard's half of the click the three windows share (ADRs 1357, 10053).
         let page = viewer_host::Keyboard::Page;
@@ -869,12 +879,11 @@ impl App {
     /// [`viewer_host::decide`]'s (ADR 2092).
     fn send(&mut self, command: Command) {
         let walked = matches!(command, Command::Focused(_));
-        // A Tab or a page turned takes the keyboard out of the field it is in (ADR 7939).
-        if walked || matches!(command, Command::GoTo(_) | Command::History(_)) {
-            self.leave_field(None);
-        }
+        // A Tab takes the keyboard out of the field it is in, as a page turned does (ADR 7939).
         if walked {
+            self.leave_field(None);
             self.typing = None;
+            self.obscured = None;
         }
         self.dispatch(command);
         if walked {
@@ -1079,21 +1088,30 @@ impl App {
                 return true;
             }
         }
-        // A turn's read, and while it is out nothing else either: what the loop would do is a
-        // frame or a command, and both wait for the read. The reading thread wakes the loop when
-        // the read ends; a loop with no proxy to be woken by looks every
-        // `viewer_host::drawing::POLL` (ADR 2360).
+        // A turn's read, and while it is out nothing but the frames of a view moved beside it
+        // (ADR 10139): what else the loop would do is a command, which waits for the read. The
+        // reading thread wakes the loop when the read ends; a loop with no proxy to be woken by
+        // looks every `viewer_host::drawing::POLL` (ADR 2360).
         self.take_the_turn();
         if self.turning.is_none() {
             return false;
         }
-        let flow = if self.waker.is_some() {
-            ControlFlow::Wait
-        } else {
-            let now = std::time::Instant::now();
-            ControlFlow::WaitUntil(now.checked_add(viewer_host::drawing::POLL).unwrap_or(now))
-        };
-        event_loop.set_control_flow(flow);
+        let now = std::time::Instant::now();
+        let mut wake = self
+            .waker
+            .is_none()
+            .then(|| now.checked_add(viewer_host::drawing::POLL).unwrap_or(now));
+        // `come_to_rest`'s own frame, owed on the surface's cadence. A window that withholds its
+        // frames owes them until the read is in, and waits for that instead of for a tick that
+        // would put nothing up.
+        if (self.stale.showing_approximation() || self.cadence.owes()) && !self.withholds_frames() {
+            if self.cadence.due(now) {
+                self.redraw();
+            }
+            let next = self.cadence.next();
+            wake = Some(wake.map_or(next, |wake| wake.min(next)));
+        }
+        event_loop.set_control_flow(wake.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
         true
     }
 

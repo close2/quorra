@@ -79,6 +79,39 @@ fn a_check_box_turned_in_the_window_runs_its_action() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// A change made in a control that waits behind a page's read is not in the viewer's answer yet: the
+/// control keeps what the person typed, or the next character would be added to the older value
+/// (ADR 10192).
+#[gtk4::test]
+fn a_control_whose_change_waits_keeps_what_was_typed() {
+    let path = std::env::temp_dir().join(format!("viewer-gtk-waits-{}.pdf", std::process::id()));
+    std::fs::write(&path, a_form()).expect("the temporary directory takes a document");
+    let host = a_window_on(&path);
+    let the_line = |host: &Host| {
+        host.placed
+            .iter()
+            .find_map(|placed| placed.widget.downcast_ref::<gtk4::Entry>().cloned())
+    };
+    turn_until(&host, "placed the field", |host| the_line(host).is_some());
+    let mut host = host.borrow_mut();
+    let line = the_line(&host).expect("the field was placed above");
+    host.suppress.set(true);
+    line.set_text("typed");
+    host.suppress.set(false);
+    host.state
+        .behind_the_turn
+        .push_back(Command::Edit(viewer_core::Edit::SetField {
+            field: "name".into(),
+            value: viewer_core::Entered::Text("typed".to_owned()),
+        }));
+    host.refresh();
+    assert_eq!(line.text(), "typed");
+    host.state.behind_the_turn.clear();
+    host.refresh();
+    assert_eq!(line.text(), "stated", "the control: nothing waits");
+    let _ = std::fs::remove_file(&path);
+}
+
 /// The control placed over the button of this name, and the window over [`a_form`], with filling in a
 /// form at `level`.
 fn a_window_with(

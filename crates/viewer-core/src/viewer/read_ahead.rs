@@ -132,8 +132,8 @@ impl Viewer {
     ///
     /// `None` — nothing to read — where:
     /// - **a page of the arrangement has not been presented**: every page on the screen is
-    ///   interpreted, its frame answered and none outstanding. So nothing of this runs before
-    ///   page one is up, and page one pays nothing for it;
+    ///   interpreted as it stands, its frame answered and none outstanding. So nothing of this
+    ///   runs before page one is up, and page one pays nothing for it;
     /// - a read ahead or a turn's read ([`Self::read_out`]) is already out;
     /// - the document memo's budget is zero (`Command::MemoBudget`): the host keeps nothing
     ///   across pages, and a page read ahead is a page kept;
@@ -153,6 +153,7 @@ impl Viewer {
         let presented = !open.on_screen.is_empty()
             && open.on_screen.iter().all(|on_screen| {
                 on_screen.interpreted.is_some()
+                    && on_screen.behind.is_none()
                     && on_screen.shown.is_some()
                     && on_screen.pending.is_none()
             });
@@ -244,6 +245,13 @@ impl Viewer {
             })
     }
 
+    /// Gives the memo the room a page just read has taken in it, from the pages left before the
+    /// spread just left (ADR 10138). One lock of the memo per read of a page.
+    pub(super) fn yield_to_the_memo(open: &mut Open) {
+        let budget = open.kept_budget();
+        open.kept.fit_earlier(budget);
+    }
+
     /// Puts back every page the arrangement brings on that is kept and still current: the page
     /// read ahead through [`Self::install`], as a read made now would be installed, and the page
     /// left as it stood, saying its own reports again as a page read again says them.
@@ -294,13 +302,23 @@ impl Viewer {
         }
     }
 
-    /// Keeps the interpreted pages the arrangement let go of, as many of the last of them in page
-    /// order as a row of the arrangement holds, standing as the spread just left (ADR 4245).
+    /// Keeps the interpreted pages the arrangement let go of: as many of the last of them in page
+    /// order as a row of the arrangement holds standing as the spread just left (ADR 4245), and
+    /// the pages left before them behind it, while the budget has room (ADR 10138).
+    ///
+    /// **What it buys and what it costs.** A column of twelve pages scrolled to its end and back
+    /// reads on 0 ticks of the way back, where keeping one spread read on ten
+    /// (`tests/read_ahead.rs`); the cost is memory, never past the figure the host stated for the
+    /// memo and these together.
+    ///
+    /// A page that left while it was shown as an older state of the document had it is not kept (ADR
+    /// 10181): a page brought back is a page read, and that one was not.
     pub(super) fn keep_what_left(open: &mut Open, left: Vec<OnScreen>) {
         let (ink, magnification) = (open.ink, open.view.magnification());
         let budget = open.kept_budget();
         let kept: Vec<KeptPage> = left
             .into_iter()
+            .filter(|on_screen| on_screen.behind.is_none())
             .filter_map(|on_screen| {
                 let OnScreen {
                     page,
@@ -318,5 +336,113 @@ impl Viewer {
             open.kept
                 .leave(kept, crate::layout::columns(open.layout), budget);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use super::{DocumentId, Viewer};
+    use crate::command::{Command, PageTarget, Rendered};
+    use crate::event::Event;
+
+    /// `pages` pages of the same size, each with the same few marks on it, so that every one is
+    /// charged the same.
+    fn alike(pages: usize) -> Vec<u8> {
+        let kids: Vec<String> = (0..pages)
+            .map(|page| format!("{} 0 R", page.saturating_add(4)))
+            .collect();
+        let content = "0 0 10 10 re f ".repeat(200);
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            format!(
+                "<< /Type /Pages /Count {pages} /Kids [{}] >>",
+                kids.join(" ")
+            ),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+        ];
+        objects.extend((0..pages).map(|_| {
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 3 0 R >>".to_owned()
+        }));
+        let mut out = String::from("%PDF-2.0\n");
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(out.len());
+            let _ = write!(out, "{} 0 obj\n{body}\nendobj\n", index.saturating_add(1));
+        }
+        let (xref, size) = (out.len(), objects.len().saturating_add(1));
+        let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+        for offset in offsets {
+            let _ = writeln!(out, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            out,
+            "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        );
+        out.into_bytes()
+    }
+
+    /// Handles `command` and says every frame it asked for went up.
+    fn shown(viewer: &mut Viewer, command: Command) {
+        let mut owed: Vec<Event> = viewer.handle(command).collect();
+        while let Some(event) = owed.pop() {
+            if let Event::NeedsRender(request) = event {
+                owed.extend(viewer.handle(Command::RenderReady {
+                    token: request.token,
+                    rendered: Rendered::Presented,
+                }));
+            }
+        }
+    }
+
+    /// The pages kept, under the ink and magnification the view stands at.
+    fn kept(viewer: &Viewer) -> Vec<usize> {
+        let open = &viewer.documents[&DocumentId(1)];
+        (0..open.page_count)
+            .filter(|&page| open.kept.holds(page, open.ink, open.view.magnification()))
+            .collect()
+    }
+
+    /// Under a budget of three pages, the three left last are kept and the ones before them are
+    /// not; a page read ahead takes the place of the one left longest ago and never of the page
+    /// just left; and a budget lowered to one page keeps the page just left (ADR 10138).
+    #[test]
+    fn the_pages_left_earlier_are_the_first_to_go() {
+        let mut viewer = Viewer::new(100, 100, 1.0);
+        shown(
+            &mut viewer,
+            Command::Open {
+                id: DocumentId(1),
+                bytes: alike(9).into(),
+                password: None,
+                fragment: None,
+            },
+        );
+        let page = viewer.documents[&DocumentId(1)]
+            .on_screen
+            .iter()
+            .find_map(|on_screen| on_screen.interpreted.as_ref())
+            .expect("page one is read")
+            .bytes;
+        assert!(page > 0, "a page with marks on it is charged for");
+        let budget = page.saturating_mul(3);
+        shown(&mut viewer, Command::MemoBudget(budget));
+        for _ in 0..5 {
+            shown(&mut viewer, Command::GoTo(PageTarget::Next));
+        }
+        assert_eq!(kept(&viewer), [2, 3, 4], "the three pages left last");
+
+        let ahead = viewer.read_ahead().expect("the page after the one shown");
+        assert_eq!(ahead.page(), 6);
+        assert!(viewer.read_ahead_done(ahead.read()), "kept");
+        assert_eq!(kept(&viewer), [3, 4, 6], "in place of the longest left");
+        assert!(viewer.documents[&DocumentId(1)].kept.charge() <= budget);
+
+        shown(&mut viewer, Command::MemoBudget(page));
+        assert_eq!(kept(&viewer), [4], "the page just left goes last");
     }
 }

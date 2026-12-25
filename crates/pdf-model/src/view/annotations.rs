@@ -219,6 +219,37 @@ impl ViewState {
         }
     }
 
+    /// Whether any annotation `page` shows, whether the file states it or a person added it, sets
+    /// ISO 32000-2 §12.5.3's `NoZoom`, so that the magnification decides where its mark stands.
+    ///
+    /// It may say so of an annotation that is then not drawn, and never the other way.
+    #[must_use]
+    pub fn any_no_zoom(&self, document: &Document, page: &crate::page::Page) -> bool {
+        let annotations = crate::annotation::page_annots(document, &page.dict);
+        let stated = annotations.as_array().is_some_and(|entries| {
+            entries.iter().any(|entry| {
+                let resolved = document.resolve(entry);
+                resolved.as_dict().is_some_and(|dict| {
+                    self.as_shown(document, entry.as_reference(), dict)
+                        .is_some()
+                        && crate::annotation::no_zoom_in_force(
+                            document,
+                            dict,
+                            self.annotation_on(page, entry.as_reference()),
+                        )
+                })
+            })
+        });
+        stated
+            || self.added_on(page.id).any(|added| {
+                crate::annotation::no_zoom_in_force(
+                    document,
+                    &added.dict,
+                    self.annotation(added.id),
+                )
+            })
+    }
+
     /// [`Self::annotation_of`] for an annotation drawn on `page`, which differs from it on a page
     /// an import appended: there a renaming template's `/Fields` state the values of that page's
     /// copies of the template's fields (ADR 6205), and the widget drawn is the template's own,

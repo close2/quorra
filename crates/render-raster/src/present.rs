@@ -325,6 +325,22 @@ struct Retained {
 }
 
 impl Retained {
+    /// Draws the scene for `frame` and leaves the encode it holds, if any, alone.
+    fn draw_once(
+        &self,
+        device: &mut raster_gpu::Device,
+        frame: &PresentFrame<'_>,
+        into: raster_gpu::Target<'_>,
+        reported: &mut Reported<'_>,
+    ) -> Result<(), QuorraRasterError> {
+        let submitted = std::time::Instant::now();
+        let viewport = viewport_of(self.page_space, frame);
+        let drawn = device.render(self.scene.scene(), &viewport, into);
+        reported.cost.device = submitted.elapsed();
+        reported.cost.read(&drawn?, reported.phases);
+        Ok(())
+    }
+
     /// Whether this is the scene `frame` asks for.
     ///
     /// Three questions, in the order that rejects soonest: [`SceneKey`]'s derived comparison, the
@@ -365,6 +381,15 @@ impl Retained {
                 .zip(frame.overlays)
                 .all(|(kept, asked)| kept == *asked)
     }
+}
+
+/// How long a scene built by [`FrameSlot::scene_for`] is wanted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Life {
+    /// Held for the frames after it, which may be at other views.
+    Retained,
+    /// Drawn once and let go, so nothing outside its own frame is worth building.
+    Once,
 }
 
 /// Whether a scene built for `frame` may leave out the marks outside the window (ADR 1841),
@@ -470,7 +495,7 @@ impl FrameSlot {
             &mut self.held,
             &mut self.rasters,
             (device, caches),
-            medium,
+            (medium, Life::Retained),
             frame,
             (&mut **cost, &mut **functions),
             &mut release_error,
@@ -511,7 +536,7 @@ impl FrameSlot {
         held: &'held mut Option<Retained>,
         rasters: &mut u64,
         (device, caches): (&mut raster_gpu::Device, &mut crate::cache::ResourceCaches),
-        medium: Option<Medium>,
+        (medium, life): (Option<Medium>, Life),
         frame: &PresentFrame<'_>,
         (cost, functions): (&mut FrameCost, &mut FunctionPaints),
         release_error: &mut Option<raster_gpu::DeviceError>,
@@ -535,7 +560,7 @@ impl FrameSlot {
             (true, Some(held)) => held,
             (_, slot) => {
                 rebuilt = true;
-                let cull = culls(slot.as_ref(), frame, page_space);
+                let cull = life == Life::Once || culls(slot.as_ref(), frame, page_space);
                 // Settling first, and with the cache's clock still on the scene being replaced:
                 // that keeps `evict_settled`'s rule exactly what it was — an entry the *current*
                 // scene used is never evicted — while moving it off the frames that reuse one.
@@ -613,6 +638,55 @@ impl FrameSlot {
         Ok((held, rebuilt))
     }
 
+    /// Draws `frame` into `into` and leaves the scene held, and its encode, as they were
+    /// (ADR 10140).
+    ///
+    /// Where the held scene draws `frame` — a view-free scene does at any placement and size — it
+    /// is drawn again through [`raster_gpu::Device::render`], which reads the scene and keeps no
+    /// encode of its own. Otherwise a scene is built beside it, drawn once and let go; it is
+    /// culled to `frame`, since no later view will be drawn from it.
+    ///
+    /// # Errors
+    ///
+    /// Whatever the translation, the eviction or the device refused, as [`Self::render`].
+    pub(crate) fn render_aside(
+        &mut self,
+        (device, caches): (&mut raster_gpu::Device, &mut crate::cache::ResourceCaches),
+        medium: Option<Medium>,
+        frame: &PresentFrame<'_>,
+        into: raster_gpu::Target<'_>,
+        reported: &mut Reported<'_>,
+    ) -> Result<(), QuorraRasterError> {
+        let key = SceneKey::of(frame, medium, &mut self.rasters);
+        if let Some(held) = self.held.as_ref().filter(|held| held.draws(frame, &key)) {
+            reported.cost.scene_kept = true;
+            return held.draw_once(device, frame, into, reported);
+        }
+        let mut beside: Option<Retained> = None;
+        let mut release_error: Option<raster_gpu::DeviceError> = None;
+        caches.begin_beside();
+        let built = Self::scene_for(
+            &mut beside,
+            &mut self.rasters,
+            (&mut *device, &mut *caches),
+            (medium, Life::Once),
+            frame,
+            (&mut *reported.cost, &mut *reported.functions),
+            &mut release_error,
+        )
+        .map(|_| ());
+        caches.end_beside();
+        let drawn = match (built, beside.as_ref()) {
+            (Ok(()), Some(scene)) => scene.draw_once(device, frame, into, reported),
+            (built, _) => built,
+        };
+        if let Some(beside) = beside {
+            release_all(device, beside.transient, &mut release_error);
+        }
+        drawn?;
+        release_error.map_or(Ok(()), |error| Err(error.into()))
+    }
+
     /// The idle build of the scene held for `frame` (ADR 2134): its encode walked again at
     /// `frame`'s view with no line culled and drawn into `into`, so that the next view of the
     /// scene keeps its lines (`raster_gpu::Device::build_whole`). Fills `cost`'s device figures
@@ -672,7 +746,7 @@ impl FrameSlot {
             &mut self.held,
             &mut self.rasters,
             (device, caches),
-            medium,
+            (medium, Life::Retained),
             frame,
             (cost, functions),
             &mut release_error,
@@ -1117,7 +1191,7 @@ impl QuorraWindowRenderer {
         self.device.startup()
     }
 
-    /// What the last [`Self::render`] or [`Self::render_page_only`] cost, stage by stage.
+    /// What the last [`Self::render`] cost, stage by stage.
     ///
     /// Read after the call rather than returned by it, for the same reason [`Self::startup`] is
     /// a separate question: the call's answer is whether the frame was drawn, and a
@@ -1249,41 +1323,38 @@ impl QuorraWindowRenderer {
         chrome.map(|_| ())
     }
 
-    /// Draws the page lane alone — no chrome — into one texture the host owns.
+    /// Draws `frame`'s pages into `into` beside the page the window shows (ADR 10140): the page's
+    /// held scene and its encode are what they were, so the next frame of the window replays them.
+    /// Answers what it cost, and leaves [`Self::last_frame`] and [`Self::last_function_paints`]
+    /// the last frame's.
     ///
-    /// This exists for the settled sharpening pass (ADR 0699): a frame rendered at a
-    /// multiple of the window's size and presented scaled down, so a page's abutting
-    /// fills stop leaking backdrop at their seams. The chrome must not ride along —
-    /// it is presented at window resolution by its own quad and would only thrash its
-    /// lane's scene key with a size no presented chrome frame has.
+    /// For a host's idle time: a whole page drawn small, the settled view drawn at twice its size
+    /// (ADR 0699). Through [`Self::render`] each of them would put its own scene or encode in the
+    /// page's place, and the first frame after a rest would encode a page that had not changed.
     ///
-    /// The texture must have been made by [`Self::layer_texture`] on this device and
-    /// must be exactly `frame.width` by `frame.height`. Costs land in
-    /// [`Self::last_frame`] exactly as a window frame's page lane does — including the
-    /// atlas pressure a second glyph scale exerts, which is this pass's real price and
-    /// the reason [`FrameCost::atlas_repacked`] is worth watching where it runs.
+    /// **What it costs** is a scene translated for this frame alone where the held one does not
+    /// draw it, its outlines found in the page's own caches; and one encode either way, which
+    /// raster does not keep. A glyph atlas that must be repacked for the frame still takes the
+    /// page's encode with it, as any frame's repack does.
+    ///
+    /// The texture is [`Self::layer_texture`]'s, `frame.width` by `frame.height`. No overlay is
+    /// drawn.
     ///
     /// # Errors
     ///
-    /// Whatever the page lane's translation, eviction or device call refused.
-    pub fn render_page_only(
+    /// Whatever the translation, the eviction or the device refused.
+    pub fn render_aside(
         &mut self,
         frame: PresentFrame<'_>,
         into: &raster_gpu::wgpu::Texture,
-    ) -> Result<(), QuorraRasterError> {
+    ) -> Result<FrameCost, QuorraRasterError> {
         let began = std::time::Instant::now();
-        self.last = FrameCost::default();
+        let mut cost = FrameCost::default();
         if frame.width == 0 || frame.height == 0 {
-            return Ok(()); // minimised: nothing to draw into
+            return Ok(cost);
         }
-        let lane = if frame.raster.is_some() {
-            &mut self.uploads
-        } else {
-            &mut self.page
-        };
-        let drawn = lane.slot.render(
-            &mut self.device,
-            &mut lane.caches,
+        self.page.slot.render_aside(
+            (&mut self.device, &mut self.page.caches),
             Some(self.medium),
             &PresentFrame {
                 overlays: &[],
@@ -1291,13 +1362,13 @@ impl QuorraWindowRenderer {
             },
             raster_gpu::Target::Texture(into),
             &mut Reported {
-                cost: &mut self.last,
-                functions: &mut self.functions,
-                phases: &mut self.phases,
+                cost: &mut cost,
+                functions: &mut FunctionPaints::default(),
+                phases: &mut Vec::new(),
             },
-        );
-        self.last.total = began.elapsed();
-        drawn.map(|_| ())
+        )?;
+        cost.total = began.elapsed();
+        Ok(cost)
     }
 
     /// Builds the page's scene for `frame` and draws nothing (ADR 1898): the next frame of these

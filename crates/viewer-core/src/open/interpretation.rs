@@ -29,11 +29,18 @@ impl Open {
     /// [`Self::reinterpret`] stated once more in the other direction: §12.5.3's content half was
     /// interpreted against the view state as it then was, so a layer switched or a value typed
     /// invalidates it exactly as it invalidates the display list beside it.
+    ///
+    /// **A page that is already shown as an older state had it keeps its reading**
+    /// ([`OnScreen::behind`], ADR 10181): it is known not to be the document as it stands, its read is
+    /// out or next, and taking its picture away at every key would leave ground where a slow page is
+    /// for as long as somebody types.
     pub(crate) fn stale(&mut self) {
         self.ink = self.ink.saturating_add(1);
         for on_screen in &mut self.on_screen {
-            on_screen.interpreted = None;
-            on_screen.replaceable = None;
+            if on_screen.behind.is_none() {
+                on_screen.interpreted = None;
+                on_screen.replaceable = None;
+            }
         }
         self.readbacks.clear();
         self.kept.clear();
@@ -73,17 +80,40 @@ impl Open {
     /// content stream a second time. That is why this drops the list rather than rebuilding it
     /// here: the work belongs where every other interpretation of an arranged page happens, and
     /// a page about to leave the screen should not pay for a placement nothing will draw.
+    ///
+    /// **Not a page shown as it was read under another magnification** ([`OnScreen::behind`], ADR
+    /// 10181), for [`Self::stale`]'s reason: it is drawn at the size it now has with the marks it was
+    /// read with, so a long zoom over a page slow to read shows it at every step. That holds for
+    /// §8.7.3.1's tiling, whose spacing the magnification only adjusts; a page with a mark `NoZoom`
+    /// keeps at one size loses its reading, and the last picture of it stands until it is read.
     pub(crate) fn reinterpret(&mut self) {
         for on_screen in &mut self.on_screen {
-            let view_dependent = on_screen
-                .interpreted
-                .as_ref()
-                .is_some_and(|interpreted| interpreted.view_dependent);
-            if view_dependent {
+            let shown_wrong = match on_screen.behind {
+                Some(behind) => behind.fixed,
+                None => on_screen
+                    .interpreted
+                    .as_ref()
+                    .is_some_and(|interpreted| interpreted.view_dependent),
+            };
+            if shown_wrong {
                 on_screen.interpreted = None;
+                on_screen.behind = None;
                 self.readbacks.forget(on_screen.page);
             }
         }
+    }
+
+    /// [`Self::stale`] where the magnification alone switched a layer (§8.11.4.5): a page shown as an
+    /// older state had it goes too, because with that layer at this size it is no state the document
+    /// had.
+    pub(crate) fn stale_by_zoom(&mut self) {
+        self.layers_by_zoom = self.layers_by_zoom.saturating_add(1);
+        for on_screen in &mut self.on_screen {
+            if on_screen.behind.take().is_some() {
+                on_screen.interpreted = None;
+            }
+        }
+        self.stale();
     }
 
     /// The arrangement's entry for a page, where the arrangement shows it.
@@ -107,11 +137,6 @@ impl Open {
     /// stays one decision rather than one per caller.
     pub(crate) fn interpreted(&self) -> Option<&Interpreted> {
         self.on(self.page_index)?.interpreted.as_ref()
-    }
-
-    /// The interpretation of any page the arrangement shows.
-    pub(crate) fn interpretation(&self, page: usize) -> Option<&Interpreted> {
-        self.on(page)?.interpreted.as_ref()
     }
 
     /// What `page` reads back, where it has been interpreted — [`OnScreen::readback`].

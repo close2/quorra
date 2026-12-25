@@ -105,6 +105,9 @@ impl Host {
         } else {
             viewer_host::Keyboard::Page
         };
+        if let Some(gone) = self.ready_for_the_key(stated, held, keyboard) {
+            return self.act_on(gone);
+        }
         let mode = viewer_host::Mode::of(&self.state.presenting);
         let waiting = self.waiting();
         let decided =

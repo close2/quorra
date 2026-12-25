@@ -77,31 +77,7 @@ impl Interpreter<'_> {
     /// The annotations a *person* added are asked too, for `draw_annotations`' reason: an
     /// annotation this program constructed is not a second kind of annotation.
     pub(super) fn any_no_zoom(&self, page: &Page) -> bool {
-        let annotations = crate::annotation::page_annots(self.document, &page.dict);
-        let stated = annotations.as_array().is_some_and(|entries| {
-            entries.iter().any(|entry| {
-                let resolved = self.document.resolve(entry);
-                resolved.as_dict().is_some_and(|dict| {
-                    if self
-                        .view
-                        .as_shown(self.document, entry.as_reference(), dict)
-                        .is_none()
-                    {
-                        return false;
-                    }
-                    let view = self.view.annotation_on(page, entry.as_reference());
-                    crate::annotation::no_zoom_in_force(self.document, dict, view)
-                })
-            })
-        });
-        stated
-            || self.view.added_on(page.id).any(|added| {
-                crate::annotation::no_zoom_in_force(
-                    self.document,
-                    &added.dict,
-                    self.view.annotation(added.id),
-                )
-            })
+        self.view.any_no_zoom(self.document, page)
     }
 
     /// Draws one annotation, whether the file states it or a person added it, with its object

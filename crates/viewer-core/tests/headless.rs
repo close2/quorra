@@ -7988,8 +7988,11 @@ fn a_zoom_gesture_holds_the_point_it_was_pointed_at() {
     }
     let deep = geometry(&viewer);
     let (x, y) = under(&deep, at);
+    // A page stands on a whole device pixel (ADR 10141), so what the pointer is over is the point
+    // to within half of one, and the steps back out below show that the halves do not add up.
+    let half = |geometry: &viewer_core::PageGeometry| 0.5 / geometry.scale + 0.01;
     assert!(
-        (x - 100.0).abs() < 0.01 && (y - 200.0).abs() < 0.01,
+        (x - 100.0).abs() < half(&deep) && (y - 200.0).abs() < half(&deep),
         "the pointed point under the pointer at {}: {x},{y}",
         deep.scale
     );
@@ -8013,10 +8016,11 @@ fn a_zoom_gesture_holds_the_point_it_was_pointed_at() {
     let scrolled = geometry(&viewer);
     let pointed = under(&scrolled, at);
     step(&mut viewer, Zoom::In, at);
-    let (x, y) = under(&geometry(&viewer), at);
+    let stepped = geometry(&viewer);
+    let (x, y) = under(&stepped, at);
     assert!(
-        (x - pointed.0).abs() < 0.01
-            && (y - pointed.1).abs() < 0.01
+        (x - pointed.0).abs() < half(&stepped)
+            && (y - pointed.1).abs() < half(&stepped)
             && (pointed.1 - 200.0).abs() > 1.0,
         "a scroll starts a new gesture: {pointed:?} then {x},{y}"
     );

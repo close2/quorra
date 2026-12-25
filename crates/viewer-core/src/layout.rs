@@ -210,7 +210,19 @@ fn along(viewport: u32, extent: f32, scroll: f32) -> f32 {
         reason = "a difference of two pixel counts, both bounded by MAX_EXTENT"
     )]
     let slack = slack as f32;
-    if slack > 0.0 { slack / 2.0 } else { -scroll }
+    whole(if slack > 0.0 { slack / 2.0 } else { -scroll })
+}
+
+/// The whole device pixel nearest `edge`, which is where a page's edge is put.
+///
+/// The standard says nothing about how a page meets a window's pixels, so this is a choice (ADR
+/// 10141). A page is drawn on a grid of its own, and placed at a fraction every row of it is a
+/// blend of two. Placed on a whole pixel, the view a scroll reaches is the view it left moved by
+/// whole pixels, wherever the two overlap, and that is what lets a picture already drawn be shown
+/// for it. The scroll itself keeps its fraction ([`crate::open::Open::scroll`]), so a touchpad's
+/// quarters of a pixel add up to pixels rather than to nothing.
+fn whole(edge: f32) -> f32 {
+    edge.round()
 }
 
 /// A pixel count as a float, without a lossy cast anybody has to read twice.
@@ -218,10 +230,12 @@ fn px(pixels: u32) -> f32 {
     crate::viewer::px(pixels)
 }
 
-/// The gap in device pixels, from the display's scale.
+/// The gap in device pixels, from the display's scale: a whole number of them, so that every page
+/// of an arrangement stands on a whole pixel where its first does and none moves against another
+/// as they scroll.
 fn gap_at(scale: f32) -> f32 {
     if scale.is_finite() && scale > 0.0 {
-        GAP * scale
+        whole(GAP * scale)
     } else {
         GAP
     }
@@ -235,7 +249,7 @@ fn gap_at(scale: f32) -> f32 {
 /// a single page has always been centred.
 fn anchor_top(open: &Open, viewport: (u32, u32), row: &Row) -> f32 {
     if continuous(open.layout) && rows(open.layout, open.page_count) > 1 {
-        -open.scroll.1
+        whole(-open.scroll.1)
     } else {
         along(viewport.1, row.height, open.scroll.1)
     }

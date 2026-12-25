@@ -5,6 +5,9 @@
 //! every open tab, the parked ones included; the question goes through [`NativeWindow::ask`], the
 //! one place a host supplies its dialogue; and what a close *is* stays the toolkit's
 //! ([`NativeWindow::close_unasked`]).
+//!
+//! An edit that waits for a page's read has raised no such event yet, so the queue is asked beside it
+//! ([`crate::loading::holds_an_edit`], ADR 10181).
 
 use std::collections::VecDeque;
 
@@ -71,7 +74,7 @@ fn unsaved_in<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> Vec
     open.into_iter()
         .filter(|(id, _)| {
             if *id == front {
-                state.showing.dirty
+                state.showing.dirty || crate::loading::holds_an_edit(&state.behind_the_turn)
             } else {
                 closing == Closing::Window
                     && state

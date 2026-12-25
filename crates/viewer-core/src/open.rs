@@ -237,6 +237,10 @@ pub(crate) struct Open {
     /// [`Self::stale`] says the ink is no longer what it was, which is the one place that decides
     /// it. Two interpretations under the same value of this are the same picture of the same page.
     pub(crate) ink: u64,
+    /// How many times a change of magnification alone switched a layer, by §8.11.4.4's `/Zoom` usage:
+    /// a page read before the last of them shows a layer the page on the screen is without, or lacks
+    /// one it has, at any size it is drawn at (ADR 10181).
+    pub(crate) layers_by_zoom: u64,
     /// Every page Table 29's arrangement puts in the viewport, in page order.
     ///
     /// **One entry rather than a cache of them, and the bound is the view's rather than
@@ -684,6 +688,16 @@ pub(crate) struct OnScreen {
     /// against `Open::view` as it then was, so everything but the magnification is baked into it —
     /// and `stale` is this crate's one funnel for the view state's ink having moved.
     pub(crate) replaceable: Option<Replaceable>,
+    /// The [`Open::ink`] [`Self::interpreted`] was read under, where the page was read under another
+    /// state of the document, or another magnification it depends on, than the one it stands at —
+    /// `None` where the reading is of the page as it stands, and where there is none.
+    ///
+    /// **Only a read made beside other commands leaves one** (`Viewer::anticipated`, ADR 10181): what
+    /// it read is shown as it was, and the page is read once more. Until then the state moving on
+    /// drops nothing here, because the picture is no older than it already was and the page with none
+    /// would be ground. **But for a zoom that would show a mark wrong** ([`Behind::fixed`],
+    /// [`Open::layers_by_zoom`]), which takes the reading as it takes a present one's.
+    pub(crate) behind: Option<Behind>,
     /// Which interpretation of this page [`Self::interpreted`] holds.
     ///
     /// What makes a frame stale for a reason other than the resolution: an edit, a layer switch
@@ -1329,6 +1343,9 @@ pub(crate) struct Interpreted {
     /// What the interpretation charged its list and readback (`Interpretation::list_bytes`): what
     /// keeping the page off the screen costs against [`kept::Kept`]'s budget.
     pub(crate) bytes: usize,
+    /// What the distinct rasters its list draws hold (`Interpretation::resident`), which
+    /// [`kept::Kept`] charges a page left earlier for (ADR 10138).
+    pub(crate) rasters: usize,
 }
 
 /// What one page reads back: its text and everything that is an offset into it, which a
@@ -1407,12 +1424,31 @@ impl Interpreted {
             declined: Vec::new(),
             own_reports: reports_len,
             bytes: interpretation.list_bytes,
+            rasters: interpretation.resident.rasters,
             list: Arc::new(interpretation.display_list),
         }
     }
 }
 
+/// What a page shown as an older state of the document had it was read under ([`OnScreen::behind`]).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Behind {
+    /// [`Open::ink`] when the read was handed out.
+    pub(crate) ink: u64,
+    /// Whether the page shows a mark §12.5.3's `NoZoom` keeps at one size on the screen. Drawn from
+    /// this reading at another magnification it would stand at a size it never has.
+    pub(crate) fixed: bool,
+}
+
 impl OnScreen {
+    /// Leaves the page to a first read of its own, what it was read as let go; the last picture a host
+    /// has of it stands until then.
+    pub(crate) fn is_read_again(&mut self) {
+        self.interpreted = None;
+        self.behind = None;
+        self.revision = 0;
+    }
+
     /// This page's readback, where it has been interpreted: the reading's own, or — where that
     /// reading left §14.9's structure unread — the page read again with the structure asked, once.
     ///
@@ -1420,10 +1456,18 @@ impl OnScreen {
     /// but the magnification discards the interpretation ([`Open::stale`]), and the readback of a
     /// page whose marks do not depend on the magnification does not either. It keeps no
     /// replacement and no list; only its readback is wanted (ADR 3285).
+    ///
+    /// `None` too for a page that is [`Self::behind`] where that second reading would be needed: the
+    /// document has moved on, so it would be of another state than the marks shown, and it would
+    /// stop the thread that answers for the length of the read that is already out for the page as it
+    /// stands (ADR 10181).
     pub(crate) fn readback<'a>(&'a self, open: &Open) -> Option<&'a Readback> {
         let interpreted = self.interpreted.as_ref()?;
         if !interpreted.deferred {
             return Some(&interpreted.readback);
+        }
+        if self.behind.is_some() {
+            return None;
         }
         Some(interpreted.settled.get_or_init(|| {
             let mut whole = pdf_model::content::interpret_importing(
@@ -1597,6 +1641,7 @@ impl Open {
             saved_groups: None,
             revision: 0,
             ink: 0,
+            layers_by_zoom: 0,
             pointer: None,
             pressed: None,
             pressed_on: None,

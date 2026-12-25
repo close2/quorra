@@ -1595,9 +1595,10 @@ pub(crate) fn build_all(
 /// Signals are held while the values are written, so a value written back is not sent again.
 ///
 /// `unanswered` names the fields whose last change the answer behind `fields` does not hold yet.
-/// Only a window whose viewer is in another process has any: the control shows what the person
-/// just did there and `fields` what the field held before it, so such a control is moved and not
-/// written, and the next answer writes it (ADR 9749).
+/// A window whose viewer is in another process has some, and so has one where a change waits behind
+/// a page's read (ADR 10192): the control shows what the person just did there and `fields` what the
+/// field held before it, so such a control is moved and not written, and the next answer writes it
+/// (ADR 9749).
 pub(crate) fn place(
     placed: &[Placed],
     fields: &[FormField],

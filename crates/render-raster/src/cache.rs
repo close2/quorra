@@ -156,6 +156,9 @@ pub(crate) struct ResourceCaches {
     programs: HashMap<usize, Entry<Arc<[ProgramStep]>, raster_scene::FunctionId>>,
     /// Advances once per frame; entries touched this frame are never evicted.
     frame: u64,
+    /// Whether the scene being built stands beside the one these caches serve: see
+    /// [`Self::begin_beside`].
+    beside: bool,
     /// How many entries this frame *stored* — that is, how many lookups missed and
     /// became an upload.
     ///
@@ -203,6 +206,7 @@ impl std::fmt::Debug for ResourceCaches {
             .field("ramps", &self.ramps.len())
             .field("programs", &self.programs.len())
             .field("frame", &self.frame)
+            .field("beside", &self.beside)
             .field("stored", &self.stored)
             .field("handed", &self.handed)
             .field("segments", &self.segments)
@@ -219,6 +223,7 @@ impl ResourceCaches {
             ramps: HashMap::new(),
             programs: HashMap::new(),
             frame: 0,
+            beside: false,
             stored: 0,
             handed: std::time::Duration::ZERO,
             segments: 0,
@@ -227,11 +232,42 @@ impl ResourceCaches {
 
     /// Starts a frame's clock tick; everything looked up from here on counts as
     /// in use by this frame.
+    ///
+    /// Between [`Self::begin_beside`] and [`Self::end_beside`] the clock stands still, and only
+    /// the counters start again.
     pub(crate) fn begin_frame(&mut self) {
-        self.frame = self.frame.saturating_add(1);
+        if !self.beside {
+            self.frame = self.frame.saturating_add(1);
+        }
         self.stored = 0;
         self.handed = std::time::Duration::ZERO;
         self.segments = 0;
+    }
+
+    /// Opens a scene built beside the one these caches serve, drawn once and thrown away.
+    ///
+    /// The clock is what keeps a retained scene's resources: an entry the current tick used is
+    /// never evicted. A scene beside it must therefore not move the clock, or the retained
+    /// scene's entries would become evictable while its encode still names them. So until
+    /// [`Self::end_beside`] every frame begun here leaves the clock alone, and what it touches is
+    /// stamped one tick back: found again by the next such scene, and the retained scene's own
+    /// entries keep the stamp that protects them.
+    pub(crate) fn begin_beside(&mut self) {
+        self.beside = true;
+    }
+
+    /// Closes what [`Self::begin_beside`] opened.
+    pub(crate) fn end_beside(&mut self) {
+        self.beside = false;
+    }
+
+    /// The tick an entry touched now is stamped with.
+    fn stamp(&self) -> u64 {
+        if self.beside {
+            self.frame.saturating_sub(1)
+        } else {
+            self.frame
+        }
     }
 
     /// How many lookups missed and became an upload since [`Self::begin_frame`].
@@ -262,10 +298,11 @@ impl ResourceCaches {
     }
 
     pub(crate) fn outline(&mut self, path: &Arc<Path>) -> Option<raster_scene::OutlineId> {
+        let stamp = self.stamp();
         let entry = self
             .outlines
             .get_mut(&key(Arc::as_ptr(path).cast::<u8>()))?;
-        entry.last_used = self.frame;
+        entry.last_used = entry.last_used.max(stamp);
         Some(entry.id)
     }
 
@@ -276,7 +313,7 @@ impl ResourceCaches {
             Entry {
                 pin: Arc::clone(path),
                 id,
-                last_used: self.frame,
+                last_used: self.stamp(),
             },
         );
     }
@@ -286,8 +323,9 @@ impl ResourceCaches {
     /// A hit is worth more than the upload it saves: the caller has not run `kurbo::stroke` yet,
     /// so it also skips expanding caps, joins and miters over the whole path.
     pub(crate) fn stroke(&mut self, key: StrokeKey) -> Option<raster_scene::OutlineId> {
+        let stamp = self.stamp();
         let entry = self.strokes.get_mut(&key)?;
-        entry.last_used = self.frame;
+        entry.last_used = entry.last_used.max(stamp);
         Some(entry.id)
     }
 
@@ -309,7 +347,7 @@ impl ResourceCaches {
             Entry {
                 pin: Arc::clone(path),
                 id,
-                last_used: self.frame,
+                last_used: self.stamp(),
             },
         );
     }
@@ -324,10 +362,11 @@ impl ResourceCaches {
         grid: (u32, u32),
         factors: (u32, u32),
     ) -> Option<raster_scene::ImageId> {
+        let stamp = self.stamp();
         let entry = self
             .images
             .get_mut(&image_key((data, layout), grid, factors))?;
-        entry.last_used = self.frame;
+        entry.last_used = entry.last_used.max(stamp);
         Some(entry.id)
     }
 
@@ -351,14 +390,15 @@ impl ResourceCaches {
             Entry {
                 pin: Arc::clone(data),
                 id,
-                last_used: self.frame,
+                last_used: self.stamp(),
             },
         );
     }
 
     pub(crate) fn ramp(&mut self, kind: &Arc<ShadingKind>) -> Option<raster_scene::RampId> {
+        let stamp = self.stamp();
         let entry = self.ramps.get_mut(&key(Arc::as_ptr(kind).cast::<u8>()))?;
-        entry.last_used = self.frame;
+        entry.last_used = entry.last_used.max(stamp);
         Some(entry.id)
     }
 
@@ -369,7 +409,7 @@ impl ResourceCaches {
             Entry {
                 pin: Arc::clone(kind),
                 id,
-                last_used: self.frame,
+                last_used: self.stamp(),
             },
         );
     }
@@ -378,8 +418,9 @@ impl ResourceCaches {
         &mut self,
         steps: &Arc<[ProgramStep]>,
     ) -> Option<raster_scene::FunctionId> {
+        let stamp = self.stamp();
         let entry = self.programs.get_mut(&key(steps.as_ptr().cast::<u8>()))?;
-        entry.last_used = self.frame;
+        entry.last_used = entry.last_used.max(stamp);
         Some(entry.id)
     }
 
@@ -394,7 +435,7 @@ impl ResourceCaches {
             Entry {
                 pin: Arc::clone(steps),
                 id,
-                last_used: self.frame,
+                last_used: self.stamp(),
             },
         );
     }
@@ -910,5 +951,48 @@ mod entries {
             "the newer outline was released although the older was refused"
         );
         drop((one, two));
+    }
+
+    /// The outlines still held after everything nobody can look up again is let go.
+    fn outlines_kept(caches: &mut ResourceCaches) -> Vec<u32> {
+        drop(caches.drop_unreachable());
+        let mut kept: Vec<u32> = caches.outlines.values().map(|entry| entry.id.0).collect();
+        kept.sort_unstable();
+        kept
+    }
+
+    /// **A scene beside the retained one leaves the retained one's entries protected, and takes no
+    /// protection of its own** (ADR 10140), whichever of the two met an outline last; the next
+    /// scene in the retained one's place moves the clock as ever.
+    #[test]
+    fn a_scene_beside_the_retained_one_does_not_make_its_outlines_evictable() {
+        let mut caches = ResourceCaches::new();
+        let [retained, shared, beside] = [line(), line(), line()];
+        caches.begin_frame();
+        caches.begin_frame();
+        caches.store_outline(&retained, OutlineId(1));
+        caches.store_outline(&shared, OutlineId(2));
+
+        caches.begin_beside();
+        // Twice, as a page finished by passes of its own begins a frame for each of them.
+        caches.begin_frame();
+        caches.begin_frame();
+        assert_eq!(caches.outline(&shared), Some(OutlineId(2)));
+        caches.store_outline(&beside, OutlineId(3));
+        assert_eq!(caches.stored(), 1, "the counters are the scene's own");
+        caches.end_beside();
+
+        // Nobody but the caches holds the paths now, so what stays is what the clock protects.
+        drop((retained, shared, beside));
+        assert_eq!(
+            outlines_kept(&mut caches),
+            [1, 2],
+            "the retained scene's outlines stay and the other's goes"
+        );
+        caches.begin_frame();
+        assert!(
+            outlines_kept(&mut caches).is_empty(),
+            "the next scene in its place lets them go"
+        );
     }
 }

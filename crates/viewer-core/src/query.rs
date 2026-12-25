@@ -550,7 +550,8 @@ pub enum Query<'a> {
     /// [`pdf_model::content::Shortfall::is_whole`] is true for the great majority of pages.
     /// [`Answer::None`] where nothing is open, and an **empty list** where no page on the screen
     /// has been interpreted yet — the two are different answers and the second is the one a host
-    /// waiting for its first page has.
+    /// waiting for its first page has. A page shown as an older state of the document had it, until
+    /// its read as it stands is in ([`crate::Viewer::is_behind`], ADR 10181), has no entry either.
     Readback,
     /// The text of the pages on the screen, one entry per page: ISO 32000-2 §9.10.1's
     /// "information content of text", which the clause says a processor needs "during operations

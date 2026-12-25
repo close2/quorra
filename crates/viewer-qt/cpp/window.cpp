@@ -4804,6 +4804,11 @@ void MainWindow::placeControls()
         measured.push_back(QtMeasure{askedWidth, askedHeight, least.width(), least.height()});
         widget->setGeometry(QRect(qRound(control.x / scale), qRound(control.y / scale),
                                   askedWidth, askedHeight));
+        // A change made here that waits behind a page's read is not in `value` yet, and writing the
+        // older one back would lose what was typed (ADR 10192).
+        if (control.unanswered) {
+            continue;
+        }
         // ADR 0201: a host keeps the *point* it clicked and never the text, because §12.7.5.3's
         // truncation means the field can take less than was typed — so the control shows what the
         // field took. `obscured` is the exception, and since ADR 0247 it is the *answer* that says

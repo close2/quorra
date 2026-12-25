@@ -904,6 +904,12 @@ pub(crate) struct App {
     /// loop takes it in (ADRs 2344, 2360): [`App::turn`] hands it out and `App::take_the_turn`
     /// takes it in.
     pub(crate) turning: Option<viewer_host::loading::Turning>,
+    /// Whether frames go up while [`Self::turning`] is out: the view has moved over the pages
+    /// already read since it was where a turn put it (ADR 10139). False for a turn's own read,
+    /// whose frame waits for the page the turn is to (ADR 2360).
+    pub(crate) moved_beside_the_read: bool,
+    /// Whether what a person types still goes where they are typing.
+    pub(crate) keyboard: crate::typing::Keyboard,
     /// The page after this one, counted from zero, and its read on a thread of its own while the
     /// window rests, until the loop takes it in (`doc/questions/A1203`, ADR 4227):
     /// `App::read_ahead_while_idle`.
@@ -1186,6 +1192,8 @@ impl App {
             opening,
             ahead,
             turning: None,
+            moved_beside_the_read: false,
+            keyboard: crate::typing::Keyboard::default(),
             reading_ahead: None,
             read_ahead_at: None,
             presents: 0,
@@ -1669,7 +1677,9 @@ impl App {
             .into_iter()
             .filter(|(id, _)| {
                 if *id == front {
-                    self.dirty
+                    // An edit that waits for a page's read has not made the document dirty yet (ADR
+                    // 10181).
+                    self.dirty || viewer_host::loading::holds_an_edit(&self.behind_the_turn)
                 } else {
                     closing == Closing::Window
                         && self

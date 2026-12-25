@@ -1,12 +1,14 @@
 //! The pages an open document keeps off the screen: those the reader has just left, and those
 //! read ahead of the reader while the screen was still (`doc/questions/A1203`, ADRs 4227, 4228,
-//! 4245).
+//! 4245, 10138).
 //!
-//! **Why only these.** The owner's answer to Q1203 names them: the next page read in idle time
+//! **Which these are.** The owner's answer to Q1203 names two: the next page read in idle time
 //! so that a turn forward finds it read, and "the page just left as well, so that a turn back is
 //! free". Under Table 29's two-page arrangements a turn brings a spread, so both are a spread:
-//! up to two pages each, and one under every other arrangement (ADR 4245). Every other page is
-//! read when it arrives, as before; a person who jumps elsewhere pays what a jump always cost.
+//! up to two pages each, and one under every other arrangement (ADR 4245). Behind the spread just
+//! left stand the pages left before it, for as long as the budget has room for them, so that a
+//! scroll back over a stretch reads none of it again (ADR 10138). Every other page is read when it
+//! arrives.
 //!
 //! **What keeps one valid is what keeps a page on the screen valid.** An interpretation on the
 //! screen is dropped by [`super::Open::stale`] — the ink moved: an edit, a layer, a field, a
@@ -20,9 +22,13 @@
 //! number a host already states for memory kept across pages, so a host that turns the memo off
 //! turns these off with it. They are charged into what the memo leaves of it
 //! (`Open::kept_budget`), never beside it, so the memo and these together keep to that one
-//! figure (ADR 9201). The pages left are kept first and the pages read ahead only into what
-//! they leave, so a speculation never displaces what a turn back would find (ADR 4228); a spread
-//! is charged as one, the second page of each inside the same figure (ADR 4245).
+//! figure (ADR 9201). The spread just left is kept first and the pages read ahead only into what
+//! it leaves, so a speculation never displaces what a turn back would find (ADR 4228); a spread
+//! is charged as one, the second page of each inside the same figure (ADR 4245). **The pages left
+//! earlier take only what those two leave**, and go first, the longest left first: they buy a
+//! scroll back over several pages and may cost neither a turn back nor a turn forward its page.
+//! They are charged their rasters as well, which the memo may have let go of since: a page just
+//! left holds the samples the memo still holds, and a page left long ago may be all that does.
 
 use pdf_model::Page;
 
@@ -72,9 +78,18 @@ pub(crate) struct KeptPage {
     magnification: Option<f32>,
     /// Whether the magnification decides what it draws (§12.5.3's `NoZoom`).
     view_dependent: bool,
-    /// What it is charged.
+    /// What it is charged: its list and readback.
     bytes: usize,
+    /// What the rasters its list draws hold, charged once it is no longer of the spread just left.
+    rasters: usize,
 }
+
+/// The most pages kept from before the spread just left, whatever they are charged.
+///
+/// The charge counts what a page's interpretation holds, and a blank page's is nothing: this is
+/// what bounds the page objects and the search through them for a document of blank pages. At
+/// eight pages on the screen, the most an arrangement shows, it is eight screens back.
+const MOST_EARLIER: usize = 64;
 
 impl KeptPage {
     /// A page read ahead under `ink` and `magnification`.
@@ -83,6 +98,7 @@ impl KeptPage {
             page,
             view_dependent: read.interpretation.view_dependent,
             bytes: read.interpretation.list_bytes,
+            rasters: read.interpretation.resident.rasters,
             held: Held::Ahead(read),
             ink,
             magnification,
@@ -100,6 +116,7 @@ impl KeptPage {
             page,
             view_dependent: interpreted.view_dependent,
             bytes: interpreted.bytes,
+            rasters: interpreted.rasters,
             held: Held::Left {
                 interpreted,
                 replaceable,
@@ -110,6 +127,11 @@ impl KeptPage {
         }
     }
 
+    /// What it is charged with the rasters its list draws.
+    const fn whole(&self) -> usize {
+        self.bytes.saturating_add(self.rasters)
+    }
+
     /// Whether reading the page now, under `ink` and `magnification`, would read what it holds:
     /// the rule a page on the screen keeps its interpretation by.
     fn answers(&self, ink: u64, magnification: Option<f32>) -> bool {
@@ -117,10 +139,12 @@ impl KeptPage {
     }
 }
 
-/// The spread left and the spread read ahead: one page each under a one-page arrangement, up to
-/// two under Table 29's two-page ones (ADR 4245).
+/// The spread left and the spread read ahead — one page each under a one-page arrangement, up to
+/// two under Table 29's two-page ones (ADR 4245) — and the pages left before them (ADR 10138).
 #[derive(Debug, Default)]
 pub(crate) struct Kept {
+    /// The pages let go of before [`Self::behind`], the longest left first.
+    earlier: Vec<KeptPage>,
     /// The pages the arrangement let go of last, in page order.
     behind: Vec<KeptPage>,
     /// The pages of the next spread read ahead, in the order they were read.
@@ -133,6 +157,12 @@ fn charged(kept: &[KeptPage]) -> usize {
         .fold(0, |sum, kept| sum.saturating_add(kept.bytes))
 }
 
+/// What `kept` is charged with its rasters, together: the charge of pages left earlier.
+fn charged_whole(kept: &[KeptPage]) -> usize {
+    kept.iter()
+        .fold(0, |sum, kept| sum.saturating_add(kept.whole()))
+}
+
 impl Kept {
     /// Takes page `page` out, where it is kept and still answers for `ink` and `magnification`.
     /// A kept page that no longer answers is dropped here.
@@ -142,7 +172,7 @@ impl Kept {
         ink: u64,
         magnification: Option<f32>,
     ) -> Option<KeptPage> {
-        for kept in [&mut self.behind, &mut self.ahead] {
+        for kept in [&mut self.behind, &mut self.ahead, &mut self.earlier] {
             if let Some(at) = kept.iter().position(|kept| kept.page == page) {
                 return Some(kept.remove(at)).filter(|kept| kept.answers(ink, magnification));
             }
@@ -156,18 +186,24 @@ impl Kept {
         self.behind
             .iter()
             .chain(&self.ahead)
+            .chain(&self.earlier)
             .any(|kept| kept.page == page && kept.answers(ink, magnification))
     }
 
-    /// Keeps the pages just left — the last `width` of them in page order, `width` being the
-    /// arrangement's pages to a row — in place of those left before, as many as fit `budget`
-    /// alone, and lets the pages read ahead go where they no longer fit beside them.
+    /// Keeps the pages just left. The last `width` of them in page order, `width` being the
+    /// arrangement's pages to a row, stand as the spread just left, as many as fit `budget` alone;
+    /// the rest of them, and the spread left before, join the pages left earlier. What no longer
+    /// fits beside the spread just left is let go ([`Self::fit`]).
     pub(crate) fn leave(&mut self, mut left: Vec<KeptPage>, width: usize, budget: usize) {
         left.sort_by_key(|kept| kept.page);
+        for kept in [&mut self.earlier, &mut self.behind, &mut self.ahead] {
+            kept.retain(|kept| left.iter().all(|left| left.page != kept.page));
+        }
         let surplus = left.len().saturating_sub(width.max(1));
-        left.drain(..surplus);
-        self.ahead
-            .retain(|ahead| left.iter().all(|left| left.page != ahead.page));
+        self.earlier.append(&mut self.behind);
+        self.earlier.extend(left.drain(..surplus));
+        // One page past the budget by itself would push every other out before it went.
+        self.earlier.retain(|kept| kept.whole() <= budget);
         let mut charge = 0_usize;
         left.retain(|kept| {
             charge = charge.saturating_add(kept.bytes);
@@ -178,8 +214,8 @@ impl Kept {
     }
 
     /// Keeps a page read ahead beside those of `spread` already read, where it fits beside them
-    /// and the pages left; a page read ahead of another spread is let go. Says whether it was
-    /// kept.
+    /// and the spread just left; the pages left earlier make room for it, and a page read ahead of
+    /// another spread is let go. Says whether it was kept.
     pub(crate) fn read_ahead(&mut self, ahead: KeptPage, spread: &[usize], budget: usize) -> bool {
         self.ahead.retain(|kept| spread.contains(&kept.page));
         if self.behind.iter().any(|behind| behind.page == ahead.page)
@@ -190,14 +226,32 @@ impl Kept {
         {
             return false;
         }
-        self.ahead.retain(|kept| kept.page != ahead.page);
+        for kept in [&mut self.ahead, &mut self.earlier] {
+            kept.retain(|kept| kept.page != ahead.page);
+        }
         self.ahead.push(ahead);
+        self.fit_earlier(budget);
         true
     }
 
-    /// Lets go of what no longer fits `budget`: the pages read ahead first, the last read first,
-    /// then the pages left, the first in page order first.
+    /// Keeps a page whose read ended after the view had moved past it, as the last of the pages
+    /// left earlier: the read is spent, and a scroll back over the page finds it (ADR 10139).
+    pub(crate) fn came_late(&mut self, late: KeptPage, budget: usize) {
+        if late.whole() > budget {
+            return;
+        }
+        for kept in [&mut self.earlier, &mut self.behind, &mut self.ahead] {
+            kept.retain(|kept| kept.page != late.page);
+        }
+        self.earlier.push(late);
+        self.fit_earlier(budget);
+    }
+
+    /// Lets go of what no longer fits `budget`: the pages left earlier first
+    /// ([`Self::fit_earlier`]), then the pages read ahead, the last read first, then the spread
+    /// just left, the first in page order first.
     pub(crate) fn fit(&mut self, budget: usize) {
+        self.fit_earlier(budget);
         while charged(&self.behind).saturating_add(charged(&self.ahead)) > budget
             && self.ahead.pop().is_some()
         {}
@@ -206,15 +260,37 @@ impl Kept {
         }
     }
 
+    /// Lets go of the pages left earlier that no longer fit `budget` beside the spread just left
+    /// and the pages read ahead, the longest left first, and of those past [`MOST_EARLIER`].
+    ///
+    /// Asked by itself after a page is read, whose rasters the memo may have taken in: the memo's
+    /// room is the memo's (ADR 9201), and these are what gives it back at once.
+    pub(crate) fn fit_earlier(&mut self, budget: usize) {
+        let others = charged(&self.behind).saturating_add(charged(&self.ahead));
+        let mut charge = others.saturating_add(charged_whole(&self.earlier));
+        let mut gone = 0_usize;
+        for kept in &self.earlier {
+            if charge <= budget && self.earlier.len().saturating_sub(gone) <= MOST_EARLIER {
+                break;
+            }
+            charge = charge.saturating_sub(kept.whole());
+            gone = gone.saturating_add(1);
+        }
+        self.earlier.drain(..gone);
+    }
+
     /// What every page kept is charged, together.
     #[cfg(test)]
     pub(crate) fn charge(&self) -> usize {
-        charged(&self.behind).saturating_add(charged(&self.ahead))
+        charged(&self.behind)
+            .saturating_add(charged(&self.ahead))
+            .saturating_add(charged_whole(&self.earlier))
     }
 
     /// Lets go of every page kept: what the screen's own interpretations were dropped for drops
     /// these.
     pub(crate) fn clear(&mut self) {
+        self.earlier.clear();
         self.behind.clear();
         self.ahead.clear();
     }

@@ -22,7 +22,9 @@ impl App {
     /// `Some("")` for an empty one, which is the same distinction §12.7.4.3 makes when it decides
     /// what to lay out.
     pub(crate) fn aim_at_field(&mut self, at: (f32, f32)) {
-        self.leave_field(Some(at));
+        if self.leave_field(Some(at)) {
+            self.obscured = None;
+        }
         let was = self.typing.is_some();
         // §12.5.6.6 first, because the core hit-tests it first: an annotation a person added is
         // drawn after the page's own `/Annots` and the thing on top is the thing under the
@@ -247,20 +249,27 @@ impl App {
     /// so the file is read before the message that moves the focus. A path that names no
     /// readable file abandons the typing, as at Enter (ADR 3041). `to` is where a press landed:
     /// a press inside the same field moves its caret and leaves nothing.
-    pub(crate) fn leave_field(&mut self, to: Option<(f32, f32)>) {
-        let Some(typing) = self.typing else { return };
+    ///
+    /// Answers whether the field was left. **What was typed into a password field is let go where the
+    /// keyboard goes, not here**: a page turned past the last page turns nothing, the keyboard stays, and
+    /// the next key goes on from the characters this window holds.
+    pub(crate) fn leave_field(&mut self, to: Option<(f32, f32)>) -> bool {
+        let Some(typing) = self.typing else {
+            return false;
+        };
         let Some((current, aim)) = self.aimed(typing) else {
             self.obscured = None;
-            return;
+            return true;
         };
-        let Aim::Field(field) = &aim else { return };
+        let Aim::Field(field) = &aim else {
+            return false;
+        };
         if let Some(at) = to
             && let Answer::Field { name, .. } = self.viewer.query(Query::FieldAt(at))
             && name.qualified == *field
         {
-            return;
+            return false;
         }
-        self.obscured = None;
         if !self.commit_chosen_file(&aim, &current) {
             self.dispatch(Command::CancelField {
                 field: field.clone(),
@@ -273,6 +282,7 @@ impl App {
                 by: viewer_core::Committing::Unstated,
             });
         }
+        true
     }
 
     /// Escape while a field or an annotation has the keyboard: the keyboard back on the page, and

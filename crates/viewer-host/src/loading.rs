@@ -27,6 +27,7 @@
 //!
 //! [`WARN`]: crate::drawing::WARN
 
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -36,7 +37,9 @@ use std::time::{Duration, Instant};
 use pdf_model::progress::{Handed, Parts, Progress, Reading};
 use pdf_render::{DisplayList, TargetSpec};
 use render_cpu::{CpuRasterizer, Underway};
-use viewer_core::{Anticipated, Command, Event, Foreseen, PagePixels, ReadOut, Viewer};
+use viewer_core::{
+    Anticipated, Command, Event, Foreseen, PagePixels, PointerAction, ReadOut, Viewer,
+};
 
 use crate::drawing::{GLIMPSE_AFTER, GLIMPSE_EVERY, WARN};
 
@@ -766,8 +769,8 @@ pub fn read_ahead_stopped(page: usize) -> String {
 /// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a box turned with
 /// what it does (ADR 10147), a find that lands on its hit, and a step along the history of views
 /// (ADR 8342); and every command that can [`uncover`](uncovers) an unread page beside a read one
-/// (ADR 8365). A window handles one with its read left to it ([`Viewer::handle_unread`]) and waits
-/// a second one behind a read that is out.
+/// (ADR 8365). A window handles one with its read left to it ([`Viewer::handle_unread`]); while a
+/// read is out, [`waits`] says which of them wait behind it.
 #[must_use]
 pub fn may_turn(command: &Command) -> bool {
     uncovers(command)
@@ -793,6 +796,181 @@ pub fn uncovers(command: &Command) -> bool {
         command,
         Command::Scroll { .. } | Command::Zoom { .. } | Command::Resize { .. }
     )
+}
+
+/// Whether `command` waits for the read a window has out, `behind` being the commands that already do.
+///
+/// **A turn waits and a view move does not** (ADR 10139). The core has no way to stop a read part-way,
+/// so a second turn handed out would read two pages at once on the same cores (ADR 2344). A scroll, a
+/// zoom or a resize hands out nothing while a read is out: the view moves over the pages already
+/// read, the core leaves a page it uncovers unread, and [`read_on`] hands that page out once the read
+/// is in. It buys the ticks of a scroll that arrive during a read, every one of which waited for the
+/// read's end; it costs a stretch of the window's ground where a page is not read yet. It waits where
+/// the read itself will move the view ([`Viewer::view_moves_beside_the_read`]). A check box or a radio
+/// button turned passes on the same terms: it is an edit whose value a person sees at once, and the page
+/// that what it does may lead to is left unread as an uncovered one is (ADR 10192).
+///
+/// **Nothing passes what waits, but for work on the document where only the view waits** (ADR 10181).
+/// Commands are carried out in the order they were given, or a scroll would move the page a turn has
+/// still to leave. An edit, an undo or an answer to a script's question has no such order with a turn
+/// or a scroll: it says itself which field or annotation it is about, and does the same before the
+/// page is turned as after. So it is carried out at once, which a window that reads a field's value
+/// back at every key rests on. Behind anything that may change the document itself — a link
+/// followed, a click, another document brought to the front — it keeps its place.
+#[must_use]
+pub fn waits(command: &Command, viewer: &Viewer, behind: &VecDeque<Command>) -> bool {
+    if behind.is_empty() {
+        let moves =
+            uncovers(command) || matches!(command, Command::Edit(viewer_core::Edit::Turn { .. }));
+        return may_turn(command) && !(moves && viewer.view_moves_beside_the_read());
+    }
+    !(works_on_the_document(command) && behind.iter().all(moves_only_the_view))
+}
+
+/// Whether a command is work on the document that says for itself what it is about, so that it does the
+/// same whichever page the view stands at: [`waits`]' one exception. A command that may turn the page
+/// is none, whatever else it does.
+///
+/// What the work is done with is in it too — the clock an edit is dated by, the keys a script reads,
+/// the language a save states — because a window sends those just before the work, and one left behind
+/// would hold the next of them up.
+fn works_on_the_document(command: &Command) -> bool {
+    !may_turn(command)
+        && matches!(
+            command.bare(),
+            Command::Edit(_)
+                | Command::Undo
+                | Command::Redo
+                | Command::CommitField { .. }
+                | Command::CancelField { .. }
+                | Command::AnswerScripts { .. }
+                | Command::AnswerScript { .. }
+                | Command::Answer { .. }
+                | Command::Respond { .. }
+                | Command::Unanswered { .. }
+                | Command::Save
+                | Command::Written { .. }
+                | Command::OnDisk { .. }
+                | Command::Clock(_)
+                | Command::Keys(_)
+                | Command::TypingLanguage(_)
+        )
+}
+
+/// Whether a command that waits only moves the view, looks for something, says that time has passed or
+/// answers a frame, so that work on the document may be carried out before it.
+fn moves_only_the_view(command: &Command) -> bool {
+    uncovers(command)
+        || matches!(
+            command,
+            Command::GoTo(_)
+                | Command::Tick { .. }
+                | Command::Find(_)
+                | Command::History(_)
+                | Command::RenderReady { .. }
+                | Command::Declined { .. }
+                | Command::Pointer {
+                    action: PointerAction::Moved,
+                    ..
+                }
+        )
+}
+
+/// Whether work on the document waits among `behind`: an edit or an undo the viewer has not been given,
+/// for which it has raised no [`Event::Dirty`]. A window that is to be closed asks this beside whether
+/// the document is dirty, or it would end that work without a word (ADRs 10054, 10181).
+#[must_use]
+pub fn holds_an_edit(behind: &VecDeque<Command>) -> bool {
+    behind.iter().any(|command| {
+        matches!(
+            command.bare(),
+            Command::Edit(_) | Command::Undo | Command::Redo | Command::CommitField { .. }
+        )
+    })
+}
+
+/// The fields a value waits for among `behind`: what the viewer answers of such a field is what it held
+/// before the person's last change to it. A window that places a toolkit's control over a field shows
+/// that change in it already, and writes nothing back into it while it is named here: the next
+/// character is added to what the control shows, so an older value written there would lose what was
+/// typed (ADR 10192).
+#[must_use]
+pub fn fields_changed_behind(behind: &VecDeque<Command>) -> Vec<pdf_model::view::QualifiedName> {
+    behind
+        .iter()
+        .filter_map(|command| match command.bare() {
+            Command::Edit(viewer_core::Edit::SetField { field, .. }) => Some(field.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Whether an edit sent now would wait behind one of `behind` ([`waits`]). A window that makes an edit
+/// out of the value the viewer answers with takes the reads in first where this says so
+/// ([`Turning::land`]): the viewer answers with the value as it was before whatever waits, and the
+/// edit made from it would undo that (ADR 10181).
+#[must_use]
+pub fn holds_an_edit_up(behind: &VecDeque<Command>) -> bool {
+    !behind.iter().all(moves_only_the_view)
+}
+
+/// Whether a window may put up a frame of the pages it holds, `held` naming them, while a read is out
+/// and the view moves beside it (ADRs 10139, 10155).
+///
+/// One of them has to be on the screen, or the frame is bare ground where the last picture is a page.
+/// **And none may have lost its reading**: a zoom takes it from a page whose marks the magnification
+/// places or whose layers it switches, and what the window holds of that page is the old marks at the
+/// old size. A page shown as it was read before the last change has one, and is asked for at every size
+/// the view gives it (ADR 10181), so a zoom goes on showing it once one read of it is in.
+pub fn draws_beside_the_read(
+    viewer: &Viewer,
+    held: &(impl Iterator<Item = usize> + Clone),
+) -> bool {
+    !held.clone().any(|page| viewer.is_unread(page))
+        && held.clone().any(|page| {
+            matches!(
+                viewer.query(viewer_core::Query::PageGeometry(page)),
+                viewer_core::Answer::Geometry(_)
+            )
+        })
+}
+
+/// Goes on from a read just taken in ([`Turning::land`]): what the viewer asks to be drawn now, and
+/// the next read, where the view uncovered further pages while that one ran (ADR 10139) or the pages it
+/// brought in were changed meanwhile (ADR 10181).
+///
+/// **`other_work` is whether the window's loop has work it does only while no read is out**: a search's
+/// next step, a script's timer. The next read is then put off where every page it would be of has a
+/// picture ([`Viewer::put_off_the_read`]), or somebody typing beside a slow page would keep that work
+/// from ever being done. The window does one round of it and hands the read out with [`read_again`]
+/// (ADR 10192).
+///
+/// `waiting` is the first command that waits behind the read, handled next. Where it [`may_turn`]
+/// the page, what is unread is left for it, so that a page the turn leaves is not read first; a
+/// window hands it out after the command, whether or not that turned
+/// ([`Viewer::awaits_a_read`]). `window` is the window as it stands, or `None` before
+/// its first layout, where the rest is read in place.
+pub fn read_on(
+    viewer: &mut Viewer,
+    window: Option<Window>,
+    waiting: Option<&Command>,
+    other_work: bool,
+) -> (Vec<Event>, Option<ReadOut>) {
+    if waiting.is_some_and(may_turn) {
+        return (viewer.ask_for_what_is_read().collect(), None);
+    }
+    if other_work && window.is_some() && viewer.put_off_the_read() {
+        return (viewer.read_the_rest().collect(), None);
+    }
+    read_again(viewer, window)
+}
+
+/// The next read, [`read_on`] having put it off or not: handed out where the viewer has one, and what
+/// is to be drawn asked for.
+pub fn read_again(viewer: &mut Viewer, window: Option<Window>) -> (Vec<Event>, Option<ReadOut>) {
+    // Before the rest is read, so that the pages handed out are left to their read.
+    let next = window.and_then(|window| viewer.read_out(window.viewport(), window.scale));
+    (viewer.read_the_rest().collect(), next)
 }
 
 /// Whether a command [`may_turn`] turns the page whatever it meets: only an outright turn. Every
@@ -1026,8 +1204,8 @@ mod tests {
     }
 
     /// Review 2394's U04's remainder: a scroll, zoom or resize may uncover an unread page beside
-    /// a read one, so a window handles it with its read left to it and waits it behind a read
-    /// that is out, as a turn (ADR 8365); a command that moves no view is neither.
+    /// a read one, so a window handles it with its read left to it, as a turn (ADR 8365); a
+    /// command that moves no view is neither.
     #[test]
     fn a_scroll_a_zoom_and_a_resize_may_uncover_a_page_to_read_out() {
         let moving = [

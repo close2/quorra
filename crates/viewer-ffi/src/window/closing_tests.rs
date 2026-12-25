@@ -90,3 +90,26 @@ fn a_window_asks_about_the_tab_behind_and_a_clean_tab_closes_unasked() {
     assert!(!window.close_document(), "a document is left");
     assert_eq!(window.document_count(), 1, "the clean one closed unasked");
 }
+
+/// An edit that waits for a page's read has not reached the viewer, which has said nothing of it: the
+/// close asks all the same (ADR 10181).
+#[test]
+fn an_edit_that_waits_for_a_read_is_asked_about() {
+    let path = form("waiting.pdf");
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(400, 400, 1.0).expect("resize");
+    std::fs::remove_file(path).expect("the form is removed");
+    let _ = window.take_owed();
+    window
+        .state
+        .behind_the_turn
+        .push_back(viewer_core::Command::Edit(viewer_core::Edit::SetField {
+            field: pdf_model::view::QualifiedName::root("name"),
+            value: viewer_core::Entered::Text("typed".to_owned()),
+        }));
+    assert!(!window.state.showing.dirty, "the viewer was given nothing");
+    assert!(!window.closing(), "and the window's button asks");
+    let (_, words) = owed(&mut window).0.expect("the question is owed");
+    assert!(words.contains("waiting.pdf"), "{words}");
+}

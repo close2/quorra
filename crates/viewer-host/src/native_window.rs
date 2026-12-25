@@ -793,13 +793,14 @@ impl WindowState {
 
     /// When the window should look at its pages again: the drawing thread's interval or the
     /// lane's beside it, the sooner, and `None` while neither has anything out (ADR 2070) — and
-    /// [`crate::drawing::POLL`] while a turn's read is out, which the same look takes in (ADR
-    /// 2344), [`crate::loading::READ_AHEAD_POLL`] while a read ahead is (ADR 4243), and the time
+    /// [`crate::drawing::POLL`] while a turn's read is out or put off, which the same look takes in
+    /// (ADRs 2344, 10192), [`crate::loading::READ_AHEAD_POLL`] while a read ahead is (ADR 4243), and the time
     /// left of a held picture's refresh (ADR 2510).
     #[must_use]
     pub fn drawing_interval(&self) -> Option<std::time::Duration> {
         let lane = self.lane.as_ref().and_then(|lane| lane.interval());
-        let turning = self.turning.as_ref().map(|_| crate::drawing::POLL);
+        let turning = (self.turning.is_some() || self.viewer.puts_off_a_read())
+            .then_some(crate::drawing::POLL);
         let reading = self
             .reading_ahead
             .as_ref()
@@ -1559,7 +1560,11 @@ pub trait NativeWindow {
     /// page zoomed past its window is held, and drawn as the window shows it once the commands are
     /// run (ADRs 1892, 1930).
     fn needs_render(&mut self, request: viewer_core::RenderRequest) {
-        self.state_mut().retained.asked(&request);
+        // A page shown as an older state of the document had it is asked for under that ink, which
+        // is no word that the document has gone back to it (ADR 10181).
+        if !self.state().viewer.is_behind(request.page) {
+            self.state_mut().retained.asked(&request);
+        }
         let viewport = self.state().viewport;
         if !self.state_mut().oversized.asked(&request, viewport) {
             // The lane beside the drawing thread is offered the page first, unless the drawing
@@ -2781,17 +2786,22 @@ pub trait NativeWindow {
     /// [`Self::take_the_turn`].
     ///
     /// **A second turn waits for the first turn's read, and so does every command after it**, in
-    /// the order they came (ADR 2344). The core has no way to stop a read part-way, so a turn
-    /// handed out while another page is read would read both at once on the same cores; and a
-    /// command let past a turn that waits would be handled before it, out of the order it was
-    /// given. A command that comes while the read is out and no turn waits is handled at once —
-    /// a frame answered, a zoom — and the core leaves the page being read unread for it. **A tick
-    /// waits as a turn does**, because §12.4.4.1's `/Dur` turns the page inside one and its read is
-    /// handed out as a turn's is (ADR 2360).
+    /// the order they came (ADR 2344), but for an edit, which passes a view that waits (ADR 10181);
+    /// [`crate::loading::waits`] is the rule, once for this window and `quorra`'s. A command that
+    /// comes while the read is out and no turn waits is handled at once — a frame answered, a
+    /// scroll, a zoom — and the core leaves the pages being read, and any the view uncovers, unread
+    /// for it (ADR 10139). **A tick waits as a turn does**, because §12.4.4.1's `/Dur` turns the page
+    /// inside one and its read is handed out as a turn's is (ADR 2360).
     fn through_the_viewer(&mut self, command: Command) -> Option<Vec<Event>> {
         crate::Preparing::forget_if_superseded(&mut self.state_mut().preparing, &command);
-        let turn = crate::loading::may_turn(&command);
-        if self.state().turning.is_some() && (turn || !self.state().behind_the_turn.is_empty()) {
+        let out = self.state().turning.is_some();
+        if out
+            && crate::loading::waits(
+                &command,
+                &self.state().viewer,
+                &self.state().behind_the_turn,
+            )
+        {
             self.state().trace.say(
                 Topic::Events,
                 format_args!(
@@ -2809,7 +2819,9 @@ pub trait NativeWindow {
         if matches!(command, Command::Zoom { .. }) {
             self.hold_the_pictures();
         }
-        Some(if turn {
+        // While a read is out no second one is handed out, so what comes past the test above is
+        // handled whole and what it uncovers waits for `Self::take_the_turn`.
+        Some(if !out && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
             self.state_mut().viewer.handle(command).collect()
@@ -2843,7 +2855,9 @@ pub trait NativeWindow {
         let certain = crate::loading::turns_whatever_it_meets(&command);
         let mut events: Vec<Event> = self.state_mut().viewer.handle_unread(command).collect();
         let turned = certain || crate::loading::turned(&events);
-        if !turned && !uncovering {
+        // A page uncovered while this command waited behind a read is handed out here too, whatever
+        // the command did (ADR 10155).
+        if !turned && !uncovering && !self.state().viewer.awaits_a_read() {
             events.extend(self.state_mut().viewer.read_the_rest());
             return events;
         }
@@ -2960,24 +2974,104 @@ pub trait NativeWindow {
     }
 
     /// Takes in a turn's read once it has ended — [`Self::turn`]'s second half, on the look the
-    /// drawing already gets — answers what it raised, and hands on the commands that waited for
-    /// it (ADR 2344).
+    /// drawing already gets — and hands out one that was put off for a search's step, where the
+    /// search has ended meanwhile ([`Self::land_the_turn`]).
     fn take_the_turn(&mut self, queue: &mut VecDeque<Command>) {
-        if !self
-            .state()
-            .turning
-            .as_ref()
-            .is_some_and(crate::loading::Turning::ended)
-        {
-            return;
+        match self.state().turning.as_ref() {
+            Some(turning) if turning.ended() => self.land_the_turn(queue),
+            None if self.state().viewer.puts_off_a_read()
+                && !self.state().showing.search.runs() =>
+            {
+                let window = self.state().extent;
+                let (events, next) =
+                    crate::loading::read_again(&mut self.state_mut().viewer, window);
+                self.hand_on(next);
+                for event in events {
+                    self.react(event, queue);
+                }
+            }
+            _ => {}
         }
+    }
+
+    /// Runs the next read, where there is one, on a thread of its own.
+    fn hand_on(&mut self, next: Option<viewer_core::ReadOut>) {
+        if let (Some(next), Some(window)) = (next, self.state().extent) {
+            let ahead = crate::Ahead::page_sized();
+            ahead.window_is(window);
+            self.state_mut().turning = Some(ahead.read_out(next, || ()));
+        }
+    }
+
+    /// Carries out everything that waits behind a read, by taking the reads in here and now.
+    ///
+    /// **The one place a window passes before it makes a value out of what the viewer holds** (ADR
+    /// 10192): the viewer answers as it stood before whatever waits, so a value made from that answer
+    /// would undo it. It costs the rest of the reads: the window stands still for as long as they take.
+    fn catch_up(&mut self) {
+        while self.state().turning.is_some() && !self.state().behind_the_turn.is_empty() {
+            let mut queue = VecDeque::new();
+            self.land_the_turn(&mut queue);
+            self.drain(queue);
+        }
+    }
+
+    /// Has done first what `key`, which reached the page, waits for
+    /// ([`crate::in_order::key_waits`]), and answers what the key comes to where the control it was
+    /// pressed on has gone meanwhile. `None` is every other key, which [`crate::decide`] is asked about
+    /// next.
+    fn ready_for_the_key(
+        &mut self,
+        key: crate::Key,
+        held: crate::Modifiers,
+        keyboard: crate::Keyboard,
+    ) -> Option<crate::Decided> {
+        let state = self.state();
+        if keyboard == crate::Keyboard::Control
+            || !crate::in_order::key_waits(&state.viewer, key, held, &state.behind_the_turn)
+        {
+            return None;
+        }
+        let was = crate::in_order::operates(&state.viewer, key, held);
+        self.catch_up();
+        (was.is_some() && was != crate::in_order::focus(&self.state().viewer))
+            .then(|| crate::Decided::Say(crate::in_order::NOT_THERE_ANY_MORE.to_owned()))
+    }
+
+    /// Has done first what waits behind a read, for a click at a point of the page's viewport that is
+    /// made into a command out of what stands there. Answers whether the same page still stands there
+    /// as it did; where it does not, the click is said and does nothing.
+    fn ready_for_the_click(&mut self, at: (f32, f32)) -> bool {
+        if self.state().behind_the_turn.is_empty() {
+            return true;
+        }
+        let was = crate::in_order::standing_at(&self.state().viewer, at);
+        self.catch_up();
+        let stands = was == crate::in_order::standing_at(&self.state().viewer, at);
+        if !stands {
+            self.say(crate::in_order::NOT_THERE_ANY_MORE);
+        }
+        stands
+    }
+
+    /// Takes in a turn's read, its end waited for where it has not come, answers what it raised, and
+    /// hands on the commands that waited for it (ADR 2344). Pages the view uncovered while it ran go
+    /// out in the next read (ADR 10139).
+    fn land_the_turn(&mut self, queue: &mut VecDeque<Command>) {
         let Some(turning) = self.state_mut().turning.take() else {
             return;
         };
         let (page, read) = (turning.page(), turning.since());
         let (mut events, ahead) = turning.land(&mut self.state_mut().viewer);
-        events.extend(self.state_mut().viewer.read_the_rest());
+        let window = self.state().extent;
+        let state = self.state_mut();
+        // The one thing these windows do only while no read is out ([`WindowState::search_step`]).
+        let searching = state.showing.search.runs();
+        let waiting = state.behind_the_turn.front();
+        let (asked, next) = crate::loading::read_on(&mut state.viewer, window, waiting, searching);
+        events.extend(asked);
         self.state_mut().drawing.draw_ahead(ahead);
+        self.hand_on(next);
         self.state().trace.say(
             Topic::Frames,
             format_args!(

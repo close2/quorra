@@ -1,0 +1,283 @@
+//! What a person types while a page is read is all in the field, and a close asks about it (ADR
+//! 10181).
+//!
+//! This window keeps no text of its own: a key is made into an edit out of the value the viewer
+//! answers with, so an edit that waited would be undone by the next. The read is one the test hands
+//! out and takes in, because a window with no surface reads its pages where it stands.
+
+use viewer_core::{Answer, Command, Edit, Entered, PageTarget, PointerAction, Query, Zoom};
+use viewer_host::unsaved::Closing;
+use winit::keyboard::{Key, NamedKey};
+
+use super::typing_and_its_field::{TEXT, form, press, type_in};
+use super::value_of;
+use crate::app::App;
+use crate::typing::Keyboard;
+
+/// The window on a column of five pages at a scale of one, typing into the field at the foot of the
+/// first, with the read of the fourth out.
+fn typing_beside_a_read(name: &str) -> App {
+    let mut app = column(name, &format!("<< {TEXT} /T (a) /Rect [20 20 220 50] >>"));
+    press(&mut app, 120.0, 35.0);
+    assert!(app.typing.is_some(), "the field has the keyboard");
+    uncover(&mut app);
+    app
+}
+
+/// The window on a column of five pages at a scale of one, `field` on the first.
+fn column(name: &str, field: &str) -> App {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>";
+    let mut app = form(
+        name,
+        "8 0 R",
+        ("3 0 R 4 0 R 5 0 R 6 0 R 7 0 R", 5),
+        &[
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [8 0 R] >>",
+            page,
+            page,
+            page,
+            page,
+            field,
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length 0 >>\nstream\n\nendstream",
+        ],
+    );
+    app.dispatch(Command::Layout(
+        pdf_model::viewer_preferences::PageLayout::OneColumn,
+    ));
+    app.dispatch(Command::Zoom {
+        zoom: Zoom::Scale(1.0),
+        at: None,
+    });
+    app
+}
+
+/// Hands out the read of the fourth page, which the view is moved to show the head of.
+fn uncover(app: &mut App) {
+    // Pages of 400 with a gap between them in a viewport of 1000: the fourth begins below 1200.
+    app.viewer
+        .handle_unread(Command::Scroll { dx: 0.0, dy: 300.0 })
+        .for_each(drop);
+    let read = app
+        .viewer
+        .read_out((800, 1000), 1.0)
+        .expect("the fourth page is uncovered unread");
+    app.turning = Some(crate::drawing_ahead().read_out(read, || ()));
+}
+
+/// Takes in every read out, as the loop does when a read's thread wakes it.
+fn rest(app: &mut App) {
+    while app.turning.is_some() {
+        app.take_the_turn();
+        std::thread::yield_now();
+    }
+    assert!(app.behind_the_turn.is_empty());
+}
+
+#[test]
+fn five_keys_during_a_read_are_five_characters() {
+    let mut app = typing_beside_a_read("typed-beside.pdf");
+    type_in(&mut app, "ab");
+    assert_eq!(value_of(&app, "a").as_deref(), Some("ab"));
+    // A turn that waits, which is where an edit behind it would have waited too.
+    app.dispatch(Command::GoTo(PageTarget::Last));
+    assert_eq!(app.behind_the_turn.len(), 1, "the control: the turn waits");
+    type_in(&mut app, "cde");
+    assert_eq!(value_of(&app, "a").as_deref(), Some("abcde"));
+    assert!(
+        !app.may_close(Closing::Window),
+        "a close asks about what was typed"
+    );
+    app.question_answered(false);
+    rest(&mut app);
+    app.dispatch(Command::GoTo(PageTarget::First));
+    assert_eq!(value_of(&app, "a").as_deref(), Some("abcde"));
+}
+
+/// Behind something that may change the document an edit keeps its place. The key first has what waits
+/// carried out, so that it is made into an edit of what the field then says.
+#[test]
+fn a_key_behind_what_an_edit_waits_for_has_it_done_first() {
+    let mut app = typing_beside_a_read("typed-behind.pdf");
+    app.dispatch(Command::Tick { millis: 0 });
+    app.dispatch(Command::Separations(true));
+    app.dispatch(Command::Edit(Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("a"),
+        value: Entered::Text("x".to_owned()),
+    }));
+    assert_eq!(app.behind_the_turn.len(), 3, "the control: the edit waits");
+    assert!(!app.dirty, "the viewer was not given it");
+    assert!(!app.may_close(Closing::Window), "and a close asks");
+    app.question_answered(false);
+    type_in(&mut app, "y");
+    assert!(app.turning.is_none() && app.behind_the_turn.is_empty());
+    let value = value_of(&app, "a").expect("the field has a text value");
+    assert!(value.contains('x') && value.contains('y'), "{value}");
+}
+
+/// Something that waits behind the read and may change the document: a click where nothing is.
+fn a_click_waits(app: &mut App) {
+    app.dispatch(Command::Activate(pdf_syntax::ObjectId::new(3, 0)));
+    assert_eq!(app.behind_the_turn.len(), 1, "the control: it waits");
+}
+
+/// Whether the check box or the list of [`column`] says `wanted` of itself.
+fn control(app: &App) -> pdf_model::form::Control {
+    let Answer::Fields(fields) = app.viewer.query(Query::Fields) else {
+        panic!("a form is open");
+    };
+    let field = fields.first().expect("page one has one field");
+    field.control.clone()
+}
+
+/// A box on page one, on under the name `Yes`.
+const BOX: &str = "<< /Type /Annot /Subtype /Widget /FT /Btn /T (b) /V /Off /AS /Off \
+                   /Rect [20 20 60 60] /AP << /N << /Yes 9 0 R /Off 9 0 R >> >> >>";
+
+/// **A letter typed for a field that a turn took away is no command of the page's** (ADR 10192). The
+/// press on the field waited for by the turn has the turn made first, and the page it lands on is
+/// another; `s` there would save, so the letters are said and do nothing until the person has seen it.
+#[test]
+fn a_letter_for_a_field_that_a_turn_took_away_is_no_command() {
+    let mut app = column(
+        "astray.pdf",
+        &format!("<< {TEXT} /T (a) /Rect [20 20 220 50] >>"),
+    );
+    uncover(&mut app);
+    app.dispatch(Command::GoTo(PageTarget::Last));
+    press(&mut app, 120.0, 35.0);
+    assert!(app.turning.is_none() && app.behind_the_turn.is_empty());
+    assert!(app.typing.is_none(), "no field stands there now");
+    assert_eq!(app.keyboard, Keyboard::Astray);
+    type_in(&mut app, "e");
+    assert!(
+        !app.arranging.is_arranging(),
+        "`e` is the page's key to arrange by"
+    );
+    app.pressed(&Key::Named(NamedKey::Escape));
+    type_in(&mut app, "e");
+    assert!(
+        app.arranging.is_arranging(),
+        "the control: and is again now"
+    );
+}
+
+/// The same where the person was typing already: what they type until the turn is made is in the field,
+/// and what they type just after it goes nowhere.
+#[test]
+fn a_letter_after_the_turn_that_took_its_field_is_no_command() {
+    let mut app = typing_beside_a_read("astray-after.pdf");
+    app.pressed(&Key::Named(NamedKey::PageDown));
+    app.dispatch(Command::GoTo(PageTarget::Last));
+    type_in(&mut app, "be");
+    assert_eq!(value_of(&app, "a").as_deref(), Some("be"));
+    rest(&mut app);
+    assert!(app.typing.is_none(), "the turn took the field away");
+    type_in(&mut app, "e");
+    assert!(!app.arranging.is_arranging());
+}
+
+/// ISO 32000-2 Table 231 bit 14: the document answers with bullets, so the characters are this window's
+/// to hold — through a page turn that waits, and through one that turns nothing.
+#[test]
+fn a_password_typed_beside_a_turn_keeps_its_characters() {
+    let field = format!("<< {TEXT} /T (a) /Ff 8192 /Rect [20 20 220 50] >>");
+    let held = |app: &App| {
+        let typing = app.typing.expect("the field has the keyboard");
+        app.typed_password(typing)
+    };
+    let mut app = column("password-beside.pdf", &field);
+    press(&mut app, 120.0, 35.0);
+    uncover(&mut app);
+    type_in(&mut app, "ab");
+    app.pressed(&Key::Named(NamedKey::PageDown));
+    assert!(
+        !app.behind_the_turn.is_empty(),
+        "the control: the turn waits"
+    );
+    type_in(&mut app, "c");
+    assert_eq!(held(&app).as_deref(), Some("abc"));
+    rest(&mut app);
+
+    let mut app = column("password-last.pdf", &field);
+    app.dispatch(Command::GoTo(PageTarget::First));
+    press(&mut app, 120.0, 35.0);
+    type_in(&mut app, "ab");
+    app.pressed(&Key::Named(NamedKey::PageUp));
+    type_in(&mut app, "c");
+    assert_eq!(
+        held(&app).as_deref(),
+        Some("abc"),
+        "no page before the first"
+    );
+}
+
+/// **Two clicks on a check box leave it as it was** (ADR 10192), whatever waits behind a read: each is
+/// the other value than the box has, so what waits is carried out before the box is asked.
+#[test]
+fn two_clicks_on_a_box_behind_what_waits_leave_it_as_it_was() {
+    let mut app = column("box-behind.pdf", BOX);
+    uncover(&mut app);
+    a_click_waits(&mut app);
+    let on = |app: &App| {
+        matches!(
+            control(app),
+            pdf_model::form::Control::CheckBox { on: true, .. }
+        )
+    };
+    press(&mut app, 40.0, 40.0);
+    assert!(on(&app), "the first click turns it on, at once");
+    uncover_again(&mut app);
+    a_click_waits(&mut app);
+    press(&mut app, 40.0, 40.0);
+    rest(&mut app);
+    assert!(!on(&app), "and the second off");
+}
+
+/// Every page on the screen changed at once, and the read of them handed out.
+fn uncover_again(app: &mut App) {
+    app.viewer
+        .handle_unread(Command::Separations(true))
+        .for_each(drop);
+    let read = app
+        .viewer
+        .read_out((800, 1000), 1.0)
+        .expect("the pages are read again");
+    app.turning = Some(crate::drawing_ahead().read_out(read, || ()));
+}
+
+/// A key on a list with the focus selects the option after the one selected, so each key is made after
+/// the one before it is done.
+#[test]
+fn two_arrows_on_a_list_behind_what_waits_are_two_options() {
+    let list = "<< /Type /Annot /Subtype /Widget /FT /Ch /T (l) /DA (/Helv 12 Tf 0 g) \
+                /Opt [(one) (two) (three) (four)] /V (one) /Rect [20 20 220 100] >>";
+    let mut app = column("list-behind.pdf", list);
+    app.dispatch(Command::Focused(viewer_core::FocusMove::Next));
+    uncover(&mut app);
+    a_click_waits(&mut app);
+    // The arrow before it, made and waiting: the next key counts from where it leaves the list.
+    app.dispatch(Command::Edit(Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("l"),
+        value: Entered::Chosen(vec![1]),
+    }));
+    app.pressed(&Key::Named(NamedKey::ArrowDown));
+    rest(&mut app);
+    let pdf_model::form::Control::Choice(choice) = control(&app) else {
+        panic!("page one's field is a list");
+    };
+    assert_eq!(choice.selected, [2]);
+}
+
+/// A press beside a read that nothing waits behind waits for nothing itself.
+#[test]
+fn a_press_beside_a_read_stops_nothing() {
+    let mut app = column("press-beside.pdf", BOX);
+    uncover(&mut app);
+    press(&mut app, 40.0, 40.0);
+    assert!(app.turning.is_some(), "the read is still out");
+    app.dispatch(Command::Pointer {
+        at: (5.0, 5.0),
+        action: PointerAction::Moved,
+    });
+    rest(&mut app);
+}

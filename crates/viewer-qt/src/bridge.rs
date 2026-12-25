@@ -232,6 +232,9 @@ pub mod ffi {
         /// which was this host inferring from a control's kind what the answer now states
         /// (ADR 0247).
         obscured: bool,
+        /// Whether a change made in the control waits behind a page's read, so that `value` is what
+        /// the field held before it: the control is moved and not written (ADR 10192).
+        unanswered: bool,
         /// Table 227 bit 1: whether the field may be modified.
         read_only: bool,
         /// For a check box or a radio button: whether it is on.

@@ -169,6 +169,7 @@ pub mod form;
 pub mod geometry;
 pub mod gesture;
 mod in_hand;
+pub mod in_order;
 pub mod kept_edits;
 pub mod keys;
 pub mod loading;

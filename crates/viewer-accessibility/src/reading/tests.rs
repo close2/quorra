@@ -204,3 +204,39 @@ fn the_annotation_tab_reached_is_the_trees_focus() {
         .for_each(drop);
     assert_eq!(focused(&viewer, &[control]), Role::Link);
 }
+
+/// A page a scroll brought on while its read is out is published once it is read, though nothing
+/// has moved since: the tree gathered before it had none of its text (ADR 10139).
+#[test]
+fn a_page_read_after_it_was_shown_is_published_again() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    for command in [
+        Command::Open {
+            id: DOCUMENT,
+            bytes: assembled(&[
+                "<< /Type /Catalog /Pages 2 0 R /PageLayout /OneColumn >>",
+                "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 400] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 400] >>",
+            ])
+            .into(),
+            password: None,
+            fragment: None,
+        },
+        Command::Zoom {
+            zoom: viewer_core::Zoom::Scale(2.0),
+            at: None,
+        },
+    ] {
+        viewer.handle(command).for_each(drop);
+    }
+    viewer
+        .handle_unread(Command::Scroll { dx: 0.0, dy: 600.0 })
+        .for_each(drop);
+    let unread = Showing::of(&viewer, 400, 400).expect("a document is open");
+    viewer.read_the_rest().for_each(drop);
+    let read = Showing::of(&viewer, 400, 400).expect("a document is open");
+    assert!(unread.place.is_some(), "the page a person is on was read");
+    assert_eq!(unread.place, read.place, "and has not moved");
+    assert_ne!(unread, read, "and what is on the screen has changed");
+}

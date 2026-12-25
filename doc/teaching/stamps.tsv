@@ -250,7 +250,7 @@ how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/fill.rs	aad9f1f3
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/scan.rs	0c7acc7fcc920aef
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-cpu/src/stroke.rs	1f2c70eeb86abb35
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-gpu/src/scene.rs	a7ef7b9173d2d4b2
-how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/cache.rs	9a7ce1e4a952e9a8
+how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/cache.rs	c96224000f0f88e8
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.rs	a1af9cf8f333f89c
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/scene/outlines.rs	fa70c96ea7213b42
 how-a-glyph-reaches-the-screen.md	Stage 5	crates/render-raster/src/stroke.rs	ee5c6055ad6cf9d8
@@ -322,11 +322,11 @@ how-a-page-lands-on-the-screen.md	Stage 5	crates/render-cpu/src/scan.rs	0c7acc7f
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-cpu/src/strips.rs	1c612c4e88abe95b
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-cpu/src/surface.rs	45039e2432d82dd6
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/lib.rs	7be000d40f923b21
-how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/present.rs	66f47473905065a6
+how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/present.rs	9a4adeb366187cd3
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/scene.rs	01e36b782dd1e269
 how-a-page-lands-on-the-screen.md	Stage 5	crates/render-raster/src/scene/fills.rs	a1af9cf8f333f89c
 how-a-page-lands-on-the-screen.md	Stage 5	crates/viewer-device/src/renderer/lanes.rs	384f977be4162246
-how-a-page-lands-on-the-screen.md	Stage 5	crates/viewer-device/src/renderer/sharp.rs	7861ce74ad4544c1
+how-a-page-lands-on-the-screen.md	Stage 5	crates/viewer-device/src/renderer/sharp.rs	381df9708493a7a3
 how-a-page-lands-on-the-screen.md	Stage 5	doc/oracle-and-corpus.md	0a351048f2671eb2
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/compute/price.rs	e6b9fb8f3a825b5d
 how-a-page-lands-on-the-screen.md	Stage 5	raster/crates/raster-gpu/src/device/render.rs	5e05f55fa1cf7d35

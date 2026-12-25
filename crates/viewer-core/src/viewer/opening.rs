@@ -654,6 +654,7 @@ impl Viewer {
             let on_screen = &mut open.on_screen[index];
             on_screen.object = object;
             on_screen.revision = revision;
+            on_screen.behind = None;
             // A `None` is a read that *used* the replacement this page already holds rather than
             // one that made a new one, so it says nothing about whether to keep it; see
             // `open::Read::replaceable`.
