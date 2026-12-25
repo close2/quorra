@@ -15,7 +15,7 @@
   285 000 instructions each; P10 a field hit test, 0.74 M; P12 a 2 pt hatch on A4 cut at 65 481 cells; P16 a Type 3 glyph, 33 000.
 - **Kept.** One frame in flight, the bounded caches, the launch path's deferrals, the layout that does not grow with pages.
 - **Question.** Q2806: may the page a scroll is moving toward be read before the scroll reaches it?
-- **For the quiet run.** Five scripts in `~/scratch/agent/r3303/clocks/`, about 26 minutes after one build; no clock was taken here.
+- **For the quiet run.** Five scripts in the `clocks` directory of the session's own scratch, about 26 minutes after one build; no clock was taken here.
 - **Not covered.** Windows and macOS hosts, XFA layout, the script and media workers, the converter beyond its passes, a window
   driven by hand.
 - Fourteen fix groups, each with the files it owns.

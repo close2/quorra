@@ -3,7 +3,7 @@
 2026-12-25. One round by one reader who had not worked on this code, asked for by the owner on 2026-12-24. Worked in the worktree
 `pdf-viewer-audit3303` at `a08f73cf5`. It evaluates and lands no code. Counts were taken on a `gates`-profile build of that commit while
 four build lanes ran (load average about 180), so every figure below is a count that does not move with load — instructions, page reads,
-bytes, pixels that differ — and every millisecond is left to the scripts in `~/scratch/agent/r3303/clocks/` for the daily quiet run.
+bytes, pixels that differ — and every millisecond is left to the scripts in the `clocks` directory of its scratch for the daily quiet run.
 
 Findings: [findings.json](3303-performance-evaluated/findings.json). **4 high, 7 medium, 9 low**; 8 rest on a count this round took, 12 on
 the code read, and each says which.
@@ -79,7 +79,7 @@ no work that grows with the number of pages. The caches are all bounded.
 `crates/viewer-core/src/viewer/pointer.rs:172` (the same `stale` where the appearance under the pointer changes). The windows send the
 whole value at each key (`crates/viewer-ui/src/bin/quorra/typing/keys.rs:167`) through `Viewer::handle` (`quorra/dispatch.rs:341`), which
 is synchronous.
-**Evidence, counted.** `gesture_cost` (this round's prototype, `~/scratch/agent/r3303/proto/`) on `prefilled_f1040.pdf` page 1 (4 086
+**Evidence, counted.** `gesture_cost` (this round's prototype, in the `proto` directory of its scratch) on `prefilled_f1040.pdf` page 1 (4 086
 commands, 116 fields): 20 keystrokes, 20 page reads; 40, 40. `perf stat -e instructions:u`: 491.4 M at 20 keys, 931.2 M at 40, so **22.0 M
 instructions a keystroke**, where opening the document and reading that page once is 39.5 M in all. The hover half is read, not counted;
 ADR 0177 priced one such invalidation of its page at about 2 000 M.
@@ -207,7 +207,7 @@ must still see the position of its own event, so only moves are merged.
 **Where.** `crates/pdf-model/src/content/colour.rs:519` to `:552`: the remembered-space table is asked first, and only an ICC-based
 space is ever put in it (`stated.is_icc_based`), so every other named space goes through `ColourSpace::parse_under` at each operator:
 its tint transform unpacked or compiled, its boxes allocated.
-**Evidence, counted.** `callgrind_interpret` under `perf stat` on synthetic pages (`~/scratch/agent/r3303/syn/gen.py`): N times
+**Evidence, counted.** `callgrind_interpret` under `perf stat` on synthetic pages (written by `gen.py` of its scratch): N times
 `/CS1 cs 1 scn x y 2 2 re f` with `/CS1` a Separation whose tint transform is a sampled function of 1 024 entries: 5.71 G instructions
 at N = 20 000 and 11.66 G at 40 000, **285 000 an operator**. The same marks with `/CS1` naming DeviceRGB: 0.21 G and 0.70 G, 10 000
 to 17 000 an operator. ADR 1813 found the same shape for ICC-based spaces on the owner's drawing (1 288 210 `CS` operators) and
@@ -356,7 +356,7 @@ half, P14, P17 and P20, which stand on the reader's lines and the ADRs they name
 
 ## The clocks, for the quiet run
 
-`~/scratch/agent/r3303/clocks/`, most telling first, about 26 minutes in all after one build of about 25 minutes that is outside
+The scripts in the `clocks` directory of its scratch, most telling first, about 26 minutes in all after one build of about 25 minutes that is outside
 the timing: `1.sh` (6 min, P03: a first, a moved, a repeated frame, and a margin, on two pages and two lanes), `2.sh` (3 min, P01,
 P05, P10: a keystroke, a pointer move, a field hit test), `3.sh` (4 min, P04: the tick that reads a page), `4.sh` (10 min, the frame
 budget of `tools/state.sh frame` the findings are read against), `5.sh` (3 min, P06 and P16: the synthetic pages in seconds). Each
