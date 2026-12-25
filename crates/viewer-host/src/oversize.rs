@@ -34,7 +34,7 @@
 //! drawn whole, until that frame lands (ADR 1930).
 
 use pdf_render::{DisplayList, Raster, TargetSpec, Transform};
-use viewer_core::{DocumentId, FrameView, PageGeometry, RenderRequest, RenderToken};
+use viewer_core::{DocumentId, FrameView, PageGeometry, PagePixels, RenderRequest, RenderToken};
 
 use crate::drawing::{Finished, Partial};
 use crate::stand_in::Placed;
@@ -266,7 +266,7 @@ struct Held {
 #[derive(Debug)]
 struct Drawn {
     window: Window,
-    raster: Raster,
+    raster: PagePixels,
     /// The target it is a window of, which places it on a page drawn at another magnification.
     of: TargetSpec,
     /// The request it was drawn for. **Only that request's window holds what the view shows**:
@@ -352,7 +352,7 @@ impl Oversized {
         }
         let drawn = Drawn {
             window,
-            raster,
+            raster: raster.into(),
             of: request.target,
             token: request.token,
         };
@@ -452,7 +452,7 @@ impl Oversized {
             viewer_core::Rendered::Raster(raster) => {
                 held.drawn = Some(Drawn {
                     window,
-                    raster,
+                    raster: raster.into(),
                     of: held.request.target,
                     token: held.request.token,
                 });
@@ -575,7 +575,7 @@ impl Oversized {
 /// of the page at another magnification standing in, scaled.
 fn window_placed(
     page: usize,
-    raster: &Raster,
+    raster: &PagePixels,
     (origin, extent): ((f32, f32), (u32, u32)),
 ) -> Placed<'_> {
     Placed {

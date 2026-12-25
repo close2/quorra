@@ -368,6 +368,8 @@ struct Ui {
     /// no paintable and `set_visible(false)` costs a hidden widget, and destroying and rebuilding
     /// them on every scroll would churn the widget tree at scroll speed.
     pictures: Vec<gtk4::Picture>,
+    /// The textures those widgets show, each kept until its pixels change (ADR 10122).
+    textures: crate::page::Textures,
     /// The layer that measures the viewport and draws the interactive chrome.
     chrome: gtk4::DrawingArea,
     /// Where each of [`viewer_host::Tab`]'s panels goes, in [`viewer_host::Tab::ALL`]'s order.
@@ -461,7 +463,7 @@ pub struct Host {
     search_posted: Rc<Cell<bool>>,
     /// The frame of a transition in flight, which the page area shows in place of the pages; the
     /// presentation pump rasterises it (`viewer_host::presentation_pump`, ADR 2300).
-    playing: Option<pdf_render::Raster>,
+    playing: Option<viewer_core::PagePixels>,
     /// A clip's picture held up over its screen annotation, and its next look (ADR 3545).
     shown: pictures::HeldUp,
     /// The one-shot waiting to ask [`WindowState::drawing`] whether a page has finished.

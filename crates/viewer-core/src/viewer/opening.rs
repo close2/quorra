@@ -550,7 +550,7 @@ impl Viewer {
         match rendered {
             Rendered::Raster(raster) => {
                 on_screen.shown = Some((pending.target, pending.revision));
-                on_screen.frame = Some(raster);
+                on_screen.frame = Some(raster.into());
                 events.extend(damage_of(id, focused, viewport));
             }
             // Tier 2: the host drew it onto its own surface, so there is nothing here to hold

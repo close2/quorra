@@ -88,6 +88,9 @@
 //! - **The instructions finding a page executes** (`find_page_kinstructions`, ADR 9944), once for the
 //!   gate: a row's two children have both found their page where the first of them stops, so the
 //!   lookup is in no row. The last page of a flat tree of thousands is found, by the same difference.
+//! - **The instructions naming a colour space executes** (`named_space_kinstructions`, ADR 10123),
+//!   once for the gate, by the rows' own difference: a page that names one of four spaces before each
+//!   of its marks, none of them `ICCBased`, because no page of the table names one often.
 //!
 //! **What no count holds**: what the sandbox's worker executes to decode an image, because it is a
 //! program of its own and callgrind follows this one; and everything after the list, the scene walk,
@@ -141,6 +144,8 @@ mod gpu_lock;
 mod gpu_lock_hook;
 #[path = "../../../tools/conformance/test-support/machine_bands.rs"]
 mod machine_bands;
+#[path = "support/named_spaces.rs"]
+mod named_spaces;
 #[path = "../../../tools/conformance/test-support/not_judged.rs"]
 mod not_judged;
 #[path = "../../../tools/conformance/test-support/own_processors.rs"]
@@ -635,6 +640,9 @@ struct Check {
     /// How many thousands of instructions finding a page in the page tree executes
     /// ([`count_the_finding`]).
     find_page_kinstructions: Option<Band>,
+    /// How many thousands of instructions a page that names a colour space before each of its marks
+    /// takes to interpret ([`count_the_naming`]).
+    named_space_kinstructions: Option<Band>,
     pages: Vec<Row>,
 }
 
@@ -707,6 +715,9 @@ fn parse(text: &str) -> Check {
             }
             (None, "find_page_kinstructions") => {
                 check.find_page_kinstructions = Some(band(value, at));
+            }
+            (None, "named_space_kinstructions") => {
+                check.named_space_kinstructions = Some(band(value, at));
             }
             (Some(row), "path") => row.path = text(),
             (Some(row), "page") => row.page = count(),
@@ -1319,26 +1330,9 @@ fn count_the_rows(check: &Check) -> Counted {
             count_moved(row, turn.own),
         );
     }
-    if let Some(band) = check.find_page_kinstructions {
+    for single in singles(check) {
         if callgrind::is_here() {
-            let found =
-                count_the_finding().unwrap_or_else(|complaint| panic!("turn path: {complaint}"));
-            let held = band.holds(found.own);
-            println!(
-                "  finding page {} of a flat page tree: find_page_kinstructions {:.2} ({:.2} with the C \
-                 library's and the loader's): {}",
-                flat_pages::PAGES,
-                found.own,
-                found.whole,
-                if held { "inside" } else { "OUTSIDE" }
-            );
-            if !held {
-                failures.push(format!(
-                    "find_page_kinstructions {:.2} not in {:.2} .. {:.2}: finding a page in the page \
-                     tree executes more or less than it did",
-                    found.own, band.low, band.high
-                ));
-            }
+            failures.extend(single.counted());
         } else {
             uncounted = uncounted.saturating_add(1);
         }
@@ -1358,6 +1352,58 @@ fn count_the_rows(check: &Check) -> Counted {
         failures,
         uncounted,
     }
+}
+
+/// One count that is no page's of the check file, with a document written for it.
+struct Single {
+    /// The band's key in the check file.
+    key: &'static str,
+    /// What is counted, in words.
+    what: String,
+    /// The band.
+    band: Band,
+    /// The count.
+    count: fn() -> Result<Turn, String>,
+}
+
+impl Single {
+    /// Counts and prints it, answering the complaint where it is outside its band.
+    fn counted(&self) -> Option<String> {
+        let Self {
+            key, what, band, ..
+        } = self;
+        let turn = (self.count)().unwrap_or_else(|complaint| panic!("turn path: {complaint}"));
+        let held = band.holds(turn.own);
+        println!(
+            "  {what}: {key} {:.2} ({:.2} with the C library's and the loader's): {}",
+            turn.own,
+            turn.whole,
+            if held { "inside" } else { "OUTSIDE" }
+        );
+        (!held).then(|| {
+            format!(
+                "{key} {:.2} not in {:.2} .. {:.2}: {what} executes more or less than it did",
+                turn.own, band.low, band.high
+            )
+        })
+    }
+}
+
+/// The [`Single`] counts the check file states a band for.
+fn singles(check: &Check) -> Vec<Single> {
+    let finding = check.find_page_kinstructions.map(|band| Single {
+        key: "find_page_kinstructions",
+        what: format!("finding page {} of a flat page tree", flat_pages::PAGES),
+        band,
+        count: count_the_finding,
+    });
+    let naming = check.named_space_kinstructions.map(|band| Single {
+        key: "named_space_kinstructions",
+        what: format!("naming a colour space before {} marks", named_spaces::MARKS),
+        band,
+        count: count_the_naming,
+    });
+    finding.into_iter().chain(naming).collect()
 }
 
 /// What interpreting one row's page executes, in thousands of instructions.
@@ -1438,6 +1484,26 @@ fn count_the_finding() -> Result<Turn, String> {
         &row,
         count_a_child(&row, COUNT_BEFORE_FINDING),
         count_a_child(&row, COUNT_FINDING),
+    )
+}
+
+/// What interpreting a page executes that names a colour space before each of its marks, as
+/// [`count_the_turns`] counts a row's page.
+///
+/// A count of its own because no page the check file names has the shape: their spaces are the device
+/// families' and `ICCBased` ones, which are remembered by their streams (ADR 1813).
+fn count_the_naming() -> Result<Turn, String> {
+    named_spaces::write();
+    let row = Row {
+        path: named_spaces::path().to_string_lossy().into_owned(),
+        page: 1,
+        commands: named_spaces::MARKS,
+        ..Row::default()
+    };
+    turn_of(
+        &row,
+        count_a_child(&row, COUNT_BEFORE_THE_TURN),
+        count_a_child(&row, COUNT_THE_TURN),
     )
 }
 

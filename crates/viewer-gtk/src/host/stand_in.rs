@@ -104,16 +104,18 @@ impl Host {
                 .probe
                 .capture(generation, focused.0, &observation, placed.frame.raster);
         }
+        let textures = &mut self.ui.textures;
         let placements = frames
             .into_iter()
             .filter_map(|placed| {
-                let picture = picture_of(&placed)?;
+                let picture = picture_of(textures, &placed)?;
                 if let Some(sources) = sources.as_ref() {
                     observed.push(observation::observe(&placed, sources));
                 }
                 Some(picture)
             })
             .collect();
+        textures.shown();
         let observation = (single && observed.len() == 1).then_some(observation::Snapshot {
             generation,
             document: focused.0,
@@ -130,13 +132,16 @@ impl Host {
 
 /// A placement as the texture it is put on the screen as, or `None`, said, for a raster the
 /// texture refuses.
-fn picture_of(placed: &viewer_host::stand_in::Placed<'_>) -> Option<Picture> {
-    match page::texture(placed.frame.raster) {
-        Ok(texture) => Some(Picture {
+fn picture_of(
+    textures: &mut page::Textures,
+    placed: &viewer_host::stand_in::Placed<'_>,
+) -> Option<Picture> {
+    match textures.of(placed.frame.raster) {
+        Ok((texture, bytes)) => Some(Picture {
             texture,
             origin: placed.frame.origin,
             extent: placed.extent,
-            bytes: placed.frame.raster.data.len(),
+            bytes,
         }),
         Err(error) => {
             eprintln!("note: {error}");
@@ -214,14 +219,14 @@ fn on_the_surface_grid(whole: (f32, f32), fixed: (f64, f64)) -> (f64, f64) {
 
 /// One texture a frame puts on the screen.
 pub(super) struct Picture {
-    /// The pixels, copied once into the toolkit's own texture.
+    /// The pixels in the toolkit's own texture, copied into it once ([`page::Textures`]).
     pub(super) texture: gtk4::gdk::MemoryTexture,
     /// Where its top-left corner sits in the viewport, in device pixels.
     pub(super) origin: (f32, f32),
     /// The width and height it fills, in device pixels: the texture's own, or the extent the page
     /// has now where the texture is its last frame from before a zoom (`viewer_host::stand_in`).
     pub(super) extent: (u32, u32),
-    /// How many bytes the copy into the texture took.
+    /// How many bytes were copied for it this time: none where the texture was on the screen.
     pub(super) bytes: usize,
 }
 

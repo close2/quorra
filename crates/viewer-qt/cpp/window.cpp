@@ -3935,10 +3935,21 @@ void MainWindow::applyChrome()
 }
 
 // Value-only image storage: no Host/window pointer and no callback or event-loop access.
+//
+// **An image is made once for the pixels it shows** (ADR 10122). The window asks for its frames after
+// every event, a pointer's move included, and copying them each time was 4 297 216 bytes an event
+// over two still pages at 616 by 872 pixels. `shown` is the images of the frames before, by the
+// serial the pixels state of themselves, and `kept` those of this one; a `QImage` taken from one
+// into the other shares its pixels. What it costs to read is that `kept` has to go back to the
+// window, which `MainWindow::showFrame` does.
 class QtFrameSink {
 public:
-    explicit QtFrameSink(qreal scale) : scale(scale), measuring(zoomProbe()) {}
+    QtFrameSink(qreal scale, const QHash<quint64, QImage>& shown)
+        : shown(shown), scale(scale), measuring(zoomProbe()) {}
     QList<QPair<QImage, QRectF>> frames;
+    const QHash<quint64, QImage>& shown;
+    QHash<quint64, QImage> kept;
+    // The bytes copied, and the copies they were copied in.
     std::size_t bytes = 0;
     qint64 copyNanos = 0;
     std::size_t copies = 0;
@@ -3956,29 +3967,39 @@ void append_frame(QtFrameSink& sink, QtFrame frame, rust::Slice<const std::uint8
         return;
     }
     const qsizetype stride = static_cast<qsizetype>(frame.width) * 4;
-    QElapsedTimer copyClock;
-    if (sink.measuring) { copyClock.start(); }
-    const QImage borrowed(pixels.data(), static_cast<int>(frame.width),
-                          static_cast<int>(frame.height), static_cast<int>(stride),
-                          QImage::Format_RGBA8888);
-    // The only pixel copy; no borrowed slice or image escapes this call.
-    QImage owned = borrowed.copy();
-    ++sink.copies;
-    if (sink.measuring) { sink.copyNanos += copyClock.nsecsElapsed(); }
-    owned.setDevicePixelRatio(sink.scale);
+    // A serial of 0 is pixels that state none, and nothing is ever kept under it.
+    QImage owned = sink.shown.value(frame.serial);
+    // An image whose ratio is another display's is made again: setting the ratio of an image the
+    // page area still shares would copy its pixels without counting them.
+    if (owned.isNull() || owned.devicePixelRatio() != sink.scale) {
+        QElapsedTimer copyClock;
+        if (sink.measuring) { copyClock.start(); }
+        const QImage borrowed(pixels.data(), static_cast<int>(frame.width),
+                              static_cast<int>(frame.height), static_cast<int>(stride),
+                              QImage::Format_RGBA8888);
+        // The only pixel copy; no borrowed slice or image escapes this call.
+        owned = borrowed.copy();
+        ++sink.copies;
+        sink.bytes += static_cast<std::size_t>(stride) * static_cast<std::size_t>(frame.height);
+        if (sink.measuring) { sink.copyNanos += copyClock.nsecsElapsed(); }
+        owned.setDevicePixelRatio(sink.scale);
+    }
+    if (frame.serial != 0) {
+        sink.kept.insert(frame.serial, owned);
+    }
     sink.frames.append(qMakePair(std::move(owned),
                                 QRectF(frame.origin_x / sink.scale, frame.origin_y / sink.scale,
                                        frame.shown_width / sink.scale, frame.shown_height / sink.scale)));
-    sink.bytes += static_cast<std::size_t>(stride) * static_cast<std::size_t>(frame.height);
 }
 
 void MainWindow::showFrame()
 {
     QElapsedTimer clock;
     clock.start();
-    QtFrameSink sink(page_->devicePixelRatioF());
+    QtFrameSink sink(page_->devicePixelRatioF(), keptImages_);
     host_->collect_frames(sink, sink.measuring);
     // All Rust borrows ended on return; only owned QImages survive into widget/host calls.
+    keptImages_ = std::move(sink.kept);
     if (sink.frames.isEmpty()) {
         return;
     }

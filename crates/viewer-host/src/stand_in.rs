@@ -35,7 +35,7 @@
 use std::time::{Duration, Instant};
 
 use pdf_render::{Raster, RasterFormat};
-use viewer_core::{DocumentId, FrameView, PageGeometry, RenderRequest};
+use viewer_core::{DocumentId, FrameView, PageGeometry, PagePixels, RenderRequest};
 
 /// One page's pixels and the rectangle a window shows them in, in device pixels of the viewport.
 #[derive(Debug)]
@@ -459,7 +459,7 @@ const TAPS: u32 = 4;
 struct Kept {
     document: DocumentId,
     page: usize,
-    pixels: Raster,
+    pixels: PagePixels,
 }
 
 /// The whole pages a window keeps a small picture of, newest first, so that a page with no frame
@@ -550,7 +550,7 @@ impl Retained {
             Kept {
                 document,
                 page,
-                pixels,
+                pixels: pixels.into(),
             },
         );
         self.held.truncate(self.extent);
@@ -737,7 +737,9 @@ fn taps(out: u32, source: u32, step: usize) -> Option<(usize, Vec<usize>)> {
 #[cfg(test)]
 mod tests {
     use pdf_render::{DisplayList, Raster, RasterFormat, Size, TargetSpec};
-    use viewer_core::{Answer, Command, DocumentId, FrameView, PageGeometry, Query, Viewer, Zoom};
+    use viewer_core::{
+        Answer, Command, DocumentId, FrameView, PageGeometry, PagePixels, Query, Viewer, Zoom,
+    };
 
     use std::time::{Duration, Instant};
 
@@ -764,7 +766,7 @@ mod tests {
         let mut retained = Retained::default();
         assert!(retained.keep(document, 1, 7, &filled(1224, 1584, [0, 0, 255, 255])));
         assert!(retained.keep(document, 0, 7, &filled(1224, 1584, [255, 0, 0, 255])));
-        let held = filled(612, 792, [255, 0, 0, 255]);
+        let held = PagePixels::from(filled(612, 792, [255, 0, 0, 255]));
         let frames = placed(
             vec![FrameView {
                 page: 0,
@@ -887,14 +889,14 @@ mod tests {
         assert!(reduced(&filled(0, 0, [0; 4])).is_none());
     }
 
-    fn raster(width: u32, height: u32) -> Raster {
-        Raster {
+    fn raster(width: u32, height: u32) -> PagePixels {
+        PagePixels::from(Raster {
             width,
             height,
             format: RasterFormat::Rgba8,
             // `placed` reads a raster's extent and never its bytes.
             data: Vec::new(),
-        }
+        })
     }
 
     fn geometry(width: u32, height: u32) -> PageGeometry {
@@ -1000,12 +1002,12 @@ mod tests {
                 let target = TargetSpec::for_page(&list, place.scale, u64::MAX)
                     .expect("a page of at most 6736 pixels a side");
                 // `placed` reads the frame's size and none of its pixels.
-                let frame = Raster {
+                let frame = PagePixels::from(Raster {
                     width: target.width,
                     height: target.height,
                     format: RasterFormat::Rgba8,
                     data: Vec::new(),
-                };
+                });
                 let frames = vec![FrameView {
                     page: 0,
                     raster: &frame,
@@ -1090,7 +1092,7 @@ mod tests {
         }
     }
 
-    fn frame_of(pixels: &Raster, page: usize, origin: (f32, f32)) -> FrameView<'_> {
+    fn frame_of(pixels: &PagePixels, page: usize, origin: (f32, f32)) -> FrameView<'_> {
         FrameView {
             page,
             raster: pixels,
@@ -1104,7 +1106,7 @@ mod tests {
     }
 
     /// A hold that took a zoom command at `start` while page 0 was shown at 100 x 100 at (10, 20).
-    fn zoomed_at(start: Instant, pixels: &Raster) -> Hold {
+    fn zoomed_at(start: Instant, pixels: &PagePixels) -> Hold {
         let mut hold = Hold::default();
         hold.zoomed(
             start,

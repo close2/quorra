@@ -570,6 +570,7 @@ pub(super) fn build_window(
         fixed,
         popups,
         pictures: Vec::new(),
+        textures: crate::page::Textures::default(),
         chrome,
         slots,
         tabs,

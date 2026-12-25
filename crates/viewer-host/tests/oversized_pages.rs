@@ -424,12 +424,12 @@ fn a_window_drawn_ahead_of_its_page_is_its_only_picture_until_the_page_lands() {
         "the window is less than the page: {window:?} of {:?}",
         request.target
     );
-    let old = pdf_render::Raster {
+    let old = viewer_core::PagePixels::from(pdf_render::Raster {
         width: 2,
         height: 2,
         format: pdf_render::RasterFormat::Rgba8,
         data: vec![0; 16],
-    };
+    });
     let stand_in = || {
         vec![viewer_host::stand_in::Placed {
             frame: viewer_core::FrameView {

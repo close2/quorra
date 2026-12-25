@@ -8,10 +8,10 @@
 //! Everything here reads. Nothing here changes anything, which is what [`crate::Viewer::query`]
 //! taking `&self` states in the type system rather than in a comment.
 
-use pdf_render::Raster;
 use pdf_syntax::ObjectId;
 
 use crate::command::Viewing;
+use crate::page_pixels::PagePixels;
 use crate::viewer::DocumentId;
 
 /// Which annotation [`Query::Annotation`] asks about.
@@ -1325,8 +1325,9 @@ pub struct FrameView<'a> {
     /// the new page takes to render, and showing the old pixels in the meantime is better than
     /// showing nothing — but only if the host knows which it has.
     pub page: usize,
-    /// Row-major RGBA, no padding.
-    pub raster: &'a Raster,
+    /// Row-major RGBA, no padding, and the serial that says whether they are the pixels a window
+    /// has copied already.
+    pub raster: &'a PagePixels,
     /// Where the raster's top-left corner sits in the viewport, in device pixels.
     pub origin: (f32, f32),
 }

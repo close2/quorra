@@ -61,6 +61,7 @@ pub mod ledger;
 mod list_budget;
 mod marked;
 mod markless;
+mod named_spaces;
 mod overlap;
 mod overprint;
 mod path;
@@ -1827,6 +1828,7 @@ impl<'a> Interpreter<'a> {
             shadings: crate::shading::Cache::default(),
             resource_tables: std::cell::RefCell::default(),
             icc_spaces: BTreeMap::new(),
+            named_spaces: named_spaces::NamedSpaces::default(),
             image_masks: crate::image::MaskCache::default(),
             image_rasters: crate::image::RasterCache::default(),
             solid_colours: colour::SolidColours::default(),
@@ -1939,6 +1941,7 @@ impl<'a> Interpreter<'a> {
             shadings: _,
             resource_tables: _,
             icc_spaces: _,
+            named_spaces: _,
             image_masks: _,
             image_rasters: _,
             solid_colours: _,
@@ -3436,6 +3439,9 @@ struct Interpreter<'a> {
     /// not decide: a profile that does not parse is its `/Alternate`, which §11.7.2 can redefine
     /// (`Interpreter::cmyk_group_identity`).
     icc_spaces: BTreeMap<(ObjectId, Option<u128>), ColourSpace>,
+    /// Every other space a `cs` or `CS` names, by the resource dictionary it was named in; the
+    /// module says what the key is and what it buys (ADR 10123).
+    named_spaces: named_spaces::NamedSpaces,
     /// §11.6.5.2's soft masks already read for the device to place (§10.7.4).
     ///
     /// The same argument as [`Self::shadings`], and the same shape: a page draws one

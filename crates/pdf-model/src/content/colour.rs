@@ -15,6 +15,7 @@ use crate::icc::{A2b, Rendering};
 use crate::refusal::Refusals;
 
 use super::document_memo::ProfileKey;
+use super::named_spaces::{NamedSpace, Under};
 use super::overprint::ProcessTints;
 use super::report::Unsupported;
 use super::run::{name_at, number_at};
@@ -504,7 +505,28 @@ impl Interpreter<'_> {
             return;
         };
 
-        // The one space worth remembering, and the only one that can be: see
+        let entry = self.resource_entry(resources, "ColorSpace", &name);
+
+        // A name this dictionary has been asked for before, first because it is the common case and
+        // the cheapest: no `ICCBased` space is held here, so the table below still answers for those.
+        // Only a name the table states is asked for: a device family's own name costs no parse.
+        let under = entry.as_ref().and_then(|_| {
+            Under::of(
+                self.output_intent.as_ref(),
+                self.cmyk_group.as_ref(),
+                self.grey,
+                self.separations(),
+            )
+        });
+        if let Some(under) = &under
+            && let Some(NamedSpace { space, initial }) =
+                self.named_spaces.get(resources, under, &name).cloned()
+        {
+            self.take_colour_space(space, &initial, state, fill, false);
+            return;
+        }
+
+        // An `ICCBased` space is remembered by its stream, whatever dictionary names it: see
         // [`Interpreter::icc_spaces`].
         // **The table is asked before the shape is tested**, and the order is the whole cost
         // argument: a hit is one map lookup, and [`is_icc_based`] — which resolves the array
@@ -516,10 +538,7 @@ impl Interpreter<'_> {
         // the owner's `demo_heavy_engineering_A1.pdf` reading its profile again at each of its
         // 1 288 210 `CS` operators: 17.7 G of its 68.7 G interpretation instructions (25.7%,
         // 13.4 G of them `icc::Profile::parse`) under `examples/callgrind_interpret`. ADR 1813.
-        let stated = self
-            .resource_entry(resources, "ColorSpace", &name)
-            .as_ref()
-            .and_then(Stated::of);
+        let stated = entry.as_ref().and_then(Stated::of);
         if let Some(id) = stated.map(Stated::id)
             && let Some(space) = self.remembered_space((id, self.cmyk_group_identity()))
         {
@@ -545,8 +564,9 @@ impl Interpreter<'_> {
                 refusal: Some(*refusal),
             });
         }
+        let icc_based = stated.is_some_and(|stated| stated.is_icc_based(self.document));
         if let (Some(stated), Some(parsed)) = (stated, space.as_ref())
-            && stated.is_icc_based(self.document)
+            && icc_based
         {
             self.remember_space((stated.id(), self.cmyk_group_identity()), parsed);
         }
@@ -555,6 +575,16 @@ impl Interpreter<'_> {
         let (space, initial) = if let Some(space) = space {
             let initial =
                 space.initial_colour_of(self.document, &Object::Name(name.clone()), resources);
+            if let Some(under) = &under
+                && refusals.is_empty()
+                && !icc_based
+            {
+                let named = NamedSpace {
+                    space: space.clone(),
+                    initial: initial.clone(),
+                };
+                self.named_spaces.keep(resources, under, name, named);
+            }
             (space, initial)
         } else {
             if refusals.is_empty() {

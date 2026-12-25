@@ -180,7 +180,7 @@ fn frame_here(viewer: &Viewer) -> (usize, pdf_render::Raster, (f32, f32)) {
             frames.len()
         );
     };
-    (frame.page, frame.raster.clone(), frame.origin)
+    (frame.page, (**frame.raster).clone(), frame.origin)
 }
 
 /// The pixels one crossed frame stands for, drawing the marks where marks are what crossed.

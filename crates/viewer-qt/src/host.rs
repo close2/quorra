@@ -277,7 +277,7 @@ pub struct Host {
     /// A whole `Raster` rather than a display list, because what crosses this bridge is pixels:
     /// `collect_frames` hands the C++ sink borrowed slices and a transition frame has to be
     /// somewhere for that borrow to point at.
-    playing: Option<pdf_render::Raster>,
+    playing: Option<viewer_core::PagePixels>,
     /// Whether the bar of a document still opening past `WARN` has been said on the terminal,
     /// which it is once, the moment it goes up.
     bar_said: bool,

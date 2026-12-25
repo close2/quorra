@@ -13,7 +13,7 @@ use pdf_model::outline::{Outline, Sections};
 use pdf_model::page_label::PageLabels;
 use pdf_model::view::ViewState;
 use pdf_model::{Page, Pages};
-use pdf_render::{DisplayList, Raster, TargetSpec};
+use pdf_render::{DisplayList, TargetSpec};
 use pdf_syntax::Document;
 
 use crate::command::Zoom;
@@ -697,7 +697,7 @@ pub(crate) struct OnScreen {
     ///
     /// What they were drawn *into* is [`Self::shown`], which is what makes them stale when the
     /// magnification changes — one statement rather than two that have to agree.
-    pub(crate) frame: Option<Raster>,
+    pub(crate) frame: Option<crate::PagePixels>,
     /// The render that is outstanding for this page, if one is.
     pub(crate) pending: Option<Pending>,
     /// The magnification, as its bits, and the interpretation this page was last refused at —

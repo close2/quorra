@@ -9,6 +9,11 @@
 //! said "these pixels changed" would have to be raised by each of them. So each picture is
 //! remembered by what it is and where it is, and its bytes by a digest of them.
 //!
+//! **The bytes are read only where their serial moved** ([`viewer_core::PixelSerial`], ADR 10122): the
+//! pixels of one serial are the pixels already digested, so a pointer that moves over a still page
+//! reads none of them. A serial that moved is not the answer by itself, because a page drawn again
+//! is most often drawn the same, and the digest is what spares the caller that copy.
+//!
 //! **The digest is SipHash-1-3 under a key drawn for this window**, `std`'s own
 //! [`RandomState`](std::collections::hash_map::RandomState): no dependency, and a document cannot
 //! arrange two different frames to collide under a key it never sees. Two different frames collide
@@ -102,8 +107,10 @@ impl Painted {
 }
 
 /// One picture's pixels, by what they are: its page, its raster's facts and a digest of its bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 struct Pixels {
+    /// Which pixels were digested. Not one of the facts [`Self::are`] compares.
+    serial: viewer_core::PixelSerial,
     /// The page.
     page: usize,
     /// The raster's width and height.
@@ -114,6 +121,25 @@ struct Pixels {
     retained: bool,
     /// SipHash-1-3 of the bytes under the window's key.
     digest: u64,
+}
+
+impl Pixels {
+    /// Whether these are the same picture as `other`, drawn again or not.
+    fn are(&self, other: &Self) -> bool {
+        (
+            self.page,
+            self.size,
+            self.format,
+            self.retained,
+            self.digest,
+        ) == (
+            other.page,
+            other.size,
+            other.format,
+            other.retained,
+            other.digest,
+        )
+    }
 }
 
 /// Where one picture is shown and at what extent, compared by the bits of the origin so that a
@@ -148,18 +174,34 @@ impl Window {
     /// nothing did — which is every required repaint of [`viewer_host::native_window::NativeWindow`]
     /// and the one at the end of every drain (ADR 2168).
     pub(super) fn owe_the_repaint(&mut self) {
-        let keys = &self.shown.painted.keys;
+        let told = &self.shown.painted;
         let frames = self.frames();
         let pixels: Vec<Pixels> = frames
             .iter()
             .map(|placed| {
                 let raster = placed.frame.raster;
+                let serial = raster.serial();
+                // Looked for among all of them, because a column scrolled by a page shows the same
+                // pictures one place along.
+                let digest = told
+                    .pixels
+                    .iter()
+                    .find(|before| before.serial == serial)
+                    .map_or_else(
+                        || {
+                            #[cfg(test)]
+                            tests::digesting(raster.data.len());
+                            told.keys.hash_one(raster.data.as_slice())
+                        },
+                        |before| before.digest,
+                    );
                 Pixels {
+                    serial,
                     page: placed.frame.page,
                     size: (raster.width, raster.height),
                     format: raster.format,
                     retained: placed.retained,
-                    digest: keys.hash_one(raster.data.as_slice()),
+                    digest,
                 }
             })
             .collect();
@@ -188,7 +230,12 @@ impl Window {
         let fresh: Vec<bool> = pixels
             .iter()
             .enumerate()
-            .map(|(index, now)| painted.pixels.get(index) != Some(now))
+            .map(|(index, now)| {
+                !painted
+                    .pixels
+                    .get(index)
+                    .is_some_and(|before| before.are(now))
+            })
             .collect();
         let mut changed = 0;
         if pixels.len() != painted.pixels.len() || fresh.contains(&true) {
@@ -236,8 +283,23 @@ impl Window {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::Repainted;
+
+    std::thread_local! {
+        /// How many bytes this test's thread has digested since [`digested`] was last asked.
+        static DIGESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Counts `bytes` of a picture about to be digested.
+    pub(super) fn digesting(bytes: usize) {
+        DIGESTED.with(|count| count.set(count.get().saturating_add(bytes)));
+    }
+
+    /// The bytes digested since this was last asked: what a drain read of the pictures' pixels.
+    pub(in crate::window) fn digested() -> usize {
+        DIGESTED.with(std::cell::Cell::take)
+    }
 
     /// Two repaints in one batch say every bit either said, and a picture new to either is new.
     #[test]

@@ -58,6 +58,8 @@ mod held_tests;
 #[cfg(test)]
 mod hold_tests;
 #[cfg(test)]
+mod kept_pixels_tests;
+#[cfg(test)]
 mod made_again_tests;
 mod opening;
 #[cfg(test)]
@@ -179,7 +181,7 @@ pub struct Window {
     /// (ADR 2300).
     presentation_at: Option<std::time::Instant>,
     /// The frame of a transition in flight, which the page area shows in place of the pages.
-    playing: Option<pdf_render::Raster>,
+    playing: Option<viewer_core::PagePixels>,
     /// How many of a clip's pictures this window has taken, so that a new one is told apart from
     /// the last where it shows at the same place (ADR 3578).
     picture_count: u64,
@@ -366,7 +368,7 @@ impl Window {
         if self.presentation_at.is_some_and(|at| at <= now)
             && let viewer_host::Turned::Frame(frame) = self.turn_the_presentation(now)
         {
-            self.playing = frame;
+            self.playing = frame.map(Into::into);
             self.repaint();
         }
         // A clip's next picture, which nothing but this tick looks for (ADR 3578).

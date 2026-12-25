@@ -120,7 +120,7 @@ use pdf_render::{
     DisplayList, Interrupt, Raster, RasterFormat, Rasterizer as _, TargetSpec, Transform,
 };
 use render_cpu::{CpuRasterError, CpuRasterizer, Glance, Glimpse};
-use viewer_core::{FrameView, PageGeometry, RenderRequest, Rendered};
+use viewer_core::{FrameView, PageGeometry, PagePixels, RenderRequest, Rendered};
 
 use crate::oversize::Window;
 
@@ -256,7 +256,7 @@ struct InFlight {
 pub struct Partial {
     page: usize,
     document: Option<viewer_core::DocumentId>,
-    raster: Raster,
+    raster: PagePixels,
     /// Per run of rows answered for: its first row, its height, and how far through the page's
     /// commands it had got.
     bands: Vec<(u32, u32, usize, usize)>,
@@ -287,7 +287,7 @@ impl Partial {
 
     /// The pixels, at the target the page is being drawn at.
     #[must_use]
-    pub fn raster(&self) -> &Raster {
+    pub fn raster(&self) -> &PagePixels {
         &self.raster
     }
 
@@ -322,7 +322,7 @@ impl Partial {
         if glimpse.rows.width != self.raster.width || end > self.raster.data.len() {
             return;
         }
-        if let Some(rows) = self.raster.data.get_mut(start..end) {
+        if let Some(rows) = self.raster.rows_mut().get_mut(start..end) {
             rows.copy_from_slice(&glimpse.rows.data);
         }
         let band = (glimpse.top, glimpse.rows.height, glimpse.drawn, glimpse.of);
@@ -886,7 +886,7 @@ impl<R: DrawRequest> Drawing<R> {
                 let partial = self.partial.get_or_insert_with(|| Partial {
                     page: in_flight.page,
                     document: in_flight.document,
-                    raster: Raster {
+                    raster: PagePixels::new(Raster {
                         width: in_flight.target.width,
                         height: in_flight.target.height,
                         format: RasterFormat::Rgba8,
@@ -896,7 +896,7 @@ impl<R: DrawRequest> Drawing<R> {
                                 .saturating_mul(in_flight.target.height as usize)
                                 .saturating_mul(4)
                         ],
-                    },
+                    }),
                     bands: Vec::new(),
                     window: in_flight.window,
                 });
@@ -2003,7 +2003,8 @@ mod tests {
                 height: 3,
                 format: pdf_render::RasterFormat::Rgba8,
                 data: vec![7; 48],
-            },
+            }
+            .into(),
             bands: vec![(0, 3, 5, 10)],
             window: None,
         };
@@ -2037,11 +2038,13 @@ mod tests {
     /// (ADR 1868).
     #[test]
     fn a_partial_is_drawn_over_a_frame_of_another_size_and_replaces_one_of_its_own() {
-        let raster = |width: u32, height: u32| pdf_render::Raster {
-            width,
-            height,
-            format: pdf_render::RasterFormat::Rgba8,
-            data: vec![7; (width * height * 4) as usize],
+        let raster = |width: u32, height: u32| {
+            viewer_core::PagePixels::from(pdf_render::Raster {
+                width,
+                height,
+                format: pdf_render::RasterFormat::Rgba8,
+                data: vec![7; (width * height * 4) as usize],
+            })
         };
         let partial = Partial {
             page: 0,
@@ -2098,7 +2101,8 @@ mod tests {
                 height: 100,
                 format: pdf_render::RasterFormat::Rgba8,
                 data: vec![0; 400],
-            },
+            }
+            .into(),
             bands: Vec::new(),
             window: None,
         };

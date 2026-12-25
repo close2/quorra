@@ -174,7 +174,8 @@ pub mod ffi {
     /// Where the pixels the viewer is holding belong, and how big they are.
     ///
     /// The pixel slice accompanies this metadata in the synchronous image-sink call, so tier 1
-    /// costs exactly the one copy `doc/ui-boundary.md` prices it at: the `QImage`'s.
+    /// costs exactly the one copy `doc/ui-boundary.md` prices it at: the `QImage`'s, made once for
+    /// each `serial`.
     #[derive(Debug, Clone, Copy)]
     struct QtFrame {
         /// Whether the viewer has a frame at all.
@@ -183,6 +184,9 @@ pub mod ffi {
         width: u32,
         /// Its height.
         height: u32,
+        /// Which pixels these are (`viewer_core::PixelSerial`): the window shows the image it made
+        /// of this serial again rather than copying them. 0 states none, and is copied each time.
+        serial: u64,
         /// Where its top-left corner sits in the viewport, in device pixels.
         origin_x: f32,
         /// The same, vertically.

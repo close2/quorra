@@ -109,7 +109,7 @@ use std::time::{Duration, Instant};
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use pdf_render::{DisplayList, Raster, TargetSpec};
+use pdf_render::{DisplayList, TargetSpec};
 use viewer_confined::{Canceller, ConfinedError, Framed, Payload, Reopen, Resume, Resuming};
 use viewer_core::{Command, DocumentId, Event, Find, PointerAction, Rendered, Selection};
 use viewer_device::renderer::ReadBack;
@@ -247,7 +247,7 @@ impl ConfinedDevice {
 enum Content {
     /// Pixels to put up, at this offset from the page's origin in device pixels — `(0, 0)` for a
     /// whole page, the window's corner for a page the worker drew only as the window shows it.
-    Pixels(Raster, (f32, f32)),
+    Pixels(viewer_core::PagePixels, (f32, f32)),
     /// The marks are on the drawing thread, or queued behind another page's. The pair is the
     /// drawing's identity: a finished draw of another list or target is not this page's.
     Drawing(Arc<DisplayList>, TargetSpec),
@@ -396,6 +396,8 @@ pub struct ConfinedWindow {
     owed: viewer_host::saving::Owed,
     /// One picture per page shown, reused across frames.
     pictures: Vec<gtk4::Picture>,
+    /// The textures those widgets show, each kept until its pixels change (ADR 10122).
+    textures: crate::page::Textures,
     /// The frame, page by page.
     slots: Vec<Slot>,
     /// The interruptible drawing thread for pages that crossed as marks (ADR 0650), and for the
@@ -505,6 +507,14 @@ fn page_area() -> gtk4::DrawingArea {
     area
 }
 
+/// The layer §12.5.6.14's windows are put in: over the pages, taking no click where none stands.
+fn popups_layer() -> gtk4::Fixed {
+    let popups = gtk4::Fixed::new();
+    popups.set_can_target(false);
+    popups.set_overflow(gtk4::Overflow::Hidden);
+    popups
+}
+
 impl ConfinedWindow {
     /// Opens `path` in a confined worker and a window on it.
     ///
@@ -557,9 +567,7 @@ impl ConfinedWindow {
         fixed.set_can_target(false);
         let chrome = Rc::new(RefCell::new(crate::host::Chrome::default()));
         let chrome_layer = crate::host::chrome_layer(&chrome);
-        let popups = gtk4::Fixed::new();
-        popups.set_can_target(false);
-        popups.set_overflow(gtk4::Overflow::Hidden);
+        let popups = popups_layer();
         let overlay = stacked(&area, &fixed, &popups, &chrome_layer);
         let positions = filling::Positions::default();
         let placing = Rc::clone(&positions);
@@ -599,6 +607,7 @@ impl ConfinedWindow {
                 report_due: viewer_host::report::Due::default(),
                 owed: viewer_host::saving::Owed::default(),
                 pictures: Vec::new(),
+                textures: crate::page::Textures::default(),
                 slots: Vec::new(),
                 drawing: Drawing::new(),
                 lane: None,
@@ -1919,7 +1928,7 @@ impl ConfinedWindow {
                 Payload::Raster(raster) => Slot {
                     page,
                     origin,
-                    content: Content::Pixels(raster, (0.0, 0.0)),
+                    content: Content::Pixels(raster.into(), (0.0, 0.0)),
                     drawn_from: None,
                 },
                 Payload::Window { corner, raster, .. } => {
@@ -1931,7 +1940,7 @@ impl ConfinedWindow {
                     Slot {
                         page,
                         origin,
-                        content: Content::Pixels(raster, at),
+                        content: Content::Pixels(raster.into(), at),
                         drawn_from: None,
                     }
                 }
@@ -2072,7 +2081,7 @@ impl ConfinedWindow {
                 );
             }
             slot.content = match done.outcome {
-                Some(Rendered::Raster(raster)) => Content::Pixels(raster, (0.0, 0.0)),
+                Some(Rendered::Raster(raster)) => Content::Pixels(raster.into(), (0.0, 0.0)),
                 Some(Rendered::Failed(why)) => {
                     eprintln!(
                         "note: {}",
@@ -2127,8 +2136,8 @@ impl ConfinedWindow {
             let Content::Pixels(raster, offset) = &slot.content else {
                 continue;
             };
-            let texture = match crate::page::texture(raster) {
-                Ok(texture) => texture,
+            let texture = match self.textures.of(raster) {
+                Ok((texture, _)) => texture,
                 Err(problem) => {
                     eprintln!(
                         "note: page {} cannot be shown: {problem}",
@@ -2157,6 +2166,7 @@ impl ConfinedWindow {
             self.fixed.move_(picture, x, y);
             picture.set_visible(true);
         }
+        self.textures.shown();
         for picture in &self.pictures[used..] {
             picture.set_visible(false);
             picture.set_paintable(None::<&gtk4::gdk::Paintable>);

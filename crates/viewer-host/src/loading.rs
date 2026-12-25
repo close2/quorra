@@ -34,9 +34,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use pdf_model::progress::{Handed, Parts, Progress, Reading};
-use pdf_render::{DisplayList, Raster, TargetSpec};
+use pdf_render::{DisplayList, TargetSpec};
 use render_cpu::{CpuRasterizer, Underway};
-use viewer_core::{Anticipated, Command, Event, Foreseen, ReadOut, Viewer};
+use viewer_core::{Anticipated, Command, Event, Foreseen, PagePixels, ReadOut, Viewer};
 
 use crate::drawing::{GLIMPSE_AFTER, GLIMPSE_EVERY, WARN};
 
@@ -311,7 +311,7 @@ pub struct Look {
     /// Counts the looks, so a window puts up each one once.
     pub serial: u64,
     /// The pixels, at [`Self::target`].
-    pub raster: Arc<Raster>,
+    pub raster: Arc<PagePixels>,
     /// The target they are of.
     pub target: TargetSpec,
     /// How many of the page's commands they hold.
@@ -572,7 +572,7 @@ impl Ahead {
                 serial = serial.wrapping_add(1);
                 *lock(&self.shared.look) = Some(Look {
                     serial,
-                    raster: Arc::new(raster),
+                    raster: Arc::new(raster.into()),
                     target,
                     commands: underway.drawn().commands,
                     page: foreseen.page,

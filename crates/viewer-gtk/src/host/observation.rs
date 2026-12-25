@@ -1,13 +1,12 @@
 //! Opt-in refresh-local provenance for the settled whole-page display experiment.
 //! No identity here survives a refresh or controls rendering.
-use pdf_render::Raster;
-use viewer_core::{FrameView, PageGeometry};
+use viewer_core::{FrameView, PageGeometry, PagePixels};
 use viewer_host::stand_in::Placed;
 
 /// Completed rasters borrowed before partials, retained pages or oversized tiles are composed.
 pub(super) struct Source<'a> {
     page: usize,
-    raster: &'a Raster,
+    raster: &'a PagePixels,
     geometry: Option<PageGeometry>,
 }
 
@@ -67,7 +66,7 @@ pub(super) fn observe(placed: &Placed<'_>, sources: &[Source<'_>]) -> Observatio
 /// The first experiment accepts one completed page only. This stronger restriction avoids
 /// attributing covered pixels to a source; broader arrangements require an overlap census.
 /// Alpha is checked on the requested interior ROI, not inferred from a rectangle.
-pub(super) fn opaque_roi(raster: &Raster, roi: (u32, u32, u32, u32)) -> bool {
+pub(super) fn opaque_roi(raster: &pdf_render::Raster, roi: (u32, u32, u32, u32)) -> bool {
     let (x, y, width, height) = roi;
     let Some(right) = x.checked_add(width) else {
         return false;
@@ -127,7 +126,7 @@ pub(super) fn dump(
     generation: u64,
     document: u64,
     observation: &Observation,
-    raster: &Raster,
+    raster: &pdf_render::Raster,
 ) -> std::io::Result<Option<u32>> {
     use std::io::{Read as _, Write as _};
     let request_path = directory.join("request");
@@ -203,15 +202,15 @@ pub(super) fn dump(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdf_render::{RasterFormat, Size};
+    use pdf_render::{Raster, RasterFormat, Size};
 
-    fn raster() -> Raster {
-        Raster {
+    fn raster() -> PagePixels {
+        PagePixels::from(Raster {
             width: 8,
             height: 8,
             format: RasterFormat::Rgba8,
             data: vec![255; 256],
-        }
+        })
     }
     fn geometry() -> PageGeometry {
         PageGeometry {
@@ -225,7 +224,7 @@ mod tests {
             origin: (2.25, 3.75),
         }
     }
-    fn placement(raster: &Raster) -> Placed<'_> {
+    fn placement(raster: &PagePixels) -> Placed<'_> {
         Placed {
             frame: FrameView {
                 page: 19,
@@ -282,7 +281,7 @@ mod tests {
 
     #[test]
     fn opaque_roi_rejects_transparency_short_data_and_noninterior_bounds() {
-        let mut raster = raster();
+        let mut raster = (*raster()).clone();
         assert!(opaque_roi(&raster, (2, 2, 4, 4)));
         assert!(!opaque_roi(&raster, (0, 2, 4, 4)));
         assert!(!opaque_roi(&raster, (2, 2, 6, 4)));

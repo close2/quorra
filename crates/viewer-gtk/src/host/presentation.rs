@@ -10,8 +10,6 @@ use viewer_core::{Command, PresentationMode};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{PresentationPump, Turned};
 
-use crate::page;
-
 use super::stand_in::Picture;
 use super::{Host, with};
 
@@ -96,7 +94,7 @@ impl Host {
     /// One turn of the pump: what is due on the screen is drawn, and the next turn armed.
     fn turn_the_clock(&mut self) {
         if let Turned::Frame(frame) = self.turn_the_presentation(std::time::Instant::now()) {
-            self.playing = frame;
+            self.playing = frame.map(Into::into);
             self.refresh();
         }
         self.pump_presentation();
@@ -120,12 +118,14 @@ impl Host {
     /// the transition's own end state, so the two answers meet without a seam.
     pub(super) fn transition_placement(&mut self) -> Option<Picture> {
         let raster = self.playing.as_ref()?;
-        match page::texture(raster) {
-            Ok(texture) => Some(Picture {
+        let texture = self.ui.textures.of(raster);
+        self.ui.textures.shown();
+        match texture {
+            Ok((texture, bytes)) => Some(Picture {
                 extent: (raster.width, raster.height),
                 texture,
                 origin: (0.0, 0.0),
-                bytes: raster.data.len(),
+                bytes,
             }),
             Err(error) => {
                 eprintln!("note: {error}");

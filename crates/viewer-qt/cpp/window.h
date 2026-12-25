@@ -840,6 +840,9 @@ private:
     QSplitter* split_ = nullptr;
     PageModel* pageModel_ = nullptr;
     PageArea* page_;
+    /// The images the page area shows, by the serial of the pixels each was copied from: what the
+    /// last `showFrame` used and no more, so an image goes with the frame that stops showing it.
+    QHash<quint64, QImage> keptImages_;
     QLabel* status_;
     /// How far page one has got while the document is still opening past `WARN`, beside the
     /// sentence that says so; hidden otherwise. ADR 1811.

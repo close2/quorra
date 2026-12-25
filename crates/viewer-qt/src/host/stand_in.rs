@@ -114,16 +114,33 @@ impl Host {
     /// The caller copies the pixels before mutating the host or re-entering the event loop.
     pub(super) fn frame_views(&self) -> Vec<QtFrameView<'_>> {
         if let Some(raster) = self.playing.as_ref() {
-            return vec![describe(raster, (0.0, 0.0), (raster.width, raster.height))];
+            return vec![describe_page(
+                raster,
+                (0.0, 0.0),
+                (raster.width, raster.height),
+            )];
         }
         self.frames()
             .into_iter()
-            .map(|placed| describe(placed.frame.raster, placed.shown_at(), placed.extent))
+            .map(|placed| describe_page(placed.frame.raster, placed.shown_at(), placed.extent))
             .collect()
     }
 }
 
-/// A descriptor borrows only raster storage, never the temporary placement vector.
+/// A page's pixels, described with the serial the window keeps its image of them under.
+fn describe_page(
+    pixels: &viewer_core::PagePixels,
+    origin: (f32, f32),
+    extent: (u32, u32),
+) -> QtFrameView<'_> {
+    let mut view = describe(pixels, origin, extent);
+    view.frame.serial = pixels.serial().get();
+    view
+}
+
+/// A descriptor borrows only raster storage, never the temporary placement vector. It states no
+/// serial, so the window copies the pixels each time: a clip's picture, its bar and a poster, which
+/// are rasters made for the refresh that shows them.
 fn describe(
     raster: &pdf_render::Raster,
     origin: (f32, f32),
@@ -135,6 +152,7 @@ fn describe(
                 present: true,
                 width,
                 height,
+                serial: 0,
                 origin_x: origin.0,
                 origin_y: origin.1,
                 shown_width: extent.0,
@@ -159,6 +177,7 @@ fn no_frame() -> QtFrame {
         present: false,
         width: 0,
         height: 0,
+        serial: 0,
         origin_x: 0.0,
         origin_y: 0.0,
         shown_width: 0,

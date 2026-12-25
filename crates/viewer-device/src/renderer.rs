@@ -226,7 +226,7 @@ struct Job {
     /// A look at page one as it is drawn while it is read, to upload and send back as the window's
     /// picture of the page being read — a job with no frame in it, asked for by
     /// [`Window::show_read`].
-    look: Option<Arc<pdf_render::Raster>>,
+    look: Option<Arc<viewer_core::PagePixels>>,
     /// What building these pages' scene on the device is predicted to cost, where the processor
     /// draws this frame and the device would draw the next one of these pages from the scene it
     /// then holds ([`Costs::build_ahead_for`]): the render thread builds it once the view has been

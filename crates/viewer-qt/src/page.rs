@@ -1,7 +1,8 @@
 //! Tier 1: the raster the viewer is holding, checked before it becomes a `QImage`.
 //!
 //! `doc/ui-boundary.md` prices the tier at "one copy per frame", and this module is what makes
-//! that copy legal rather than what performs it. [`pdf_render::Raster`] is row-major RGBA with
+//! that copy legal rather than what performs it; the C++ side makes it once for each serial the
+//! pixels state (ADR 10122). [`pdf_render::Raster`] is row-major RGBA with
 //! straight alpha and no row padding, which is exactly `QImage::Format_RGBA8888` — the byte
 //! order Qt names R, G, B, A regardless of the machine's endianness, and *not* premultiplied,
 //! which Qt spells `Format_RGBA8888_Premultiplied` and which this is not. So what crosses is a

@@ -5,10 +5,16 @@
 //! exactly [`gdk::MemoryFormat::R8g8b8a8`] — so what crosses is a `memcpy` into a
 //! [`glib::Bytes`] and no conversion at all. GSK uploads it to the graphics device on its own
 //! schedule, which is the part of a native host that is the toolkit's business rather than ours.
+//!
+//! **One copy per frame, and a frame is not a repaint.** The window places its pictures again after
+//! every event, a pointer's move included, and [`Textures`] keeps each page's texture until the
+//! page's pixels state another serial, so that an event which changed none of them copies nothing.
+//! The same texture object is also what lets GSK keep its upload (ADR 10122).
 
 use gtk4::gdk;
 use gtk4::glib;
 use pdf_render::{Image, Raster, RasterFormat};
+use viewer_core::{PagePixels, PixelSerial};
 
 /// Why a raster could not become a texture.
 ///
@@ -50,6 +56,51 @@ pub(crate) fn texture(raster: &Raster) -> Result<gdk::MemoryTexture, PixelError>
         RasterFormat::Rgba8 => {}
     }
     samples(raster.width, raster.height, &raster.data)
+}
+
+/// The textures a window has on the screen, each kept while the pixels it was made of are shown.
+///
+/// Counted in `quorra-gtk`, a pointer moved over two still pages at 609 by 862 pixels: 4 199 664
+/// bytes copied an event before, none after. What it costs a reader is that a texture has two
+/// owners, this and the widget it is set on, and that [`Self::shown`] has to end every placing.
+///
+/// The key is [`viewer_core::PixelSerial`] alone, which is unique over every page, document and
+/// stand-in of the process, so nothing here has to know which page a picture is of.
+#[derive(Debug, Default)]
+pub(crate) struct Textures {
+    /// What the last placing used.
+    kept: Vec<(PixelSerial, gdk::MemoryTexture)>,
+    /// What this one has used so far.
+    used: Vec<(PixelSerial, gdk::MemoryTexture)>,
+}
+
+impl Textures {
+    /// `pixels` as a texture, and how many bytes were copied to have it: none where the last placing
+    /// showed the same pixels.
+    pub(crate) fn of(
+        &mut self,
+        pixels: &PagePixels,
+    ) -> Result<(gdk::MemoryTexture, usize), PixelError> {
+        let serial = pixels.serial();
+        let held = self
+            .used
+            .iter()
+            .chain(&self.kept)
+            .find(|(of, _)| *of == serial)
+            .map(|(_, texture)| texture.clone());
+        let (texture, copied) = match held {
+            Some(texture) => (texture, 0),
+            None => (texture(pixels)?, pixels.data.len()),
+        };
+        self.used.push((serial, texture.clone()));
+        Ok((texture, copied))
+    }
+
+    /// Every picture of this placing has been asked for: a texture none of them used is let go, so
+    /// that what is kept is what is on the screen and no more.
+    pub(crate) fn shown(&mut self) {
+        self.kept = std::mem::take(&mut self.used);
+    }
 }
 
 /// ISO 32000-2 §12.3.4's miniature, as a paintable.
@@ -99,7 +150,45 @@ mod tests {
     use std::sync::Arc;
 
     use gtk4::gdk::prelude::TextureExtManual as _;
-    use pdf_render::{Image, SampleAlpha, SampleLayout};
+    use pdf_render::{Image, Raster, RasterFormat, SampleAlpha, SampleLayout};
+    use viewer_core::PagePixels;
+
+    /// A texture stands for as long as its pixels do and no longer: placed again it is the same
+    /// object and nothing is copied; written in place, or not shown for one placing, it is new.
+    #[test]
+    fn a_texture_is_kept_until_its_pixels_change() {
+        let mut page = PagePixels::new(Raster {
+            width: 2,
+            height: 1,
+            format: RasterFormat::Rgba8,
+            data: vec![255; 8],
+        });
+        let mut textures = super::Textures::default();
+        let mut place = |page: Option<&PagePixels>| {
+            let placed =
+                page.map(|page| textures.of(page).unwrap_or_else(|error| panic!("{error}")));
+            textures.shown();
+            placed
+        };
+        let (first, copied) = place(Some(&page)).expect("a page");
+        assert_eq!(copied, 8);
+        let (again, copied) = place(Some(&page)).expect("a page");
+        assert_eq!((copied, &again), (0, &first));
+        // The green of the first pixel, which GDK hands back at the byte it was given at.
+        page.rows_mut()[1] = 7;
+        let (written, copied) = place(Some(&page)).expect("a page");
+        assert_eq!(copied, 8);
+        assert_ne!(written, first);
+        let mut bytes = vec![0; 8];
+        written.download(&mut bytes, 8);
+        assert_eq!(bytes, page.data);
+        assert!(place(None).is_none());
+        assert_eq!(
+            place(Some(&page)).expect("a page").1,
+            8,
+            "a texture not shown is let go"
+        );
+    }
 
     /// A miniature held one byte a sample is the texture its four-byte twin is (ADR 6453): grey,
     /// and a coverage under a paint whose alpha is partial, with a sample of 0 and one of 255.

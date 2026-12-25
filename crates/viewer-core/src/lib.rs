@@ -97,6 +97,7 @@ mod located;
 mod notes;
 mod open;
 mod page_index;
+mod page_pixels;
 mod presentation;
 mod query;
 mod questions;
@@ -128,6 +129,7 @@ pub use event::{
 pub use interact::states_a_pdf_header;
 pub use located::Located;
 pub use open::{Preparation, PreparationStop, Prepared, ZOOM_STEP};
+pub use page_pixels::{PagePixels, PixelSerial};
 /// What [`Edit::SetField`] puts into a field: §12.7.5.3's characters, §12.7.5.4's chosen options,
 /// or nothing.
 ///

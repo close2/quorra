@@ -544,6 +544,7 @@ struct ImportedFrame<'a> {
     fonts: std::collections::BTreeMap<super::FontKey, Option<super::Font>>,
     icc_spaces:
         std::collections::BTreeMap<(pdf_syntax::ObjectId, Option<u128>), super::ColourSpace>,
+    named_spaces: super::named_spaces::NamedSpaces,
     shadings: crate::shading::Cache,
     resource_tables:
         std::cell::RefCell<std::collections::BTreeMap<pdf_syntax::ObjectId, Dictionary>>,
@@ -868,6 +869,7 @@ impl<'a> Interpreter<'a> {
             across: self.across.take(),
             fonts: std::mem::take(&mut self.fonts),
             icc_spaces: std::mem::take(&mut self.icc_spaces),
+            named_spaces: std::mem::take(&mut self.named_spaces),
             shadings: std::mem::take(&mut self.shadings),
             resource_tables: std::mem::take(&mut self.resource_tables),
             image_masks: std::mem::take(&mut self.image_masks),
@@ -922,6 +924,7 @@ impl<'a> Interpreter<'a> {
             across,
             fonts,
             icc_spaces,
+            named_spaces,
             shadings,
             resource_tables,
             image_masks,
@@ -944,6 +947,7 @@ impl<'a> Interpreter<'a> {
         self.across = across;
         self.fonts = fonts;
         self.icc_spaces = icc_spaces;
+        self.named_spaces = named_spaces;
         self.shadings = shadings;
         self.resource_tables = resource_tables;
         self.image_masks = image_masks;

@@ -35,6 +35,7 @@ mod indexed_past_hival_routes;
 mod indexed_rounding_initial_spec_audit;
 mod mixed_paint_context;
 mod multitone_examples;
+mod named_colour_spaces;
 mod output_intent_page_scope_spec_audit;
 mod overprint;
 mod overprint_group_row_spec_audit;

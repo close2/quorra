@@ -1066,7 +1066,8 @@ again when the surface's scale changes, a finished frame put on the surface's pi
   what a C ABI is, and the crates and worker programs that lift the denial are read off
   `tests/unsafe_position.rs`'s `only_the_named_crates_in_the_tree_lift_the_denial`. A refresh's
   placements are taken once and copied into `QImage`s by one synchronous C++ image sink local to
-  `showFrame`, before the borrowed slices end (ADRs 2236, 2237); on Wayland it holds the size Qt states before
+  `showFrame`, before the borrowed slices end (ADRs 2236, 2237), a page whose pixels state a serial already copied
+  being shown from the image it has, as in `quorra-gtk` (ADR 10122); on Wayland it holds the size Qt states before
 the compositor's first configure, so page one is asked for at the scale the window is given (ADR
 2267). **Both toolkit windows can say
   what a zoom reached**: under `PDFVIEWER_ZOOM_PROBE=1` each writes versioned `zoom-record` lines —

@@ -70,7 +70,7 @@ impl Host {
     /// One turn of the pump, and the frame it is due flagged for the window.
     pub(crate) fn presentation_tick(&mut self) {
         if let Turned::Frame(frame) = self.turn_the_presentation(std::time::Instant::now()) {
-            self.playing = frame;
+            self.playing = frame.map(Into::into);
             self.update.frame = true;
         }
     }

@@ -451,7 +451,7 @@ Each crate's `[dependencies]` in its `Cargo.toml` is the list; what is said here
 
 | tier | what crosses | hosts | cost |
 |---|---|---|---|
-| **1** | a CPU `Raster` | everything, no unsafe | one copy per frame |
+| **1** | a CPU `Raster`, with the serial of its pixels (`PagePixels`, ADR 10122) | everything, no unsafe | one copy per frame, none for a repaint of the same pixels |
 | **2** | a raw window handle; we drive wgpu/vello | anything producing `raw-window-handle` | a graphics dependency in the *binding* |
 | **3** | the host's own GPU device/texture | one toolkit at a time | interop per platform |
 

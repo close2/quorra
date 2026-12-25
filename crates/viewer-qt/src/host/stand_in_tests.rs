@@ -2,6 +2,9 @@
 use super::describe;
 use pdf_render::{Raster, RasterFormat};
 
+#[path = "../../../../tools/conformance/test-support/changing_pages.rs"]
+mod changing_pages;
+
 thread_local! {
     static PLACEMENT_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -102,7 +105,7 @@ fn one_snapshot_queries_placements_once_and_borrows_the_completed_source() {
 #[test]
 fn transition_bypasses_page_queries_and_borrows_its_own_pixels() {
     let mut host = host();
-    host.playing = Some(raster());
+    host.playing = Some(raster().into());
     PLACEMENT_QUERIES.with(|count| count.set(0));
     let views = host.frame_views();
     assert_eq!(PLACEMENT_QUERIES.with(std::cell::Cell::get), 0);
@@ -166,4 +169,81 @@ fn a_host_without_a_viewport_has_no_frame_to_copy() {
     PLACEMENT_QUERIES.with(|count| count.set(0));
     assert!(host.frame_views().is_empty());
     assert_eq!(PLACEMENT_QUERIES.with(std::cell::Cell::get), 1);
+}
+
+/// What the C++ window does with the snapshot, over one refresh: it copies the pixels of a serial
+/// it holds no image of, paints every other page from the image it kept, and lets go of the images
+/// it did not paint (`cpp/window.cpp`'s `QtFrameSink`, ADR 10122).
+///
+/// Answers the pages painted, and how many were copied.
+fn painted(
+    host: &super::Host,
+    kept: &mut std::collections::BTreeMap<u64, Vec<u8>>,
+) -> (Vec<Vec<u8>>, usize) {
+    let mut copied = 0_usize;
+    let mut shown = std::collections::BTreeMap::new();
+    let mut pages = Vec::new();
+    for view in host.frame_views() {
+        let serial = view.frame.serial;
+        assert_ne!(serial, 0, "a page's pixels say which they are");
+        let image = kept.get(&serial).cloned().unwrap_or_else(|| {
+            copied = copied.saturating_add(1);
+            view.pixels.to_vec()
+        });
+        assert!(image == view.pixels, "the image kept is the page as it is");
+        shown.insert(serial, image.clone());
+        pages.push(image);
+    }
+    *kept = shown;
+    (pages, copied)
+}
+
+/// Every kind of change reaches a window that copies only the serials it holds no image of, and a
+/// change that left the pixels alone copies none of them (ADR 10122).
+#[test]
+fn every_kind_of_change_reaches_a_window_that_keeps_its_images() {
+    let directory = std::env::temp_dir().join(format!("quorra-qt-kept-{}", std::process::id()));
+    let path = changing_pages::written(&directory);
+    let mut words = viewer_host::policy::Words::default();
+    words
+        .set(
+            viewer_host::policy::Policy::RemoteDocuments,
+            viewer_host::policy::Level::Proceed,
+        )
+        .expect("a level it has");
+    let mut host = super::Host::open(
+        &path,
+        None,
+        pdf_model::view::WidgetAppearances::Delegated,
+        words.settings(),
+        words.reader().clone(),
+        viewer_host::trace::Trace::off(std::time::Instant::now()),
+    )
+    .expect("the document is readable");
+    host.resized(400, 400, 1.0);
+    drawn(&mut host);
+    host.dispatch(changing_pages::the_page_draws_its_fields());
+    drawn(&mut host);
+    let mut kept = std::collections::BTreeMap::new();
+    let (mut before, copied) = painted(&host, &mut kept);
+    assert!(copied > 0, "page one is copied");
+
+    for (what, command, pixels) in changing_pages::steps() {
+        host.dispatch(command);
+        drawn(&mut host);
+        let (pages, copied) = painted(&host, &mut kept);
+        match pixels {
+            changing_pages::Pixels::TheSame => assert_eq!(copied, 0, "{what}"),
+            changing_pages::Pixels::Others => {
+                assert!(pages != before, "{what}: the page is another");
+            }
+        }
+        before = pages;
+    }
+
+    host.resized(300, 300, 1.0);
+    drawn(&mut host);
+    let (pages, _) = painted(&host, &mut kept);
+    assert!(pages != before, "a resize: the page is another");
+    std::fs::remove_dir_all(&directory).expect("the fixture is removed");
 }

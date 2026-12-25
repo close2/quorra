@@ -316,6 +316,22 @@ impl Dictionary {
         self.map().is_empty()
     }
 
+    /// Whether `other` is a handle on this dictionary's own map, or both are empty: the identity a
+    /// memo of what a dictionary answered is keyed by, one address compared where equality would
+    /// walk both.
+    ///
+    /// `false` says nothing about the entries: two dictionaries written alike are two maps. A caller
+    /// that keeps an answer keeps a clone of the dictionary with it, so that the map it compares
+    /// against is neither freed, nor written (copy on write, ADR 4413), while the answer stands.
+    #[must_use]
+    pub fn is_the_same_map(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (None, None) => true,
+            (Some(one), Some(two)) => Arc::ptr_eq(one, two),
+            _ => false,
+        }
+    }
+
     /// Iterates over the entries in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&Name, &Object)> {
         self.map().iter()
