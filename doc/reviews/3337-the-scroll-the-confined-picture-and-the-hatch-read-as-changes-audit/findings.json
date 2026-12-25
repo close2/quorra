@@ -1,0 +1,98 @@
+[
+ {
+  "id": "3337-C01",
+  "kind": "a waiting change written back older",
+  "severity": "medium",
+  "principle": "ADR 10192: \"A toolkit's control keeps what was typed into it while the change waits\" and its two clicks that leave a box as it was; CLAUDE.md principle 1",
+  "summary": "GTK and Qt write the old state back into a check box or radio button whose click waits, and a second click then turns the box on twice. `loading::fields_changed_behind` names a field for a waiting `Edit::SetField` only. A box clicked through a toolkit's control is an `Edit::Turn`. That edit waits with nothing before it wherever `Viewer::view_moves_beside_the_read` is false: the read that is out is of a document no longer in front, or a destination or a search hit still has to move the view. The window's next refresh finds the field unnamed, asks the viewer, hears off, and takes the tick out again. The person clicks again. The control goes from off to on once more, `catch_up` carries out the first turn, and the second click sends on a second time: the box is on after two clicks and its /A has run twice. The confined GTK window names `Edit::Turn` and `Edit::ChooseFile` in the same question (`field_changed_by`), so the two windows disagree about one rule.",
+  "code": "crates/viewer-host/src/loading.rs:898 (fields_changed_behind), :821-828 (waits); crates/viewer-core/src/viewer/anticipation.rs:545-552; callers crates/viewer-gtk/src/host/forms.rs:103 with src/controls.rs:1634, crates/viewer-qt/src/host/forms.rs:385; the wider rule crates/viewer-gtk/src/confined/filling.rs:121-130",
+  "source": "Read at the lines given. Refutation tried: `catch_up` at the first click does nothing, since the queue is empty; `waits` then returns true, since `may_turn` holds for a Turn and `view_moves_beside_the_read` is false. quorra is not affected: it draws its controls itself and catches up at the press.",
+  "failing_test": "moving_beside_a_read.rs: push `Edit::Turn { widget, field: box, value: Yes, at: None }` on `behind` and expect `fields_changed_behind` to name `box`; it answers nothing. Then in viewer-qt's turned_controls.rs, the test `a_control_whose_change_waits_is_not_written` with a Turn of the box: `unanswered` has to be true for it.",
+  "change": "Name the field of `Edit::Turn` and `Edit::ChooseFile` as the confined window does, from one function both use. A radio button's set shares its field, so the whole set is left alone.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/loading.rs, in_order.rs, native_window.rs, native_window/closing.rs, tests/moving_beside_a_read.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs and host/tests/turned_controls.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/app.rs, typing/in_order.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3337-C02",
+  "kind": "a click carried out for a page that has gone",
+  "severity": "medium",
+  "principle": "ADR 10192: \"What the key or the click was meant for may be gone by then, and then nothing is done and it is said.\"; ISO 32000-2 Table 240, IncludeCoordinates",
+  "summary": "A box clicked through a control of GTK, Qt or the C interface is turned after the page it stood on has gone, and nothing is said. The three entries call `catch_up()` and dispatch the `Edit::Turn` built before it. None asks afterwards whether the widget's page is still shown, as `ready_for_the_key` and `ready_for_the_click` do. The core checks that the widget is the field's and that its flags let a person operate it, and not that its page is on the screen. So with a turn waiting, the box on the page that was left changes, its action runs and it takes the focus, out of sight. Where the mouse did it, `at` is mapped to user space through the page that stands there now, so a submission with IncludeCoordinates would send a place on another page.",
+  "code": "crates/viewer-gtk/src/host/forms.rs:237-245; crates/viewer-qt/src/host/forms.rs:242-249; crates/viewer-ffi/src/window/shown.rs:270-277; crates/viewer-core/src/viewer/editing.rs:404-416 (user_space against the page now), :443-447; crates/viewer-core/src/viewer/pointer.rs:634-668 (out_of_reach asks no page)",
+  "source": "Read at the lines given. Refutation tried: GTK's `sitting` guard is asked before `catch_up`, not after; `annotation_interacts` reads flags and the view state, not the page shown.",
+  "failing_test": "viewer-ffi in_order_tests.rs: `something_waits(&mut window, 20.0)`, `dispatch(GoTo(Last))`, `toggle_field(3, 0, true)`. Expect NOT_THERE_ANY_MORE in the status and the box off once page one is shown again. Today the box is on and nothing is said. It is `a_key_on_a_box_that_a_turn_takes_away_is_said` with the control in place of the key.",
+  "change": "One shared step beside `ready_for_the_click`, taking the widget: catch up, then ask `Query::Fields` whether the widget is still among the fields shown, in the same place where a mouse point came with it; otherwise say it. The three entries call it.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/loading.rs, in_order.rs, native_window.rs, native_window/closing.rs, tests/moving_beside_a_read.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs and host/tests/turned_controls.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/app.rs, typing/in_order.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3337-C03",
+  "kind": "a press carried out in another document",
+  "severity": "medium",
+  "principle": "ADR 10192: \"for a click, another page or another place under the pointer\"; ADR 10192's rule that such a click does nothing and is said",
+  "summary": "The check that the same thing still stands under a press or a key does not know the document. `in_order::standing_at` answers a page index and its geometry, and `in_order::focus` an object number. With a turn and then `Command::Focus` waiting (a person changes tab while a page is read), the page area still shows the first document. A press there has the queue carried out, and the second document's page of the same index, size and place compares equal, which is the ordinary case for two documents of one paper size at one zoom. The press is then carried out in the second document: a box is turned or a link followed on a page the person was not shown. The key's check has the same gap where the two documents' focused annotations share an object number.",
+  "code": "crates/viewer-host/src/in_order.rs:24-30 (focus), :61-78 (standing_at); crates/viewer-host/src/native_window.rs:3035-3038, :3048-3050; crates/viewer-ui/src/bin/quorra/typing/in_order.rs:35-38, :74-76; the queued focus crates/viewer-ui/src/bin/quorra/app.rs:1473, crates/viewer-qt/src/host/tabs.rs:79, crates/viewer-ffi/src/window.rs:1512",
+  "source": "Read at the lines given. Refutation tried: `Command::Focus` is not `works_on_the_document`, so it waits behind any waiting command; `PageGeometry` holds size, scale and origin and no document. Whether a person can press before the first refresh of the new tab depends on the read's length, so this is a matter of the second a slow page takes.",
+  "failing_test": "quorra's typed_during_a_read.rs: two documents of one page size, a box at the same place in both; with a read out, dispatch `GoTo(Index(0))`, then `show_document(second)`, then press on the box. Expect the second document's box unchanged and the note; today it is turned.",
+  "change": "Carry the document the viewer has in front in both answers (`Option<(DocumentId, usize, PageGeometry)>` and `(DocumentId, ObjectId)`), and compare it with the rest.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/loading.rs, in_order.rs, native_window.rs, native_window/closing.rs, tests/moving_beside_a_read.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs and host/tests/turned_controls.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/app.rs, typing/in_order.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3337-C04",
+  "kind": "typed characters lost",
+  "severity": "medium",
+  "principle": "ADR 10192, What it costs: a caller of the C interface \"is not told which change waits. It has to leave the control that has the keyboard alone.\"; CLAUDE.md principle 1",
+  "summary": "The Windows application writes the older value into the text box a person is typing in. ADR 10192 mended this in GTK and Qt and gave callers of the C interface the rule above. The application in hosts/windows is such a caller and does not keep it. After each change `Commit` places the controls again from `open.Controls()`, and `WriteText` sets the box's text wherever it differs from the field's value, the focused box included. While a typed value waits behind a read with something before it that may change the document, the value answered is the one before the typing. The box loses the letter, and the next letter is added to the old text: three letters typed come to the last of them, which is the loss the round saw and mended in the other two windows. A check box, a radio button, a combo box and a list are written the same way.",
+  "code": "hosts/windows/Quorra.App/Controls.cs:299-346 (Write), :354-371 (WriteText); hosts/windows/Quorra.App/MainWindow.xaml.cs:612-627 (Commit), :495; crates/viewer-ffi/src/window/shown.rs:109-120 (set_field_text dispatches an edit that may wait)",
+  "source": "Read at the lines given; not run, since no Windows build is made here. Refutation tried: `holds` in WriteText only chooses between the value and the displayed text, and the write happens in both cases.",
+  "failing_test": "viewer-ffi in_order_tests.rs with a text field added to its form: `something_waits`, `set_field_text(\"name\", \"s\")`, then read the form the C interface answers. Expect the field marked as having a change that waits; there is no such mark today. The application's half is a case in Quorra.Chrome.Tests that a marked field is moved and not written.",
+  "change": "Leaving the focused control alone would also keep back what a script or /MaxLen makes of the typed text, which Commit's comment wants shown. So the form answer says of each field whether its change waits (`fields_changed_behind`), and the application moves such a control and does not write it. The header states it for every caller. It wants C01's list complete first.",
+  "fix_group": "G2-the-windows-controls (owns crates/viewer-ffi/src/form.rs and its accessor under src/abi, include/quorra.h; hosts/windows/Quorra.Interop/Native.Form.cs; hosts/windows/Quorra.App/Controls.cs and QuorraWindow.cs)"
+ },
+ {
+  "id": "3337-C05",
+  "kind": "output that changes from run to run",
+  "severity": "low",
+  "principle": "ADR 10213: \"One document gives one file.\"",
+  "summary": "A redaction that destroys the located data of two or more shadings or patterns on a page still numbers its objects in the order of a hashed map. `place_located` walks `page.names.located`, a HashMap, and `place_built` adds an object to the output for each function, mesh or pattern written afresh. Each takes the next object number. The round put the emptied elements and the cleared images in order and its comparison of 400 files met no such page. The marks are right in every run; the bytes and the /ID made from them differ.",
+  "code": "crates/pdf-transform/src/redact.rs:5724 (the walk), :5923-5930 (`assembly.add`), :1705 (the map); crates/pdf-transform/src/redact/located.rs:517-538 (finish_located), :1384-1404 (fresh_stream is an object of its own), :1542",
+  "source": "Read at the lines given. Refutation tried: `located_in_place` is sorted before its slots are taken (redact/undrawn.rs), so the replaced objects themselves are in order; what is added under them, and every private copy, is not.",
+  "failing_test": "redaction_leaves_no_trace.rs, `the_same_redaction_writes_the_same_objects_under_the_same_numbers`: twelve axial or sampled-function shadings, each an indirect object drawn by `sh` in a clip partly under the region, in place of the images. Redact four times and compare the files. The smallest input is two shadings, which differ in about half of the runs.",
+  "change": "Give `located::Key` and `Category` an order and hold a BTreeMap, as `clear_images` does.",
+  "fix_group": "G4-the-redactions-numbers (owns crates/pdf-transform/src/redact.rs, src/redact/located.rs, tests/redaction_leaves_no_trace.rs)"
+ },
+ {
+  "id": "3337-C06",
+  "kind": "a tiling refused whole where rows of it fit",
+  "severity": "low",
+  "principle": "ISO 32000-2 §8.7.3.1; ADR 10202: \"What is over is refused by whole rows and said.\"; ADR 0477",
+  "summary": "A joined tiling whose first band is past the page's bytes draws nothing at all. `repeat_cell` takes the cell's own marks off the list and calls `lay_joined`, which asks `MAX_LIST_BYTES` once for a whole band, up to 16 times 64 lattice rows, and returns `true` having laid nothing where the band does not fit. The caller reads `true` as drawn and does not put the cell back. The segment bound beside it is asked row by row and keeps the rows that fit. The function's own comment says it answers `false` having drawn nothing where even one row is over the budget. In a later band the same step gives up a whole band where some of its rows fit. The refusal is reported as ListBytes, and the page stops there in any case, so what is lost is the strip that would have fitted.",
+  "code": "crates/pdf-model/src/content/pattern/joined.rs:94-96 (the promise), :129-160; crates/pdf-model/src/content/pattern/repeat.rs:242-253",
+  "source": "Read at the lines given. Refutation tried: `list_past` marks the budget spent, so falling back to copies would draw nothing more; the interpreted cell and the affordable rows are what is owed.",
+  "failing_test": "hostile_budgets.rs under `ListBound` of 4 MiB and `Division::NEVER`: the fixture of `a_tiling_past_the_copies_is_joined_and_refuses_nothing` with a cell and step of 1/8 over 0 0 600 8 (one row is about 0.7 MB of segments, a band of 32 rows about 21). Expect a whole number of rows above zero and a ListBytes report; today no rectangle is laid.",
+  "change": "Ask the bytes for each row beside the segments, before the band is laid, and keep the rows that fit.",
+  "fix_group": "G3-the-joined-hatch (owns crates/pdf-render/src/joined_sites.rs; crates/pdf-model/src/content/pattern/joined.rs and pattern/repeat.rs; crates/pdf-model/tests/hostile_budgets.rs and fine_tilings.rs)"
+ },
+ {
+  "id": "3337-C07",
+  "kind": "a hatch that is still cut off",
+  "severity": "low",
+  "principle": "ISO 32000-2 §8.7.3.1: \"paint the cell on the current page as many times as necessary to fill an area\"; ADR 10202, Not joined",
+  "summary": "One filled mark that lies wholly outside the cell's box keeps the whole tiling from being joined. `cut_to_its_clips` cuts such a fill to an empty path. `Joinable::mark` then finds no first `m` in it and answers `None`, and `JoinedCell::of` answers `None` for the cell. The tiling goes back to 65 536 copies and its upper rows are refused, which is the fault round 3326 mended. A mark that is cut to nothing paints nothing, so it could be left out. The report is made, so nothing is silent. ADR 10202's list of what is not joined does not have this case.",
+  "code": "crates/pdf-render/src/joined_sites.rs:501-531 (cut_to_its_clips), :602-630 (cut_to), :683-688 (inwards), :170-175 (JoinedCell::of)",
+  "source": "Read at the lines given. Refutation tried: `cut_to` returns `Some` of an empty path and not `None` where every part falls away, so the clip is dropped and the empty path goes on; `path.bounds` of it is `None` as well, which is a second way to the same answer.",
+  "failing_test": "fine_tilings.rs: the tiling `a rectangle over half the cell` with a second fill `{2s} 0 {s} {s} re f` outside its box, at a step of 1. Expect no report and 0.5 of ink in both halves; today the upper half is empty and MAX_TILE_COPIES is reported.",
+  "change": "Leave out a fill whose cut path is empty; where no mark is left the cell draws nothing and neither do its sites.",
+  "fix_group": "G3-the-joined-hatch (owns crates/pdf-render/src/joined_sites.rs; crates/pdf-model/src/content/pattern/joined.rs and pattern/repeat.rs; crates/pdf-model/tests/hostile_budgets.rs and fine_tilings.rs)"
+ },
+ {
+  "id": "3337-C08",
+  "kind": "the wrong name in a question",
+  "severity": "low",
+  "principle": "ADR 10054 and ADR 10181: a close asks about work that waits",
+  "summary": "A close names the wrong document where an edit waits before a change of tab. `unsaved_in`, and the same lines in quorra, credit every waiting edit to the tab in front. The strip moves to the second document as soon as its tab is chosen, while `Command::Focus` still waits behind the edit of the first. Closing the window then asks about the second document, which has no change, and does not name the first, which has. Closing the second tab asks about work it does not have. The question is put either way, so nothing is lost without one; the person is told the wrong thing.",
+  "code": "crates/viewer-host/src/native_window/closing.rs:77; crates/viewer-ui/src/bin/quorra/app.rs:1682; crates/viewer-host/src/loading.rs:881-888 (holds_an_edit has no document)",
+  "source": "Read at the lines given. The queue it takes is something that may change the document, an edit, then a tab, all within one read.",
+  "failing_test": "viewer-ffi closing_tests.rs beside `an_edit_that_waits_for_a_read_is_asked_about`: two documents open, a read out, an Activate, a SetField, then the second tab; close the window. Expect the question to name the first document only.",
+  "change": "Walk the queue with the document in front as the viewer has it, changing it at each `Command::Focus`, and answer the set of documents with an edit.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/loading.rs, in_order.rs, native_window.rs, native_window/closing.rs, tests/moving_beside_a_read.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs and host/tests/turned_controls.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/app.rs, typing/in_order.rs and window/headless/typed_during_a_read.rs)"
+ }
+]
