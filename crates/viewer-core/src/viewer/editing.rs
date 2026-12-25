@@ -408,8 +408,23 @@ impl Viewer {
     /// its prefix the whole of the state.
     pub(super) fn edit(&mut self, edit: crate::command::Edit, events: &mut Vec<Event>) {
         let Some(id) = self.focused else { return };
+        let turned = match &edit {
+            crate::command::Edit::Turn {
+                widget, field, at, ..
+            } => {
+                let theirs = |open: &&Open| is_widget_of(&open.document, *widget, field);
+                let Some(open) = self.focused().filter(theirs) else {
+                    return;
+                };
+                let clicked = at.and_then(|at| self.user_space(open, at));
+                Some((*widget, clicked.map(|(_, at)| at)))
+            }
+            _ => None,
+        };
         let operation = operation_of(&edit);
+        self.refused_turn(None);
         if let Some(refused) = self.read_only(id, operation) {
+            self.refused_turn(Some(&edit));
             events.push(refused);
             return;
         }
@@ -427,7 +442,14 @@ impl Viewer {
             None => (operation, standing),
         };
         if let Standing::Refuse(refused) = standing {
+            self.refused_turn(Some(&edit));
             events.push(refused);
+            return;
+        }
+        // Asked after the level, which says a read-only field's refusal and may lift it.
+        if let Some((widget, _)) = turned
+            && self.out_of_reach(id, widget, events)
+        {
             return;
         }
         let (drag, dropped) = match self.mapped(&edit) {
@@ -463,17 +485,7 @@ impl Viewer {
         };
         // A refusal returned above, so a read-only restriction asserted here is one the reader's
         // level let through.
-        if let crate::open::Done::SetField {
-            past_read_only: past,
-            ..
-        }
-        | crate::open::Done::ChooseFile {
-            past_read_only: past,
-            ..
-        } = &mut done
-        {
-            *past = past_read_only;
-        }
+        done.lets_past(past_read_only);
         // Characters the field's script refuses change nothing, so they are said rather than
         // logged, for the reason a duplicate attachment is (ADR 1592).
         if !matches!(standing, Standing::Refuse(_)) && said_instead(id, open, &done, events) {
@@ -481,25 +493,38 @@ impl Viewer {
         }
         match standing {
             Standing::Refuse(_) => {}
-            Standing::Proceed => commit(id, open, done, events),
-            Standing::Warn(notes) => {
-                commit(id, open, done, events);
-                events.push(Event::Warned {
-                    document: id,
-                    operation,
-                    notes,
-                });
-            }
             Standing::Ask(notes) => {
-                ask(
-                    id,
-                    open,
-                    crate::open::Held::Edit(done),
-                    operation,
-                    notes,
-                    events,
-                );
+                let field = done.typed_into().cloned();
+                let held = crate::open::Held::edit(done, turned);
+                if !ask(id, open, held, operation, notes, events) {
+                    open.refused_turn = field;
+                }
             }
+            Standing::Proceed | Standing::Warn(_) => {
+                if let Some((widget, at)) = turned {
+                    self.operate(id, widget, Some(done), at, events);
+                } else {
+                    commit(id, open, done, events);
+                }
+                if let Standing::Warn(notes) = standing {
+                    events.push(Event::Warned {
+                        document: id,
+                        operation,
+                        notes,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Remembers the field whose value `edit` was refused, for the click that value came with: what
+    /// turning the button does is not done either (ADR 10147). `None` begins another edit.
+    fn refused_turn(&mut self, edit: Option<&crate::command::Edit>) {
+        if let Some(open) = self.focused_mut() {
+            open.refused_turn = match edit {
+                Some(crate::command::Edit::SetField { field, .. }) => Some(field.clone()),
+                _ => None,
+            };
         }
     }
 
@@ -605,7 +630,12 @@ impl Viewer {
             return;
         }
         match held {
-            Held::Edit(done) => commit(document, open, done, events),
+            Held::Edit(done) => {
+                commit(document, open, done, events);
+            }
+            Held::Turn { done, widget, rest } => {
+                self.turn_granted(document, (done, widget, rest), events);
+            }
             // The locked layer the person was asked about: the `yes` releases the switch.
             Held::Layer { group, on } => {
                 if open.view.set_group_past_lock(group, on) {
@@ -1454,9 +1484,9 @@ fn operation_of(edit: &crate::command::Edit) -> pdf_model::restriction::Operatio
         // §12.7.5.3's file-select control is a form field being filled in, whatever the value
         // happens to be: Table 22 bit 9 permits "[f]ill in existing interactive form fields
         // (including signature fields)", and the pathname is the field's own text.
-        crate::command::Edit::SetField { .. } | crate::command::Edit::ChooseFile { .. } => {
-            pdf_model::restriction::Operation::FillInForm
-        }
+        crate::command::Edit::SetField { .. }
+        | crate::command::Edit::Turn { .. }
+        | crate::command::Edit::ChooseFile { .. } => pdf_model::restriction::Operation::FillInForm,
         // §12.5.6.6's annotation and the text inside it are both annotating, which Table 22's own
         // wording separates from filling in a form: bit 6 is "[a]dd or modify text annotations,
         // fill in interactive form fields", and bit 9 permits filling alone. So an edit to a free
@@ -1610,6 +1640,7 @@ fn changes_nothing(open: &Open, edit: &crate::command::Edit) -> Option<String> {
 fn field_of(edit: &crate::command::Edit) -> Option<&pdf_model::view::QualifiedName> {
     match edit {
         crate::command::Edit::SetField { field, .. }
+        | crate::command::Edit::Turn { field, .. }
         | crate::command::Edit::ChooseFile { field, .. } => Some(field),
         crate::command::Edit::Markup { .. }
         | crate::command::Edit::FreeText { .. }
@@ -1653,6 +1684,7 @@ fn annotation_of(edit: &crate::command::Edit) -> Option<ObjectId> {
         // annotation of its own, so Table 167's bit 10 on the one answered is not asked (ADR 8069).
         // A deletion or a move changes no contents, and is asked bit 8 by `rearranged` instead.
         crate::command::Edit::SetField { .. }
+        | crate::command::Edit::Turn { .. }
         | crate::command::Edit::Delete { .. }
         | crate::command::Edit::Move { .. }
         | crate::command::Edit::Resize { .. }
@@ -1783,7 +1815,7 @@ pub(super) fn opened_list(open: &mut Open, field: &pdf_model::view::QualifiedNam
 /// Whether `widget` is a widget of the field whose fully qualified name is `field`.
 ///
 /// §12.7.4.1 lets one field own several widgets, and the commit is the field's.
-fn is_widget_of(
+pub(super) fn is_widget_of(
     document: &pdf_syntax::Document,
     widget: ObjectId,
     field: &pdf_model::view::QualifiedName,
@@ -1886,18 +1918,32 @@ pub(super) fn say_the_mark(id: DocumentId, open: &mut Open, events: &mut Vec<Eve
 ///
 /// The two events an edit can cause, in the order a host wants them: the unsaved mark first,
 /// because it is the state, and the attachment list second, because it is a consequence of it.
+///
+/// **A value given to one field ends the typing in another** and is a step after it: a host sends a
+/// click's value ahead of the press that moves the focus, and a typing committed behind that value
+/// would be undone from the middle (ADR 10146).
+///
+/// Answers whether anything took the edit ([`Open::commit`]).
 pub(super) fn commit(
     id: DocumentId,
     open: &mut Open,
     done: crate::open::Done,
     events: &mut Vec<Event>,
-) {
+) -> bool {
+    if let Some(left) = done
+        .typed_into()
+        .and_then(|field| open.typing_elsewhere(field))
+    {
+        commit_typed(id, open, &left, events);
+        super::scripts::another_act(open);
+    }
     let files = moves_the_files(open, &done);
-    open.commit(done);
+    let took = open.commit(done);
     say_the_mark(id, open, events);
     if files {
         say_the_files_moved(id, open, events);
     }
+    took
 }
 
 /// Says that an edit, made or taken back, moved the files `Query::Attachments` answers.

@@ -979,7 +979,9 @@ answers in two places"
             // A file held for a §12.7.8 named page's password is read and put down again, and the
             // name it was asked under is closed so this window stops holding it (ADR 1335).
             Event::Closed(document) if self.arrivals.is(document) => self.given_up(document),
-            Event::Closed(_) => {}
+            // Nor for an undo that passed no edit: this window's viewer holds its own log, so no edit
+            // is kept beside it (ADR 10167).
+            Event::Closed(_) | Event::PassedNoEdit { .. } => {}
             Event::PageChanged {
                 document,
                 index,

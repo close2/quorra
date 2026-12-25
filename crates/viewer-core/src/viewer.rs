@@ -29,7 +29,7 @@ use crate::Rendered;
 use crate::command::{Command, Selection as CommandSelection};
 use crate::event::{Event, Extraction};
 use crate::interact;
-use crate::open::{Chosen, Open};
+use crate::open::{Chosen, Doing, Open};
 
 mod accessibility;
 pub(crate) mod allowance;
@@ -347,20 +347,23 @@ pub struct Viewer {
     reference_refusals: Vec<pdf_model::reference::Refusal>,
 }
 
-/// Whether `command` is something a person does to the document that its own actions and scripts
-/// may answer: a press, a control activated, the focus moved, or a file they chose or allowed
-/// arriving for an import. What the document then does to its fields is a step they can undo (ADR
-/// 10051); what a turned page or a timer sets off is not.
-fn sets_the_document_off(command: &Command) -> bool {
+/// Whose doing it is where `command` leads the document to move its own fields (ADRs 10051, 10106).
+///
+/// A person's is a press, a control activated, the focus moved, or a file they chose, allowed or
+/// were sent in answer to a submission of theirs — and that submission's end without one. What a
+/// turned page or a timer sets off is the document's own.
+fn doing(command: &Command) -> Doing {
     match command.bare() {
-        Command::Pointer { action, .. } => *action != crate::PointerAction::Moved,
+        Command::Pointer { action, .. } if *action != crate::PointerAction::Moved => Doing::Persons,
         Command::Activate(_)
         | Command::Focused(_)
         | Command::Answer { .. }
         | Command::Supply { .. }
         | Command::SupplyFor { .. }
-        | Command::Respond { .. } => true,
-        _ => false,
+        | Command::Respond { .. }
+        | Command::Unanswered { .. } => Doing::Persons,
+        Command::AnswerScript { .. } => Doing::Answers,
+        _ => Doing::Documents,
     }
 }
 
@@ -516,10 +519,11 @@ impl Viewer {
         let Some(command) = self.held_by_the_print(command, &mut events) else {
             return events.into_iter();
         };
-        let persons_act = sets_the_document_off(&command);
+        let doing = doing(&command);
         self.act(command, &mut events);
+        self.keep_what_the_documents_did(doing);
         self.release_what_the_print_held(&mut events);
-        self.apply_resumed_scripts();
+        self.apply_resumed_scripts(doing);
         self.carry_out_page_requests(&mut events);
         self.carry_out_focus_requests(&mut events);
         self.carry_out_view_requests(&mut events);
@@ -530,7 +534,8 @@ impl Viewer {
         self.send_form_submits(&mut events);
         self.put_script_questions(&mut events);
         self.ask_for_sounds(&mut events);
-        self.keep_what_the_documents_did(persons_act);
+        self.keep_what_the_documents_did(doing);
+        self.end_the_act();
         self.say_unsaved_marks(&mut events);
         self.settle(&mut events);
         self.say_whether_the_files_moved(&mut events);
@@ -778,6 +783,7 @@ impl Viewer {
                         // value (ADR 2697), and a script test's returns the person to the field
                         // (ADR 2698).
                         open.consent.form_alert_open = false;
+                        open.go_on_with(open.consent.form_alert_act);
                         let dismissed = !matches!(
                             answer,
                             crate::ScriptAnswer::Pressed(crate::AlertButton::Yes)

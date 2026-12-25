@@ -478,6 +478,16 @@ impl ViewState {
         // not a repair: the user's own typed text, or the text a script's key handler changed it
         //   to, not a value the file states.
         let value = selection.as_ref().unwrap_or(value);
+        let spelled = match value {
+            Entered::Text(text) if text.contains("\r\n") => taking
+                .first()
+                .and_then(|widget| self.text_of(document, *widget))
+                .map(|old| Entered::Text(scripts::respelled(&old, text))),
+            _ => None,
+        };
+        // not a repair: the user's own typed text, its line breaks no longer than the field has
+        //   them, not a value the file states.
+        let value = spelled.as_ref().unwrap_or(value);
         // Table 199's `/K`, which "may check the added text for validity and reject or modify it":
         // a keystroke script judges the characters before any widget takes them, and a refusal
         // leaves the field as it was (ADR 1579). The entry's trigger is also when the user
@@ -507,7 +517,7 @@ impl ViewState {
         // What of typed characters the field's `DoNotScroll` room takes, measured once: the
         // value written and whether the typing filled the field both read it.
         let taken = match value {
-            Entered::Text(text) => Some(self.taken_of(document, name, &taking, text)),
+            Entered::Text(text) => Some(self.taken_of(document, &taking, text)),
             _ => None,
         };
         let entry = match value {
@@ -567,19 +577,14 @@ impl ViewState {
         applied
     }
 
-    /// What the field `name` takes of the whole text `text` entered into it: `text` with the end of
-    /// the run entered left out where the field is full ([`Self::set_field`], ADR 10052).
+    /// What the field whose widgets are `taking` takes of the whole text `text` entered into it:
+    /// `text` with the end of the run entered left out where the field is full
+    /// ([`Self::set_field`], ADR 10052).
     ///
     /// A field whose text is over its limit already — the file may state one — takes nothing
     /// entered and still lets a person delete. What was not taken is said, since a paste cut short
-    /// looks like one that was not.
-    fn taken_of(
-        &mut self,
-        document: &Document,
-        name: &QualifiedName,
-        taking: &[ObjectId],
-        text: &str,
-    ) -> String {
+    /// looks like one that was not ([`Self::take_left_out`]).
+    fn taken_of(&mut self, document: &Document, taking: &[ObjectId], text: &str) -> String {
         let first = taking.first().copied();
         // not a repair: a field stating no value holds the empty text (Table 226's `/V` is
         //   optional).
@@ -589,14 +594,41 @@ impl ViewState {
         let limit =
             first.and_then(|widget| char_limit(document, widget, self.script_char_limit(widget)));
         let taken = accepted(document, taking, (&old, text), limit);
-        let left = text.chars().count().saturating_sub(taken.chars().count());
-        if left > 0 {
-            self.report(format!(
-                "{name}: the field is full, so {left} of the characters entered were not taken \
-                 (ISO 32000-2 §12.7.5.3, Table 231's DoNotScroll and Table 232's MaxLen)"
-            ));
+        if let Some(widget) = first {
+            let left = text.chars().count().saturating_sub(taken.chars().count());
+            self.leave_out(document, widget, left);
         }
         taken
+    }
+
+    /// Says that a full field did not take `left` of the characters entered into it, `widget` being
+    /// one of its own; nothing where it took them all.
+    pub(in crate::view) fn leave_out(
+        &mut self,
+        document: &Document,
+        widget: ObjectId,
+        left: usize,
+    ) {
+        if left == 0 {
+            return;
+        }
+        // §14.9.3's name, since the sentence is for the person typing.
+        let name = field_name_of(document, widget);
+        self.left_out.push(format!(
+            "{name}: the field is full, so {left} of the characters entered were not taken \
+             (ISO 32000-2 §12.7.5.3, Table 231's DoNotScroll and Table 232's MaxLen)"
+        ));
+    }
+
+    /// What the values entered since this was last asked were cut of, one sentence for each that a
+    /// full field did not take whole.
+    ///
+    /// Beside [`Self::script_reports`], which keeps a sentence once because it states a condition of
+    /// the document: this is what happened to one entry, and the second paste cut like the first is
+    /// cut as much (ADR 10107). A host that replays its log drops the answer, the entries having
+    /// been told of when they were made.
+    pub fn take_left_out(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.left_out)
     }
 
     /// Holds an edit for its commit: characters are typed and a choice is selected, and either is
@@ -1293,8 +1325,9 @@ fn cut_run(
     limit: Option<usize>,
     room: impl FnOnce(std::ops::Range<usize>) -> Option<usize>,
 ) -> String {
-    let ((start, _), inserted) = scripts::edit_between(old, new);
-    let end = start.saturating_add(inserted.len());
+    let std::ops::Range { start, end } = scripts::edit_between(old, new).entered;
+    // not a repair: the run is a range of `new` itself, so there is always a text there.
+    let inserted = new.get(start..end).unwrap_or_default();
     let cut = limit.map_or(end, |limit| {
         let over = new.chars().count().saturating_sub(limit);
         let kept = inserted.chars().count().saturating_sub(over);

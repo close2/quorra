@@ -194,6 +194,39 @@ fn an_untagged_pages_links_and_notes_are_answered_by_name() {
     );
 }
 
+/// §8.11.2.1: an optional content group is "a collection of graphics that can be made visible or
+/// invisible dynamically", so the text of one that is off is not what a person sees a link over: it
+/// is no part of the link's name, and is with the group on.
+#[test]
+fn a_link_is_not_named_by_what_a_layer_hides() {
+    let content = "BT /F1 10 Tf 70 150 Td (the) Tj ET /OC /Layer BDC BT /F1 10 Tf 90 150 Td \
+                   (secret) Tj ET EMC";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    let named = |off: &str| {
+        let catalogue = format!(
+            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [7 0 R] /D << {off} >> >> >>"
+        );
+        let page = answered(assembled(&[
+            &catalogue,
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> /Properties << /Layer 7 0 R >> >> \
+             /Annots [6 0 R] >>",
+            &stream,
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
+            "<< /Type /Annot /Subtype /Link /Rect [65 145 130 162] \
+             /A << /S /URI /URI (https://example.org) >> >>",
+            "<< /Type /OCG /Name (Layer) >>",
+        ]));
+        page.widgets[0].name.clone()
+    };
+    assert_eq!(named("/OFF [7 0 R]"), "the");
+    assert_eq!(named(""), "the secret");
+}
+
 /// A note a person added in this session is offered by the text they wrote, as it will be once it is
 /// saved into `/Annots`.
 #[test]

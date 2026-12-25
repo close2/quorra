@@ -7,7 +7,6 @@
 
 use viewer_accessibility::Act;
 use viewer_core::{Answer, Command, PointerAction, Query};
-use winit::event::ElementState;
 
 use crate::app::App;
 use crate::trace::Topic;
@@ -122,12 +121,7 @@ impl App {
             };
             match means {
                 Act::Show { at } => self.show(at),
-                // A press and a release at one point, through the same three steps a mouse takes:
-                // see `App::click_page`.
-                Act::Click { at } => {
-                    self.click_page(at, ElementState::Pressed);
-                    self.click_page(at, ElementState::Released);
-                }
+                Act::Click { at } => self.click_for_a_client(at),
                 // A press puts the anchor down and a drag carries it to the other end, which is
                 // exactly what a person's drag sends. A caret is the degenerate case where the
                 // two points are equal, and then the drag is not sent at all: `Command::Pointer`

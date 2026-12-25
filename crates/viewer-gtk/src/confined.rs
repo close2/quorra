@@ -381,8 +381,8 @@ pub struct ConfinedWindow {
     note_editor: Option<crate::host::NoteEditor>,
     /// The note a press opened an editor on: the drag and the release of that press go no further.
     pressed_a_note: Option<pdf_syntax::ObjectId>,
-    /// The primary button went down on a placed control, so its release is told too (ADR 5165).
-    pressed_a_control: bool,
+    /// The primary button on the controls placed over the page (ADR 5165).
+    on_a_control: crate::controls::OnAControl,
     /// Whether the worker's document holds an edit no save has written, as `Event::Dirty` last
     /// said, or lost one with its worker (ADR 9568).
     edits: viewer_host::unsaved::Edits,
@@ -601,7 +601,7 @@ impl ConfinedWindow {
                 popups_put: Vec::new(),
                 note_editor: None,
                 pressed_a_note: None,
-                pressed_a_control: false,
+                on_a_control: crate::controls::OnAControl::default(),
                 edits: viewer_host::unsaved::Edits::default(),
                 kept: viewer_host::kept_edits::KeptEdits::default(),
                 report_due: viewer_host::report::Due::default(),
@@ -1870,7 +1870,8 @@ impl ConfinedWindow {
             Event::OpenUri { uri, .. } => self.follow_the_link(&uri),
             // What the window needs nothing from: the count arrives with `PageChanged`, and a
             // damaged region is in the next frame the batch already asked for.
-            Event::Damage(_) => {}
+            // The kept edits have read the second by now (ADR 10167).
+            Event::Damage(_) | Event::PassedNoEdit { .. } => {}
             Event::Dirty { dirty, .. } => {
                 if let Some(dirty) = self.kept.told(dirty) {
                     self.marked(dirty);
@@ -2379,6 +2380,7 @@ fn unserved(event: &Event) -> &'static str {
         | Event::ListOpens { .. }
         | Event::AttachmentsChanged { .. }
         | Event::LayersChanged { .. }
+        | Event::PassedNoEdit { .. }
         | Event::Extracted { .. }
         | Event::Printing { .. }
         | Event::Refused { .. }

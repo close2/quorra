@@ -381,7 +381,7 @@ fn a_page_s_structure_crosses(said: &str) {
 /// for "black point" lands, and the page after it draws.
 fn what_it_printed(said: &str) {
     for expected in [
-        "abi 2 (header 2), 38 event kind(s) (header 38)",
+        "abi 2 (header 2), 39 event kind(s) (header 39)",
         // ISO 19005's conversion asked for at the reader's default level, granted once, and its
         // report's first line naming the profile the library listed second (ADR 1954), and that
         // profile's own sentence as the windows offer it (ADR 1966).
@@ -916,7 +916,7 @@ fn what_the_window_owed(said: &str) {
         "window closing the other: the last 1, 1 document(s) left open",
         // Tab reaches the push-button and Space presses it: the submission's owed sentence, then
         // the reader's default level for a form leaving this machine, which asks.
-        "said: page 1: this item submits — Table 240 bit 11's ExclNonUserAnnots",
+        "said: page 1: this annotation submits — Table 240 bit 11's ExclNonUserAnnots",
         // `viewer_host::may_submit`'s question, its reasons and its choice as one record.
         "window question: This document asks to send its form from this mach | You have set this \
          reader to ask before a form is sent",

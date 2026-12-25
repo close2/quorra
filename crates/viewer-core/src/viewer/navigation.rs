@@ -18,7 +18,7 @@ impl Viewer {
     /// Moves the log's cursor, which is what undo and redo are, by `by` steps.
     ///
     /// A step is an entry, except that a field's typing and the commit or abandonment that ended
-    /// it are one step ([`crate::open::steps_at`], ADR 7933).
+    /// it are one step ([`crate::open::Open::steps_at`], ADR 7933).
     pub(super) fn move_cursor(&mut self, by: isize, events: &mut Vec<Event>) {
         let Some(id) = self.focused else { return };
         let Some(open) = self.focused_mut() else {
@@ -27,20 +27,25 @@ impl Viewer {
         let mut cursor = open.cursor;
         for _ in 0..by.unsigned_abs() {
             let next = if by < 0 {
-                (0..cursor)
-                    .rev()
-                    .find(|at| crate::open::steps_at(&open.log, *at))
+                (0..cursor).rev().find(|at| open.steps_at(*at))
             } else {
-                (cursor.saturating_add(1)..=open.log.len())
-                    .find(|at| crate::open::steps_at(&open.log, *at))
+                (cursor.saturating_add(1)..=open.log.len()).find(|at| open.steps_at(*at))
             };
             let Some(next) = next else { break };
             cursor = next;
         }
-        if cursor == open.cursor {
+        let crossed = open.cursor.min(cursor)..open.cursor.max(cursor);
+        let a_persons = |entry: &crate::open::Done| !matches!(entry, crate::open::Done::Acted);
+        if !open
+            .log
+            .get(crossed.clone())
+            .is_some_and(|entries| entries.iter().any(a_persons))
+        {
+            events.push(Event::PassedNoEdit { document: id });
+        }
+        if crossed.is_empty() {
             return;
         }
-        let crossed = open.cursor.min(cursor)..open.cursor.max(cursor);
         // Asked on both sides of the step: a deleted annotation carries its file only on the side
         // where it is still on the page.
         let files_among = |open: &crate::open::Open| {

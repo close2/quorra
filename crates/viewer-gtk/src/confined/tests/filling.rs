@@ -25,6 +25,11 @@ use crate::confined::{ConfinedWindow, Content};
 /// whose §12.5.6.14 popup, closed, is [60 60 150 130]. The `/DA` is §12.7.4.3's, for the values'
 /// appearances.
 pub(super) fn a_form() -> Vec<u8> {
+    a_form_whose_box("")
+}
+
+/// [`a_form`], with `states` among the check box's entries.
+fn a_form_whose_box(states: &str) -> Vec<u8> {
     let content = "BT /F1 24 Tf 20 100 Td (Hello) Tj ET";
     let mark = "0 g 3 3 14 14 re f";
     let objects = [
@@ -52,9 +57,10 @@ pub(super) fn a_form() -> Vec<u8> {
             "<< /Length {} >>\nstream\n{content}\nendstream",
             content.len().saturating_add(1)
         ),
-        "<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Off /AS /Off /F 4 /Rect [20 20 \
-         40 40] /AP << /N << /Yes 6 0 R /Off 7 0 R >> >> /P 4 0 R >>"
-            .to_owned(),
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (agree) /V /Off /AS /Off /F 4 /Rect [20 \
+             20 40 40] /AP << /N << /Yes 6 0 R /Off 7 0 R >> >> /P 4 0 R {states} >>"
+        ),
         "<< /Type /Annot /Subtype /Widget /FT /Ch /Ff 131072 /T (colour) /Opt [(Red) (Green) \
          (Blue)] /V (Red) /F 4 /DA (/F1 12 Tf 0 g) /Rect [160 20 280 50] /P 4 0 R >>"
             .to_owned(),
@@ -287,6 +293,57 @@ fn a_box_ticked_and_an_option_chosen_through_the_worker_are_as_in_process() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **A box ticked through the worker is activated there** (ISO 32000-2 §12.5.6.19): its `/A` runs
+/// with its value, and what the action did to another field is what that field's control shows
+/// (ADR 10147).
+#[gtk4::test]
+fn a_box_ticked_through_the_worker_runs_its_action() {
+    let form = a_form_whose_box("/A << /S /ResetForm /Fields [(name)] >>");
+    let path = written("ticked-action", &form);
+    let (window, _viewer) = both_sides(&path);
+    let check = control::<gtk4::CheckButton>(&window, "agree");
+    let entry = control::<gtk4::Entry>(&window, "name");
+    settled(&window);
+    assert_eq!(entry.text(), "Ada");
+    check.set_active(true);
+    turn_until(&window, "reset the text field", |_| entry.text() == "");
+    settled(&window);
+    assert!(check.is_active());
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **A box clicked with the mouse is one act in the worker** (ADR 10147): the press and the release
+/// that reach the control are not told as well, so its action runs once and one undo takes both back.
+#[gtk4::test]
+fn a_box_clicked_through_the_worker_runs_its_action_once() {
+    let form = a_form_whose_box("/A << /S /ResetForm /Fields [(name)] >>");
+    let path = written("clicked-action", &form);
+    let (window, _viewer) = both_sides(&path);
+    let check = control::<gtk4::CheckButton>(&window, "agree");
+    let entry = control::<gtk4::Entry>(&window, "name");
+    settled(&window);
+    turn_until(&window, "allocated the box's control", |_| {
+        check.width() > 0 && check.is_mapped()
+    });
+    let overlay = window.borrow().overlay.clone();
+    let inside = check
+        .compute_point(&overlay, &gtk4::graphene::Point::new(5.0, 5.0))
+        .expect("the box is in the overlay");
+    let (x, y) = (f64::from(inside.x()), f64::from(inside.y()));
+    for action in [PointerAction::Pressed, PointerAction::Released] {
+        window.borrow_mut().pointer_through_a_control(x, y, action);
+    }
+    check.set_active(true);
+    turn_until(&window, "reset the text field", |_| entry.text() == "");
+    settled(&window);
+    assert!(check.is_active());
+    window.borrow_mut().dispatch(Command::Undo);
+    settled(&window);
+    assert_eq!(entry.text(), "Ada");
+    assert!(!check.is_active(), "one step");
+    let _ = std::fs::remove_file(&path);
+}
+
 /// **What a person did while the worker was at the batch before it stays on its control** (ADR
 /// 9749). The box's tick goes out at once; the text and the option are held behind it, so the first
 /// answer to come back holds neither, and a control written from it would show the value the person
@@ -328,6 +385,56 @@ fn a_change_held_behind_a_batch_is_not_taken_back_by_its_answer() {
     assert_eq!(value_of(&fields, "name").as_deref(), Some("Grace"));
     assert_eq!(value_of(&fields, "colour").as_deref(), Some("Blue"));
     let _ = std::fs::remove_file(&path);
+}
+
+/// **A box ticked while the worker is busy keeps its tick, as the text before it does** (ADRs 9749,
+/// 10147): the answer to the batch that was out knows nothing of it.
+#[gtk4::test]
+fn a_box_ticked_behind_a_batch_is_not_taken_back_by_its_answer() {
+    let path = written("held-tick", &a_form());
+    let (window, _viewer) = both_sides(&path);
+    let check = control::<gtk4::CheckButton>(&window, "agree");
+    let entry = control::<gtk4::Entry>(&window, "name");
+    settled(&window);
+    entry.set_text("Grace");
+    check.set_active(true);
+    assert!(holds_a_turn(&window), "the tick waits behind the text");
+    turn_until(&window, "answered every batch", |window| {
+        assert!(check.is_active());
+        window.held.is_empty() && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+    });
+    let fields = viewer_host::form::fields(&window.borrow().heard);
+    assert!(fields.iter().any(
+        |field| field.name.qualified == "agree" && field.widgets.iter().any(|widget| widget.on)
+    ));
+    let _ = std::fs::remove_file(&path);
+}
+
+/// **A tick that waits is given up with the file it was made in** (ADR 9752): the field it names is
+/// that file's, and a box of the same name in the next one is another box.
+#[gtk4::test]
+fn a_box_ticked_in_a_file_that_was_replaced_is_given_up() {
+    let path = written("replaced-tick", &a_form());
+    let (window, _viewer) = both_sides(&path);
+    let check = control::<gtk4::CheckButton>(&window, "agree");
+    let entry = control::<gtk4::Entry>(&window, "name");
+    settled(&window);
+    entry.set_text("Grace");
+    check.set_active(true);
+    assert!(holds_a_turn(&window));
+    window.borrow_mut().place_controls_afresh();
+    assert!(!holds_a_turn(&window));
+    settled(&window);
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Whether a button turned waits for the worker.
+fn holds_a_turn(window: &Rc<RefCell<ConfinedWindow>>) -> bool {
+    window
+        .borrow()
+        .held
+        .iter()
+        .any(|command| matches!(command, Command::Edit(Edit::Turn { .. })))
 }
 
 /// **A choice that waits for the worker is a position in the list the control showed** (ISO 32000-2

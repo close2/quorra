@@ -40,7 +40,7 @@ use viewer_core::{Command, Edit, Entered, FormField, PointerAction};
 use viewer_host::form::Remake;
 
 use super::ConfinedWindow;
-use crate::controls::{self, FieldChange};
+use crate::controls::{self, FieldChange, OnAControl, Placed};
 
 /// Where each control stands in the overlay, in logical pixels, which `get-child-position` reads.
 pub(super) type Positions = Rc<RefCell<Vec<(gtk4::Widget, (f64, f64))>>>;
@@ -120,7 +120,11 @@ pub(super) fn later(
 /// The field a command gives a value to, where that is what the command does.
 pub(super) fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
     match command {
-        Command::Edit(Edit::SetField { field, .. } | Edit::ChooseFile { field, .. }) => Some(field),
+        Command::Edit(
+            Edit::SetField { field, .. }
+            | Edit::Turn { field, .. }
+            | Edit::ChooseFile { field, .. },
+        ) => Some(field),
         _ => None,
     }
 }
@@ -145,14 +149,14 @@ impl ConfinedWindow {
         self.typed_paths = viewer_host::TypedPaths::default();
         let before = self.held.len();
         self.held.retain(|command| {
-            !matches!(
-                command,
-                Command::Edit(Edit::SetField { .. } | Edit::ChooseFile { .. })
-                    | Command::CommitField { .. }
-                    | Command::CancelField { .. }
-                    | Command::OpeningList { .. }
-                    | Command::OpenedList { .. }
-            )
+            field_changed_by(command).is_none()
+                && !matches!(
+                    command,
+                    Command::CommitField { .. }
+                        | Command::CancelField { .. }
+                        | Command::OpeningList { .. }
+                        | Command::OpenedList { .. }
+                )
         });
         if self.held.len() != before {
             self.say(
@@ -466,16 +470,13 @@ impl ConfinedWindow {
         self.area.grab_focus();
     }
 
-    /// Whether the point, in the overlay's logical pixels, is over one of §12.7's controls this
-    /// window placed — the control or a widget it is built of (`Host::in_a_control`).
-    fn in_a_control(&self, x: f64, y: f64) -> bool {
-        self.overlay
-            .pick(x, y, gtk4::PickFlags::DEFAULT)
-            .is_some_and(|picked| {
-                self.placed
-                    .iter()
-                    .any(|placed| picked == placed.widget || picked.is_ancestor(&placed.widget))
-            })
+    /// The one of §12.7's controls this window placed that the point, in the overlay's logical
+    /// pixels, is over — the control or a widget it is built of (`Host::control_at`).
+    fn control_at(&self, x: f64, y: f64) -> Option<&Placed> {
+        let picked = self.overlay.pick(x, y, gtk4::PickFlags::DEFAULT)?;
+        self.placed
+            .iter()
+            .find(|placed| picked == placed.widget || picked.is_ancestor(&placed.widget))
     }
 
     /// A press or a release of the primary button that one of §12.7's placed controls takes, told
@@ -485,14 +486,33 @@ impl ConfinedWindow {
     /// sees it, so without this a field a person clicks into would raise none of Table 197's `/D`,
     /// `/U`, `/Fo` and `/Bl` in the worker — the events whose actions and scripts a form runs there.
     /// The keyboard stays with the control.
+    ///
+    /// **A check box's and a radio button's are not told**: the control says what it turned to, and
+    /// that one edit does what the press and the release do (ADR 10147).
     pub(super) fn pointer_through_a_control(&mut self, x: f64, y: f64, action: PointerAction) {
+        let down = self.on_a_control;
+        let on = OnAControl::pressed(self.control_at(x, y));
         match action {
-            PointerAction::Pressed if self.in_a_control(x, y) => self.pressed_a_control = true,
-            PointerAction::Released if std::mem::take(&mut self.pressed_a_control) => {}
-            _ => return,
+            PointerAction::Pressed => self.on_a_control = on,
+            PointerAction::Released => self.on_a_control = OnAControl::Nothing,
+            PointerAction::Moved | PointerAction::Dragged => return,
+        }
+        let told = if action == PointerAction::Pressed {
+            on
+        } else {
+            down
+        };
+        if !told.is_down() {
+            return;
         }
         let at = self.in_device_pixels(x, y);
         self.pointer = Some(at);
+        if told == OnAControl::PressedABox {
+            if action == PointerAction::Released && on == OnAControl::PressedABox {
+                self.on_a_control = OnAControl::ClickedABox(at);
+            }
+            return;
+        }
         self.dispatch(Command::Pointer { at, action });
     }
 
@@ -529,6 +549,22 @@ impl ConfinedWindow {
                 let control = self.control_of(&field);
                 let edit = self.typed_paths.typed(control.as_ref(), &field, value);
                 self.dispatch(Command::Edit(edit));
+            }
+            FieldChange::Turned {
+                annotation,
+                field,
+                value,
+            } => {
+                let at = self.on_a_control.clicked();
+                self.dispatch(viewer_host::form::turned(annotation, field, value, at));
+            }
+            // As the in-process window's: a button that keeps its value was clicked all the same.
+            FieldChange::Stayed => {
+                if let Some(at) = self.on_a_control.clicked() {
+                    for action in [PointerAction::Pressed, PointerAction::Released] {
+                        self.dispatch(Command::Pointer { at, action });
+                    }
+                }
             }
             FieldChange::Commit { field, enter } => {
                 let by = if enter {

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gtk4::glib;
 use gtk4::prelude::*;
-use viewer_core::{Answer, Command, Entered, FormField, Query};
+use viewer_core::{Answer, Command, Entered, FormField, PointerAction, Query};
 
 use crate::controls::FieldChange;
 use pdf_model::view::QualifiedName;
@@ -208,6 +208,7 @@ impl Host {
         Rc::new(move |change| {
             with(&me, |host| match change {
                 FieldChange::Set { .. }
+                | FieldChange::Turned { .. }
                 | FieldChange::Commit { .. }
                 | FieldChange::Cancel { .. }
                 | FieldChange::ListShown { .. }
@@ -231,6 +232,23 @@ impl Host {
                             .typed_paths
                             .typed(control.as_ref(), &field, value);
                     host.dispatch(Command::Edit(edit));
+                }
+                FieldChange::Turned {
+                    annotation,
+                    field,
+                    value,
+                } => {
+                    let at = host.on_a_control.clicked();
+                    host.dispatch(viewer_host::form::turned(annotation, field, value, at));
+                }
+                // The button keeps its value, and was clicked all the same: what its press and its
+                // release do is done as a click on the page's own does it.
+                FieldChange::Stayed => {
+                    if let Some(at) = host.on_a_control.clicked() {
+                        for action in [PointerAction::Pressed, PointerAction::Released] {
+                            host.dispatch(Command::Pointer { at, action });
+                        }
+                    }
                 }
                 FieldChange::Commit { field, enter } => {
                     let by = if enter {

@@ -54,13 +54,16 @@ impl ViewState {
                         self.report_each(&name, result.report);
                         match (result.rc, result.change) {
                             (false, _) => Verdict::Rejected,
-                            (true, Some(change)) => {
-                                Verdict::Rewritten(typed.merged(&current, &change))
+                            (true, Some(change)) if change != typed.change => {
+                                // The script was handed what the field has room for, so the
+                                // rest is left out here and nowhere after (ADR 10148).
+                                self.leave_out(document, first, typed.left_out);
+                                Verdict::Rewritten(typed.merged(&change))
                             }
                             // A full field takes the change cropped to what fits, which is what
-                            // the event handed the script as its change (ADR 1626).
-                            (true, None) if typed.full => Verdict::Rewritten(typed.taken),
-                            (true, None) => Verdict::Stands,
+                            // the event handed the script as its change (ADR 1626): cropped where
+                            // the value is taken, so that it is said there (ADR 10107).
+                            (true, _) => Verdict::Stands,
                         }
                     }
                 }

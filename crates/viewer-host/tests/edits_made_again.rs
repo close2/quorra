@@ -940,6 +940,30 @@ fn a_reset_after_a_restart_over_saved_work_is_unsaved() {
     drive(true);
 }
 
+/// **An undo of what a button did is not an undo of what the person typed** (ADR 10167): the reset is
+/// no step of the viewer that takes the first one's place, so its undo is not made again there. The
+/// same of a redo that had nothing to give back, the reset having ended it.
+#[test]
+fn an_undo_of_a_reset_takes_back_no_edit_after_a_restart() {
+    let mut window = Window::open_with(a_form_of_actions(), Scripting::default());
+    window.send(entered("name", "Grace"));
+    window.clicks(RESET);
+    window.send(vec![Command::Undo]);
+    assert_eq!(value(&window, "name").as_deref(), Some("Grace"), "control");
+    window.dies();
+    assert_eq!(value(&window, "name").as_deref(), Some("Grace"));
+
+    let mut window = Window::open_with(a_form_of_actions(), Scripting::default());
+    let stated = value(&window, "name");
+    window.send(entered("name", "Grace"));
+    window.send(vec![Command::Undo]);
+    window.clicks(RESET);
+    window.send(vec![Command::Redo]);
+    assert_eq!(value(&window, "name"), stated, "control");
+    window.dies();
+    assert_eq!(value(&window, "name"), stated);
+}
+
 /// **An undo and its redo after a restart come back to what the saved file holds**, so the mark is
 /// off there and on between them (ADR 9937).
 #[test]

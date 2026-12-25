@@ -377,7 +377,11 @@ impl App {
     ///
     /// [`viewer_host::form::clicked`]: viewer_host::clicked
     /// [`viewer_host::Clicked`]: viewer_host::Clicked
-    pub(crate) fn toggle_button(&mut self, at: (f32, f32)) {
+    ///
+    /// An assistive technology's click has no button to go down and come up, so for it, `whole`, the
+    /// value and what turning the button does are the one [`Edit::Turn`] a key sends, and the answer
+    /// is `true`: neither a press nor a release is left to tell (ADR 10147).
+    pub(crate) fn toggle_button(&mut self, at: (f32, f32), whole: bool) -> bool {
         let clicked = viewer_host::clicked(&self.viewer, at);
         // `false`: this host draws the page's own widget appearances, so a click on a text or
         // choice field is one it aims a caret or a list at rather than one it cannot reach.
@@ -389,8 +393,18 @@ impl App {
                 name,
                 value,
                 entered,
+                annotation,
             } => {
                 println!("note: setting the field {} to {value}", name.shown());
+                if whole {
+                    self.dispatch(viewer_host::form::turned(
+                        annotation,
+                        name.qualified,
+                        entered,
+                        None,
+                    ));
+                    return true;
+                }
                 self.dispatch(Command::Edit(Edit::SetField {
                     field: name.qualified,
                     value: entered,
@@ -406,6 +420,7 @@ impl App {
             | Clicked::Aimed { .. }
             | Clicked::Page => {}
         }
+        false
     }
 
     /// Aims the keyboard at whatever §12.5.1's tab walk just landed on, where it takes text.
@@ -416,21 +431,20 @@ impl App {
     /// click: `Answer::Field`'s value is `Some` only for a field §12.7.4.3 lays text out for, so
     /// the same question decides both. What was missing was only the *point*, and `Query::Focus`
     /// answers with the annotation's quadrilateral in the same device pixels `Query::FieldAt`
-    /// takes, so the centre of the ring is the point to ask about.
+    /// takes, so [`Self::place_on`]'s point inside the ring is the one to ask about.
     ///
     /// A walk onto anything else takes the keyboard back to the page, which is what makes Tab out
     /// of a field stop typing without a second binding for it.
     pub(crate) fn aim_at_focus(&mut self) {
-        let Answer::Focus { quad, .. } = self.viewer.query(Query::Focus) else {
+        let Answer::Focus { object, quad } = self.viewer.query(Query::Focus) else {
             self.typing = None;
             return;
         };
-        // The centre of the ring, which is inside the widget's `/Rect` by construction: §12.5.5
-        // places the appearance *on* that rectangle and `Query::Focus` answers with it.
-        let at = (
-            f32::midpoint(quad[0], quad[4]),
-            f32::midpoint(quad[1], quad[5]),
-        );
+        let Some(at) = self.place_on(object, quad) else {
+            self.typing = None;
+            self.redraw();
+            return;
+        };
         // The end of the value, and here that is not a fallback: a tab press names no point inside
         // the value, so there is nothing for `Query::Offset` to measure and the end is the place
         // ADR 0211 chose for a walk that arrives without one.
@@ -439,6 +453,57 @@ impl App {
             ..typing
         });
         self.redraw();
+    }
+
+    /// A point of the widget `focused`, shown at `quad`, that answers for it and for no field lying
+    /// over it: its middle where that does, else the nearest place where it is the one on top. `None`
+    /// for an annotation of no field that lies under one, and, said, for a field under others
+    /// everywhere that was tried.
+    ///
+    /// Every question typing asks — the value, the caret, the offset — names its field by a point,
+    /// and a point two fields share names the one on top, while §12.5.1's focus is on one widget by
+    /// name. The characters belong to the widget the ring is round (ADR 10111).
+    pub(super) fn place_on(
+        &self,
+        focused: pdf_syntax::ObjectId,
+        quad: [f32; 8],
+    ) -> Option<(f32, f32)> {
+        let middle = middle(quad);
+        let Some(over) = self.control_at(middle) else {
+            // No field answers there: a push button's or a link's ring, which takes no characters.
+            return Some(middle);
+        };
+        if over.annotation == focused {
+            return Some(middle);
+        }
+        let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
+            return None;
+        };
+        let widgets = || fields.iter().flat_map(|field| &field.widgets);
+        if !widgets().any(|widget| widget.annotation == focused) {
+            // A link's ring under a field: it takes no characters, and they are not that field's.
+            return None;
+        }
+        let others: Vec<_> = widgets()
+            .filter(|widget| widget.annotation != focused)
+            .map(|widget| viewer_host::bounds(widget.quad))
+            .collect();
+        // What lies under the focused widget cuts it up and hides none of it, so a cell another
+        // widget shares is asked like any other.
+        let place = cells(viewer_host::bounds(quad), &others)
+            .into_iter()
+            .take(PLACES_ASKED)
+            .find(|at| {
+                self.control_at(*at)
+                    .is_some_and(|there| there.annotation == focused)
+            });
+        if place.is_none() {
+            println!(
+                "note: no place was found where the focused field is not under another, so the \
+                 keyboard stays on the page"
+            );
+        }
+        place
     }
 
     /// What the thing being typed into says now, and how an edit to it is addressed.
@@ -478,4 +543,70 @@ impl App {
             Target::Note(_) => None,
         }
     }
+}
+
+/// The middle of a quadrilateral, which is inside the widget's `/Rect` by construction: §12.5.5
+/// places the appearance *on* that rectangle and `Query::Focus` answers with it.
+fn middle(quad: [f32; 8]) -> (f32, f32) {
+    (
+        f32::midpoint(quad[0], quad[4]),
+        f32::midpoint(quad[1], quad[5]),
+    )
+}
+
+/// How many places of a widget [`App::place_on`] asks about. Each question reads the form, and a
+/// file may pile up fields whose edges cut one another into millions of cells.
+const PLACES_ASKED: usize = 256;
+
+/// The middles of the cells the edges of `others` cut `(left, top, width, height)` into, the
+/// nearest its own middle first.
+///
+/// Upright rectangles only, which is what a widget's `/Rect` is at every one of §7.7.3.3's quarter
+/// turns, so one widget is on top in the whole of a cell and one point of each is enough.
+fn cells(
+    (left, top, width, height): (f32, f32, f32, f32),
+    others: &[(f32, f32, f32, f32)],
+) -> Vec<(f32, f32)> {
+    let (right, bottom) = (left + width, top + height);
+    let middle = (f32::midpoint(left, right), f32::midpoint(top, bottom));
+    let over: Vec<_> = others
+        .iter()
+        .map(|&(x, y, w, h)| (x, y, x + w, y + h))
+        .filter(|&(x0, y0, x1, y1)| x0 < right && x1 > left && y0 < bottom && y1 > top)
+        .collect();
+    let between = |low: f32, high: f32, edges: Vec<f32>, middle: f32| -> Vec<f32> {
+        let mut cuts: Vec<f32> = edges.into_iter().map(|cut| cut.clamp(low, high)).collect();
+        cuts.extend([low, high]);
+        cuts.sort_by(f32::total_cmp);
+        let mut middles: Vec<f32> = cuts
+            .windows(2)
+            .filter_map(|pair| match pair {
+                [from, to] if from < to => Some(f32::midpoint(*from, *to)),
+                _ => None,
+            })
+            .collect();
+        middles.sort_by(|one, other| (one - middle).abs().total_cmp(&(other - middle).abs()));
+        // No more of one side than places are asked about, so a pile of fields stays cheap.
+        middles.truncate(PLACES_ASKED);
+        middles
+    };
+    let columns = between(
+        left,
+        right,
+        over.iter().flat_map(|at| [at.0, at.2]).collect(),
+        middle.0,
+    );
+    let rows = between(
+        top,
+        bottom,
+        over.iter().flat_map(|at| [at.1, at.3]).collect(),
+        middle.1,
+    );
+    let mut places: Vec<(f32, f32)> = columns
+        .iter()
+        .flat_map(|x| rows.iter().map(move |y| (*x, *y)))
+        .collect();
+    let from_the_middle = |&(x, y): &(f32, f32)| (x - middle.0).hypot(y - middle.1);
+    places.sort_by(|one, other| from_the_middle(one).total_cmp(&from_the_middle(other)));
+    places
 }

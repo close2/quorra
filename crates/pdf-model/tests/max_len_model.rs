@@ -14,9 +14,10 @@
 )]
 
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 use pdf_model::forms_data::FormsData;
-use pdf_model::view::{Committed, Entered, ViewState};
+use pdf_model::view::{Committed, Entered, ScriptEvent, ScriptResult, ScriptRunner, ViewState};
 use pdf_syntax::{Document, ObjectId};
 
 /// A one-page document whose objects are given from 4 on, with an interactive form dictionary
@@ -184,7 +185,7 @@ fn entered_over_a_full_field(entered: &str, entries: &str) -> (String, Vec<Strin
     let mut view = ViewState::of(&document);
     view.set_field(&document, "Code", &Entered::Text(entered.to_owned()));
     let shown = view.field_value(&document, "Code").map(|shown| shown.text);
-    (shown.expect("a text field"), view.script_reports().to_vec())
+    (shown.expect("a text field"), view.take_left_out())
 }
 
 /// Table 232's "maximum length of the field's text" with Table 231's `DoNotScroll` beside it —
@@ -203,4 +204,146 @@ fn a_full_field_leaves_out_what_was_entered_and_keeps_what_it_held() {
     // Deleting is no text entered, whatever the field holds beside its limit.
     let (held, said) = entered_over_a_full_field("ACDE", "/MaxLen 3");
     assert_eq!((held.as_str(), said.len()), ("ACDE", 0));
+}
+
+/// The value a field of `/V` `held` comes to where `entered` is sent.
+fn entered_over(held: &str, entered: &str, entries: &str) -> String {
+    let document = form_document(
+        "<< /Fields [4 0 R] >>",
+        &[&format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Code) /Rect [10 10 390 90] /V ({held}) \
+             /DA (/Helv 10 Tf 0 g) {entries} >>"
+        )],
+    );
+    let mut view = ViewState::of(&document);
+    view.set_field(&document, "Code", &Entered::Text(entered.to_owned()));
+    let shown = view.field_value(&document, "Code").map(|shown| shown.text);
+    shown.expect("a text field")
+}
+
+/// A window's editor answers the whole value with line breaks and spaces of its own spelling, and
+/// the ones the file states are no text entered: a full field leaves out the character typed and
+/// keeps its lines (ADR 10107).
+#[test]
+fn a_full_field_keeps_its_lines_however_the_file_spells_them() {
+    // Bit 13 is `Multiline`.
+    let full = |held: &str, entered: &str, most: usize| {
+        entered_over(held, entered, &format!("/Ff 4096 /MaxLen {most}"))
+    };
+    assert_eq!(full("one\\rtwo", "Xone\ntwo", 7), "one\ntwo");
+    assert_eq!(full("one\\rtwo", "onXe\ntwo", 7), "one\ntwo");
+    assert_eq!(full("one\\rtwo", "one\ntwoX", 7), "one\ntwo");
+    // The file's two characters for one break are one in the editor, which leaves room for one.
+    assert_eq!(full("one\\r\\ntwo", "XYone\ntwo", 8), "Xone\ntwo");
+    // 0xA0 of PDFDocEncoding is the euro sign, so the no-break space is written in UTF-16BE.
+    assert_eq!(
+        full(
+            "\\376\\377\\000a\\000\\240\\000b\\000\\r\\000c",
+            "Xa b\nc",
+            5
+        ),
+        "a b\nc"
+    );
+    // A deletion of a whole line, and a line break entered, are what they were.
+    assert_eq!(full("one\\rtwo", "two", 7), "two");
+    assert_eq!(full("one\\rtwo", "one\n\ntwo", 8), "one\n\ntwo");
+}
+
+/// A runner whose keystroke script answers every change in capitals, which is what a form's own
+/// "capitals only" script does with `event.change`.
+#[derive(Debug)]
+struct Capitals;
+
+impl ScriptRunner for Capitals {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: (!event.will_commit).then(|| event.change.to_uppercase()),
+            edits: Vec::new(),
+            report: Vec::new(),
+        }
+    }
+}
+
+/// What a text field of `entries` with a [`Capitals`] keystroke script comes to where `entered` is
+/// sent, and the sentences said.
+fn entered_in_capitals(entered: &str, entries: &str) -> (String, Vec<String>) {
+    let document = form_document(
+        "<< /Fields [4 0 R] >>",
+        &[&format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Code) /Rect [10 10 390 40] \
+             /DA (/Helv 10 Tf 0 g) /AA << /K << /S /JavaScript /JS (capitals) >> >> {entries} >>"
+        )],
+    );
+    let mut view = ViewState::of(&document);
+    view.run_scripts_with(Some(Arc::new(Capitals)));
+    view.set_field(&document, "Code", &Entered::Text(entered.to_owned()));
+    let shown = view.field_value(&document, "Code").map(|shown| shown.text);
+    (shown.expect("a text field"), view.take_left_out())
+}
+
+/// Characters a field has no room for are left out whether or not its keystroke script rewrites
+/// the rest, and the person is told either way (ADR 10148).
+#[test]
+fn a_cut_a_script_rewrote_the_rest_of_is_said() {
+    let (held, said) = entered_in_capitals("abcdef", "/MaxLen 3");
+    assert_eq!(held, "ABC");
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said.iter().all(|said| said.contains('3')), "{said:?}");
+    let (held, said) = entered_in_capitals("abc", "/MaxLen 3");
+    assert_eq!(held, "ABC");
+    assert_eq!(said, [] as [String; 0], "nothing was left out");
+}
+
+/// A line break entered behind one the file spells as a carriage return is a second break after a
+/// script's rewrite too: §12.7.5.3's multiline field has the empty line the person made.
+#[test]
+fn a_break_entered_behind_a_carriage_return_makes_an_empty_line() {
+    let entries = "/Ff 4096 /V (a\\rb)";
+    for sent in ["a\n\nxb", "a\r\nxb", "a\r\n\r\nxb"] {
+        let (held, _) = entered_in_capitals(sent, entries);
+        let lines: Vec<String> = held
+            .replace("\r\n", "\n")
+            .replace('\r', "\n")
+            .split('\n')
+            .map(str::to_owned)
+            .collect();
+        let expected: &[&str] = if sent == "a\r\nxb" {
+            &["a", "Xb"]
+        } else {
+            &["a", "", "Xb"]
+        };
+        assert_eq!(lines, expected, "{sent:?} came to {held:?}");
+    }
+}
+
+/// Table 232 counts "characters", and a window that spells every line break as two of them sends a
+/// full field back longer than it is. Nothing was entered, so nothing is cut and nothing grows.
+#[test]
+fn a_window_s_spelling_of_a_break_does_not_pass_the_limit() {
+    // A line feed, and U+2029 in §7.9.2.2's UTF-16BE: one character each, of one byte and of three.
+    for stated in ["(one\\ntwo)", "<FEFF006F006E0065202900740077006F>"] {
+        a_break_keeps_its_length(&format!("/Ff 4096 /MaxLen 7 /V {stated}"));
+    }
+}
+
+/// A field of `entries` holding two lines at its limit, sent back with a carriage return and a line
+/// feed between them.
+fn a_break_keeps_its_length(entries: &str) {
+    let document = form_document(
+        "<< /Fields [4 0 R] >>",
+        &[&format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Code) /Rect [10 10 390 40] \
+             /DA (/Helv 10 Tf 0 g) {entries} >>"
+        )],
+    );
+    let mut view = ViewState::of(&document);
+    view.set_field(&document, "Code", &Entered::Text("one\r\ntwo".to_owned()));
+    let shown = view
+        .field_value(&document, "Code")
+        .map_or_else(String::new, |shown| shown.text);
+    assert!(shown.chars().count() <= 7, "{shown:?}");
+    assert_eq!(shown.lines().collect::<Vec<_>>(), ["one", "two"]);
+    assert_eq!(view.take_left_out(), [] as [String; 0]);
 }

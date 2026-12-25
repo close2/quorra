@@ -926,12 +926,15 @@ fn operated(pressed: crate::Pressed) -> Decided {
     let said = pressed.note();
     match pressed {
         crate::Pressed::Activates { name, annotation } => Decided::Activate { name, annotation },
-        crate::Pressed::Turns(crate::Clicked::Toggles { name, entered, .. }) => {
-            Decided::Fill(vec![Command::Edit(Edit::SetField {
-                field: name.qualified,
-                value: entered,
-            })])
-        }
+        crate::Pressed::Turns {
+            annotation,
+            clicked: crate::Clicked::Toggles { name, entered, .. },
+        } => Decided::Fill(vec![crate::form::turned(
+            annotation,
+            name.qualified,
+            entered,
+            None,
+        )]),
         crate::Pressed::Selects {
             name,
             option,
@@ -973,7 +976,7 @@ fn operated(pressed: crate::Pressed) -> Decided {
             annotation,
             drops,
         },
-        crate::Pressed::Turns(_) | crate::Pressed::Stays | crate::Pressed::ReadOnly { .. } => {
+        crate::Pressed::Turns { .. } | crate::Pressed::Stays | crate::Pressed::ReadOnly { .. } => {
             said.map_or(Decided::Nothing, Decided::Say)
         }
     }

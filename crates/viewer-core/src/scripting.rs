@@ -128,6 +128,8 @@ pub(crate) struct Consent {
     pub(crate) form_alerts: std::collections::VecDeque<FormAlert>,
     /// Whether a notice from [`Self::form_alerts`] has gone out and is not yet answered.
     pub(crate) form_alert_open: bool,
+    /// The act that raised the notice that has gone out, which its answer goes on with.
+    pub(crate) form_alert_act: u64,
     /// What the `warning` the notice that has gone out asks about is, where it is one: its answer
     /// is the person's choice page 642 or page 385 describes (ADRs 2697, 2698).
     pub(crate) form_alert_warns: Option<Warns>,
@@ -140,6 +142,8 @@ pub(crate) struct Consent {
 /// choice page 642 or page 385 gives (ADRs 2697, 2698).
 #[derive(Debug, Clone)]
 pub(crate) struct FormAlert {
+    /// The act whose entry raised it (`crate::open::Open::act`).
+    pub(crate) act: u64,
     /// What the window is asked to show.
     pub(crate) question: ScriptQuestion,
     /// The `warning` a "No" dismisses, for a notice that asks.
@@ -439,7 +443,7 @@ pub(crate) fn runs(scripting: &Scripting, consent: &Consent) -> bool {
 /// dismisses, leaving the calculated value undisturbed. A dialogue closed without a press answers
 /// "No" by [`AlertButtons::dismissed`]'s rule, which is the page's own word for the choice
 /// (ADR 2697).
-pub(crate) fn override_notice(over: &pdf_model::view::FormOverride) -> FormAlert {
+pub(crate) fn override_notice(act: u64, over: &pdf_model::view::FormOverride) -> FormAlert {
     use pdf_model::view::FormOverrideMode;
     let (message, icon, buttons, warns) = match over.mode {
         FormOverrideMode::Error => (
@@ -464,6 +468,7 @@ pub(crate) fn override_notice(over: &pdf_model::view::FormOverride) -> FormAlert
         ),
     };
     FormAlert {
+        act,
         question: ScriptQuestion::Alert {
             message,
             icon,
@@ -492,7 +497,7 @@ pub(crate) fn override_notice(over: &pdf_model::view::FormOverride) -> FormAlert
 ///
 /// A format test's own words say what page 385 has its message inform the person of: that the
 /// value is required, or recommended, to conform to the field's input mask (ADR 2727).
-pub(crate) fn validation_notice(group: &[pdf_model::xfa::Invalid]) -> FormAlert {
+pub(crate) fn validation_notice(act: u64, group: &[pdf_model::xfa::Invalid]) -> FormAlert {
     use pdf_model::xfa::{Level, Test};
     let mut lines: Vec<String> = group
         .iter()
@@ -536,6 +541,7 @@ pub(crate) fn validation_notice(group: &[pdf_model::xfa::Invalid]) -> FormAlert 
         (AlertIcon::Error, AlertButtons::Ok, None)
     };
     FormAlert {
+        act,
         question: ScriptQuestion::Alert {
             message: lines.join("\n"),
             icon,
@@ -618,10 +624,13 @@ mod tests {
                 true,
             ),
         ] {
-            let notice = override_notice(&FormOverride {
-                field: "form1[0].Total[0]".to_owned(),
-                mode,
-            });
+            let notice = override_notice(
+                1,
+                &FormOverride {
+                    field: "form1[0].Total[0]".to_owned(),
+                    mode,
+                },
+            );
             assert_eq!(notice.warns.is_some(), warns);
             let ScriptQuestion::Alert {
                 message,
@@ -674,7 +683,7 @@ mod tests {
                 None,
             ),
         ] {
-            let notice = validation_notice(&group);
+            let notice = validation_notice(1, &group);
             assert_eq!(notice.warns, warns);
             let ScriptQuestion::Alert {
                 message,
@@ -719,12 +728,15 @@ mod tests {
                 AlertButtons::Ok,
             ),
         ] {
-            let notice = validation_notice(&[Invalid {
-                container: "Phone".to_owned(),
-                test: Test::Format,
-                level,
-                message: None,
-            }]);
+            let notice = validation_notice(
+                1,
+                &[Invalid {
+                    container: "Phone".to_owned(),
+                    test: Test::Format,
+                    level,
+                    message: None,
+                }],
+            );
             let ScriptQuestion::Alert {
                 message,
                 buttons: offered,

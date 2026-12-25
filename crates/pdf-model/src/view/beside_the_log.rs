@@ -152,6 +152,13 @@ impl MovedFields {
         self.chosen = later.chosen;
         self.pages = later.pages.or(self.pages.take());
     }
+
+    /// Whether what a person was entering into `field` was still theirs once these had moved: a
+    /// reset or an import of the field ends its typing.
+    #[must_use]
+    pub fn still_entered(&self, field: &QualifiedName) -> bool {
+        self.typing.contains(field) || self.chosen.contains(field)
+    }
 }
 
 impl ViewState {

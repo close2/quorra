@@ -97,14 +97,13 @@ impl App {
         let Answer::Focus { object, quad } = self.viewer.query(Query::Focus) else {
             return;
         };
-        let middle = (
-            f32::midpoint(quad[0], quad[4]),
-            f32::midpoint(quad[1], quad[5]),
-        );
+        let Some(at) = self.place_on(object, quad) else {
+            return;
+        };
         // The focused widget and no other: a field lying over the middle of it would answer the
         // point, and its options are not the ones asked for.
         if let Some(pressed) = self
-            .lists_choices(middle)
+            .lists_choices(at)
             .filter(|pressed| pressed.annotation == object)
         {
             self.open_choices(pressed);

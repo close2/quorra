@@ -74,7 +74,11 @@ fn form_with(pressed: Option<&str>) -> Vec<u8> {
              /Rect [20 100 220 160] /AA << /D << /S /URI /URI ({uri}) >> >> >>"
         )
     });
-    let bodies: Vec<String> = bodies.into_iter().chain(button).collect();
+    file_of(&bodies.into_iter().chain(button).collect::<Vec<String>>())
+}
+
+/// A file of these objects, numbered from 1.
+fn file_of(bodies: &[String]) -> Vec<u8> {
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (index, body) in bodies.iter().enumerate() {
@@ -457,9 +461,9 @@ fn an_undo_takes_a_committed_typing_whole() {
         untouched,
         "the first field's, whole"
     );
-    assert_eq!(
-        viewer.handle(Command::Undo).count(),
-        0,
+    let last: Vec<_> = viewer.handle(Command::Undo).collect();
+    assert!(
+        matches!(last[..], [Event::PassedNoEdit { .. }]),
         "nothing is left to undo: the typing and its commit were one step"
     );
     viewer.handle(Command::Redo).for_each(drop);
@@ -526,4 +530,38 @@ fn a_press_elsewhere_commits_the_field_before_the_new_widget_s_down() {
         refused.is_some() && opened.is_some() && refused < opened,
         "{events:?}"
     );
+}
+
+/// Table 231's bit 24 leaves out what a full field has no room for, and each time is said: the
+/// second paste cut like the first is cut as much. An undo and a redo replay entries that were told
+/// of when they were made, and say nothing (ADR 10107). §14.9.3 has the field called by its `/TU`.
+#[test]
+fn every_entry_a_full_field_cuts_is_said_and_no_replay_says_it() {
+    let field = |entries: &str| {
+        file_of(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R] >>".to_owned(),
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Tx /T (code) /TU (Postal code) /F 4 \
+                 /MaxLen 5 /V (ABCDE) /Rect [20 20 220 50] /DA (/Helv 12 Tf 0 g) {entries} >>"
+            ),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ])
+    };
+    let mut viewer = opened_on(field(""));
+    for paste in ["the first paste", "the second"] {
+        let said = sentences(&typed(&mut viewer, "code", "ABCDExy"));
+        assert_eq!(said.len(), 1, "{paste}: {said:?}");
+        assert!(
+            said.iter()
+                .all(|one| one.starts_with("Postal code: ") && one.contains(" 2 of the characters")),
+            "{said:?}"
+        );
+    }
+    assert_eq!(value(&viewer, "code").as_deref(), Some("ABCDE"));
+    for command in [Command::Undo, Command::Redo] {
+        let events: Vec<Event> = viewer.handle(command).collect();
+        assert_eq!(sentences(&events), [] as [String; 0]);
+    }
 }

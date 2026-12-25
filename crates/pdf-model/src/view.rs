@@ -79,7 +79,7 @@ pub use script_sites::ScriptsRan;
 pub use script_timers::{MAX_TIMER_RUN, MAX_TIMERS, MIN_PERIOD, OVERLONG_RUNS, SCRIPT_SHARE};
 pub(crate) use scripts::MAX_SCRIPT_BYTES;
 pub use scripts::{
-    Committed, Displayed, FocusRequest, FormAction, FormOverride, FormOverrideMode,
+    Committed, Displayed, FocusRequest, FormAction, FormOverride, FormOverrideMode, Late,
     MAX_SEQUENCE_TIME, Resumed, ScriptEvent, ScriptResult, ScriptRunner,
 };
 pub use settings::{LanguageTag, NotALanguageTag};
@@ -496,6 +496,9 @@ pub struct ViewState {
     /// RFC 0008 section 6.8's rule for a failing script — reported once per document per site,
     /// never a storm — which a keystroke script raised per character would otherwise break.
     script_reports: Vec<String>,
+    /// What full fields did not take of the values entered, until a host takes the sentences
+    /// ([`Self::take_left_out`]).
+    left_out: Vec<String>,
     /// Longest one sequence of scripts may take: [`MAX_SEQUENCE_TIME`] unless a host has held it
     /// to another with [`Self::hold_sequences_to`] (ADR 3469).
     sequence_budget: std::time::Duration,
@@ -1401,6 +1404,7 @@ impl ViewState {
             allocated: 0,
             uncommitted: BTreeMap::new(),
             script_reports: Vec::new(),
+            left_out: Vec::new(),
             sequence_budget: MAX_SEQUENCE_TIME,
             sequences_stopped: 0,
             runner: scripts::Runner::default(),

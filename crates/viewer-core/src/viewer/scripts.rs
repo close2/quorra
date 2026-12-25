@@ -4,7 +4,7 @@ use super::layout::damage;
 use super::{DocumentId, MAX_FOCUS_HOPS, MAX_PAGE_TURNS, Turn, Viewer};
 use crate::command::{Command, PageTarget, Retrace, Zoom};
 use crate::event::Event;
-use crate::open::{Open, Report};
+use crate::open::{Doing, Open, Report};
 
 impl Viewer {
     /// Hands one document the runner its reader's level and answer call for, and runs what a
@@ -132,9 +132,16 @@ impl Viewer {
 
     /// What each open document did to its own fields while the command was carried out, kept beside
     /// its edit log ([`Open::keep_what_the_document_did`]).
-    pub(super) fn keep_what_the_documents_did(&mut self, persons_act: bool) {
+    pub(super) fn keep_what_the_documents_did(&mut self, doing: Doing) {
         for open in self.documents.values_mut() {
-            open.keep_what_the_document_did(persons_act);
+            open.keep_what_the_document_did(doing);
+        }
+    }
+
+    /// Ends the act a command is, in every document ([`Open::end_the_act`]).
+    pub(super) fn end_the_act(&mut self) {
+        for open in self.documents.values_mut() {
+            open.end_the_act();
         }
     }
 
@@ -156,19 +163,22 @@ impl Viewer {
     /// Asked after every command rather than at each trigger's site, because a script runs at a
     /// keystroke, a commit, a focus, a page turn, the open sequence and a replay of the log, and a
     /// site that forgot to say would be a script that ran in silence. The view state keeps each
-    /// sentence once, so what is new is what follows the count already said.
+    /// sentence once, so what is new is what follows the count already said. What a full field did
+    /// not take of an entry is said with them, each time it happens (ADR 10107).
     pub(super) fn say_what_scripts_said(&mut self, events: &mut Vec<Event>) {
         for (id, open) in &mut self.documents {
+            let mut notes = open.view.take_left_out();
             let all = open.view.script_reports();
             let said = open.scripts_said.min(all.len());
-            if all.len() > said {
+            notes.extend_from_slice(&all[said..]);
+            open.scripts_said = all.len();
+            if !notes.is_empty() {
                 events.push(Event::Reported {
                     document: *id,
                     page: None,
-                    notes: all[said..].to_vec(),
+                    notes,
                 });
             }
-            open.scripts_said = all.len();
         }
     }
 
@@ -405,10 +415,25 @@ impl Viewer {
     ///
     /// After every command rather than only after an answer, because a runner finishes what it
     /// held behind the answered one in order, and with nothing finished this does nothing.
-    pub(super) fn apply_resumed_scripts(&mut self) {
+    ///
+    /// `during` is the command's own doing, whose fields' moves are kept already. **A run at a time,
+    /// and each kept with the act it ran in**: the runs that finish together may be of a commit and
+    /// of the button pressed after it (ADR 10146). What an answer's command does after them goes on
+    /// with the last one's act.
+    pub(super) fn apply_resumed_scripts(&mut self, during: Doing) {
         for open in self.documents.values_mut() {
-            if open.view.apply_resumed(&open.document) {
-                open.stale();
+            let own = open.act();
+            while let Some(late) = open.view.apply_next_resumed(&open.document) {
+                if late.changed {
+                    open.stale();
+                }
+                open.keep_what_an_answer_did(late.act);
+                if let Some(act) = late.act {
+                    open.go_on_with(act);
+                }
+            }
+            if during != Doing::Answers {
+                open.go_on_with(own);
             }
         }
     }
@@ -561,20 +586,7 @@ impl Viewer {
     /// before the card of one a queued script asked since is put (ADR 1643).
     pub(super) fn put_script_questions(&mut self, events: &mut Vec<Event>) {
         for (id, open) in &mut self.documents {
-            for over in open.view.take_form_overrides() {
-                if open.consent.form_alerts.len() < crate::scripting::MAX_FORM_ALERTS {
-                    open.consent
-                        .form_alerts
-                        .push_back(crate::scripting::override_notice(&over));
-                }
-            }
-            for group in open.view.take_form_validations() {
-                if open.consent.form_alerts.len() < crate::scripting::MAX_FORM_ALERTS {
-                    open.consent
-                        .form_alerts
-                        .push_back(crate::scripting::validation_notice(&group));
-                }
-            }
+            queue_form_notices(open);
             if let Some(asks) = open.consent.asks.clone() {
                 if asks.withdrawn() {
                     open.consent.runner_question_open = false;
@@ -595,10 +607,14 @@ impl Viewer {
             }
             if !open.consent.runner_question_open
                 && !open.consent.form_alert_open
-                && let Some(crate::scripting::FormAlert { question, warns }) =
-                    open.consent.form_alerts.pop_front()
+                && let Some(crate::scripting::FormAlert {
+                    act,
+                    question,
+                    warns,
+                }) = open.consent.form_alerts.pop_front()
             {
                 open.consent.form_alert_open = true;
+                open.consent.form_alert_act = act;
                 open.consent.form_alert_warns = warns;
                 events.push(Event::ScriptAsking {
                     document: *id,
@@ -655,4 +671,32 @@ fn open_sequence(open: &mut Open) {
     if ran || calculated {
         open.stale();
     }
+}
+
+/// The notices an XFA form's entries raised since this was last asked, waiting behind those that
+/// wait already, each with the act that raised it.
+fn queue_form_notices(open: &mut Open) {
+    let act = open.act();
+    for over in open.view.take_form_overrides() {
+        if open.consent.form_alerts.len() < crate::scripting::MAX_FORM_ALERTS {
+            open.consent
+                .form_alerts
+                .push_back(crate::scripting::override_notice(act, &over));
+        }
+    }
+    for group in open.view.take_form_validations() {
+        if open.consent.form_alerts.len() < crate::scripting::MAX_FORM_ALERTS {
+            open.consent
+                .form_alerts
+                .push_back(crate::scripting::validation_notice(act, &group));
+        }
+    }
+}
+
+/// Ends a person's act in the middle of a command, which goes on with another: the typing it ended
+/// before it did its own work, with what that typing's scripts did (ADR 10146).
+pub(super) fn another_act(open: &mut Open) {
+    open.keep_what_the_document_did(Doing::Persons);
+    queue_form_notices(open);
+    open.end_the_act();
 }

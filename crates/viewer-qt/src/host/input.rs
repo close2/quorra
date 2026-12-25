@@ -433,6 +433,7 @@ impl Host {
     /// The pointer moved or a button changed.
     pub(crate) fn pointer(&mut self, x: f32, y: f32, action: u8) {
         self.pointer_at = Some((x, y));
+        self.clicked_at = None;
         let action = match action {
             0 => PointerAction::Moved,
             1 => PointerAction::Pressed,
@@ -474,7 +475,11 @@ impl Host {
             }
             return;
         }
-        self.dispatch(Command::Pointer { at: (x, y), action });
+        match action {
+            PointerAction::Pressed if self.on_a_box => {}
+            PointerAction::Released if self.on_a_box => self.clicked_at = Some((x, y)),
+            _ => self.dispatch(Command::Pointer { at: (x, y), action }),
+        }
         // §12.5.6.5's activation region or the page's text, asked at pointer speed — which is
         // what makes `Query::LinkAt` and `Query::TextAt` queries rather than commands. The
         // standard states no cursor at all, so what a reader sees over either is a convention;

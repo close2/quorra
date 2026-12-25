@@ -4,7 +4,7 @@
 //! actions; what a script may reach is RFC 0008's and the reader's level, never this module's.
 
 use super::{
-    Applied, Arc, BTreeSet, Dictionary, Displayed, Document, DocumentState, FieldState,
+    Act, Applied, Arc, BTreeSet, Dictionary, Displayed, Document, DocumentState, FieldState, Late,
     MAX_PENDING, Pending, Resumed, Runner, ScriptEvent, ScriptResult, ScriptRunner, ScriptSite,
     Told, Trigger, ViewState, changed_keys, spells_words, supplied_script,
 };
@@ -20,6 +20,9 @@ impl ViewState {
         self.runner = Runner(runner);
         self.scripting.told = None;
         self.scripting.formatted.clear();
+        // The runs the last runner held end with it: kept, one would be taken for the next run of
+        // its field, whose answer would then go under the wrong act.
+        self.scripting.pending.clear();
     }
 
     /// Hands a field event to the runner with the field's own script for its trigger, where there
@@ -109,6 +112,7 @@ impl ViewState {
                 site: event.site,
                 field: event.field.to_owned(),
                 before: None,
+                act: self.scripting.act,
             });
         }
         let applied = self.apply_edits(document, table, &result.edits);
@@ -218,41 +222,61 @@ impl ViewState {
     /// what the field displays. Every other site takes its edits alone, as it would have at once.
     /// ISO 32000-2 §12.7.3's Table 224 `/CO` is walked again where a value changed.
     pub fn apply_resumed(&mut self, document: &Document) -> bool {
-        let Some(runner) = self.runner.0.clone() else {
-            return false;
-        };
+        let mut changed = false;
+        while let Some(late) = self.apply_next_resumed(document) {
+            changed |= late.changed;
+        }
+        changed
+    }
+
+    /// The first of [`Self::apply_resumed`]'s runs alone, with the act it was handed over in, or
+    /// `None` where none has finished.
+    ///
+    /// The runs that finish together need not have begun together: one question waits behind
+    /// another, and each run's outcome is part of the act that raised it. The scripts its outcome
+    /// sets off belong to that act too.
+    pub fn apply_next_resumed(&mut self, document: &Document) -> Option<Late> {
         // Asked after every command, so nothing is read until a run has finished: the table walks
         // every page, and an open must not (ADR 1653 section 4).
-        let Some(first) = runner.take_resumed() else {
-            return false;
-        };
+        let resumed = self.runner.0.as_ref()?.take_resumed()?;
         let table = crate::view::widgets_by_field_name(document);
-        let (mut changed, mut calculate) = (false, false);
-        let mut next = Some(first);
-        while let Some(resumed) = next.take() {
-            let pending = self
-                .scripting
-                .pending
-                .iter()
-                .position(|held| held.site == resumed.site && held.field == resumed.field)
-                .map(|at| self.scripting.pending.remove(at));
-            let subject = if resumed.field.is_empty() {
-                "a script that waited on an answer".to_owned()
-            } else {
-                resumed.field.clone()
-            };
-            self.report_each(&subject, resumed.result.report.clone());
-            let applied = self.apply_edits(document, &table, &resumed.result.edits);
-            changed |= applied.values;
-            calculate |= applied.calculate;
-            changed |= self.apply_late_event(document, &table, &resumed, pending);
-            next = runner.take_resumed();
-        }
-        if changed || calculate {
+        let pending = self
+            .scripting
+            .pending
+            .iter()
+            .position(|held| held.site == resumed.site && held.field == resumed.field)
+            .map(|at| self.scripting.pending.remove(at));
+        let act = pending.as_ref().map(|held| held.act);
+        let now = self.scripting.act;
+        // not a repair: a run past the most this keeps a record of has no act of its own left, and
+        //   goes under the one being carried out.
+        self.scripting.act = act.unwrap_or(now);
+        let subject = if resumed.field.is_empty() {
+            "a script that waited on an answer".to_owned()
+        } else {
+            resumed.field.clone()
+        };
+        self.report_each(&subject, resumed.result.report.clone());
+        let applied = self.apply_edits(document, &table, &resumed.result.edits);
+        let mut changed = applied.values;
+        changed |= self.apply_late_event(document, &table, &resumed, pending);
+        changed |= applied.calculate;
+        if changed {
             self.recalculate_scripts(document, &table, "");
             self.refresh_formatted(document, &table);
         }
-        changed || calculate
+        self.scripting.act = now;
+        Some(Late {
+            act: act.map(|act| act.0),
+            changed,
+        })
+    }
+
+    /// Says which act of a person's or of the document's the scripts run from here on belong to,
+    /// by a number the host chooses, so that a run held on a question can be told by it when it
+    /// ends ([`Self::apply_next_resumed`]).
+    pub const fn runs_for(&mut self, act: u64) {
+        self.scripting.act = Act(act);
     }
 
     /// The part of a late outcome that is its event's answer: what [`Self::apply_resumed`] says

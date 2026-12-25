@@ -12,7 +12,9 @@
 //! [`Command::CommitField`], [`Command::CancelField`], [`Command::Undo`] and [`Command::Redo`], in
 //! the order they were sent. An undo is kept as an undo rather than by removing what it took back,
 //! because what one step of an undo is, is the viewer's to decide, and the redo a person can still
-//! ask for is then there as well.
+//! ask for is then there as well. **One that crossed no edit of the person's is not kept**
+//! ([`Event::PassedNoEdit`]): what it took back, a button's reset or a script's work, is not in the
+//! new worker's log, and there it would take back an edit instead (ADR 10167).
 //!
 //! **Never kept is a command that does something outside the document's log.** A save would write a
 //! second file; an answer is about a question the dead viewer asked; a file supplied or fetched
@@ -320,11 +322,13 @@ impl Kept {
     fn weight(&self) -> usize {
         let text = match &self.act {
             Act::Edit(edit) => match edit {
-                Edit::SetField { field, value } => field.len().saturating_add(match value {
-                    Entered::Text(text) => text.len(),
-                    Entered::Chosen(rows) => rows.len().saturating_mul(size_of::<usize>()),
-                    Entered::Cleared | Entered::Selected(_) => 0,
-                }),
+                Edit::SetField { field, value } | Edit::Turn { field, value, .. } => {
+                    field.len().saturating_add(match value {
+                        Entered::Text(text) => text.len(),
+                        Entered::Chosen(rows) => rows.len().saturating_mul(size_of::<usize>()),
+                        Entered::Cleared | Entered::Selected(_) => 0,
+                    })
+                }
                 Edit::ChooseFile {
                     field,
                     pathname,
@@ -367,7 +371,9 @@ impl Kept {
             return None;
         };
         let name = match edit {
-            Edit::SetField { field, .. } => format!("what you entered in the field {field}"),
+            Edit::SetField { field, .. } | Edit::Turn { field, .. } => {
+                format!("what you entered in the field {field}")
+            }
             Edit::ChooseFile { field, .. } => format!("the file you chose for the field {field}"),
             Edit::Markup { .. } => "a markup of selected text".to_owned(),
             Edit::FreeText { .. } => "a text box".to_owned(),
@@ -748,6 +754,7 @@ pub fn may_leave_a_field(command: &Command) -> bool {
     matches!(
         command.bare(),
         Command::Focused(_)
+            | Command::Edit(Edit::Turn { .. })
             | Command::Pointer {
                 action: PointerAction::Pressed,
                 ..
@@ -801,7 +808,12 @@ pub fn together(held: &[Command]) -> usize {
                 .take(*at)
                 .any(|ahead| !matches!(ahead, Command::Pointer { .. }))
         });
-    [edit, left, selects]
+    // An undo is the last of its exchange, whose answer says whether it crossed an edit.
+    let stepped = held
+        .iter()
+        .position(|command| matches!(command, Command::Undo | Command::Redo))
+        .map(|at| at.saturating_add(1));
+    [edit, left, selects, stepped]
         .into_iter()
         .flatten()
         .fold(held.len(), usize::min)
@@ -895,7 +907,19 @@ impl KeptEdits {
     }
 
     /// An edit goes out, with the view and the selection it is measured against.
+    ///
+    /// A button turned is kept as its value alone: what its action did is not done a second time
+    /// for a worker that died, as an activation's is not, and the focus it took left the field it
+    /// was in.
     fn send_edit(&mut self, edit: &Edit) {
+        if let Edit::Turn { field, value, .. } = edit {
+            self.send_plain(Act::Left);
+            self.send_plain(Act::Edit(Edit::SetField {
+                field: field.clone(),
+                value: value.clone(),
+            }));
+            return;
+        }
         let mut kept = Kept::plain(Act::Edit(edit.clone()), self.under());
         match edit {
             Edit::Markup { .. } => {
@@ -1085,16 +1109,27 @@ impl KeptEdits {
         if let Some(before) = before_press.filter(|_| events.iter().any(holds_the_press)) {
             self.the_press_was_held(before);
         }
+        // A button turned does what its action says in the same exchange, and that may ask or be
+        // refused of its own: of a field's value, only the two levels it is given under speak.
+        let fills = acts
+            .iter()
+            .any(|kept| matches!(kept.act, Act::Edit(Edit::SetField { .. })));
+        let about = |operation: Operation| {
+            !fills || matches!(operation, Operation::FillInForm | Operation::ChangeReadOnly)
+        };
         let asking = events.iter().find_map(|event| match event {
             // §12.11.6's question is about a file that is not open, on which no edit waits.
             Event::Asking {
                 operation, number, ..
-            } if *operation != Operation::Process => Some(*number),
+            } if *operation != Operation::Process && about(*operation) => Some(*number),
             _ => None,
         });
         let refused = events
             .iter()
-            .any(|event| matches!(event, Event::Refused { .. }));
+            .any(|event| matches!(event, Event::Refused { operation, .. } if about(*operation)));
+        let passed_no_edit = events
+            .iter()
+            .any(|event| matches!(event, Event::PassedNoEdit { .. }));
         // An edit that would ask while another question waits is not done, and is said in a report.
         let passed_over = events.iter().any(|event| {
             matches!(event, Event::Reported { notes, .. }
@@ -1117,6 +1152,8 @@ impl KeptEdits {
             }
             if kept.act == Act::Left {
                 self.left(focus);
+            } else if passed_no_edit && matches!(kept.act, Act::Undo | Act::Redo) {
+                // What it took back or gave back is not in the list.
             } else if !matches!(kept.act, Act::Edit(_)) {
                 self.push(kept);
             } else if let Some(number) = asking {
@@ -1993,6 +2030,82 @@ mod tests {
             .is_none(),
             "sent once"
         );
+    }
+
+    /// **A button turned is sent again as its value alone**: what its action did once is not done a
+    /// second time for a worker that died (ADR 10147). One a reader's level refused is not sent.
+    #[test]
+    fn a_turned_button_is_sent_again_as_its_value() {
+        let turned = |on: &str| {
+            Command::Edit(Edit::Turn {
+                widget: ObjectId::new(5, 0),
+                field: QualifiedName::root("box"),
+                value: Entered::Text(on.to_owned()),
+                at: None,
+            })
+        };
+        let mut kept = KeptEdits::default();
+        exchange(&mut kept, turned("Yes"), &[]);
+        let (sent, said) = sent_again(&mut kept);
+        assert_eq!(sent, texts(&[filled("box", "Yes")]));
+        assert_eq!(said.as_deref(), Some(RESTORED));
+
+        let mut kept = KeptEdits::default();
+        exchange(&mut kept, turned("Yes"), &[asking(1)]);
+        exchange(&mut kept, answer(true, 1), &[]);
+        let (sent, _) = sent_again(&mut kept);
+        assert_eq!(sent, texts(&[filled("box", "Yes")]), "allowed");
+
+        let mut kept = KeptEdits::default();
+        exchange(&mut kept, turned("Yes"), &[asking(1)]);
+        exchange(&mut kept, answer(false, 1), &[]);
+        assert!(kept.worker_died().said.is_empty(), "nothing was done");
+
+        // What the box's action asks or is refused in the same exchange is not about its value:
+        // here a clip handed over (ADR 10167).
+        let about_a_clip = Event::Refused {
+            document: DOCUMENT,
+            operation: Operation::HandOverMedia,
+            notes: Vec::new(),
+        };
+        for event in [
+            Event::Asking {
+                document: DOCUMENT,
+                operation: Operation::HandOverMedia,
+                notes: Vec::new(),
+                number: QuestionNumber::new(2),
+            },
+            about_a_clip,
+        ] {
+            let mut kept = KeptEdits::default();
+            exchange(&mut kept, turned("Yes"), &[event]);
+            exchange(&mut kept, answer(false, 2), &[]);
+            let (sent, _) = sent_again(&mut kept);
+            assert_eq!(sent, texts(&[filled("box", "Yes")]));
+        }
+    }
+
+    /// **An undo that crossed no edit of the person's is not sent again** (ADR 10167), and is the
+    /// last command of its exchange, whose answer says so of it.
+    #[test]
+    fn an_undo_that_crossed_no_edit_is_not_sent_again() {
+        let mut kept = KeptEdits::default();
+        exchange(&mut kept, filled("a", "1"), &[]);
+        exchange(&mut kept, committed("a"), &[]);
+        for step in [Command::Undo, Command::Redo] {
+            exchange(
+                &mut kept,
+                step,
+                &[Event::PassedNoEdit { document: DOCUMENT }],
+            );
+        }
+        exchange(&mut kept, Command::Undo, &[]);
+        let (sent, _) = sent_again(&mut kept);
+        assert_eq!(
+            sent,
+            texts(&[filled("a", "1"), committed("a"), Command::Undo])
+        );
+        assert_eq!(together(&[Command::Undo, Command::Undo, Command::Redo]), 1);
     }
 
     /// **The levels are off while the list is sent and the reader's again behind it**, the

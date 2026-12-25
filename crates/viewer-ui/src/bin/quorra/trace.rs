@@ -612,6 +612,7 @@ pub(crate) fn describe_event(event: &Event) -> String {
         } => format!("warned about {}: {}", operation.as_str(), notes.join("; ")),
         Event::AttachmentsChanged { .. } => "attachments changed".to_owned(),
         Event::LayersChanged { .. } => "layers changed".to_owned(),
+        Event::PassedNoEdit { .. } => "the undo or the redo crossed no edit".to_owned(),
         Event::AskingToRunScripts {
             script, first_line, ..
         } => format!("asking to run scripts: {script}: {first_line}"),

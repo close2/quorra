@@ -855,7 +855,13 @@ fn the_value_a_click_decides_on_reaches_the_field_and_comes_back() {
     };
     let mut viewer = opened(bytes);
     let at = widgets_down_the_page(&viewer)[0];
-    let Clicked::Toggles { name, entered, .. } = viewer_host::clicked(&viewer, at) else {
+    let Clicked::Toggles {
+        name,
+        entered,
+        annotation,
+        ..
+    } = viewer_host::clicked(&viewer, at)
+    else {
         panic!("the first widget is a check box that is off, with an on state named");
     };
     viewer
@@ -879,6 +885,7 @@ fn the_value_a_click_decides_on_reaches_the_field_and_comes_back() {
             },
             value: "Off".to_owned(),
             entered: viewer_core::Entered::Text("Off".to_owned()),
+            annotation,
         }
     );
 }
@@ -952,6 +959,7 @@ fn a_click_on_the_second_of_two_same_named_radio_buttons_turns_on_that_button() 
         name,
         value,
         entered,
+        ..
     } = viewer_host::clicked(&viewer, at)
     else {
         panic!("a radio button that is off, with an on state named, toggles");

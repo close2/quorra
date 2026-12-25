@@ -341,6 +341,8 @@ pub(super) struct Scripting {
     /// Every run the runner answered as held — waiting on a person, or queued behind one that is —
     /// in the order handed over, until its outcome arrives ([`ViewState::apply_resumed`]).
     pending: Vec<Pending>,
+    /// The act of the host's the runs handed over now belong to ([`ViewState::runs_for`]).
+    act: Act,
     /// The timers scripts set and the sounds they asked for, until a host's ticks run the one and
     /// a host takes the other (ADR 1702).
     pub(super) timers: super::script_timers::Timers,
@@ -426,6 +428,28 @@ const MAX_PAGE_WORDS: usize = 1 << 16;
 /// say where it wants the window (ADR 1736).
 const MAX_VIEW_CHANGES: usize = 16;
 
+/// The number a host gives the act its scripts run for ([`ViewState::runs_for`]).
+///
+/// Two states that differ in it alone draw and write the same, so they are equal.
+#[derive(Debug, Clone, Copy, Default)]
+struct Act(u64);
+
+impl PartialEq for Act {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+/// What a held run came to once its question was answered ([`ViewState::apply_next_resumed`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Late {
+    /// The act the run was handed over in ([`ViewState::runs_for`]), or `None` for a run past the
+    /// most this state keeps a record of.
+    pub act: Option<u64>,
+    /// Whether anything a page draws changed.
+    pub changed: bool,
+}
+
 /// A run its runner held rather than finished, and what its late outcome needs to be applied.
 #[derive(Debug, Clone, PartialEq)]
 struct Pending {
@@ -436,6 +460,8 @@ struct Pending {
     /// For a commit's keystroke or validation, what each widget showed before the typing began:
     /// what a late refusal puts back.
     before: Option<Vec<(ObjectId, Before)>>,
+    /// The act it was handed over in.
+    act: Act,
 }
 
 /// Most held runs a view state keeps a record of; the runner's own queue is shorter.
@@ -608,12 +634,14 @@ struct Typed {
     /// `event.selStart` and `event.selEnd`: the range of the old text the change replaces, as byte
     /// offsets into it.
     selection: (usize, usize),
-    /// The whole text the field takes: the old text with the selection replaced by the change.
-    taken: String,
     /// `event.changeEx`.
     change_ex: String,
     /// `event.fieldFull`.
     full: bool,
+    /// How many of the characters entered the field has no room for.
+    left_out: usize,
+    /// What stands before the change and after it in the text the field takes.
+    around: (String, String),
 }
 
 impl Typed {
@@ -634,90 +662,176 @@ impl Typed {
                 let full = fits.len() < text.len();
                 // `changeEx` is everything the person tried to enter; `change` and the selection
                 // are the edit that leaves what the field takes.
-                let (_, tried) = edit_between(old, text);
-                let (selection, change) = edit_between(old, &fits);
+                let part = |of: &str, run: std::ops::Range<usize>| {
+                    // not a repair: `edit_between` answers character boundaries of the value it
+                    // read, and nothing of the file is.
+                    of.get(run).unwrap_or_default().to_owned()
+                };
+                let tried = part(text, edit_between(old, text).entered);
+                let edited = edit_between(old, &fits);
+                let left_out = text.chars().count().saturating_sub(fits.chars().count());
+                let std::ops::Range { start, end } = edited.entered;
                 Self {
-                    change,
-                    selection,
+                    left_out,
+                    around: (part(&fits, 0..start), part(&fits, end..fits.len())),
+                    change: part(&fits, start..end),
+                    selection: edited.replaced,
                     change_ex: tried,
-                    taken: fits,
                     full,
                 }
             }
             Some(crate::appearance::FieldKind::Choice { .. }) => Self {
                 change: text.to_owned(),
                 selection: whole,
-                taken: text.to_owned(),
                 // not a repair: Table 234 gives an option shown as a single string no export
                 //   value apart from its text, and a typed text no option shows is its own value.
                 change_ex: export_value(document, &field.chain(), text)
                     .unwrap_or_else(|| text.to_owned()),
                 full: false,
+                left_out: 0,
+                around: Default::default(),
             },
             _ => Self {
                 change: text.to_owned(),
                 selection: whole,
-                taken: text.to_owned(),
                 change_ex: text.to_owned(),
                 full: false,
+                left_out: 0,
+                around: Default::default(),
             },
         }
     }
 
-    /// The whole text a script's rewritten change makes: the old text with this typing's
-    /// selection replaced by `change`, which is what `AFMergeChange` assembles.
-    fn merged(&self, old: &str, change: &str) -> String {
-        let (start, end) = self.selection;
-        old.char_indices()
-            .take_while(|(at, _)| *at < start)
-            .map(|(_, character)| character)
-            .chain(change.chars())
-            .chain(
-                old.char_indices()
-                    .skip_while(|(at, _)| *at < end)
-                    .map(|(_, character)| character),
-            )
-            .collect()
+    /// The whole text a script's rewritten change makes: the change where the entered run stood in
+    /// the text the field takes, which is what `AFMergeChange` assembles.
+    ///
+    /// **Two line breaks stay two.** A carriage return with a line feed after it is read as one, so
+    /// where the join would put the two side by side the carriage return is spelled as a line feed
+    /// (ADR 10148).
+    fn merged(&self, change: &str) -> String {
+        let (before, after) = &self.around;
+        joined(&joined(before, change), after)
     }
 }
 
-/// The one edit that turns `old` into `new`: the range of `old` it replaces, as byte offsets on
-/// character boundaries, and the text it inserts there.
+/// `first` and `second` as one text that breaks its lines where the two did.
+fn joined(first: &str, second: &str) -> String {
+    match first.strip_suffix('\r') {
+        Some(line) if second.starts_with('\n') => format!("{line}\n{second}"),
+        _ => format!("{first}{second}"),
+    }
+}
+
+/// The one edit that turns one text into another ([`edit_between`]).
+#[derive(Debug, PartialEq, Eq)]
+pub(in crate::view) struct Edited {
+    /// The range of the old text it replaces, as byte offsets on character boundaries.
+    pub(in crate::view) replaced: (usize, usize),
+    /// The range of the new text that stands there instead.
+    pub(in crate::view) entered: std::ops::Range<usize>,
+}
+
+/// The one edit that turns `old` into `new`.
 ///
 /// The longest common prefix, then the longest common suffix of what follows it in each, so the
 /// range and the inserted run never overlap the prefix ([`Typed`]'s derivation, ADR 7591).
-pub(in crate::view) fn edit_between(old: &str, new: &str) -> ((usize, usize), String) {
-    let old: Vec<char> = old.chars().collect();
-    let new: Vec<char> = new.chars().collect();
-    let prefix = old
+///
+/// **The two are compared as a person reads them and not as each is spelled.** A field's value keeps
+/// the line breaks its file states, a carriage return among them, and a window's editor answers the
+/// whole of it in its own; where the two spellings differed they would count as entered, and a full
+/// field would leave out what it held (ADR 10107).
+pub(in crate::view) fn edit_between(old: &str, new: &str) -> Edited {
+    let (was, is) = (read_as(old), read_as(new));
+    let prefix = was
         .iter()
-        .zip(&new)
-        .take_while(|(was, is)| was == is)
+        .zip(&is)
+        .take_while(|((_, was), (_, is))| was == is)
         .count();
     // The suffix may not reach into the prefix in either text.
-    let after_prefix = old.len().min(new.len()).saturating_sub(prefix);
-    let suffix = old
+    let after_prefix = was.len().min(is.len()).saturating_sub(prefix);
+    let suffix = was
         .iter()
         .rev()
-        .zip(new.iter().rev())
+        .zip(is.iter().rev())
         .take(after_prefix)
-        .take_while(|(was, is)| was == is)
+        .take_while(|((_, was), (_, is))| was == is)
         .count();
-    let bytes = |characters: &[char], count: usize| -> usize {
-        characters
-            .iter()
-            .take(count)
-            .map(|character| character.len_utf8())
-            .sum()
+    // Where a text's `count`th character begins, or its end.
+    let place = |characters: &[(usize, char)], text: &str, count: usize| -> usize {
+        characters.get(count).map_or(text.len(), |(at, _)| *at)
     };
-    let start = bytes(&old, prefix);
-    let end = bytes(&old, old.len().saturating_sub(suffix));
-    let inserted = new
-        .iter()
-        .skip(prefix)
-        .take(new.len().saturating_sub(prefix.saturating_add(suffix)))
+    let end = |characters: &[(usize, char)], text: &str| -> usize {
+        place(characters, text, characters.len().saturating_sub(suffix))
+    };
+    Edited {
+        replaced: (place(&was, old, prefix), end(&was, old)),
+        entered: place(&is, new, prefix)..end(&is, new),
+    }
+}
+
+/// `new` with no line break longer than the one `old` has in its place, where the two agree.
+///
+/// A window whose editor spells every break as a carriage return and a line feed sends a longer text
+/// back for a value that has one character for each, and nothing in it counts as entered, so
+/// nothing could be cut: the value would pass Table 232's "maximum length of the field's text, in
+/// characters" by being looked at (ADR 10148). Every other spelling stays the window's.
+pub(in crate::view) fn respelled(old: &str, new: &str) -> String {
+    let (was, is) = (read_as(old), read_as(new));
+    let Edited { replaced, entered } = edit_between(old, new);
+    let spelled = |text: &str, characters: &[(usize, char)], at: usize| -> String {
+        let begins = characters.get(at).map_or(text.len(), |(begins, _)| *begins);
+        let ends = characters
+            .get(at.saturating_add(1))
+            .map_or(text.len(), |(begins, _)| *begins);
+        // not a repair: both ends are `char_indices`' own, so there is always a text there.
+        text.get(begins..ends).unwrap_or_default().to_owned()
+    };
+    let shorter = |was_at: usize, is_at: usize| -> String {
+        let (had, sent) = (spelled(old, &was, was_at), spelled(new, &is, is_at));
+        if sent == "\r\n" && had.chars().count() < sent.chars().count() {
+            "\n".to_owned()
+        } else {
+            sent
+        }
+    };
+    let count = |characters: &[(usize, char)], before: usize| -> usize {
+        characters.partition_point(|(at, _)| *at < before)
+    };
+    let mut out: String = (0..count(&is, entered.start))
+        .map(|at| shorter(at, at))
         .collect();
-    ((start, end), inserted)
+    // not a repair: the run is a range of `new` itself, so there is always a text there.
+    out.push_str(new.get(entered.clone()).unwrap_or_default());
+    out.extend(
+        (count(&was, replaced.1)..was.len())
+            .zip(count(&is, entered.end)..is.len())
+            .map(|(was_at, is_at)| shorter(was_at, is_at)),
+    );
+    out
+}
+
+/// Each character of `text` as a person reads it, with the byte it begins at: every spelling of a
+/// line break — a carriage return with its line feed is one — as a line feed, and a no-break space
+/// as a space.
+///
+/// Those are what a toolkit's editor answers in a spelling of its own (`QTextDocument::toPlainText`
+/// both of them).
+fn read_as(text: &str) -> Vec<(usize, char)> {
+    let mut read = Vec::new();
+    let mut characters = text.char_indices().peekable();
+    while let Some((at, character)) = characters.next() {
+        let shown = match character {
+            '\r' => {
+                let _ = characters.next_if(|(_, next)| *next == '\n');
+                '\n'
+            }
+            '\u{2028}' | '\u{2029}' => '\n',
+            '\u{a0}' => ' ',
+            _ => character,
+        };
+        read.push((at, shown));
+    }
+    read
 }
 
 /// What of `new`, entered over `old`, the text field `field`, whose widgets are `taking`, takes

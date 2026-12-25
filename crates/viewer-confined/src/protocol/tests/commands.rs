@@ -218,6 +218,19 @@ fn every_carried_command_round_trips() {
             field: "A.R".into(),
             value: Entered::Selected(ObjectId::new(12, 0)),
         }),
+        // The same button turned with its activation (ADR 10147), on and off.
+        Command::Edit(Edit::Turn {
+            widget: ObjectId::new(12, 0),
+            field: "A.R".into(),
+            value: Entered::Selected(ObjectId::new(12, 0)),
+            at: Some((12.5, 40.0)),
+        }),
+        Command::Edit(Edit::Turn {
+            widget: ObjectId::new(13, 0),
+            field: "A.R".into(),
+            value: Entered::Text("Off".to_owned()),
+            at: None,
+        }),
         Command::Edit(Edit::Markup {
             kind: Markup::Squiggly,
             colour: [1.0, 0.5, 0.0],

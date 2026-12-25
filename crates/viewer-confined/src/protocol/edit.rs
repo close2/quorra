@@ -9,6 +9,50 @@ use viewer_core::{AttachHome, Edit};
 use super::error::ProtocolError;
 use super::wire::{Reader, Writer};
 
+/// [`Edit::Turn`]'s tag, the one past the annotations' last.
+const TURN: u8 = 14;
+
+/// A field's value: cleared, a string, several chosen indices, or a button's widget.
+fn encode_entered(writer: &mut Writer, value: &Entered) {
+    match value {
+        Entered::Cleared => {
+            writer.u8(0);
+        }
+        Entered::Text(text) => {
+            writer.u8(1).str(text);
+        }
+        Entered::Chosen(indices) => {
+            writer.u8(2).usize(indices.len());
+            for index in indices {
+                writer.usize(*index);
+            }
+        }
+        // §12.7.5.2.4's button, named by its widget. ADR 3311.
+        Entered::Selected(widget) => {
+            writer.u8(3).object(*widget);
+        }
+    }
+}
+
+/// [`encode_entered`]'s value back.
+fn decode_entered(reader: &mut Reader<'_>) -> Result<Entered, ProtocolError> {
+    let what = "a field value";
+    Ok(match reader.u8(what)? {
+        0 => Entered::Cleared,
+        1 => Entered::Text(reader.string(what)?),
+        2 => Entered::Chosen(
+            reader.list("a chosen option", |reader| reader.usize("a chosen option"))?,
+        ),
+        3 => Entered::Selected(reader.object("a selected button")?),
+        value => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: u32::from(value),
+            });
+        }
+    })
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one arm per variant of `viewer_core::Edit`, and the count is that enum's: splitting it would lose the compiler naming the edit nobody encoded, as `encode_answer`'s reason says"
@@ -20,23 +64,21 @@ pub(super) fn encode_edit(writer: &mut Writer, edit: &Edit) {
         Edit::SetField { field, value } => {
             writer.u8(0);
             super::panels::encode_qualified(writer, field);
-            match value {
-                Entered::Cleared => {
-                    writer.u8(0);
-                }
-                Entered::Text(text) => {
-                    writer.u8(1).str(text);
-                }
-                Entered::Chosen(indices) => {
-                    writer.u8(2).usize(indices.len());
-                    for index in indices {
-                        writer.usize(*index);
-                    }
-                }
-                // §12.7.5.2.4's button, named by its widget. ADR 3311.
-                Entered::Selected(widget) => {
-                    writer.u8(3).object(*widget);
-                }
+            encode_entered(writer, value);
+        }
+        // §12.7.5.2.3's button turned without a pointer (ADR 10147).
+        Edit::Turn {
+            widget,
+            field,
+            value,
+            at,
+        } => {
+            writer.u8(TURN).object(*widget);
+            super::panels::encode_qualified(writer, field);
+            encode_entered(writer, value);
+            writer.bool(at.is_some());
+            if let Some((x, y)) = at {
+                writer.f32(*x).f32(*y);
             }
         }
         Edit::Markup { kind, colour } => {
@@ -219,25 +261,22 @@ fn state_of(reader: &mut Reader<'_>) -> Result<CommentState, ProtocolError> {
 pub(super) fn decode_edit(reader: &mut Reader<'_>) -> Result<Edit, ProtocolError> {
     let what = "an edit";
     Ok(match reader.u8(what)? {
+        TURN => Edit::Turn {
+            widget: reader.object("a button turned")?,
+            field: super::panels::decode_qualified(reader)?,
+            value: decode_entered(reader)?,
+            at: if reader.bool("whether a mouse turned a button")? {
+                Some((
+                    reader.f32("where a mouse turned a button")?,
+                    reader.f32("where a mouse turned a button")?,
+                ))
+            } else {
+                None
+            },
+        },
         0 => Edit::SetField {
             field: super::panels::decode_qualified(reader)?,
-            value: {
-                let what = "a field value";
-                match reader.u8(what)? {
-                    0 => Entered::Cleared,
-                    1 => Entered::Text(reader.string(what)?),
-                    2 => Entered::Chosen(
-                        reader.list("a chosen option", |reader| reader.usize("a chosen option"))?,
-                    ),
-                    3 => Entered::Selected(reader.object("a selected button")?),
-                    value => {
-                        return Err(ProtocolError::Unrecognised {
-                            what,
-                            value: u32::from(value),
-                        });
-                    }
-                }
-            },
+            value: decode_entered(reader)?,
         },
         1 => Edit::Markup {
             kind: match reader.u8("a markup kind")? {

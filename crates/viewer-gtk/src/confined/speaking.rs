@@ -355,8 +355,8 @@ impl ConfinedWindow {
     }
 
     /// A client's click whose point the last exchange answered about: §12.7.5.2's toggle by
-    /// [`viewer_host::clicked`], then the press and the release — the in-process window's
-    /// `click_page` and its two pointer commands, in that order.
+    /// [`viewer_host::clicked`], or the press and the release where the click turned no button — the
+    /// in-process window's `click_page` and its two pointer commands, in that order.
     fn finish_the_click(&mut self) {
         let Some(at) = self.speaking.click else {
             return;
@@ -376,15 +376,20 @@ impl ConfinedWindow {
                 name,
                 value,
                 entered,
+                annotation,
             } => {
                 self.trace.say(
                     Topic::Access,
                     format_args!("setting the field {} to {value}", name.shown()),
                 );
-                self.dispatch(Command::Edit(viewer_core::Edit::SetField {
-                    field: name.qualified,
-                    value: entered,
-                }));
+                // The whole of the click: the edit does what a press and a release do (ADR 10147).
+                self.dispatch(viewer_host::form::turned(
+                    annotation,
+                    name.qualified,
+                    entered,
+                    None,
+                ));
+                return;
             }
             viewer_host::Clicked::Aimed { name, annotation } => self.aim(&name, annotation),
             viewer_host::Clicked::ReadOnly { .. }

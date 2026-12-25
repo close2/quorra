@@ -43,6 +43,8 @@ mod replaced_file;
 #[path = "headless/searches.rs"]
 mod searches;
 
+#[path = "headless/a_box_and_a_question.rs"]
+mod a_box_and_a_question;
 #[path = "headless/closing.rs"]
 mod closing;
 #[path = "headless/the_panel_of_the_document_in_front.rs"]

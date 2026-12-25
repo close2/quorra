@@ -475,7 +475,11 @@ impl Viewer {
             return;
         }
         for command in std::mem::take(&mut self.print_held) {
+            // Each is a step of its own and none of the command's that ended the job (ADR 10106).
+            self.end_the_act();
+            let doing = super::doing(&command);
             self.act(command, events);
+            self.keep_what_the_documents_did(doing);
         }
     }
 

@@ -16,13 +16,15 @@
               pass by doing nothing"
 )]
 
-use pdf_model::restriction::Operation;
-use std::sync::Arc;
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 
-use pdf_model::view::{ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner};
+use pdf_model::restriction::Operation;
+use pdf_model::view::{Resumed, ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner};
 use viewer_core::{
-    Answer, Answered, Command, Committing, DocumentId, Edit, Entered, Event, PointerAction,
-    Printing, Query, RestrictionLevel, RestrictionPolicy, RestrictionScope, ScriptRunners,
+    AlertButton, AlertButtons, AlertIcon, Answer, Answered, Command, Committing, DocumentId, Edit,
+    Entered, Event, PageTarget, PointerAction, Printing, Purpose, Query, RestrictionLevel,
+    RestrictionPolicy, RestrictionScope, ScriptAnswer, ScriptAsks, ScriptQuestion, ScriptRunners,
     Scripting, Sheet, Viewer,
 };
 
@@ -31,8 +33,11 @@ const DOCUMENT: DocumentId = DocumentId(1);
 /// One page with two text fields — `name`, which states a `/V` and another `/DV`, and `other` — and
 /// a push-button whose `/A` is `action` — with `catalog` and `page` among the entries of each.
 fn form(catalog: &str, page: &str, action: &str) -> Vec<u8> {
-    use std::fmt::Write as _;
+    form_with(catalog, page, "", action)
+}
 
+/// [`form`], with `name` among the entries of the field of that name.
+fn form_with(catalog: &str, page: &str, name: &str, action: &str) -> Vec<u8> {
     let bodies = [
         &format!(
             "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 6 0 R] \
@@ -43,8 +48,10 @@ fn form(catalog: &str, page: &str, action: &str) -> Vec<u8> {
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R 6 0 R] \
              {page} >>"
         ),
-        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (stated) /DV (default) /F 4 \
-         /Rect [20 200 220 230] >>",
+        &format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (stated) /DV (default) /F 4 \
+             /Rect [20 200 220 230] {name} >>"
+        ),
         "<< /Type /Annot /Subtype /Widget /FT /Tx /T (other) /F 4 /Rect [20 150 220 180] >>",
         &format!(
             "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (button) /F 4 \
@@ -52,6 +59,13 @@ fn form(catalog: &str, page: &str, action: &str) -> Vec<u8> {
         ),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ];
+    written(&bodies)
+}
+
+/// A file of these objects, numbered from 1, whose catalog is the first.
+fn written(bodies: &[&str]) -> Vec<u8> {
+    use std::fmt::Write as _;
+
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (body, number) in bodies.iter().zip(1_u32..) {
@@ -189,6 +203,29 @@ impl Watched {
         });
     }
 
+    /// The page of [`library`] imported, as the server's answer and then the file it names.
+    fn import_the_page(&mut self, events: &str) {
+        self.import(TEMPLATE);
+        self.send(Command::Supply {
+            purpose: Purpose::NamedPage,
+            bytes: Some(library(events)),
+        });
+        assert_eq!(self.pages(), 2, "the page came");
+    }
+
+    fn pages(&self) -> usize {
+        let Answer::Count(pages) = self.viewer.query(Query::PageCount) else {
+            panic!("the document has pages");
+        };
+        pages
+    }
+
+    /// What a field shows on the first page, or on the last.
+    fn value_on(&mut self, page: PageTarget, name: &str) -> String {
+        self.send(Command::GoTo(page));
+        self.value(name)
+    }
+
     /// What a field shows.
     fn value(&self, name: &str) -> String {
         let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
@@ -210,6 +247,25 @@ impl Watched {
     }
 }
 
+/// A second file, whose template holds the text field `order` with `events` among its entries.
+fn library(events: &str) -> Vec<u8> {
+    written(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) \
+         /DR << /Font << /Helv 6 0 R >> >> >> /Names << /Templates << /Names [(stamp) 4 0 R] >> \
+         >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>",
+        "<< /Type /Template /MediaBox [0 0 300 300] /Annots [5 0 R] >>",
+        &format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (order) /V (stated) /F 4 /P 4 0 R \
+             /Rect [20 200 220 230] {events} >>"
+        ),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ])
+}
+
+const TEMPLATE: &str =
+    "/Pages [<< /Templates [<< /TRef << /Name (stamp) /F (library.pdf) >> >>] >>]";
 const FIELDS: &str = "/Fields [<< /T (other) /V (imported) >>]";
 const NOTE: &str =
     "/Annots [<< /Type /Annot /Subtype /Text /Page 0 /Rect [40 40 60 60] /Contents (a note) >>]";
@@ -570,4 +626,539 @@ fn an_undo_of_a_later_edit_leaves_what_a_script_set() {
     open.send(Command::Undo);
     assert_eq!(open.value("name"), "first");
     assert_eq!(open.value("other"), "");
+}
+
+/// A runner whose scripts set `other` to their own text, and whose scripts beginning `ask` do so
+/// only once a person has answered the questions they put: `ask one, two` asks twice, and ends once,
+/// at the second answer, as a script does.
+#[derive(Debug, Default)]
+struct Asking {
+    held: Mutex<Held>,
+}
+
+/// What an [`Asking`] runner holds between a run and its end.
+#[derive(Debug, Default)]
+struct Held {
+    /// The runs that wait on answers, the first of them the one whose question is out or next.
+    waiting: VecDeque<Waits>,
+    /// Whether that question is out.
+    out: bool,
+    /// Whether the last run answered at once and waits.
+    asked: bool,
+    /// The runs that have ended.
+    ended: VecDeque<Resumed>,
+}
+
+/// A run that waits: what each answer it still needs sets, and what it does at its end.
+#[derive(Debug)]
+struct Waits {
+    each: VecDeque<String>,
+    end: Resumed,
+}
+
+impl Asking {
+    fn held(&self) -> std::sync::MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A run that sets `other` to `text`.
+fn setting(text: &str) -> ScriptResult {
+    ScriptResult {
+        rc: true,
+        value: None,
+        change: None,
+        edits: vec![ScriptEdit::Value {
+            field: "other".to_owned(),
+            value: text.to_owned(),
+        }],
+        report: Vec::new(),
+    }
+}
+
+impl ScriptRunner for Asking {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let asked = event.script.strip_prefix("ask ");
+        self.held().asked = asked.is_some();
+        let Some(asked) = asked else {
+            return setting(event.script);
+        };
+        let nothing = ScriptResult {
+            edits: Vec::new(),
+            ..setting("")
+        };
+        self.held().waiting.push_back(Waits {
+            each: asked.split(", ").map(str::to_owned).collect(),
+            end: Resumed {
+                site: event.site,
+                field: event.field.to_owned(),
+                result: nothing.clone(),
+            },
+        });
+        nothing
+    }
+
+    fn waiting(&self) -> bool {
+        self.held().asked
+    }
+
+    fn take_resumed(&self) -> Option<Resumed> {
+        self.held().ended.pop_front()
+    }
+}
+
+impl ScriptAsks for Asking {
+    fn take_question(&self) -> Option<ScriptQuestion> {
+        let mut held = self.held();
+        if held.out || held.waiting.is_empty() {
+            return None;
+        }
+        held.out = true;
+        Some(ScriptQuestion::Alert {
+            message: "Clear the form?".to_owned(),
+            icon: AlertIcon::Question,
+            buttons: AlertButtons::YesNo,
+            title: None,
+        })
+    }
+
+    fn answer(&self, _: ScriptAnswer) {
+        let mut held = self.held();
+        held.out = false;
+        let Some(run) = held.waiting.front_mut() else {
+            return;
+        };
+        if let Some(text) = run.each.pop_front() {
+            run.end.result.edits.extend(setting(&text).edits);
+        }
+        if run.each.is_empty() {
+            let ended = held.waiting.pop_front().map(|run| run.end);
+            held.ended.extend(ended);
+        }
+    }
+
+    fn withdrawn(&self) -> bool {
+        false
+    }
+}
+
+#[derive(Debug, Default)]
+struct Askers(Arc<Asking>);
+
+impl ScriptRunners for Askers {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        self.runner_that_asks().0
+    }
+
+    fn runner_that_asks(&self) -> (Arc<dyn ScriptRunner>, Option<Arc<dyn ScriptAsks>>) {
+        let runner: Arc<dyn ScriptRunner> = Arc::<Asking>::clone(&self.0);
+        let asks: Arc<dyn ScriptAsks> = Arc::<Asking>::clone(&self.0);
+        (runner, Some(asks))
+    }
+}
+
+impl Watched {
+    /// [`form`] with `name` answering `events`, its button running `script`, under an [`Asking`]
+    /// runner.
+    fn asking(events: &str, script: &str) -> Self {
+        let mut open = Self::open_on(
+            Scripting::Run(Arc::new(Askers::default())),
+            form_with("", "", events, &format!("/S /JavaScript /JS ({script})")),
+        );
+        open.send(Command::Presented);
+        open
+    }
+
+    fn answer(&mut self) -> Vec<Event> {
+        self.send(Command::AnswerScript {
+            document: DOCUMENT,
+            answer: ScriptAnswer::Pressed(AlertButton::Yes),
+        })
+    }
+
+    /// A click inside the field `name`.
+    fn click_name(&mut self) {
+        let at = self.at(100.0, 215.0);
+        for action in [PointerAction::Pressed, PointerAction::Released] {
+            self.send(Command::Pointer { at, action });
+        }
+    }
+}
+
+/// What a button's script does once its question is answered is a step of its own (ADR 10106): the
+/// press moved nothing, and the last field filled is no part of it.
+#[test]
+fn what_an_answer_did_is_undone_and_nothing_with_it() {
+    let mut open = Watched::asking("", "ask cleared, twice");
+    open.fill("name", "typed");
+    open.commit("name");
+    open.press_reset();
+    assert_eq!(open.value("other"), "", "nothing moves before the answer");
+    let asked = open.answer();
+    assert!(
+        asked
+            .iter()
+            .any(|event| matches!(event, Event::ScriptAsking { .. })),
+        "the second question: {asked:?}"
+    );
+    assert_eq!(open.value("other"), "", "the script has not ended");
+    open.answer();
+    assert_eq!(open.value("other"), "twice");
+
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "", "both answers are one press's");
+    assert_eq!(open.value("name"), "typed");
+    open.send(Command::Redo);
+    assert_eq!(open.value("other"), "twice");
+
+    let mut first = Watched::asking("", "ask cleared");
+    first.press_reset();
+    first.answer();
+    assert_eq!(first.value("other"), "cleared");
+    first.send(Command::Undo);
+    assert_eq!(first.value("other"), "", "with nothing filled before it");
+    first.is(false, "the document as it opened");
+}
+
+/// The question a commit's own script put belongs to that commit, and its outcome goes with it.
+#[test]
+fn an_answer_to_a_commit_s_question_is_the_commit_s() {
+    let mut open = Watched::asking("/AA << /V << /S /JavaScript /JS (ask seen) >> >>", "x");
+    open.fill("other", "before");
+    open.commit("other");
+    open.fill("name", "typed");
+    open.commit("name");
+    open.answer();
+    assert_eq!(open.value("other"), "seen");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    assert_eq!(open.value("other"), "before");
+}
+
+/// Scripts a person allows after filling a field: what the opening's scripts set then is undone
+/// without what was filled. Allowed before anything was filled, it is the document as it opened.
+#[test]
+fn what_scripts_allowed_late_set_is_undone_without_the_work_before_it() {
+    let allow = |open: &mut Watched| {
+        open.send(Command::AnswerScripts {
+            document: DOCUMENT,
+            proceed: true,
+        });
+        assert_eq!(open.value("other"), "opened");
+    };
+    let opened = || {
+        let mut open = Watched::open_with(
+            Scripting::Ask(Arc::new(Setters)),
+            "/OpenAction << /S /JavaScript /JS (opened) >>",
+            "",
+        );
+        open.send(Command::Presented);
+        open
+    };
+    let mut filled = opened();
+    filled.fill("name", "typed");
+    filled.commit("name");
+    allow(&mut filled);
+    filled.send(Command::Undo);
+    assert_eq!(filled.value("name"), "typed");
+    assert_eq!(filled.value("other"), "");
+
+    let mut untouched = opened();
+    allow(&mut untouched);
+    untouched.is(false, "the document as it opens");
+    untouched.send(Command::Undo);
+    assert_eq!(untouched.value("other"), "opened");
+}
+
+/// A server's answer that waited for a print to end is a step as one that did not wait is.
+#[test]
+fn an_import_a_print_held_is_undone_without_the_field_before_it() {
+    let mut open = Watched::open();
+    open.fill("name", "typed");
+    open.commit("name");
+    open.send(Command::Print(Printing::Start(Sheet {
+        media: None,
+        scale: 1.0,
+        page_scale: 1.0,
+    })));
+    open.import(FIELDS);
+    assert_eq!(open.value("other"), "", "held while the job runs");
+    open.send(Command::Print(Printing::Finish));
+    assert_eq!(open.value("other"), "imported");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    assert_eq!(open.value("name"), "typed");
+}
+
+/// A click inside the field being typed into, whose `/U` script sets another field, stands inside
+/// that typing: no undo stops between it and the commit, where the field would be left typed and
+/// uncommitted (ADRs 7933, 10106).
+#[test]
+fn no_undo_stops_inside_a_typing_its_own_script_interrupted() {
+    let mut open = Watched::asking("/AA << /U << /S /JavaScript /JS (clicked) >> >>", "x");
+    open.click_name();
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "", "a click alone is a step");
+    open.fill("name", "typed");
+    open.click_name();
+    assert_eq!(open.value("other"), "clicked");
+    open.commit("name");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    assert_eq!(open.value("other"), "");
+    open.send(Command::Redo);
+    assert_eq!(open.value("name"), "typed");
+    assert_eq!(open.value("other"), "clicked");
+}
+
+/// A person who undoes while a script's question is on the screen has still answered the question
+/// of a press that stands: what the answer does is a step of its own, put where the person is, and
+/// the work undone stays to be brought back (ADR 10146).
+#[test]
+fn an_answer_after_an_undo_keeps_the_undone_work() {
+    let mut open = Watched::asking("", "ask cleared");
+    open.fill("name", "typed");
+    open.commit("name");
+    open.press_reset();
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    open.answer();
+    assert_eq!(open.value("other"), "cleared");
+    open.send(Command::Redo);
+    assert_eq!(open.value("name"), "typed", "the undone work comes back");
+    assert_eq!(open.value("other"), "cleared", "beside what the answer did");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    assert_eq!(open.value("other"), "cleared");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    open.is(false, "every step undone");
+}
+
+/// The same for the scripts a person allows after an undo.
+#[test]
+fn scripts_allowed_after_an_undo_keep_the_undone_work() {
+    // With every entry undone, and with one still standing before the undone one.
+    for standing in [None, Some("typed")] {
+        let mut open = Watched::open_with(
+            Scripting::Ask(Arc::new(Setters)),
+            "/OpenAction << /S /JavaScript /JS (opened) >>",
+            "",
+        );
+        open.send(Command::Presented);
+        for value in standing.into_iter().chain(["later"]) {
+            open.fill("name", value);
+            open.commit("name");
+        }
+        open.send(Command::Undo);
+        open.send(Command::AnswerScripts {
+            document: DOCUMENT,
+            proceed: true,
+        });
+        assert_eq!(open.value("other"), "opened");
+        open.send(Command::Redo);
+        assert_eq!(open.value("name"), "later");
+        assert_eq!(open.value("other"), "opened");
+        open.send(Command::Undo);
+        assert_eq!(open.value("name"), standing.unwrap_or("stated"));
+        assert_eq!(open.value("other"), "opened");
+    }
+}
+
+/// Two acts' questions, one waiting behind the other: each answer's work goes with the act whose
+/// script put its question, and never with the last thing the person did (ADR 10146).
+#[test]
+fn two_acts_questions_are_undone_apart() {
+    let mut open = Watched::asking(
+        "/AA << /V << /S /JavaScript /JS (ask seen) >> >>",
+        "ask cleared",
+    );
+    open.press_reset();
+    open.fill("name", "typed");
+    open.commit("name");
+    open.answer();
+    assert_eq!(
+        open.value("other"),
+        "cleared",
+        "the press's question is first"
+    );
+    open.answer();
+    assert_eq!(open.value("other"), "seen");
+
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "cleared");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    assert_eq!(
+        open.value("name"),
+        "typed",
+        "the commit stands without them"
+    );
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    open.is(false, "every step undone");
+}
+
+/// Two servers' answers held by one print are two steps, as they are where no print holds them.
+#[test]
+fn two_imports_a_print_held_are_two_steps() {
+    let mut open = Watched::open();
+    open.send(Command::Print(Printing::Start(Sheet {
+        media: None,
+        scale: 1.0,
+        page_scale: 1.0,
+    })));
+    open.import(FIELDS);
+    open.import("/Fields [<< /T (other) /V (again) >>]");
+    open.send(Command::Print(Printing::Finish));
+    assert_eq!(open.value("other"), "again");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "imported");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+}
+
+/// A field typed into and never left is committed by a value given to another, as its own step: one
+/// undo takes the second field's value back and leaves the typing, committed (ADR 10146).
+#[test]
+fn an_undo_of_another_field_s_value_leaves_the_typing_before_it() {
+    let mut open = Watched::open();
+    open.fill("name", "typed");
+    open.fill("other", "later");
+    // The press that moves the focus comes behind the value, as a click on a box has them.
+    open.commit("name");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    assert_eq!(open.value("name"), "typed");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+    open.is(false, "every step undone");
+}
+
+/// The reset-form button pressed from the keyboard while a field is typed into: the typing is
+/// committed first and is its own step, so one undo brings it back (ADR 10147).
+#[test]
+fn an_undo_of_a_reset_pressed_by_a_key_brings_the_typing_back() {
+    let mut open = Watched::open();
+    open.click_name();
+    open.fill("name", "typed");
+    open.send(Command::Activate(pdf_syntax::ObjectId::new(6, 0)));
+    assert_eq!(open.value("name"), "default");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "typed");
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated");
+}
+
+/// An undo does the commits before it again, and a script of one of them puts its question again.
+/// The answer is that commit's, as the first was: it adds no step and gives up no undone work.
+#[test]
+fn a_question_an_undo_puts_again_belongs_to_the_commit_it_repeats() {
+    let mut open = Watched::asking("/AA << /V << /S /JavaScript /JS (ask seen) >> >>", "x");
+    open.fill("name", "typed");
+    open.commit("name");
+    open.fill("other", "later");
+    open.commit("other");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "", "nobody has answered");
+    open.answer();
+    open.answer();
+    assert_eq!(open.value("other"), "seen");
+    open.send(Command::Redo);
+    assert_eq!(open.value("other"), "later", "the undone work comes back");
+    open.send(Command::Undo);
+    open.send(Command::Undo);
+    assert_eq!(open.value("name"), "stated", "the answer added no step");
+    assert_eq!(open.value("other"), "");
+    open.is(false, "every step undone");
+}
+
+/// Two decisions meet here. A page of a second file is one step with its form, and what was undone
+/// is given up where one is added, because its objects take numbers (ADR 10082). An answer is put in
+/// where the person stands and gives up nothing (ADR 10146): it sets values and takes no number, so
+/// the page behind it comes back with the field a person filled in it.
+#[test]
+fn an_answer_between_an_undo_and_a_redo_keeps_an_added_page_and_its_typing() {
+    let mut open = Watched::asking("", "ask cleared");
+    open.press_reset();
+    open.import_the_page("");
+    open.send(Command::GoTo(PageTarget::Last));
+    open.fill("order", "typed");
+    open.send(Command::Undo);
+    assert_eq!(open.value("order"), "stated");
+    open.send(Command::Undo);
+    assert_eq!(open.pages(), 1, "the page and its form are one step");
+
+    open.answer();
+    assert_eq!(open.value("other"), "cleared", "the press's question");
+
+    open.send(Command::Redo);
+    assert_eq!(open.pages(), 2);
+    assert_eq!(open.value_on(PageTarget::Last, "order"), "stated");
+    open.send(Command::Redo);
+    assert_eq!(open.value("order"), "typed");
+    assert_eq!(open.value_on(PageTarget::First, "other"), "cleared");
+
+    for _ in 0..2 {
+        open.send(Command::Undo);
+    }
+    assert_eq!(open.pages(), 1);
+    assert_eq!(open.value("other"), "cleared", "the answer is under both");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    open.is(false, "every step undone");
+}
+
+/// The same where the question is the added field's own, put at its commit: the answer finds the
+/// field's page undone and moves what the script named and nothing else, and the redo that does the
+/// commit again puts the question again, whose answer is the commit's.
+#[test]
+fn an_answer_for_an_added_field_whose_page_was_undone_brings_no_page_back() {
+    let mut open = Watched::asking("", "x");
+    open.import_the_page("/AA << /V << /S /JavaScript /JS (ask seen) >> >>");
+    open.send(Command::GoTo(PageTarget::Last));
+    open.fill("order", "typed");
+    open.commit("order");
+    open.send(Command::Undo);
+    open.send(Command::Undo);
+    assert_eq!(open.pages(), 1);
+
+    open.answer();
+    assert_eq!(open.pages(), 1, "an answer adds no page");
+    assert_eq!(open.value("other"), "seen");
+
+    open.send(Command::Redo);
+    open.send(Command::Redo);
+    assert_eq!(open.pages(), 2);
+    assert_eq!(open.value_on(PageTarget::Last, "order"), "typed");
+    open.answer();
+    assert_eq!(open.value("order"), "typed");
+    for _ in 0..2 {
+        open.send(Command::Undo);
+    }
+    assert_eq!(open.pages(), 1, "the second answer is no step");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "");
+    open.is(false, "every step undone");
+}
+
+/// The question a runner put ends with the runner. The one the next puts for the same field is its
+/// own commit's, so what its answer did is undone with that commit (ADR 10146).
+#[test]
+fn a_question_ends_with_the_runner_that_put_it() {
+    let mut open = Watched::asking("/AA << /V << /S /JavaScript /JS (ask seen) >> >>", "x");
+    open.fill("name", "first");
+    open.commit("name");
+    open.send(Command::Scripts(Scripting::Off));
+    open.send(Command::Scripts(Scripting::Run(
+        Arc::new(Askers::default()),
+    )));
+    open.note("between");
+    open.fill("name", "second");
+    open.commit("name");
+    open.answer();
+    assert_eq!(open.value("other"), "seen");
+    open.send(Command::Undo);
+    assert_eq!(open.value("other"), "", "the answer is the second commit's");
+    assert_eq!(open.value("name"), "first");
 }

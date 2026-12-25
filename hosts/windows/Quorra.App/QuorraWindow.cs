@@ -904,7 +904,8 @@ internal sealed unsafe partial class QuorraWindow : IDisposable
     internal void OpenFailed(string handed, string why) =>
         Library.Check("quorra_window_open_failed", Native.quorra_window_open_failed(handle, handed, why));
 
-    /// <summary>A check box's or radio button's widget clicked towards <paramref name="on"/>.</summary>
+    /// <summary>A check box's or radio button's widget clicked towards <paramref name="on"/>: its value and
+    /// what turning it does, so no <see cref="Activate"/> goes with it (ADR 10147).</summary>
     internal void ToggleField(uint number, ushort generation, bool on) =>
         Library.Check("quorra_window_toggle_field", Native.quorra_window_toggle_field(handle, number, generation, on));
 

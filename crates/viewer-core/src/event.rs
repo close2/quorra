@@ -191,6 +191,16 @@ pub enum Event {
         /// Whether anything is unsaved.
         dirty: bool,
     },
+    /// An [`Undo`](crate::Command::Undo) or a [`Redo`](crate::Command::Redo) that crossed no edit of
+    /// a person's: it took back or gave back what the document did to its own fields, or there was
+    /// nothing to undo.
+    ///
+    /// For a host that keeps its person's edits to make them again elsewhere: an undo of a button's
+    /// reset counted among them would take back an edit instead (ADR 10167).
+    PassedNoEdit {
+        /// Which document.
+        document: DocumentId,
+    },
     /// The document, with §7.5.6's update appended. Write it somewhere.
     ///
     /// The whole file, for a document held in memory: it has no file of its own for a host to copy.

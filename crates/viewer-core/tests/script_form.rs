@@ -999,6 +999,46 @@ fn the_pointer_crossing_a_widget_runs_the_mouse_enter_and_mouse_exit_of_its_fiel
     }
 }
 
+/// A widget activated without a pointer is pressed and released (ADR 10108), so its field hears what
+/// XFA 3.3 pages 391 and 392 have a pointer raise on the way in, at the button and on the way out:
+/// each event alone writes its field, and with all of them the last is the way out. At `off` none runs.
+#[test]
+fn an_activated_widget_raises_the_pointer_events_of_its_field() {
+    let events = ["mouseEnter", "mouseDown", "mouseUp", "click", "mouseExit"];
+    let stating = |stated: &[(&str, u32)]| {
+        let event = |(activity, value): &(&str, u32)| {
+            format!("<event activity=\"{activity}\"><script>{value}</script></event>")
+        };
+        stated.iter().map(event).collect::<Vec<_>>().concat()
+    };
+    let activated = |scripting: Scripting, stated: &str| {
+        let fields = format!(
+            "<field name=\"Units\"><ui><textEdit/></ui><value><text/></value>{stated}</field>\
+             <field name=\"Total\"><ui><textEdit/></ui><value><text/></value></field>"
+        );
+        let mut viewer = opened_on(scripting, hybrid(&fields, "<Units/><Total/>"));
+        viewer.handle(Command::Presented).for_each(drop);
+        let Answer::Fields(fields) = viewer.query(Query::Fields) else {
+            panic!("the page's fields are answered");
+        };
+        let widget = fields
+            .iter()
+            .find(|field| field.name.qualified.to_string().contains("Units"))
+            .and_then(|field| field.widgets.first())
+            .expect("Units has a widget")
+            .annotation;
+        viewer.handle(Command::Activate(widget)).for_each(drop);
+        value(&viewer, "Units")
+    };
+    let run = || Scripting::Run(Arc::new(Calculators::default()));
+    for event in events {
+        assert_eq!(activated(run(), &stating(&[(event, 7)])), "7", "{event}");
+        assert_eq!(activated(Scripting::Off, &stating(&[(event, 7)])), "");
+    }
+    let all: Vec<(&str, u32)> = events.into_iter().zip(1..).collect();
+    assert_eq!(activated(run(), &stating(&all)), "5", "the way out is last");
+}
+
 /// XFA 3.3 page 388: the Form DOM's `ready` runs once the form is shown, which is the open
 /// sequence's end, and the Layout DOM's `ready` "when the layout is complete but rendering has
 /// not yet begun", which for a static form's layout, the pages the file holds, is the same end

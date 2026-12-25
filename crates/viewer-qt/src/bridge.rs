@@ -893,6 +893,16 @@ pub mod ffi {
         fn key_at(self: &mut Host, code: u32, shift: bool, ctrl: bool, place: u8, position: u32);
         /// The pointer moved or a button changed: 0 moved, 1 pressed, 2 dragged, 3 released.
         fn pointer(self: &mut Host, x: f32, y: f32, action: u8);
+        /// The same over the control placed at `index`, and whether the point is `within` it, which a
+        /// release need not be.
+        fn pointer_on_control(
+            self: &mut Host,
+            index: usize,
+            x: f32,
+            y: f32,
+            action: u8,
+            within: bool,
+        );
         /// What the keyboard holds, read by the window before each pointer message it sends: a
         /// script reads Shift and Control at the event the pointer raises (ADR 1771), and whether
         /// an arrow key is making a choice control's selection, which the window says around the

@@ -311,6 +311,9 @@ impl Events {
                 "the files of document {} or of its page in view changed; read the panel again",
                 document.0
             ),
+            Event::PassedNoEdit { .. } => {
+                "the undo or the redo crossed no edit of the person's".to_owned()
+            }
             Event::LayersChanged { document } => {
                 format!(
                     "the layers of document {} changed; read the panel again",
@@ -441,6 +444,7 @@ impl Events {
             | Event::Warned { document, .. }
             | Event::AttachmentsChanged { document }
             | Event::LayersChanged { document }
+            | Event::PassedNoEdit { document }
             | Event::Submit { document, .. }
             | Event::Copied { document, .. }
             | Event::Printing { document, .. }

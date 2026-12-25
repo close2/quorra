@@ -57,7 +57,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new message fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_EVENT_KIND_COUNT 38u
+#define QUORRA_EVENT_KIND_COUNT 39u
 
 /* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
  *
@@ -197,6 +197,11 @@ extern "C" {
  * quorra_event_appended gives (ADR 10158). A document opened with quorra_open is bytes the viewer
  * holds, and its save is a SAVED; a quorra_window writes its own saves. */
 #define QUORRA_EVENT_APPENDED 37u
+
+/* An undo or a redo took back or gave back what the document did to its own fields, or nothing: no
+ * edit of the person's was crossed. A caller that keeps the person's edits to make them again in
+ * another viewer leaves that undo out (ADR 10167). */
+#define QUORRA_EVENT_PASSED_NO_EDIT 38u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
 #define QUORRA_POINTER_MOVED     0u
@@ -1063,7 +1068,16 @@ int32_t quorra_find_start(quorra_viewer *viewer, const char *needle, int32_t bac
 int32_t quorra_find_continue(quorra_viewer *viewer, quorra_events **events);
 int32_t quorra_find_stop(quorra_viewer *viewer, quorra_events **events);
 
-/* §12.3.3: activates an object shown outside the page — an outline row. */
+/* §12.3.3: activates an object shown outside the page — an outline row — or a widget on it that no
+ * pointer pressed: a push button's key or your own control's click.
+ *
+ * A WIDGET IS PRESSED AND RELEASED (ADR 10108), so it does all a click on it does. The widget that
+ * had the focus commits what was typed there and loses it, which is a step of its own to undo; then
+ * Table 197's /E, /D, /Fo, /A or /U, and /X run, the first and the last only where the pointer is
+ * not over it already; and the widget has the focus. A widget that is hidden or read-only does
+ * nothing, and a QUORRA_EVENT_REPORTED says which field and why. A check box or a radio button
+ * gets no value from this: set it first, and where that asked the reader, or was refused, what
+ * turning the box does waits for the answer, or is not done, with it (ADR 10147). */
 int32_t quorra_activate(quorra_viewer *viewer, uint32_t number, uint16_t generation,
                       quorra_events **events);
 
@@ -2901,7 +2915,16 @@ int32_t quorra_window_controls_measured(quorra_window *window, const int32_t *si
 /* What a person did to a row or a control. A field is named by its qualified name and must have a
  * widget on the page shown (QUORRA_NO_ANSWER otherwise); a check box or radio button by its
  * widget annotation (QUORRA_WRONG_KIND for any other). A refusal the document's flags state is a
- * SAID record, not a status. */
+ * SAID record, not a status.
+ *
+ * quorra_window_activate performs an outline item's or a thread's row, or what the page's
+ * annotation of that number does when it is clicked: a push button's actions, a link's. It gives a
+ * field no value. A widget that is read-only or hidden does nothing, and a SAID record names its
+ * field and why.
+ *
+ * quorra_window_toggle_field turns a box and performs its actions, as one step of the undo and as
+ * one question where the reader is asked before a form is filled in: a box that is not turned
+ * performs nothing. Send no quorra_window_activate beside it (ADR 10147). */
 int32_t quorra_window_activate(quorra_window *window, uint32_t number, uint16_t generation);
 int32_t quorra_window_set_field_text(quorra_window *window, const char *field, const char *text);
 int32_t quorra_window_set_field_options(quorra_window *window, const char *field,

@@ -251,18 +251,19 @@ impl Host {
                 // check box or a radio button *is*.** This host delegates the widget's appearance
                 // and a real `GtkCheckButton` is what a person's click lands on, so a synthetic
                 // press at a page coordinate goes past it to the page underneath; the value is
-                // therefore given to the field directly, which is the same `Edit::SetField` the
-                // control's own callback sends and is decided by the same function (ADR 0630).
+                // therefore given to the field directly, by the same `Edit::Turn` the control's own
+                // callback sends, decided by the same function (ADRs 0630, 10147).
                 Act::Click { at } => {
-                    self.click_page(at);
-                    self.dispatch(Command::Pointer {
-                        at,
-                        action: PointerAction::Pressed,
-                    });
-                    self.dispatch(Command::Pointer {
-                        at,
-                        action: PointerAction::Released,
-                    });
+                    if !self.click_page(at) {
+                        self.dispatch(Command::Pointer {
+                            at,
+                            action: PointerAction::Pressed,
+                        });
+                        self.dispatch(Command::Pointer {
+                            at,
+                            action: PointerAction::Released,
+                        });
+                    }
                 }
                 // A press puts the anchor down and a drag carries it to the other end, which is
                 // what a person's drag sends. A caret is the degenerate case where the two points
@@ -298,14 +299,16 @@ impl Host {
     /// technology's `Action.DoAction` names a §14.8.4.7.2 `Form` element, which
     /// [`viewer_accessibility::Act::Click`] resolves to a *point on the page* — and a point on the
     /// page is under the control rather than on it. So the value goes to the field directly, which
-    /// is the same [`viewer_core::Edit::SetField`] the control's own callback sends, decided by the
+    /// is the same [`viewer_core::Edit::Turn`] the control's own callback sends, decided by the
     /// same [`viewer_host::clicked`] so that the two cannot become different clicks. The control
     /// then follows the field, because `Host::place_fields` writes a toggle's state back on the
     /// frame the edit causes.
     ///
     /// **The match is exhaustive in all three windows**, which is what makes a case added to
     /// [`viewer_host::Clicked`] a compile error in three places rather than a silent no-op in two.
-    fn click_page(&mut self, at: (f32, f32)) {
+    ///
+    /// Answers whether the click turned a button, whose edit does what a press and a release do.
+    fn click_page(&mut self, at: (f32, f32)) -> bool {
         let clicked = viewer_host::clicked(&self.state.viewer, at);
         if let Some(said) = clicked.note() {
             self.state
@@ -318,15 +321,19 @@ impl Host {
                 name,
                 value,
                 entered,
+                annotation,
             } => {
                 self.state.trace.say(
                     Topic::Access,
                     format_args!("setting the field {} to {value}", name.shown()),
                 );
-                self.dispatch(Command::Edit(viewer_core::Edit::SetField {
-                    field: name.qualified,
-                    value: entered,
-                }));
+                self.dispatch(viewer_host::form::turned(
+                    annotation,
+                    name.qualified,
+                    entered,
+                    None,
+                ));
+                return true;
             }
             viewer_host::Clicked::Aimed { name, annotation } => self.aim(&name, annotation),
             // Said above, or the pointer's: §12.6.3's triggers and §12.5.5's appearance are what
@@ -338,6 +345,7 @@ impl Host {
             | viewer_host::Clicked::Pointed { .. }
             | viewer_host::Clicked::Page => {}
         }
+        false
     }
 
     /// Brings a rectangle of the page into the viewport, which is AT-SPI's `Component.ScrollTo`.

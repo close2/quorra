@@ -237,18 +237,19 @@ impl Host {
                 // check box or a radio button *is*.** A real `QCheckBox` is what a person's click
                 // lands on and a synthetic press at a page coordinate goes past it to the page
                 // underneath, so the value is given to the field directly: the same
-                // `Edit::SetField` `Host::toggle_control` sends, decided by the same function
-                // (ADR 0630).
+                // `Edit::Turn` `Host::toggle_control` sends, decided by the same function (ADRs 0630,
+                // 10147).
                 Act::Click { at } => {
-                    self.click_page(at);
-                    self.dispatch(Command::Pointer {
-                        at,
-                        action: PointerAction::Pressed,
-                    });
-                    self.dispatch(Command::Pointer {
-                        at,
-                        action: PointerAction::Released,
-                    });
+                    if !self.click_page(at) {
+                        self.dispatch(Command::Pointer {
+                            at,
+                            action: PointerAction::Pressed,
+                        });
+                        self.dispatch(Command::Pointer {
+                            at,
+                            action: PointerAction::Released,
+                        });
+                    }
                 }
                 // A press puts the anchor down and a drag carries it to the other end. A caret is
                 // the degenerate case where the two points are equal, and the drag is then not
@@ -290,7 +291,9 @@ impl Host {
     ///
     /// **The match is exhaustive in all three windows**, which is what makes a case added to
     /// [`viewer_host::Clicked`] a compile error in three places rather than a silent no-op in two.
-    fn click_page(&mut self, at: (f32, f32)) {
+    ///
+    /// Answers whether the click turned a button, whose edit does what a press and a release do.
+    fn click_page(&mut self, at: (f32, f32)) -> bool {
         let clicked = viewer_host::clicked(&self.state.viewer, at);
         if let Some(said) = clicked.note() {
             self.state
@@ -307,15 +310,19 @@ impl Host {
                 name,
                 value,
                 entered,
+                annotation,
             } => {
                 self.state.trace.say(
                     Topic::Access,
                     format_args!("setting the field {} to {value}", name.shown()),
                 );
-                self.dispatch(Command::Edit(viewer_core::Edit::SetField {
-                    field: name.qualified,
-                    value: entered,
-                }));
+                self.dispatch(viewer_host::form::turned(
+                    annotation,
+                    name.qualified,
+                    entered,
+                    None,
+                ));
+                return true;
             }
             viewer_host::Clicked::Aimed { name, annotation } => {
                 // §12.7.5.3's text field or §12.7.5.4's choice: the keyboard goes to the control
@@ -336,6 +343,7 @@ impl Host {
             | viewer_host::Clicked::Pointed { .. }
             | viewer_host::Clicked::Page => {}
         }
+        false
     }
 
     /// Brings a rectangle of the page into the viewport, which is AT-SPI's `Component.ScrollTo`.

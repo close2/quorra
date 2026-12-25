@@ -763,11 +763,11 @@ pub fn read_ahead_stopped(page: usize) -> String {
 /// Whether a command may bring a page on whose read [`Viewer::read_out`] hands out: a turn; a
 /// tick, inside which §12.4.4.1's `/Dur` and §12.4.4.2's navigation node advance the page (ADR
 /// 2360); and every command that can follow a destination (§12.3.2) to a page — an annotation,
-/// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a find that
-/// lands on its hit, and a step along the history of views (ADR 8342); and every command that
-/// can [`uncover`](uncovers) an unread page beside a read one (ADR 8365). A window handles one with
-/// its read left to it ([`Viewer::handle_unread`]) and waits a second one behind a read that is
-/// out.
+/// outline item or thread bead activated (§12.6.4.2's `GoTo` among its actions), a box turned with
+/// what it does (ADR 10147), a find that lands on its hit, and a step along the history of views
+/// (ADR 8342); and every command that can [`uncover`](uncovers) an unread page beside a read one
+/// (ADR 8365). A window handles one with its read left to it ([`Viewer::handle_unread`]) and waits
+/// a second one behind a read that is out.
 #[must_use]
 pub fn may_turn(command: &Command) -> bool {
     uncovers(command)
@@ -776,6 +776,7 @@ pub fn may_turn(command: &Command) -> bool {
             Command::GoTo(_)
                 | Command::Tick { .. }
                 | Command::Activate(_)
+                | Command::Edit(viewer_core::Edit::Turn { .. })
                 | Command::Find(_)
                 | Command::History(_)
         )
@@ -996,6 +997,17 @@ mod tests {
         let link = Command::Activate(pdf_syntax::ObjectId::new(5, 0));
         assert!(may_turn(&link));
         assert!(!turns_whatever_it_meets(&link));
+        let turned_box = Command::Edit(viewer_core::Edit::Turn {
+            widget: pdf_syntax::ObjectId::new(5, 0),
+            field: pdf_model::view::QualifiedName::root("box"),
+            value: viewer_core::Entered::Cleared,
+            at: None,
+        });
+        assert!(
+            may_turn(&turned_box),
+            "it performs its actions as a link does"
+        );
+        assert!(!turns_whatever_it_meets(&turned_box));
         let mut viewer = Viewer::new(300, 200, 1.0);
         let _ = viewer
             .handle(Command::Open {

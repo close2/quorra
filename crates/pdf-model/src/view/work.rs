@@ -131,6 +131,7 @@ impl ViewState {
             allocated: _,
             uncommitted: _,
             script_reports: _,
+            left_out: _,
             sequence_budget: _,
             sequences_stopped: _,
             runner: _,

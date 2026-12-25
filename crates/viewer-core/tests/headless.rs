@@ -2448,13 +2448,15 @@ fn a_field_is_typed_into_undone_and_redone() {
         "{events:?}"
     );
 
-    // And an undo past the beginning, or a redo past the end, changes nothing.
+    // And an undo past the beginning, or a redo past the end, changes nothing, and says so to the
+    // window that keeps the edits (ADR 10167).
     viewer.handle(Command::Undo).for_each(drop);
     let quiet: Vec<_> = viewer.handle(Command::Undo).collect();
-    assert!(quiet.is_empty(), "{quiet:?}");
+    let nothing = |said: &[Event]| matches!(said, [Event::PassedNoEdit { .. }]);
+    assert!(nothing(&quiet), "{quiet:?}");
     viewer.handle(Command::Redo).for_each(drop);
     let quiet: Vec<_> = viewer.handle(Command::Redo).collect();
-    assert!(quiet.is_empty(), "{quiet:?}");
+    assert!(nothing(&quiet), "{quiet:?}");
 }
 
 /// A save writes what the log holds, so nothing is unsaved until the next edit.

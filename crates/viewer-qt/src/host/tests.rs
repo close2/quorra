@@ -22,6 +22,7 @@ mod replaced_file;
 mod runs_and_replaces;
 mod shown_here;
 mod trusted_lists_shift_t;
+mod turned_controls;
 mod two_questions;
 mod window_checks;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).

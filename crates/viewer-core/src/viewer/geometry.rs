@@ -84,8 +84,14 @@ impl Viewer {
     /// host: the origin, the magnification and the y flip are exactly the arithmetic that is easy
     /// to get wrong (ADR 0118), and a ring drawn from a host's own guess at it would be that
     /// defect again one crate over.
+    ///
+    /// **`None` where the focused annotation is not there for a person any more**: a script or a
+    /// layer may hide the widget the focus is on, and a key pressed then would turn, choose in or
+    /// activate what nobody can see (ADR 10110).
     pub(super) fn focus_quad(&self, open: &Open) -> Option<(ObjectId, [f32; 8])> {
-        let object = open.focus?;
+        let object = open.focus.filter(|object| {
+            pdf_model::view::annotation_present(&open.document, *object, &open.view)
+        })?;
         Some((object, self.shown_quad(open, object)?))
     }
 

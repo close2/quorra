@@ -20,7 +20,7 @@
 
 use pdf_model::view::Entered;
 use pdf_syntax::ObjectId;
-use viewer_core::{Answer, Command, Edit, FormField, Query};
+use viewer_core::{Answer, Command, FormField, Query};
 use viewer_host::form::{Built, Remake, remake};
 use viewer_host::native_window::NativeWindow;
 
@@ -90,7 +90,8 @@ impl Window {
     }
 
     /// Activates an object: an outline item's or a thread's row, or a push-button's widget, whose
-    /// look the producer drew and whose click is the page's (ADR 1357).
+    /// look the producer drew and whose click is the page's (ADR 1357). A widget a click would not
+    /// reach, read-only or hidden, does nothing, and that is said by its field's name (ADR 10108).
     pub fn activate(&mut self, number: u32, generation: u16) {
         if self.a_row_may_act() {
             self.dispatch(Command::Activate(ObjectId::new(number, generation)));
@@ -227,7 +228,9 @@ impl Window {
     ///
     /// The appearance-state name the value takes is the file's own, chosen by
     /// `viewer_host::toggling` for every window; a refusal it states — read-only, or a selected
-    /// radio button that `NoToggleToOff` keeps — is said, and the field is left alone.
+    /// radio button that `NoToggleToOff` keeps — is said, and the field is left alone. The value
+    /// and the widget's own actions are one edit: undone together, and asked about once
+    /// (ADR 10147).
     ///
     /// # Errors
     ///
@@ -265,10 +268,12 @@ impl Window {
             self.say(&said);
         }
         if let viewer_host::Clicked::Toggles { name, entered, .. } = clicked {
-            self.dispatch(Command::Edit(Edit::SetField {
-                field: name.qualified,
-                value: entered,
-            }));
+            self.dispatch(viewer_host::form::turned(
+                annotation,
+                name.qualified,
+                entered,
+                None,
+            ));
         }
         self.settle();
         Ok(())

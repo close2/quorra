@@ -155,6 +155,10 @@ pub enum EventKind {
     /// opened with `quorra_open` holds its document's bytes, and is answered [`Self::Saved`]; a
     /// window this library drives writes its own saves.
     Appended = 37,
+    /// [`viewer_core::Event::PassedNoEdit`] — an undo or a redo took back or gave back what the
+    /// document did to its own fields, or nothing: no edit of the person's was crossed. A caller
+    /// that keeps the person's edits to make them again elsewhere leaves that undo out (ADR 10167).
+    PassedNoEdit = 38,
 }
 
 impl EventKind {
@@ -163,7 +167,7 @@ impl EventKind {
     /// **The number a C caller checks its header against**, which is the whole of what this ABI
     /// can offer in place of a build failure. It is written out rather than counted by a macro so
     /// that adding a variant is a line a person writes beside the variant, in the same commit.
-    pub const COUNT: u32 = 38;
+    pub const COUNT: u32 = 39;
 
     /// Which kind an event is.
     ///
@@ -194,6 +198,7 @@ impl EventKind {
             Event::Warned { .. } => Self::Warned,
             Event::AttachmentsChanged { .. } => Self::AttachmentsChanged,
             Event::LayersChanged { .. } => Self::LayersChanged,
+            Event::PassedNoEdit { .. } => Self::PassedNoEdit,
             Event::Submit { .. } => Self::Submit,
             Event::Copied { .. } => Self::Copied,
             Event::Printing { .. } => Self::Printing,
@@ -260,6 +265,7 @@ impl EventKind {
             Self::FreshCopyOffered => "FreshCopyOffered\0",
             Self::FreshCopy => "FreshCopy\0",
             Self::LayersChanged => "LayersChanged\0",
+            Self::PassedNoEdit => "PassedNoEdit\0",
         }
     }
 
@@ -309,6 +315,7 @@ impl EventKind {
             35 => Self::FreshCopy,
             36 => Self::LayersChanged,
             37 => Self::Appended,
+            38 => Self::PassedNoEdit,
             _ => return None,
         })
     }

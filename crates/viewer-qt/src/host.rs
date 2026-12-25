@@ -226,6 +226,11 @@ pub struct Host {
     /// place, and over an `/F 3` picture that overflows its rectangle the wheel is the picture's
     /// (ADR 3901).
     pointer_at: Option<(f32, f32)>,
+    /// Whether the pointer message being taken is over a check box's or a radio button's control,
+    /// whose turning is what its press and its release do (ADR 10147).
+    on_a_box: bool,
+    /// Where the button came up on such a control, until the control says what it turned to.
+    clicked_at: Option<(f32, f32)>,
     /// The keys the core was last told of (ADR 1771).
     keys_told: pdf_model::view::Keys,
     /// What has changed since the C++ side last asked.
@@ -470,6 +475,8 @@ impl Host {
             popups_shown: Vec::new(),
             under: viewer_host::Under::Nothing,
             pointer_at: None,
+            on_a_box: false,
+            clicked_at: None,
             keys_told: pdf_model::view::Keys::default(),
             update: nothing_changed(),
             fresh_copy_question: viewer_host::saving::FreshCopyQuestion::default(),

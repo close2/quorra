@@ -1,7 +1,7 @@
 //! §12.7's form as the controls Qt places over the page, what a person does in them, and
 //! §12.5.1's focus among them (ADRs 0630, 1357; filed here by ADR 1908).
 
-use viewer_core::{Answer, Command, Edit, Entered, FormField, Query};
+use viewer_core::{Answer, Command, Entered, FormField, PointerAction, Query};
 use viewer_host::ControlFit;
 use viewer_host::form::{Built, ControlKind, control_kind};
 use viewer_host::trace::Topic;
@@ -222,9 +222,11 @@ impl Host {
         let Some(placed) = self.placed.get(index) else {
             return;
         };
+        let annotation = placed.annotation;
+        let at = self.clicked_at.take();
         let clicked = viewer_host::toggling(
             &placed.name,
-            placed.annotation,
+            annotation,
             placed.read_only,
             on,
             placed.no_toggle_to_off,
@@ -237,20 +239,54 @@ impl Host {
         }
         match clicked {
             viewer_host::Clicked::Toggles { name, entered, .. } => {
-                self.dispatch(Command::Edit(Edit::SetField {
-                    field: name.qualified,
-                    value: entered,
-                }));
+                self.dispatch(viewer_host::form::turned(
+                    annotation,
+                    name.qualified,
+                    entered,
+                    at,
+                ));
             }
             // A refusal leaves the field alone, and the `QAbstractButton` goes back to whatever
             // `Query::Fields` says on the next `applyUpdates` — which it does, unconditionally,
-            // for exactly this reason.
+            // for exactly this reason. It was clicked all the same, so what its press and its
+            // release do is done as a click on the page's own does it.
+            viewer_host::Clicked::Stays { .. } | viewer_host::Clicked::Unnamed { .. } => {
+                if let Some(at) = at {
+                    for action in [PointerAction::Pressed, PointerAction::Released] {
+                        self.dispatch(Command::Pointer { at, action });
+                    }
+                }
+            }
             viewer_host::Clicked::ReadOnly { .. }
-            | viewer_host::Clicked::Stays { .. }
-            | viewer_host::Clicked::Unnamed { .. }
             | viewer_host::Clicked::Pointed { .. }
             | viewer_host::Clicked::Aimed { .. }
             | viewer_host::Clicked::Page => {}
+        }
+    }
+
+    /// The pointer over the control placed at `index`, as [`Host::pointer`] takes it.
+    ///
+    /// **A check box's press and release are not told to the core**: the control says what it turned
+    /// to, and that one edit does what the two do (ADR 10147). Where the button came up `within` the
+    /// control is kept until then.
+    pub(crate) fn pointer_on_control(
+        &mut self,
+        index: usize,
+        x: f32,
+        y: f32,
+        action: u8,
+        within: bool,
+    ) {
+        self.on_a_box = self.placed.get(index).is_some_and(|placed| {
+            matches!(
+                placed.kind,
+                ControlKind::Check { .. } | ControlKind::Radio { .. }
+            )
+        });
+        self.pointer(x, y, action);
+        self.on_a_box = false;
+        if !within {
+            self.clicked_at = None;
         }
     }
 

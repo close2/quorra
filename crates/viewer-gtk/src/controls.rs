@@ -21,6 +21,46 @@ use viewer_core::{Entered, FormField, FormWidget};
 
 use viewer_host::form::{Built, Clicked, ControlKind, Remake, control_kind, remake};
 
+/// The primary button on the controls a window placed over the page, from the press to what it came to.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) enum OnAControl {
+    /// It went down on none of them, or it is up again.
+    #[default]
+    Nothing,
+    /// It is down on one, whose release the core is told however far the pointer has moved (ADR 1752).
+    Pressed,
+    /// It is down on a check box or a radio button, whose turning is what its press and its release
+    /// do, so that the core is told of neither (ADR 10147).
+    PressedABox,
+    /// It came up on that box, here in device pixels of the viewport, and the control has not said yet
+    /// what it turned to.
+    ClickedABox((f32, f32)),
+}
+
+impl OnAControl {
+    /// The button went down at `on`, the control there where there is one.
+    pub(crate) fn pressed(on: Option<&Placed>) -> Self {
+        match on {
+            None => Self::Nothing,
+            Some(placed) if placed.is_a_box() => Self::PressedABox,
+            Some(_) => Self::Pressed,
+        }
+    }
+
+    /// Whether the button is down on a control.
+    pub(crate) const fn is_down(self) -> bool {
+        matches!(self, Self::Pressed | Self::PressedABox)
+    }
+
+    /// Where the click was that turned a box, answered once.
+    pub(crate) fn clicked(&mut self) -> Option<(f32, f32)> {
+        match std::mem::take(self) {
+            Self::ClickedABox(at) => Some(at),
+            Self::Nothing | Self::Pressed | Self::PressedABox => None,
+        }
+    }
+}
+
 /// What a person did to a control, in the vocabulary the viewer takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum FieldChange {
@@ -32,6 +72,19 @@ pub(crate) enum FieldChange {
         /// The new value: characters, §12.7.5.4's chosen options, or nothing to clear it.
         value: Entered,
     },
+    /// A check box or a radio button was turned: [`viewer_host::form::turned`]'s one edit, the value
+    /// and the widget activated, as a click on the widget itself is both (ADRs 10109, 10147).
+    Turned {
+        /// The widget the control stands over.
+        annotation: ObjectId,
+        /// The qualified name, as [`Self::Set`]'s.
+        field: QualifiedName,
+        /// The on state, or nothing to clear it.
+        value: Entered,
+    },
+    /// A check box or a radio button was clicked and keeps its value: Table 229's `NoToggleToOff`,
+    /// or a widget that names no on state.
+    Stayed,
     /// [`viewer_core::Command::CommitField`]: a person finished with the text in a control —
     /// Enter in a single-line entry, or the control losing the keyboard (ADR 1592).
     Commit {
@@ -111,6 +164,14 @@ pub(crate) struct Placed {
 }
 
 impl Placed {
+    /// Whether it is a check box or a radio button.
+    const fn is_a_box(&self) -> bool {
+        matches!(
+            self.kind,
+            ControlKind::Check { .. } | ControlKind::Radio { .. }
+        )
+    }
+
     /// Whether this control and the one made in its place list other options, so that a position in
     /// one list is another option in the other.
     pub(crate) fn lists_other_options_than(&self, made: &Self) -> bool {
@@ -730,7 +791,8 @@ fn toggle(
             change(FieldChange::Said(said));
         }
         match clicked {
-            Clicked::Toggles { name, entered, .. } => change(FieldChange::Set {
+            Clicked::Toggles { name, entered, .. } => change(FieldChange::Turned {
+                annotation,
                 field: name.qualified,
                 value: entered,
             }),
@@ -746,6 +808,7 @@ fn toggle(
                 suppress.set(true);
                 button.set_active(!button.is_active());
                 suppress.set(false);
+                change(FieldChange::Stayed);
             }
         }
     });

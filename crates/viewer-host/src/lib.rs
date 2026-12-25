@@ -235,7 +235,7 @@ pub use dropping::{dropped, dropped_path};
 pub use fit::ControlFit;
 pub use form::{
     Clicked, Commit, ControlKind, Pressed, TypedPaths, clicked, commit_of, control_kind, field_at,
-    pressed, stepped, toggling,
+    pressed, stepped, toggling, turned,
 };
 pub use geometry::{bounds, covers};
 pub use gesture::{SmartZoom, pinch};

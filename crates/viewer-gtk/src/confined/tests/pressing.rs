@@ -91,7 +91,7 @@ fn a_press_on_a_control_runs_the_widget_s_down_action_through_the_worker() {
     window
         .borrow_mut()
         .pointer_through_a_control(4.0, 4.0, PointerAction::Pressed);
-    assert!(!window.borrow().pressed_a_control);
+    assert!(!window.borrow().on_a_control.is_down());
     assert_eq!(
         told(&window.borrow()),
         before,

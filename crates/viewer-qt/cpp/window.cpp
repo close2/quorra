@@ -3309,8 +3309,11 @@ void MainWindow::pointerThroughControl(QObject* watched, QEvent* event)
     const qreal scale = page_->devicePixelRatioF();
     Busy guard(busy_);
     keys();
-    host_->pointer(static_cast<float>(onPage.x() * scale), static_cast<float>(onPage.y() * scale),
-                   action);
+    const auto index = static_cast<std::size_t>(
+        std::distance(controls_.begin(), std::find(controls_.begin(), controls_.end(), control)));
+    const bool within = control->rect().contains(control->mapFromGlobal(widget->mapToGlobal(at)).toPoint());
+    host_->pointer_on_control(index, static_cast<float>(onPage.x() * scale),
+                              static_cast<float>(onPage.y() * scale), action, within);
     applyUpdates();
 }
 

@@ -9,8 +9,9 @@ use pdf_model::view::Pointer;
 use pdf_syntax::ObjectId;
 
 use super::authorizing::deliver;
-use super::editing::commit_typed;
+use super::editing::{commit, commit_typed, is_widget_of};
 use super::layout::damage;
+use super::scripts::another_act;
 use super::{DocumentId, Standing, Viewer};
 #[cfg(doc)]
 use crate::Query;
@@ -346,8 +347,17 @@ impl Viewer {
                         .filter(|over| Some(*over) != under)
                         .filter(|over| entered == Some(*over) && pressed_on == Some(*over))
                 {
-                    raised.push((annotation, Trigger::Up));
+                    // A box whose value waits for the reader's answer, or was refused, is not
+                    // turned, so what turning it does waits or is not done (ADR 10147).
+                    if !waits_for_its_value(
+                        open,
+                        annotation,
+                        crate::open::Rest::Release(point.map(|(_, at)| at)),
+                    ) {
+                        raised.push((annotation, Trigger::Up));
+                    }
                 }
+                open.refused_turn = None;
                 // §12.5.1's other half: "[w]hen the user activates the annotation by clicking it,
                 // it exhibits its associated object, such as by opening a popup window displaying
                 // a text note". A press and a release on one annotation, and the window §12.5.6.14
@@ -423,7 +433,6 @@ impl Viewer {
         blurred_by: Option<pdf_model::xfa::Exited>,
         events: &mut Vec<Event>,
     ) {
-        let runner = !matches!(self.scripting, crate::Scripting::Off);
         // A hybrid form's `exit` and `enter` events name where the focus went and where it came
         // from (XFA 3.3 page 390), which are the other half of the same move.
         let left = raised
@@ -434,6 +443,23 @@ impl Viewer {
             .iter()
             .find(|(_, event)| *event == Trigger::Focus)
             .map(|(widget, _)| *widget);
+        self.raise_between(id, raised, at, ((left, reached), blurred_by), events);
+    }
+
+    /// [`Self::raise`] where the focus's move, from the first widget to the second, is told apart
+    /// from the events: one of its two halves may be raised without the other.
+    fn raise_between(
+        &mut self,
+        id: DocumentId,
+        raised: Vec<(ObjectId, Trigger)>,
+        at: Option<(f32, f32)>,
+        (moved, blurred_by): (
+            (Option<ObjectId>, Option<ObjectId>),
+            Option<pdf_model::xfa::Exited>,
+        ),
+        events: &mut Vec<Event>,
+    ) {
+        let runner = !matches!(self.scripting, crate::Scripting::Off);
         for (annotation, event) in raised {
             let Some(open) = self.focused_mut() else {
                 return;
@@ -451,7 +477,7 @@ impl Viewer {
             // A hybrid form's events are raised at every level: where no script runs, what of
             // them is not a script is still carried out (ADR 2767).
             if matches!(event, Trigger::Blur | Trigger::Focus) {
-                form_focus(open, event, (left, reached), blurred_by);
+                form_focus(open, event, moved, blurred_by);
             }
             if event == Trigger::Down {
                 form_pointer(open, annotation, FormPointer::Down);
@@ -574,15 +600,222 @@ impl Viewer {
         self.apply(document, outcome, events);
     }
 
-    /// §12.3.3: activates an object a host is showing outside the page.
+    /// §12.3.3: activates an object a host is showing outside the page, or a widget it operates
+    /// without a pointer.
+    ///
+    /// A widget a click would not reach — hidden, or its field read-only — is not reached here
+    /// either, and that is said (ADR 10108).
     pub(super) fn activate(&mut self, object: ObjectId, events: &mut Vec<Event>) {
         let Some(id) = self.focused else { return };
         let Some(open) = self.focused_mut() else {
             return;
         };
+        if is_widget(&open.document, object) {
+            if self.out_of_reach(id, object, events) {
+                return;
+            }
+            // A host that sends a box's value and its activation apart: the level asked about the
+            // value holds for what turning the box does (ADR 10147).
+            if let Some(open) = self.focused_mut()
+                && waits_for_its_value(open, object, crate::open::Rest::Whole(None))
+            {
+                open.refused_turn = None;
+                return;
+            }
+            self.operate(id, object, None, None, events);
+            return;
+        }
         let outcome = interact::activate_object(open, object);
         self.apply(id, outcome, events);
     }
+
+    /// Whether a person may not operate `widget`, and says why where that is so: §12.5.3's flags, or
+    /// Table 227's `ReadOnly` at a level that obeys it.
+    pub(super) fn out_of_reach(
+        &self,
+        id: DocumentId,
+        widget: ObjectId,
+        events: &mut Vec<Event>,
+    ) -> bool {
+        let Some(open) = self.documents.get(&id) else {
+            return true;
+        };
+        if pdf_model::view::annotation_interacts(&open.document, widget, &open.view) {
+            return false;
+        }
+        let field = pdf_model::view::field_of_widget(&open.document, widget).map(|(name, _)| name);
+        let read_only = field
+            .as_ref()
+            .is_some_and(|field| open.view.field_read_only(&open.document, field));
+        let named = field.map_or_else(
+            || format!("the widget {} {}", widget.number, widget.generation),
+            |field| {
+                let name = pdf_model::view::field_name(&open.document, &field.to_string());
+                format!("the field {}", name.shown())
+            },
+        );
+        let why = if read_only {
+            "is read-only (Table 227), so its widget does not interact with the user"
+        } else {
+            "has a widget that is not shown here (§12.5.3), so nobody can operate it"
+        };
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![format!("{named} {why}")],
+        });
+        true
+    }
+
+    /// Presses and releases a widget that no pointer is on, `turned` being the value that pressing
+    /// it gives its field, where it gives one, and `at` where a mouse turned a control placed over it.
+    ///
+    /// **A widget is pressed and released** because that is what activating one is: Table 197's
+    /// `/D`, `/Fo` and `/U` are what a click on it raises, `/A` standing in for `/U` where it is
+    /// stated, and a producer may put a control's work in any of them (ADR 10108). §12.6.3 lets no
+    /// `/U` "occur without preceding E and D events", so `/E` comes first, and `/X` last, where the
+    /// pointer has not entered the widget already.
+    ///
+    /// The widget left commits and blurs before anything else, the press's own order (ADR 7936), as
+    /// an act of its own: with a pointer the press ends the typing and the release does the work,
+    /// and an undo of the work leaves what was typed (ADR 10146). A value no widget takes activates
+    /// nothing (ADR 10147).
+    pub(super) fn operate(
+        &mut self,
+        id: DocumentId,
+        widget: ObjectId,
+        turned: Option<crate::open::Done>,
+        at: Option<(f32, f32)>,
+        events: &mut Vec<Event>,
+    ) {
+        let viewport = self.viewport;
+        let by = Some(CommitKey::Click.into());
+        let Some(open) = self.documents.get_mut(&id) else {
+            return;
+        };
+        let had = open.focus.replace(widget);
+        let left = had.filter(|left| *left != widget);
+        let moved = (left, Some(widget));
+        if let Some(left) = left {
+            self.raise_between(id, vec![(left, Trigger::Blur)], None, (moved, by), events);
+        }
+        // What an action opened in this document's place has none of its widgets.
+        let Some(open) = self.in_front(id) else {
+            return;
+        };
+        if left.is_some() {
+            another_act(open);
+        }
+        let turns = turned.is_none_or(|done| commit(id, open, done, events));
+        let entered = open.inside == Some(widget);
+        let mut pressed = Vec::new();
+        if turns {
+            if !entered {
+                form_pointer(open, widget, FormPointer::Enter);
+                pressed.push((widget, Trigger::Enter));
+            }
+            pressed.push((widget, Trigger::Down));
+        } else {
+            events.push(Event::Reported {
+                document: id,
+                page: None,
+                notes: vec![
+                    "the button took no value, so what turning it does was not done".to_owned(),
+                ],
+            });
+        }
+        if had != Some(widget) {
+            pressed.push((widget, Trigger::Focus));
+        }
+        self.raise_between(id, pressed, at, (moved, by), events);
+        events.push(damage(viewport));
+        if !turns {
+            return;
+        }
+        let Some(open) = self.in_front(id) else {
+            return;
+        };
+        form_pointer(open, widget, FormPointer::Up);
+        let mut released = vec![(widget, Trigger::Up)];
+        if !entered {
+            released.push((widget, Trigger::Exit));
+        }
+        self.raise_between(id, released, at, (moved, by), events);
+        if !entered && let Some(open) = self.in_front(id) {
+            form_pointer(open, widget, FormPointer::Exit);
+        }
+    }
+
+    /// The document `id` where it is the one in front, on which alone an event is raised.
+    fn in_front(&mut self, id: DocumentId) -> Option<&mut Open> {
+        if self.focused == Some(id) {
+            self.documents.get_mut(&id)
+        } else {
+            None
+        }
+    }
+
+    /// What a `yes` releases of a button's turn: the value and what is left of the activation.
+    ///
+    /// Only on the document in front, as [`Self::press_granted`]'s click is, and whole or not at
+    /// all: a box turned without its action is a state its form does not provide for.
+    pub(super) fn turn_granted(
+        &mut self,
+        document: DocumentId,
+        (done, widget, rest): (crate::open::Done, ObjectId, crate::open::Rest),
+        events: &mut Vec<Event>,
+    ) {
+        if self.focused != Some(document) {
+            events.push(Event::Reported {
+                document,
+                page: None,
+                notes: vec![
+                    "the button the question was about is in a document no longer in front, so the \
+                     yes turned nothing; turn it again where it is shown"
+                        .to_owned(),
+                ],
+            });
+            return;
+        }
+        match rest {
+            crate::open::Rest::Whole(at) => {
+                self.operate(document, widget, Some(done), at, events);
+            }
+            crate::open::Rest::Release(at) => {
+                let Some(open) = self.documents.get_mut(&document) else {
+                    return;
+                };
+                if commit(document, open, done, events) {
+                    self.raise(document, vec![(widget, Trigger::Up)], at, None, events);
+                }
+            }
+        }
+    }
+}
+
+/// Whether the button `widget` was clicked and not turned: its value waits for the reader's answer,
+/// and `rest`, what is left of the click, then waits with it, or the reader's level refused it.
+fn waits_for_its_value(open: &mut Open, widget: ObjectId, rest: crate::open::Rest) -> bool {
+    use crate::open::{Done, Held};
+    let turns = button_flags(&open.document, widget).is_some_and(|flags| flags & PUSH_BUTTON == 0);
+    if !turns {
+        return false;
+    }
+    if let Some(refused) = &open.refused_turn
+        && is_widget_of(&open.document, widget, refused)
+    {
+        return true;
+    }
+    let done = match &open.asking {
+        Some(Held::Edit(done @ Done::SetField { field, .. }))
+            if is_widget_of(&open.document, widget, field) =>
+        {
+            done.clone()
+        }
+        _ => return false,
+    };
+    open.asking = Some(Held::Turn { done, widget, rest });
+    true
 }
 
 /// A hybrid form's `exit` events where the focus left `left`, and its `enter` events where it
@@ -692,11 +925,18 @@ fn form_pointer(open: &mut Open, widget: ObjectId, event: FormPointer) {
     }
 }
 
+/// Table 229 bit 17, `Pushbutton`.
+const PUSH_BUTTON: i64 = 1 << 16;
+
 /// Whether an annotation is a push button: a widget whose field states Table 229 bit 17 with a
-/// `/FT` of `Btn`, both inheritable through `/Parent` (Table 226). ADR 1370.
+/// `/FT` of `Btn` (Table 226). ADR 1370.
 fn is_push_button(document: &pdf_syntax::Document, annotation: ObjectId) -> bool {
-    /// Table 229 bit 17, `Pushbutton`.
-    const PUSH_BUTTON: i64 = 1 << 16;
+    button_flags(document, annotation).is_some_and(|flags| flags & PUSH_BUTTON != 0)
+}
+
+/// Table 227's `/Ff` of the button field an annotation is a widget of, and `None` for a widget of
+/// any other: both entries are inheritable through `/Parent` (Table 226).
+fn button_flags(document: &pdf_syntax::Document, annotation: ObjectId) -> Option<i64> {
     /// How far up `/Parent` the inheritable entries are looked for, as `pdf_model::form` bounds it.
     const DEPTH: usize = 32;
     let mut field_type: Option<bool> = None;
@@ -724,7 +964,8 @@ fn is_push_button(document: &pdf_syntax::Document, annotation: ObjectId) -> bool
         };
         node = document.get(next);
     }
-    field_type == Some(true) && flags.unwrap_or(0) & PUSH_BUTTON != 0
+    // not a repair: a field that states no `/Ff` sets no flag, Table 226's own default.
+    (field_type == Some(true)).then(|| flags.unwrap_or(0))
 }
 
 /// Whether an annotation is a widget, which is what §12.6.3's Table 197 makes `/Fo` and `/Bl`

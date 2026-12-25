@@ -31,6 +31,7 @@ pub(crate) mod kept;
 mod magnification;
 mod pages;
 
+pub(crate) use edits::Doing;
 pub(crate) use magnification::raster_extent;
 
 /// The zoom a document opens at, where its `/OpenAction` states none.
@@ -409,6 +410,9 @@ pub(crate) struct Open {
     /// what its opening set, a script's value, a reset, an import's values. A replay puts each
     /// where it stood (ADR 10051).
     pub(crate) beside: edits::Beside,
+    /// The button field whose last value the reader's level refused, so that the click it was part
+    /// of performs nothing (ADR 10147).
+    pub(crate) refused_turn: Option<pdf_model::view::QualifiedName>,
     /// What the host has been told of the unsaved mark, and is still to say of the last save.
     pub(crate) mark: UnsavedMark,
     /// What is selected: two [`Spot`]s, each a page and an offset into that page's readback.
@@ -957,8 +961,17 @@ impl Done {
         matches!(self, Self::Attach { .. } | Self::Detach { .. })
     }
 
+    /// Notes on a field's value whether it was entered past a `ReadOnly` the reader's level lifted.
+    pub(crate) fn lets_past(&mut self, read_only: bool) {
+        if let Self::SetField { past_read_only, .. } | Self::ChooseFile { past_read_only, .. } =
+            self
+        {
+            *past_read_only = read_only;
+        }
+    }
+
     /// The field whose value this entry types or fills, where it is one.
-    fn typed_into(&self) -> Option<&pdf_model::view::QualifiedName> {
+    pub(crate) fn typed_into(&self) -> Option<&pdf_model::view::QualifiedName> {
         match self {
             Self::SetField { field, .. } | Self::ChooseFile { field, .. } => Some(field),
             Self::CommitField { .. }
@@ -981,7 +994,7 @@ impl Done {
     }
 
     /// The field whose typing this entry ends, by a commit or an abandonment.
-    fn ends_typing(&self) -> Option<&pdf_model::view::QualifiedName> {
+    pub(crate) fn ends_typing(&self) -> Option<&pdf_model::view::QualifiedName> {
         match self {
             Self::CommitField { field } | Self::AbandonField { field } => Some(field),
             Self::SetField { .. }
@@ -1002,35 +1015,6 @@ impl Done {
             | Self::Acted => None,
         }
     }
-}
-
-/// Whether an undo or a redo may stop with the log's cursor at `at` (ADR 7933).
-///
-/// **Not inside a field's typing that a commit or an abandonment ended.** The typing and the entry
-/// that ends it are one step: an undo that removed [`Done::CommitField`] alone would leave the field
-/// typed and uncommitted while the focus is elsewhere, where no `/Bl` will commit it again, its
-/// format is gone, and every script write to it is refused as a write over a person's typing. Typing
-/// nothing has ended yet — the field the focus is in — keeps one step per entry, since the focus that
-/// will commit it is still there.
-pub(crate) fn steps_at(log: &[Done], at: usize) -> bool {
-    let (Some(before), Some(after)) = (
-        at.checked_sub(1).and_then(|last| log.get(last)),
-        log.get(at..),
-    ) else {
-        return true;
-    };
-    let Some(field) = before.typed_into() else {
-        return true;
-    };
-    for entry in after {
-        if entry.ends_typing() == Some(field) {
-            return false;
-        }
-        if entry.typed_into() != Some(field) {
-            return true;
-        }
-    }
-    true
 }
 
 /// The two sides of the unsaved mark a host and this crate tell each other (ADR 9527); whether the
@@ -1098,6 +1082,17 @@ pub(crate) enum Store {
     Fetched,
 }
 
+/// What is left to do of a widget's activation once its value is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Rest {
+    /// All of it: `crate::Edit::Turn`, at a point of the page's default user space where a mouse
+    /// turned the button.
+    Whole(Option<(f32, f32)>),
+    /// The release of a click whose press has been made, at a point of the page's default user
+    /// space where the pointer was on a page.
+    Release(Option<(f32, f32)>),
+}
+
 /// An operation held for `Command::Answer`, which is the *ask* level's whole state.
 ///
 /// Resolved before it is held, both ways round, for [`Done`]'s reason: what goes ahead on a `yes`
@@ -1107,6 +1102,16 @@ pub(crate) enum Store {
 pub(crate) enum Held {
     /// An edit, resolved.
     Edit(Done),
+    /// A check box or a radio button's value, with what the widget does once it is turned: neither
+    /// goes ahead without the other (ADR 10147).
+    Turn {
+        /// The value, resolved.
+        done: Done,
+        /// The widget turned.
+        widget: ObjectId,
+        /// What of the widget's activation is left to do.
+        rest: Rest,
+    },
     /// A switch of a layer Table 99's `/Locked` names, held for the reader's answer (ADR 4008).
     Layer {
         /// The optional content group.
@@ -1227,11 +1232,25 @@ pub(crate) enum Held {
 }
 
 impl Held {
+    /// An edit that waits for its answer, with the activation of the button it turns.
+    pub(crate) fn edit(done: Done, turned: Option<(ObjectId, Option<(f32, f32)>)>) -> Self {
+        match turned {
+            Some((widget, at)) => Self::Turn {
+                done,
+                widget,
+                rest: Rest::Whole(at),
+            },
+            None => Self::Edit(done),
+        }
+    }
+}
+
+impl Held {
     /// What is being asked about, in the words of [`crate::viewer`]'s refusal of a second
     /// question while this one waits (ADR 8416).
     pub(crate) const fn about(&self) -> &'static str {
         match self {
-            Self::Edit(_) => "an edit",
+            Self::Edit(_) | Self::Turn { .. } => "an edit",
             Self::Layer { .. } => "switching a locked layer",
             Self::Print(_)
             | Self::PrintFaithfully(_)
@@ -1596,6 +1615,7 @@ impl Open {
             log: Vec::new(),
             cursor: 0,
             beside: edits::Beside::default(),
+            refused_turn: None,
             mark: UnsavedMark::default(),
             selection: None,
             pending_selection: None,

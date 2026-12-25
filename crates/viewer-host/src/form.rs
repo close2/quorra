@@ -506,6 +506,8 @@ pub enum Clicked {
         value: String,
         /// The edit's value: the widget selected, or `Off` by name.
         entered: viewer_core::Entered,
+        /// The widget the click reached.
+        annotation: pdf_syntax::ObjectId,
     },
     /// Table 227 bit 1: "the field shall not be modified by the user".
     ReadOnly {
@@ -632,6 +634,7 @@ pub fn toggling(
             name: name.clone(),
             value: OFF.to_owned(),
             entered: viewer_core::Entered::Text(OFF.to_owned()),
+            annotation,
         };
     }
     let Some(state) = on_state else {
@@ -641,6 +644,7 @@ pub fn toggling(
         name: name.clone(),
         value: state.to_owned(),
         entered: viewer_core::Entered::Selected(annotation),
+        annotation,
     }
 }
 
@@ -771,9 +775,13 @@ pub enum Pressed {
         /// The widget annotation §12.5.1's focus is on.
         annotation: pdf_syntax::ObjectId,
     },
-    /// A check box or a radio button the key turned, or could not: [`toggling`]'s answer, which is
-    /// a click's.
-    Turns(Clicked),
+    /// A check box or a radio button the key turned, or could not.
+    Turns {
+        /// The widget turned, which for an arrow is the button it reached.
+        annotation: pdf_syntax::ObjectId,
+        /// [`toggling`]'s answer, which is a click's.
+        clicked: Clicked,
+    },
     /// An arrow selected one of §12.7.5.4's options.
     Selects {
         /// The field.
@@ -814,7 +822,7 @@ impl Pressed {
             Self::Activates { .. } | Self::Selects { .. } | Self::Lists { .. } | Self::Stays => {
                 None
             }
-            Self::Turns(clicked) => clicked.note(),
+            Self::Turns { clicked, .. } => clicked.note(),
             Self::ReadOnly { name } => Clicked::ReadOnly { name: name.clone() }.note(),
         }
     }
@@ -895,14 +903,17 @@ pub fn pressed(viewer: &Viewer, key: crate::Key, held: crate::Modifiers) -> Opti
                     ..
                 }
             );
-            Some(Pressed::Turns(toggling(
-                &field.name,
-                object,
-                field.read_only,
-                !widget.on,
-                no_toggle_to_off,
-                widget.on_state.as_deref(),
-            )))
+            Some(Pressed::Turns {
+                annotation: object,
+                clicked: toggling(
+                    &field.name,
+                    object,
+                    field.read_only,
+                    !widget.on,
+                    no_toggle_to_off,
+                    widget.on_state.as_deref(),
+                ),
+            })
         }
         // Table 233 bit 22: an arrow that replaced several selected options with one would lose
         // what the person chose, so a list of several is walked where its options are shown.
@@ -929,12 +940,16 @@ pub fn pressed(viewer: &Viewer, key: crate::Key, held: crate::Modifiers) -> Opti
     }
 }
 
-/// The button of a radio set an arrow selects: the one after the selected button, or before it,
-/// round the set's ends, and from the focused one where none is selected.
+/// The button of a radio set an arrow selects: the next after the selected one, or before it, that
+/// is off, round the set's ends — and from the focused one where none is selected.
 ///
 /// §12.7.5.2.4 makes the set one field and selecting "any of the buttons" deselects the others, so
 /// the arrow is a click on the button it reaches ([`toggling`]). The set walked is the buttons on
 /// the screen's pages that name an on state, which are the ones a person could click on.
+///
+/// **A button that is on already is passed over**: Table 229 bit 26 has the buttons of one value
+/// "turn on and off in unison", so the button after the selected one may be its twin, and a step on
+/// to it would select nothing new (ADR 10109).
 fn next_button(
     field: &viewer_core::FormField,
     focused: pdf_syntax::ObjectId,
@@ -945,27 +960,61 @@ fn next_button(
         .iter()
         .filter(|widget| widget.on_state.is_some())
         .collect();
-    let from = set
-        .iter()
-        .position(|widget| widget.on)
-        .or_else(|| set.iter().position(|widget| widget.annotation == focused));
-    let step = match (from, down) {
-        (None, _) => 0,
-        (Some(at), true) => at.saturating_add(1),
-        // One turn of the set less one button is one button back.
-        (Some(at), false) => at.saturating_add(set.len().saturating_sub(1)),
-    };
-    match step.checked_rem(set.len()).and_then(|at| set.get(at)) {
-        Some(widget) if !widget.on => Pressed::Turns(toggling(
-            &field.name,
-            widget.annotation,
-            field.read_only,
-            true,
-            false,
-            widget.on_state.as_deref(),
-        )),
-        _ => Pressed::Stays,
+    // Of several that are on together, the one the focus is on is where the person stands.
+    let stands = set.iter().position(|widget| widget.annotation == focused);
+    let from = stands
+        .filter(|at| set.get(*at).is_some_and(|widget| widget.on))
+        .or_else(|| set.iter().position(|widget| widget.on))
+        .or(stands);
+    let (before, after) = set.split_at(from.map_or(0, |at| at.saturating_add(1)));
+    // The whole set once, from the button after the start round to the start itself; going back is
+    // the same walk from its other end, the start left for last.
+    let mut round: Vec<_> = after.iter().chain(before).collect();
+    if !down {
+        let start = from.and(round.pop());
+        round.reverse();
+        round.extend(start);
     }
+    round
+        .into_iter()
+        .find(|widget| !widget.on)
+        .map_or(Pressed::Stays, |widget| Pressed::Turns {
+            annotation: widget.annotation,
+            clicked: toggling(
+                &field.name,
+                widget.annotation,
+                field.read_only,
+                true,
+                false,
+                widget.on_state.as_deref(),
+            ),
+        })
+}
+
+/// What a check box or a radio button turned comes to where the page itself was not pressed — a key,
+/// a control of the window's own placed over the widget, an assistive technology: the value and the
+/// widget activated, as one edit, so that the reader's level for filling in a form holds for both
+/// (ADR 10147). `at` is where the mouse button came up on such a control, in device pixels of the
+/// viewport, and nothing for the others.
+///
+/// A click is both. ISO 32000-2 §12.5.6.19 has a widget state "\[a]n action that shall be performed
+/// when the annotation is activated", and a form shows the fields that depend on a box, or
+/// calculates from it, in that action: a box turned without it leaves the page in a state its
+/// producer never provided for. The activation gives the widget §12.5.1's focus too, as the press
+/// would (ADR 10109).
+#[must_use]
+pub fn turned(
+    annotation: pdf_syntax::ObjectId,
+    field: QualifiedName,
+    entered: viewer_core::Entered,
+    at: Option<(f32, f32)>,
+) -> viewer_core::Command {
+    viewer_core::Command::Edit(viewer_core::Edit::Turn {
+        widget: annotation,
+        field,
+        value: entered,
+        at,
+    })
 }
 
 /// The option an up or down arrow selects, from `selected` among `count` options, or `None` where
@@ -1017,6 +1066,7 @@ mod tests {
                 name: named(),
                 value: "Yes".to_owned(),
                 entered: Entered::Selected(widget()),
+                annotation: widget(),
             }
         );
     }
@@ -1030,6 +1080,7 @@ mod tests {
                 name: named(),
                 value: "Off".to_owned(),
                 entered: Entered::Text("Off".to_owned()),
+                annotation: widget(),
             }
         );
     }
@@ -1052,6 +1103,7 @@ mod tests {
                 name: named(),
                 value: "1".to_owned(),
                 entered: Entered::Selected(widget()),
+                annotation: widget(),
             }
         );
     }
@@ -1095,6 +1147,7 @@ mod tests {
                 name: named(),
                 value: "Yes".to_owned(),
                 entered: Entered::Selected(widget()),
+                annotation: widget(),
             }
             .note()
             .is_none()

@@ -79,10 +79,38 @@ impl App {
     ///
     /// It is a method of its own because a mouse is no longer the only thing that clicks: an
     /// assistive technology asking `org.a11y.atspi.Action` for a click on a node reaches
-    /// [`App::act`], which sends a press and a release here. Two callers of one definition, so a
-    /// screen reader's click cannot become a *different* click from a person's by drifting from
-    /// it (ADR 0425).
+    /// [`App::act`], and [`Self::click_for_a_client`] makes a press and a release of it here. Two
+    /// callers of one definition, so a screen reader's click cannot become a *different* click from
+    /// a person's by drifting from it (ADR 0425).
     pub(crate) fn click_page(&mut self, at: (f32, f32), element: ElementState) {
+        self.click(at, element, false);
+    }
+
+    /// An assistive technology's click at a point of the page's own viewport: a press and a release,
+    /// except that a button is turned by one edit ([`App::toggle_button`]).
+    pub(crate) fn click_for_a_client(&mut self, at: (f32, f32)) {
+        self.click(at, ElementState::Pressed, true);
+        self.click(at, ElementState::Released, true);
+    }
+
+    /// One end of a click while a card is up that takes the pointer from the page. Answers whether
+    /// there is one.
+    ///
+    /// **The release of a press the page had still is the page's**: the press may be what put the
+    /// question, and what is left of the click waits with it (ADR 10147). Kept from the core, the
+    /// button would also stay down there, and the next move select text.
+    pub(crate) fn under_a_card(&mut self, element: ElementState) -> bool {
+        if !self.question.shown && self.print_panel.is_none() {
+            return false;
+        }
+        if element == ElementState::Released && self.dragging {
+            self.click_page(self.on_page(self.cursor), element);
+        }
+        true
+    }
+
+    /// [`Self::click_page`], `whole` where both ends are one act and no button is held between.
+    fn click(&mut self, at: (f32, f32), element: ElementState, whole: bool) {
         // `e`'s mode takes the press as §12.9's does: a person holding annotations has not said
         // "follow the link underneath" (ADR 8389).
         if self.arranging.is_arranging() {
@@ -133,7 +161,9 @@ impl App {
             // And §12.7.5.2's other kind of press, which takes no keyboard: a click on a check
             // box or a radio button is what *gives* it a value. Nothing happens where the press
             // was not on one.
-            self.toggle_button(at);
+            if self.toggle_button(at, whole) {
+                return;
+            }
         } else if !self.dragging {
             // The press this release pairs with went to §12.7.5.4's list, which is *over* the
             // page, so the core never saw one. Sending the release alone would be a §12.6.3
@@ -387,7 +417,7 @@ impl ApplicationHandler for App {
                 // press that reached the page behind a question about a form could press the
                 // button that asked it. The menu answers a press on one of its levels; the
                 // question is answered by its two keys.
-                if self.question.shown || self.print_panel.is_some() {
+                if self.under_a_card(element) {
                     return;
                 }
                 if self.menu.shown {

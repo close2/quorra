@@ -221,6 +221,8 @@ What the field says is read back from the core before each key in `quorra`, with
 password field answers with bullets (Table 231 bit 14), so `quorra` holds the characters itself while
 that field has the keyboard, as the toolkits' password controls do
 (`crates/viewer-ui/src/bin/quorra/typing/obscured.rs::Obscured`, ADR 9520).
+A check box or a radio button is not typed into: a toolkit's control sends the click and the value it
+brings as one `Edit::Turn`, so that one undo takes both back (ADR 10147).
 A file-select field's pathname is ordinary text while it is typed, and
 `crates/viewer-host/src/form.rs::commit_of` reads the file it names once, at the commit (ADRs 1216,
 3041) — in `quorra` at Enter and at the Tab, the press elsewhere or the page turn that takes the
@@ -334,9 +336,11 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    that an undo and a redo replay the log (ADR 1787), and marks the page stale. What the document did to
    its fields itself — its opening's scripts, a reset, an import, a timer — is no entry a person made
    and is kept beside the entry it followed, so the replay puts it back where it stood
-   (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051). An undo stops only
-   where `open.rs::steps_at` allows: a field's typing and the commit that ended it are one step, so
-   no undo leaves a field typed and uncommitted after the focus has left it (ADR 7933).
+   (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051). What a person's answer lets a script do
+   goes with the act that asked while that is the last one, and is a step of its own after it
+   (ADRs 10106, 10146). An undo stops only where `crates/viewer-core/src/open/edits.rs::steps_at`
+   allows: a field's typing and the commit that ended it are one step, so no undo leaves a field typed
+   and uncommitted after the focus has left it (ADR 7933).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks
    `fields.rs::takes` whether a field of this type can take a value of this shape from a person at
    all: a push button takes nothing, a list box takes only its own options, and a radio set with

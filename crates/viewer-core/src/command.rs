@@ -1026,7 +1026,8 @@ pub enum Command {
         /// were asked: [`Self::AnswerScripts`]' answer, given before anything asks again.
         scripts: Option<bool>,
     },
-    /// Activate an object the host is showing outside the page — §12.3.3's outline item.
+    /// Activate an object the host is showing outside the page — §12.3.3's outline item — or a
+    /// widget it operates without a pointer.
     ///
     /// The clause: "\[c]licking the text of any visible item activates the item, causing the
     /// interactive PDF processor to jump to a destination **or trigger an action** associated
@@ -1040,6 +1041,13 @@ pub enum Command {
     /// [`crate::Event::Reported`] is for what the *document* could not do, not for what a
     /// caller asked.
     ///
+    /// **A widget is pressed and released** (ADR 10108), so it does all a click on it does: the
+    /// widget that had §12.5.1's focus commits what was typed there and blurs, which is a step of
+    /// its own to undo; then Table 197's `/E`, `/D`, `/Fo`, `/A` or `/U`, and `/X` are raised, the
+    /// first and the last only where the pointer is not over it already, and the widget has the
+    /// focus. One a click would not reach, hidden or read-only, does nothing and is reported by its
+    /// field's name. A check box or a radio button is turned by [`Edit::Turn`], which activates it:
+    /// this alone gives it no value.
     Activate(ObjectId),
     /// §8.11: switch an optional content group on or off.
     ///
@@ -1319,6 +1327,34 @@ pub enum Edit {
         field: pdf_model::view::QualifiedName,
         /// The new value: characters, §12.7.5.4's chosen options, or nothing.
         value: pdf_model::view::Entered,
+    },
+    /// §12.7.5.2.3, §12.7.5.2.4: turn a check box or a radio button by a key, by a control the host
+    /// placed over the widget or for an assistive technology, and do what a click on it does.
+    ///
+    /// ISO 32000-2 §12.5.6.19 gives the widget
+    ///
+    /// > An action that shall be performed when the annotation is activated
+    ///
+    /// and a form shows the fields that depend on a box in it, so the value and the activation are
+    /// one edit: the reader's level for filling in a form is asked once for both, a value that is
+    /// refused activates nothing, and one undo takes back the box and what its action set. The
+    /// activation is [`Command::Activate`]'s, after the value (ADR 10147).
+    ///
+    /// A `widget` that is not one of `field`'s turns nothing and says nothing, a host having named
+    /// the wrong thing. A click on the page is [`Self::SetField`] and the pointer's own commands. A
+    /// click on a control placed over the widget is this edit and **no** [`Command::Pointer`] press or
+    /// release, which would do what the box does a second time.
+    Turn {
+        /// The widget turned.
+        widget: ObjectId,
+        /// §12.7.4.2's fully qualified name of its field.
+        field: pdf_model::view::QualifiedName,
+        /// The field's new value: the widget's on state, or `Off`.
+        value: pdf_model::view::Entered,
+        /// Where the mouse button came up, in device pixels of the viewport, where a mouse turned it:
+        /// Table 240's `IncludeCoordinates` sends "the coordinates of the mouse click that caused the
+        /// submit-form action".
+        at: Option<(f32, f32)>,
     },
     /// §12.5.6.10: mark up **what is selected**, in one of the clause's four ways.
     ///

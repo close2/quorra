@@ -1303,12 +1303,13 @@ pub trait NativeWindow {
             Event::Closed(document) if self.state().arrivals.is(document) => {
                 self.given_up(document);
             }
-            // Two events with nothing to do here, for two different reasons. A close drops
+            // Three events with nothing to do here, for three different reasons. A close drops
             // everything derived from the document, and the tab it had is taken down by the
             // window's own `close_document`, which asked for it; damage is what a tier-1 host
             // repaints from `Query::Frame`, and the repaint at the end of every pump has already
-            // been scheduled by the time this arrives.
-            Event::Closed(_) | Event::Damage(_) => {}
+            // been scheduled by the time this arrives; and an undo that passed no edit is for a
+            // window that keeps its edits beside its viewer, which this one does not (ADR 10167).
+            Event::Closed(_) | Event::Damage(_) | Event::PassedNoEdit { .. } => {}
             Event::PageChanged {
                 document,
                 index,

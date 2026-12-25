@@ -71,6 +71,8 @@ mod opening_panel_tests;
 mod print_losses_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod turned_controls_tests;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).
 #[cfg(test)]
 use crate::worker_programs;
@@ -538,9 +540,8 @@ pub struct Host {
     pressed_a_note: Option<pdf_syntax::ObjectId>,
     /// The keys the core was last told of (ADR 1771).
     keys_told: pdf_model::view::Keys,
-    /// Whether the press now held went down on one of §12.7's controls placed over the page, so
-    /// that the core is told of its release however far the pointer has moved (ADR 1752).
-    pressed_a_control: bool,
+    /// The primary button on §12.7's controls placed over the page.
+    on_a_control: crate::controls::OnAControl,
     /// Whether the page's drag began on such a control, and is therefore that control's press.
     dragging_a_control: bool,
     /// What the pointer was last over: §12.5.6.5's activation region, the page's text, or neither.
@@ -689,7 +690,7 @@ impl Host {
                 note_editor: None,
                 keys_told: pdf_model::view::Keys::default(),
                 pressed_a_note: None,
-                pressed_a_control: false,
+                on_a_control: crate::controls::OnAControl::default(),
                 dragging_a_control: false,
                 under: viewer_host::Under::Nothing,
                 accessibility: None,

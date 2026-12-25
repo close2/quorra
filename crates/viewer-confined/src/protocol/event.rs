@@ -87,6 +87,8 @@ mod event_kind {
     // A save of a document on disk, which crosses as what the update appends: the window opened
     // the file, so none of it crosses back (ADR 10158).
     pub(in crate::protocol) const APPENDED: u8 = 37;
+    /// An undo or a redo that crossed no edit of a person's (ADR 10167).
+    pub(in crate::protocol) const PASSED_NO_EDIT: u8 = 38;
 }
 
 /// Encodes one event.
@@ -360,6 +362,9 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
         }
         Event::AttachmentsChanged { document } => {
             writer.u8(k::ATTACHMENTS_CHANGED).document(*document);
+        }
+        Event::PassedNoEdit { document } => {
+            writer.u8(k::PASSED_NO_EDIT).document(*document);
         }
         Event::LayersChanged { document } => {
             writer.u8(k::LAYERS_CHANGED).document(*document);
@@ -755,6 +760,9 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             notes: reader.strings("a warning's notes")?,
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
+            document: reader.document(what)?,
+        },
+        k::PASSED_NO_EDIT => Event::PassedNoEdit {
             document: reader.document(what)?,
         },
         k::LAYERS_CHANGED => Event::LayersChanged {

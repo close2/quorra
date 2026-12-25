@@ -228,3 +228,96 @@ pub(super) fn one_field(name: &str) -> App {
         ],
     )
 }
+
+/// ISO 32000-2 §12.5.1 has the focus on one annotation, and the characters go to it: a field drawn
+/// over the middle of the focused one is not the one being filled in (review 3298, C05).
+#[test]
+fn a_tab_types_into_the_focused_field_and_not_the_one_over_it() {
+    let under = format!("<< {TEXT} /T (under) /Rect [20 100 220 130] >>");
+    let over = format!("<< {TEXT} /T (over) /Rect [100 105 130 125] >>");
+    let mut app = form(
+        "typing-under.pdf",
+        "4 0 R 5 0 R",
+        ("3 0 R", 1),
+        &[
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Tabs /A \
+             /Annots [4 0 R 5 0 R] >>",
+            &under,
+            &over,
+        ],
+    );
+    app.pressed(&Key::Named(NamedKey::Tab));
+    type_in(&mut app, "xy");
+    assert_eq!(value_of(&app, "under").as_deref(), Some("xy"));
+    assert_eq!(value_of(&app, "over").as_deref(), Some(""));
+    app.pressed(&Key::Named(NamedKey::Tab));
+    type_in(&mut app, "z");
+    assert_eq!(value_of(&app, "over").as_deref(), Some("z"));
+    assert_eq!(value_of(&app, "under").as_deref(), Some("xy"));
+}
+
+/// A field typed into, then a box clicked: one undo turns the box back and leaves the typing, which
+/// the click committed as the focus left the field (ADR 10146).
+#[test]
+fn an_undo_of_a_clicked_box_leaves_the_typing_before_it() {
+    let text = format!("<< {TEXT} /T (name) /Rect [20 300 220 330] >>");
+    let mut app = form(
+        "typing-then-box.pdf",
+        "4 0 R 5 0 R",
+        ("3 0 R", 1),
+        &[
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R] >>",
+            &text,
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (box) /Rect [20 200 40 220] /AS /Off \
+             /AP << /N << /Yes 6 0 R /Off 6 0 R >> >> >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream",
+        ],
+    );
+    let on = |app: &App| {
+        let Answer::Fields(fields) = app.viewer.query(Query::Fields) else {
+            panic!("the fields are answered");
+        };
+        fields
+            .iter()
+            .any(|field| field.name.qualified == "box" && field.widgets.iter().any(|one| one.on))
+    };
+    press(&mut app, 120.0, 315.0);
+    type_in(&mut app, "xy");
+    press(&mut app, 30.0, 210.0);
+    assert!(on(&app));
+    app.dispatch(Command::Undo);
+    assert!(!on(&app), "the box is turned back");
+    assert_eq!(value_of(&app, "name").as_deref(), Some("xy"));
+}
+
+/// §12.5.2 draws a page's annotations in their order, so the focused field lies on the large one
+/// before it and under the small one after it: it is on top wherever the small one is not, and the
+/// characters are its own (ADR 10111).
+#[test]
+fn a_field_between_two_others_is_typed_into_where_it_is_on_top() {
+    let large = format!("<< {TEXT} /T (large) /Rect [10 100 390 390] >>");
+    let focused = format!("<< {TEXT} /T (focused) /Rect [100 300 300 330] >>");
+    let small = format!("<< {TEXT} /T (small) /Rect [180 305 220 325] >>");
+    let mut app = form(
+        "typing-between.pdf",
+        "4 0 R 5 0 R 6 0 R",
+        ("3 0 R", 1),
+        &[
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [4 0 R 5 0 R 6 0 R] >>",
+            &large,
+            &focused,
+            &small,
+        ],
+    );
+    for _ in 0..3 {
+        app.pressed(&Key::Named(NamedKey::Tab));
+        if matches!(app.viewer.query(Query::Focus), Answer::Focus { object, .. } if object.number == 5)
+        {
+            break;
+        }
+    }
+    type_in(&mut app, "xy");
+    assert_eq!(value_of(&app, "focused").as_deref(), Some("xy"));
+    assert_eq!(value_of(&app, "large").as_deref(), Some(""));
+    assert_eq!(value_of(&app, "small").as_deref(), Some(""));
+}

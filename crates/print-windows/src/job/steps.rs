@@ -1946,7 +1946,7 @@ fn losses_of(pages: &[Box<PrintPage>]) -> Vec<Loss> {
 /// field's printed characters looked for among its own page's glyph runs inside the widget.
 ///
 /// Answered beside the losses: how many fields the runs do not hold whole because the writer drew
-/// all or part of their box as the oracle's raster. A raster has no glyph run and its text is the
+/// all or part of their text as the oracle's raster. A raster has no glyph run and its text is the
 /// oracle's own drawing of it, so what the runs are short of is on the paper all the same, and
 /// neither refusing nor passing such a field in silence would say what happened (ADR 10056).
 fn text_lost(
@@ -1959,41 +1959,94 @@ fn text_lost(
     let mut losses = Vec::new();
     let mut drawn = 0usize;
     for (index, (page, back)) in pages.iter().zip(&read).enumerate() {
-        let (in_a_raster, in_runs): (Vec<_>, Vec<_>) = page
-            .fields
+        let rasters: Vec<_> = fallbacks
             .iter()
-            .filter(|field| field.is_text)
-            .map(|field| print_job::check::FieldText {
+            .filter(|fallback| fallback.page == index)
+            .collect();
+        for field in page.fields.iter().filter(|field| field.is_text) {
+            let text = print_job::check::FieldText {
                 name: &field.field,
                 printed: &field.printed,
                 area: field.area,
-            })
-            .partition(|field| {
-                fallbacks
-                    .iter()
-                    .filter(|fallback| fallback.page == index)
-                    .any(|fallback| drawn_in(fallback, field.area))
-            });
-        // A field drawn after the region that crosses it is in the runs whole, and is not counted.
-        drawn = drawn.saturating_add(print_job::check::text_kept(&back.glyphs, &in_a_raster).len());
-        for lost in print_job::check::text_kept(&back.glyphs, &in_runs) {
-            losses.push(Loss {
-                page: page.page,
-                sentence: format!(
-                    "page {}: field {:?} printed {:?}, and the package's glyph runs there read {:?}",
-                    page.page.saturating_add(1),
-                    lost.field,
-                    lost.printed,
-                    lost.read
-                ),
-            });
+            };
+            // A field drawn after the region that crosses it is in the runs whole, and is not
+            // counted.
+            for lost in print_job::check::text_kept(&back.glyphs, &[text]) {
+                if stands_in_a_raster(&page.glyphs, field, &lost.read, &rasters) {
+                    drawn = drawn.saturating_add(1);
+                    continue;
+                }
+                losses.push(Loss {
+                    page: page.page,
+                    sentence: format!(
+                        "page {}: field {:?} printed {:?}, and the package's glyph runs there read \
+                         {:?}",
+                        page.page.saturating_add(1),
+                        lost.field,
+                        lost.printed,
+                        lost.read
+                    ),
+                });
+            }
         }
     }
     Ok((losses, drawn))
 }
 
-/// Whether some of a field's box, in the list's space as the region is, is `fallback`'s raster; a
-/// field stating no box is read over the whole page, so any raster on it may hold its text.
+/// Whether what the runs' `read` is short of `field` by stands in one of `rasters`: some of the
+/// field's glyphs meet a raster, and the runs hold every one that meets none (ADR 10112).
+///
+/// The page's `glyphs` say where each of its characters was drawn. Where they do not name all of
+/// the field's — a face with no code to name a glyph by — a missing character has no known place,
+/// and a raster over any of the field's box may hold it.
+fn stands_in_a_raster(
+    glyphs: &[pdf_render::GlyphMark],
+    field: &pdf_model::printed::FieldOnPaper,
+    read: &str,
+    rasters: &[&print_job::xps::Fallback],
+) -> bool {
+    /// The slack [`print_job::check::text_kept`] allows a centre.
+    const SLACK: f32 = 0.01;
+    let compact = |text: &str| -> String { text.chars().filter(|c| !c.is_whitespace()).collect() };
+    let (mut named, mut outside) = (String::new(), String::new());
+    let mut within = false;
+    for glyph in glyphs {
+        let Some(hull) = glyph.outline.hull() else {
+            continue;
+        };
+        let place = hull.mapped(glyph.transform);
+        let centre = [
+            f32::midpoint(place.min.x, place.max.x),
+            f32::midpoint(place.min.y, place.max.y),
+        ];
+        if !field.area.is_none_or(|[x0, y0, x1, y1]| {
+            (x0 - SLACK..=x1 + SLACK).contains(&centre[0])
+                && (y0 - SLACK..=y1 + SLACK).contains(&centre[1])
+        }) {
+            continue;
+        }
+        named.push_str(&glyph.text);
+        let marked = [place.min.x, place.min.y, place.max.x, place.max.y];
+        if rasters.iter().any(|raster| drawn_in(raster, Some(marked))) {
+            within = true;
+        } else {
+            outside.push_str(&glyph.text);
+        }
+    }
+    if compact(&named) != compact(&field.printed) {
+        return rasters.iter().any(|raster| drawn_in(raster, field.area));
+    }
+    // The runs keep the page's order, so what stands outside every raster is in them in its own.
+    let read = compact(read);
+    let mut read = read.chars();
+    within
+        && compact(&outside)
+            .chars()
+            .all(|wanted| read.any(|held| held == wanted))
+}
+
+/// Whether some of a box, in the list's space as the region is, is `fallback`'s raster; a field
+/// stating no box is read over the whole page, so any raster on it may hold its text.
 fn drawn_in(fallback: &print_job::xps::Fallback, area: Option<[f32; 4]>) -> bool {
     let rect = fallback.rect;
     fallback.whole_page
@@ -2416,6 +2469,41 @@ mod tests {
             .collect();
         settle(&mut viewer, events);
         viewer
+    }
+
+    /// Only the picture a character was drawn in excuses the runs of it: a raster beside a field's
+    /// text, or over a part of it, leaves the rest to be found, and none of these fields is in the
+    /// package's runs, which hold no text at all (ADR 10112).
+    #[test]
+    fn a_raster_excuses_the_characters_it_holds_and_no_others() {
+        let mut viewer = asking_viewer(fixtures::filled_form_on(""));
+        let mut record = Record::new();
+        assert!(start(&mut viewer, 72.0, Mode::Dialog, &mut record).is_ok());
+        let Answer::PrintPage(page) = viewer.query(Query::PrintPage(0)) else {
+            panic!("the page is read for paper");
+        };
+        let pages = [page];
+        // The first field's box is [72 680 372 710], and its text ends well before the middle.
+        let judged = |x0: f32, x1: f32| {
+            let raster = print_job::xps::Fallback {
+                page: 0,
+                rect: pdf_render::Rect::from_corners(
+                    pdf_render::Point::new(x0, 675.0),
+                    pdf_render::Point::new(x1, 715.0),
+                ),
+                construct: print_job::xps::Construct::Asked,
+                whole_page: false,
+                pixels: 1,
+                bytes: 1,
+                bands: 1,
+            };
+            let (lost, drawn) = text_lost(&translucent_package(), &pages, &[raster])
+                .unwrap_or_else(|error| panic!("the package reads back: {error}"));
+            (lost.len(), drawn)
+        };
+        assert_eq!(judged(365.0, 380.0), (3, 0), "beside the text");
+        assert_eq!(judged(60.0, 84.0), (3, 0), "over its first character");
+        assert_eq!(judged(60.0, 300.0), (2, 1), "over all of it");
     }
 
     /// Table 22's bit 3 at `ask` under `--choose` is held for the job's one question rather than

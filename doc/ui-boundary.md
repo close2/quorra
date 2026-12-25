@@ -101,6 +101,12 @@ What follows is why each later addition passed the test.
   choosing a cursor beside `Query::LinkAt`: the glyphs' boxes are this crate's, and a host asks at
   pointer speed. `viewer_host::Under` decides link before text for every window; C asks
   `quorra_text_at`, and the confined wire carries it as kind 39 both ways (ADR 2856).
+- **`Edit::Turn`** — a button's value and its activation in one message: the reader's level is asked
+  once for both, which two messages cannot say. It carries where a mouse turned the button, for Table
+  240's `IncludeCoordinates` (ADR 10147).
+- **`Event::PassedNoEdit`** — an undo or a redo that crossed no edit of the person's. Only the viewer
+  counts the steps a document's own actions make, and a window that keeps the edits of a confined
+  worker makes the others again (ADR 10167).
 
 #### Shapes changed and fields added
 
@@ -159,10 +165,11 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF37`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a save of a
-document on disk began to cross as the bytes its update appends, with the length and the digest of the
-file they follow, in place of the whole file (ADR 10158); it moved before that when the
+does: it is `PDFVCF38`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a
+button turned without a pointer became one edit with its activation (ADR 10147); it moved before that when a save
+of a document on disk began to cross as the bytes its update appends, with the length and the digest of the
+file they follow, in place of the whole file (ADR 10158), and before that when the
 layers gained an event that says a switch moved (ADR 9769), and before that when a question gained its
 number and an answer the number of the question it is to (ADR 9837), and before that when a
 page's structure answer gained two more bounds it says it met (ADRs 9761 and 9762), and before that when a

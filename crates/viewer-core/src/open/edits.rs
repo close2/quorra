@@ -10,14 +10,51 @@ use pdf_syntax::ObjectId;
 
 use super::{Done, Open};
 
-/// What the document did to its own fields beside the log of what a person did (ADR 10051).
-#[derive(Debug, Default)]
+/// What the document did to its own fields beside the log of what a person did (ADR 10051), and
+/// which act made each entry of the log.
+///
+/// **An act is a number.** Every command is one, and one that ends a typing before it does its own
+/// work is two. A script that puts a question ends in a later command, behind questions of other
+/// acts perhaps, and the number it was run under says whose work it did (ADR 10146).
+#[derive(Debug)]
 pub(crate) struct Beside {
     /// What moved, by how many entries of the log stood before it.
     moved: BTreeMap<usize, pdf_model::view::MovedFields>,
-    /// Whether the command being carried out has added to the log, so that what the document did
-    /// in answer to it is undone with it.
-    logged: bool,
+    /// The act that made each entry, in the log's order.
+    acts: Vec<u64>,
+    /// The act being carried out.
+    act: u64,
+    /// The last number given to an act.
+    latest: u64,
+}
+
+impl Default for Beside {
+    fn default() -> Self {
+        Self {
+            moved: BTreeMap::new(),
+            acts: Vec::new(),
+            act: FIRST_ACT,
+            latest: FIRST_ACT,
+        }
+    }
+}
+
+/// The act of what an undo or a redo does again, which is no act of its own: the entries of the log
+/// it does again are other acts' already.
+const REPLAYED: u64 = 0;
+
+/// The first act of a document's.
+const FIRST_ACT: u64 = REPLAYED + 1;
+
+/// Whose doing it is that a document moves its own fields, which decides how it is undone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Doing {
+    /// The document's alone: a page turned, a timer, a save.
+    Documents,
+    /// A person's: a press, a control activated, the focus moved, a file they chose or asked for.
+    Persons,
+    /// A person's answer to a question a script waits on.
+    Answers,
 }
 
 impl Open {
@@ -45,7 +82,8 @@ impl Open {
         dropped: Option<(usize, (f32, f32))>,
     ) -> Option<Done> {
         match edit {
-            crate::command::Edit::SetField { field, value } => Some(Done::filled(field, value)),
+            crate::command::Edit::SetField { field, value }
+            | crate::command::Edit::Turn { field, value, .. } => Some(Done::filled(field, value)),
             crate::command::Edit::ChooseFile {
                 field,
                 pathname,
@@ -204,6 +242,7 @@ impl Open {
     /// is what a person did in one sitting.
     pub(crate) fn replay(&mut self) {
         let log = std::mem::take(&mut self.log);
+        self.go_on_with(REPLAYED);
         self.view.clear_all_fields();
         self.view.clear_all_additions();
         self.view.clear_all_free_text();
@@ -222,6 +261,8 @@ impl Open {
         // An undo may have taken an added page away, the one being read among them.
         self.recount();
         self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
+        // And what a full field did not take was said when it was entered.
+        let _ = self.view.take_left_out();
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
     }
@@ -239,38 +280,14 @@ impl Open {
     /// it followed (ADR 10051).
     ///
     /// Undone entries stay to be redone: a script's timer writing a value is no reason for a
-    /// person to lose them.
+    /// person to lose them. **A page added always is a step**: its objects take numbers, which an
+    /// edit undone before it and redone after it would find taken (ADR 10082).
     fn keep_beside(&mut self) {
-        if let Some(moved) = self.view.take_moved_fields() {
-            self.beside
-                .moved
-                .entry(self.cursor)
-                .or_default()
-                .then(moved);
-        }
-    }
-
-    /// [`Self::keep_beside`] at the end of a command, as a step of its own to undo where the
-    /// command was a person's act and logged nothing.
-    ///
-    /// A button that resets the form is one gesture and undoes as one. What a commit's own scripts
-    /// or the next field's `/Fo` do in the same command goes with the commit, and what a page
-    /// turned or a timer sets off is no step, since nobody did it. **A page added always is one**:
-    /// its objects take numbers, which an edit undone before it and redone after it would find
-    /// taken (ADR 10082).
-    pub(crate) fn keep_what_the_document_did(&mut self, persons_act: bool) {
-        let logged = std::mem::take(&mut self.beside.logged);
-        if logged {
-            self.keep_beside();
-            return;
-        }
         let Some(moved) = self.view.take_moved_fields() else {
             return;
         };
-        if persons_act || moved.adds_pages() {
-            self.log_applied(Done::Acted);
-            self.beside.moved.insert(self.cursor, moved);
-            self.beside.logged = false;
+        if moved.adds_pages() && !self.made_the_last(self.beside.act) {
+            self.step_of(moved);
         } else {
             self.beside
                 .moved
@@ -280,6 +297,158 @@ impl Open {
         }
     }
 
+    /// [`Self::keep_beside`] once a command is carried out, as a step of its own to undo where the
+    /// command was a person's act and logged nothing.
+    ///
+    /// A button that resets the form is one gesture and undoes as one. What a commit's own scripts
+    /// or the next field's `/Fo` do in the same command goes with the commit, and what a page
+    /// turned or a timer sets off is no step, since nobody did it.
+    pub(crate) fn keep_what_the_document_did(&mut self, doing: Doing) {
+        match doing {
+            Doing::Documents => self.keep_beside(),
+            Doing::Persons if self.made_the_last(self.beside.act) => self.keep_beside(),
+            Doing::Persons => {
+                if let Some(moved) = self.view.take_moved_fields() {
+                    self.step_of(moved);
+                }
+            }
+            Doing::Answers => self.keep_what_an_answer_did(Some(self.beside.act)),
+        }
+    }
+
+    /// Keeps what a script did once its question was answered, `act` being the one it ran in.
+    ///
+    /// **It goes with that act** where the act made the last entry — the commit whose script asked —
+    /// and is a step of its own otherwise: the button's press that asked had moved nothing, or the
+    /// person has gone on to something else (ADR 10106). A question an undo or a redo made a commit
+    /// put again belongs to that commit, which is in the log, so its answer adds no step.
+    ///
+    /// **What was undone stays to be redone**, the step put in before it: an answer says yes to what
+    /// was asked and nothing of what the person took back meanwhile (ADR 10146).
+    pub(crate) fn keep_what_an_answer_did(&mut self, act: Option<u64>) {
+        if act.is_some_and(|act| act == REPLAYED || self.made_the_last(act)) {
+            self.keep_beside();
+        } else if let Some(moved) = self.view.take_moved_fields() {
+            // not a repair: a run past the most a view state keeps a record of has no act, and the
+            //   answer's own is the nearest there is.
+            self.step_between(moved, act.unwrap_or(self.beside.act));
+        }
+    }
+
+    /// Whether `act` made the entry the cursor stands behind.
+    fn made_the_last(&self, act: u64) -> bool {
+        self.cursor
+            .checked_sub(1)
+            .and_then(|last| self.beside.acts.get(last))
+            == Some(&act)
+    }
+
+    /// `moved` as an entry of its own, a new edit as any is: what was undone goes.
+    fn step_of(&mut self, moved: pdf_model::view::MovedFields) {
+        self.log_applied(Done::Acted);
+        self.beside.moved.insert(self.cursor, moved);
+    }
+
+    /// `moved` as an entry of its own, made by `act`, with what was undone still behind it.
+    fn step_between(&mut self, moved: pdf_model::view::MovedFields, act: u64) {
+        // An added page's objects take numbers an entry undone and redone would find taken.
+        if moved.adds_pages() {
+            self.step_of(moved);
+            return;
+        }
+        let undone = self.cursor.saturating_add(1);
+        let behind = self.beside.moved.split_off(&undone);
+        self.log.insert(self.cursor, Done::Acted);
+        self.beside.acts.insert(self.cursor, act);
+        self.cursor = undone;
+        self.beside.moved.insert(self.cursor, moved);
+        self.beside.moved.extend(
+            behind
+                .into_iter()
+                .map(|(place, moved)| (place.saturating_add(1), moved)),
+        );
+    }
+
+    /// The act being carried out.
+    pub(crate) const fn act(&self) -> u64 {
+        self.beside.act
+    }
+
+    /// What follows is `act`'s: an answer goes on with the act that asked.
+    pub(crate) const fn go_on_with(&mut self, act: u64) {
+        self.beside.act = act;
+        self.view.runs_for(act);
+    }
+
+    /// Ends the act being carried out: what comes after is another's.
+    pub(crate) const fn end_the_act(&mut self) {
+        self.beside.latest = self.beside.latest.saturating_add(1);
+        self.go_on_with(self.beside.latest);
+    }
+
+    /// The field whose typing a value given to `field` ends: the one typed into last, where that is
+    /// another and nothing has ended its typing since.
+    pub(crate) fn typing_elsewhere(
+        &self,
+        field: &pdf_model::view::QualifiedName,
+    ) -> Option<pdf_model::view::QualifiedName> {
+        self.log
+            .get(..self.cursor)?
+            .iter()
+            .rev()
+            .find(|entry| entry.typed_into().is_some() || entry.ends_typing().is_some())
+            .and_then(Done::typed_into)
+            .filter(|typed| *typed != field)
+            .cloned()
+    }
+
+    /// Whether an undo or a redo may stop with the log's cursor at `at` (ADR 7933).
+    ///
+    /// **Not inside a field's typing that a commit or an abandonment ended.** The typing and the entry
+    /// that ends it are one step: an undo that removed [`Done::CommitField`] alone would leave the
+    /// field typed and uncommitted while the focus is elsewhere, where no `/Bl` will commit it again,
+    /// its format is gone, and every script write to it is refused as a write over a person's typing.
+    /// Typing nothing has ended yet — the field the focus is in — keeps one step per entry, since the
+    /// focus that will commit it is still there.
+    ///
+    /// What the document did meanwhile — the field's own `/U` script, an import that arrived — stands
+    /// inside that typing and is undone with it, unless it ended the typing itself, as a reset of the
+    /// field does (ADR 10106).
+    pub(crate) fn steps_at(&self, at: usize) -> bool {
+        let documents = |entry: &Done| matches!(entry, Done::Acted | Done::Import { .. });
+        // Whether what stands beside the log at `place` leaves the typing into `field` going on.
+        let goes_on = |place: usize, field: &pdf_model::view::QualifiedName| {
+            self.beside
+                .moved
+                .get(&place)
+                .is_none_or(|moved| moved.still_entered(field))
+        };
+        let (Some(before), Some(after)) = (self.log.get(..at), self.log.get(at..)) else {
+            return true;
+        };
+        let Some((last, field)) = before
+            .iter()
+            .enumerate()
+            .rfind(|(_, entry)| !documents(entry))
+            .and_then(|(last, entry)| Some((last, entry.typed_into()?)))
+        else {
+            return true;
+        };
+        if !(last.saturating_add(1)..=at).all(|place| goes_on(place, field)) {
+            return true;
+        }
+        for (entry, place) in after.iter().zip(at.saturating_add(1)..) {
+            if entry.ends_typing() == Some(field) {
+                return false;
+            }
+            let within = documents(entry) || entry.typed_into() == Some(field);
+            if !within || !goes_on(place, field) {
+                return true;
+            }
+        }
+        true
+    }
+
     /// Applies one entry of the log to the state the entries before it made.
     ///
     /// [`Self::replay`] applies each surviving entry in turn, and [`Self::commit`] applies the one
@@ -287,7 +456,9 @@ impl Open {
     /// it — Table 199's `/K` "shall be performed when the user modifies a character in a text
     /// field or combo box or modifies the selection in a scrollable list box", not again at every
     /// later edit — and run again only where an undo or a redo rebuilds the state (ADR 1787).
-    fn apply(&mut self, edit: &Done) {
+    ///
+    /// Answers whether anything took it: a field's value may be one no widget of the field takes.
+    fn apply(&mut self, edit: &Done) -> bool {
         match edit {
             // An attach the log holds was accepted when it was made, and the name it was
             // refused for cannot have arrived since — the log is the only writer — so a
@@ -305,8 +476,9 @@ impl Open {
             } => {
                 let level = self.view.reaches_read_only();
                 self.view.reach_read_only(*past_read_only);
-                self.view.set_field(&self.document, field, value);
+                let took = self.view.set_field(&self.document, field, value);
                 self.view.reach_read_only(level);
+                return took > 0;
             }
             // The sentence a refusal carries was said when the commit was made; a replay
             // reaches the same outcome and has nobody new to tell.
@@ -386,6 +558,7 @@ impl Open {
             // The whole of it is beside the entry (`Self::move_beside`).
             Done::Acted => {}
         }
+        true
     }
 
     /// Whether a save would write anything the file does not hold.
@@ -409,13 +582,21 @@ impl Open {
     ///
     /// No work of a person's is in it, and the document does the same to itself at its next
     /// opening, so nothing is lost where it is not saved (ADR 9527).
+    ///
+    /// **Where a person has worked in the document already** — they allowed its scripts after filling
+    /// a field — what those scripts set is a step after that work, so that an undo takes back the
+    /// one and not both (ADR 10106), and what the person had undone is still there to redo.
     pub(crate) fn as_it_opens<T>(&mut self, opening: impl FnOnce(&mut Self) -> T) -> T {
         let clean = !self.dirty();
         let done = opening(self);
         if clean {
             self.view.mark_saved();
         }
-        self.keep_beside();
+        if self.cursor == 0 {
+            self.keep_beside();
+        } else if let Some(moved) = self.view.take_moved_fields() {
+            self.step_between(moved, self.beside.act);
+        }
         done
     }
 
@@ -434,15 +615,18 @@ impl Open {
     }
 
     /// Adds one resolved edit to the log and applies it.
-    pub(crate) fn commit(&mut self, done: Done) {
+    ///
+    /// Answers whether anything took it, which is `false` for a value no widget of its field did.
+    pub(crate) fn commit(&mut self, done: Done) -> bool {
         // The state is the replay of the log up to the cursor already — an undo or a redo replayed
         // it and every commit since applied its own entry — so the new entry is applied to it
         // alone (ADR 1787).
         self.keep_beside();
-        self.apply(&done);
+        let took = self.apply(&done);
         self.log_applied(done);
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
+        took
     }
 
     /// Logs an edit the state already holds, as the last step an undo takes back.
@@ -451,10 +635,11 @@ impl Open {
     /// which is what makes a replay of its prefix the whole of the state.
     fn log_applied(&mut self, done: Done) {
         self.log.truncate(self.cursor);
+        self.beside.acts.truncate(self.cursor);
         self.beside.moved.split_off(&self.cursor.saturating_add(1));
         self.log.push(done);
         self.cursor = self.log.len();
-        self.beside.logged = true;
+        self.beside.acts.push(self.beside.act);
         // What moved the fields is the entry itself, which a replay applies again.
         let _ = self.view.take_moved_fields();
     }

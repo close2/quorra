@@ -137,6 +137,32 @@ fn an_annotation_no_element_names_is_a_node_past_the_elements() {
         structure.text(0, 1, ElementKind::Name),
         Err(Status::OutOfRange)
     );
+
+    // Beside one element the link is node one, and node nought is still the element.
+    let structure = Structure::new(vec![PageStructure {
+        page: 0,
+        nodes: vec![paragraph()],
+        widgets: vec![AccessibilityNode {
+            role: "Link".to_owned(),
+            standard: Ok(StandardType::Link),
+            name: "the terms".to_owned(),
+            ..paragraph()
+        }],
+        tagging: Tagging::Untagged,
+        drawn: None,
+        cut: StructureCut::default(),
+    }]);
+    let element = paragraph().name;
+    assert_ne!(element, "the terms");
+    assert_eq!(
+        structure.text(0, 0, ElementKind::Name),
+        Ok(element.as_str())
+    );
+    assert_eq!(structure.text(0, 1, ElementKind::Name), Ok("the terms"));
+    assert_eq!(
+        structure.text(0, 2, ElementKind::Name),
+        Err(Status::OutOfRange)
+    );
 }
 
 /// The alignment and the background an element's text has cross as they are, and past the last

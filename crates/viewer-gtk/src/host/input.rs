@@ -13,7 +13,7 @@ use viewer_host::arrangement::next_layout;
 use viewer_host::native_window::NativeWindow;
 use viewer_host::trace::Topic;
 
-use crate::controls;
+use crate::controls::{self, OnAControl};
 
 use super::{Host, with};
 
@@ -273,18 +273,14 @@ impl Host {
         self.ui.page_area.grab_focus();
     }
 
-    /// Whether the point, in the page area's own coordinates, is over one of the §12.7 controls this
-    /// host placed over the page — the control or a widget it is built of. Not "inside the
+    /// The one of the §12.7 controls this host placed over the page that the point, in the page
+    /// area's own coordinates, is over — the control or a widget it is built of. Not "inside the
     /// `GtkFixed`": the page's own picture is a child of it too.
-    fn in_a_control(&self, x: f64, y: f64) -> bool {
-        self.ui
-            .page_area
-            .pick(x, y, gtk4::PickFlags::DEFAULT)
-            .is_some_and(|picked| {
-                self.placed
-                    .iter()
-                    .any(|placed| picked == placed.widget || picked.is_ancestor(&placed.widget))
-            })
+    fn control_at(&self, x: f64, y: f64) -> Option<&controls::Placed> {
+        let picked = self.ui.page_area.pick(x, y, gtk4::PickFlags::DEFAULT)?;
+        self.placed
+            .iter()
+            .find(|placed| picked == placed.widget || picked.is_ancestor(&placed.widget))
     }
 
     /// A press or a release of the primary button that one of §12.7's placed controls takes, told
@@ -294,13 +290,28 @@ impl Host {
     /// GTK's own gesture inside an entry or a list claims the sequence before the page's drag can
     /// see it, so without this a field a person clicks into would raise none of Table 197's `/D`,
     /// `/U`, `/Fo` and later `/Bl` — the events whose scripts a form runs there.
-    fn pointer_through_a_control(&mut self, x: f64, y: f64, action: PointerAction) {
+    ///
+    /// **A check box's and a radio button's are not told**: the control says what it turned to, and
+    /// that one edit does what the press and the release do (ADR 10147).
+    pub(super) fn pointer_through_a_control(&mut self, x: f64, y: f64, action: PointerAction) {
+        let on = OnAControl::pressed(self.control_at(x, y));
         match action {
-            PointerAction::Pressed if self.in_a_control(x, y) => self.pressed_a_control = true,
-            PointerAction::Released if std::mem::take(&mut self.pressed_a_control) => {}
-            _ => return,
+            PointerAction::Pressed => {
+                self.on_a_control = on;
+                if on.is_down() {
+                    self.pointer(x, y, action);
+                }
+            }
+            PointerAction::Released if self.on_a_control.is_down() => {
+                self.pointer(x, y, action);
+                // A box let go of beside itself does not turn, and `pointer` keeps the place where
+                // it does.
+                if on != OnAControl::PressedABox || self.on_a_control.is_down() {
+                    self.on_a_control = OnAControl::Nothing;
+                }
+            }
+            PointerAction::Released | PointerAction::Moved | PointerAction::Dragged => {}
         }
-        self.pointer(x, y, action);
     }
 
     /// Whether the keyboard is in one of the §12.7 controls this host placed over the page.
@@ -593,7 +604,16 @@ impl Host {
             _ => {}
         }
         self.tell_keys();
-        self.dispatch(Command::Pointer { at, action });
+        match action {
+            PointerAction::Pressed | PointerAction::Released
+                if self.on_a_control == OnAControl::PressedABox =>
+            {
+                if action == PointerAction::Released {
+                    self.on_a_control = OnAControl::ClickedABox(at);
+                }
+            }
+            _ => self.dispatch(Command::Pointer { at, action }),
+        }
         self.show_what_is_under(at);
     }
 
@@ -981,7 +1001,7 @@ fn presses(overlay: &gtk4::Overlay, me: &Weak<RefCell<Host>>) {
         // control's, told once above.
         let mut on_the_page = false;
         with(&listener, |host| {
-            host.dragging_a_control = host.pressed_a_control;
+            host.dragging_a_control = host.on_a_control.is_down();
             on_the_page = !host.dragging_a_control;
             if on_the_page {
                 host.pointer(x, y, PointerAction::Pressed);
