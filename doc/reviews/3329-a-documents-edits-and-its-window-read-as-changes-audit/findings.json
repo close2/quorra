@@ -1,0 +1,79 @@
+[
+ {
+  "id": "3329-C01",
+  "kind": "defect",
+  "severity": "medium",
+  "principle": "5: Table 31 /Tabs, 'A name specifying the tab order that shall be used for annotations on the page'",
+  "summary": "Tab finds no field on a page an import added. The walk of the stops asks the page tree of the document (Pages::new), which does not know an added page, though Open::page answers it and page_count counts it. On the added page Tab reaches no field and takes the focus a click gave away; from the last page of the tree Tab never arrives there.",
+  "code": "crates/viewer-core/src/viewer/editing.rs:1054-1090 (move_focus), 2314 (next_page_with_a_stop), 2355 (stops); the same root at 1256 (logical_selection). Contrast crates/viewer-core/src/open/pages.rs:34 (Open::page) and viewer/accessibility.rs:238.",
+  "source": "Read at the lines given. Tried to refute: the field is drawn, clicked, typed into, undone and saved, so only the tab walk differs; no caller hands the added page in, and no window walks its own controls instead of the command.",
+  "failing_test": "viewer-core tests/named_pages_and_threads.rs, the fixture library_with_a_field: import, GoTo Last, focus Next; Query::Focus names the widget of `order`. Then from the last stop of page 1, focus Next turns to page 2.",
+  "fix_group": "G1-the-added-page-in-the-viewer: crates/viewer-core/src/viewer/editing.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/scripts.rs, crates/viewer-core/src/interact.rs, crates/viewer-core/src/open/deferred.rs, crates/viewer-core/src/open/edits.rs, crates/pdf-model/src/view/script_sites.rs"
+ },
+ {
+  "id": "3329-C02",
+  "kind": "defect",
+  "severity": "medium",
+  "principle": "5: Table 197 /PO, 'An action that shall be performed when the page containing the annotation is opened.'",
+  "summary": "The actions of the fields that came with a page are not performed for its opening and closing, and a move that names the page does nothing. /PO, /PC, /PV and /PI of the brought widgets are never raised, whether a script or another action; a script's setFocus on a brought field gives it the focus and leaves the page unturned, though the realm was told the field's right page; a brought GoTo to its own page, which the copy keeps on purpose, goes nowhere.",
+  "code": "crates/viewer-core/src/viewer/navigation.rs:646-695, 771, 794; crates/pdf-model/src/view/script_sites.rs:827 (page_scripts), 1024 (page_turn_scripts); crates/viewer-core/src/viewer/scripts.rs:249 (carry_out_focus_requests) with open/deferred.rs:41 (page_indices); crates/viewer-core/src/interact.rs:794 (Jump::take).",
+  "source": "Read at the lines given. Tried to refute: ADR 10082 leaves out the page's own additional actions and the other form's document-level scripts, not an annotation's; pages.get answers None for the added index and both script functions return their default in silence. Pages an import instantiates from the document's own templates are missed in the same way.",
+  "failing_test": "The same fixture with /AA << /PO << /S /ResetForm >> >> on the widget: type into the field, GoTo First, GoTo Last; the field shows its default. And a push button on page 1 whose script is getField(\"order\").setFocus(): after it Query::Page is index 1.",
+  "fix_group": "G1-the-added-page-in-the-viewer: crates/viewer-core/src/viewer/editing.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/scripts.rs, crates/viewer-core/src/interact.rs, crates/viewer-core/src/open/deferred.rs, crates/viewer-core/src/open/edits.rs, crates/pdf-model/src/view/script_sites.rs"
+ },
+ {
+  "id": "3329-C03",
+  "kind": "defect",
+  "severity": "medium",
+  "principle": "5: Table 198 /O, 'An action that shall be performed when the page is opened'; Event::PageChanged's own contract",
+  "summary": "An undo that takes away the page being read turns the reader to another page and tells no window. replay clamps the page index and recounts, and nothing announces it: the caption goes on saying page 2 of 2 over page 1, the page left raises no close and the page arrived at no open. The import, and an undo with the reader on another page, change the count, and `of` stays the old one until the next turn.",
+  "code": "crates/viewer-core/src/viewer/navigation.rs:22-68 (move_cursor); crates/viewer-core/src/open/edits.rs:262-263 (recount and clamp); contrast navigation.rs:305-325, where a turn announces itself. The count: crates/viewer-core/src/interact.rs:1489, 2132.",
+  "source": "Read at the lines given. Tried to refute: settle_scroll compares with an index already clamped; the four windows take the page and the count for the caption from PageChanged alone (viewer-host native_window.rs:1313, viewer-ui quorra dispatch.rs:985, the confined session's own copy). The picture itself is redrawn right.",
+  "failing_test": "The same fixture on its last page: the events of the Undo that removes the page hold PageChanged with index 0 of 1; the events of the Supply that adds it hold PageChanged with `of` 2; a page 1 with /AA /O ResetForm is seen to run after that Undo.",
+  "fix_group": "G1-the-added-page-in-the-viewer: crates/viewer-core/src/viewer/editing.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/scripts.rs, crates/viewer-core/src/interact.rs, crates/viewer-core/src/open/deferred.rs, crates/viewer-core/src/open/edits.rs, crates/pdf-model/src/view/script_sites.rs"
+ },
+ {
+  "id": "3329-C04",
+  "kind": "defect",
+  "severity": "medium",
+  "principle": "5: Table 240 bit 8, 'the submitted FDF file shall include includes all markup annotations in the underlying PDF document'",
+  "summary": "A submission that includes annotations leaves out those of an added page, and says nothing for the ones the page brought. A note the person put there is refused with a sentence that says the page tree does not reach the page, while the save the submission stands on writes it into the tree.",
+  "code": "crates/pdf-model/src/submission.rs:1814-1870 (annotations): 0..pages.len() of the document's own tree, and the ordinals map built from it.",
+  "source": "Read at the lines given. Tried to refute: the function's own comment says the annotations follow the save because Table 246 has the update performed first, and write_appended_pages puts the page in the tree with its annotations; fields of the page are submitted, so the FDF is half of the form.",
+  "failing_test": "pdf-model tests/submission.rs: a template page with a /Text annotation, brought by an import, and one note added to it; an FDF submission with bit 8 holds two annotations with /Page 1 and owes nothing.",
+  "fix_group": "G2-the-submission: crates/pdf-model/src/submission.rs"
+ },
+ {
+  "id": "3329-C05",
+  "kind": "resource bound",
+  "severity": "medium",
+  "principle": "3: explicit memory budgets",
+  "summary": "What a brought page makes a save write is not bounded. A reference to a string, a name or a number is replaced by its value where it stands and only the place is charged, so an array of ten thousand references to one string of a mebibyte costs the allowance some hundreds of kilobytes and the save writes the string ten thousand times, in hexadecimal twice its length. In memory the bytes are shared; in the saved file they are not. The save then ends in a failed allocation, with the person's work in it.",
+  "code": "crates/pdf-model/src/view/pages/supplied.rs:696, 723 (the two clones), 660-669 (what is charged). The same shape is older at crates/pdf-model/src/forms_data.rs:1541.",
+  "source": "Read at the lines given. Tried to refute: the allowance is one per supplied file and counts items, entries and new objects, never a string's bytes; ADR 9862 left them out because they are shared, which holds for the copy and not for the writer; no bound stands in the serializer. A second file is chosen by the person, but its contents are untrusted.",
+  "failing_test": "A template whose widget states /MK << /X [9 0 R 9 0 R ...] >> with 1 000 references to a string of 100 KiB: the supply is refused by the allowance's name, or the saved file is smaller than the allowance. (1 000 rather than 10 000 keeps the red run at about 200 MB.)",
+  "fix_group": "G3-the-supply-bounds: crates/pdf-model/src/view/pages/supplied.rs, crates/pdf-model/src/forms_data.rs"
+ },
+ {
+  "id": "3329-C06",
+  "kind": "defect",
+  "severity": "medium",
+  "principle": "5: ADR 10082's rule that a script's getField finds the field that is there; ADR 1602's that the realm's record is the document's",
+  "summary": "A script goes on seeing the fields of a page an undo took away. The host tells the realm only of fields that changed or are new, and the realm only adds and replaces; nothing says a field is gone. A calculation goes on adding the removed field in, and where a second file then brings a field of the same name with another stated value, the name counts as told and the script reads the first file's value.",
+  "code": "crates/pdf-model/src/view/scripts/events.rs:158-206 (tell: `!told.names.contains(name)`, told_names only extended); crates/pdf-script/src/engine/mod.rs:704-712 (begin inserts); crates/pdf-model/src/view/added_pages.rs:133 (forget_pages is all an undo resets). The names are read at crates/pdf-script/src/engine/bridge.rs:807, 1129.",
+  "source": "Read at the lines given. Tried to refute: told is cleared only by a new runner (events.rs:21); the request has no field for a removal; the write a script makes to a removed name finds no widget, so the harm is in what is read. No older path took a field away from an open document.",
+  "failing_test": "With the engine's runner: import the page with `order` stating 5, run a calculation that sets `total` to getField(\"order\") ? getField(\"order\").value : 0, undo the import, run it again: total is 0. Then import a second library whose `order` states 7: total is 7.",
+  "fix_group": "G4-the-realm: crates/pdf-model/src/view/scripts/events.rs, crates/pdf-script/src/engine/mod.rs, crates/pdf-script/src/request.rs, the script worker's wire"
+ },
+ {
+  "id": "3329-C07",
+  "kind": "defect",
+  "severity": "low",
+  "principle": "5: Table 258 /Form SpawnTemplate, 'Permits new pages to be instantiated from named page templates.'",
+  "summary": "A save that adds pages to a file whose usage rights do not grant it leaves the usage rights signature standing. The withdrawal asks for FillIn, FullSave and the three annotation rights, not for SpawnTemplate, or for Add where the page brings fields; this program's own reading of the saved file then says the rights were exceeded.",
+  "code": "crates/pdf-model/src/view/writing.rs:306-311, 451-467 (annotation_operations), 2426-2444 (withdrawn_usage_rights); the operations already exist at crates/pdf-signature/src/signature.rs:3378-3384.",
+  "source": "Read at the lines given. Tried to refute: where /P is false nothing is withheld and nothing changes, which is every corpus file; a file with /P true and /Form [/FillIn /Import] reaches it. §12.8.2.3's sentence is a should.",
+  "failing_test": "pdf-model: a document with /UR3, /P true, /Document [/FullSave], /Form [/FillIn], an import that instantiates one own template, saved: the catalog's /Perms states no /UR3; with /SpawnTemplate granted it stays.",
+  "fix_group": "G5-usage-rights: crates/pdf-model/src/view/writing.rs"
+ }
+]
