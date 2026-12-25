@@ -9,12 +9,14 @@
 //! the worker's viewer's answer to `Query::SaveReadsTypingLanguage`, which the courier asks with
 //! each exchange while the document holds an unsaved edit.
 //!
-//! **The broker writes, the worker never opens a path.** `Event::Saved` carries the update's bytes
-//! across the pipe, and [`viewer_host::saving::saved_update`] writes them beside the document on
-//! this side, never over it (ADR 4031) — and only where they begin with the document's own bytes as
-//! they are on disk, which §7.5.6 makes every update do (review 2385's W01, ADR 4039): a worker's
-//! answer is untrusted, and `quorra-confined` checks it the same way (ADR 5415). The worker's
-//! confinement is unchanged: it can name no file and was given none.
+//! **The broker writes, the worker never opens a path.** `Event::Appended` carries what the update
+//! appends across the pipe and nothing of the document, and [`viewer_host::saving::appended`]
+//! copies the file the worker was handed and writes the update after it, beside the document and
+//! never over it (ADRs 4031, 10158). A document held in memory has no file to copy, and its
+//! `Event::Saved` is the file whole, which [`viewer_host::saving::saved_update`] writes only where
+//! it begins with the document's own bytes, as §7.5.6 makes every update do (review 2385's W01, ADR
+//! 4039): a worker's answer is untrusted, and `quorra-confined` checks it the same way (ADR 5415).
+//! The worker's confinement is unchanged: it can name no file and was given none.
 
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, Query};
@@ -105,6 +107,7 @@ impl ConfinedWindow {
     pub(super) fn saving(&mut self, event: viewer_core::Event) {
         match event {
             viewer_core::Event::Saved { document, bytes } => self.saved(document, &bytes),
+            viewer_core::Event::Appended { document, update } => self.appended(document, &update),
             viewer_core::Event::FreshCopyOffered {
                 document,
                 refusal,
@@ -121,7 +124,29 @@ impl ConfinedWindow {
     /// The worker is told once the update is on disk, which takes its unsaved mark off
     /// (ADR 8415).
     pub(super) fn saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) {
-        if let Err(refusal) = self.owed.answered_with_a_save(bytes.len()) {
+        self.write_owed(document, bytes.len(), |path, handed| {
+            viewer_host::saving::saved_update(path, handed, bytes)
+        });
+    }
+
+    /// `Event::Appended`: [`Self::saved`], for a document this window opened on disk. The worker
+    /// sent what the update appends, and [`viewer_host::saving::appended`] copies the file it was
+    /// handed under it (ADR 10158).
+    fn appended(&mut self, document: viewer_core::DocumentId, update: &viewer_core::Appended) {
+        self.write_owed(document, update.section.len(), |path, handed| {
+            viewer_host::saving::appended(path, handed, update)
+        });
+    }
+
+    /// The save the person asked for and the worker answered with `length` bytes, written by
+    /// `write` from the document's path and the file the worker was handed.
+    fn write_owed(
+        &mut self,
+        document: viewer_core::DocumentId,
+        length: usize,
+        write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
+    ) {
+        if let Err(refusal) = self.owed.answered_with_a_save(length) {
             self.say(&refusal);
             return;
         }
@@ -129,7 +154,7 @@ impl ConfinedWindow {
             self.say("the worker sent a saved document before it was handed one, and nothing was written");
             return;
         };
-        let said = viewer_host::saving::saved_update(self.file.path(), handed, bytes);
+        let said = write(self.file.path(), handed);
         if said.is_ok() {
             self.kept.saved();
             self.dispatch(Command::Written { document });

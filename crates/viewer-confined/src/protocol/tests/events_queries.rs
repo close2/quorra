@@ -191,6 +191,16 @@ fn every_carried_event_round_trips() {
             document,
             bytes: b"%PDF-2.0 ...".to_vec(),
         },
+        Event::Appended {
+            document,
+            update: viewer_core::Appended {
+                prefix: viewer_core::Prefix {
+                    length: 67_109_609,
+                    digest: std::array::from_fn(|at| u8::try_from(at).expect("32 of them")),
+                },
+                section: b"\n4 0 obj\n<< >>\nendobj\n".to_vec(),
+            },
+        },
         // Each cipher a document's own handler can name, and none (ADR 4331).
         Event::FreshCopyOffered {
             document,

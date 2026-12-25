@@ -128,7 +128,27 @@ impl App {
             println!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
-        match viewer_host::saving::saved(&path, bytes) {
+        Self::said_of_a_save(viewer_host::saving::saved(&path, bytes))
+    }
+
+    /// [`Self::write_saved`], for a document on disk: its file is copied from the handle the viewer
+    /// reads it by, and the update written after it (ADR 10158).
+    pub(crate) fn write_appended(
+        &mut self,
+        document: viewer_core::DocumentId,
+        update: &viewer_core::Appended,
+    ) -> bool {
+        let Some((path, original)) = self.path_of(document).zip(self.viewer.file_of(document))
+        else {
+            println!("note: {}", viewer_host::asker::ASKER_GONE);
+            return false;
+        };
+        Self::said_of_a_save(viewer_host::saving::appended(&path, &original, update))
+    }
+
+    /// Says what a save came to, and answers whether the bytes are on disk.
+    fn said_of_a_save(said: Result<String, String>) -> bool {
+        match said {
             Ok(said) => {
                 println!("{said}");
                 true

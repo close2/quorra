@@ -1467,6 +1467,9 @@ impl Entry {
 pub enum Saving<'e> {
     /// §7.5.6's incremental update, appended to the document's own bytes.
     Incremental,
+    /// The same update as the bytes it appends alone, for a caller whose host holds the file and
+    /// copies it there ([`Written::onto`], ADR 10158).
+    Section,
     /// A whole copy, encrypted afresh under the document's own handler (ADR 4219) or at revision 6
     /// under new passwords (ADR 4331), as `encryption` says.
     FreshCopy {
@@ -1482,6 +1485,7 @@ impl std::fmt::Debug for Saving<'_> {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::Incremental => "Incremental",
+            Self::Section => "Section",
             Self::FreshCopy {
                 encryption: pdf_syntax::write::CopyEncryption::Carried,
                 ..
@@ -1527,8 +1531,12 @@ impl SaveError {
 /// for the clauses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Written {
-    /// The whole file: the document as it was opened, with §7.5.6's update appended.
+    /// The whole file: the document as it was opened, with §7.5.6's update appended. The update
+    /// alone where [`Self::onto`] says what it follows.
     pub bytes: Vec<u8>,
+    /// What [`Self::bytes`] are to be appended to, where the save was asked for the section alone
+    /// ([`Saving::Section`]); `None` where they are a file.
+    pub onto: Option<pdf_syntax::write::Prefix>,
     /// §12.7.4.2's qualified name of every field whose typed value was **not** stored.
     ///
     /// Table 231 bit 14's NOTE, quoted in full on [`ViewState::save`]. Empty for every document

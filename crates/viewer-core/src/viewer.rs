@@ -1133,6 +1133,15 @@ impl Viewer {
             .map_or(crate::RestrictionOverride::NONE, |open| open.restrictions)
     }
 
+    /// The file `document` was opened from, held as this viewer holds it: what a host copies under
+    /// an [`crate::Event::Appended`]. A clone names the same open file and costs a reference count.
+    #[must_use]
+    pub fn file_of(&self, document: DocumentId) -> Option<pdf_syntax::FileBytes> {
+        self.documents
+            .get(&document)
+            .map(|open| open.document.bytes().clone())
+    }
+
     /// The focused document, where one is focused and open.
     fn focused(&self) -> Option<&Open> {
         self.documents.get(&self.focused?)

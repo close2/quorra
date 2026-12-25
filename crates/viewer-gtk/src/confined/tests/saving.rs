@@ -29,9 +29,10 @@ fn written(
 }
 
 /// **A filled field is saved beside the document by this side** (ADR 5167): Ctrl+S sends Table
-/// 166's clock and `Command::Save` to the worker, the update's bytes cross back on `Event::Saved`,
-/// and `viewer_host::saving::saved` writes them as `<stem>.edited.pdf` — holding the value typed,
-/// with the document itself untouched, and the worker never named a path.
+/// 166's clock and `Command::Save` to the worker, the update's bytes cross back on `Event::Appended`,
+/// and `viewer_host::saving::appended` writes them after a copy of the document as
+/// `<stem>.edited.pdf` — holding the value typed, with the document itself untouched, and the
+/// worker never named a path.
 #[gtk4::test]
 fn a_filled_field_is_saved_beside_the_document_by_this_side() {
     let document = typing_question::claiming_document("confined-filled", &a_form());

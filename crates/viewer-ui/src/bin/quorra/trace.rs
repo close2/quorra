@@ -588,6 +588,11 @@ pub(crate) fn describe_event(event: &Event) -> String {
         Event::Transition { .. } => "a transition".to_owned(),
         Event::Dirty { dirty, .. } => format!("dirty {dirty}"),
         Event::Saved { bytes, .. } => format!("saved, {} bytes", bytes.len()),
+        Event::Appended { update, .. } => format!(
+            "saved, {} bytes appended to {}",
+            update.section.len(),
+            update.prefix.length
+        ),
         Event::FreshCopyOffered { .. } => "update refused, fresh copy offered".to_owned(),
         Event::FreshCopy { bytes, .. } => format!("fresh copy, {} bytes", bytes.len()),
         Event::Extracted { name, bytes, .. } => {

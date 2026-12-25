@@ -185,8 +185,12 @@ impl Viewer {
         fresh_copy: Option<&HeldCopy>,
         store: Store,
     ) {
-        let whole = fresh_copy.is_some();
-        let saved = written_with_scripts(open, fresh_copy.map(HeldCopy::protection));
+        // A file on disk is the host's to copy, so it is handed the section alone (ADR 10158).
+        // §12.8.4.3's store is a second update, written over the file the first one makes, so a
+        // save that writes one builds that file and hands over what follows the document in it.
+        let stores = open.revocation_stored || store == Store::Fetched;
+        let section = open.document.bytes().is_on_disk() && !stores;
+        let saved = written_with_scripts(open, fresh_copy.map(HeldCopy::protection), section);
         match saved {
             Ok(mut written) => {
                 if store == Store::Fetched {
@@ -289,7 +293,15 @@ impl Viewer {
                 // Before the bytes, because the host may answer them with `Command::Written`,
                 // whose word about the mark is the later one.
                 say_the_mark(id, open, events);
-                handed_to_the_host(id, written.bytes, written.unsigned_copy, whole, events);
+                say_what_is_unsigned(id, written.unsigned_copy.as_ref(), events);
+                let whole = fresh_copy.is_some();
+                events.push(handed_to_the_host(
+                    id,
+                    open,
+                    written.bytes,
+                    written.onto,
+                    whole,
+                ));
             }
             // ADR 4172's refusal has a save that can be made, and the host is the one that can
             // ask the person for it and for a file to hold it (ADR 4219).
@@ -1934,15 +1946,18 @@ fn before_save(open: &mut Open) -> bool {
 /// (ADR 2702).
 ///
 /// `fresh_copy` writes the whole copy ADR 4219 describes under the protection it names (ADR
-/// 4331), its identifier, key and vectors drawn from the platform's source.
+/// 4331), its identifier, key and vectors drawn from the platform's source. Otherwise `section`
+/// asks for the bytes the update appends without the file they follow (ADR 10158).
 fn written_with_scripts(
     open: &mut Open,
     fresh_copy: Option<&crate::CopyProtection>,
+    section: bool,
 ) -> Result<pdf_model::view::Written, pdf_model::view::SaveError> {
     use pdf_syntax::write::CopyEncryption;
     let page = open.page_index;
     let mut entropy = pdf_syntax::SystemEntropy;
     let saving = match fresh_copy {
+        None if section => pdf_model::view::Saving::Section,
         None => pdf_model::view::Saving::Incremental,
         Some(crate::CopyProtection::Carried) => pdf_model::view::Saving::FreshCopy {
             encryption: CopyEncryption::Carried,
@@ -1982,19 +1997,15 @@ fn written_with_scripts(
     saved
 }
 
-/// The written file handed to the host: §7.5.6's update as [`Event::Saved`], a whole copy as
-/// [`Event::FreshCopy`] (ADR 4220), with what a copy of a signed document left out said first.
-fn handed_to_the_host(
+/// Says which signatures a whole copy left out: §12.8.1's byte range covers the bytes a signature
+/// was computed over, and a copy holds none of the source's bytes where they were, so it states no
+/// signature (ADR 4236), and the person is told before anyone else finds out.
+fn say_what_is_unsigned(
     id: DocumentId,
-    bytes: Vec<u8>,
-    unsigned: Option<pdf_syntax::serialize::Unsigning>,
-    fresh_copy: bool,
+    unsigned: Option<&pdf_syntax::serialize::Unsigning>,
     events: &mut Vec<Event>,
 ) {
-    // §12.8.1's byte range covers the bytes a signature was computed over, and a whole copy holds
-    // none of the source's bytes where they were, so the copy states no signature (ADR 4236) and
-    // the person is told which ones it left out before anyone else finds out.
-    let notes = unsigned.map_or_else(Vec::new, |unsigning| unsigned_notes(&unsigning));
+    let notes = unsigned.map_or_else(Vec::new, unsigned_notes);
     if !notes.is_empty() {
         events.push(Event::Reported {
             document: id,
@@ -2002,17 +2013,43 @@ fn handed_to_the_host(
             notes,
         });
     }
-    events.push(if fresh_copy {
-        Event::FreshCopy {
+}
+
+/// The written bytes handed to the host: a `whole` copy as [`Event::FreshCopy`] (ADR 4220), and
+/// §7.5.6's update of `open` as [`Event::Appended`] where the document is a file on disk, whether
+/// the writer answered the section alone, `onto` that file, or the file it had to build; as
+/// [`Event::Saved`] where the document is held in memory.
+fn handed_to_the_host(
+    id: DocumentId,
+    open: &Open,
+    bytes: Vec<u8>,
+    onto: Option<crate::Prefix>,
+    whole: bool,
+) -> Event {
+    if whole {
+        return Event::FreshCopy {
             document: id,
             bytes,
+        };
+    }
+    let file = open.document.bytes();
+    let update = match onto {
+        Some(prefix) => crate::Appended {
+            prefix,
+            section: bytes,
+        },
+        None if file.is_on_disk() => crate::Appended::of(bytes, file.len()),
+        None => {
+            return Event::Saved {
+                document: id,
+                bytes,
+            };
         }
-    } else {
-        Event::Saved {
-            document: id,
-            bytes,
-        }
-    });
+    };
+    Event::Appended {
+        document: id,
+        update,
+    }
 }
 
 /// One sentence per signature a whole copy left out, and one where it could not leave one out.

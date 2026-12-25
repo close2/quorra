@@ -149,6 +149,12 @@ pub enum EventKind {
     /// [`viewer_core::Event::LayersChanged`] — ask `quorra_layers_read` again: a group's state
     /// moved, or the list did with the pages on the screen (ADR 9769).
     LayersChanged = 36,
+    /// [`viewer_core::Event::Appended`] — a save of a document the viewer reads from disk.
+    /// `quorra_event_bytes` hands what the update appends, and **not a file**: it goes after a copy
+    /// of the document's own, whose length `quorra_event_appended` gives (ADR 10158). A viewer
+    /// opened with `quorra_open` holds its document's bytes, and is answered [`Self::Saved`]; a
+    /// window this library drives writes its own saves.
+    Appended = 37,
 }
 
 impl EventKind {
@@ -157,7 +163,7 @@ impl EventKind {
     /// **The number a C caller checks its header against**, which is the whole of what this ABI
     /// can offer in place of a build failure. It is written out rather than counted by a macro so
     /// that adding a variant is a line a person writes beside the variant, in the same commit.
-    pub const COUNT: u32 = 37;
+    pub const COUNT: u32 = 38;
 
     /// Which kind an event is.
     ///
@@ -179,6 +185,7 @@ impl EventKind {
             Event::Transition { .. } => Self::Transition,
             Event::Dirty { .. } => Self::Dirty,
             Event::Saved { .. } => Self::Saved,
+            Event::Appended { .. } => Self::Appended,
             Event::Extracted { .. } => Self::Extracted,
             Event::Refused { .. } => Self::Refused,
             Event::Reported { .. } => Self::Reported,
@@ -227,6 +234,7 @@ impl EventKind {
             Self::Transition => "Transition\0",
             Self::Dirty => "Dirty\0",
             Self::Saved => "Saved\0",
+            Self::Appended => "Appended\0",
             Self::Extracted => "Extracted\0",
             Self::Refused => "Refused\0",
             Self::Reported => "Reported\0",
@@ -300,6 +308,7 @@ impl EventKind {
             34 => Self::FreshCopyOffered,
             35 => Self::FreshCopy,
             36 => Self::LayersChanged,
+            37 => Self::Appended,
             _ => return None,
         })
     }

@@ -1843,3 +1843,35 @@ fn a_length_read_before_the_key_is_read_again_after_it() {
         assert_eq!(length, Some(data.len()), "after {asked:?}");
     }
 }
+
+/// The section alone, of a file whose strings are encrypted (ADR 10158): after the file it is the
+/// file the writer of whole files made, whose digest was taken before a section could be asked
+/// for. RC4, because it is the cipher with no initialisation vector to draw afresh (§7.6.3.1).
+#[test]
+fn an_encrypted_files_section_after_the_file_is_the_file_written_whole() {
+    let built = older_document(REVISION_3, 2, "", (Method::Rc4, Method::Rc4));
+    let document = open(&built.bytes, USER).expect("opens");
+    let id = document
+        .trailer()
+        .get("Info")
+        .and_then(Object::as_reference)
+        .expect("an /Info");
+    let mut info = document.get(id).as_dict().cloned().expect("a dictionary");
+    info.insert(
+        pdf_syntax::Name::new(&b"Title"[..]),
+        Object::String(b"Retitled".to_vec().into()),
+    );
+    let update = pdf_syntax::write::update_section(
+        &document,
+        &[(id, Object::Dictionary(info))].into(),
+        &[],
+        &pdf_syntax::object::Dictionary::new(),
+    )
+    .expect("an update");
+    let whole = [&built.bytes[..], &update.section].concat();
+    assert_eq!(
+        hex_string(&sha2::Sha256::digest(&whole)),
+        "<E38C197DE8774C133BA30D1BB67F1250A3E76D7C25F288A911A2942BEC782CC9>"
+    );
+    assert_eq!(title(&open(&whole, USER).expect("opens")), b"Retitled");
+}

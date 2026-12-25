@@ -11,7 +11,10 @@
 //!
 //! Whether it is shown is not asked. A layer that is off and a flag that hides are a reader's
 //! settings, and what they keep from view is in the file for whoever turns them, so an annotation
-//! is interpreted as it is when it is seen as well as when it is not (ADR 9960, ADR 9423).
+//! is interpreted as it is when it is seen as well as when it is not (ADR 9960, ADR 9423). Nor is it
+//! asked which of its appearances it shows now: the states `/AS` does not name, and what is drawn
+//! while the pointer is over it or a button is down (§12.5.5), are each judged in their turn, with
+//! every layer shown (ADR 10159).
 //!
 //! What goes with an annotation is also what is looked for elsewhere in the file: the words it was
 //! drawn in, its `/Contents` and `/RC`, and the text a choice field showed for its value.
@@ -26,11 +29,12 @@ use pdf_model::content::{
     FontCache, Interpretation, Unsupported, base_transform, interpret_with_fonts,
     leaves_content_out,
 };
+use pdf_model::shown_appearance;
 use pdf_model::view::ViewState;
 use pdf_render::geom::Rect;
 use pdf_render::{Command, DisplayList, Transform, marked_bounds};
-use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+use pdf_syntax::{Document, StreamRole};
 
 use super::{MAX_DEPTH, map_box, overlaps, traces};
 
@@ -65,13 +69,12 @@ pub(super) fn taken(
     let regions: Vec<[f32; 4]> = boxes.iter().map(|user| map_box(base, *user)).collect();
     let mut state = ViewState::of(document);
     state.set_form_entry_allowance(form_entries);
+    // Without a configuration no layer hides anything. Turning every group on is less than that:
+    // a membership may show what it names where a group is off (§8.11.2.2, Table 97's `/P`).
     let mut every_layer = ViewState::of(document);
     every_layer.set_form_entry_allowance(form_entries);
-    let layers = layers(document);
-    for layer in &layers {
-        every_layer.set_group_past_lock(*layer, true);
-    }
-    let has_layers = !layers.is_empty();
+    let has_layers = every_layer.optional_content().is_some();
+    every_layer.restore_optional_content(None);
     // One for all of them: a page of fields shows many in one font (ADR 9960).
     let fonts = FontCache::new();
     for (index, item) in items.iter().enumerate() {
@@ -93,18 +96,21 @@ pub(super) fn taken(
             &state,
             &fonts,
         )];
-        // Beside the reader's own view rather than in its place: a membership may show what it
-        // names where a layer is off.
         let unhidden = unhidden(document, annotation);
-        if unhidden.is_some() || has_layers {
-            let item = unhidden.map_or_else(|| item.clone(), Object::Dictionary);
-            drawn.push(interpret_with_fonts(
-                document,
-                &only(page, &item),
-                &every_layer,
-                &fonts,
-            ));
-        }
+        let others = other_appearances(
+            document,
+            // not a repair: the annotation as it stands, where nothing in it hides it.
+            unhidden.as_ref().unwrap_or(annotation),
+        );
+        let seen = (unhidden.is_some() || has_layers)
+            .then(|| unhidden.map_or_else(|| item.clone(), Object::Dictionary));
+        drawn.extend(
+            seen.into_iter()
+                .chain(others.into_iter().map(Object::Dictionary))
+                .map(|item| {
+                    interpret_with_fonts(document, &only(page, &item), &every_layer, &fonts)
+                }),
+        );
         let is_taken = traces::meets(document, annotation, boxes)
             || drawn.iter().any(|drawn| {
                 let list = &drawn.display_list;
@@ -187,23 +193,6 @@ fn leaves_a_mark_out(note: &Unsupported) -> bool {
     }
 }
 
-/// Every optional content group the document states (§8.11.4.2, Table 98's `/OCGs`).
-fn layers(document: &Document) -> Vec<ObjectId> {
-    let Ok(catalog) = document.catalog() else {
-        return Vec::new();
-    };
-    let properties = document.get_key(&catalog, "OCProperties");
-    let groups = properties
-        .as_dict()
-        .map_or(Object::Null, |stated| document.get_key(stated, "OCGs"));
-    groups
-        .as_array()
-        .unwrap_or_default()
-        .iter()
-        .filter_map(Object::as_reference)
-        .collect()
-}
-
 /// `annotation` without what hides it: its `/OC` (§8.11.3.3) and those of Table 167's flags that
 /// keep it from the screen. `None` where it states neither.
 fn unhidden(document: &Document, annotation: &Dictionary) -> Option<Dictionary> {
@@ -217,6 +206,60 @@ fn unhidden(document: &Document, annotation: &Dictionary) -> Option<Dictionary> 
     seen.remove("OC");
     seen.insert(Name::new(&b"F"[..]), Object::Integer(flags & !HIDING));
     Some(seen)
+}
+
+/// `annotation` once for each appearance stream its `/AP` holds that it does not show now, stated
+/// as the normal appearance: Table 170's `/N`, `/R` and `/D` are each a stream or a subdictionary
+/// of streams by state.
+///
+/// A widget is posed as a stamp, whose stream is drawn as the file has it: the text of a field may
+/// be laid out again from its value (§12.7.4.3), and then the stream shown is not the one stored,
+/// so of a widget the stream it shows is among these too.
+fn other_appearances(document: &Document, annotation: &Dictionary) -> Vec<Dictionary> {
+    let value = document.get_key(annotation, "AP");
+    let Some(appearances) = value.as_dict() else {
+        return Vec::new();
+    };
+    let subtype = document.get_key(annotation, "Subtype");
+    let is_widget = subtype.as_name().map(Name::as_bytes) == Some(b"Widget");
+    // One stream is often named by several states, and is judged once.
+    let mut judged: HashSet<ObjectId> = HashSet::new();
+    if !is_widget && let Some((Some(shown), _)) = shown_appearance(document, annotation) {
+        judged.insert(shown);
+    }
+    let resolved = |entry: &Object| document.resolve_as(entry, StreamRole::Appearance);
+    let mut others = Vec::new();
+    for entry in ["N", "R", "D"]
+        .iter()
+        .filter_map(|key| appearances.get(key))
+    {
+        let streams: Vec<Object> = match resolved(entry) {
+            Object::Dictionary(by_state) => {
+                by_state.iter().map(|(_, stream)| stream.clone()).collect()
+            }
+            _ => vec![entry.clone()],
+        };
+        for stream in streams {
+            if resolved(&stream).as_stream().is_none()
+                || stream.as_reference().is_some_and(|id| !judged.insert(id))
+            {
+                continue;
+            }
+            let mut normal = Dictionary::default();
+            normal.insert(Name::new(&b"N"[..]), stream);
+            let mut posed = annotation.clone();
+            posed.insert(Name::new(&b"AP"[..]), Object::Dictionary(normal));
+            posed.remove("AS");
+            if is_widget {
+                posed.insert(
+                    Name::new(&b"Subtype"[..]),
+                    Object::Name(Name::new(&b"Stamp"[..])),
+                );
+            }
+            others.push(posed);
+        }
+    }
+    others
 }
 
 /// `page` with nothing on it but the annotation `item`.

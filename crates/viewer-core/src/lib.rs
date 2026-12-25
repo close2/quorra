@@ -156,6 +156,8 @@ pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on
 // (`doc/adr/5680`).
 pub use pdf_syntax::Secret;
+/// §7.5.6's update as the bytes it appends, and what they are appended to: [`Event::Appended`]'s.
+pub use pdf_syntax::write::{Appended, Prefix};
 pub use select::find_in_text;
 pub use viewer::{
     AheadRead, Anticipated, Anticipating, DocumentId, Foreseen, MAX_PIXELS, ReadAhead, ReadOut,

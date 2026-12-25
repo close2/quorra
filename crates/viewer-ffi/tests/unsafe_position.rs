@@ -183,11 +183,12 @@ fn every_unsafe_token_in_this_crate_is_in_one_file_and_is_one_of_three_forms() {
     // ADR 9827 adds one that names the panels to be built again, and ADR 10011 two for a file chosen
     // over one document: which document is in front, and the file attached to that one alone. ADR
     // 10054 adds one for whether a window may close, and ADR 10055 one for the annotations no
-    // structure element names.
-    assert_eq!(no_mangle, 486, "one `#[unsafe(no_mangle)]` per entry point");
+    // structure element names. ADR 10158 adds one for how much of the document's own file a save's
+    // update follows.
+    assert_eq!(no_mangle, 487, "one `#[unsafe(no_mangle)]` per entry point");
     assert_eq!(
-        signatures, 471,
-        "464 `unsafe` entry points and seven helpers"
+        signatures, 472,
+        "465 `unsafe` entry points and seven helpers"
     );
 }
 

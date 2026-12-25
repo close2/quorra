@@ -1,5 +1,8 @@
 # 9960 — A mark is removed as it is painted, and not as it is shown
 
+> **Amended by ADR 10159**: decision 1's second view has no layers at all in place of every layer on, and the appearances the
+> annotation does not show now are judged too.
+
 Status: accepted. Session 3269. Review 3284 findings C04, C05, C09, C10 and C11.
 Clauses: ISO 32000-2 §8.6.5.6, §8.11.3.3, §9.3.6, §12.5.3, §12.5.6.23, §12.7.4.2, §12.7.5.5. Amends ADRs 9973, 9974 and 9975.
 

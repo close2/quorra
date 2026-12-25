@@ -32,6 +32,9 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use sha2::Digest as _;
+
+use crate::file::{FileBytes, Standing};
 use crate::object::{Dictionary, Name, Object, ObjectId};
 
 /// Why an incremental update could not be written.
@@ -97,10 +100,22 @@ pub enum UpdateError {
     /// The trailer states no `/Root`, which §7.5.5 makes required.
     #[error("this file's trailer states no /Root")]
     NoRoot,
-    /// The file is on disk and the process cannot hold it whole, which an update that appends
-    /// to every byte of it needs (ADR 0809).
+    /// The process cannot hold the whole file an update was asked for as. [`update_section`] is
+    /// the update that holds none of it (ADR 10158).
     #[error("the file cannot be held whole to append to it: {0}")]
     CannotHold(crate::NoRoom),
+    /// The file on disk gave fewer bytes than it had when it was opened: it has been cut short
+    /// since, or could not be read.
+    #[error(
+        "the file on disk gave {read} of the {length} bytes it was opened with, so there is no \
+         whole file to append to"
+    )]
+    CutShort {
+        /// How many bytes it was opened with.
+        length: usize,
+        /// How many it gave.
+        read: usize,
+    },
     /// An offset the update would state does not fit the field its section gives it.
     ///
     /// §7.5.4's entry is "exactly 20 bytes" with "a 10-digit number" of offset, so a table cannot
@@ -374,7 +389,8 @@ pub fn real_number_f32(value: f32) -> Result<String, NonFinite> {
 ///
 /// [`UpdateError`], which names the updates this refuses: of a file whose table was rebuilt by
 /// scanning, one whose encryption cannot be applied to what is written, one with no `startxref`,
-/// one whose trailer has no `/Root`, one on disk the process cannot hold whole, and one so large
+/// one whose trailer has no `/Root`, one on disk the process cannot hold whole or that has been
+/// cut short since it was opened, and one so large
 /// that an offset the update states does not fit its section's field; and an update of trailer
 /// entries alone to a file whose newest section is a table.
 ///
@@ -452,12 +468,217 @@ pub fn incremental_update_extending(
     freed: &[ObjectId],
     additions: &Dictionary,
 ) -> Result<Vec<u8>, UpdateError> {
+    let length = document.bytes().len();
+    let mut whole = Vec::new();
+    // Asked for at once and before a byte is read, so that a file this process cannot hold is a
+    // refusal by name and not an abort (ADR 0809).
+    whole.try_reserve_exact(length).map_err(|_| {
+        UpdateError::CannotHold(crate::NoRoom {
+            // not a repair: a length of this reader's own, widened to the width the notice states.
+            length: u64::try_from(length).unwrap_or(u64::MAX),
+        })
+    })?;
+    let section = section_after(document, replacements, freed, additions, |window| {
+        whole.extend_from_slice(window);
+    })?;
+    // Its own length and no more, since growing a vector by itself doubles it.
+    whole.try_reserve_exact(section.len()).map_err(|_| {
+        UpdateError::CannotHold(crate::NoRoom {
+            // not a repair: as above.
+            length: u64::try_from(length.saturating_add(section.len())).unwrap_or(u64::MAX),
+        })
+    })?;
+    whole.extend_from_slice(&section);
+    Ok(whole)
+}
+
+/// What a §7.5.6 update is appended to: a file's every byte, as its writer read them.
+///
+/// The one who holds the file copies it ([`Self::copy`]) rather than being handed it back, and
+/// these two facts are what tells that the bytes copied are the ones the update was written over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Prefix {
+    /// How many bytes, which is the whole file's length.
+    pub length: usize,
+    /// Their SHA-256.
+    pub digest: [u8; 32],
+}
+
+/// A §7.5.6 update as the bytes it appends, with what it is appended to ([`update_section`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Appended {
+    /// The file the section follows.
+    pub prefix: Prefix,
+    /// The appended bytes: the new objects, their cross-reference section and its trailer, after a
+    /// line break where the file ends with none. Empty for an update of nothing.
+    pub section: Vec<u8>,
+}
+
+impl Appended {
+    /// The update `whole` holds after its own first `length` bytes, for a caller that had to build
+    /// the file to go on writing it. A `length` past its end is its end, and the section is empty.
+    #[must_use]
+    pub fn of(mut whole: Vec<u8>, length: usize) -> Self {
+        let section = whole.split_off(length.min(whole.len()));
+        Self {
+            prefix: Prefix {
+                length: whole.len(),
+                digest: sha2::Sha256::digest(&whole).into(),
+            },
+            section,
+        }
+    }
+}
+
+/// Why a file was not copied under an update ([`Prefix::copy`]).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum CopyError {
+    /// The file is no longer the one the document was opened from.
+    #[error(
+        "the document's file has changed on disk since it was opened ({how}), and §7.5.6 makes an \
+         update \"appended to the end of the file, leaving its original contents intact\"",
+        how = match standing {
+            Standing::Longer => "it is longer",
+            Standing::Shorter => "it is shorter",
+            Standing::Rewritten => "it has been written to",
+            Standing::AsOpened | Standing::Unknown => "nothing tells whether it is the same",
+        }
+    )]
+    Changed {
+        /// What the file system says of it.
+        standing: Standing,
+    },
+    /// The file does not hold the bytes the update was written over.
+    #[error(
+        "the document's file does not hold the bytes the update was written over, and §7.5.6 makes \
+         an update \"appended to the end of the file, leaving its original contents intact\""
+    )]
+    Differs,
+    /// The file system refused.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+impl Prefix {
+    /// Copies `original` to `out`, where the update's section is to follow, refusing a file that is
+    /// not the one the update was written over (ADR 10158).
+    ///
+    /// Three questions, and each catches what the others cannot. The length, which has to be the
+    /// whole file's. The file system's word that nothing has written to the file since it was
+    /// opened ([`FileBytes::standing`]), asked before the first byte is copied and again after the
+    /// last. And the digest of the very bytes copied, against that of the bytes the writer read.
+    ///
+    /// On an error what `out` was given is not a file, and the caller discards it.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyError`].
+    pub fn copy(
+        &self,
+        original: &FileBytes,
+        out: &mut impl std::io::Write,
+    ) -> Result<(), CopyError> {
+        self.stands_in(original)?;
+        let mut digest = sha2::Sha256::new();
+        let copied = original.in_windows(|window| {
+            digest.update(window);
+            out.write_all(window)
+        })?;
+        if copied != self.length || <[u8; 32]>::from(digest.finalize()) != self.digest {
+            return Err(CopyError::Differs);
+        }
+        self.stands_in(original)
+    }
+
+    /// The two of [`Self::copy`]'s questions that read no byte of the file, for a caller that would
+    /// rather be refused before it creates anything.
+    ///
+    /// # Errors
+    ///
+    /// [`CopyError`].
+    pub fn stands_in(&self, original: &FileBytes) -> Result<(), CopyError> {
+        if original.len() != self.length {
+            return Err(CopyError::Differs);
+        }
+        match original.standing()? {
+            Standing::AsOpened => Ok(()),
+            standing => Err(CopyError::Changed { standing }),
+        }
+    }
+}
+
+/// [`incremental_update_extending`]'s update as the section alone, for a caller whose host holds
+/// the file and copies it there: nothing of the file is held here but one window at a time
+/// (ADR 10158).
+///
+/// The file is still read once from end to end, because §14.4's second identifier is this writer's
+/// digest of the bytes it appends to, and [`Prefix::digest`] is taken over the same reading.
+///
+/// # Errors
+///
+/// [`incremental_update`]'s, but for [`UpdateError::CannotHold`].
+pub fn update_section(
+    document: &crate::Document,
+    replacements: &BTreeMap<ObjectId, Object>,
+    freed: &[ObjectId],
+    additions: &Dictionary,
+) -> Result<Appended, UpdateError> {
+    let mut digest = sha2::Sha256::new();
+    let section = section_after(document, replacements, freed, additions, |window| {
+        digest.update(window);
+    })?;
+    Ok(Appended {
+        prefix: Prefix {
+            length: document.bytes().len(),
+            digest: digest.finalize().into(),
+        },
+        section,
+    })
+}
+
+/// The bytes an update appends, and where in the file they will stand.
+struct Appending {
+    /// The length of what they follow.
+    after: usize,
+    /// The bytes.
+    section: Vec<u8>,
+    /// The digest of the file they follow, before any of them.
+    before: md5::Md5,
+}
+
+impl Appending {
+    /// The offset of the next byte, counted from the header at `origin` (§7.5.2).
+    fn at(&self, origin: usize) -> usize {
+        self.after
+            .saturating_add(self.section.len())
+            .saturating_sub(origin)
+    }
+
+    /// The digest of the file and what has been appended to it.
+    fn digest(&self) -> Vec<u8> {
+        let mut digest = self.before.clone();
+        digest.update(&self.section);
+        digest.finalize().to_vec()
+    }
+}
+
+/// The section §7.5.6 appends to `document`'s file, which `original` is shown in order, once and
+/// whole, before the section is written.
+///
+/// # Errors
+///
+/// [`incremental_update`]'s, but for [`UpdateError::CannotHold`].
+fn section_after(
+    document: &crate::Document,
+    replacements: &BTreeMap<ObjectId, Object>,
+    freed: &[ObjectId],
+    additions: &Dictionary,
+    mut original: impl FnMut(&[u8]),
+) -> Result<Vec<u8>, UpdateError> {
     if document.was_recovered() {
         return Err(UpdateError::Recovered);
     }
-    // §7.5.6's update is appended to the file's every byte, so the file is needed whole — read
-    // once and kept where it is on disk, or refused by name where the process cannot hold it.
-    let original = document.bytes().whole().map_err(UpdateError::CannotHold)?;
     // The reader's own search, so that the section the update chains to is the one the document
     // was opened by, wherever in the file its `startxref` is (ADR 10035).
     let (previous, _) =
@@ -472,24 +693,43 @@ pub fn incremental_update_extending(
     // After the refusals above, which are about the file and hold whatever the update holds.
     let supplied = with_supplement(document, replacements, freed);
     let replacements = supplied.as_ref().unwrap_or(replacements);
-    if replacements.is_empty() && freed.is_empty() && additions.is_empty() {
-        return Ok(original.to_vec());
-    }
+    let nothing = replacements.is_empty() && freed.is_empty() && additions.is_empty();
     // §7.6.4.3.2 Algorithm 2 step (e) keyed this file on an identifier it does not state, and the
     // `/ID` this update writes would key it on another (ADR 4172, `doc/questions/A1223`).
-    if document.key_hashed_no_identifier() {
+    if !nothing && document.key_hashed_no_identifier() {
         return Err(UpdateError::UnstatedIdentifier);
+    }
+    let mut before = md5::Md5::new();
+    let mut last = None;
+    let length = document.bytes().len();
+    let Ok(read) = document.bytes().in_windows(|window| {
+        original(window);
+        if !nothing {
+            before.update(window);
+        }
+        last = window.last().copied().or(last);
+        Ok::<(), std::convert::Infallible>(())
+    });
+    if read != length {
+        return Err(UpdateError::CutShort { length, read });
+    }
+    if nothing {
+        return Ok(Vec::new());
     }
 
     // §7.5.2's origin: what the reader counted this file's offsets from is what the update's
     // offsets are counted from.
     let origin = document.offset_origin();
-    let mut out = original.to_vec();
+    let mut out = Appending {
+        after: length,
+        section: Vec::new(),
+        before,
+    };
     // §7.5.6's own requirement on what precedes an update: the file it appends to ends with
     // `%%EOF`, and a file that does not end with a line break would run the first new object
     // into it.
-    if !out.ends_with(b"\n") && !out.ends_with(b"\r") {
-        out.push(b'\n');
+    if !matches!(last, Some(b'\n' | b'\r')) {
+        out.section.push(b'\n');
     }
 
     let metadata = written_metadata(document, replacements, additions);
@@ -511,12 +751,12 @@ pub fn incremental_update_extending(
             .encrypt_for_update(*id, value, metadata)
             .ok_or(UpdateError::Encryption)?;
         let value = with_written_length(value);
-        offsets.push((*id, out.len().saturating_sub(origin)));
+        offsets.push((*id, out.at(origin)));
         let mut header = String::new();
         let _ = writeln!(header, "{} {} obj", id.number, id.generation);
-        out.extend_from_slice(header.as_bytes());
-        object(&value, &mut out)?;
-        out.extend_from_slice(b"\nendobj\n");
+        out.section.extend_from_slice(header.as_bytes());
+        object(&value, &mut out.section)?;
+        out.section.extend_from_slice(b"\nendobj\n");
     }
 
     let highest = offsets
@@ -561,7 +801,7 @@ pub fn incremental_update_extending(
         }
         cross_reference_table(&mut out, &section, document, additions)?;
     }
-    Ok(out)
+    Ok(out.section)
 }
 
 /// Why a whole copy of an edited document could not be written ([`fresh_copy`]).
@@ -1011,12 +1251,12 @@ const MAX_TABLE_OFFSET: usize = 9_999_999_999;
 
 /// §7.5.4's cross-reference table, in subsections of consecutive object numbers.
 fn cross_reference_table(
-    out: &mut Vec<u8>,
+    out: &mut Appending,
     section: &Section<'_>,
     document: &crate::Document,
     additions: &Dictionary,
 ) -> Result<(), UpdateError> {
-    let at = out.len().saturating_sub(section.origin);
+    let at = out.at(section.origin);
     let mut text = String::from("xref\n");
     for run in runs(section.entries) {
         let _ = writeln!(text, "{} {}", run[0].number, run.len());
@@ -1038,7 +1278,7 @@ fn cross_reference_table(
             }
         }
     }
-    out.extend_from_slice(text.as_bytes());
+    out.section.extend_from_slice(text.as_bytes());
 
     let mut trailer = Dictionary::new();
     trailer.insert(
@@ -1054,17 +1294,17 @@ fn cross_reference_table(
     extend(additions, &mut trailer);
     identify(document, &mut trailer, out);
 
-    out.extend_from_slice(b"trailer\n");
-    object(&Object::Dictionary(trailer), out)?;
+    out.section.extend_from_slice(b"trailer\n");
+    object(&Object::Dictionary(trailer), &mut out.section)?;
     let mut tail = String::new();
     let _ = write!(tail, "\nstartxref\n{at}\n%%EOF\n");
-    out.extend_from_slice(tail.as_bytes());
+    out.section.extend_from_slice(tail.as_bytes());
     Ok(())
 }
 
 /// §7.5.8's cross-reference stream, uncompressed, with the three-field entries of Table 18.
 fn cross_reference_stream(
-    out: &mut Vec<u8>,
+    out: &mut Appending,
     section: &Section<'_>,
     document: &crate::Document,
     additions: &Dictionary,
@@ -1072,7 +1312,7 @@ fn cross_reference_stream(
     // The stream is itself an object, and its own entry has to be in it — so it takes the next
     // number after everything else, and its offset is where it is about to be written.
     let stream_number = u32::try_from(section.size).unwrap_or(u32::MAX);
-    let at = out.len().saturating_sub(section.origin);
+    let at = out.at(section.origin);
 
     let mut entries = section.entries.to_vec();
     entries.push(Entry {
@@ -1125,18 +1365,18 @@ fn cross_reference_stream(
 
     let mut header = String::new();
     let _ = writeln!(header, "{stream_number} 0 obj");
-    out.extend_from_slice(header.as_bytes());
+    out.section.extend_from_slice(header.as_bytes());
     object(
         &Object::Stream(std::sync::Arc::new(crate::object::Stream {
             dict,
             data: data.into(),
             decryption_failed: false,
         })),
-        out,
+        &mut out.section,
     )?;
     let mut tail = String::new();
     let _ = write!(tail, "\nendobj\nstartxref\n{at}\n%%EOF\n");
-    out.extend_from_slice(tail.as_bytes());
+    out.section.extend_from_slice(tail.as_bytes());
     Ok(())
 }
 
@@ -1207,15 +1447,14 @@ fn too_large(offset: usize) -> UpdateError {
 /// one save to the next by construction, and the second identifier — a digest of the bytes so
 /// far — differs with it. That is the clause's requirement rather than this function's choice,
 /// and the tests for an encrypted save read the file back instead of comparing it.
-fn identify(document: &crate::Document, trailer: &mut Dictionary, so_far: &[u8]) {
+fn identify(document: &crate::Document, trailer: &mut Dictionary, so_far: &Appending) {
     let permanent = document
         .trailer()
         .get("ID")
         .and_then(Object::as_array)
         .and_then(<[Object]>::first)
         .cloned();
-    let digest = <md5::Md5 as md5::Digest>::digest(so_far);
-    let changing = Object::String(digest.to_vec().into());
+    let changing = Object::String(so_far.digest().into());
     trailer.insert(
         Name::new(&b"ID"[..]),
         Object::Array(vec![permanent.unwrap_or_else(|| changing.clone()), changing].into()),

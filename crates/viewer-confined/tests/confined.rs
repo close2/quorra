@@ -475,6 +475,74 @@ fn a_document_open_on_disk_crosses_as_a_descriptor_and_draws_the_same_page() {
     );
 }
 
+/// A save of a document on disk brings back what the update appends and none of the document (ADR
+/// 10158): the window opened the file, and copies it there. Before, the pipe carried the file whole.
+/// What the two make together is what a viewer in this process saves of the same bytes.
+#[test]
+fn a_save_of_a_document_on_disk_crosses_as_the_section_alone() {
+    let original = pdf_syntax::FileBytes::on_disk(&specification_path()).expect("opens");
+    let open = |bytes| Command::Open {
+        id: DOCUMENT,
+        bytes,
+        password: None,
+        fragment: None,
+    };
+    let edits = [
+        Command::Resize {
+            width: VIEWPORT.0,
+            height: VIEWPORT.1,
+            scale: 1.0,
+        },
+        Command::Edit(viewer_core::Edit::FreeText {
+            from: (100.0, 100.0),
+            to: (300.0, 160.0),
+            colour: [1.0, 0.0, 0.0],
+        }),
+    ];
+    let mut confined = Confined::start().expect("a confined viewer starts");
+    let mut here = Viewer::new(VIEWPORT.0, VIEWPORT.1, 1.0);
+    confined.handle(&open(original.clone())).expect("crosses");
+    here.handle(open(specification_bytes().into()))
+        .for_each(drop);
+    for edit in edits {
+        confined.handle(&edit).expect("crosses");
+        here.handle(edit).for_each(drop);
+    }
+    let events = confined.handle(&Command::Save).expect("a save crosses");
+    let update = events
+        .iter()
+        .find_map(|event| match event {
+            Event::Appended { update, .. } => Some(update),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{events:?}"));
+    println!(
+        "a save of {} bytes brought {} back",
+        original.len(),
+        update.section.len()
+    );
+    assert!(
+        !update.section.is_empty() && update.section.len() < original.len() / 4,
+        "{} bytes of a document of {}",
+        update.section.len(),
+        original.len()
+    );
+    let mut written = Vec::new();
+    update
+        .prefix
+        .copy(&original, &mut written)
+        .expect("the file is the one the worker read");
+    written.extend_from_slice(&update.section);
+    let whole = here.handle(Command::Save).find_map(|event| match event {
+        Event::Saved { bytes, .. } => Some(bytes),
+        _ => None,
+    });
+    assert!(
+        whole.is_some_and(|whole| whole == written),
+        "the same file, to the byte"
+    );
+}
+
 /// A page turn and a magnification, both drawn behind the filter.
 ///
 /// Two commands rather than one because they exercise the two halves of the render scheduler

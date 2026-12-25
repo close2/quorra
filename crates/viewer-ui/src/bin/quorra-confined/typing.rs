@@ -285,7 +285,33 @@ impl Host {
         document: viewer_core::DocumentId,
         bytes: &[u8],
     ) -> String {
-        if let Err(refusal) = self.owed.answered_with_a_save(bytes.len()) {
+        self.write_owed(document, bytes.len(), |path, handed| {
+            viewer_host::saving::saved_update(path, handed, bytes)
+        })
+    }
+
+    /// [`Self::write_saved`], for a document this window opened on disk: the worker sent what the
+    /// update appends and nothing of the document, and the file the worker was handed is copied
+    /// here under it, by `viewer_host::saving::appended` (ADR 10158).
+    pub(crate) fn write_appended(
+        &mut self,
+        document: viewer_core::DocumentId,
+        update: &viewer_core::Appended,
+    ) -> String {
+        self.write_owed(document, update.section.len(), |path, handed| {
+            viewer_host::saving::appended(path, handed, update)
+        })
+    }
+
+    /// The save the reader asked for and the worker answered with `length` bytes, written by
+    /// `write` from the document's path and the file the worker was handed.
+    fn write_owed(
+        &mut self,
+        document: viewer_core::DocumentId,
+        length: usize,
+        write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
+    ) -> String {
+        if let Err(refusal) = self.owed.answered_with_a_save(length) {
             return format!("note: {refusal}");
         }
         let Some(handed) = self.file.handed() else {
@@ -293,7 +319,7 @@ impl Host {
                     nothing was written"
                 .to_owned();
         };
-        match viewer_host::saving::saved_update(self.file.path(), handed, bytes) {
+        match write(self.file.path(), handed) {
             Ok(said) => {
                 self.kept.saved();
                 self.dispatch(Command::Written { document });

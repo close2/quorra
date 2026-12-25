@@ -5643,6 +5643,13 @@ mod tests {
     /// What a document timestamp holds is a token (§12.8.5, Table 255), so its own signer's
     /// certificate is the one asked for and never one the dictionary states beside it (ADR 9955).
     /// The control is the authority's own token under the same reader's anchor.
+    ///
+    /// **Which row judges what.** The forged token under `ETSI.RFC3161` judges that a token's own
+    /// signature is verified at all. The genuine one under `adbe.x509.rsa_sha1` judges ADR 9955:
+    /// it is red where the dictionary's name for the value chooses the certificate. The forged
+    /// token under the two other names judges neither by itself: its key is an ordinary one, which
+    /// verifies nothing under any reading, so those rows say only that no name lets this token
+    /// through (review 3295's C05).
     #[test]
     fn a_time_signed_by_another_key_is_no_instant() {
         use std::fmt::Write as _;

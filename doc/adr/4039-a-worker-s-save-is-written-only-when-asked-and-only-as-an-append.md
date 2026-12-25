@@ -1,5 +1,8 @@
 # 4039 — A worker's save is written only when asked, and only as an append
 
+> **Amended by ADR 10158**: a save of a document on disk crosses as the appended section alone, and this side copies the file
+> under it. The comparison below is still made of a document held in memory.
+
 Session 2400. Status: **accepted**. Context: review 2385 finding W01; ADR 4031 (the one writer);
 review 2342-H05; ISO 32000-2 §7.5.6.
 

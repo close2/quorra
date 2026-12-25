@@ -1137,6 +1137,11 @@ answers in two places"
                     queue.push_back(Command::Written { document });
                 }
             }
+            Event::Appended { document, update } => {
+                if self.write_appended(document, &update) {
+                    queue.push_back(Command::Written { document });
+                }
+            }
             // ADR 4219's offer, put on the question card: its default answer, the copy under the
             // document's own handler, is the card's "go ahead". The copy under new passwords needs
             // four typed entries a yes/no card has no room for, and the card says where it is.

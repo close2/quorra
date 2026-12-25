@@ -159,9 +159,11 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF35`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when the
-layers gained an event that says a switch moved (ADR 9769); it moved before that when a question gained its
+does: it is `PDFVCF37`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a save of a
+document on disk began to cross as the bytes its update appends, with the length and the digest of the
+file they follow, in place of the whole file (ADR 10158); it moved before that when the
+layers gained an event that says a switch moved (ADR 9769), and before that when a question gained its
 number and an answer the number of the question it is to (ADR 9837), and before that when a
 page's structure answer gained two more bounds it says it met (ADRs 9761 and 9762), and before that when a
 file supplied gained the name of the document that asked for it (ADR 9742), and before that when a

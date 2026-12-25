@@ -1879,6 +1879,7 @@ impl ConfinedWindow {
             // A save, ADR 4219's offer and its copy, each the in-process window's from here on
             // (ADR 5413), and ISO 19005's grant (ADR 5414).
             event @ (Event::Saved { .. }
+            | Event::Appended { .. }
             | Event::FreshCopyOffered { .. }
             | Event::FreshCopy { .. }) => self.saving(event),
             Event::Archiving { asked, .. } => self.archiving_granted(asked),
@@ -2371,6 +2372,7 @@ fn unserved(event: &Event) -> &'static str {
         | Event::Damage(_)
         | Event::Dirty { .. }
         | Event::Saved { .. }
+        | Event::Appended { .. }
         | Event::FreshCopyOffered { .. }
         | Event::FreshCopy { .. }
         | Event::Archiving { .. }

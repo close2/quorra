@@ -57,6 +57,7 @@ use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::shared_bytes::SharedBytes;
 
@@ -107,9 +108,37 @@ struct OnDisk {
     copied: AtomicUsize,
     /// The first read that did not deliver what was asked for, kept so a host can ask.
     failure: Mutex<Option<ReadFailure>>,
+    /// What the file system said of the file when this program opened it, or `None` for a handle
+    /// somebody else opened. See [`FileBytes::standing`].
+    opened: Option<Opened>,
     /// Serialises reads on a platform whose positional read moves the file's cursor.
     #[cfg(not(unix))]
     cursor: Mutex<()>,
+}
+
+/// What tells whether an open file has been written to since: its length, and when it was last
+/// written.
+#[derive(Clone, Copy)]
+struct Opened {
+    length: u64,
+    /// `None` where the file system keeps no such time.
+    modified: Option<SystemTime>,
+}
+
+/// Whether an open file is still the file its document was opened from ([`FileBytes::standing`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// Held in memory, or on disk and not written to since it was opened.
+    AsOpened,
+    /// Longer than it was.
+    Longer,
+    /// Shorter than it was.
+    Shorter,
+    /// As long as it was, and written to since.
+    Rewritten,
+    /// Nothing tells: the handle came from somebody else ([`FileBytes::from_handle`]), or the file
+    /// system keeps no time of writing.
+    Unknown,
 }
 
 /// A read of the file on disk that did not deliver what was asked for.
@@ -127,6 +156,9 @@ pub struct ReadFailure {
     /// The operating system's own sentence, or the allocation refusal's.
     pub message: String,
 }
+
+/// How many bytes [`FileBytes::in_windows`] reads of a file on disk at a time.
+const COPY_WINDOW: usize = 64 * 1024;
 
 /// How many bytes a window starts with where the caller gave no better estimate.
 ///
@@ -159,7 +191,13 @@ impl FileBytes {
         if metadata.is_dir() {
             return Err(io::Error::from(io::ErrorKind::IsADirectory));
         }
-        Self::from_handle(file, metadata.len())
+        let opened = Opened {
+            length: metadata.len(),
+            // not a repair: what the file system says of its own record; without it the standing
+            // is `Unknown`, which is said and never taken for `AsOpened`.
+            modified: metadata.modified().ok(),
+        };
+        Self::held(file, metadata.len(), Some(opened))
     }
 
     /// Holds a file somebody else opened, at the length they measured it.
@@ -177,6 +215,11 @@ impl FileBytes {
     /// [`NoRoom`] under [`io::ErrorKind::OutOfMemory`] for a length this reader cannot
     /// address at all.
     pub fn from_handle(file: File, length: u64) -> io::Result<Self> {
+        Self::held(file, length, None)
+    }
+
+    /// The file held at `length`, with what the file system said of it where this program asked.
+    fn held(file: File, length: u64, opened: Option<Opened>) -> io::Result<Self> {
         // A width: a length past `usize` is the only refusal, and `NoRoom` holds it.
         let length = usize::try_from(length)
             .map_err(|_| io::Error::new(io::ErrorKind::OutOfMemory, NoRoom { length }))?;
@@ -187,6 +230,7 @@ impl FileBytes {
                 whole: OnceLock::new(),
                 copied: AtomicUsize::new(0),
                 failure: Mutex::new(None),
+                opened,
                 #[cfg(not(unix))]
                 cursor: Mutex::new(()),
             }),
@@ -208,6 +252,79 @@ impl FileBytes {
             Held::OnDisk(on_disk, _) => on_disk.file.metadata().map(Some),
             Held::Owned(_) | Held::Shared(_) => Ok(None),
         }
+    }
+
+    /// Whether the open file is still the one the document was opened from, by the file system's
+    /// own word: the length it had, and the time it was last written.
+    ///
+    /// For a host about to copy the file under an update ([`crate::write::Prefix::copy`]), and for
+    /// a host alone, as [`Self::metadata`] is. A file renamed over the path does not change the
+    /// answer, because the handle is on the file and not on the name. **The limit of the answer**:
+    /// a program that writes in place and then puts the old time back is not seen here, and neither
+    /// is one that writes inside the same tick of the file system's clock as the opening.
+    ///
+    /// # Errors
+    ///
+    /// The file system's.
+    pub fn standing(&self) -> io::Result<Standing> {
+        let Held::OnDisk(disk, _) = &self.0 else {
+            return Ok(Standing::AsOpened);
+        };
+        let Some(opened) = disk.opened else {
+            return Ok(Standing::Unknown);
+        };
+        let now = disk.file.metadata()?;
+        // not a repair: the file system's word again; without it the answer is `Unknown`.
+        let modified = now.modified().ok();
+        Ok(match now.len().cmp(&opened.length) {
+            std::cmp::Ordering::Greater => Standing::Longer,
+            std::cmp::Ordering::Less => Standing::Shorter,
+            std::cmp::Ordering::Equal => match (opened.modified, modified) {
+                (Some(then), Some(now)) if then == now => Standing::AsOpened,
+                (Some(_), Some(_)) => Standing::Rewritten,
+                _ => Standing::Unknown,
+            },
+        })
+    }
+
+    /// Hands `visit` every byte of this file in order, and answers how many there were: the slice
+    /// it is held as where it is in memory, and 64 KiB at a time where it is on disk, so that a
+    /// file of any length costs one window (ADR 10158).
+    ///
+    /// Fewer than [`Self::len`] where a read of the disk failed or the file has shrunk, and
+    /// [`Self::read_failure`] says why where it failed: the caller compares.
+    ///
+    /// # Errors
+    ///
+    /// `visit`'s, which ends the walk.
+    pub fn in_windows<E>(&self, mut visit: impl FnMut(&[u8]) -> Result<(), E>) -> Result<usize, E> {
+        let (disk, length) = match &self.0 {
+            Held::Owned(bytes) => return visit(bytes).map(|()| bytes.len()),
+            Held::Shared(bytes) => return visit(bytes).map(|()| bytes.len()),
+            Held::OnDisk(disk, length) => (disk, *length),
+        };
+        let mut window = vec![0; COPY_WINDOW.min(length)];
+        let mut at = 0_usize;
+        while at < length {
+            let want = window.len().min(length.saturating_sub(at));
+            // `want` is no more than the window's own length.
+            let Some(room) = window.get_mut(..want) else {
+                break;
+            };
+            match disk.read_at(as_u64(at), room) {
+                Ok(0) => break,
+                Ok(read) => {
+                    visit(clipped(room, 0..read))?;
+                    at = at.saturating_add(read);
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+                Err(error) => {
+                    disk.record(at, want, error.to_string());
+                    break;
+                }
+            }
+        }
+        Ok(at)
     }
 
     /// The first `length` bytes of this file, held as a file of their own.

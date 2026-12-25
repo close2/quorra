@@ -309,9 +309,36 @@ pub unsafe extern "C" fn quorra_event_question(
     }
 }
 
-/// The bytes of a `QUORRA_EVENT_SAVED`, `QUORRA_EVENT_FRESH_COPY` or `QUORRA_EVENT_EXTRACTED`, an
-/// embedded `QUORRA_EVENT_MEDIA` clip, a `QUORRA_EVENT_POSTER`'s movie file, or a
-/// `QUORRA_EVENT_SUBMIT`'s body.
+/// How many bytes of the document's own file a `QUORRA_EVENT_APPENDED`'s go after, which is the
+/// whole of it: what [`quorra_event_bytes`] hands is written after a copy of that file and is none
+/// by itself (ADR 10158).
+///
+/// [`Status::WrongKind`] for every other event.
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_event_appended(
+    events: *const Events,
+    index: usize,
+    after: *mut usize,
+) -> c_int {
+    let (Some(events), Some(after)) = (events.as_ref(), after.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match events.appended_after(index) {
+        Ok(length) => {
+            *after = length;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
+/// The bytes of a `QUORRA_EVENT_SAVED`, `QUORRA_EVENT_FRESH_COPY` or `QUORRA_EVENT_EXTRACTED`, what
+/// a `QUORRA_EVENT_APPENDED` appends, an embedded `QUORRA_EVENT_MEDIA` clip, a
+/// `QUORRA_EVENT_POSTER`'s movie file, or a `QUORRA_EVENT_SUBMIT`'s body.
 ///
 /// **A byte buffer and not a string**, in the same two-call idiom: each carries a *file* or a
 /// body, and neither is text — §7.5.6's update is a PDF and an embedded file may be anything at

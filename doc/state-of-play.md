@@ -450,7 +450,8 @@ answers the log rather than the file; and the result can be **saved** — the fi
 was opened from, unchanged, with §7.5.6's incremental update appended, which is the one kind of
 writing `CLAUDE.md` permits. Where a document states `/NeedAppearances`, the save names every widget
 whose appearance this program did not construct, by §12.7.4.2's fully qualified name, rather than
-leaving the reader to find out from the file (ADR 1159). Every annotation that update writes carries Table 166's `/M` where a
+leaving the reader to find out from the file (ADR 1159). A document on disk is saved without being held:
+the update crosses to the window alone, and the window copies the file under it (ADR 10158). Every annotation that update writes carries Table 166's `/M` where a
 host has said what time it is, and none where none has: the renderer has no clock, so the instant
 arrives as `Command::Clock` the way every other fact about the reader's machine does (ADR 1160).
 **No window has a gesture for the attach**, by the owner's word

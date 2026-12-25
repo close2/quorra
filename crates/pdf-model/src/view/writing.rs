@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_signature::signature::Operation;
 use pdf_syntax::serialize::Unsigning;
+use pdf_syntax::write::Prefix;
 use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
 
 use super::fields::{field_name_of, named_field, state_name, toggles};
@@ -20,6 +21,27 @@ use crate::inheritance::Ancestors;
 
 mod shipped_faces;
 pub(super) mod template_widgets;
+
+/// What one of the writers under [`ViewState::save_with`] answered.
+struct File {
+    /// [`Written::bytes`].
+    bytes: Vec<u8>,
+    /// [`Written::onto`].
+    onto: Option<Prefix>,
+    /// [`Written::unsigned_copy`].
+    unsigned: Option<Unsigning>,
+}
+
+impl File {
+    /// A whole file, of which nothing else is to be said.
+    fn whole(bytes: Vec<u8>) -> Self {
+        Self {
+            bytes,
+            onto: None,
+            unsigned: None,
+        }
+    }
+}
 
 impl ViewState {
     /// §7.5.6's incremental update for everything a person changed.
@@ -111,7 +133,7 @@ impl ViewState {
         let document = standing.as_ref().unwrap_or(document);
         self.write_edits(document, |replacements, freed| {
             pdf_syntax::write::incremental_update_freeing(document, replacements, freed)
-                .map(|bytes| (bytes, None))
+                .map(File::whole)
         })
     }
 
@@ -134,6 +156,14 @@ impl ViewState {
         let document = standing.as_ref().unwrap_or(document);
         match saving {
             Saving::Incremental => self.save(document).map_err(SaveError::Update),
+            Saving::Section => self.write_edits(document, |replacements, freed| {
+                pdf_syntax::write::update_section(document, replacements, freed, &Dictionary::new())
+                    .map(|update| File {
+                        onto: Some(update.prefix),
+                        ..File::whole(update.section)
+                    })
+                    .map_err(SaveError::Update)
+            }),
             Saving::FreshCopy {
                 encryption,
                 entropy,
@@ -147,7 +177,10 @@ impl ViewState {
                         encryption,
                         entropy,
                     )
-                    .map(|copy| (copy.bytes, Some(copy.unsigning)))
+                    .map(|copy| File {
+                        unsigned: Some(copy.unsigning),
+                        ..File::whole(copy.bytes)
+                    })
                     .map_err(SaveError::FreshCopy)
                 })
                 .map(|written| Written {
@@ -158,15 +191,11 @@ impl ViewState {
     }
 
     /// Everything a person changed, gathered into one set of replacements and freed objects and
-    /// handed to `write`, which answers the file and, for a whole copy, the signatures it does
-    /// not state.
+    /// handed to `write`.
     fn write_edits<E>(
         &self,
         document: &Document,
-        write: impl FnOnce(
-            &BTreeMap<ObjectId, Object>,
-            &[ObjectId],
-        ) -> Result<(Vec<u8>, Option<Unsigning>), E>,
+        write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, E>,
     ) -> Result<Written, E> {
         let mut update = Update::beside(self.next_number(document), self.modified);
         let mut withheld = Vec::new();
@@ -288,14 +317,14 @@ impl ViewState {
             .map(|widget| field_name_of(document, *widget))
             .collect();
         let accessibility = Self::settle_claim(document, &mut update);
-        let unchanged = update.replacements.is_empty() && freed.is_empty();
-        let (bytes, unsigned_copy) = write(&update.replacements, &freed)?;
+        let file = write(&update.replacements, &freed)?;
         withheld.sort_unstable();
         withheld.dedup();
         unconstructed.sort_unstable();
         unconstructed.dedup();
         Ok(Written {
-            bytes,
+            bytes: file.bytes,
+            onto: file.onto,
             withheld,
             unappeared,
             unconstructed,
@@ -304,8 +333,8 @@ impl ViewState {
             appended_without,
             xfa_unkept,
             xfa_invalid,
-            unchanged,
-            unsigned_copy,
+            unchanged: update.replacements.is_empty() && freed.is_empty(),
+            unsigned_copy: file.unsigned,
             accessibility,
             structure_unsearched,
         })

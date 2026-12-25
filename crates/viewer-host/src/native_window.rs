@@ -1353,6 +1353,7 @@ pub trait NativeWindow {
                 fragment,
             } => self.extracted(document, asked, &name, bytes, fragment),
             Event::Saved { document, bytes } => self.write_saved(document, &bytes),
+            Event::Appended { document, update } => self.write_appended(document, &update),
             Event::FreshCopyOffered {
                 document,
                 refusal,
@@ -2531,6 +2532,19 @@ pub trait NativeWindow {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| crate::saving::saved(&path, bytes));
+        self.written(document, said);
+    }
+
+    /// [`Self::write_saved`], for a document on disk: its file is copied from the handle the viewer
+    /// reads it by, and the update written after it (ADR 10158).
+    fn write_appended(&mut self, document: DocumentId, update: &viewer_core::Appended) {
+        let said = self
+            .path_of(document)
+            .zip(self.state().viewer.file_of(document))
+            .ok_or_else(|| {
+                "the document saved is no longer open, so nothing was written".to_owned()
+            })
+            .and_then(|(path, original)| crate::saving::appended(&path, &original, update));
         self.written(document, said);
     }
 

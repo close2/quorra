@@ -193,14 +193,28 @@ pub enum Event {
     },
     /// The document, with §7.5.6's update appended. Write it somewhere.
     ///
-    /// The whole file rather than the update alone, because §7.5.6's update is only meaningful
-    /// after the bytes it chains to — and because a host that had to concatenate them could get
-    /// it wrong. The original bytes are the first part of it, unchanged.
+    /// The whole file, for a document held in memory: it has no file of its own for a host to copy.
+    /// The original bytes are the first part of it, unchanged. A document on disk is answered with
+    /// [`Self::Appended`].
     Saved {
         /// Which document.
         document: DocumentId,
         /// The file.
         bytes: Vec<u8>,
+    },
+    /// §7.5.6's update of a document on disk. Copy the document's file, and write this after it.
+    ///
+    /// The update alone, because the host holds the file: it opened it, and a save that carried the
+    /// file back would hold a document of any length two times over and send it through a confined
+    /// worker's pipe to say what was typed into one field (ADR 10158). **The host does not
+    /// concatenate by hand**: [`crate::Prefix::copy`] copies the file and refuses one that is no
+    /// longer the one this update was written over. In process, [`crate::Viewer::file_of`] is the
+    /// file to give it.
+    Appended {
+        /// Which document.
+        document: DocumentId,
+        /// The bytes to append, and what they follow.
+        update: crate::Appended,
     },
     /// §7.5.6's update was refused because no update keys this file the way it was keyed, and a
     /// whole copy encrypted afresh can be written instead (ADRs 4172 and 4219).

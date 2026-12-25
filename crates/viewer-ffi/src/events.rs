@@ -173,6 +173,11 @@ impl Events {
                 }
             }
             Event::Saved { bytes, .. } => format!("the saved file is {} byte(s)", bytes.len()),
+            Event::Appended { update, .. } => format!(
+                "the update to append is {} byte(s), after the document's own {}",
+                update.section.len(),
+                update.prefix.length
+            ),
             Event::FreshCopyOffered {
                 refusal, carried, ..
             } => {
@@ -425,6 +430,7 @@ impl Events {
             | Event::Transition { document, .. }
             | Event::Dirty { document, .. }
             | Event::Saved { document, .. }
+            | Event::Appended { document, .. }
             | Event::FreshCopyOffered { document, .. }
             | Event::FreshCopy { document, .. }
             | Event::Extracted { document, .. }
@@ -454,8 +460,22 @@ impl Events {
         })
     }
 
-    /// The bytes of an [`Event::Saved`], an [`Event::FreshCopy`], an [`Event::Extracted`], an embedded [`Event::Media`]
-    /// clip, an [`Event::Poster`]'s movie file, or the body of an [`Event::Submit`] (ADR 2060).
+    /// [`Event::Appended`]: how many bytes of the document's own file the update's follow, which is
+    /// the whole of it (ADR 10158).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::OutOfRange`] or [`Status::WrongKind`], as [`Self::opened`].
+    pub fn appended_after(&self, index: usize) -> Result<usize, Status> {
+        match self.events.get(index).ok_or(Status::OutOfRange)? {
+            Event::Appended { update, .. } => Ok(update.prefix.length),
+            _ => Err(Status::WrongKind),
+        }
+    }
+
+    /// The bytes of an [`Event::Saved`], what an [`Event::Appended`] appends, the bytes of an
+    /// [`Event::FreshCopy`], an [`Event::Extracted`], an embedded [`Event::Media`] clip, an
+    /// [`Event::Poster`]'s movie file, or the body of an [`Event::Submit`] (ADR 2060).
     ///
     /// **One accessor for every kind that carries bytes, and that is the point rather than a
     /// shortcut.** `doc/todo/30`
@@ -469,6 +489,7 @@ impl Events {
     /// [`Status::OutOfRange`] or [`Status::WrongKind`], as [`Self::opened`].
     pub fn bytes(&self, index: usize) -> Result<&[u8], Status> {
         match self.events.get(index).ok_or(Status::OutOfRange)? {
+            Event::Appended { update, .. } => Ok(&update.section),
             Event::Saved { bytes, .. }
             | Event::FreshCopy { bytes, .. }
             | Event::Extracted { bytes, .. }
@@ -1077,6 +1098,28 @@ mod tests {
         assert!(events.render_request(needs_render).is_ok());
         assert_eq!(events.kind(events.len()), Err(Status::OutOfRange));
         assert_eq!(events.describe(events.len()), Err(Status::OutOfRange));
+    }
+
+    /// ADR 10158: a save of a document on disk crosses as the bytes to append and how much of the
+    /// document's own file they follow, and its bytes are not mistaken for a file's by kind.
+    #[test]
+    fn an_update_to_append_says_what_it_follows() {
+        let update = viewer_core::Appended::of(b"%PDF-1.7 file\nupdate".to_vec(), 13);
+        let events = Events::new(vec![
+            viewer_core::Event::Appended {
+                document: DocumentId(7),
+                update,
+            },
+            viewer_core::Event::Saved {
+                document: DocumentId(7),
+                bytes: b"%PDF-1.7 file".to_vec(),
+            },
+        ]);
+        assert_eq!(events.kind(0), Ok(EventKind::Appended));
+        assert_eq!(events.bytes(0), Ok(&b"\nupdate"[..]));
+        assert_eq!(events.appended_after(0), Ok(13));
+        assert_eq!(events.appended_after(1), Err(Status::WrongKind));
+        assert_eq!(events.appended_after(2), Err(Status::OutOfRange));
     }
 
     /// A copy a C caller fetched is bound against the digest its signer signed: the signer's own

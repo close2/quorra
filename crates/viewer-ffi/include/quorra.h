@@ -57,7 +57,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new message fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_EVENT_KIND_COUNT 37u
+#define QUORRA_EVENT_KIND_COUNT 38u
 
 /* What an entry point returns. `QUORRA_OK` is zero; everything else is a refusal.
  *
@@ -191,6 +191,12 @@ extern "C" {
  * quorra_layers_read again. A switch turned in one group may have turned another off, as
  * §8.11.4.3's Table 99 /RBGroups has it, and an action or a script may have moved any (ADR 9769). */
 #define QUORRA_EVENT_LAYERS_CHANGED 36u
+
+/* A save of a document the viewer reads from DISK. quorra_event_bytes is what the update appends and
+ * NOT a file: it goes after a copy of the document's own file, whose whole length
+ * quorra_event_appended gives (ADR 10158). A document opened with quorra_open is bytes the viewer
+ * holds, and its save is a SAVED; a quorra_window writes its own saves. */
+#define QUORRA_EVENT_APPENDED 37u
 
 /* §12.5.5's three situations, of which a press is two. What `quorra_pointer` takes. */
 #define QUORRA_POINTER_MOVED     0u
@@ -1587,13 +1593,15 @@ int32_t quorra_event_document(const quorra_events *events, size_t index, uint64_
  * quorra_answering. QUORRA_WRONG_KIND for an event that asks nothing. */
 int32_t quorra_event_question(const quorra_events *events, size_t index, uint64_t *question);
 /*
- * The bytes of a SAVED, a FRESH_COPY or an EXTRACTED, an embedded MEDIA clip, a POSTER's movie
- * file, or a SUBMIT's body. A BYTE buffer, not a string: each is a file or a body, and none is
+ * The bytes of a SAVED, a FRESH_COPY or an EXTRACTED, what an APPENDED appends, an embedded MEDIA
+ * clip, a POSTER's movie file, or a SUBMIT's body. A BYTE buffer, not a string: none of them is
  * text — the NUL-terminated idiom would cut any of them at its first zero byte. `needed` counts no terminator, and nothing is written unless the
  * whole of it fits.
  */
 int32_t quorra_event_bytes(const quorra_events *events, size_t index, uint8_t *out, size_t cap,
                          size_t *needed);
+/* How many bytes of the document's own file an APPENDED's go after, which is the whole of it. */
+int32_t quorra_event_appended(const quorra_events *events, size_t index, size_t *after);
 /* An EXTRACTED's file name, and whether a PERSON asked for it — §O.2.1's own distinction. */
 int32_t quorra_event_extracted(const quorra_events *events, size_t index, bool *asked, char *out,
                              size_t cap, size_t *needed);

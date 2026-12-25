@@ -658,6 +658,50 @@ fn a_save_nobody_asked_for_writes_nothing() {
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
 }
 
+/// ADR 10158: a save of the document the worker was handed is what the update appends, written after
+/// a copy of that file; one nobody asked for, one said to follow another file, and one of a file
+/// changed since are not written.
+#[test]
+fn an_update_is_written_after_the_file_the_worker_was_handed() {
+    let directory = beside("appended-event");
+    let source = directory.join("form.pdf");
+    let edited = directory.join("form.edited.pdf");
+    std::fs::write(&source, b"%PDF-1.7 original").expect("write source fixture");
+    let update = viewer_core::Appended::of(b"%PDF-1.7 original\nupdate".to_vec(), 17);
+    let mut host = a_host();
+    holds(&mut host, &source);
+
+    let said = host.write_appended(DocumentId(0), &update);
+    assert!(said.contains("never asked for"), "{said}");
+    assert!(!edited.exists());
+
+    for other in [&b"%PDF-1.7 ORIGINAL\nupdate"[..], b"%PDF-1.7\nupdate"] {
+        host.ask_to_save();
+        let length = other.len() - b"\nupdate".len();
+        let of_another = viewer_core::Appended::of(other.to_vec(), length);
+        let said = host.write_appended(DocumentId(0), &of_another);
+        assert!(said.contains("does not hold the bytes"), "{said}");
+        assert!(!edited.exists());
+    }
+
+    host.ask_to_save();
+    host.event(Event::Appended {
+        document: DocumentId(0),
+        update: update.clone(),
+    });
+    assert_eq!(
+        std::fs::read(&edited).expect("edited output"),
+        b"%PDF-1.7 original\nupdate"
+    );
+
+    std::fs::write(&source, b"%PDF-1.7 original and more").expect("another program writes");
+    host.ask_to_save();
+    let said = host.write_appended(DocumentId(0), &update);
+    assert!(said.contains("changed on disk"), "{said}");
+    assert!(!directory.join("form.edited (2).pdf").exists());
+    std::fs::remove_dir_all(&directory).expect("remove temporary directory");
+}
+
 /// Review 2385's W01: an asked-for save whose bytes do not begin with the document's own is not
 /// an update §7.5.6 describes, and is refused out loud.
 #[test]

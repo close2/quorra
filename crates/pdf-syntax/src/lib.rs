@@ -94,7 +94,7 @@ pub use document::{
     Supplement,
 };
 pub use error::{SyntaxError, SyntaxResult};
-pub use file::{FileBytes, NoRoom, read_file};
+pub use file::{FileBytes, NoRoom, Standing, read_file};
 pub use filter::{
     Damage, Decoded, Delimiting, EncodedExtent, FilterRefusal, Pump, Pumped, Pumping, Stage,
 };

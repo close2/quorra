@@ -1100,9 +1100,12 @@ impl KeptEdits {
             matches!(event, Event::Reported { notes, .. }
                 if notes.iter().any(|note| note.contains(ONE_QUESTION_AT_A_TIME)))
         });
-        let saved = events
-            .iter()
-            .any(|event| matches!(event, Event::Saved { .. } | Event::FreshCopy { .. }));
+        let saved = events.iter().any(|event| {
+            matches!(
+                event,
+                Event::Saved { .. } | Event::Appended { .. } | Event::FreshCopy { .. }
+            )
+        });
         if granted && let Some((_, kept)) = self.asked.take() {
             self.push(kept);
         }

@@ -11687,6 +11687,59 @@ fn an_annotation_that_is_hidden_goes_as_a_shown_one_does() {
     assert_eq!(listed(&out), 0, "a stamp whose drawing is in a layer");
 }
 
+/// **What an annotation does not show now is judged as what it shows is** (§12.5.6.23, "they shall
+/// remove all traces of the specified content"). §12.5.5 gives one an appearance for each state,
+/// one for the pointer over it and one for a button held down, and §8.11.2.2's Table 97 lets a
+/// membership show what it names where a layer is off. Turned about the upper-left corner of its
+/// `/Rect`, the stamp covers `[100 120 120 140]`: 7 marks one corner of that and 8 the opposite.
+#[test]
+fn a_state_an_annotation_does_not_show_is_judged() {
+    let form = |entries: &str, marks: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] {entries} /Length {} >>\nstream\n\
+             {marks}\nendstream",
+            marks.len()
+        )
+    };
+    let layers = "/OCProperties << /OCGs [9 0 R] /D << >> >>";
+    let group = "<< /Type /OCG /Name (Draft) >>";
+    let while_off = "/OC << /Type /OCMD /OCGs 9 0 R /P /AllOff >>";
+    let corners = [
+        "101 121 102 122",
+        "101 138 102 139",
+        "118 121 119 122",
+        "118 138 119 139",
+    ];
+    for (kind, appearances, eighth) in [
+        ("Stamp", "/N << /a 7 0 R /b 8 0 R >>", ""),
+        ("Stamp", "/N 7 0 R /R 8 0 R", ""),
+        ("Stamp", "/N 7 0 R /D << /a 7 0 R /b 8 0 R >>", ""),
+        ("Widget /FT /Btn", "/N << /a 7 0 R /b 8 0 R >>", ""),
+        ("Stamp", "/N 8 0 R", while_off),
+    ] {
+        let annotation = format!(
+            "<< /Type /Annot /Subtype /{kind} /F 16 /Rect [100 100 120 120] /AS /a \
+             /AP << {appearances} >> >>"
+        );
+        let shown = form("", "0 0 4 4 re f");
+        let other = form(eighth, "16 16 4 4 re f");
+        let blank = form("", "");
+        let goes = |other: &str| {
+            corners.map(|over| {
+                let more = [shown.as_str(), other, group];
+                let source = annotated("/Rotate 90", over, &annotation, layers, &more);
+                let (report, out) = redact(&source);
+                assert!(report.refused.is_empty(), "{:?}", report.refused);
+                listed(&out) == 0
+            })
+        };
+        let (with, without) = (goes(&other), goes(&blank));
+        let gained = with.iter().zip(&without).filter(|(a, b)| a != b).count();
+        assert_eq!(gained, 1, "{kind} {appearances}: {with:?} {without:?}");
+        assert!(with.contains(&false), "{kind} {appearances}: clear of both");
+    }
+}
+
 /// §12.5.6.23's "all traces": what the removal writes again with an entry less is read for the
 /// removed words as what it copies is. A list box keeps its `/Opt`, a field its `/TU`.
 #[test]

@@ -84,6 +84,9 @@ mod event_kind {
     pub(in crate::protocol) const ARCHIVING: u8 = 35;
     /// The list of layers or a state in it moved. ADR 9769.
     pub(in crate::protocol) const LAYERS_CHANGED: u8 = 36;
+    // A save of a document on disk, which crosses as what the update appends: the window opened
+    // the file, so none of it crosses back (ADR 10158).
+    pub(in crate::protocol) const APPENDED: u8 = 37;
 }
 
 /// Encodes one event.
@@ -226,6 +229,14 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
         }
         Event::Saved { document, bytes } => {
             writer.u8(k::SAVED).document(*document).bytes(bytes);
+        }
+        Event::Appended { document, update } => {
+            writer
+                .u8(k::APPENDED)
+                .document(*document)
+                .usize(update.prefix.length)
+                .bytes(&update.prefix.digest)
+                .bytes(&update.section);
         }
         Event::FreshCopyOffered {
             document,
@@ -628,6 +639,25 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
             document: reader.document(what)?,
             bytes: reader.owned_bytes("a saved file")?,
         },
+        k::APPENDED => {
+            let document = reader.document(what)?;
+            let length = reader.usize("the length of the file an update follows")?;
+            let digest = reader.bytes("the digest of the file an update follows")?;
+            Event::Appended {
+                document,
+                update: viewer_core::Appended {
+                    prefix: viewer_core::Prefix {
+                        length,
+                        // A width: a digest is 32 bytes, and what is not is the one refusal.
+                        digest: digest.try_into().map_err(|_| ProtocolError::Unrecognised {
+                            what: "a digest's length",
+                            value: u32::try_from(digest.len()).unwrap_or(u32::MAX),
+                        })?,
+                    },
+                    section: reader.owned_bytes("what an update appends")?,
+                },
+            }
+        }
         k::FRESH_COPY_OFFERED => Event::FreshCopyOffered {
             document: reader.document(what)?,
             refusal: reader.string("an update's refusal")?,

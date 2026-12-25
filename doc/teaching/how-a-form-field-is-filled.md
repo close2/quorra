@@ -689,16 +689,21 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    changed field's data value holding its new `/V` and every other byte the producer's
    (`ViewState::write_xfa_data`, ADR 2396); `Written::xfa_unkept` names a field it could not
    follow. A save with nothing to write appends nothing (`Written::unchanged`, ADR 4021).
-4. **The bytes are §7.5.6's.** `crates/pdf-syntax/src/write.rs::incremental_update_freeing` returns
-   the whole file: the original bytes untouched, then the new objects, a cross-reference section for
-   them and for any object the update frees, and a trailer whose `/Prev` points at the old one. On `Event::Saved` every window writes
-   them beside the original, never over it, through one writer,
-   `crates/viewer-host/src/saving.rs::saved` — `quorra` from
-   `crates/viewer-ui/src/bin/quorra/files.rs::write_saved`, the toolkits from
+4. **The bytes are §7.5.6's.** `crates/pdf-syntax/src/write.rs::update_section` returns what is
+   appended: the new objects, a cross-reference section for them and for any object the update
+   frees, and a trailer whose `/Prev` points at the old one. It returns with them the length and the
+   digest of the file they follow, and nothing of the file itself, because the window holds that file open: a save
+   costs what was typed and not what the document weighs (ADR 10158). On `Event::Appended` every window
+   copies the document's file and writes the section after it, beside the original and never over
+   it, through one writer, `crates/viewer-host/src/saving.rs::appended` — `quorra` from
+   `crates/viewer-ui/src/bin/quorra/files.rs::write_appended`, the toolkits from
    `crates/viewer-host/src/native_window.rs` (ADR 4031) — which syncs the file and its directory
-   before it answers. A confined window's worker is not believed: its bytes are written only while a
-   save the person asked for is owed, and only where they extend the file it was handed
-   (`saving.rs::Owed` and `saved_update`, ADR 9568). Only then does the window send `Command::Written`, and only that takes the
+   before it answers. The copy is refused where another program has written to the file since it was opened, or
+   where its bytes are not the ones the digest was taken of (`write.rs::Prefix::copy`). A document held in memory has
+   no file to copy: its save is `Event::Saved`, the file whole, and `saving.rs::saved` writes it. A
+   confined window's worker is not believed: its bytes are written only while a
+   save the person asked for is owed, and only after the file it was handed
+   (`saving.rs::Owed`, ADR 9568; `saved_update` for a whole file). Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
@@ -719,8 +724,8 @@ flowchart TD
     VAL["the field dictionary with its new /V"]
     AP["the appearance as a new object, /AP /N on the widget<br/>Update::write_appearance, appearance.rs::for_saving<br/>ADRs 3953, 3954"]
     OWED["what could not be written, named<br/>/NeedAppearances, ADR 1159; Table 231 bit 14"]
-    INC["original bytes, new objects, xref, trailer /Prev<br/>pdf-syntax/src/write.rs<br/>clause 7.5.6"]
-    HOST["Event::Saved: one writer, beside the original, synced<br/>then Command::Written takes the mark off<br/>viewer-host/src/saving.rs, ADRs 4031, 8415"]
+    INC["after the original bytes: new objects, xref, trailer /Prev<br/>pdf-syntax/src/write.rs<br/>clause 7.5.6"]
+    HOST["Event::Appended: the file copied, the section after it<br/>one writer, beside the original, synced<br/>then Command::Written takes the mark off<br/>viewer-host/src/saving.rs, ADRs 4031, 8415, 10158"]
     REOPEN["the next open: newest section first<br/>pdf-syntax/src/xref.rs<br/>clause 7.5.6, ADR 0100"]
 
     CMD --> LEVEL
@@ -742,9 +747,9 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568 and ADR 10082. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082 and ADR 10158. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
-`Event::Saved` changes.
+`Event::Appended` changes.
 
 ## What the walk leaves out
 

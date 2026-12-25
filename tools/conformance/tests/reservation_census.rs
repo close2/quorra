@@ -504,6 +504,11 @@ const READ: &[(&str, &str, &str)] = &[
         "bounded: the lesser of the declared row and data.len() (filter.rs, the predictor's zero row; ADR 0795)",
     ),
     (
+        "pdf-syntax/src/file.rs",
+        "COPY_WINDOW.min(length)",
+        "bounded: the lesser of a constant 64 KiB and the file's own length (file.rs, FileBytes::in_windows; ADR 10158)",
+    ),
+    (
         "pdf-model/src/variable_text.rs",
         "usize::from(highest).saturating_add(1).saturating_mul(2)",
         "bounded: two bytes for each CID up to the highest of an embedded face, a u16",
