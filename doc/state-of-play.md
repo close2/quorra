@@ -927,7 +927,10 @@ confined window's figure relayed from its worker — until the page is in (ADR 1
 window answers while its worker draws**: each command goes to the worker on a thread of its own,
 waited for no longer than `WARN`; past it the title says what the worker is doing, Escape, `q` and
 the close act at once, and every other key is held and done in order once the worker is free (ADR
-1827). **A page that draws for seconds is shown as it is built** in the two toolkit windows: past
+1827); a page that is what the worker last sent is named and does not cross again, which the host checks
+against what it holds (ADR 10210); and in `quorra-gtk --confined` a page's last picture stands, scaled,
+while its next draw is out — `quorra-confined` keeps its last frame until the next is whole, and Qt has
+no confined window (ADR 10211). **A page that draws for seconds is shown as it is built** in the two toolkit windows: past
 half a second the drawing thread is asked for the page so far four times a second, in painting
 order, and the bar carries how much is drawn until the page lands (ADR 1825); **between a zoom and
 its frame they show the page's last frame scaled to the extent it has now**, by the toolkit's own

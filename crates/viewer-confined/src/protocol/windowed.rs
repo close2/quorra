@@ -25,7 +25,7 @@
 
 use std::sync::Arc;
 
-use pdf_render::{DisplayList, Raster, TargetSpec, Transform};
+use pdf_render::{DisplayList, TargetSpec, Transform};
 use viewer_core::{DocumentId, RenderToken};
 
 /// A rectangle of a page's target, in its pixels.
@@ -171,7 +171,7 @@ pub(crate) struct Windowed {
     /// Where the viewer places the page in the viewport, kept current as `Crossed::origin` is.
     pub(crate) origin: (f32, f32),
     /// The window last drawn and its pixels; `None` until the viewport shows some of the page.
-    pub(crate) drawn: Option<(Window, Raster)>,
+    pub(crate) drawn: Option<(Window, viewer_core::PagePixels)>,
 }
 
 impl Windowed {

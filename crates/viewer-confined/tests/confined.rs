@@ -197,7 +197,7 @@ fn frame_here(viewer: &Viewer) -> (usize, pdf_render::Raster, (f32, f32)) {
 /// division to the page's bytes as well as the boundary.
 fn pixels(framed: &viewer_confined::Framed) -> pdf_render::Raster {
     match &framed.payload {
-        viewer_confined::Payload::Raster(raster) => raster.clone(),
+        viewer_confined::Payload::Raster(raster) => (***raster).clone(),
         viewer_confined::Payload::List { list, target } => CpuRasterizer::new()
             .with_strips(1)
             .rasterize(list, *target)
@@ -1863,6 +1863,125 @@ fn a_page_under_the_bound_whose_window_is_a_tenth_of_it_crosses_as_its_window() 
         matches!(whole.payload, viewer_confined::Payload::Raster(_)),
         "to a host that places no window the page crosses whole: {whole:?}"
     );
+}
+
+/// **A page that is still what it was is named and not sent** (ADR 10210): over a page that crosses
+/// as pixels, and one that crosses as marks, a scroll and a pointer's move cost the pipe a few bytes
+/// of the page and give the host the very pixels it held. Counted in bytes: the raster is
+/// 1 224 × 1 584 × 4 of them.
+#[test]
+fn a_scroll_over_a_still_page_does_not_send_it_again() {
+    for (bytes, as_marks) in [
+        (a_page_whose_marks_cannot_cross(), false),
+        (a_page_whose_marks_cross(), true),
+    ] {
+        let mut confined = opened_at_the_viewport(bytes, viewer_core::Oversize::Refused);
+        confined
+            .handle(&Command::Zoom {
+                zoom: Zoom::Scale(2.0),
+                at: None,
+            })
+            .expect("a zoom crosses");
+        let whole = the_page(&mut confined);
+        assert_eq!(
+            matches!(whole.payload, viewer_confined::Payload::List { .. }),
+            as_marks
+        );
+        assert!(!whole.again);
+        if !as_marks {
+            assert!(whole.bytes > 1224 * 1584 * 4, "{} bytes", whole.bytes);
+        }
+        let mut before = whole.origin;
+        for command in [
+            Command::Scroll { dx: 0.0, dy: 30.0 },
+            Command::Scroll { dx: 0.0, dy: 30.0 },
+            Command::Pointer {
+                at: (40.0, 40.0),
+                action: viewer_core::PointerAction::Moved,
+            },
+        ] {
+            let scrolls = matches!(command, Command::Scroll { .. });
+            confined.handle(&command).expect("the command crosses");
+            let still = the_page(&mut confined);
+            assert!(still.again && still.bytes <= 64, "{} bytes", still.bytes);
+            assert!(held_already(&whole.payload, &still.payload));
+            assert_eq!(still.origin != before, scrolls, "{:?}", still.origin);
+            before = still.origin;
+        }
+        // A second worker is asked by a host that holds nothing of it.
+        drop(confined);
+        let bytes = if as_marks {
+            a_page_whose_marks_cross()
+        } else {
+            a_page_whose_marks_cannot_cross()
+        };
+        let mut another = opened_at_the_viewport(bytes, viewer_core::Oversize::Refused);
+        assert!(!the_page(&mut another).again);
+    }
+}
+
+/// Whether `now` is the very pixels or marks `then` was, by identity.
+fn held_already(then: &viewer_confined::Payload, now: &viewer_confined::Payload) -> bool {
+    use viewer_confined::Payload;
+    match (then, now) {
+        (Payload::Raster(one), Payload::Raster(two)) => Arc::ptr_eq(one, two),
+        (Payload::List { list: one, .. }, Payload::List { list: two, .. }) => Arc::ptr_eq(one, two),
+        _ => false,
+    }
+}
+
+/// **A layer switched off is another page, and it crosses whole** (ADR 10210): §8.11's group holds
+/// the page's shading, so with it off the page is blank, and neither switch is answered with the
+/// pixels from before it.
+#[test]
+fn a_layer_switched_is_never_the_page_last_sent() {
+    let mut confined = opened_at_the_viewport(a_page_in_a_layer(), viewer_core::Oversize::Refused);
+    let on = the_page(&mut confined);
+    let mut switch = |on: bool| {
+        confined
+            .handle(&Command::SetGroup {
+                group: pdf_syntax::ObjectId::new(7, 0),
+                on,
+            })
+            .expect("a layer's switch crosses");
+        the_page(&mut confined)
+    };
+    let off = switch(false);
+    assert!(!off.again);
+    assert!(
+        !same_picture(&on, &off),
+        "the page without its layer is blank"
+    );
+    let back = switch(true);
+    assert!(!back.again);
+    assert!(same_picture(&on, &back));
+}
+
+/// Whether two pages crossed alike and are drawn to the same samples.
+fn same_picture(one: &viewer_confined::Framed, two: &viewer_confined::Framed) -> bool {
+    one.payload == two.payload
+}
+
+/// [`a_page_whose_marks_cannot_cross`], its shading in the optional content group of object 7.
+fn a_page_in_a_layer() -> Vec<u8> {
+    let contents = "/OC /L BDC q 0 0 612 792 re W n /Sh0 sh Q EMC\n";
+    let page_contents = format!(
+        "<< /Length {} >>\nstream\n{contents}endstream",
+        contents.len()
+    );
+    let objects: [&[u8]; 7] = [
+        b"<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [7 0 R] /D << /Order [7 0 R] >> >> >>",
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+          /Resources << /Shading << /Sh0 5 0 R >> /Properties << /L 7 0 R >> >> >>",
+        page_contents.as_bytes(),
+        b"<< /ShadingType 1 /ColorSpace /DeviceRGB /Domain [0 1 0 1] \
+          /Matrix [612 0 0 792 0 0] /Function 6 0 R >>",
+        b"<< /FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1 0 1] /Length 14 >>\nstream\n\
+          { pop dup 0 }\n\nendstream",
+        b"<< /Type /OCG /Name (Shade) >>",
+    ];
+    assembled(&objects)
 }
 
 /// **A type 1 grid's fault crosses the pipe after the worker draws the window** (ADR 2946):

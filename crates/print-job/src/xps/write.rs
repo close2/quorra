@@ -51,6 +51,7 @@
 //! Each is a [`Fallback`] in the answer, so the job's report names it (ADR 4427 point 2).
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
@@ -68,6 +69,7 @@ use super::figures;
 use super::markup::{MOST_ELEMENTS, colour, fill_rule_name, matrix, path_data};
 use super::names;
 use super::native::{self, ColourAsSrgb, ColoursSent, PageColours, ProfileParts};
+use super::near::Near;
 use super::passthrough::{ImageAsPng, ImagesPassed, Passed, Verdicts};
 use super::runs::{self, GlyphAsPath, GlyphUse, GlyphsAsPaths, PageGlyphs, Run, RunFill};
 use super::tiles::{self, Kept, TiledRegion};
@@ -183,6 +185,9 @@ pub struct Fallback {
     /// How many rasters it was drawn as: one, or the bands a region past
     /// [`Options::band_pixels`] is cut into (ADR 4999).
     pub bands: u32,
+    /// How many commands the oracle was given to draw it: those that can mark it, or near it, up
+    /// to the last one it shows (ADR 10212).
+    pub commands: usize,
 }
 
 /// A written package and what of it is the oracle's raster.
@@ -1156,6 +1161,18 @@ struct PageWriter<'a> {
     transfer: Option<classify::AffineTransfer>,
     /// [`Options::band_pixels`].
     band_pixels: Option<NonZeroU64>,
+    /// What the oracle's regions of this page share.
+    regions: Regions,
+}
+
+/// What the regions of one page are drawn from, each made when a region first asks (ADR 10212).
+#[derive(Default)]
+struct Regions {
+    /// The page's commands by where they can mark; `None` in it for a list drawn whole.
+    near: OnceCell<Option<Near>>,
+    /// The page's list with no command in it, which is given a region's own commands while the
+    /// oracle draws them: the clips, masks and images they name are the page's.
+    tables: Option<DisplayList>,
 }
 
 impl<'a> PageWriter<'a> {
@@ -1177,11 +1194,7 @@ impl<'a> PageWriter<'a> {
         } = options;
         let first_image = image_parts.parts.len();
         let first_profile = profile_parts.as_ref().map_or(0, |parts| parts.len());
-        let colours = if profile_parts.is_some() {
-            PageColours::new(page.colours)
-        } else {
-            PageColours::default()
-        };
+        let colours = profile_parts.as_ref().map(|_| page.colours);
         let mut writer = PageWriter {
             index,
             list: page.list,
@@ -1208,7 +1221,7 @@ impl<'a> PageWriter<'a> {
             fonts: BTreeSet::new(),
             in_runs: 0,
             profile_parts,
-            colours,
+            colours: colours.map_or_else(PageColours::default, PageColours::new),
             profiles: BTreeSet::new(),
             device_profiles: BTreeSet::new(),
             native: 0,
@@ -1219,6 +1232,7 @@ impl<'a> PageWriter<'a> {
             tiled_paths_as_brushes: options.tiled_paths_as_brushes,
             transfer: classify::affine_transfer(page.list, &page.target),
             band_pixels,
+            regions: Regions::default(),
         };
         let plan = match classify::page_state(page.list, &page.target) {
             _ if raster => Err(Construct::Asked),
@@ -2474,8 +2488,11 @@ impl<'a> PageWriter<'a> {
         rectangle.push(PathCommand::LineTo(Point::new(right, bottom)));
         rectangle.push(PathCommand::LineTo(Point::new(left, bottom)));
         rectangle.push(PathCommand::Close);
-        let mut list = self.list.clone();
-        list.split_off_commands(0);
+        let mut list = self
+            .regions
+            .tables
+            .take()
+            .unwrap_or_else(|| no_commands(self.list));
         list.push(Command::Fill {
             path: Arc::new(rectangle),
             transform: to_list,
@@ -2487,7 +2504,10 @@ impl<'a> PageWriter<'a> {
         });
         let rows = band_rows(width, height, self.band_pixels);
         if rows < height {
-            return self.banded_mask(&list, [x0, y0, x1, y1], rows, to_list);
+            let banded = self.banded_mask(&list, [x0, y0, x1, y1], rows, to_list);
+            list.split_off_commands(0);
+            self.regions.tables = Some(list);
+            return banded;
         }
         let target = TargetSpec {
             width,
@@ -2500,6 +2520,8 @@ impl<'a> PageWriter<'a> {
         let raster = render_cpu::CpuRasterizer::new()
             .rasterize(&list, target)
             .map_err(|error| self.raster_error(&error))?;
+        list.split_off_commands(0);
+        self.regions.tables = Some(list);
         let png = mask_png(&raster)?;
         let name = self.image_parts.name_for(png, ImagePart::Png);
         let reference = names::reference(&self.part_name(), &format!("/{name}"));
@@ -3082,13 +3104,12 @@ impl<'a> PageWriter<'a> {
         if width == 0 || height == 0 {
             return Ok(());
         }
-        let mut prefix = self.list.clone();
-        prefix.split_off_commands(last.saturating_add(1));
         let to_list = self
             .target
             .transform
             .invert()
             .ok_or(WriteError::Inconsistent(self.index))?;
+        let mut shown = self.shown(last, pixels, whole_page);
         let rows = band_rows(width, height, self.band_pixels);
         let mut bytes = 0usize;
         let mut bands = 0u32;
@@ -3102,7 +3123,7 @@ impl<'a> PageWriter<'a> {
                     .then(Transform::translate(-float(x0), -float(y0))),
             };
             let raster = render_cpu::CpuRasterizer::new()
-                .rasterize(&prefix, target)
+                .rasterize(&shown, target)
                 .map_err(|error| self.raster_error(&error))?;
             bytes = self.place_raster(&raster, [x0, y0, x1, y1], to_list)?;
             bands = 1;
@@ -3120,7 +3141,7 @@ impl<'a> PageWriter<'a> {
                     height: bottom.saturating_sub(top),
                 };
                 let raster = render_cpu::CpuRasterizer::new()
-                    .rasterize_window(&prefix, self.target, window)
+                    .rasterize_window(&shown, self.target, window)
                     .map_err(|error| self.raster_error(&error))?;
                 let band = self.place_raster(&raster, [x0, top, x1, bottom], to_list)?;
                 bytes = bytes.saturating_add(band);
@@ -3128,6 +3149,8 @@ impl<'a> PageWriter<'a> {
                 top = bottom;
             }
         }
+        let commands = shown.split_off_commands(0).len();
+        self.regions.tables = Some(shown);
         let rect = Rect::from_corners(
             to_list.apply(Point::new(float(x0), float(y0))),
             to_list.apply(Point::new(float(x1), float(y1))),
@@ -3140,8 +3163,44 @@ impl<'a> PageWriter<'a> {
             pixels: u64::from(width).saturating_mul(u64::from(height)),
             bytes,
             bands,
+            commands,
         });
         Ok(())
+    }
+
+    /// The page's list holding, of its commands `0..=last`, those that can mark `pixels`: every
+    /// one of them where the whole page is asked for or its planes are drawn from them all.
+    ///
+    /// The same pixels there as the page's list up to `last` draws. A command is left out only
+    /// where its bound, grown, misses `pixels`, which is the rasteriser's own condition for
+    /// leaving it out (ADRs 1841 and 10212). It is [`Regions::tables`] lent out, and the caller
+    /// gives it back emptied.
+    fn shown(&mut self, last: usize, pixels: [u32; 4], whole_page: bool) -> DisplayList {
+        let page = self.list;
+        let near = if whole_page {
+            None
+        } else {
+            self.regions
+                .near
+                .get_or_init(|| Near::of(page, &self.target))
+                .as_ref()
+        };
+        let Some(near) = near else {
+            let mut prefix = page.clone();
+            prefix.split_off_commands(last.saturating_add(1));
+            return prefix;
+        };
+        let mut shown = self
+            .regions
+            .tables
+            .take()
+            .unwrap_or_else(|| no_commands(page));
+        for index in near.touching(last, pixels) {
+            if let Some(command) = page.commands().get(index) {
+                shown.push(command.clone());
+            }
+        }
+        shown
     }
 
     /// `raster`, the oracle's pixels over the device rectangle `pixels`, as a PNG image placed
@@ -3177,6 +3236,13 @@ impl<'a> PageWriter<'a> {
             reason: error.to_string(),
         }
     }
+}
+
+/// `list` with none of its commands: its clips, masks, images and page.
+fn no_commands(list: &DisplayList) -> DisplayList {
+    let mut tables = list.clone();
+    tables.split_off_commands(0);
+    tables
 }
 
 /// How many rows each band of a region `width` × `height` pixels holds under `budget`: the whole
@@ -3242,7 +3308,7 @@ fn tally<T: Ord + Copy>(reasons: &[T]) -> BTreeMap<T, usize> {
     clippy::cast_precision_loss,
     reason = "a raster extent is at most 2^24, which f32 holds exactly"
 )]
-fn float(pixels: u32) -> f32 {
+pub(super) fn float(pixels: u32) -> f32 {
     pixels as f32
 }
 

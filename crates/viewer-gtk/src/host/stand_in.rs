@@ -132,7 +132,7 @@ impl Host {
 
 /// A placement as the texture it is put on the screen as, or `None`, said, for a raster the
 /// texture refuses.
-fn picture_of(
+pub(crate) fn picture_of(
     textures: &mut page::Textures,
     placed: &viewer_host::stand_in::Placed<'_>,
 ) -> Option<Picture> {
@@ -153,7 +153,7 @@ fn picture_of(
 /// Lays out a picture at its texture's size, then maps device pixels to logical widget units.
 /// A stand-in also scales to the page's current extent; a fresh frame stays on whole device
 /// pixels (ADRs 1843, 1865).
-pub(super) fn place(fixed: &gtk4::Fixed, slot: &gtk4::Picture, picture: &Picture, scale: f64) {
+pub(crate) fn place(fixed: &gtk4::Fixed, slot: &gtk4::Picture, picture: &Picture, scale: f64) {
     super::window::zoom_probe(format_args!(
         "placement pixels={}x{} origin={:?} extent={:?} scale={scale}",
         picture.texture.width(),
@@ -218,7 +218,7 @@ fn on_the_surface_grid(whole: (f32, f32), fixed: (f64, f64)) -> (f64, f64) {
 }
 
 /// One texture a frame puts on the screen.
-pub(super) struct Picture {
+pub(crate) struct Picture {
     /// The pixels in the toolkit's own texture, copied into it once ([`page::Textures`]).
     pub(super) texture: gtk4::gdk::MemoryTexture,
     /// Where its top-left corner sits in the viewport, in device pixels.

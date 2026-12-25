@@ -49,6 +49,7 @@ mod error;
 mod event;
 pub(crate) mod form_calls;
 mod frame;
+mod last_sent;
 mod marks;
 mod measurement;
 mod panels;
@@ -63,7 +64,9 @@ mod view_fields;
 pub(crate) mod windowed;
 mod wire;
 
-pub(crate) use answer::{decode_answer, decode_answer_reusing, encode_answer};
+#[cfg(test)]
+pub(crate) use answer::encode_answer;
+pub(crate) use answer::{decode_answer, decode_answer_reusing, encode_answer_after};
 pub(crate) use command::{
     command_descriptor, decode_command, decode_command_holding, encode_command,
 };
@@ -72,7 +75,7 @@ pub(crate) use event::{decode_events, encode_events};
 pub(crate) use frame::{encode_handshake, header, parse_frame_header};
 pub(crate) use marks::{Carries, Marks, decode_route, encode_route};
 pub(crate) use payload::HeldLists;
-pub(crate) use query::{OwnedQuery, decode_query, encode_query};
+pub(crate) use query::{OwnedQuery, decode_query, encode_frame_query, encode_query};
 pub(crate) use wire::{Reader, Writer};
 
 /// Greeting bytes, changed whenever this format changes incompatibly.
@@ -88,7 +91,7 @@ pub(crate) use wire::{Reader, Writer};
 /// question — and a host would discover that at the worst moment there is, in the middle of putting
 /// a reader back after a death, as a refusal of something the reader never asked for. The greeting
 /// is the cheap place to find it out instead.
-pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF38";
+pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF39";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -242,6 +245,12 @@ const PAYLOAD_LIST: u8 = 1;
 /// Frame payload discriminant: a window of a page whose marks cannot cross, drawn here (ADRs 1986,
 /// 2016).
 const PAYLOAD_WINDOW: u8 = 2;
+/// Frame payload: the pixels, whole or a window, that the last frame answer the host took carried of
+/// this page. Nothing follows: the host holds them (ADR 10210).
+const PAYLOAD_PIXELS_AGAIN: u8 = 3;
+/// Frame payload: the marks the last frame answer the host took carried of this page, at the target
+/// that follows, which a zoom changes and the marks do not (ADR 10210).
+const PAYLOAD_LIST_AGAIN: u8 = 4;
 
 /// A restriction level byte that is not a level: this document departs from the window in nothing
 /// here.

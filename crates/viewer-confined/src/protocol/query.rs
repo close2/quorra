@@ -98,12 +98,23 @@ mod query_kind {
     pub(in crate::protocol) const ANNOTATION_OBJECT: u8 = 47;
 }
 
+/// Encodes the question of a frame, asked by a host whose last whole frame answer was `held`, zero for
+/// none: the worker then names the pages that are still what that answer carried (ADR 10210).
+pub(crate) fn encode_frame_query(held: u64) -> Vec<u8> {
+    let mut writer = Writer::new();
+    writer.u8(query_kind::FRAME).u64(held);
+    writer.finish()
+}
+
 /// Encodes one question.
 ///
 /// **Every question crosses** (ADR 0223), so this function returns [`Uncarried`] for nothing. It
-/// still returns a `Result` because the answers do — see [`encode_answer`](super::encode_answer), where a collection
+/// still returns a `Result` because the answers do — see [`encode_answer_after`](super::encode_answer_after), where a collection
 /// value outside Table 47 and an `#[non_exhaustive]` metadata failure are the two refusals left in
 /// this module besides the render round trip.
+///
+/// A frame is asked for here as by a host that holds none; [`encode_frame_query`] is the question of
+/// one that does.
 #[expect(
     clippy::unnecessary_wraps,
     reason = "the symmetry with `encode_command` and `encode_answer` is the shape a caller reads, \
@@ -193,9 +204,7 @@ pub(crate) fn encode_query(query: Query<'_>) -> Result<Vec<u8>, Uncarried> {
         Query::Highlight => {
             writer.u8(k::HIGHLIGHT);
         }
-        Query::Frame => {
-            writer.u8(k::FRAME);
-        }
+        Query::Frame => return Ok(encode_frame_query(0)),
         Query::Reports => {
             writer.u8(k::REPORTS);
         }
@@ -330,7 +339,10 @@ pub(crate) enum PlainQuery {
     Screen(ObjectId),
     Annotation(viewer_core::Holding),
     Highlight,
-    Frame,
+    Frame {
+        /// The last frame answer the host took whole, zero for none (ADR 10210).
+        held: u64,
+    },
     Reports,
     Readback,
     Text,
@@ -355,6 +367,15 @@ pub(crate) enum PlainQuery {
 }
 
 impl OwnedQuery {
+    /// The last frame answer the host says it holds whole, where this asks for the next; zero for a
+    /// host that holds none, and for every other question.
+    pub(crate) fn frame_held(&self) -> u64 {
+        match self {
+            Self::Plain(PlainQuery::Frame { held }) => *held,
+            _ => 0,
+        }
+    }
+
     /// The question, borrowed for as long as this value lives.
     pub(crate) fn as_query(&self) -> Query<'_> {
         match self {
@@ -384,7 +405,7 @@ impl OwnedQuery {
                 PlainQuery::Screen(object) => Query::Screen(object),
                 PlainQuery::Annotation(holding) => Query::Annotation(holding),
                 PlainQuery::Highlight => Query::Highlight,
-                PlainQuery::Frame => Query::Frame,
+                PlainQuery::Frame { .. } => Query::Frame,
                 PlainQuery::Reports => Query::Reports,
                 PlainQuery::Readback => Query::Readback,
                 PlainQuery::Text => Query::Text,
@@ -468,7 +489,9 @@ pub(crate) fn decode_query(bytes: &[u8]) -> Result<OwnedQuery, ProtocolError> {
             viewer_core::Holding::Object(reader.object("an annotation")?),
         )),
         k::HIGHLIGHT => OwnedQuery::Plain(PlainQuery::Highlight),
-        k::FRAME => OwnedQuery::Plain(PlainQuery::Frame),
+        k::FRAME => OwnedQuery::Plain(PlainQuery::Frame {
+            held: reader.u64("the last frame answer held")?,
+        }),
         k::REPORTS => OwnedQuery::Plain(PlainQuery::Reports),
         k::READBACK => OwnedQuery::Plain(PlainQuery::Readback),
         k::TEXT => OwnedQuery::Plain(PlainQuery::Text),

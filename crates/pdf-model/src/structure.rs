@@ -73,16 +73,21 @@ pub struct ParentTree {
     /// The entries this page's marked-content identifiers name, **unresolved**, indexed by
     /// `/MCID`.
     ///
-    /// A `Vec` rather than a map because the clause makes the identifier "a zero-based index
+    /// An array rather than a map because the clause makes the identifier "a zero-based index
     /// into the array", and its NOTE asks producers to keep them small "to conserve space in
     /// the array" — so the array is dense by construction.
     ///
     /// Unresolved because resolving is not free and most entries are never asked about.
     /// Following all forty of the specification's own first page cost **96 M instructions**,
     /// 5% of interpreting the page, for an answer only sixteen marked-content sequences could
-    /// have used — measured with `callgrind_interpret`, which is the only reason this is a
-    /// `Vec<Object>` and not a `Vec<Dictionary>`.
-    entries: Vec<Object>,
+    /// have used — measured with `callgrind_interpret`, which is the only reason these are
+    /// `Object`s and not dictionaries.
+    ///
+    /// The document's own array, shared rather than copied: a reader that interprets a page's
+    /// annotations one at a time, as a redaction does, reads this once for each of them, and a
+    /// page of twenty thousand sequences is then one reference count and not twenty thousand
+    /// (ADR 10213).
+    entries: std::sync::Arc<[Object]>,
 }
 
 impl ParentTree {
@@ -121,10 +126,10 @@ impl ParentTree {
         // array." A file whose entry is a single element instead — which is the form
         // §14.7.5.4 gives an *object* content item — has one sequence, so it reads as an array
         // of one rather than as nothing.
-        let entries: Vec<Object> = match entry {
-            Object::Array(items) => items.to_vec(),
-            element @ Object::Dictionary(_) => vec![element],
-            _ => Vec::new(),
+        let entries: std::sync::Arc<[Object]> = match entry {
+            Object::Array(items) => items,
+            element @ Object::Dictionary(_) => std::sync::Arc::new([element]),
+            _ => std::sync::Arc::default(),
         };
         Self { entries }
     }

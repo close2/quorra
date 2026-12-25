@@ -94,6 +94,13 @@ pub(crate) struct HeldLists {
     /// whose target is past the bound ([`decode_list_payload`], ADR 1944) and a window the worker
     /// drew of any page ([`decode_window_payload`], ADR 2016).
     past_the_bound: bool,
+    /// Which frame answer the pages on hand are of, counted by the worker from one; zero while no
+    /// whole one is held. The next question states it, so that the worker names a page only against
+    /// an answer this side took (ADR 10210).
+    answer: u64,
+    /// Per page of that answer that crossed as pixels, whole or a window: what it crossed as. Shared
+    /// with the host that shows them, so holding them costs no second raster.
+    pixels: std::collections::BTreeMap<usize, crate::Payload>,
     /// The outlines, samples and shading kinds of the lists decoded before, found again by their
     /// bytes, so that a page the host never held is handed the `Arc`s it shares with the pages the
     /// host holds and every device cache keyed by them hits (ADR 4289).
@@ -110,6 +117,8 @@ impl Default for HeldLists {
             left: Pages::new(),
             memo_budget: pdf_model::content::MEMO_BUDGET,
             past_the_bound: false,
+            answer: 0,
+            pixels: std::collections::BTreeMap::new(),
             shared: display_list::Shared::default(),
         }
     }
@@ -148,6 +157,37 @@ impl HeldLists {
             .insert(page, (bytes.to_vec(), std::sync::Arc::clone(list)));
     }
 
+    /// The last frame answer this side took whole, which the next question states.
+    pub(crate) fn answer(&self) -> u64 {
+        self.answer
+    }
+
+    /// A frame answer was taken whole: `frames` are its pages, and what a page may be named as from
+    /// now on.
+    pub(super) fn took(&mut self, answer: u64, frames: &[crate::Framed]) {
+        self.answer = answer;
+        self.pixels = frames
+            .iter()
+            .filter(|framed| !matches!(framed.payload, crate::Payload::List { .. }))
+            .map(|framed| (framed.page, framed.payload.clone()))
+            .collect();
+    }
+
+    /// A frame answer did not arrive or could not be read: this side holds no whole one, so the next
+    /// question asks for every page whole.
+    pub(crate) fn lost_the_answer(&mut self) {
+        self.answer = 0;
+        self.pixels.clear();
+    }
+
+    /// The pixels the last answer carried of `page`, for a worker that says they are unchanged.
+    ///
+    /// The claim is the untrusted side's, and this is where it is checked: a page this side holds no
+    /// pixels of is a refusal and never a picture of something else.
+    pub(super) fn pixels_again(&self, page: usize) -> Result<crate::Payload, ProtocolError> {
+        self.pixels.get(&page).cloned().ok_or(NOT_HELD)
+    }
+
     /// Closes a frame: `listed` are the pages whose marks it carried and `shown` every page it
     /// carried. A page that crossed as pixels or a window is forgotten; the pages that left the
     /// frame replace the pages left before them, where their bytes fit the memo's budget.
@@ -173,6 +213,31 @@ impl HeldLists {
         }
         self.shared.forget_unheld();
     }
+}
+
+/// What a worker is told, by being ended, of a page it names as the one last sent where the last
+/// answer this side took carried no such thing.
+const NOT_HELD: ProtocolError = ProtocolError::Unbuildable {
+    what: "a page named as the one last sent",
+    why: "the last frame answer this side took did not carry it in that form",
+};
+
+/// Reads the target a page's marks are to be drawn at, where the marks are the ones the last answer
+/// carried and do not cross (ADR 10210). Checked as [`HeldLists::pixels_again`] is.
+pub(super) fn decode_list_again(
+    reader: &mut Reader<'_>,
+    page: usize,
+    held: &HeldLists,
+) -> Result<crate::Payload, ProtocolError> {
+    let target = read_target(reader, held)?;
+    if held.answer == 0 {
+        return Err(NOT_HELD);
+    }
+    let (_, list) = held.by_page.get(&page).ok_or(NOT_HELD)?;
+    Ok(crate::Payload::List {
+        list: std::sync::Arc::clone(list),
+        target,
+    })
 }
 
 /// Reads one page's marks off a frame, and the target the host is to draw them at (ADR 0607).
@@ -292,6 +357,6 @@ pub(super) fn decode_window_payload(
     Ok(crate::Payload::Window {
         target,
         corner,
-        raster,
+        raster: std::sync::Arc::new(raster.into()),
     })
 }

@@ -793,6 +793,71 @@ fn a_replacement_part_of_whose_content_was_removed_is_written_nowhere() {
     );
 }
 
+/// One document gives one file: the elements the removal emptied and the images it cleared are
+/// numbered in the order the document holds them, and not in an order that changes with the run.
+/// §14.4's `/ID` is a digest of the bytes written, so the whole file is compared.
+#[test]
+fn the_same_redaction_writes_the_same_objects_under_the_same_numbers() {
+    const COUNT: usize = 12;
+    let (image, element) = (9, 9 + COUNT);
+    let mut content = String::new();
+    for index in 0..COUNT {
+        let x = 20 + index * 10;
+        let _ = writeln!(
+            content,
+            "/P <</MCID {index}>> BDC q 8 0 0 8 {x} 100 cm /I{index} Do Q BT /F1 6 Tf {x} 100 Td \
+             (A) Tj ET EMC"
+        );
+    }
+    let listed = |first: usize| {
+        (0..COUNT).fold(String::new(), |mut out, index| {
+            let _ = write!(out, "{} 0 R ", first + index);
+            out
+        })
+    };
+    let named = (0..COUNT).fold(String::new(), |mut out, index| {
+        let _ = write!(out, "/I{index} {} 0 R ", image + index);
+        out
+    });
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /MarkInfo << /Marked true >> /StructTreeRoot 7 0 R >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /StructParents 0 /Resources << \
+             /Font << /F1 5 0 R >> /XObject << {named}>> >> /Contents 4 0 R /Annots [6 0 R] >>"
+        ),
+        stream("", &content),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        "<< /Type /Annot /Subtype /Redact /Rect [10 90 190 120] >>".to_owned(),
+        format!(
+            "<< /Type /StructTreeRoot /K [{}] /ParentTree 8 0 R >>",
+            listed(element)
+        ),
+        format!("<< /Nums [0 [{}]] >>", listed(element)),
+    ];
+    objects.extend((0..COUNT).map(|_| {
+        stream(
+            "/Type /XObject /Subtype /Image /Width 2 /Height 2 /BitsPerComponent 8 /ColorSpace \
+             /DeviceGray",
+            "abcd",
+        )
+    }));
+    objects.extend(
+        (0..COUNT)
+            .map(|index| format!("<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K {index} >>")),
+    );
+    let written = || redact(assemble(&objects, "")).1;
+    let first = written();
+    assert!(
+        !first.windows(4).any(|bytes| bytes == b"abcd"),
+        "the images were cleared"
+    );
+    for _ in 0..3 {
+        assert!(written() == first, "another run wrote another file");
+    }
+}
+
 /// ADR 4429: an element written directly in its parent's `/K` whose every content item the
 /// removal took, and which states no `/ID`, is taken out of that `/K`; its sequence is written as
 /// an artifact, so no `/MCID` 1 is left on the page for anything to name.

@@ -454,7 +454,15 @@ fn answer(
                     if matches!(query.as_query(), viewer_core::Query::Outline) {
                         preparing.wait(viewer);
                     }
-                    match protocol::encode_answer(&viewer.query(query.as_query()), marks) {
+                    let mut sent = std::mem::take(&mut marks.sent);
+                    let encoded = protocol::encode_answer_after(
+                        &viewer.query(query.as_query()),
+                        marks,
+                        &mut sent,
+                        query.frame_held(),
+                    );
+                    marks.sent = sent;
+                    match encoded {
                         Ok(encoded) => (protocol::FRAME_ANSWER, encoded),
                         Err(uncarried) => refuse(&uncarried.to_string()),
                     }

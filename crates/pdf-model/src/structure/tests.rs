@@ -116,6 +116,26 @@ fn document(objects: &[&str]) -> Document {
     Document::open(out.into_bytes()).expect("a valid file")
 }
 
+/// The page's array is the document's own and not a copy of it, so that reading it once for each
+/// annotation of a page costs the same however many sequences the page has (ADR 10213).
+#[test]
+fn the_pages_array_of_elements_is_shared_with_the_document() {
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /StructParents 7 >>",
+        "<< /Type /StructTreeRoot /ParentTree 5 0 R >>",
+        "<< /Nums [7 [6 0 R 6 0 R]] >>",
+        "<< /Type /StructElem /S /P >>",
+    ]);
+    let pages = crate::page::Pages::new(&doc);
+    let page = pages.get(0).expect("page one");
+    let first = ParentTree::for_page(&doc, &page.dict);
+    let again = ParentTree::for_page(&doc, &page.dict);
+    assert_eq!(first.entries.len(), 2);
+    assert!(std::sync::Arc::ptr_eq(&first.entries, &again.entries));
+}
+
 /// A marked-content identifier finds its element through the number tree.
 ///
 /// Two lookups, both of which the clause states: the page's `/StructParents` is the key

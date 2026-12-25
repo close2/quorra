@@ -31,7 +31,7 @@
 //!   a mask may name only the masks before it ([`pdf_render::mask_nesting`], ADR 9733).
 //! - **A structural invariant a backend depends on is checked here rather than assumed there.**
 //!   An [`Image`] whose dimensions and sample count disagree is refused by name, which is the
-//!   same check `fuzz/fuzz_targets/confined_wire.rs` already asserts of a [`crate::Raster`].
+//!   same check `fuzz/fuzz_targets/confined_wire.rs` already asserts of a [`pdf_render::Raster`].
 //!
 //! # Sharing is preserved, and that is a requirement rather than an optimisation
 //!

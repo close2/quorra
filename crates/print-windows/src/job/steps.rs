@@ -2496,6 +2496,7 @@ mod tests {
                 pixels: 1,
                 bytes: 1,
                 bands: 1,
+                commands: 0,
             };
             let (lost, drawn) = text_lost(&translucent_package(), &pages, &[raster])
                 .unwrap_or_else(|error| panic!("the package reads back: {error}"));

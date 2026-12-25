@@ -21,7 +21,8 @@ use crate::Reply;
 
 use super::*;
 use super::{
-    answer::*, command::*, error::*, event::*, frame::*, marks::*, payload::*, query::*, wire::*,
+    answer::*, command::*, error::*, event::*, frame::*, last_sent::*, marks::*, payload::*,
+    query::*, wire::*,
 };
 
 mod commands;

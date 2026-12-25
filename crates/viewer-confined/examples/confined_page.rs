@@ -176,7 +176,7 @@ fn main() {
                 raster.height,
                 crossed.as_secs_f64() * 1e3
             );
-            raster.clone()
+            (***raster).clone()
         }
         Payload::List { list, target } => {
             let pixels = u64::from(target.width)
@@ -213,7 +213,7 @@ fn main() {
                 raster.height,
                 crossed.as_secs_f64() * 1e3
             );
-            raster.clone()
+            (***raster).clone()
         }
     };
     let ink = raster

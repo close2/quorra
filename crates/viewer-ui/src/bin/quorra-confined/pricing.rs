@@ -2,7 +2,8 @@
 //! this window has measured (ADR 2017).
 //!
 //! A page past `viewer_core::MAX_PIXELS` whose marks cross is drawn by this window's device from
-//! them at the window's size (ADR 1944), and every frame of it carries them across the pipe first;
+//! them at the window's size (ADR 1944), and a frame of it whose marks are new carries them across the
+//! pipe first (a frame whose marks are the last ones only names them, ADR 10210);
 //! or it is drawn by the worker as the window shows it, and only the window's pixels cross (ADR
 //! 1986). On the owner's witness the two differ by more than the device's frame: its frames were
 //! all inside `WARN`, and a scroll's next frame still came 166–180 ms after the press, the marks'
@@ -57,8 +58,8 @@ pub(crate) struct Pricing {
 /// One page past the bound, as this window last saw it cross.
 #[derive(Debug, Clone, Copy)]
 struct Priced {
-    /// The bytes and commands of its marks the last time they crossed, which price the device's
-    /// route while the page crosses as windows.
+    /// The bytes and commands of its marks the last time they crossed, or were named as the ones
+    /// last sent, which price the device's route while the page crosses as windows.
     marks: Option<(usize, usize)>,
     /// The target it is drawn at, which places its largest window.
     target: TargetSpec,
@@ -153,7 +154,10 @@ impl Pricing {
                 priced.marks = Some((framed.bytes, list.commands().len()));
                 priced.target = *target;
                 priced.window = None;
-                if let Some(rate) = took.and_then(|took| per(took, framed.bytes)) {
+                // Marks that were named and not sent are no measurement of what a byte costs.
+                if !framed.again
+                    && let Some(rate) = took.and_then(|took| per(took, framed.bytes))
+                {
                     self.crossing = Some(rate);
                 }
             }
@@ -327,6 +331,7 @@ mod tests {
                 target: PAST,
             },
             bytes,
+            again: false,
             origin: (0.0, 0.0),
             declined: false,
         }
@@ -338,14 +343,18 @@ mod tests {
             payload: Payload::Window {
                 target: PAST,
                 corner,
-                raster: Raster {
-                    width: 1000,
-                    height: 1000,
-                    format: RasterFormat::Rgba8,
-                    data: vec![0; 4_000_000],
-                },
+                raster: Arc::new(
+                    Raster {
+                        width: 1000,
+                        height: 1000,
+                        format: RasterFormat::Rgba8,
+                        data: vec![0; 4_000_000],
+                    }
+                    .into(),
+                ),
             },
             bytes: 4_000_000,
+            again: false,
             origin: (0.0, 0.0),
             declined: false,
         }

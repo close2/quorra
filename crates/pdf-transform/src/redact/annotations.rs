@@ -60,6 +60,19 @@ pub(super) fn taken(
     boxes: &[[f32; 4]],
     form_entries: Option<u64>,
 ) -> Taken {
+    // One for all of them: a page of fields shows many in one font (ADR 9960). It lives for this
+    // reading of this document alone, and only what `Taken` names leaves it.
+    taken_reading(document, page, boxes, form_entries, &FontCache::new())
+}
+
+/// [`taken`], its fonts read through `fonts`.
+fn taken_reading(
+    document: &Document,
+    page: &Page,
+    boxes: &[[f32; 4]],
+    form_entries: Option<u64>,
+    fonts: &FontCache,
+) -> Taken {
     let mut taken = Taken::default();
     let annots = document.get_key(&page.dict, "Annots");
     let Some(items) = annots.as_array() else {
@@ -75,8 +88,6 @@ pub(super) fn taken(
     every_layer.set_form_entry_allowance(form_entries);
     let has_layers = every_layer.optional_content().is_some();
     every_layer.restore_optional_content(None);
-    // One for all of them: a page of fields shows many in one font (ADR 9960).
-    let fonts = FontCache::new();
     for (index, item) in items.iter().enumerate() {
         let resolved = document.resolve(item);
         let Some(annotation) = resolved.as_dict() else {
@@ -94,7 +105,7 @@ pub(super) fn taken(
             document,
             &only(page, item),
             &state,
-            &fonts,
+            fonts,
         )];
         let unhidden = unhidden(document, annotation);
         let others = other_appearances(
@@ -108,7 +119,7 @@ pub(super) fn taken(
             seen.into_iter()
                 .chain(others.into_iter().map(Object::Dictionary))
                 .map(|item| {
-                    interpret_with_fonts(document, &only(page, &item), &every_layer, &fonts)
+                    interpret_with_fonts(document, &only(page, &item), &every_layer, fonts)
                 }),
         );
         let is_taken = traces::meets(document, annotation, boxes)
@@ -371,4 +382,82 @@ fn shown_options(document: &Document, widget: &Dictionary) -> Vec<String> {
             (is_named || indices.contains(&index)).then_some(shown)?
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #![expect(
+        clippy::arithmetic_side_effects,
+        reason = "test code: the arithmetic is on the numbers of a small file's objects"
+    )]
+
+    use std::fmt::Write as _;
+
+    use pdf_model::Pages;
+    use pdf_syntax::Limits;
+
+    use super::*;
+
+    /// A page of `count` stamps, each with an appearance stream of its own that shows a letter in
+    /// the page's one font.
+    fn stamps(count: usize) -> Document {
+        let first = 5;
+        let annots = (0..count).fold(String::new(), |mut out, stamp| {
+            let _ = write!(out, "{} 0 R ", first + stamp);
+            out
+        });
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Annots [{annots}] >>"),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ];
+        for stamp in 0..count {
+            let left = stamp * 10;
+            objects.push(format!(
+                "<< /Type /Annot /Subtype /Stamp /Rect [{left} 0 {} 10] /AP << /N {} 0 R >> >>",
+                left + 10,
+                first + count + stamp
+            ));
+        }
+        for _ in 0..count {
+            let content = "BT /F 8 Tf 1 1 Td (A) Tj ET";
+            objects.push(format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /Font << /F 4 0 \
+                 R >> >> /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ));
+        }
+        let mut out = String::from("%PDF-1.7\n");
+        let mut table = String::from("0000000000 65535 f \n");
+        for (index, object) in objects.iter().enumerate() {
+            let _ = writeln!(table, "{:010} 00000 n ", out.len());
+            let _ = write!(out, "{} 0 obj\n{object}\nendobj\n", index + 1);
+        }
+        let (at, size) = (out.len(), objects.len() + 1);
+        let _ = write!(
+            out,
+            "xref\n0 {size}\n{table}trailer\n<< /Size {size} /Root 1 0 R \
+             >>\nstartxref\n{at}\n%%EOF\n"
+        );
+        Document::open_with_limits(out.into_bytes(), Limits::DEFAULT).expect("the fixture opens")
+    }
+
+    /// A page's annotations are interpreted one at a time, and a font they share is loaded for
+    /// the first and found for the rest, those the region takes and those it leaves alike.
+    #[test]
+    fn a_font_every_annotation_shows_is_loaded_once() {
+        let document = stamps(50);
+        let page = Pages::new(&document).get(0).expect("the page");
+        let fonts = FontCache::new();
+        let taken = taken_reading(&document, &page, &[[0.0, 0.0, 95.0, 10.0]], None, &fonts);
+        assert_eq!(
+            taken.by_reference.len(),
+            10,
+            "the first ten stand in the region"
+        );
+        let report = fonts.report();
+        // The interpreter asks before the load and again as it loads, so one load is two misses.
+        assert_eq!((report.misses, report.hits), (2, 49), "{report:?}");
+    }
 }

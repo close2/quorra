@@ -175,6 +175,51 @@ fn scaled(frame: FrameView<'_>, now: Option<PageGeometry>) -> Placed<'_> {
     }
 }
 
+/// A picture a window kept of a page, put where the page is now: [`placed`] for a window that holds the
+/// picture itself, which may be a part of the page and not the whole of it.
+///
+/// `frame` carries the pixels and the page's origin now. The page was `was` device pixels across when
+/// they were drawn, with their corner `offset` from its own, and is `now` across. The same rule as
+/// [`placed`]: scaled where the page is one shape at another size, and at the pixels' own size where
+/// it is another shape (ADRs 1843, 10211).
+#[must_use]
+pub fn kept(
+    mut frame: FrameView<'_>,
+    offset: (f32, f32),
+    was: (u32, u32),
+    now: (u32, u32),
+) -> Placed<'_> {
+    let own = (frame.raster.width, frame.raster.height);
+    let (extent, offset) = if was == now || !same_shape(was, now) {
+        (own, offset)
+    } else {
+        let across = f64::from(now.0) / f64::from(was.0);
+        let down = f64::from(now.1) / f64::from(was.1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a part of a page scaled as the page is lies inside the page's extent, a u32"
+        )]
+        let scaled = |length: u32, by: f64| ((f64::from(length) * by).round() as u32).max(1);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a place in the viewport, which every origin here states as an f32"
+        )]
+        let moved = |at: f32, by: f64| (f64::from(at) * by) as f32;
+        (
+            (scaled(own.0, across), scaled(own.1, down)),
+            (moved(offset.0, across), moved(offset.1, down)),
+        )
+    };
+    frame.origin = (frame.origin.0 + offset.0, frame.origin.1 + offset.1);
+    Placed {
+        frame,
+        extent,
+        retained: false,
+        held: false,
+    }
+}
+
 /// Whether `now` is `was` scaled by one factor on both axes, to within each side's rounding up.
 fn same_shape(was: (u32, u32), now: (u32, u32)) -> bool {
     if was.0 == 0 || was.1 == 0 || now.0 == 0 || now.1 == 0 {
@@ -887,6 +932,37 @@ mod tests {
         let tiny = filled(300, 400, [1, 2, 3, 255]);
         assert_eq!(reduced(&tiny).expect("pixels").data, tiny.data);
         assert!(reduced(&filled(0, 0, [0; 4])).is_none());
+    }
+
+    /// A whole page a window kept fills the extent the page has now, a part of one is scaled about
+    /// the page's own corner, and a page of another shape is shown nothing stretched (ADR 10211).
+    #[test]
+    fn a_kept_picture_is_placed_as_the_page_it_is_of() {
+        let at = |pixels: &PagePixels, offset, was, now| {
+            let shown = super::kept(
+                FrameView {
+                    page: 0,
+                    raster: pixels,
+                    origin: (10.0, 20.0),
+                },
+                offset,
+                was,
+                now,
+            );
+            (shown.frame.origin, shown.extent, shown.stands_in())
+        };
+        let whole = raster(100, 200);
+        let still = at(&whole, (0.0, 0.0), (100, 200), (100, 200));
+        assert_eq!(still, ((10.0, 20.0), (100, 200), false));
+        let zoomed = at(&whole, (0.0, 0.0), (100, 200), (150, 300));
+        assert_eq!(zoomed, ((10.0, 20.0), (150, 300), true));
+        let turned = at(&whole, (0.0, 0.0), (100, 200), (200, 100));
+        assert_eq!(turned, ((10.0, 20.0), (100, 200), false));
+        let part = raster(40, 50);
+        let still = at(&part, (30.0, 60.0), (100, 200), (100, 200));
+        assert_eq!(still, ((40.0, 80.0), (40, 50), false));
+        let zoomed = at(&part, (30.0, 60.0), (100, 200), (50, 100));
+        assert_eq!(zoomed, ((25.0, 50.0), (20, 25), true));
     }
 
     fn raster(width: u32, height: u32) -> PagePixels {

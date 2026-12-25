@@ -102,7 +102,7 @@ mod rich_text;
 #[cfg(test)]
 mod shown_here;
 mod sounds;
-mod stand_in;
+pub(crate) mod stand_in;
 mod tabs;
 #[cfg(test)]
 mod test_application;

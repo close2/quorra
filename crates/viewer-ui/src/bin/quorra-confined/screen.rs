@@ -35,7 +35,7 @@ use pdf_render::{
     Transform,
 };
 use viewer_confined::{Framed, Payload};
-use viewer_core::Rendered;
+use viewer_core::{PagePixels, Rendered};
 use viewer_host::drawing::{DrawRequest, Drawing, Finished};
 use viewer_host::oversize::{self, Window};
 
@@ -95,7 +95,7 @@ enum Content {
     /// drawing" — a zoom, which changes the target. The first keeps these pixels; the second
     /// queues a draw. A page that crossed as pixels keeps `None` and is replaced whenever the
     /// worker sends new ones, because the worker only re-sends what changed enough to re-draw.
-    Pixels(Raster, Option<(Arc<DisplayList>, TargetSpec)>),
+    Pixels(Arc<PagePixels>, Option<(Arc<DisplayList>, TargetSpec)>),
     /// A device screen's page, awaiting no thread: the marks exactly as they crossed, with the
     /// page-sized target beside them (ADR 0725).
     ///
@@ -170,7 +170,7 @@ impl Windowed {
 #[derive(Debug)]
 enum WindowPixels {
     /// The raster [`Screen::compose`] blits.
-    Raster(Raster),
+    Raster(Arc<PagePixels>),
     /// [`wrap`] of the raster, for [`Screen::device_pages`].
     Wrapped(Arc<DisplayList>),
 }
@@ -330,6 +330,7 @@ impl Screen {
                 payload,
                 origin,
                 bytes: _,
+                again: _,
                 declined: _,
             } = framed;
             let before = kept
@@ -350,7 +351,7 @@ impl Screen {
                             Content::Wrapped { list, drawn: None }
                         }
                         _ => Content::Wrapped {
-                            list: wrap(raster),
+                            list: wrap((**raster).clone()),
                             drawn: None,
                         },
                     }
@@ -460,7 +461,10 @@ impl Screen {
                         drawn: Some((request.list, request.target)),
                     }
                 } else {
-                    Content::Pixels(raster, Some((request.list, request.target)))
+                    Content::Pixels(
+                        Arc::new(raster.into()),
+                        Some((request.list, request.target)),
+                    )
                 };
                 true
             }
@@ -501,7 +505,7 @@ impl Screen {
                 let pixels = if device {
                     WindowPixels::Wrapped(wrap(raster))
                 } else {
-                    WindowPixels::Raster(raster)
+                    WindowPixels::Raster(Arc::new(raster.into()))
                 };
                 held.drawn = Some((window, pixels));
                 true
@@ -772,7 +776,12 @@ fn windowed(
 /// A window the worker drew (ADR 1986): blitted as it is on a processor screen, wrapped as the
 /// one-image list the device places on a device screen — the held wrapper kept where the same
 /// window recrossed with the same pixels, for the reason a raster payload's is kept.
-fn sent(before: Option<Content>, corner: (u32, u32), raster: Raster, device: bool) -> Content {
+fn sent(
+    before: Option<Content>,
+    corner: (u32, u32),
+    raster: Arc<PagePixels>,
+    device: bool,
+) -> Content {
     let window = Window {
         x: corner.0,
         y: corner.1,
@@ -788,7 +797,7 @@ fn sent(before: Option<Content>, corner: (u32, u32), raster: Raster, device: boo
         {
             Content::Sent(held, WindowPixels::Wrapped(list))
         }
-        _ => Content::Sent(window, WindowPixels::Wrapped(wrap(raster))),
+        _ => Content::Sent(window, WindowPixels::Wrapped(wrap((**raster).clone()))),
     }
 }
 
@@ -1060,6 +1069,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin,
                 declined: false,
             }]
@@ -1144,6 +1154,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin: (-1000.0, -1000.0),
                 declined: false,
             }],
@@ -1177,8 +1188,9 @@ mod tests {
         screen.take(
             vec![Framed {
                 page: 0,
-                payload: Payload::Raster(a_raster(10, 10, [1, 2, 3, 255])),
+                payload: Payload::Raster(Arc::new(a_raster(10, 10, [1, 2, 3, 255]).into())),
                 bytes: 0,
+                again: false,
                 origin: (5.0, 7.0),
                 declined: false,
             }],
@@ -1203,15 +1215,17 @@ mod tests {
             vec![
                 Framed {
                     page: 0,
-                    payload: Payload::Raster(a_raster(10, 10, [9, 9, 9, 255])),
+                    payload: Payload::Raster(Arc::new(a_raster(10, 10, [9, 9, 9, 255]).into())),
                     bytes: 0,
+                    again: false,
                     origin: (-5.0, -5.0),
                     declined: false,
                 },
                 Framed {
                     page: 1,
-                    payload: Payload::Raster(a_raster(10, 10, [7, 7, 7, 255])),
+                    payload: Payload::Raster(Arc::new(a_raster(10, 10, [7, 7, 7, 255]).into())),
                     bytes: 0,
+                    again: false,
                     origin: (15.0, 15.0),
                     declined: false,
                 },
@@ -1244,6 +1258,7 @@ mod tests {
                 page: 0,
                 payload: Payload::List { list, target },
                 bytes: 0,
+                again: false,
                 origin: (2.0, 2.0),
                 declined: false,
             }],
@@ -1274,6 +1289,7 @@ mod tests {
                     target: new,
                 },
                 bytes: 0,
+                again: false,
                 origin: (0.0, 0.0),
                 declined: false,
             }],
@@ -1325,6 +1341,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin,
                 declined: false,
             }]
@@ -1372,6 +1389,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin: (0.0, 0.0),
                 declined: false,
             }],
@@ -1381,8 +1399,9 @@ mod tests {
         screen.take(
             vec![Framed {
                 page: 1,
-                payload: Payload::Raster(a_raster(4, 4, [8, 8, 8, 255])),
+                payload: Payload::Raster(Arc::new(a_raster(4, 4, [8, 8, 8, 255]).into())),
                 bytes: 0,
+                again: false,
                 origin: (0.0, 0.0),
                 declined: false,
             }],
@@ -1438,6 +1457,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin: (0.0, 0.0),
                 declined: false,
             }]
@@ -1498,6 +1518,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin: (0.0, 0.0),
                 declined: false,
             }]
@@ -1552,6 +1573,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin: (2.4, 3.6),
                 declined: false,
             }],
@@ -1588,8 +1610,9 @@ mod tests {
         let framed = |colour: [u8; 4]| {
             vec![Framed {
                 page: 0,
-                payload: Payload::Raster(a_raster(4, 4, colour)),
+                payload: Payload::Raster(Arc::new(a_raster(4, 4, colour).into())),
                 bytes: 0,
+                again: false,
                 origin: (0.0, 0.0),
                 declined: false,
             }]
@@ -1632,6 +1655,7 @@ mod tests {
                     target,
                 },
                 bytes: 0,
+                again: false,
                 origin,
                 declined: false,
             }]
@@ -1723,6 +1747,7 @@ mod tests {
                 target,
             },
             bytes: 0,
+            again: false,
             origin,
             declined: false,
         }]

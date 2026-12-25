@@ -3,9 +3,10 @@
 //! The bytes are unchanged by the split that made this module (ADR 2256).
 
 use pdf_render::Raster;
-use viewer_core::DocumentId;
+use viewer_core::{DocumentId, PagePixels};
 
 use super::error::ProtocolError;
+use super::last_sent::{Sent, SentPage};
 use super::wire::{Reader, Writer};
 use super::{display_list, windowed};
 
@@ -69,7 +70,7 @@ pub(crate) enum Carries {
 ///
 /// The two are disjoint by construction — a page crossing as marks answers
 /// [`viewer_core::Rendered::Listed`] and leaves the viewer holding nothing, and a page crossing
-/// as pixels is forgotten by [`Marks::forget`] — and [`encode_answer`](super::encode_answer) states the tie-break
+/// as pixels is forgotten by [`Marks::forget`] — and [`encode_answer_after`](super::encode_answer_after) states the tie-break
 /// anyway, because "by construction" is a claim about two crates at once.
 #[derive(Debug)]
 pub(super) enum Placed<'a> {
@@ -78,7 +79,18 @@ pub(super) enum Placed<'a> {
     /// The marks this store is holding, and where the viewer puts the page they are of.
     Marks(&'a Crossed),
     /// The window this store drew of a page whose marks cannot cross (ADRs 1986, 2016).
-    Window(&'a windowed::Windowed, windowed::Window, &'a Raster),
+    Window(&'a windowed::Windowed, windowed::Window, &'a PagePixels),
+}
+
+impl Placed<'_> {
+    /// Which pixels or marks these are, for the next frame answer to be told apart from this one.
+    pub(super) fn identity(&self) -> SentPage {
+        match self {
+            Self::Pixels(frame) => SentPage::Pixels(frame.raster.serial()),
+            Self::Marks(crossed) => SentPage::marks(&crossed.list),
+            Self::Window(held, _, raster) => SentPage::Window(raster.serial(), held.target),
+        }
+    }
 }
 
 /// The pages whose marks are what crosses, one entry apiece.
@@ -102,6 +114,9 @@ pub(crate) struct Marks {
     /// the host can name them (ADR 2316). Forgotten with the page when it leaves the arrangement;
     /// a page drawn again when it comes back declines again.
     pub(super) declined: std::collections::BTreeSet<usize>,
+    /// What the last frame answer carried of each page, which the next one is told apart from (ADR
+    /// 10210). The answering loop takes it out for the length of one answer.
+    pub(crate) sent: Sent,
 }
 
 impl Marks {
@@ -306,7 +321,7 @@ impl Marks {
         raster: Raster,
     ) -> Option<DocumentId> {
         let held = self.windows.get_mut(&page)?;
-        held.drawn = Some((window, raster));
+        held.drawn = Some((window, raster.into()));
         Some(held.document)
     }
 

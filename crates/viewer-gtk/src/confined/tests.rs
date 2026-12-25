@@ -87,6 +87,10 @@ mod pictures;
 /// 5214).
 mod speaking;
 
+/// The last picture kept while a page is drawn again, and a still page that does not cross again
+/// (ADRs 10210, 10211).
+mod standing;
+
 /// The window's loop, turned until `done` holds or two minutes pass.
 fn turn_until(
     window: &Rc<RefCell<ConfinedWindow>>,

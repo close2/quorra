@@ -690,14 +690,16 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
 5. In the confined build, the document, the interpreter and the rasteriser run in a process that has
    no filesystem and no network (`crates/viewer-confined`, ADR 0218). A page then crosses to the
    host as the smaller of pixels and marks (ADR 0607), and a page past the bound as the window it
-   shows (ADR 1944, ADR 1986). `Command::RenderReady` and `Event::NeedsRender` never cross that
+   shows (ADR 1944, ADR 1986). A page that is still what the last answer carried does not cross
+   again: the worker names it, and the host checks that it holds it
+   (`crates/viewer-confined/src/protocol/last_sent.rs`, ADR 10210). `Command::RenderReady` and `Event::NeedsRender` never cross that
    pipe: the confined process holds the rasteriser and answers the render round trip itself
    (`crates/viewer-confined/src/protocol.rs`; `Uncarried`, in
    `crates/viewer-confined/src/protocol/error.rs`), so item 3's duty is the worker's there
    and not the window's.
    What crosses is one codec per concern under `crates/viewer-confined/src/protocol/` (ADR 2256).
    A host sends a command or a question; the worker answers with events or an answer, and a frame
-   answer carries the page as pixels, as marks or as a window:
+   answer carries the page as pixels, as marks or as a window, or names it as the one last sent:
 
    ```mermaid
    flowchart LR
@@ -706,7 +708,8 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
        C --> V[viewer in the worker]
        V --> E[event.rs]
        V --> A[answer.rs]
-       A --> M[marks.rs<br/>pixels or marks?]
+       A --> L[last_sent.rs<br/>sent already?]
+       L --> M[marks.rs<br/>pixels or marks?]
        M --> P[payload.rs<br/>raster, list, window]
        P --> D[display_list.rs / windowed.rs]
        E -->|events| H

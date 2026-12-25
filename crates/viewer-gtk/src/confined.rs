@@ -247,7 +247,7 @@ impl ConfinedDevice {
 enum Content {
     /// Pixels to put up, at this offset from the page's origin in device pixels — `(0, 0)` for a
     /// whole page, the window's corner for a page the worker drew only as the window shows it.
-    Pixels(viewer_core::PagePixels, (f32, f32)),
+    Pixels(Arc<viewer_core::PagePixels>, (f32, f32)),
     /// The marks are on the drawing thread, or queued behind another page's. The pair is the
     /// drawing's identity: a finished draw of another list or target is not this page's.
     Drawing(Arc<DisplayList>, TargetSpec),
@@ -266,11 +266,64 @@ struct Slot {
     page: usize,
     /// Where its top-left corner is in the viewport, in device pixels.
     origin: (f32, f32),
+    /// The page's whole extent at this frame, in device pixels, whatever part of it `content` is.
+    extent: (u32, u32),
     /// What is to be shown of it.
     content: Content,
+    /// What was last shown of it, while `content` is not pixels.
+    before: Option<Before>,
     /// The marks it was last drawn from, so an unchanged page across the pipe is not drawn again
     /// (ADR 0725's `Arc` identity), and their [`Draw::ink`].
     drawn_from: Option<(Arc<DisplayList>, TargetSpec, u64)>,
+}
+
+/// The last pixels a page had on the screen, kept while its marks are drawn again (ADR 10211).
+///
+/// A page that crosses as pixels has them when its frame arrives. One that crosses as marks has none
+/// until this side has drawn them, and showed nothing for that long at every notch of a zoom. The
+/// windows that hold the viewer themselves show the page's last frame until the next one lands,
+/// scaled where the magnification moved (ADR 1843), and so does this one.
+#[derive(Debug, Clone)]
+struct Before {
+    /// The pixels, and their corner's offset from the page's.
+    pixels: Arc<viewer_core::PagePixels>,
+    offset: (f32, f32),
+    /// The page's whole extent when they were drawn.
+    of: (u32, u32),
+    /// The marks they were drawn from, where this side drew them.
+    marks: Option<Arc<DisplayList>>,
+}
+
+impl Slot {
+    /// What the page shows now: its own pixels, or the last it had while the next are drawn.
+    ///
+    /// **While a draw is out the last picture stands whatever changed**, an edit or a layer as much as
+    /// a zoom: the screen has not caught up yet, as in every window. **Once no draw is coming it
+    /// stands only as another size of the same marks.** A page whose drawing was stopped after a layer
+    /// was switched off or its text taken out would otherwise go on showing what the document no
+    /// longer says, and a page that could not be drawn shows nothing.
+    fn shown(&self) -> Option<Before> {
+        match &self.content {
+            Content::Pixels(pixels, offset) => Some(Before {
+                pixels: Arc::clone(pixels),
+                offset: *offset,
+                of: self.extent,
+                marks: self
+                    .drawn_from
+                    .as_ref()
+                    .map(|(list, _, _)| Arc::clone(list)),
+            }),
+            Content::Drawing(..) => self.before.clone(),
+            Content::Stopped => self.before.clone().filter(|before| {
+                before
+                    .marks
+                    .as_ref()
+                    .zip(self.drawn_from.as_ref())
+                    .is_some_and(|(were, (are, _, _))| Arc::ptr_eq(were, are))
+            }),
+            Content::Refused => None,
+        }
+    }
 }
 
 /// The worker as this window holds it: the courier's two ends and the kill.
@@ -466,6 +519,9 @@ pub struct ConfinedWindow {
     /// How many pages have crossed as pixels and as marks, in that order: what the window tests
     /// read to know both of ADR 0607's arms were taken.
     crossed: [usize; 2],
+    /// How many bytes of pages have crossed, the few that name an unchanged one included: the count
+    /// the window tests judge a scroll by (ADR 10210).
+    bytes: usize,
     /// How many pages the device's lane drew and handed back: what the device test reads.
     on_the_device: usize,
     /// How many workers this window has started.
@@ -642,6 +698,7 @@ impl ConfinedWindow {
                 drawing_said: None,
                 walked: false,
                 crossed: [0, 0],
+                bytes: 0,
                 on_the_device: 0,
                 workers: 0,
                 interrupted: 0,
@@ -1751,6 +1808,8 @@ impl ConfinedWindow {
             );
         }
         if replaces || afresh {
+            // Another document's pages: what this one's looked like stands in for none of them.
+            self.slots.clear();
             self.place_controls_afresh();
         }
         if afresh {
@@ -1900,7 +1959,8 @@ impl ConfinedWindow {
     }
 
     /// The worker's frame, page by page: pixels kept as they came, marks given to the drawing
-    /// thread unless the same marks are already drawn or being drawn.
+    /// thread unless the same marks are already drawn or being drawn, with the page's last picture
+    /// kept until they are.
     fn take(&mut self, frames: Vec<Framed>) {
         let mut before: Vec<Option<Slot>> = std::mem::take(&mut self.slots)
             .into_iter()
@@ -1911,7 +1971,8 @@ impl ConfinedWindow {
                 page,
                 payload,
                 origin,
-                bytes: _,
+                bytes,
+                again: _,
                 declined,
             } = framed;
             if declined {
@@ -1924,16 +1985,23 @@ impl ConfinedWindow {
                 .iter_mut()
                 .find(|slot| slot.as_ref().is_some_and(|slot| slot.page == page))
                 .and_then(Option::take);
+            self.bytes = self.bytes.saturating_add(bytes);
             let arm = usize::from(matches!(payload, Payload::List { .. }));
             self.crossed[arm] = self.crossed[arm].saturating_add(1);
             let slot = match payload {
                 Payload::Raster(raster) => Slot {
                     page,
                     origin,
-                    content: Content::Pixels(raster.into(), (0.0, 0.0)),
+                    extent: (raster.width, raster.height),
+                    content: Content::Pixels(raster, (0.0, 0.0)),
+                    before: None,
                     drawn_from: None,
                 },
-                Payload::Window { corner, raster, .. } => {
+                Payload::Window {
+                    target,
+                    corner,
+                    raster,
+                } => {
                     #[expect(
                         clippy::cast_precision_loss,
                         reason = "a window's corner is a screen coordinate"
@@ -1942,7 +2010,9 @@ impl ConfinedWindow {
                     Slot {
                         page,
                         origin,
-                        content: Content::Pixels(raster.into(), at),
+                        extent: (target.width, target.height),
+                        content: Content::Pixels(raster, at),
+                        before: None,
                         drawn_from: None,
                     }
                 }
@@ -1978,6 +2048,8 @@ impl ConfinedWindow {
                         Slot {
                             page,
                             origin,
+                            extent: (target.width, target.height),
+                            before: old.as_ref().and_then(Slot::shown),
                             content: Content::Drawing(Arc::clone(&list), target),
                             drawn_from: Some((list, target, ink)),
                         }
@@ -2014,10 +2086,7 @@ impl ConfinedWindow {
     /// The lane waits for a page in flight only while no page is on the screen, and for at most
     /// [`SETTLE`]: page one shown a poll sooner, as the in-process window's is.
     fn take_the_lane(&mut self) -> Vec<Finished<Draw>> {
-        let nothing_shown = !self
-            .slots
-            .iter()
-            .any(|slot| matches!(slot.content, Content::Pixels(..)));
+        let nothing_shown = !self.slots.iter().any(|slot| slot.shown().is_some());
         let Some(lane) = self.lane.as_mut() else {
             return Vec::new();
         };
@@ -2083,7 +2152,10 @@ impl ConfinedWindow {
                 );
             }
             slot.content = match done.outcome {
-                Some(Rendered::Raster(raster)) => Content::Pixels(raster.into(), (0.0, 0.0)),
+                Some(Rendered::Raster(raster)) => {
+                    slot.before = None;
+                    Content::Pixels(Arc::new(raster.into()), (0.0, 0.0))
+                }
                 Some(Rendered::Failed(why)) => {
                     eprintln!(
                         "note: {}",
@@ -2094,8 +2166,8 @@ impl ConfinedWindow {
                     );
                     Content::Refused
                 }
-                // An abandoned draw is owed to nobody (trap 20): the page shows nothing until the
-                // view changes and the worker sends it again.
+                // An abandoned draw is owed to nobody (trap 20): the page shows no more than it did
+                // ([`Slot::shown`]) until the view changes and the worker sends it again.
                 _ => Content::Stopped,
             };
             changed = true;
@@ -2129,24 +2201,32 @@ impl ConfinedWindow {
         }
     }
 
-    /// Puts every page with pixels on the screen at its origin.
+    /// Puts every page with pixels on the screen at its origin, and one whose marks are being drawn as
+    /// it last looked, at the size it has now.
     fn present(&mut self) {
         let scale = f64::from(self.viewport.map_or(1.0, |(_, _, scale)| scale));
         let mut used = 0;
         let mut grew = false;
         for slot in &self.slots {
-            let Content::Pixels(raster, offset) = &slot.content else {
+            let Some(before) = slot.shown() else {
                 continue;
             };
-            let texture = match self.textures.of(raster) {
-                Ok((texture, _)) => texture,
-                Err(problem) => {
-                    eprintln!(
-                        "note: page {} cannot be shown: {problem}",
-                        slot.page.saturating_add(1)
-                    );
-                    continue;
-                }
+            let placed = viewer_host::stand_in::kept(
+                viewer_core::FrameView {
+                    page: slot.page,
+                    raster: &before.pixels,
+                    origin: slot.origin,
+                },
+                before.offset,
+                before.of,
+                slot.extent,
+            );
+            if placed.waits_for_a_frame() {
+                self.trace.say(Topic::Frames, format_args!("{placed}"));
+            }
+            let Some(texture) = crate::host::stand_in::picture_of(&mut self.textures, &placed)
+            else {
+                continue;
             };
             if used == self.pictures.len() {
                 let picture = gtk4::Picture::new();
@@ -2158,15 +2238,7 @@ impl ConfinedWindow {
             }
             let picture = &self.pictures[used];
             used = used.saturating_add(1);
-            picture.set_paintable(Some(&texture));
-            picture.set_size_request(
-                crate::host::logical(f64::from(raster.width), scale),
-                crate::host::logical(f64::from(raster.height), scale),
-            );
-            let x = f64::from(slot.origin.0 + offset.0) / scale;
-            let y = f64::from(slot.origin.1 + offset.1) / scale;
-            self.fixed.move_(picture, x, y);
-            picture.set_visible(true);
+            crate::host::stand_in::place(&self.fixed, picture, &texture, scale);
         }
         self.textures.shown();
         for picture in &self.pictures[used..] {

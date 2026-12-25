@@ -1870,10 +1870,15 @@ fn written(
         }
     }
     restated.extend(new_elements);
-    let pruned = emptied_places
+    // In the walk's order and not the set's, whose order changes with every run: each takes the
+    // next object number of the output (ADR 10213).
+    let pruned = found
         .iter()
-        .filter(|place| place.path.is_empty() && !place.in_catalog)
-        .map(|place| place.holder)
+        .zip(pruned)
+        .filter(|(element, pruned)| {
+            **pruned && element.place.path.is_empty() && !element.place.in_catalog
+        })
+        .map(|(element, _)| element.place.holder)
         .collect();
     Elements {
         restated,

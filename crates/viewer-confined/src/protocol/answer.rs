@@ -8,16 +8,19 @@ use viewer_core::{Answer, PageGeometry};
 use crate::Reply;
 
 use super::error::{ProtocolError, Uncarried};
+use super::last_sent::Sent;
 use super::marks::{Marks, Placed};
 use super::measurement::{decode_located, decode_traced, encode_located, encode_traced};
 use super::payload::{
-    HeldLists, decode_list_payload, decode_raster_payload, decode_window_payload,
+    HeldLists, decode_list_again, decode_list_payload, decode_raster_payload, decode_window_payload,
 };
 use super::view_fields::{
     cut_code, cut_of, decode_viewing, encode_viewing, tagging_code, tagging_of,
 };
 use super::wire::{Reader, Writer, read_quads};
-use super::{PAYLOAD_LIST, PAYLOAD_RASTER, PAYLOAD_WINDOW};
+use super::{
+    PAYLOAD_LIST, PAYLOAD_LIST_AGAIN, PAYLOAD_PIXELS_AGAIN, PAYLOAD_RASTER, PAYLOAD_WINDOW,
+};
 use super::{display_list, panels};
 
 /// Answer discriminants. One per variant of [`viewer_core::Answer`] that crosses.
@@ -91,12 +94,23 @@ pub(super) mod answer_kind {
     pub(in crate::protocol) const ANNOTATION: u8 = 46;
 }
 
+/// [`encode_answer_after`] to a host that holds nothing, for the callers that encode one message and
+/// stop.
+#[cfg(test)]
+pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8>, Uncarried> {
+    encode_answer_after(answer, marks, &mut Sent::default(), 0)
+}
+
 /// Encodes one answer.
 ///
 /// `marks` is what the confined process decided each page crosses as, and it is a parameter
 /// rather than something this function works out because the decision is made where the display
 /// list is — see [`Marks`]. An empty one is a viewer whose every page crosses as pixels, which is
 /// what the boundary carried before ADR 0607.
+///
+/// `sent` is what the last frame answer carried, and `held` the last one the host says it took whole
+/// ([`OwnedQuery::frame_held`](super::OwnedQuery::frame_held)): a page that is still what that answer
+/// carried is named and not sent (ADR 10210).
 ///
 /// # Errors
 ///
@@ -107,7 +121,12 @@ pub(super) mod answer_kind {
     clippy::too_many_lines,
     reason = "one arm per variant of a `viewer-core` enum, and the count is that enum's. Splitting it would put half the vocabulary in another function and lose the property the whole module rests on: the compiler naming the variant nobody handled"
 )]
-pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8>, Uncarried> {
+pub(crate) fn encode_answer_after(
+    answer: &Answer<'_>,
+    marks: &Marks,
+    sent: &mut Sent,
+    held: u64,
+) -> Result<Vec<u8>, Uncarried> {
     use answer_kind as k;
 
     let mut writer = Writer::new();
@@ -258,10 +277,31 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
             for frame in frames {
                 placed.insert(frame.page, Placed::Pixels(frame));
             }
-            writer.u8(k::FRAME).usize(placed.len());
+            writer.u8(k::FRAME).u64(sent.next(held)).usize(placed.len());
+            let mut carried = std::collections::BTreeMap::new();
             for (page, entry) in placed {
                 writer.usize(page);
+                let now = entry.identity();
+                let again = sent.carried(page, &now);
+                carried.insert(page, now);
                 match entry {
+                    Placed::Marks(crossed) if again => {
+                        writer
+                            .u8(PAYLOAD_LIST_AGAIN)
+                            .u32(crossed.target.width)
+                            .u32(crossed.target.height);
+                        display_list::write_transform(&mut writer, crossed.target.transform);
+                        writer.point(crossed.origin).bool(false);
+                    }
+                    Placed::Pixels(viewer_core::FrameView { origin, .. })
+                    | Placed::Window(super::windowed::Windowed { origin, .. }, ..)
+                        if again =>
+                    {
+                        writer
+                            .u8(PAYLOAD_PIXELS_AGAIN)
+                            .point(*origin)
+                            .bool(marks.declined.contains(&page));
+                    }
                     // The target is written out rather than left to be rebuilt from the list's
                     // page size and a scale: it carries the y flip and any tile offset, and
                     // `doc/traps/the-interactive-loop.md`'s trap 12a is what happens when the two
@@ -319,6 +359,7 @@ pub(crate) fn encode_answer(answer: &Answer<'_>, marks: &Marks) -> Result<Vec<u8
                     }
                 }
             }
+            sent.is(carried);
         }
         // One entry per page the arrangement shows, each carrying its page: the same shape
         // `Answer::Frame` takes and for the same reason (ADR 0445).
@@ -612,6 +653,7 @@ pub(crate) fn decode_answer_reusing(
         },
         k::LOGICAL_SELECTION => Reply::LogicalSelection(reader.string("the selected text")?),
         k::FRAME => {
+            let answer = reader.u64("a frame answer's number")?;
             let count = reader.usize("a frame count")?;
             let mut frames = Vec::new();
             // The pages whose marks this frame carries: what `held` keeps is bounded by them,
@@ -623,13 +665,21 @@ pub(crate) fn decode_answer_reusing(
                 let page = reader.usize("a page index")?;
                 shown.push(page);
                 let before = reader.remaining();
-                let payload = match reader.u8("a frame payload")? {
-                    PAYLOAD_RASTER => crate::Payload::Raster(decode_raster_payload(&mut reader)?),
+                let kind = reader.u8("a frame payload")?;
+                let payload = match kind {
+                    PAYLOAD_RASTER => crate::Payload::Raster(std::sync::Arc::new(
+                        decode_raster_payload(&mut reader)?.into(),
+                    )),
                     PAYLOAD_LIST => {
                         listed.push(page);
                         decode_list_payload(&mut reader, page, held)?
                     }
                     PAYLOAD_WINDOW => decode_window_payload(&mut reader, held)?,
+                    PAYLOAD_PIXELS_AGAIN => held.pixels_again(page)?,
+                    PAYLOAD_LIST_AGAIN => {
+                        listed.push(page);
+                        decode_list_again(&mut reader, page, held)?
+                    }
                     value => {
                         return Err(ProtocolError::Unrecognised {
                             what: "a frame payload",
@@ -642,12 +692,14 @@ pub(crate) fn decode_answer_reusing(
                     page,
                     payload,
                     bytes,
+                    again: matches!(kind, PAYLOAD_PIXELS_AGAIN | PAYLOAD_LIST_AGAIN),
                     origin: reader.point("an origin")?,
                     // After the origin, so `bytes` stays the payload's alone (ADR 2316).
                     declined: reader.bool("whether a draw of the page declined a mark")?,
                 });
             }
             held.retain(&listed, &shown);
+            held.took(answer, &frames);
             Reply::Frame(frames)
         }
         k::REPORTS => Reply::Reports(reader.list("a page's reports", |reader| {

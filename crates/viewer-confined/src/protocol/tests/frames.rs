@@ -41,7 +41,7 @@ fn a_frame_carrying(
     use pdf_render::Transform;
 
     let mut writer = Writer::new();
-    writer.u8(answer_kind::FRAME).usize(1);
+    writer.u8(answer_kind::FRAME).u64(1).usize(1);
     writer.usize(page).u8(PAYLOAD_LIST).u32(width).u32(height);
     display_list::write_transform(&mut writer, Transform::IDENTITY);
     writer.bytes(&display_list::encode(list).expect("a hand-built page encodes"));
@@ -134,7 +134,7 @@ fn a_page_that_stops_crossing_as_marks_is_forgotten() {
 
     // The same page crosses as pixels: one 2×2 raster, page 0, any origin.
     let mut writer = Writer::new();
-    writer.u8(answer_kind::FRAME).usize(1);
+    writer.u8(answer_kind::FRAME).u64(1).usize(1);
     writer.usize(0).u8(PAYLOAD_RASTER).u32(2).u32(2).u8(0);
     writer.bytes(&[0u8; 16]);
     writer.point((0.0, 0.0)).bool(false);
@@ -339,7 +339,7 @@ fn a_memo_budget_of_nothing_keeps_no_page_left() {
 fn a_page_drawn_as_pixels_says_its_draw_declined_a_mark() {
     for declined in [true, false] {
         let mut writer = Writer::new();
-        writer.u8(answer_kind::FRAME).usize(1);
+        writer.u8(answer_kind::FRAME).u64(1).usize(1);
         writer.usize(3).u8(PAYLOAD_RASTER).u32(2).u32(2).u8(0);
         writer.bytes(&[0u8; 16]);
         writer.point((4.0, 5.0)).bool(declined);
@@ -501,7 +501,7 @@ fn a_window_drawn_here_crosses_where_the_page_could_not() {
         crate::Payload::Window {
             target: request.target,
             corner: (800, 750),
-            raster,
+            raster: std::sync::Arc::new(raster.into()),
         }
     );
     // A host that never said so is handed nothing it did not ask for.
@@ -605,7 +605,7 @@ fn a_route_crosses_as_its_page_and_its_route_and_nothing_else_does() {
 fn a_window_no_worker_could_have_drawn_is_refused() {
     let frame = |width: u32, height: u32, corner: (u32, u32), size: (u32, u32)| {
         let mut writer = Writer::new();
-        writer.u8(answer_kind::FRAME).usize(1);
+        writer.u8(answer_kind::FRAME).u64(1).usize(1);
         writer.usize(0).u8(PAYLOAD_WINDOW).u32(width).u32(height);
         display_list::write_transform(&mut writer, pdf_render::Transform::IDENTITY);
         let pixels = vec![0; (size.0 * size.1 * 4) as usize];
@@ -704,7 +704,7 @@ fn a_target_no_render_request_could_have_asked_for_is_refused() {
 #[test]
 fn a_frame_payload_this_build_does_not_define_is_refused() {
     let mut writer = Writer::new();
-    writer.u8(answer_kind::FRAME).usize(1);
+    writer.u8(answer_kind::FRAME).u64(1).usize(1);
     writer.usize(0).u8(200);
     let refused = decode_answer(&writer.finish()).expect_err("200 is not a payload");
     assert_eq!(
@@ -1507,4 +1507,125 @@ fn a_print_page_whose_press_is_no_four_component_profile_is_refused() {
             claimed.len()
         );
     }
+}
+
+/// A frame answer naming page `page` as the one last sent, in the form `kind` names.
+fn named_again(page: usize, kind: u8) -> Vec<u8> {
+    let mut writer = Writer::new();
+    writer.u8(answer_kind::FRAME).u64(2).usize(1);
+    writer.usize(page).u8(kind);
+    if kind == PAYLOAD_LIST_AGAIN {
+        writer.u32(50).u32(100);
+        display_list::write_transform(&mut writer, pdf_render::Transform::IDENTITY);
+    }
+    writer.point((7.0, 8.0)).bool(false);
+    writer.finish()
+}
+
+/// One frame carrying a 2 by 2 raster of page 0, every sample `level`.
+fn a_raster_frame(level: u8) -> Vec<u8> {
+    let mut writer = Writer::new();
+    writer.u8(answer_kind::FRAME).u64(1).usize(1);
+    writer.usize(0).u8(PAYLOAD_RASTER).u32(2).u32(2).u8(0);
+    writer.bytes(&[level; 16]);
+    writer.point((0.0, 0.0)).bool(false);
+    writer.finish()
+}
+
+/// A page named as the one last sent is the page the host holds, whole, where it is placed now; the
+/// marks take the target that came with the name (ADR 10210).
+#[test]
+fn a_page_named_as_the_one_last_sent_is_the_one_held() {
+    let mut held = HeldLists::default();
+    let first = decode_answer_reusing(&a_raster_frame(9), &mut held).expect("a frame");
+    let again = decode_answer_reusing(&named_again(0, PAYLOAD_PIXELS_AGAIN), &mut held)
+        .expect("the page is held");
+    let (Reply::Frame(first), Reply::Frame(again)) = (first, again) else {
+        panic!("a frame answer decodes as one");
+    };
+    assert_eq!(first[0].payload, again[0].payload);
+    assert!(again[0].again && !first[0].again);
+    assert_eq!((again[0].origin, again[0].bytes), ((7.0, 8.0), 1));
+
+    let first = decode_answer_reusing(&a_list_frame(100, 200), &mut held).expect("a frame");
+    let again = decode_answer_reusing(&named_again(0, PAYLOAD_LIST_AGAIN), &mut held)
+        .expect("the marks are held");
+    assert!(std::sync::Arc::ptr_eq(
+        &the_list_of(&first),
+        &the_list_of(&again)
+    ));
+    let Reply::Frame(again) = again else {
+        panic!("a frame answer decodes as one");
+    };
+    assert!(matches!(
+        again[0].payload,
+        crate::Payload::List { target, .. } if (target.width, target.height) == (50, 100)
+    ));
+}
+
+/// **A claim the host does not hold is a refusal and never a picture** (ADR 10210): a page never
+/// sent, a page of an answer before the last, a page held in the other form, and any page at all once
+/// an answer was lost.
+#[test]
+fn a_page_wrongly_named_as_the_one_last_sent_is_refused() {
+    let refused = |held: &mut HeldLists, page: usize, kind: u8| {
+        assert!(
+            matches!(
+                decode_answer_reusing(&named_again(page, kind), held),
+                Err(ProtocolError::Unbuildable { .. })
+            ),
+            "page {page} named in form {kind}"
+        );
+    };
+    for kind in [PAYLOAD_PIXELS_AGAIN, PAYLOAD_LIST_AGAIN] {
+        refused(&mut HeldLists::default(), 0, kind);
+    }
+    let mut held = HeldLists::default();
+    decode_answer_reusing(&a_raster_frame(9), &mut held).expect("a frame");
+    refused(&mut held, 0, PAYLOAD_LIST_AGAIN);
+    refused(&mut held, 1, PAYLOAD_PIXELS_AGAIN);
+    decode_answer_reusing(&a_list_frame_of(0, 100, 200), &mut held).expect("a frame");
+    refused(&mut held, 0, PAYLOAD_PIXELS_AGAIN);
+    decode_answer_reusing(&a_list_frame_of(1, 100, 200), &mut held).expect("a frame");
+    refused(&mut held, 0, PAYLOAD_LIST_AGAIN);
+    held.lost_the_answer();
+    refused(&mut held, 1, PAYLOAD_LIST_AGAIN);
+    assert_eq!(
+        held.answer(),
+        0,
+        "the next question asks for every page whole"
+    );
+}
+
+/// The worker names nothing to a host that did not take its last answer, and says a page is another
+/// once its pixels are, though they sit in the same place with the same extent (ADR 10210).
+#[test]
+fn a_page_is_named_only_to_a_host_that_took_the_last_answer() {
+    let raster = |level: u8| {
+        viewer_core::PagePixels::new(Raster {
+            width: 2,
+            height: 2,
+            format: RasterFormat::Rgba8,
+            data: vec![level; 16],
+        })
+    };
+    let (one, other) = (raster(9), raster(9));
+    let mut sent = Sent::default();
+    let mut ask = |pixels: &viewer_core::PagePixels, held: u64| {
+        let frames = vec![viewer_core::FrameView {
+            page: 0,
+            raster: pixels,
+            origin: (0.0, 0.0),
+        }];
+        encode_answer_after(&Answer::Frame(frames), &Marks::default(), &mut sent, held)
+            .expect("a frame crosses")
+            .len()
+    };
+    let whole = ask(&one, 0);
+    let named = ask(&one, 1);
+    assert!(named + 16 < whole, "{named} against {whole} bytes");
+    // The host took answer 1 and not answer 2.
+    assert_eq!(ask(&one, 1), whole);
+    assert_eq!(ask(&one, 3), named);
+    assert_eq!(ask(&other, 4), whole);
 }

@@ -286,7 +286,7 @@ mod undrawn;
 mod verify;
 mod xfa;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::sync::Arc;
@@ -1421,7 +1421,9 @@ fn clear_images(
     document: &Document,
     clears: Vec<ImageClear>,
 ) -> Result<Vec<ClearedImage>, Refusal> {
-    let mut grouped: HashMap<ObjectId, Vec<ImageClear>> = HashMap::new();
+    // By object number, so that one document always gives one file: each cleared image takes the
+    // next object number of the output in the order it leaves here (ADR 10213).
+    let mut grouped: BTreeMap<ObjectId, Vec<ImageClear>> = BTreeMap::new();
     for clear in clears {
         grouped.entry(clear.image_id).or_default().push(clear);
     }

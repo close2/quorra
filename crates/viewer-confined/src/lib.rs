@@ -241,10 +241,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use confined_transport::{Host, TransportError};
-use pdf_render::{DisplayList, Raster};
+use pdf_render::DisplayList;
 use pdf_sandbox::lockdown::Confinement;
 use pdf_syntax::ObjectId;
-use viewer_core::{Command, DocumentId, Event, PageGeometry, Query};
+use viewer_core::{Command, DocumentId, Event, PageGeometry, PagePixels, Query};
 
 /// The name of the worker program, **without the platform's executable suffix**.
 ///
@@ -413,6 +413,10 @@ pub struct Framed {
     /// How many bytes of the frame the payload took: what crossed the pipe for this page, which a
     /// host that prices the crossing reads per byte (ADR 2017).
     pub bytes: usize,
+    /// Whether the worker named the page as the one it last sent rather than sending it (ADR 10210):
+    /// [`Self::payload`] is then the pixels or the marks this side already held, whole, and
+    /// [`Self::bytes`] the few that named them.
+    pub again: bool,
     /// Where the page's top-left corner sits in the viewport, in device pixels.
     ///
     /// The same number for either payload: it is where the *page* goes, and a host that
@@ -436,13 +440,17 @@ pub struct Framed {
 ///
 /// **Nothing is `#[non_exhaustive]`**, for `doc/ui-boundary.md`'s reason: a third payload should
 /// fail to compile in every host rather than fall into a catch-all arm.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Payload {
     /// The pixels, drawn in the confined process on the processor.
     ///
     /// Row-major RGBA, no padding. What every page crossed as before ADR 0607, and what a page
     /// still crosses as when its pixels are the smaller of the two.
-    Raster(Raster),
+    ///
+    /// Shared, and **the identity holds across frames** as [`Self::List`]'s does: a page whose
+    /// pixels are the ones last sent is named by the worker and not sent, and comes back as this
+    /// same `Arc`, so a host that keeps what it made of the pixels makes nothing (ADR 10210).
+    Raster(Arc<PagePixels>),
     /// The page's marks, for a host that holds the graphics device to draw for itself.
     ///
     /// **The device is the host's by necessity and not by preference**: a process holding one
@@ -482,9 +490,39 @@ pub enum Payload {
         target: pdf_render::TargetSpec,
         /// The window's first column and row in `target`'s pixels.
         corner: (u32, u32),
-        /// The window's pixels, `raster.width` × `raster.height` of `target` from `corner`.
-        raster: Raster,
+        /// The window's pixels, `raster.width` × `raster.height` of `target` from `corner`, shared as
+        /// [`Self::Raster`]'s are.
+        raster: Arc<PagePixels>,
     },
+}
+
+impl PartialEq for Payload {
+    /// By what is drawn: two rasters with the same samples are one picture, whatever their serials.
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Raster(one), Self::Raster(two)) => ***one == ***two,
+            (
+                Self::List { list, target },
+                Self::List {
+                    list: other,
+                    target: at,
+                },
+            ) => list == other && target == at,
+            (
+                Self::Window {
+                    target,
+                    corner,
+                    raster,
+                },
+                Self::Window {
+                    target: at,
+                    corner: from,
+                    raster: other,
+                },
+            ) => target == at && corner == from && ***raster == ***other,
+            _ => false,
+        }
+    }
 }
 
 /// How a page past [`viewer_core::MAX_PIXELS`] whose marks cross is to cross, which the host
@@ -1265,8 +1303,28 @@ impl Confined {
     /// raster in a second pixel layout, a §7.11.6 collection value outside Table 47's three
     /// kinds, or a metadata failure `pdf_model::xmp` grew after this build. Each says which.
     pub fn query(&mut self, query: Query<'_>) -> Result<Reply, ConfinedError> {
+        if matches!(query, Query::Frame) {
+            return self.frame();
+        }
         let payload = protocol::encode_query(query)?;
-        let (kind, payload) = self.exchange(protocol::FRAME_QUERY, &payload, None)?;
+        self.ask(query, &payload)
+    }
+
+    /// The pages on the screen, asked with the last answer this side took whole, so that a page that
+    /// answer carried and that has not changed is named and not sent (ADR 10210). After an answer
+    /// that did not arrive or could not be read, every page is asked for whole again.
+    fn frame(&mut self) -> Result<Reply, ConfinedError> {
+        let payload = protocol::encode_frame_query(self.held.answer());
+        let reply = self.ask(Query::Frame, &payload);
+        if !matches!(reply, Ok(Reply::Frame(_))) {
+            self.held.lost_the_answer();
+        }
+        reply
+    }
+
+    /// Asks `query`, encoded as `payload`, and reads its answer.
+    fn ask(&mut self, query: Query<'_>, payload: &[u8]) -> Result<Reply, ConfinedError> {
+        let (kind, payload) = self.exchange(protocol::FRAME_QUERY, payload, None)?;
         match kind {
             protocol::FRAME_ANSWER => {
                 let reply = protocol::decode_answer_reusing(&payload, &mut self.held)?;
