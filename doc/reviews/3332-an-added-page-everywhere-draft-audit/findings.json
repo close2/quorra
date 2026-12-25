@@ -1,0 +1,57 @@
+[
+ {
+  "id": "3332-C01",
+  "kind": "does not compile",
+  "severity": "medium",
+  "principle": "1: warnings and errors are CI errors; the fuzz build is a CI job",
+  "summary": "The fuzz target `script` no longer compiles. It writes DocumentState out in full, with no `..DocumentState::default()`, and the draft gives the struct a new field, `fields`. The draft mended the two tests written the same way and names only the targets script_wire and script_request for its fuzz build.",
+  "code": "fuzz/fuzz_targets/script.rs:113-177 (the initialiser); crates/pdf-model/src/view/script_model.rs:315 (the new field).",
+  "source": "Read at the lines given: the initialiser ends after `outline` and has no base. Every other initialiser in crates/ and fuzz/ was listed and has the field or a base. Tried to refute: fuzz/ is a workspace of its own, so neither clippy nor nextest over the main workspace sees it; .github/workflows/ci.yml:392 runs `cargo +nightly fuzz build` over all targets and does.",
+  "failing_test": "cargo +nightly fuzz build script: E0063, missing field `fields`. The mend is `fields: None`, or better a list of names, so that the target reaches the realm's `retain`.",
+  "fix_group": "G1-the-fuzz-target: fuzz/fuzz_targets/script.rs"
+ },
+ {
+  "id": "3332-C02",
+  "kind": "resource bound",
+  "severity": "medium",
+  "principle": "3: explicit memory budgets",
+  "summary": "The price of a page made again from one of this document's own templates is short of what the save writes, in two ways. The save writes into each copy what the page inherits (section 7.7.3.4), so a direct /Resources of a /Pages node is written once a page; written_again does not count it. And the save copies the widget as the update has it by then, with the value, actions and appearance characteristics the same import gave it; written_again counts the widget as the file has it. 3329-C05 is therefore mended for a brought page and not whole for an own one: up to 4096 pages, each with bytes no allowance counted.",
+  "code": "crates/pdf-model/src/view/pages.rs:945 (written_again) and its use in append_templates; against crates/pdf-model/src/view/writing.rs:1172 (`inherits.taken`), and crates/pdf-model/src/view/writing/template_widgets.rs:162, carry_annotations (`update.current(document, *original)`).",
+  "source": "Read at the places given. Tried to refute: a template named in the /Templates tree has no /Parent and inherits nothing, but section 12.7.7's /Pages names name pages of the tree, and NamedPages looks in both; an inherited entry that is a reference costs nothing, one written directly is copied whole. The imported value is charged once by own_value, not once a page. Values are imported before the pages are added, and write_logs writes them before it copies the widgets. The weight is moreover taken once per template and kept.",
+  "failing_test": "pdf-model supplied_form: (a) a /Pages node with a direct /Resources << /X (100 KiB) >>, its page named under /Names /Pages, an FDF file asking for it 1000 times: some pages are refused by model/fdf-copied-bytes. (b) an FDF file whose /Fields gives the own template's widget a /V of 100 KiB and asks for the template 1000 times: the same.",
+  "fix_group": "G2-what-a-save-writes: crates/pdf-model/src/view/pages.rs, crates/pdf-model/src/forms_data.rs, crates/pdf-model/src/view/fields.rs, doc/adr/10226-what-a-brought-page-makes-a-save-write-is-counted-when-it-is-brought.md"
+ },
+ {
+  "id": "3332-C03",
+  "kind": "resource bound",
+  "severity": "medium",
+  "principle": "3: explicit memory budgets",
+  "summary": "What an import gives a field is charged once and written once for each widget of the field. An /AP of an FDF field, up to its 16 MiB, becomes a new stream object for every widget that takes it. An /APRef that names a page of this document is charged to nothing at all, and its decoded content is written for every widget. A form with one field on a thousand pages, which is an ordinary shape, turns an appearance of 1 MiB into a save of a gigabyte. ADR 10226 says a save writes at most the allowance more than it would have, and the comment on Copied says a save is never asked to write what the import did not admit. Neither is true.",
+  "code": "crates/pdf-model/src/view/writing.rs:1057, write_imported_appearances (promote_streams for each widget); crates/pdf-model/src/forms_data.rs:2647, held_bytes (prices a shared /AP at nothing) and 1241, Copied (the comment); crates/pdf-model/src/view/pages.rs:759, NamedPageAppearances::resolve (no charge).",
+  "source": "Read at the places given. The draft names the first half as its doubt 4; it is real. Older than the draft, but the draft is what states the bound. Tried to refute: MAX_MATCHED_BYTES prices the pairs by what they hold in memory, where the stream is shared; no bound stands in promote_streams or in the writer. ADR 10226 does charge an appearance taken from a second file for each widget, so the two routes differ.",
+  "failing_test": "pdf-model: a field with 1000 widgets, an FDF file giving it an /AP /N stream of 100 KiB: the entry is refused by its allowance, or the saved file is no longer than file plus allowance. The same with /APRef to a page of the document with 100 KiB of decoded content.",
+  "fix_group": "G2-what-a-save-writes: crates/pdf-model/src/view/pages.rs, crates/pdf-model/src/forms_data.rs, crates/pdf-model/src/view/fields.rs, doc/adr/10226-what-a-brought-page-makes-a-save-write-is-counted-when-it-is-brought.md"
+ },
+ {
+  "id": "3332-C04",
+  "kind": "resource bound",
+  "severity": "medium",
+  "principle": "3: explicit memory budgets against decompression bombs",
+  "summary": "A page made of several of this document's templates holds the decoded content of every one before anything is charged. An FDF page may name one template 65 536 times; its content is decoded and kept once for each, and the draft's new charge comes after the last. A template of 1 MiB decoded, some kilobytes in the file, asks for 64 GiB while the import runs.",
+  "code": "crates/pdf-model/src/view/pages.rs:848, 883, 938, layered_page: content_with_report and `stream(form, content)` in the loop, `copies.write` after it.",
+  "source": "Read at the place given. Older than the draft, which gave this function the allowance and left the loop outside it. Tried to refute: append_templates charges written_again for each template, but that counts the page's dictionary and names the streams, some hundreds of bytes; MAX_TEMPLATES is 16 * 4096 over the file and nothing holds one page to fewer; supplied_content, the same step for a second file, does charge what it decodes (ADR 9928), through Copies::hold. No open finding in audit-queue.md or doc/reviews/ names it.",
+  "failing_test": "pdf-model: an own template with 1 MiB of decoded content, one FDF page naming it 200 times: refused by model/fdf-copied-bytes with no more than the allowance held.",
+  "fix_group": "G2-what-a-save-writes: crates/pdf-model/src/view/pages.rs, crates/pdf-model/src/forms_data.rs, crates/pdf-model/src/view/fields.rs, doc/adr/10226-what-a-brought-page-makes-a-save-write-is-counted-when-it-is-brought.md"
+ },
+ {
+  "id": "3332-C05",
+  "kind": "defect",
+  "severity": "low",
+  "principle": "5: section 12.8.2.3 and Table 258",
+  "summary": "A page added asks for the right to add the fields it brings and not for the right to create the other annotations it brings. A template with a link or a note, added under /Form [/FillIn /SpawnTemplate], is saved with the usage rights signature standing, and this program's own reading of the saved file then finds an annotation created that /Annots does not grant: the case 3329-C07 was filed for. By ADR 10230's own argument, a right in doubt withdraws the signature.",
+  "code": "crates/pdf-model/src/view/writing.rs:475-488, ViewState::operations (the block under PageTemplateSpawned asks is_widget alone); crates/pdf-signature/src/revision.rs, added_or_removed (an added annotation is AnnotationCreated).",
+  "source": "Table 258: the /Annots names Create and the rest \"shall permit the user to perform the named operation on annotations\"; SpawnTemplate \"Permits new pages to be instantiated from named page templates.\" The table says of neither that it includes the other. Tried to refute: if SpawnTemplate is read to include what stands on the page, Add is not needed either, and the draft decided against that reading. The choice may go either way, but it has to be one choice. Reached only where /P is true.",
+  "failing_test": "pdf-model: a_page_added_beyond_the_granted_usage_rights_withdraws_the_signature with a /Link annotation on the template: /FillIn /SpawnTemplate withdraws, and with /Annots [/Create] the signature stands.",
+  "fix_group": "G3-usage-rights: crates/pdf-model/src/view/writing.rs, doc/adr/10230-a-page-added-asks-for-the-right-to-add-it.md"
+ }
+]
