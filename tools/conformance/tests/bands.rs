@@ -11,6 +11,10 @@
 //! `turn_ahead_ms` and `turn_back_ms` as the software adapter's `none` and dropped the bands ADR 4246
 //! took. A machine that has a directory is its own template (ADR 4255); one that has none takes the
 //! directory stating the fewest `none`, so it is asked for every figure some machine has a band for.
+//!
+//! The daily clock run walks on some of the machine's processors, and its bands are a set of their
+//! own beside the machine's, taken from its own runs on several days (ADR 10074). What a set may be
+//! taken from is planted here; which set a walk finds is `test-support/machine_bands.rs`'s to test.
 
 #![expect(
     clippy::expect_used,
@@ -201,5 +205,272 @@ print("RISEN", risen)
     assert!(
         written.contains("RISEN ['a.pdf 3 turn_ms upper bound rises 14.0 -> 24.0']"),
         "{written}"
+    );
+}
+
+const WHOLE: &str = "processor=P; processors=32; device=D (DiscreteGpu, Vulkan)";
+const SOME: &str = "processor=P; processors=0-15 of 32; device=D (DiscreteGpu, Vulkan)";
+
+/// A tree with the two tools, one machine's bands of one figure a gate, and the logs of daily runs.
+struct Days {
+    directory: PathBuf,
+}
+
+impl Days {
+    fn new(name: &str) -> Self {
+        let directory =
+            std::env::temp_dir().join(format!("bands-days-{}-{name}", std::process::id()));
+        let days = Self { directory };
+        for tool in ["bands.sh", "bands.py", "bounded.sh", "places.sh"] {
+            let text = std::fs::read(repository_root().join("tools").join(tool))
+                .expect("the tool is in the tree");
+            days.write(
+                &format!("tree/tools/{tool}"),
+                &String::from_utf8_lossy(&text),
+            );
+        }
+        // `tools/bands.sh` runs it, and a file written here is not executable.
+        assert!(
+            Command::new("chmod")
+                .arg("+x")
+                .arg(days.directory.join("tree/tools/bounded.sh"))
+                .status()
+                .expect("chmod runs")
+                .success()
+        );
+        for (file, text) in [
+            ("fingerprint", format!("{WHOLE}\n")),
+            (
+                "launch-path.toml",
+                "machine = \"m\"\nbring_up_ms = 1.0 .. 2.0\n".to_owned(),
+            ),
+            (
+                "turn-path.toml",
+                "[[page]]\npath = \"doc/a.pdf\"\npage = 3\nturn_ms = 1.0 .. 2.0\n\
+                 turn_lowest_ms = 1.0 .. 2.0\nturn_raised_mhz = 1300\n"
+                    .to_owned(),
+            ),
+            (
+                "toolkit-launch.toml",
+                "[[window]]\nname = \"quorra-qt\"\ndevice_up_ms = 1.0 .. 2.0\n".to_owned(),
+            ),
+            (
+                "window-stages.toml",
+                "panel_lists_ms = 1.0 .. 2.0\n".to_owned(),
+            ),
+        ] {
+            days.write(&format!("tree/doc/checks/machines/whole/{file}"), &text);
+        }
+        days
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.directory.join(name);
+        std::fs::create_dir_all(path.parent().expect("a file is in a directory"))
+            .expect("a temporary directory");
+        std::fs::write(path, text).expect("a planted file writes");
+    }
+
+    /// One daily run on the processors `print` names, whose every figure read `value`; its turn onto
+    /// the page was declined for the load where `loaded`.
+    fn run(&self, day: &str, print: &str, value: f64, loaded: bool) {
+        let turn = if loaded {
+            "not judged (load 9.00 against 4)"
+        } else {
+            "not judged (why)"
+        };
+        for (log, text) in [
+            (
+                "launch_path.log",
+                format!(
+                    "launch-path: clock bands from nowhere\nbands: fingerprint {print}\n\
+                     ratchet: the graphics device (bring_up_ms): {value}, band 0.000 .. 1000000.000, x\n"
+                ),
+            ),
+            (
+                "turn_path.log",
+                format!(
+                    "turn path: clock bands from nowhere\nbands: fingerprint {print}\n  \
+                     a.pdf p3 turn {value} ms, band 0.00 .. 1000000.00, the clock unread: {turn}\n"
+                ),
+            ),
+            (
+                "toolkit_launch_qt.log",
+                format!(
+                    "toolkit launch: quorra-qt (it), a on b\nbands: fingerprint {print}\n\
+                     toolkit launch: load 1.00 before and 1.00 after, against 4, judged\n\
+                     toolkit launch: device_up_ms {value}, of {value}\n"
+                ),
+            ),
+            ("toolkit_launch_gtk.log", String::new()),
+            (
+                "window_stages.log",
+                format!(
+                    "window stages: clock bands from nowhere\nbands: fingerprint {print}\n\
+                     window stages: load 1.00 before and 1.00 after, against 4, judged\n\
+                     window stages: panel_lists_ms {value}, of {value}\n"
+                ),
+            ),
+            ("commit", format!("commit-of-{day}\n")),
+        ] {
+            self.write(&format!("days/{day}/{log}"), &text);
+        }
+    }
+
+    /// `tools/bands.sh` of the planted tree: whether it succeeded, and all it said.
+    fn bands(&self, arguments: &[&str]) -> (bool, String) {
+        let output = Command::new("bash")
+            .arg(self.directory.join("tree/tools/bands.sh"))
+            .args(arguments)
+            .env("DAILY_CLOCKS_LOGS", self.directory.join("days"))
+            .env("HOME", self.directory.join("home"))
+            .output()
+            .expect("bash runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        (output.status.success(), said)
+    }
+
+    /// The machine directories of the planted tree beside the whole machine's.
+    fn sets(&self) -> Vec<PathBuf> {
+        std::fs::read_dir(self.directory.join("tree/doc/checks/machines"))
+            .expect("the planted machines read")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| !path.ends_with("whole"))
+            .collect()
+    }
+}
+
+impl Drop for Days {
+    fn drop(&mut self) {
+        // What is left behind is in the temporary directory, under this process's own name.
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+/// **The set for some of the processors is ADR 1969's rule over one reading of each of three days**,
+/// written beside the whole machine's, which it leaves as it was. The split by the device's clock
+/// level is the whole machine's figure and does not come with it.
+#[test]
+fn a_set_for_some_processors_is_taken_from_the_daily_runs() {
+    let days = Days::new("taken");
+    days.run("2026-01-01", SOME, 10.0, false);
+    days.run("2026-01-02-0930", SOME, 20.0, false);
+    days.run("2026-01-03", SOME, 12.0, false);
+    let (taken, said) = days.bands(&[
+        "retake",
+        "--days",
+        "2026-01-01",
+        "2026-01-02-0930",
+        "2026-01-03",
+    ]);
+    assert!(taken, "{said}");
+    let sets = days.sets();
+    let [set] = sets.as_slice() else {
+        panic!("one set is written: {sets:?}\n{said}");
+    };
+    let read = |file: &str| std::fs::read_to_string(set.join(file)).expect("the set's file reads");
+    assert_eq!(read("fingerprint").trim(), SOME);
+    assert_eq!(
+        read("runs"),
+        "2026-01-01 commit-of-2026-01-01\n2026-01-02-0930 commit-of-2026-01-02-0930\n\
+         2026-01-03 commit-of-2026-01-03\n"
+    );
+    // 10 x 0.85 to 20 x 1.20.
+    for (file, band) in [
+        ("launch-path.toml", "bring_up_ms = 8.50 .. 24.0"),
+        ("turn-path.toml", "turn_ms = 8.50 .. 24.0"),
+        ("toolkit-launch.toml", "device_up_ms = 8.50 .. 24.0"),
+        ("window-stages.toml", "panel_lists_ms = 8.50 .. 24.0"),
+    ] {
+        let text = read(file);
+        assert!(text.lines().any(|line| line == band), "{band}:\n{text}");
+    }
+    let turn = read("turn-path.toml");
+    assert!(!turn.contains("turn_lowest_ms"), "{turn}");
+    assert!(!turn.contains("turn_raised_mhz"), "{turn}");
+    let whole = days.directory.join("tree/doc/checks/machines/whole");
+    assert_eq!(nones(&whole), 0);
+    assert!(
+        !whole.join("runs").exists(),
+        "the machine's own set changed"
+    );
+}
+
+/// **Nothing is written from fewer days than a set takes**, however the three are missing: two runs,
+/// two runs of one day, a figure one day declined, a run whose tree moved. A set is not written from
+/// one hour's runs either, nor a whole machine's bands from daily ones.
+#[test]
+fn a_set_is_not_taken_from_fewer_days_than_it_needs() {
+    let days = Days::new("refused");
+    days.run("2026-01-01", SOME, 10.0, false);
+    days.run("2026-01-01-0930", SOME, 10.0, false);
+    days.run("2026-01-02", SOME, 10.0, false);
+    days.run("2026-01-03", SOME, 10.0, true);
+    days.run("2026-01-04", SOME, 10.0, false);
+    days.run("2026-01-05", WHOLE, 10.0, false);
+    days.run("2026-01-06", WHOLE, 10.0, false);
+    days.run("2026-01-07", WHOLE, 10.0, false);
+    std::fs::remove_file(days.directory.join("days/2026-01-04/commit"))
+        .expect("the planted commit is removed");
+    for (named, why) in [
+        (&["2026-01-01", "2026-01-02"][..], "2 run(s) of 2 day(s)"),
+        (
+            &["2026-01-01", "2026-01-01-0930", "2026-01-02"],
+            "3 run(s) of 2 day(s)",
+        ),
+        (
+            &["2026-01-01", "2026-01-02", "2026-01-03"],
+            "turn-path: a.pdf 3: turn_ms (2 of 3)",
+        ),
+        (
+            &["2026-01-01", "2026-01-02", "2026-01-04"],
+            "2026-01-04 has no `commit`",
+        ),
+        (
+            &["2026-01-05", "2026-01-06", "2026-01-07"],
+            "walked on the whole machine",
+        ),
+        (
+            &["2026-01-01", "2026-01-02", "2026-01-07"],
+            "do not name one machine",
+        ),
+    ] {
+        let mut arguments = vec!["retake", "--days"];
+        arguments.extend(named);
+        let (taken, said) = days.bands(&arguments);
+        assert!(!taken, "{named:?} is written: {said}");
+        assert!(said.contains(why), "{named:?}: {said}");
+    }
+    days.write("hour/launch-1.log", &format!("bands: fingerprint {SOME}\n"));
+    let hour = days.directory.join("hour");
+    let (taken, said) = days.bands(&["write", &hour.display().to_string()]);
+    assert!(!taken && said.contains("taken from daily runs"), "{said}");
+    assert!(days.sets().is_empty(), "a set was written");
+}
+
+/// The script that writes a set and the harness that asks whether it is full count the same runs.
+#[test]
+fn the_script_and_the_harness_agree_how_many_runs_make_a_set() {
+    let read = |path: &str| {
+        std::fs::read_to_string(repository_root().join(path)).expect("the file is in the tree")
+    };
+    let count = |text: &str, before: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(before))
+            .map(|rest| rest.trim_end_matches(';').to_owned())
+    };
+    let script = count(&read("tools/bands.sh"), "run_days=");
+    assert!(script.is_some(), "tools/bands.sh states no count");
+    assert_eq!(
+        script,
+        count(
+            &read("tools/conformance/test-support/machine_bands.rs"),
+            "const RUNS_IN_A_SET: usize = "
+        )
     );
 }

@@ -18,6 +18,11 @@
 #                                   them over); every run of every gate is its own `--clock` hold,
 #                                   and the GPU lock is the harness's own, taken around each device
 #                                   section and never by this script (ADR 2664)
+#   tools/bands.sh retake --days <run> <run> <run> [<run>…] [--widen]
+#                                   take the bands for the processors the daily clock run walks on
+#                                   from the logs of that many of its runs, each named as its record
+#                                   is (`2026-12-25`) or by the directory `tools/daily-clocks.sh`
+#                                   wrote; nothing is built or walked
 #   tools/bands.sh write <logdir> [--widen]
 #                                   write the bands from a retake's logs (what `retake` ends with);
 #                                   over the machine's own directory a band whose upper bound rises
@@ -27,7 +32,7 @@
 #                                   fingerprint writes: its own, or for a machine with none the one
 #                                   stating the fewest `none` (ADR 4255)
 #
-# **The fingerprint** is the processor's model, how many processors this process may run on, and the
+# **The fingerprint** is the processor's model, the processors this process may run on, and the
 # adapter the gate draws on as its own bring-up names it — name, type and backend. Each moves the
 # clock figures (ADR 2662's table) and none is something the afternoon moves. It is the adapter
 # wgpu chose and not the one the environment meant: `VK_ICD_FILENAMES` naming a file that is not
@@ -35,6 +40,13 @@
 # which is a different device with different bands (every band of round 1913 was taken that way).
 # The driver's version is not in it, because the adapter's description does not carry it: a driver
 # upgrade that moves the figures shows as a red gate, and `retake --again` is the answer.
+#
+# **A walk on some of the machine's processors has a set of its own** (ADR 10074,
+# `doc/questions/A2768`), beside the whole machine's: its fingerprint names them, `processors=0-15 of
+# 32`, so each walk finds the set taken where it runs. The daily clock run is the one walk there is on
+# some of them, and its set is taken from the readings of its own runs: `run_days` of them on as many
+# days, every figure kept on that many. Until then the walks judge no clock by it and say so. The
+# set's `runs` file names them, a line each, and the harness counts its lines.
 #
 # **The rule** is ADR 1969's over every run of the retake: the smallest × 0.85 to the largest × 1.20,
 # rounded outward. The disk probes take theirs by ADR 2660's shape, the smallest less a sixth to the
@@ -45,6 +57,9 @@ set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 machines="$here/doc/checks/machines"
+# How many daily runs, on as many days, a set for some of the processors is taken from:
+# `RUNS_IN_A_SET` in `tools/conformance/test-support/machine_bands.rs`.
+run_days=3
 # Every command here builds or runs a gate, so the whole script holds the agent's task budget.
 task_budget=$("$here/tools/bounded.sh" --task-budget)
 ulimit -u "$task_budget"
@@ -152,7 +167,57 @@ unpinned_takes_it() {
     fi
 }
 
+# The logs of the daily clock runs in the directories `$@`, laid out as a retake's own are, and the
+# bands written from them.
+from_days() {
+    local widen=() days=() argument
+    . "$here/tools/places.sh"
+    for argument in "$@"; do
+        case $argument in
+            --widen) widen=(--widen) ;;
+            -*) echo "bands: --days takes runs and --widen, not $argument" >&2; return 2 ;;
+            */*) days+=("${argument%/}") ;;
+            *) days+=("${DAILY_CLOCKS_LOGS:-$PDF_VIEWER_SCRATCH/daily-clocks}/$argument") ;;
+        esac
+    done
+    # A day has one reading, whichever of its runs it is taken from: a second run an hour later says
+    # how the hour scattered, and the set is to hold what the days do.
+    local distinct day commit
+    distinct=$(for day in "${days[@]}"; do basename "$day" | cut -c1-10; done | sort -u | grep -c . || true)
+    if [ "$distinct" -lt "$run_days" ] || [ "$distinct" -ne "${#days[@]}" ]; then
+        echo "bands: refused: a set is taken from $run_days daily runs or more, one a day, and" \
+            "${#days[@]} run(s) of $distinct day(s) are named" >&2
+        return 1
+    fi
+    local logs at=0
+    logs="$HOME/scratch/bands/$(date +%Y%m%dT%H%M%S)-days"
+    mkdir -p "$logs"
+    for day in "${days[@]}"; do
+        # Written where the run ended on the tree it began on, so that every reading is of a commit
+        # of `main`.
+        if ! commit=$(cat "$day/commit" 2>/dev/null); then
+            echo "bands: refused: $day has no \`commit\`, so its run did not end on the tree it" \
+                "began on, or tools/daily-clocks.sh did not write it" >&2
+            return 1
+        fi
+        at=$((at + 1))
+        # A walk that was not made has no log, and its figures are a reading short: `write` says so.
+        [ ! -f "$day/launch_path.log" ] || cp "$day/launch_path.log" "$logs/launch-$at.log"
+        [ ! -f "$day/turn_path.log" ] || cp "$day/turn_path.log" "$logs/turn-$at.log"
+        [ ! -f "$day/window_stages.log" ] || cp "$day/window_stages.log" "$logs/window-$at.log"
+        cat "$day/toolkit_launch_qt.log" "$day/toolkit_launch_gtk.log" > "$logs/toolkit-$at.log" 2>/dev/null || true
+        printf '%s %s\n' "$(basename "$day")" "$commit" >> "$logs/runs"
+    done
+    echo "bands: taking them from $at daily runs; their logs are copied to $logs"
+    write "$logs" "${widen[@]}"
+}
+
 retake() {
+    if [ "${1:-}" = --days ]; then
+        shift
+        from_days "$@"
+        return
+    fi
     local runs=3 gates="launch turn toolkit window" again=0 round=bands widen=()
     while [ $# -gt 0 ]; do
         case $1 in
@@ -214,6 +279,20 @@ write() {
         return 1
     fi
     printf '%s\n' "$print" > "$logs/fingerprint"
+    # The two ways of taking bands are for two kinds of walk, and neither may write the other's.
+    local fewest=1
+    if [[ $print == *"; processors="*" of "*"; device="* ]]; then
+        [ -f "$logs/runs" ] || {
+            echo "bands: refused: $print is a walk on some of the machine's processors, whose bands are" \
+                "taken from daily runs (\`retake --days\`)" >&2
+            return 1
+        }
+        fewest=$run_days
+    elif [ -f "$logs/runs" ]; then
+        echo "bands: refused: the daily runs named walked on the whole machine ($print), whose bands are" \
+            "taken by \`retake --again\`" >&2
+        return 1
+    fi
     if dir=$(which_dir "$print" 2>/dev/null); then
         :
     else
@@ -225,8 +304,9 @@ write() {
         dir="$machines/${name%-}-$(printf '%s' "$print" | sha256sum | cut -c1-8)"
     fi
     PYTHONDONTWRITEBYTECODE=1 python3 "$here/tools/bands.py" --logs "$logs" --template "$(template_dir "$print")" \
-        --out "$dir" "${widen[@]}"
+        --out "$dir" --fewest "$fewest" "${widen[@]}"
     printf '%s\n' "$print" > "$dir/fingerprint"
+    [ ! -f "$logs/runs" ] || cp "$logs/runs" "$dir/runs"
     echo "bands: wrote $dir"
 }
 

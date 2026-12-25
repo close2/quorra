@@ -142,7 +142,9 @@ busy machine ends `NOT JUDGED`, a failure and not a pass.
 `tools/batch.sh gates --merge --clocks` asks for the clocks too, on a machine drained for it.
 **The clock rows are `tools/daily-clocks.sh`'s, of all five walks**: once a day, on `main`, after the orchestrator has
 drained the lanes, on the processors no other account's cpuset reaches (ADR 9805), one walk at a time, into a dated record under `doc/checks/clock-runs/`; a red row
-is bisected within the day's merges, which the script prints. A round whose change reaches the
+is bisected within the day's merges, which the script prints. It is judged by the bands of those processors, which are taken
+from its own runs with `tools/bands.sh retake --days` and never the whole machine's; until three days
+have been taken it prints every figure and judges none (ADR 10074). A round whose change reaches the
 launch path runs the counted half, as `tools/state.sh launch`. A line whose verdict can be a time
 runs as a `--clock`, and `tools/batch.sh`'s `clock_gates` names which.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes a machine's clock bands from the logs of `tools/bands.sh retake` (ADR 2662).
 
-    tools/bands.py --logs <dir> --template <machine dir> --out <machine dir>
+    tools/bands.py --logs <dir> --template <machine dir> --out <machine dir> [--fewest <n>] [--widen]
 
 `<dir>` holds `launch-<n>.log`, `turn-<n>.log`, `toolkit-<n>.log` and `window-<n>.log`, each one run of the gate under
 `PDFVIEWER_BANDS_RETAKE=1`, which prints every clock figure and judges none. The template is the
@@ -12,11 +12,13 @@ Every band is ADR 1969's rule over every kept run — the smallest x 0.85 to the
 the disk probes, which are ADR 2660's shape over every cold sample, and a cold first page, which
 takes its row's warm band (ADR 2158). A kept reading is one the gate would judge: a figure its
 run printed as "not judged", for whatever reason, keeps nothing (ADR 2741). A figure no run kept is
-refused by name rather than written.
+refused by name rather than written, and so is one kept fewer than `--fewest` times: a set of
+bands taken from days and not from one hour has a reading of every figure on that many (ADR 10074).
 
 A key that splits a band by the device's clock level (`<figure>_lowest_ms`, `<figure>_raised_mhz`)
 is taken by hand (ADR 2402) and no run prints it, so it is kept as the template states it, with the
-comment above it, and said on standard error (2474-G01). Where the template is the directory being
+comment above it, and said on standard error (2474-G01) — where the template is the machine's own.
+Another directory's split is another machine's figure, so it is left out and said to be. Where the template is the directory being
 written — the machine's own — a band whose upper bound would rise is named, one line each, and
 nothing is written unless `--widen` says the rise is meant: a retake is how a machine is
 recalibrated, and without the comparison it is also how a regression would be absorbed (2474-G02,
@@ -141,9 +143,10 @@ def held_upper(value):
     return float(m.group(2)) if m else None
 
 
-def render(template, values, special, print_):
-    """One machine file's text from the template's rows and keys, the figures it could not take,
-    the split keys it kept by hand, and each band whose upper bound rises over the template's."""
+def render(template, values, special, print_, own=True, fewest=1):
+    """One machine file's text from the template's rows and keys, the figures it could not take from
+    `fewest` readings, the split keys it kept by hand — or, where the template is not the machine's
+    `own`, left out — and each band whose upper bound rises over the template's."""
     missing, text, kept, risen = [], [], [], []
     header, identity = "", ""
     comments = []
@@ -174,7 +177,8 @@ def render(template, values, special, print_):
         if key.endswith("_lowest_ms") or key.endswith("_raised_mhz"):
             # A split by the device's clock level is taken by hand (ADR 2402) and no run prints
             # it, so it is the template's to keep, comment and all.
-            text += above + [stripped]
+            if own:
+                text += above + [stripped]
             kept.append(f"{identity or 'the file'}: {key}")
             continue
         if value == "none":
@@ -187,8 +191,8 @@ def render(template, values, special, print_):
         else:
             samples = values.get((row, key), [])
             band, how = (rule(samples), "ADR 1969's rule") if samples else (None, "")
-        if band is None:
-            missing.append(f"{row or 'the file'}: {key}")
+        if len(samples) < fewest or band is None:
+            missing.append(f"{row or 'the file'}: {key}" + (f" ({len(samples)} of {fewest})" if samples else ""))
             continue
         held = held_upper(value)
         if held is not None and band[1] > held:
@@ -209,6 +213,9 @@ def main():
         "--widen",
         action="store_true",
         help="write even where a band's upper bound rises over the one the machine's file holds",
+    )
+    parser.add_argument(
+        "--fewest", type=int, default=1, help="how many kept readings each band is taken from at least"
     )
     args = parser.parse_args()
     # A template that is another machine's directory holds that machine's numbers, which say
@@ -236,17 +243,18 @@ def main():
             missing.append(f"{gate}: no run")
             continue
         text, lacking, kept, rising = render(
-            os.path.join(args.template, f"{gate}.toml"), vals, spec, print_
+            os.path.join(args.template, f"{gate}.toml"), vals, spec, print_, own, args.fewest
         )
         files[gate] = text
         missing += [f"{gate}: {m}" for m in lacking]
         for split in kept:
-            print(f"bands: {gate}: {split} kept as the file states it (taken by hand, ADR 2402)", file=sys.stderr)
+            how = "kept as the file states it" if own else "left out: it is another directory's"
+            print(f"bands: {gate}: {split} {how} (taken by hand, ADR 2402)", file=sys.stderr)
         if own:
             risen += [f"{gate}: {r}" for r in rising]
     if missing:
         # Nothing is written unless everything is: a directory the harness finds is a whole one.
-        print("bands: not written, no kept reading of " + "; ".join(missing), file=sys.stderr)
+        print("bands: not written, no kept reading, or too few, of " + "; ".join(missing), file=sys.stderr)
         sys.exit(1)
     for line in risen:
         print(f"bands: {line}", file=sys.stderr)

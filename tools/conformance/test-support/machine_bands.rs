@@ -19,6 +19,14 @@
 //! the machine's own, beside every other machine's (ADR 2662 says why a factor of a baseline probe
 //! does not do this).
 //!
+//! **A walk on some of the machine's processors has bands of its own** (ADR 10074,
+//! `doc/questions/A2768`). `tools/daily-clocks.sh` walks on the processors no other account reaches,
+//! and a page the processors draw takes longer on half of them. Such a walk's fingerprint names
+//! them, `processors=0-15 of 32`, so it finds the set taken there and never the whole machine's, and
+//! a walk on every processor never finds that set. The set is filled from [`RUNS_IN_A_SET`] daily
+//! runs, which its `runs` file lists; until it is there and full, [`MachineBands::unjudged`] says so
+//! and every clock figure is printed for the retake to read and none is judged.
+//!
 //! **Why the merge is textual.** Each gate's parser already refuses a key it does not know and a row
 //! that lacks one, so the machine's lines are put where the sentinel stands and the gate's own
 //! parser judges the result; the merge itself checks only that every row of the machine file has a
@@ -32,6 +40,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
+use super::physical_cores::the_cpus_this_process_may_run_on;
+
 /// The line in a band file whose place the machine's clock bands take.
 pub(crate) const SENTINEL: &str = "clock_bands = machine";
 
@@ -44,8 +54,13 @@ pub(crate) const RETAKE: &str = "PDFVIEWER_BANDS_RETAKE";
 const UNBOUNDED_MS: f64 = 1_000_000.0;
 
 /// How many processors the account may run on, set by `tools/daily-clocks.sh` where it starts a walk
-/// on fewer of them (ADR 9782): the walk's own affinity mask is then the hour's, not the machine's.
+/// on fewer of them (ADR 9782): what the walk's own affinity mask is a part of.
 const PROCESSORS: &str = "PDFVIEWER_CLOCK_MACHINE_PROCESSORS";
+
+/// How many daily runs a set of bands for some of the machine's processors is taken from, one line
+/// each in the set's `runs` file: the three runs of ADR 1969's rule, on three days (ADR 10074).
+/// `tools/bands.sh` states the same count.
+const RUNS_IN_A_SET: usize = 3;
 
 /// A band file with a machine's clock bands put in, and the sentence that says whose they are.
 pub(crate) struct MachineBands {
@@ -53,11 +68,15 @@ pub(crate) struct MachineBands {
     pub(crate) text: String,
     /// Whose bands these are, for the gate's first lines.
     pub(crate) said: String,
+    /// Why no clock figure may be judged by `text`, whose clock bands are then unbounded: this walk
+    /// is on some of the machine's processors and the set for them is absent or not yet full. `None`
+    /// where the bands judge.
+    pub(crate) unjudged: Option<String>,
 }
 
-/// This machine's fingerprint: the processor's model, how many processors this process may run
-/// on — or, in a walk [`PROCESSORS`] is stated to, how many its account may — and `adapter` — the description of the adapter the gate draws on, as the gate's own
-/// bring-up names it (name, type and backend).
+/// This machine's fingerprint: the processor's model, the processors this process may run on, and
+/// `adapter` — the description of the adapter the gate draws on, as the gate's own bring-up names it
+/// (name, type and backend).
 ///
 /// **The adapter is the one wgpu chose, never the one the environment was meant to choose.** On the
 /// server VM, `VK_ICD_FILENAMES` naming a file that is not there leaves the Vulkan loader with no
@@ -74,21 +93,60 @@ pub(crate) fn fingerprint(adapter: &str) -> String {
                 .map(|(_, model)| model.trim().to_owned())
         })
         .unwrap_or_else(|| std::env::consts::ARCH.to_owned());
+    let allowed = the_cpus_this_process_may_run_on().unwrap_or_default();
     let processors = processors(
         std::env::var(PROCESSORS).ok().as_deref(),
         std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
+        &allowed,
     );
     format!("processor={processor}; processors={processors}; device={adapter}")
 }
 
-/// The count a fingerprint states: `stated` where it is one, and else `here`, the processors in this
-/// process's own affinity mask. A `stated` that is no count names no machine by being ignored, so the
-/// gate then fails for want of a directory rather than being judged against another's.
-fn processors(stated: Option<&str>, here: usize) -> usize {
+/// What a fingerprint says of the processors: `here`, the count this process may run on, or, where
+/// `stated` says its account may run on more, which ones it has — `allowed` — out of how many. Which
+/// and not how many, because the same count elsewhere on the machine is other cores and caches. A
+/// `stated` that is no count names no machine by being ignored, so the gate then fails for want of a
+/// directory rather than being judged against another's.
+fn processors(stated: Option<&str>, here: usize, allowed: &[usize]) -> String {
     stated
-        .and_then(|count| count.trim().parse().ok())
-        .filter(|&count| count > 0)
-        .unwrap_or(here)
+        .and_then(|count| count.trim().parse::<usize>().ok())
+        .filter(|&count| count > here && !allowed.is_empty())
+        .map_or_else(
+            || here.to_string(),
+            |count| format!("{}{SOME_OF}{count}", list_of(allowed)),
+        )
+}
+
+/// What stands between the processors a walk has and the count they are out of, in a fingerprint.
+const SOME_OF: &str = " of ";
+
+/// Whether the fingerprint `print` is of a walk on some of the machine's processors.
+fn is_on_some(print: &str) -> bool {
+    print
+        .split("; ")
+        .any(|part| part.starts_with("processors=") && part.contains(SOME_OF))
+}
+
+/// `cpus`, ascending, as the kernel spells a list of them: `0-3,8`.
+fn list_of(cpus: &[usize]) -> String {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &cpu in cpus {
+        match runs.last_mut() {
+            Some((_, last)) if last.checked_add(1) == Some(cpu) => *last = cpu,
+            _ => runs.push((cpu, cpu)),
+        }
+    }
+    let spelled: Vec<String> = runs
+        .into_iter()
+        .map(|(first, last)| {
+            if first == last {
+                first.to_string()
+            } else {
+                format!("{first}-{last}")
+            }
+        })
+        .collect();
+    spelled.join(",")
 }
 
 /// Every machine directory under `doc/checks/machines`, in name order.
@@ -112,38 +170,109 @@ fn dir_of(root: &Path, print: &str) -> Option<PathBuf> {
     })
 }
 
+/// The directory whose rows and keys a run under `print` with no band of its own measures: the
+/// machine's own, and else the one stating the fewest `none`, so that every figure some machine has a
+/// band for is printed (`tools/bands.sh template`, ADR 4255).
+fn template_of(root: &Path, print: &str) -> Option<PathBuf> {
+    dir_of(root, print).or_else(|| {
+        machine_dirs(root).into_iter().min_by_key(|dir| {
+            std::fs::read_dir(dir).map_or(0, |entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .filter_map(|entry| std::fs::read_to_string(entry.path()).ok())
+                    .map(|text| text.lines().filter(|line| line.ends_with("= none")).count())
+                    .sum::<usize>()
+            })
+        })
+    })
+}
+
+/// `doc/checks/<gate>.toml` with every clock band unbounded: what a run judges nothing by.
+fn unbounded_for(root: &Path, gate: &str, print: &str) -> Result<String, String> {
+    let Some(template) = template_of(root, print) else {
+        return Err(
+            "no machine directory under doc/checks/machines to take the rows' clock keys from"
+                .to_owned(),
+        );
+    };
+    let base = read(&root.join(format!("doc/checks/{gate}.toml")))?;
+    let machine = read(&template.join(format!("{gate}.toml")))?;
+    merge(&base, &unbounded(&machine, print))
+}
+
+/// Why the set of bands for some of the machine's processors, in `dir` where it has one, judges
+/// nothing yet, or `None` where it is full. Printed inside a Markdown table's cell and inside round
+/// brackets, so it holds neither a bar nor a bracket.
+fn not_yet_full(dir: Option<&Path>) -> Option<String> {
+    let runs = dir
+        .and_then(|dir| std::fs::read_to_string(dir.join("runs")).ok())
+        .map_or(0, |runs| {
+            runs.lines().filter(|line| !line.trim().is_empty()).count()
+        });
+    if dir.is_none() {
+        Some("no bands taken on these processors yet, ADR 10074".to_owned())
+    } else if runs < RUNS_IN_A_SET {
+        Some(format!(
+            "the bands taken on these processors are from {runs} daily runs of {RUNS_IN_A_SET}, \
+             ADR 10074"
+        ))
+    } else {
+        None
+    }
+}
+
 /// `doc/checks/<gate>.toml` with the clock bands of this machine — [`fingerprint`] of `adapter` —
-/// put in, or, under [`RETAKE`], with every clock band unbounded.
+/// put in; or with every clock band unbounded, under [`RETAKE`] and on a walk whose processors have
+/// no full set of bands ([`MachineBands::unjudged`]).
 ///
 /// # Errors
 ///
-/// Where this machine has no directory and no retake is asked for (the sentence names the
-/// fingerprint and the command), or where a file does not read or does not merge.
+/// Where a walk on the whole machine finds no directory and no retake is asked for (the sentence
+/// names the fingerprint and the command), or where a file does not read or does not merge.
 pub(crate) fn for_this_machine(
     root: &Path,
     gate: &str,
     adapter: &str,
 ) -> Result<MachineBands, String> {
-    let print = fingerprint(adapter);
-    let base = read(&root.join(format!("doc/checks/{gate}.toml")))?;
-    if std::env::var(RETAKE).is_ok_and(|value| value == "1") {
-        let Some(template) = machine_dirs(root).into_iter().next() else {
-            return Err(
-                "no machine directory under doc/checks/machines to take the rows' \
-                        clock keys from"
-                    .to_owned(),
-            );
-        };
-        let machine = unbounded(&read(&template.join(format!("{gate}.toml")))?, &print);
+    for_fingerprint(
+        root,
+        gate,
+        &fingerprint(adapter),
+        std::env::var(RETAKE).is_ok_and(|value| value == "1"),
+    )
+}
+
+/// [`for_this_machine`], of the machine `print` names.
+fn for_fingerprint(
+    root: &Path,
+    gate: &str,
+    print: &str,
+    retaking: bool,
+) -> Result<MachineBands, String> {
+    if retaking {
         return Ok(MachineBands {
-            text: merge(&base, &machine)?,
+            text: unbounded_for(root, gate, print)?,
             said: format!(
                 "no band is judged: the bands are being re-taken (`{RETAKE}=1`, tools/bands.sh \
                  retake)\nbands: fingerprint {print}"
             ),
+            unjudged: None,
         });
     }
-    let Some(dir) = dir_of(root, &print) else {
+    let dir = dir_of(root, print);
+    if is_on_some(print)
+        && let Some(why) = not_yet_full(dir.as_deref())
+    {
+        return Ok(MachineBands {
+            text: unbounded_for(root, gate, print)?,
+            said: format!(
+                "nowhere, so NO CLOCK FIGURE IS JUDGED: {why}; `tools/bands.sh retake --days` takes \
+                 them from the daily runs\nbands: fingerprint {print}"
+            ),
+            unjudged: Some(why),
+        });
+    }
+    let Some(dir) = dir else {
         return Err(format!(
             "no clock bands for this machine — {print} — under doc/checks/machines; \
              `tools/bands.sh retake` takes them by ADR 1969's rule (ADR 2662)"
@@ -152,6 +281,7 @@ pub(crate) fn for_this_machine(
     for_dir(root, gate, &dir).map(|text| MachineBands {
         text,
         said: format!("{}\nbands: fingerprint {print}", dir.display()),
+        unjudged: None,
     })
 }
 
@@ -293,15 +423,133 @@ fn unbounded(machine: &str, print: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::processors;
+    use super::{RUNS_IN_A_SET, for_fingerprint, merge, processors, unbounded};
+    use std::path::{Path, PathBuf};
 
-    /// **A walk pinned to half the machine is still a walk on that machine** (ADR 9782): the count its
-    /// starter states is the fingerprint's, and without one the affinity mask's is.
+    const WHOLE: &str = "processor=P; processors=32; device=D";
+    const SOME: &str = "processor=P; processors=0-15 of 32; device=D";
+
+    /// **A walk's fingerprint names the processors it has where they are not all of them** (ADR
+    /// 10074), and only its starter can say that they are not: its own mask is all it sees.
     #[test]
-    fn a_walk_started_on_some_processors_names_the_machine_by_all_of_them() {
-        assert_eq!(processors(Some("32"), 16), 32);
-        assert_eq!(processors(None, 32), 32);
-        assert_eq!(processors(Some("0-15"), 16), 16);
-        assert_eq!(processors(Some("0"), 16), 16);
+    fn a_walk_on_some_processors_names_them_and_a_walk_on_all_counts_them() {
+        let half: Vec<usize> = (0..16).collect();
+        let all: Vec<usize> = (0..32).collect();
+        assert_eq!(processors(Some("32"), 16, &half), "0-15 of 32");
+        assert_eq!(processors(Some("8"), 4, &[0, 1, 2, 5]), "0-2,5 of 8");
+        assert_eq!(processors(Some("32"), 32, &all), "32");
+        assert_eq!(processors(None, 32, &all), "32");
+        assert_eq!(processors(None, 16, &half), "16");
+        assert_eq!(processors(Some("0-15"), 16, &half), "16");
+        assert_eq!(processors(Some("0"), 16, &half), "16");
+    }
+
+    /// A tree with one gate of one figure and a whole machine's bands for it, under a name of
+    /// `test`'s own so that no two tests share one.
+    fn planted(test: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "machine-bands-{}-{}-{test}",
+            env!("CARGO_CRATE_NAME"),
+            std::process::id()
+        ));
+        write(
+            &root.join("doc/checks/gate.toml"),
+            "clock_bands = machine\n",
+        );
+        machine(&root, "whole", WHOLE, "a_ms = 1.0 .. 2.0");
+        root
+    }
+
+    fn machine(root: &Path, name: &str, print: &str, band: &str) {
+        let dir = root.join("doc/checks/machines").join(name);
+        write(&dir.join("fingerprint"), &format!("{print}\n"));
+        write(&dir.join("gate.toml"), &format!("{band}\n"));
+    }
+
+    fn write(path: &Path, text: &str) {
+        let made = path
+            .parent()
+            .map(std::fs::create_dir_all)
+            .and_then(Result::ok)
+            .and_then(|()| std::fs::write(path, text).ok());
+        assert!(made.is_some(), "{} is not written", path.display());
+    }
+
+    /// **The whole machine's set judges a walk on the whole machine, whatever sets stand beside
+    /// it**, and never one on some of the processors.
+    #[test]
+    fn a_walk_on_the_whole_machine_is_judged_by_its_own_set() {
+        let root = planted("whole");
+        machine(&root, "some", SOME, "a_ms = 3.0 .. 4.0");
+        write(&root.join("doc/checks/machines/some/runs"), "a\nb\nc\n");
+        let bands = for_fingerprint(&root, "gate", WHOLE, false);
+        let Ok(bands) = bands else {
+            panic!("{:?}", bands.err());
+        };
+        assert_eq!(bands.text, "a_ms = 1.0 .. 2.0\n");
+        assert_eq!(bands.unjudged, None);
+        let elsewhere = for_fingerprint(&root, "gate", "processor=Q", false);
+        assert!(elsewhere.is_err(), "another machine is not judged by these");
+        assert!(std::fs::remove_dir_all(&root).is_ok());
+    }
+
+    /// **A walk on some of the processors is judged by the set taken there and by no other**: with
+    /// none, or with one of fewer daily runs than a set is taken from, it is judged by nothing and
+    /// says so, and every figure still has a band no reading passes, so that it is printed.
+    #[test]
+    fn a_walk_on_some_processors_is_judged_by_its_own_set_once_that_is_full() {
+        let root = planted("some");
+        let taken = |why: &str| {
+            let bands = for_fingerprint(&root, "gate", SOME, false);
+            let Ok(bands) = bands else {
+                panic!("{why}: {:?}", bands.err());
+            };
+            bands
+        };
+        let absent = taken("absent");
+        assert!(absent.unjudged.is_some(), "{}", absent.said);
+        assert!(absent.said.contains("NO CLOCK FIGURE IS JUDGED"));
+        assert!(absent.said.contains(SOME), "{}", absent.said);
+        assert_eq!(absent.text, "a_ms = 0 .. 1000000\n");
+
+        machine(&root, "some", SOME, "a_ms = 3.0 .. 4.0");
+        let runs = root.join("doc/checks/machines/some/runs");
+        write(&runs, &"a run\n".repeat(RUNS_IN_A_SET - 1));
+        let filling = taken("filling");
+        assert_eq!(filling.text, "a_ms = 0 .. 1000000\n");
+        let why = filling.unjudged.unwrap_or_default();
+        assert!(why.contains("from 2 daily runs of 3"), "{why}");
+
+        write(&runs, &"a run\n".repeat(RUNS_IN_A_SET));
+        let full = taken("full");
+        assert_eq!(full.text, "a_ms = 3.0 .. 4.0\n");
+        assert_eq!(full.unjudged, None);
+        assert!(std::fs::remove_dir_all(&root).is_ok());
+    }
+
+    /// A run with no band of its own asks for every figure some machine has a band for: the first
+    /// directory by name states `none` for one, and is not the one its keys are taken from.
+    #[test]
+    fn a_run_without_bands_measures_what_the_fullest_directory_states() {
+        let root = planted("template");
+        machine(&root, "a-first", "processor=A", "a_ms = none");
+        for (print, retaking) in [(SOME, false), ("processor=new", true)] {
+            let bands = for_fingerprint(&root, "gate", print, retaking);
+            let Ok(bands) = bands else {
+                panic!("{:?}", bands.err());
+            };
+            assert_eq!(bands.text, "a_ms = 0 .. 1000000\n", "{print}");
+        }
+        assert!(std::fs::remove_dir_all(&root).is_ok());
+    }
+
+    /// A split by the device's clock level is no figure a run prints, so an unbounded file has none.
+    #[test]
+    fn an_unbounded_file_states_no_split() {
+        let machine = "a_ms = 1 .. 2\na_lowest_ms = 1 .. 2\na_raised_mhz = 1300\n";
+        assert_eq!(
+            merge("clock_bands = machine\n", &unbounded(machine, WHOLE)),
+            Ok("a_ms = 0 .. 1000000\n".to_owned())
+        );
     }
 }

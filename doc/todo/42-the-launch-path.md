@@ -199,7 +199,8 @@ can explain. [`A29`](../questions/A29-a-clock-gate-on-a-machine-three-rounds-sha
 
 So the three floors this section argues about are not a question any more, and `A32` is applied:
 `peak_mib` is banded nowhere and printed on every run, `peak_anon_mib` is what each row of
-`doc/checks/launch-path.toml` states, and the open's memory carries the two-sided band — an owner's
+`doc/checks/launch-path.toml` states — but the signed form's, whose reading is the device's scatter and
+which `peak_heap_mib` judges (ADR 10076) — and the open's memory carries the two-sided band — an owner's
 decision rather than another measurement, so nothing above is a reason to put a `peak_mib` floor
 back (ADRs 0910, 0911). That figure is `open_anon_mib`, the open's anonymous high-water, because
 its whole `VmHWM` moved with the page cache as well (ADR 2244).

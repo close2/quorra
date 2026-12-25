@@ -582,6 +582,10 @@ fn width_named(folded: &str) -> Option<u16> {
 /// The three clones are here on the same argument [`crate::standard_metrics::StandardFont`]
 /// already makes for the metrics: Arial was drawn metric-compatible with Helvetica, and a
 /// document naming it without embedding it means Helvetica in practice.
+///
+/// Times New Roman's and Courier New's `PostScript` names put `PS` between the family and the style,
+/// `TimesNewRomanPS-BoldMT` as `TimesNewRomanPSMT`, so that is read past before the style is: the
+/// four faces of one family come from one source.
 fn names_a_standard_font(folded: &str) -> bool {
     const FAMILIES: &[&str] = &[
         "times",
@@ -596,22 +600,21 @@ fn names_a_standard_font(folded: &str) -> bool {
     ];
     FAMILIES.iter().any(|family| {
         folded.strip_prefix(family).is_some_and(|rest| {
-            rest.is_empty()
-                || matches!(
-                    rest,
-                    "roman"
-                        | "bold"
-                        | "italic"
-                        | "oblique"
-                        | "bolditalic"
-                        | "boldoblique"
-                        | "psmt"
-                        | "ps"
-                        | "mt"
-                        | "boldmt"
-                        | "italicmt"
-                        | "bolditalicmt"
-                )
+            // not a repair: most of these names carry no `PS`, and the style is then the whole rest.
+            let style = rest.strip_prefix("ps").unwrap_or(rest);
+            matches!(
+                style,
+                "" | "roman"
+                    | "bold"
+                    | "italic"
+                    | "oblique"
+                    | "bolditalic"
+                    | "boldoblique"
+                    | "mt"
+                    | "boldmt"
+                    | "italicmt"
+                    | "bolditalicmt"
+            )
         })
     })
 }
@@ -2558,6 +2561,24 @@ mod tests {
         );
         let request = Request::derive(&document, &helvetica, Some(&descriptor));
         assert!(!request.bold && request.standard);
+    }
+
+    /// The four `PostScript` names of Times New Roman and of Courier New are one answer each: a page
+    /// setting a family's bold beside its regular draws both from the faces this program carries.
+    #[test]
+    fn every_face_of_a_clone_family_is_a_standard_one() {
+        let document = Document::empty();
+        for family in ["TimesNewRomanPS", "CourierNewPS"] {
+            for style in ["MT", "-BoldMT", "-ItalicMT", "-BoldItalicMT"] {
+                let name = format!("{family}{style}");
+                let request = Request::derive(&document, &font(&[("BaseFont", &name)]), None);
+                assert!(request.standard, "{name}");
+                assert_eq!(request.bold, style.contains("Bold"), "{name}");
+                assert_eq!(request.italic, style.contains("Italic"), "{name}");
+            }
+        }
+        let other = font(&[("BaseFont", "TimesNewRomanPS-Condensed")]);
+        assert!(!Request::derive(&document, &other, None).standard);
     }
 
     /// `/FontWeight` is read on its nine classes, and outranked by a weight word in the name it is

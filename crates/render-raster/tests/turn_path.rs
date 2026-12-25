@@ -1180,6 +1180,7 @@ fn the_turn_path_stays_inside_its_bands() {
     );
     let mut tally = Tally {
         failures: counted.failures.clone(),
+        no_set: bands.unjudged,
         ..Tally::default()
     };
     let mut documents = absent_documents::Documents::new();
@@ -1211,15 +1212,8 @@ fn the_turn_path_stays_inside_its_bands() {
     if let Some(why) = counted.unjudged() {
         not_judged::fail("turn path", &why);
     }
-    if tally.banded > 0 && tally.judged == 0 {
-        not_judged::fail(
-            "turn path",
-            &format!(
-                "0 of {} banded figures judged: no child of any row was fit, and each row's line \
-                 above says why",
-                tally.banded
-            ),
-        );
+    if let Some(why) = tally.judged_none() {
+        not_judged::fail("turn path", &why);
     }
 }
 
@@ -1589,9 +1583,25 @@ struct Tally {
     /// Banded figures of a document that is not here, each with its clock row all the same.
     not_taken: usize,
     failures: Vec<String>,
+    /// Why this walk's processors have no bands to judge a clock by, where they have none (ADR
+    /// 10074): the bands are then unbounded, and each figure is printed for a set to be taken from.
+    no_set: Option<String>,
 }
 
 impl Tally {
+    /// Why none of the figures with a band was judged, or `None` where one was or none has a band.
+    fn judged_none(&self) -> Option<String> {
+        (self.banded > 0 && self.judged == 0).then(|| {
+            format!(
+                "0 of {} banded figures judged: {}",
+                self.banded,
+                self.no_set
+                    .as_deref()
+                    .unwrap_or("no child of any row was fit, and each row's line above says why")
+            )
+        })
+    }
+
     /// Prints and judges one row's three figures and its witness.
     fn row(&mut self, row: &Row, taken: &Taken) {
         let commands = taken.commands.unwrap_or(0.0);
@@ -1712,6 +1722,10 @@ impl Tally {
                 return;
             }
         };
+        if let Some(why) = &self.no_set {
+            unjudged(fit, why);
+            return;
+        }
         self.judged = self.judged.saturating_add(1);
         let verdict = match band.side(value) {
             Side::Inside => "inside",
@@ -2134,4 +2148,39 @@ fn a_count_that_was_not_taken_is_not_a_pass() {
             .unjudged()
             .is_some_and(|why| why.contains("12 banded"))
     );
+}
+
+/// **A figure read where the walk's processors have no bands is printed and judged by nothing**, and a
+/// run made of such figures is no pass and says why (ADR 10074); with bands the same reading is judged.
+#[test]
+fn a_figure_without_a_set_for_its_processors_is_not_judged() {
+    let read = |no_set: Option<&str>| {
+        let mut tally = Tally {
+            no_set: no_set.map(str::to_owned),
+            ..Tally::default()
+        };
+        let any = Band {
+            low: 0.0,
+            high: 1.0e6,
+        };
+        let figure = Figure {
+            ms: 5.0,
+            clock: Residency::default(),
+        };
+        tally.figure(
+            ("a.pdf", 3, "turn"),
+            (Some(any), None, None),
+            Some(figure),
+            (None, ""),
+        );
+        (tally.judged, tally.judged_none(), tally.failures.len())
+    };
+    let (judged, why, failures) = read(Some("no bands taken here yet"));
+    assert_eq!((judged, failures), (0, 0));
+    assert!(
+        why.as_ref()
+            .is_some_and(|why| why.contains("no bands taken here yet")),
+        "{why:?}"
+    );
+    assert_eq!(read(None), (1, None, 0));
 }

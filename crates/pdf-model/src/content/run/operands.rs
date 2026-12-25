@@ -259,6 +259,25 @@ pub(super) fn numbers_from<const N: usize>(operands: &[Object]) -> Option<[f32; 
     Some(values)
 }
 
+/// Reads `re`'s operands `x y w h` as the two opposite corners Table 58 (ISO 32000-2 §8.5.2.1)
+/// draws the rectangle between, requiring all four.
+///
+/// The far corner is added in the file's own numbers and narrowed once, so it is the `f32` the
+/// same corner would be had the file written it. Two operands narrowed first and then added are
+/// another number for about one corner in six, which parts a rectangle from the neighbour that
+/// states the shared edge as its own `x`, and hides from [`pdf_render`]'s closing rules that a
+/// dash ends at the corner (ADR 9877).
+///
+/// Two numbers an `f32` holds may add to one it does not, which is no more a corner than an
+/// operand past the range is ([`number_at`]).
+pub(super) fn corners_from(operands: &[Object]) -> Option<(Point, Point)> {
+    let [x, y, ..] = numbers_from::<4>(operands)?;
+    let sum = |at: usize, length: usize| {
+        finite(operands.get(at)?.as_number()? + operands.get(length)?.as_number()?)
+    };
+    Some((Point::new(x, y), Point::new(sum(0, 2)?, sum(1, 3)?)))
+}
+
 /// Reads `N` coordinate pairs, requiring all of them.
 pub(super) fn points_from<const N: usize>(operands: &[Object]) -> Option<[Point; N]> {
     let mut points = [Point::new(0.0, 0.0); N];

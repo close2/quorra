@@ -7,8 +7,9 @@
 # zoom on it — which nothing held until three of its rows had doubled over two batches (ADR 1513).
 # The one command (the clock bands are this machine's, from `doc/checks/machines/<machine>/
 # turn-path.toml` where each `clock_bands = machine` stands, found by the fingerprint the harness
-# takes — its processor, its processor count and the adapter it draws on; a machine with none fails
-# and `tools/bands.sh retake` takes them, ADR 2662):
+# takes — its processor, the processors it may run on and the adapter it draws on; a machine with none
+# fails and `tools/bands.sh retake` takes them, ADR 2662; a run on some of the processors has a
+# directory of its own and judges no clock without it, ADR 10074):
 #
 #   PDFVIEWER_TURN_CLOCKS=1 cargo test --release -p render-raster --test turn_path -- --ignored --nocapture
 #

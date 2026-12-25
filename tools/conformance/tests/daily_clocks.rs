@@ -442,13 +442,12 @@ fn every_walk_reads_the_processors_and_the_ceiling_the_script_hands_it() {
     }
 }
 
-/// **A walk on some of the processors finds the bands of the whole machine** (ADR 9782): `taskset`
-/// narrows the affinity mask the bands' fingerprint counts, so every walk would have failed for want
-/// of a machine directory; the script states the count it read before `taskset`, and
-/// `machine_bands.rs` reads it. The dry run plants processors 0 to 31 for the account and hands the
-/// walks 0 to 15.
+/// **A walk on some of the processors is told how many there are** (ADR 10074): `taskset` narrows the
+/// mask the bands' fingerprint reads, so the script states the count it read before it, and
+/// `machine_bands.rs` names the walk's processors out of that many. The dry run plants processors 0 to
+/// 31 for the account and hands the walks 0 to 15.
 #[test]
-fn a_walk_is_told_how_many_processors_its_machine_s_bands_are_filed_under() {
+fn a_walk_is_told_how_many_processors_its_own_are_out_of() {
     let planted = Planted::new("fingerprint");
     let (tree, _) = planted.two_commits();
     let dry = planted.dry_run(&tree, &planted.directory.join("records"));
@@ -763,6 +762,30 @@ fn a_run_stopped_between_its_walks_records_the_rows_it_took() {
     assert_eq!(output.status.code(), Some(75), "{}", text(&output));
 }
 
+/// **A run's readings stay beside the commit they are of, a day's second run beside its first's**: they
+/// are what `tools/bands.sh retake --days` takes the bands of these processors from (ADR 10074).
+#[test]
+fn the_readings_of_a_run_are_kept_beside_their_commit() {
+    let planted = PlantedRun::new("readings", "true", "cat \"$ROWS\"");
+    for expected in 1..=2_usize {
+        let said = text(&planted.run(0));
+        let kept: Vec<PathBuf> = std::fs::read_dir(planted.planted.directory.join("logs"))
+            .expect("the run wrote its logs")
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(kept.len(), expected, "{kept:?}\n{said}");
+        for run in kept {
+            let commit = std::fs::read_to_string(run.join("commit")).expect("a commit is written");
+            assert_eq!(commit.trim(), head_of(&planted.tree), "{said}");
+            assert!(run.join("turn_path.log").is_file(), "{said}");
+            let name = run.file_name().expect("a run's directory has a name");
+            let record = planted.records().join(name).with_extension("md");
+            assert!(record.is_file(), "{} names no record", record.display());
+        }
+    }
+}
+
 /// **A run waits for what its own builds left busy, whatever `--wait` it was given** (ADR 9611): the
 /// load it reads before the first walk holds the minute it built in itself, and a run that asks for
 /// no wait would stop at it every time its builds were cold. Each build here leaves the process table
@@ -821,6 +844,11 @@ fn a_tree_that_moved_is_recorded_at_the_commit_the_run_began_at() {
             !record.contains(&format!("The next range starts at `{began}`")),
             "{record}"
         );
+        let kept = std::fs::read_dir(planted.planted.directory.join("logs"))
+            .expect("the run wrote its logs")
+            .flatten()
+            .any(|run| run.path().join("commit").exists());
+        assert!(!kept, "readings of a tree that moved are of no commit");
     }
 }
 

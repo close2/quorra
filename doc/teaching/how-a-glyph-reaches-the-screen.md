@@ -155,7 +155,8 @@ composite font's registered collection (ADR 8709).
   character instead: the Adobe Glyph List, Table D.6's column for a Dingbats name, then the face's
   own CFF charset and `post` table for a name its `cmap` does not reach (ADR 8326). Which substitute
   is decided in
-  `crates/pdf-font/src/substitute.rs::find_styled`: a standard 14 name is answered by
+  `crates/pdf-font/src/substitute.rs::find_styled`: a standard 14 name, or a style of a family that
+  copies one (`TimesNewRomanPS-BoldMT`, ADR 10077), is answered by
   `crates/pdf-font/src/standard.rs::face`, compiled in, and not by the machine's installed fonts
   (ADR 0133), so the page is a property of the document. One case reaches the machine:
   `crates/pdf-font/src/substituted.rs::substitute_face` takes a face of the same family installed
@@ -220,7 +221,7 @@ flowchart TD
 `crates/pdf-font/src/loading/substitution.rs`,
 `crates/pdf-model/src/content/text/show.rs`, `crates/pdf-model/src/content/font.rs`,
 `crates/pdf-font/src/encoding.rs`, `crates/pdf-model/src/content/run/text_ops.rs` and ADRs 0133, 0152, 1094, 1943, 3067, 8709, 8797,
-8886, 9709 and 9710.
+8886, 9709, 9710 and 10077.
 Redraw it when the code-to-glyph decision stops being taken once at load, or when a standard 14
 name starts being answered from the machine in more than the one case above.
 

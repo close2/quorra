@@ -1,7 +1,9 @@
 //! Table 50's graphics-state, path-construction, path-painting and colour operators.
 
 use super::machine::{Machine, Saved};
-use super::operands::{integer_at, matrix_from, name_at, number_at, numbers_from, points_from};
+use super::operands::{
+    corners_from, integer_at, matrix_from, name_at, number_at, numbers_from, points_from,
+};
 
 use pdf_render::{FillRule, PathCommand, Point};
 use pdf_syntax::{Dictionary, Object};
@@ -222,23 +224,17 @@ impl Interpreter<'_> {
                 *current = *start;
             }
             Operator::Rectangle => {
-                if let Some(values) = numbers_from::<4>(operands) {
-                    let (x, y, w, h) = (values[0], values[1], values[2], values[3]);
-                    // Two numbers an `f32` holds may add to one it does not, which is no more a
-                    // corner than an operand past the range is (`number_at`).
-                    if !(x + w).is_finite() || !(y + h).is_finite() {
-                        return;
-                    }
+                if let Some((near, far)) = corners_from(operands) {
                     // Table 58 states `re` as `x y m` and three `l`s and an `h`, so the
                     // `m` it begins with overrides a preceding one exactly as a written
                     // `m` would: 60 paths on `issue12810.pdf`'s first page pair the two.
-                    begin_subpath(path, Point::new(x, y));
-                    path.push(PathCommand::LineTo(Point::new(x + w, y)));
-                    path.push(PathCommand::LineTo(Point::new(x + w, y + h)));
-                    path.push(PathCommand::LineTo(Point::new(x, y + h)));
+                    begin_subpath(path, near);
+                    path.push(PathCommand::LineTo(Point::new(far.x, near.y)));
+                    path.push(PathCommand::LineTo(far));
+                    path.push(PathCommand::LineTo(Point::new(near.x, far.y)));
                     path.push(PathCommand::Close);
-                    *start = Point::new(x, y);
-                    *current = *start;
+                    *start = near;
+                    *current = near;
                 }
             }
             // Only this family's operators are sent here, by `run_operator`.

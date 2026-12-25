@@ -450,7 +450,8 @@ section is the machine**, and the disagreement is a defect in that file.
 - **Another account shares some of these processors.** Each account's cpuset is its slice's, and the
   split has changed within a day, so it is read, never remembered:
   `grep . /sys/fs/cgroup/user.slice/user-*.slice/cpuset.cpus.effective`. The processors only this
-  account's names are where `tools/daily-clocks.sh` walks (ADR 9805); memory, cache and disk are shared.
+  account's names are where `tools/daily-clocks.sh` walks (ADR 9805), judged by bands of their own (ADR
+  10074); memory, cache and disk are shared.
 - **Processor and memory**: CPUs `0-31` of one EPYC socket, NUMA node 0, in slice
   `user-1001.slice`; the slice itself is `Delegate=no`, and the delegation is the user manager's
   (`user@1001.service`, `Delegate=yes` over the `cpu`, `memory` and `pids` controllers). Memory is

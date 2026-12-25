@@ -231,8 +231,9 @@ where_it_walks() {
 
 # The words in front of a walk's `cargo test`: `taskset` onto this account's own processors, and the
 # variables that have the walk read its load there, against the ceiling `quiet` judged by
-# (`own_processors.rs`), and name the machine its bands are for by the processors the account may run
-# on, which `taskset` hides from it (`machine_bands.rs`, ADR 9782). Nothing on the whole machine.
+# (`own_processors.rs`), and say how many processors the account may run on, which `taskset` hides from
+# it: the walk then names its own out of that many and is judged by the bands taken there, or by none
+# (`machine_bands.rs`, ADR 10074). Nothing on the whole machine, whose own bands judge it.
 walk_prefix() {
     [ -z "$own_cpus" ] ||
         printf '%s ' "PDFVIEWER_CLOCK_PROCESSORS=$own_cpus" "PDFVIEWER_CLOCK_BUSY_CEILING=$own_ceiling" \
@@ -454,9 +455,11 @@ run() {
     say "main at $(git rev-parse --short HEAD); the day's merges $(git rev-parse --short "$from")..$(git rev-parse --short HEAD), $(git rev-list --count "$from..HEAD") commit(s)"
     local day logs into
     day=$(date +%F)
-    logs=$logs_root/$day
     into=$records/$day.md
     [ ! -e "$into" ] || into=$records/$day-$(date +%H%M).md
+    # Named as the record is, so that a day's second run leaves the first one's readings to be taken
+    # as bands from (`tools/bands.sh retake --days`).
+    logs=$logs_root/$(basename "$into" .md)
     local build=(env "CARGO_BUILD_JOBS=$build_jobs" "$here/bounded.sh" --tree "$build_ceiling" --)
     if [ -n "$dry" ]; then
         quiet || say "a run now would wait for the above (--wait <s>) or stop with 75"
@@ -482,6 +485,9 @@ run() {
     mkdir -p "$logs"
     export CARGO_INCREMENTAL=0
     local each
+    # What an earlier run that ended before its record left here is no reading of this one's.
+    rm -f -- "$logs/commit"
+    for each in "${walks[@]}"; do rm -f -- "$logs/${each%% *}.log"; done
     for each in "${builds[@]}"; do
         # shellcheck disable=SC2086 # the arguments are separate words
         "${build[@]}" cargo build $each >> "$logs/build.log" 2>&1 ||
@@ -520,7 +526,10 @@ run() {
         moved=$(moved_from "$head")
         [ -z "$moved" ] || moved="$moved, seen after \`$1\`"
     done
-    [ -z "$moved" ] || taken+=(--moved "$moved")
+    # The commit every reading here is of, which `tools/bands.sh retake --days` asks for: a run whose
+    # tree moved under it has none.
+    if [ -z "$moved" ]; then printf '%s\n' "$head" > "$logs/commit"
+    else taken+=(--moved "$moved"); fi
     record "$into" "${taken[@]}" --of "$head" --from "$from" --load "$load_at_start" --on "$on"
 }
 

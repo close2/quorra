@@ -490,6 +490,30 @@ fn every_machine_s_clock_bands_merge_and_parse() {
     }
 }
 
+/// **The signed form's page-one memory is judged by the bytes the program holds** (ADR 10076,
+/// `doc/questions/A2689`): the figure beside it follows the driver's allocation from child to child,
+/// so that row prints it, and every other row still judges both.
+#[test]
+fn the_signed_form_s_memory_is_judged_by_its_heap() {
+    let root = root();
+    let checks: Vec<Check> = machine_bands::machine_dirs(&root)
+        .iter()
+        .filter_map(|dir| machine_bands::for_dir(&root, "launch-path", dir).ok())
+        .filter_map(|text| parse(&text).ok())
+        .collect();
+    assert!(!checks.is_empty(), "no machine's bands parse");
+    for row in checks.iter().flat_map(|check| &check.documents) {
+        let signed = row.path.ends_with("xfa_filled_imm1344e.pdf");
+        assert_eq!(
+            matches!(row.peak_anon_mib, Pin::Nothing),
+            signed,
+            "{}",
+            row.path
+        );
+        assert!(matches!(row.peak_heap_mib, Pin::Within(_)), "{}", row.path);
+    }
+}
+
 /// **A clock band whose figure no child answered with is named** (review 3263's C04, ADR 9943), so
 /// that its row goes to the day's record as not judged: a driver that wrote no shader where it was
 /// pointed, a document that is not here, a child that failed. A figure that was taken is not, and
@@ -4017,10 +4041,11 @@ fn the_launch_path_stays_inside_its_bands() {
         Ok(raster) => raster.adapter_description().to_owned(),
         Err(error) => panic!("no graphics device to name this machine by: {error}"),
     };
-    let text = match machine_bands::for_this_machine(&root, "launch-path", &adapter) {
+    // `no_set` is why this walk's processors have no bands to judge a clock by (ADR 10074).
+    let (text, no_set) = match machine_bands::for_this_machine(&root, "launch-path", &adapter) {
         Ok(bands) => {
             println!("launch-path: clock bands from {}", bands.said);
-            bands.text
+            (bands.text, bands.unjudged)
         }
         Err(complaint) => panic!("{}: {complaint}", file.display()),
     };
@@ -5173,7 +5198,13 @@ fn the_launch_path_stays_inside_its_bands() {
         if !figure.steady {
             clock_figures = clock_figures.saturating_add(1);
             if judging && machine_was_right {
-                clocks_judged = clocks_judged.saturating_add(1);
+                // Its band is unbounded where this walk's processors have no set, so it is read for
+                // the set to be taken from and not judged (ADR 10074).
+                if no_set.is_some() {
+                    unjudged = unjudged.saturating_add(1);
+                } else {
+                    clocks_judged = clocks_judged.saturating_add(1);
+                }
             }
         }
         let mut declined_by = Declined::Nothing;
@@ -5232,7 +5263,12 @@ fn the_launch_path_stays_inside_its_bands() {
             // as well as of the ones that failed: the calibration band's edge is decided from both
             // (ADR 2259).
             println!(
-                "launch-path:   ({what}) judged in band: {}",
+                "launch-path:   ({what}) {}: {}",
+                if no_set.is_some() {
+                    "read, with no band to judge it by"
+                } else {
+                    "judged in band"
+                },
                 why_not(Declined::Nothing, figure)
             );
         }
@@ -5276,6 +5312,8 @@ fn the_launch_path_stays_inside_its_bands() {
         if !figure.steady {
             let verdict = if !(judging && machine_was_right) {
                 format!("not judged ({})", declined_by.briefly())
+            } else if let Some(why) = &no_set {
+                format!("not judged ({why})")
             } else if quicker_than_its_floor {
                 "BELOW (the open's work inside, ADR 2667)".to_owned()
             } else if held {
@@ -5341,7 +5379,10 @@ fn the_launch_path_stays_inside_its_bands() {
     if clocks && clock_figures > 0 && clocks_judged == 0 {
         unjudged_reasons.push(format!(
             "{CLOCK_FIGURES} is set and 0 of the {clock_figures} clock figures were judged \
-             ({for_load} of them for load)"
+             ({for_load} of them for load{})",
+            no_set
+                .as_ref()
+                .map_or_else(String::new, |why| format!("; the rest: {why}"))
         ));
     }
     if !unjudged_reasons.is_empty() {

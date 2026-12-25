@@ -413,7 +413,7 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
     let file = machine_bands::for_this_machine(&root, "toolkit-launch", adapter)?;
     println!("toolkit launch: clock bands from {}", file.said);
     let bands = bands(&file.text, window.name)?;
-    let quiet = load.is_quiet();
+    let declined = load.declines(file.unjudged.as_deref());
     println!("toolkit launch: {}", load.whether_judged());
     let mut failures: Vec<String> = Vec::new();
     let mut measured: Vec<String> = Vec::new();
@@ -445,15 +445,15 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
                 continue;
             };
             gate_ratchet::band(&format!("{} {key}", window.name), least, low, high);
-            let verdict = if !quiet {
-                "not judged"
+            let verdict = if let Some(declined) = &declined {
+                declined.as_str()
             } else if (low..=high).contains(&least) {
                 "inside"
             } else {
                 failures.push(format!("{key}: {least:.1} outside {low} .. {high}"));
                 "OUTSIDE"
             };
-            judged = judged.saturating_add(usize::from(quiet));
+            judged = judged.saturating_add(usize::from(declined.is_none()));
             clock_row(
                 "toolkit_launch",
                 &format!("{} {key}", window.name),
@@ -466,7 +466,7 @@ pub(crate) fn hold(window: &Window) -> Result<(), String> {
     failures.extend(not_taken(window.name, &bands, &measured));
     every_clock_row_is_printed(bands.len());
     drop(display);
-    match load.verdict(judged, &failures) {
+    match load.verdict(judged, &failures, file.unjudged.as_deref()) {
         Verdict::Held => Ok(()),
         Verdict::Moved(said) => Err(format!("{}'s launch: {said}", window.name)),
         Verdict::NotJudged(why) => {

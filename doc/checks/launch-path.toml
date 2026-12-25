@@ -275,9 +275,11 @@
 # `clock_bands = machine` line — this one carries `machine`, `calibration_ms`, `bring_up_ms` and the
 # two disk probes, each row's carries its clocks — is where the harness puts the lines of
 # `doc/checks/machines/<machine>/launch-path.toml`, from the directory whose `fingerprint` is this
-# machine's: its processor, its processor count and the adapter a bring-up here takes. A machine
-# with no directory fails the gate, and `tools/bands.sh retake` takes its bands by this file's rule
-# (ADR 2662). The prose below each figure is the argument; the runs a band rests on are written
+# machine's: its processor, the processors this run may use and the adapter a bring-up here takes. A
+# machine with no directory fails the gate, and `tools/bands.sh retake` takes its bands by this file's
+# rule (ADR 2662). A run on some of the processors, which the daily clock run is, has a directory of its
+# own, `processors=0-15 of 32` in its fingerprint, and judges no clock until that one is there and
+# holds three days (ADR 10074). The prose below each figure is the argument; the runs a band rests on are written
 # above it in the machine's file. The counted figures stay here: they are claims about this program.
 clock_bands = machine
 profile = "release"
@@ -758,7 +760,10 @@ clock_bands = machine
 # on 2026-11-30 at one-minute loads of 29 to 44: 1.88 to 2.41 MiB, this file's allocation rule. No
 # XFA is read on the launch path (ADR 4120); the same children with the read forced
 # (`PDFVIEWER_LAUNCH_XFA_READ`, ADR 4119) read 7.64 to 10.45, the read's own 7.3 to 7.6 MiB.
-peak_anon_mib = 1.5 .. 3.0
+# **Printed and not judged** (ADR 10076, `doc/questions/A2689`): eighteen children of one tree read
+# 1.82 to 3.93 MiB and followed the device's part alone, so no band this file's rule gives holds the
+# row's own rise. `peak_heap_mib` below is the bytes the program itself holds, and is what judges it.
+peak_anon_mib = none
 # ADR 4055 (see the first row): 0.117 MiB in all twelve children.
 open_anon_mib = 0.1 .. 0.2
 # The open's live heap at its peak (ADR 4533): 0.068 MiB in all five children of each of five

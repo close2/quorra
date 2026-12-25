@@ -344,7 +344,7 @@ fn hold() -> Result<(), String> {
     }
     let load = load.and_after_them();
     drop(display);
-    let quiet = load.is_quiet();
+    let declined = load.declines(file.unjudged.as_deref());
     println!("window stages: {}", load.whether_judged());
     print_each_step(&launches);
     let mut failures: Vec<String> = Vec::new();
@@ -383,15 +383,15 @@ fn hold() -> Result<(), String> {
             continue;
         };
         gate_ratchet::band(&format!("quorra {key}"), least, low, high);
-        let verdict = if !quiet {
-            "not judged"
+        let verdict = if let Some(declined) = &declined {
+            declined.as_str()
         } else if (low..=high).contains(&least) {
             "inside"
         } else {
             failures.push(format!("{key}: {least:.2} outside {low} .. {high}"));
             "OUTSIDE"
         };
-        judged = judged.saturating_add(usize::from(quiet));
+        judged = judged.saturating_add(usize::from(declined.is_none()));
         clock_row(
             "window_stages",
             key,
@@ -401,7 +401,7 @@ fn hold() -> Result<(), String> {
         );
     }
     every_clock_row_is_printed(bands.len());
-    match load.verdict(judged, &failures) {
+    match load.verdict(judged, &failures, file.unjudged.as_deref()) {
         Verdict::Held => Ok(()),
         Verdict::Moved(said) => Err(format!("quorra's window stages: {said}")),
         Verdict::NotJudged(why) => not_judged::fail("window stages", &why),

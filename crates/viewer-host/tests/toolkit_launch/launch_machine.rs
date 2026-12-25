@@ -189,9 +189,24 @@ impl Load {
         )
     }
 
-    /// What the run comes to: `judged` figures were held to a band, and `failures` is what each
-    /// one outside its band, or not printed, has to say.
-    pub(crate) fn verdict(&self, judged: usize, failures: &[String]) -> Verdict {
+    /// The verdict each of the run's figures is printed with where none may be judged — the load was
+    /// over the ceiling, or `no_set`, this walk's processors have no full set of bands (ADR 10074) —
+    /// or `None` where they are held to their bands.
+    pub(crate) fn declines(&self, no_set: Option<&str>) -> Option<String> {
+        if !self.is_quiet() {
+            return Some("not judged".to_owned());
+        }
+        no_set.map(|why| format!("not judged ({why})"))
+    }
+
+    /// What the run comes to: `judged` figures were held to a band, `failures` is what each one
+    /// outside its band, or not printed, has to say, and `no_set` is as [`Self::declines`] takes it.
+    pub(crate) fn verdict(
+        &self,
+        judged: usize,
+        failures: &[String],
+        no_set: Option<&str>,
+    ) -> Verdict {
         if !failures.is_empty() {
             return Verdict::Moved(failures.join("; "));
         }
@@ -199,7 +214,10 @@ impl Load {
             return Verdict::Held;
         }
         Verdict::NotJudged(if self.is_quiet() {
-            "no figure has a band on this machine".to_owned()
+            no_set.map_or_else(
+                || "no figure has a band on this machine".to_owned(),
+                |why| format!("every figure is printed and none judged: {why}"),
+            )
         } else {
             format!(
                 "{}, so every figure is printed and none judged",
@@ -271,7 +289,7 @@ mod tests {
             after: 2.0,
             ceiling: 4.0,
         };
-        assert_eq!(quiet.verdict(3, &[]), Verdict::Held);
+        assert_eq!(quiet.verdict(3, &[], None), Verdict::Held);
         for busy in [
             Load {
                 before: 40.0,
@@ -283,19 +301,49 @@ mod tests {
             },
         ] {
             assert!(!busy.is_quiet());
-            let Verdict::NotJudged(why) = busy.verdict(0, &[]) else {
+            let Verdict::NotJudged(why) = busy.verdict(0, &[], None) else {
                 panic!("{busy:?} was judged");
             };
             assert!(why.contains("40.00"), "{why}");
             assert_eq!(
-                busy.verdict(0, &["a figure nobody printed".to_owned()]),
+                busy.verdict(0, &["a figure nobody printed".to_owned()], None),
                 Verdict::Moved("a figure nobody printed".to_owned())
             );
         }
         assert_eq!(
-            quiet.verdict(0, &[]),
+            quiet.verdict(0, &[], None),
             Verdict::NotJudged("no figure has a band on this machine".to_owned())
         );
+    }
+
+    /// **A quiet run whose processors have no set of bands is not a pass and says why**; the load is
+    /// named first where it is over, because such a run is no reading for a set either (ADR 10074).
+    #[test]
+    fn a_run_without_a_set_for_its_processors_says_so() {
+        let quiet = Load {
+            before: 1.0,
+            after: 2.0,
+            ceiling: 4.0,
+        };
+        let why = Some("no bands taken here yet");
+        assert_eq!(quiet.declines(None), None);
+        assert_eq!(
+            quiet.declines(why),
+            Some("not judged (no bands taken here yet)".to_owned())
+        );
+        let Verdict::NotJudged(said) = quiet.verdict(0, &[], why) else {
+            panic!("a run without bands was judged");
+        };
+        assert!(said.contains("no bands taken here yet"), "{said}");
+        let busy = Load {
+            before: 40.0,
+            ..quiet
+        };
+        assert_eq!(busy.declines(why), Some("not judged".to_owned()));
+        let Verdict::NotJudged(said) = busy.verdict(0, &[], why) else {
+            panic!("a busy run was judged");
+        };
+        assert!(said.contains("40.00"), "{said}");
     }
 
     /// The ceiling is never more tasks than this process has processors to run them on: the kernel

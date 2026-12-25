@@ -569,3 +569,15 @@ fn the_starred_operators_are_the_even_odd_ones() {
         assert_eq!(rule_of(operator), FillRule::EvenOdd, "{operator}");
     }
 }
+
+/// `re`'s far corner is the point the file's own numbers add to (Table 58: `(x + width)` and
+/// `(y + height)`), so it is the number the same corner is where the file writes it out (ADR 9877).
+/// Each sum here parts from the written corner by one unit in the last place where the two operands
+/// are rounded before they are added.
+#[test]
+fn a_rectangle_s_far_corner_is_the_one_the_file_s_numbers_add_to() {
+    assert_eq!(
+        one_path("22.3 0.1 4.4 0.2 re f"),
+        one_path("22.3 0.1 m 26.7 0.1 l 26.7 0.3 l 22.3 0.3 l h f"),
+    );
+}
