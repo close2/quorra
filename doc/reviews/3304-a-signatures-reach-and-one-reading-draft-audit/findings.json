@@ -1,0 +1,98 @@
+[
+ {
+  "id": "3304-C01",
+  "kind": "an object that reads two ways",
+  "severity": "high",
+  "new_with": "the draft",
+  "principle": "ISO 32000-2 §7.6.2 (what is encrypted), §7.3.8.2, §7.5.7; the draft's own rule in objects.rs:87-97, one value whichever object was asked for first",
+  "summary": "authenticate reads objects before there is a key and drops them afterwards, but it does not drop named_for_a_value, the map the draft adds. A null met there stays. An object whose /Length stands in an encrypted object stream is then cut by a search for endstream if it is asked for first, and by its stated length if the length was asked for first. An update that restates both objects is ranked from the second reading while the signer was shown the first, and it passes at level 1.",
+  "code": "crates/pdf-syntax/src/document/encryption.rs:129-134 (cache, expanded_streams and decoded are cleared; named_for_a_value is not); crates/pdf-syntax/src/document/objects.rs:121-125 and :138-144 (a null for a value is kept and answered); crates/pdf-syntax/src/document/object_streams.rs:826-830 clears all three; crates/pdf-signature/src/revision.rs:1964-1971, :2009-2016 (the ranking asks upwards)",
+  "evidence": "File: RC4, empty user password, trailer /ID [10 0 R 10 0 R]. Object 10 is a stream with /Length 5 0 R, its data holds a second endstream. Object 5 is an integer in object stream 50. Before the key, :88-90 resolves /ID's first element, which loads 10 whole and asks for 5 as its length. Stream 50 is ciphertext, so 5 is null and is put in named_for_a_value. After the key: get(10) first finds that null and cuts at the first endstream; get(5) first caches the integer, and 10 is then whole. Signed: append 5 as a plain object with the same integer, and 10 as it stands. Both entries moved, so no pair reads them; classify asks 5 and then 10 in the signed document and finds both restated unchanged. Before the update a page that asks 10 first draws the short stream. After it the length is readable before the key as well, and the page draws the long one. Tried to refute: has_one_answer sees no circular stream and no spent allowance; the pair would catch 10, but only where 10 did not move; the walk of reach.rs uses a reader of its own. An /ID that is no string is a repair (:92-99) and the file opens. The base cleared its nulls with the cache.",
+  "failing_test": "tests/one_reading.rs, an_encrypted_file_reads_one_way: the file above without a signature; read_one_way over [5, 10]. Red: 10 after 5 is not 10 alone. Then in what_reads_otherwise.rs the signed file with the update, which must not be permitted at Modification::None.",
+  "fix_group": "G1-before-the-key: crates/pdf-syntax/src/document/encryption.rs, crates/pdf-syntax/tests/one_reading.rs"
+ },
+ {
+  "id": "3304-C02",
+  "kind": "a change under a lock that is not told",
+  "severity": "medium",
+  "new_with": "the draft's gap; silent in the base too",
+  "principle": "ISO 32000-2 §12.8.2.4: \"FieldMDP signatures shall be validated in a similar manner to DocMDP signatures\"; §12.5.5; §8.11.3.3; Table 93 /Resources and /OC; §7.3.10's NOTE on chains of references",
+  "summary": "The layers are judged on the appearance the draft finds, and in three shapes the page draws one that it does not find or does not follow. A locked field then goes from view with a layer and the lock reads as untouched, which is what 3295-C02 was.",
+  "code": "crates/pdf-signature/src/revision/defaults.rs:253-262 (appearance_of); crates/pdf-signature/src/revision/view.rs:242-261 (drawn_otherwise); against crates/pdf-model/src/annotation.rs:1955-1993, crates/pdf-model/src/content/annotations.rs:627-647",
+  "evidence": "(a) /N 20 0 R where object 20 is only `11 0 R`. appearance_of returns 20, the first link; view.rs:244-247 gets a reference, as_dict is None, and continue leaves it out. The page resolves the chain and draws 11, whose /OC is off. The same for an entry of a state dictionary. (b) A button with states and no /AS. appearance_of returns None at :259-260; the page takes the state the field's value names (appearance_state, ADR 9798). (c) An appearance without /Resources that draws /OC /L BDC. names is empty at :255-260; stored_resources gives the stream the page's resources, whose /Properties names the layer. Tried to refute: Parts in form.rs follows all three, but only from an object that changed, and here only the catalog did. A changed OCMD named by an appearance is caught there, so the early return at view.rs:235 is no gap. Not high: each needs a file the signer already had in that shape, and the class was medium in 3295.",
+  "failing_test": "a_locked_field_whose_layer_went_off_is_changed: three more rows under /OFF [12 0 R]: /AP << /N 15 0 R >> with object 15 `11 0 R` and /OC 12 0 R on 11, broken; << /N << /a 11 0 R >> >> with /V /a, /FT /Btn and no /AS, broken; an appearance with no /Resources on a page whose /Properties names 12, not classified. All three answer NoCoveredFieldChanged today.",
+  "fix_group": "G2-the-appearance-that-is-shown: crates/pdf-signature/src/revision/defaults.rs, crates/pdf-signature/src/revision/view.rs, crates/pdf-signature/src/revision/tests/what_a_lock_covers.rs"
+ },
+ {
+  "id": "3304-C03",
+  "kind": "a bound a hostile file avoids",
+  "severity": "medium",
+  "new_with": "the draft; the cost is the base's",
+  "principle": "CLAUDE.md principle 3, explicit time budgets; ISO 32000-2 §7.3.4.2; the draft's extents.rs:10-16 and reading.rs:29-33",
+  "summary": "bytes_read counts up to the cursor. A look-ahead that is taken back is read and not counted, and one string that no parenthesis closes makes it as long as the file. So both new bounds are avoided and 3295-C03's cost stands for this shape.",
+  "code": "crates/pdf-syntax/src/parser.rs:291-293 (bytes_read), :391-419 (integer_or_reference, restore and seek), the rewinds in read_endobj, read_endstream and parse_dictionary_or_stream (:618-638); crates/pdf-syntax/src/lexer.rs:368-381; crates/pdf-syntax/src/document/extents.rs:109-113; crates/pdf-syntax/src/document/parsing.rs:73-76, :140-143",
+  "evidence": "n headers `N 0 obj 0 (`. The value is 0. integer_or_reference asks for the next token, which is the string, runs to the end of the file and is taken back; read_endobj does the same again. The cursor ends behind the 0, about 12 bytes in, so n objects count as less than the file while 2n times the rest of it is read. For the draft's own 20 000 headers that is in the order of 2e10 bytes, by arithmetic and not measured. bytes_parsed, by which a pair of readers is held, is counted the same way. Tried to refute: examined keeps the second look-ahead and mark and restore drop the first, and neither is what is counted. The draft's test cannot see it, since it asserts on the same counter.",
+  "failing_test": "objects_that_run_to_one_end_cost_the_file_once: a fourth row with head `0 (`. Assert !is_read_within(29_999, usize::MAX), not come to; today it is, because the pass runs to its end. (Asked with `end`, as the row of open strings asks it, the answer is false either way and shows nothing.)",
+  "fix_group": "G3-what-was-read: crates/pdf-syntax/src/parser.rs, crates/pdf-syntax/src/lexer.rs, crates/pdf-syntax/src/document/extents.rs"
+ },
+ {
+  "id": "3304-C04",
+  "kind": "a removal that does not say what it did not judge",
+  "severity": "medium",
+  "new_with": "the draft's gap; silent in the base too",
+  "principle": "ISO 32000-2 §12.5.6.23: \"diligent in their consideration of all content that can exist in a PDF document\"; annotations.rs:19-20",
+  "summary": "Unsupported::Operator is taken for a keyword no table defines. The interpreter also uses it for a form XObject whose stream does not decode, for a Do on a subtype it does not draw, and for content hidden by an unclosed BDC. Marks are missing in each, and the annotation stays without a word.",
+  "code": "crates/pdf-transform/src/redact/annotations.rs:162-163; crates/pdf-model/src/content/xobject.rs:233-238, :255-261; crates/pdf-model/src/content/run.rs:712-719",
+  "evidence": "The draft's own test with the image replaced by a form XObject of /Filter /JPXDecode: content_stream answers None, the note is Operator { \"undecodable form /I\" }, leaves_a_mark_out says false, and the list is not empty because of the square. Tried to refute: a partly damaged form gives DamagedContentStream, which is counted; only one that does not decode at all comes here. Of the other kinds judged false, ShadingBackground and the colour, mask and group kinds do leave a command whose box is judged.",
+  "failing_test": "an_annotation_drawn_in_part_does_not_stay_unsaid: object 8 as a form that does not decode, expected (true, true) over the image's corner.",
+  "fix_group": "G4-annotations: crates/pdf-transform/src/redact/annotations.rs, crates/pdf-transform/tests/redact.rs"
+ },
+ {
+  "id": "3304-C05",
+  "kind": "marks in a region that stay in the file",
+  "severity": "medium",
+  "new_with": "the base's (round 3269)",
+  "principle": "ISO 32000-2 §12.5.6.23: \"they shall remove all traces of the specified content\"; §12.5.5 on appearance states; annotations.rs:12-14, whether it is shown is not asked",
+  "summary": "An annotation is judged by the one appearance it shows now, with the default layers and with every layer on. Its other states, its /R and /D, and what is seen only while a layer is off are never drawn, so marks of theirs in the region stay and nothing says so.",
+  "code": "crates/pdf-transform/src/redact/annotations.rs:89-111, :205-218",
+  "evidence": "It matters where the drawing is not inside /Rect: NoRotate on a turned page (Table 167). A stamp with /F 16 on a page with /Rotate 90, /AP << /N << /a 7 0 R /b 8 0 R >> >>, /AS /a. 7 marks one corner of the turned box and 8 the opposite one. A region over 8's corner, clear of /Rect, takes nothing: 8 stays in the file, undrawn is 0. For layers: content under an OCMD with /P /AllOff over a group that is on by default is hidden in both views. Tried to refute: where /Rect meets the region everything goes, whatever the state; nothing else in the module reads /AP. No open item of the queue names it.",
+  "failing_test": "tests/redact.rs, a_state_an_annotation_does_not_show_is_judged: the stamp above; the annotation is gone, or the report names it.",
+  "fix_group": "G4-annotations: crates/pdf-transform/src/redact/annotations.rs, crates/pdf-transform/tests/redact.rs"
+ },
+ {
+  "id": "3304-C06",
+  "kind": "a cost of the file's square",
+  "severity": "medium",
+  "new_with": "the base's; the draft names it as its doubt 4",
+  "principle": "CLAUDE.md principle 3, explicit time budgets",
+  "summary": "Only the pairs and the pass over the extents are bounded. The walk of the signed revision, and the ranking from the two documents, read each object with no count of what was parsed.",
+  "code": "crates/pdf-signature/src/revision/reach.rs:285-308 (held counts stream data alone); crates/pdf-signature/src/revision.rs:1964-1971, :2009-2016; crates/pdf-syntax/src/document/parsing.rs:18 (the count is there to ask)",
+  "evidence": "n strings that no parenthesis closes, named from the catalog, and an update that restates all n. Every entry moved, so read_otherwise returns before it opens a pair. The walk then reads each object of the signed revision to that revision's end, and classify does it once more. Where the update leaves them in place the pair's bound ends the comparison first, so the update decides whether the bound is met.",
+  "failing_test": "what_reads_otherwise.rs, objects_that_run_over_one_another_are_not_compared: the same forty strings with an update that restates them as (a), and the catalog naming them; expected NotReadOneWay.",
+  "fix_group": "G5-the-walk: crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/reach.rs, crates/pdf-signature/src/revision/reading.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs"
+ },
+ {
+  "id": "3304-C07",
+  "kind": "a change told that is none",
+  "severity": "low",
+  "new_with": "the draft (its doubt 2)",
+  "principle": "ISO 32000-2 §12.8.2.4; §8.11.3.3",
+  "summary": "A widget its own layer hides in both states is said to be a changed field where its appearance's layer moves. Nobody saw it before and nobody sees it now.",
+  "code": "crates/pdf-signature/src/revision/defaults.rs:117-132",
+  "evidence": "Widget /OC 13 0 R, off in both states; appearance /OC 12 0 R, on and then off. effect is None for the widget and Moved for the appearance, and the pair comes to Moved, which is Included::Covered. The answer states a certainty that is false. Undecided would be enough: whoever turns layer 13 on does see a difference.",
+  "failing_test": "a_locked_field_whose_layer_went_off_is_changed: that row, expected not broken.",
+  "fix_group": "G2-the-appearance-that-is-shown: crates/pdf-signature/src/revision/defaults.rs, crates/pdf-signature/src/revision/view.rs, crates/pdf-signature/src/revision/tests/what_a_lock_covers.rs"
+ },
+ {
+  "id": "3304-C08",
+  "kind": "a test that passes without its fix",
+  "severity": "low",
+  "new_with": "the draft",
+  "principle": "doc/todo/02 section 0: a test is red with its fix taken out",
+  "summary": "Comparison::of opens the file again where the document at hand has met what has no one answer. No test needs it. what_was_read_before_decides_nothing, which is written for it, passes on the base.",
+  "code": "crates/pdf-signature/src/revision.rs:995-1008; crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs (what_was_read_before_decides_nothing)",
+  "evidence": "red-c01.log has it as ok with the fix out. In its first row the stream is refused by the pair whether or not the file is opened again; in its second there is nothing to refuse. The case the branch is for is a spent allowance for refused decodes: a window that drew broken streams, and a comparison that rests on none of them. No test of the signature crate spends one.",
+  "failing_test": "The same test with a third row: small limits, streams that refuse until refuses_to_decode holds, then the comparison, which must be Ok.",
+  "fix_group": "G5-the-walk: crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/reach.rs, crates/pdf-signature/src/revision/reading.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs"
+ }
+]
