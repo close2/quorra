@@ -1,5 +1,8 @@
 # 9958 — An object that rests on signed bytes alone is not read again
 
+> **Amended by ADR 10092**: the one parse of the file this ADR keeps is now bounded at four times
+> the file, and an object the pass did not come to is read in both states instead.
+
 Status: accepted. Session 3269. Clauses: ISO 32000-2 §7.5.6, §7.5.7, §7.3.8.2. Amends ADR 9969.
 
 ## Context

@@ -116,7 +116,7 @@ impl Interpreter<'_> {
             | crate::page::ContentIssue::NotAStream { .. }
             | crate::page::ContentIssue::Unreachable { .. } => {
                 self.note(Unsupported::Operator {
-                    operator: format!("undecodable {what}"),
+                    operator: format!("{}{what}", crate::content::report::UNDECODABLE),
                 });
             }
         }

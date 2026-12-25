@@ -26,6 +26,12 @@ const HELD_BY_ONE_PAIR: usize = 64 * 1024;
 /// small streams that each expand to a large one would otherwise cost its table once for each.
 const PAIRS: usize = 64;
 
+/// How many times the file one reader of a pair may read to parse its objects.
+///
+/// One reading of each object is one reading of the file, and an object found by its header is
+/// read twice. What comes to more lies inside other objects (ADR 10092).
+const TIMES_THE_FILE: usize = 4;
+
 /// Those of `numbers`, whose entries place them alike in both states, that do not read alike.
 ///
 /// An object the two tables give one entry, and whose reading stays inside the bytes both states
@@ -35,10 +41,10 @@ const PAIRS: usize = 64;
 ///
 /// # Errors
 ///
-/// [`NotComparable::NotReadOneWay`] where what either state answers is not one answer: a reference
-/// cycle met while an object loads reads null from wherever it was entered, and a reader past one
-/// of its bounds reads null from there on, so the two could agree here on what a page never shows
-/// (ADR 9959). Also where the streams of the file lie inside one another, which is the only way
+/// [`NotComparable::NotReadOneWay`] where what either state answers is not one answer: an object
+/// that needs itself to be read has a value here that another program need not give it, and a reader
+/// past one of its bounds reads null from there on, so the two could agree here on what a page never
+/// shows (ADR 9959). Also where the objects of the file lie inside one another, which is the only way
 /// they hold more than the file does, and where [`PAIRS`] are spent.
 pub(super) fn read_otherwise(
     signed: &Document,
@@ -105,6 +111,13 @@ pub(super) fn read_otherwise(
                 steps::steps(stream.data.len());
             }
         }
+        if let Some((before, after)) = &readers
+            && [before, after].into_iter().any(|document| {
+                document.bytes_parsed() > document.bytes().len().saturating_mul(TIMES_THE_FILE)
+            })
+        {
+            return Err(NotComparable::NotReadOneWay);
+        }
         // §7.3.10 identifies an object by its generation too: one repeated at another is not the
         // object the signed references name.
         if before.generation_of(number) != after.generation_of(number) || !same_object(&was, &is) {
@@ -115,8 +128,22 @@ pub(super) fn read_otherwise(
     Ok(otherwise)
 }
 
-/// Fails where either reader met a cycle or a bound of its own, after which what it answers
-/// depends on the order it was asked in.
+/// Whether what `document` has answered is what any reader of the file answers, whatever it was
+/// asked before.
+///
+/// Not where it met an object stream that needs itself to be read: this reader has one answer
+/// there, and another program has another (ISO 32000-2 §7.3.10, §7.5.7, ADR 10090). And not where
+/// it has spent its allowance for refused streams, after which it reads null from there on.
+///
+/// This is asked of the two documents a change is ranked from, and not only of the pairs that put
+/// the unmoved objects beside each other: where an update restates every member of such a stream,
+/// no pair reads it (ADR 10091).
+pub(super) fn has_one_answer(document: &Document) -> bool {
+    !document.has_circular_object_streams() && !document.refuses_to_decode()
+}
+
+/// Fails where either reader met a cycle, which another program may read otherwise, or a bound of
+/// its own, after which what it answers depends on the order it was asked in.
 fn is_read_one_way(
     readers: Option<&(Document, Document)>,
     signed: &Document,

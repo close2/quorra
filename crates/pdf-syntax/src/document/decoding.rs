@@ -306,6 +306,16 @@ impl Document {
         Ok(decoded)
     }
 
+    /// Whether this document's allowance for refused decodes is spent, so that a stream not decoded
+    /// already is refused without being tried (`doc/questions/A1711`, ADR 4463).
+    ///
+    /// What was decoded before it was spent is answered still, so from here on what a stream reads
+    /// as depends on what was asked for first.
+    #[must_use]
+    pub fn refuses_to_decode(&self) -> bool {
+        read(&self.refused_decodes).exhausted.is_some()
+    }
+
     /// Charges `bytes` a refused chain decoded and threw away to this document's allowance, and
     /// records the cut where it runs out (`doc/questions/A1711`, ADR 4463).
     ///

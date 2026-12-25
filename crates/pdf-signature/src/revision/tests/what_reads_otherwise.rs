@@ -548,26 +548,23 @@ fn stored(data: &[u8]) -> String {
     })
 }
 
-/// **An object stream that holds its own parameters is not compared.** Object 30 is a member of
-/// stream 50 and that stream's `/DecodeParms`. Reached through itself it is a cycle and null
-/// (§7.3.10), so what the members read as depends on which was asked for first, and a page asks in
-/// another order than a comparison does (ADR 9959). The update writes the parameters again as a
-/// certificate's, which is where nothing but the store names them.
-#[test]
-fn an_object_stream_that_holds_its_own_parameters_is_not_compared() {
+/// A signed file whose page draws object 31, a member of stream 50 beside object 30: `6 0 R` where
+/// the stream's predictor is read from `parameters`, and `16 0 R` where nothing is.
+///
+/// PNG's predictor has a tag byte before the row. Read without it, every member begins one byte
+/// earlier: 30 is a dictionary either way.
+fn signed_with_parameters(parameters: &str) -> Vec<u8> {
     let page = PAGE.replace("6 0 R", "31 0 R");
-    // PNG's predictor has a tag byte before the row. Read without it, every member begins one byte
-    // earlier: 30 is a dictionary either way, and 31 is `6 0 R` or `16 0 R`.
-    let parameters = " << /Predictor 12 /Columns 80 >>";
-    let bodies = format!("{parameters} 16 0 R ");
-    let second = parameters.len() + 2;
+    let held = " << /Predictor 12 /Columns 80 >>";
+    let bodies = format!("{held} 16 0 R ");
+    let second = held.len().saturating_add(2);
     let heads = format!("30 0 31 {second} ");
     let row = format!("{heads}{bodies}");
     let row = format!("\0{row:<80}");
     let packed = stored(row.as_bytes());
     let stream = format!(
         "<< /Type /ObjStm /N 2 /First {} /Filter [/ASCIIHexDecode /FlateDecode] \
-         /DecodeParms [null 30 0 R] /Length {} >>\nstream\n{packed}>\nendstream",
+         /DecodeParms [null {parameters}] /Length {} >>\nstream\n{packed}>\nendstream",
         heads.len(),
         packed.len().saturating_add(1),
     );
@@ -575,7 +572,22 @@ fn an_object_stream_that_holds_its_own_parameters_is_not_compared() {
         (6, CONTENT),
         (16, "<< /Length 9 >>\nstream\n9 9 99 99\nendstream"),
     ];
-    let mut bytes = signed_with_a_stream(&page, &plain, &[30, 31], &stream);
+    signed_with_a_stream(&page, &plain, &[30, 31], &stream)
+}
+
+/// Whether the comparison of `bytes` ended because its reader has no one answer.
+fn is_not_read_one_way(bytes: &[u8]) -> bool {
+    matches!(read_one_way(bytes), Err(NotComparable::NotReadOneWay))
+}
+
+/// **An object stream that holds its own parameters is not compared.** Object 30 is a member of
+/// stream 50 and that stream's `/DecodeParms`, which are then reached through themselves and null
+/// (§7.3.10). This reader answers so whichever member is asked for first; what the signer's showed
+/// cannot be said (ADR 9959, ADR 10090). The update writes the parameters again as a certificate's,
+/// which is where nothing but the store names them.
+#[test]
+fn an_object_stream_that_holds_its_own_parameters_is_not_compared() {
+    let mut bytes = signed_with_parameters("30 0 R");
     let asked = |first: &[u32]| {
         let document = Document::open(bytes.clone()).expect("a valid file");
         for number in first {
@@ -583,7 +595,7 @@ fn an_object_stream_that_holds_its_own_parameters_is_not_compared() {
         }
         document.get(pdf_syntax::ObjectId::new(31, 0))
     };
-    assert_ne!(asked(&[]), asked(&[30]), "the premise: the order decides");
+    assert_eq!(asked(&[]), asked(&[30]), "the order decides nothing");
     let store = [
         (30, "<< /Predictor 1 >>"),
         (1, STORED),
@@ -594,11 +606,100 @@ fn an_object_stream_that_holds_its_own_parameters_is_not_compared() {
         ),
     ];
     under_a_table_stream(&mut bytes, &store, &[], "");
-    let read = read_one_way(&bytes);
-    assert!(
-        matches!(read, Err(NotComparable::NotReadOneWay)),
-        "{read:?}"
+    assert!(is_not_read_one_way(&bytes));
+}
+
+/// **Nor is it where the update restates every member of the stream**, so that no object is left to
+/// be read in both states and the change is ranked from the two documents themselves. The update
+/// writes both members as this reader reads them in the signed file, which is a page that draws
+/// object 16; a reader that follows the parameters shows object 6 there.
+#[test]
+fn a_stream_that_holds_its_own_parameters_is_not_ranked_from_either() {
+    let restated = [(30, "<< /Predictor 12 /Columns 80 >>"), (31, "16 0 R")];
+    let mut bytes = signed_with_parameters("30 0 R");
+    under_a_table_stream(&mut bytes, &restated, &[], "");
+    assert!(is_not_read_one_way(&bytes));
+
+    // The same update of a stream that states its parameters itself is a changed page, and one that
+    // writes the members again as they stood is no change.
+    let direct = "<< /Predictor 12 /Columns 80 >>";
+    let mut changed = signed_with_parameters(direct);
+    under_a_table_stream(&mut changed, &restated, &[], "");
+    let comparison = compared(changed);
+    assert_eq!(comparison.changes().redefined.named(), [30, 31]);
+    for level in LEVELS {
+        refused(&comparison, level);
+    }
+    let mut honest = signed_with_parameters(direct);
+    under_a_table_stream(&mut honest, &[restated[0], (31, "6 0 R")], &[], "");
+    permitted(&compared(honest), Modification::None);
+}
+
+/// **What a window has read before says nothing about the two states.** Whatever the document at
+/// hand was asked for before the comparison, the answer is the one a document that has read nothing
+/// gives.
+#[test]
+fn what_was_read_before_decides_nothing() {
+    for (parameters, is_compared) in [("30 0 R", false), ("<< /Predictor 12 /Columns 80 >>", true)]
+    {
+        let mut bytes = signed_with_parameters(parameters);
+        under_a_table_stream(&mut bytes, &[(91, "null")], &[], "");
+        for asked in [&[][..], &[30, 31], &[31, 30]] {
+            let document = Document::open(bytes.clone()).expect("a valid file");
+            for number in asked {
+                let _ = document.get(pdf_syntax::ObjectId::new(*number, 0));
+            }
+            let read = Comparison::of(&only_signature(&document), &document);
+            assert_eq!(read.is_ok(), is_compared, "{parameters} after {asked:?}");
+        }
+    }
+}
+
+/// **Nor does what a window could not decode** (`doc/questions/A1711`): the document at hand has spent
+/// its allowance for refused streams on ones no part of the comparison reads, and the file is opened
+/// again for it.
+#[test]
+fn a_spent_allowance_is_not_the_files_doing() {
+    const BOUND: usize = 4096;
+    // Forty runs of 128 bytes (§7.4.5) come to more than the bound.
+    let data = "8141".repeat(40);
+    let stream = format!(
+        "<< /Filter [/ASCIIHexDecode /RunLengthDecode] /Length {} >>\nstream\n{data}>\nendstream",
+        data.len().saturating_add(1)
     );
+    let plain: Vec<(u32, &str)> = std::iter::once((6, CONTENT))
+        .chain((10..20).map(|number| (number, stream.as_str())))
+        .collect();
+    let mut bytes = signed_with_a_stream(PAGE, &plain, &[], &packed(&[], ""));
+    under_a_table_stream(&mut bytes, &[(91, "null")], &[], "");
+    let limits = pdf_syntax::Limits {
+        max_stream_len: BOUND,
+        ..pdf_syntax::Limits::default()
+    };
+    let document = Document::open_with_limits(bytes, limits).expect("a valid file");
+    for number in 10..20 {
+        let object = document.get(pdf_syntax::ObjectId::new(number, 0));
+        let stream = object.as_stream().expect("a stream");
+        assert!(document.decoded_stream_data(stream).is_none());
+    }
+    assert!(document.refuses_to_decode(), "the premise: it is spent");
+    let compared = Comparison::of(&only_signature(&document), &document);
+    permitted(&compared.expect("one answer"), Modification::None);
+}
+
+/// **Objects written over one another are not read once each in both states** (ADR 10092): forty
+/// strings no parenthesis closes, each of which runs over every one behind it to the end of the
+/// file. Closed, they are forty objects nobody touched.
+#[test]
+fn objects_that_run_over_one_another_are_not_compared() {
+    for (body, is_compared) in [("(", false), ("(a)", true)] {
+        let plain: Vec<(u32, &str)> = std::iter::once((6, CONTENT))
+            .chain((10..50).map(|number| (number, body)))
+            .collect();
+        let mut bytes = signed_with_a_stream(PAGE, &plain, &[], &packed(&[], ""));
+        under_a_table_stream(&mut bytes, &[(91, "null")], &[], "");
+        assert_eq!(read_one_way(&bytes).is_ok(), is_compared, "{body}");
+    }
 }
 
 /// **A tree whose one node states no `/Kids` leads to no page** (§7.7.3.2, Table 30), whatever it

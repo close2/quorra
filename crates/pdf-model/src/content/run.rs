@@ -714,7 +714,7 @@ impl Interpreter<'_> {
         if unclosed > 0 {
             self.hidden = self.hidden.saturating_sub(unclosed);
             self.note(Unsupported::Operator {
-                operator: "BDC without EMC".to_owned(),
+                operator: crate::content::report::HIDING_LEFT_OPEN.to_owned(),
             });
         }
         // Nor its §14.8.2.5.3 `ReversedChars` reading the next stream's strings backwards.

@@ -158,10 +158,10 @@ fn a_locked_field_whose_page_left_the_document_is_changed() {
     assert!(stands(&judged("9 0 R 8 0 R 3 0 R")));
 }
 
-/// **So has one whose layer is off** (§8.11.4.3, Table 99), and it is undecided where a layer's
-/// state is not the two lists' word alone (`/AS`). Another layer's going off says nothing of it.
-#[test]
-fn a_locked_field_whose_layer_went_off_is_changed() {
+/// What the lock says of `field` once an update sets the configuration of layers 12 and 13 to
+/// `layers`. Object 11 is its appearance, stating `appearance`; object 14 a membership of layer 12;
+/// object 15 a form, stating `form`; and object 16 a reference to object 11.
+fn under_layers(field: &str, appearance: &str, form: &str, layers: &str) -> FieldJudgement {
     let with = |layers: &str| {
         format!(
             "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm 8 0 R \
@@ -169,24 +169,25 @@ fn a_locked_field_whose_layer_went_off_is_changed() {
         )
     };
     let group = "<< /Type /OCG /Name (a layer) >>";
-    let judged = |widget: &str, layers: &str| {
-        let field = total(widget);
-        let signed = signed_file_under(
-            &with(""),
-            &[
-                OTHER,
-                &field,
-                FORM,
-                HELVETICA,
-                HELVETICA,
-                SHOWS,
-                group,
-                group,
-                "<< /Type /OCMD /OCGs [12 0 R] >>",
-            ],
-        );
-        total_locked(signed, &[(1, &with(layers))])
-    };
+    let shows = SHOWS.replace("/BBox", &format!("{appearance} /BBox"));
+    let nested = format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] {form} /Length 3 >>\nstream\n\
+         q Q\nendstream"
+    );
+    let membership = "<< /Type /OCMD /OCGs [12 0 R] >>";
+    let objects = [
+        OTHER, field, FORM, HELVETICA, HELVETICA, &shows, group, group, membership, &nested,
+        "11 0 R",
+    ];
+    let signed = signed_file_under(&with(""), &objects);
+    total_locked(signed, &[(1, &with(layers))])
+}
+
+/// **So has one whose layer is off** (§8.11.4.3, Table 99), and it is undecided where a layer's
+/// state is not the two lists' word alone (`/AS`). Another layer's going off says nothing of it.
+#[test]
+fn a_locked_field_whose_layer_went_off_is_changed() {
+    let judged = |widget: &str, layers: &str| under_layers(&total(widget), "", "", layers);
     assert!(is_broken(&judged("/OC 12 0 R", "/OFF [12 0 R]")));
     assert!(is_broken(&judged(
         "/OC 12 0 R",
@@ -206,6 +207,167 @@ fn a_locked_field_whose_layer_went_off_is_changed() {
         assert!(
             matches!(judgement, FieldJudgement::NotClassified { .. }),
             "{widget} {layers}: {judgement:?}"
+        );
+    }
+}
+
+/// **The appearance stream's own `/OC` hides the field as the widget's does** (Table 93), in the
+/// state the widget is in and in no other. What the appearance draws may name a layer too, and
+/// whether that is seen is not answered.
+#[test]
+fn a_locked_field_whose_appearances_layer_went_off_is_changed() {
+    let shown = "/AP << /N 11 0 R >>";
+    let state = |selected: &str| format!("/AS /{selected} /AP << /N << /a 11 0 R >> >>");
+    for (widget, layers, breaks) in [
+        (shown, "/OFF [12 0 R]", true),
+        (shown, "/OFF [13 0 R]", false),
+        (&state("a"), "/OFF [12 0 R]", true),
+        (&state("b"), "/OFF [12 0 R]", false),
+        // A reference to a reference is followed (§7.3.10).
+        ("/AP << /N 16 0 R >>", "/OFF [12 0 R]", true),
+        ("/AS /a /AP << /N << /a 16 0 R >> >>", "/OFF [12 0 R]", true),
+    ] {
+        let judgement = under_layers(&total(widget), "/OC 12 0 R", "", layers);
+        assert_eq!(
+            is_broken(&judgement),
+            breaks,
+            "{widget} {layers}: {judgement:?}"
+        );
+        assert_eq!(
+            stands(&judgement),
+            !breaks,
+            "{widget} {layers}: {judgement:?}"
+        );
+    }
+    let marked = "/Resources << /Properties << /L 12 0 R >> >>";
+    let through = "/Resources << /XObject << /F 15 0 R >> >>";
+    for (appearance, form, layers, is_decided) in [
+        (marked, "", "/OFF [12 0 R]", false),
+        (marked, "", "/OFF [13 0 R]", true),
+        (through, "/OC 14 0 R", "/OFF [12 0 R]", false),
+        (through, marked, "/OFF [12 0 R]", false),
+        (through, marked, "/OFF [13 0 R]", true),
+        (through, "", "/OFF [12 0 R]", true),
+    ] {
+        let judgement = under_layers(&total(shown), appearance, form, layers);
+        assert!(!is_broken(&judgement), "{appearance} {form}: {judgement:?}");
+        assert_eq!(
+            stands(&judgement),
+            is_decided,
+            "{appearance} {form}: {judgement:?}"
+        );
+    }
+
+    // A check box states no `/AS`: its value names the state (§12.7.5.2.3), and `Off` is shown
+    // where there is none of that name. A push-button has no value and shows none.
+    let button = |more: &str, states: &str| {
+        let button = total(&format!("{more} /AP << /N << {states} >> >>"));
+        let button = button.replace("/FT /Tx", "/FT /Btn");
+        button.replace("/V (100)", "/V /a")
+    };
+    for (field, breaks) in [
+        (button("", "/a 11 0 R"), true),
+        (button("", "/b 11 0 R"), false),
+        (button("", "/Off 11 0 R"), true),
+        (button("/Ff 65536", "/a 11 0 R"), false),
+    ] {
+        let judgement = under_layers(&field, "/OC 12 0 R", "", "/OFF [12 0 R]");
+        assert_eq!(is_broken(&judgement), breaks, "{field}: {judgement:?}");
+        assert_eq!(stands(&judgement), !breaks, "{field}: {judgement:?}");
+    }
+}
+
+/// **A widget its own layer hides in both states was seen in neither**, so its appearance's going
+/// off with another layer is not said to have changed the field. Whoever shows the first layer
+/// sees the difference, so nothing is said for certain.
+#[test]
+fn a_locked_field_nobody_saw_is_undecided() {
+    let judged = |own: &str| {
+        let with = |off: &str| {
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm 8 0 R \
+                 /OCProperties << /OCGs [12 0 R 13 0 R 14 0 R] /D << /OFF [{off}] >> >> >>"
+            )
+        };
+        let field = total(&format!("/OC {own} /AP << /N 11 0 R >>"));
+        let shows = SHOWS.replace("/BBox", "/OC 12 0 R /BBox");
+        let group = "<< /Type /OCG /Name (a layer) >>";
+        let objects = [
+            OTHER, &field, FORM, HELVETICA, HELVETICA, &shows, group, group, group,
+        ];
+        let signed = signed_file_under(&with("13 0 R"), &objects);
+        total_locked(signed, &[(1, &with("12 0 R 13 0 R"))])
+    };
+    let hidden = judged("13 0 R");
+    assert!(
+        matches!(hidden, FieldJudgement::NotClassified { .. }),
+        "{hidden:?}"
+    );
+    assert!(is_broken(&judged("14 0 R")));
+}
+
+/// **An appearance that states no resources names the page's** (§7.8.3), so a layer of the page may
+/// hide a mark of the field's. Where the page the widget is on cannot be told, or its resources
+/// lead to the layer, nothing is decided.
+#[test]
+fn a_locked_field_may_be_hidden_by_a_layer_of_its_page() {
+    let with = |layers: &str| {
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm 8 0 R \
+             /OCProperties << /OCGs [12 0 R 13 0 R] /D << {layers} >> >> >>"
+        )
+    };
+    let group = "<< /Type /OCG /Name (a layer) >>";
+    let content = "/OC /L BDC BT (100) Tj ET EMC";
+    let form = |resources: &str, content: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] {resources} /Length {} >>\nstream\n\
+             {content}\nendstream",
+            content.len()
+        )
+    };
+    let (on_it, elsewhere, unsaid) = ("/P 15 0 R", "/P 16 0 R", "");
+    let stated = "/Resources << /XObject << /F 14 0 R >> >>";
+    for (place, named, shows, nested, is_decided) in [
+        (on_it, "12 0 R", form("", content), "", false),
+        (on_it, "13 0 R", form("", content), "", true),
+        // It names nothing of the page's.
+        (on_it, "12 0 R", form("", "BT (100) Tj ET"), "", true),
+        (on_it, "12 0 R", form("/Resources << >>", content), "", true),
+        // The page `/P` names does not show the widget, or none is named.
+        (elsewhere, "13 0 R", form("", content), "", false),
+        (unsaid, "13 0 R", form("", content), "", false),
+        // Its own resources lead to a form without any, which takes the page's all the same.
+        (on_it, "12 0 R", form(stated, "/F Do"), content, false),
+        (on_it, "13 0 R", form(stated, "/F Do"), content, true),
+    ] {
+        let page = |annotations: &str| {
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Annots [{annotations}] \
+                 /Resources << /Properties << /L {named} >> >> >>"
+            )
+        };
+        let field = total(&format!("{place} /AP << /N 11 0 R >>"));
+        let objects = [
+            OTHER,
+            &field,
+            FORM,
+            HELVETICA,
+            HELVETICA,
+            &shows,
+            group,
+            group,
+            &form("", nested),
+            &page("7 0 R"),
+            &page(""),
+        ];
+        let signed = signed_file_under(&with(""), &objects);
+        let judgement = total_locked(signed, &[(1, &with("/OFF [12 0 R]"))]);
+        assert!(!is_broken(&judgement), "{place} {named}: {judgement:?}");
+        assert_eq!(
+            stands(&judgement),
+            is_decided,
+            "{place} {named} {shows}: {judgement:?}"
         );
     }
 }

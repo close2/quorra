@@ -597,7 +597,7 @@ impl Confined {
     }
 
     /// The job: `start` and `document` sent, each call the worker puts answered by `system`, and
-    /// its report read. The worker is then waited for, inside its job object.
+    /// its report read. The worker is then ended and waited for, inside its job object.
     ///
     /// # Errors
     ///
@@ -619,7 +619,8 @@ impl Confined {
                     report: done["report"].clone(),
                     package: (done["package"] == Value::Bool(true)).then_some(frame.payload),
                 };
-                drop(exit_of(&mut self.process, false));
+                // It has nothing left to do, and is not waited for as long as it likes to stay.
+                drop(exit_of(&mut self.process, true));
                 return Ok(finished);
             }
             let (answer, payload) = answer(&frame, system)?;
@@ -659,8 +660,13 @@ impl Confined {
     }
 
     /// The worker's death, said: its exit, its last line, and the job object's peak and ceiling.
+    ///
+    /// **It is ended before it is waited for**: a closed pipe is the worker's to choose, and one
+    /// that closes a pipe and stays would hold this wait, and the window behind it, for as long as
+    /// it liked. One that closed its pipes on the way out has its exit code already, which ending
+    /// it does not change (ADR 10114).
     fn ended(&mut self, how: &str) -> ConfinedError {
-        let ended = match exit_of(&mut self.process, false) {
+        let ended = match exit_of(&mut self.process, true) {
             Ok(ended) => ended,
             Err(error) => format!("{how}; its exit was not read: {error}"),
         };

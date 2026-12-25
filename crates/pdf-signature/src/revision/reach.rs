@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
+use super::reading::has_one_answer;
 use super::{all_named, is_annotation, name, steps};
 
 /// The bytes of stream data one reader of the walk may hold before the next takes over.
@@ -139,6 +140,9 @@ pub(super) struct Reached {
     /// Whether a page writes such a dictionary in its `/Annots` array itself, where Table 31 asks
     /// for references: one with no number to follow a change back from.
     pub(super) written_in_a_page: bool,
+    /// Whether a reader of the walk met what no reader has one answer to
+    /// ([`super::reading::has_one_answer`]).
+    pub(super) is_doubtful: bool,
 }
 
 impl Reached {
@@ -283,6 +287,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
     let mut held = 0_usize;
     while let Some((number, through)) = walk.waiting.pop() {
         if held > HELD_BY_ONE_READER {
+            walk.found.is_doubtful |= reader.as_ref().is_ok_and(|reader| !has_one_answer(reader));
             reader = reopened();
             held = 0;
         }
@@ -301,6 +306,8 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
         }
         walk.object(document, &object, through, number);
     }
+    // Where it did not open, the walk read the revision itself, which is asked in its own place.
+    walk.found.is_doubtful |= reader.as_ref().is_ok_and(|reader| !has_one_answer(reader));
     walk.found.entered = walk.entered.iter().map(|&(number, _)| number).collect();
     walk.found.entered.insert(root.number);
     walk.found

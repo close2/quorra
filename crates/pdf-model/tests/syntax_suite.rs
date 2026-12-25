@@ -55,6 +55,7 @@ mod page_tree_nodes;
 mod public_key_permissions_spec_audit;
 mod restrictions;
 mod sampled_function_extent;
+mod save_where_root_is_no_catalog;
 mod save_with_nothing_to_write;
 mod saving;
 mod shared_resources;

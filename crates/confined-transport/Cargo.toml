@@ -34,5 +34,9 @@ inherited-descriptors.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sandbox.workspace = true
 
+# A stand-in worker for the tests is a script in a folder of its own.
+[dev-dependencies]
+tempfile.workspace = true
+
 [lints]
 workspace = true

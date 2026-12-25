@@ -8,6 +8,23 @@ use crate::parser::Parser;
 use crate::shared_bytes::SharedBytes;
 
 impl Document {
+    /// The bytes read to parse this document's objects where they stand in the file, each time one
+    /// was parsed; what an object stream decodes to is [`Self::bytes_expanded`]'s.
+    ///
+    /// Reading each object of a file once comes to about the file. Objects a damaged file writes
+    /// over one another, a string or a stream open to the end of the file at each of many headers,
+    /// come to their number times it, and this is what says so.
+    #[must_use]
+    pub fn bytes_parsed(&self) -> usize {
+        self.bytes_parsed.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Counts `bytes` among [`Self::bytes_parsed`].
+    fn count_parsed(&self, bytes: usize) {
+        self.bytes_parsed
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Parses the indirect object at `offset` and decrypts it if the document is encrypted.
     ///
     /// The generation used is the one written in the file rather than the one the
@@ -53,6 +70,10 @@ impl Document {
                         });
                         (found, object, data_at, padding)
                     });
+                    self.count_parsed(
+                        at.saturating_sub(offset)
+                            .saturating_add(parser.bytes_read()),
+                    );
                     ((parsed, parser.repairs().to_vec(), at), parser.examined())
                 });
         // Recorded whether or not the object parsed, and whichever object it turns out to be:
@@ -91,13 +112,35 @@ impl Document {
     /// For `Document::scan_embedded_file_streams`, which reads every object for Table 43's file
     /// specifications — dictionaries — and nothing else.
     pub(super) fn parse_plain_dictionary_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
+        self.parse_short_of_data_at(offset)
+            .filter(|(_, object)| !matches!(object, Object::Stream(_)))
+    }
+
+    /// [`Self::parse_at`] for an object another one is read with, which wants its value: a stream
+    /// has none to give, so one is answered as holding nothing, and what its own `/Length` or
+    /// `/Filter` names is not asked for. So this reads one object and leads to no other.
+    pub(super) fn parse_value_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
+        let (found, object) = self.parse_short_of_data_at(offset)?;
+        let object = match object {
+            stream @ Object::Stream(_) => stream,
+            object => self.decrypt_object(found, object),
+        };
+        Some((found, object))
+    }
+
+    /// The object at `offset` as the file holds it, a stream without its data.
+    fn parse_short_of_data_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
         let (parsed, repairs, at) =
             self.bytes
                 .parse_from(offset, crate::file::FIRST_WINDOW, |input, at, _| {
                     let mut parser = Parser::at(input, 0, self.limits);
-                    // not a repair: a stream, or an object that does not parse, is no file
-                    // specification, and is `Document::get`'s to read or to record.
-                    let parsed = parser.parse_indirect_object_short_of_data().ok().flatten();
+                    // not a repair: an object that does not parse is no file specification, and
+                    // where it is another's value `Document::get` records it.
+                    let parsed = parser.parse_indirect_object_short_of_data().ok();
+                    self.count_parsed(
+                        at.saturating_sub(offset)
+                            .saturating_add(parser.bytes_read()),
+                    );
                     ((parsed, parser.repairs().to_vec(), at), parser.examined())
                 });
         self.record_repairs(repairs, at, None);
@@ -205,7 +248,9 @@ impl Document {
         // Whether `endstream` follows the stated end, read from there: a small window that
         // grows over any whitespace before the keyword, as the parser's own check does.
         let follows = self.bytes.parse_from(end, ENDSTREAM_WINDOW, |input, _, _| {
-            crate::parser::endstream_examined(input, 0)
+            let (follows, looked) = crate::parser::endstream_examined(input, 0);
+            self.count_parsed(looked.min(input.len()));
+            (follows, looked)
         });
         if !follows {
             return None;

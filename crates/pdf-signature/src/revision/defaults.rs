@@ -4,13 +4,19 @@
 //! of variable text fields, a `/DR` whose fonts a default appearance names, and the
 //! `/NeedAppearances` by which a reader builds the appearances again. None of them is a field, and
 //! a change to one may be a change to what a locked field shows (§12.8.2.4, ADR 9971). Nor is the
-//! configuration of the layers, by which a widget's `/OC` shows it or does not ([`Layers`]).
+//! configuration of the layers, by which a widget's `/OC` shows it or does not, and its
+//! appearance's as well ([`Layers`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Dictionary, Document, Lexer, Name, Object, Token};
 
-use super::{MAX_FIELD_ANCESTRY, form::Field, same_value, steps, view::Layers};
+use super::{
+    MAX_FIELD_ANCESTRY,
+    form::Field,
+    same_value, steps,
+    view::{Drawn, Layers},
+};
 
 /// What a change to the form's own entries, or to the layers, did to one field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,19 +102,53 @@ impl Defaults {
         };
         let (appearance, quadding) = (moved("DA"), moved("Q"));
         let builds = (was.builds(), now.builds());
-        let mut layers: Option<Layers> = None;
+        let layers = Layers::of(signed, current);
+        let drawn: BTreeMap<usize, Drawn> = fields
+            .iter()
+            .enumerate()
+            .filter_map(|(index, field)| {
+                steps::step();
+                let dict = field.dictionary(current)?;
+                Some((
+                    index,
+                    Drawn {
+                        appearance: appearance_of(current, &dict)?,
+                        widget: field.own_number(),
+                        page: dict.get("P").and_then(Object::as_reference),
+                    },
+                ))
+            })
+            .collect();
+        let drawn_otherwise = layers.drawn_otherwise(current, &drawn, changed);
         let mut fonts: BTreeMap<Vec<u8>, Option<u32>> = BTreeMap::new();
         for (index, field) in fields.iter().enumerate() {
             steps::step();
             let Some(dict) = field.dictionary(current) else {
                 continue;
             };
-            if let Some(membership) = dict.get("OC") {
-                let layers = layers.get_or_insert_with(|| Layers::of(signed, current));
-                if let Some(effect) = layers.effect(current, membership, changed) {
-                    found.rests.insert(index, (layers.holder, effect));
-                    continue;
+            let membership = dict.get("OC");
+            let hidden = [
+                membership.and_then(|membership| layers.effect(current, membership, changed)),
+                drawn_otherwise.get(&index).map(|&effect| {
+                    // An appearance nobody saw, under a widget its own layer hides, changed for
+                    // nobody. Whoever turns that layer on sees the difference, so it is undecided
+                    // (ADR 10093).
+                    if membership.is_none_or(|membership| layers.shows_in_both(current, membership))
+                    {
+                        effect
+                    } else {
+                        Effect::Unknown
+                    }
+                }),
+            ];
+            for effect in hidden.into_iter().flatten() {
+                let rests = found.rests.entry(index).or_insert((layers.holder, effect));
+                if effect == Effect::Moved {
+                    *rests = (layers.holder, effect);
                 }
+            }
+            if matches!(found.rests.get(&index), Some((_, Effect::Moved))) {
+                continue;
             }
             let kind = inherited(current, &dict, "FT");
             if !kind
@@ -172,7 +212,7 @@ impl Defaults {
 }
 
 /// The value of `key` that `dict`, or the nearest field above it, states; null where none does.
-fn inherited(document: &Document, dict: &Dictionary, key: &str) -> Object {
+pub(super) fn inherited(document: &Document, dict: &Dictionary, key: &str) -> Object {
     let mut here = dict.clone();
     for _ in 0..MAX_FIELD_ANCESTRY {
         steps::step();
@@ -224,6 +264,56 @@ fn replaced(was: &Stated, now: &Stated, name: &[u8], changed: &BTreeSet<u32>) ->
         let object = now.document.get(now.document.defined_id(number));
         super::all_named(&object, &mut further);
         names.extend(further.into_iter().filter(|&number| entered.insert(number)));
+    }
+    None
+}
+
+/// The appearance stream the widget `dict` shows where nothing points at it (§12.5.5): the `/N` of
+/// its `/AP`, or that dictionary's entry for the state the widget is in.
+///
+/// `/AS` names that state, and where the file states none the value of a check box or a radio
+/// button does (§12.7.5.2.3, ADR 9798), `Off` where there is no such state.
+fn appearance_of(document: &Document, dict: &Dictionary) -> Option<u32> {
+    /// Table 229's Pushbutton, bit 17: such a button holds no value.
+    const PUSHBUTTON: i64 = 1 << 16;
+    let shown = document.get_key(dict, "AP");
+    let normal = shown.as_dict()?.get("N")?;
+    let Object::Dictionary(states) = document.resolve(normal) else {
+        return last_named(document, normal);
+    };
+    if let Some(state) = document.get_key(dict, "AS").as_name() {
+        return last_named(document, states.get_by_name(state)?);
+    }
+    let flags = inherited(document, dict, "Ff").as_integer().unwrap_or(0);
+    let is_button = inherited(document, dict, "FT")
+        .as_name()
+        .is_some_and(|kind| kind.as_bytes() == b"Btn");
+    if !is_button || flags & PUSHBUTTON != 0 {
+        return None;
+    }
+    let value = match inherited(document, dict, "V") {
+        Object::Name(name) => Some(name),
+        Object::String(text) => Some(Name::new(pdf_syntax::text_string(&text).into_bytes())),
+        _ => None,
+    };
+    let state = value
+        .and_then(|value| states.get_by_name(&value))
+        .or_else(|| states.get("Off"))?;
+    last_named(document, state)
+}
+
+/// The number of the object `named` leads to, the last of a chain of references to references
+/// (§7.3.10), `None` where it is no reference or the chain is longer than one is followed.
+fn last_named(document: &Document, named: &Object) -> Option<u32> {
+    /// As many as [`Document::resolve`] follows.
+    const LONGEST_CHAIN: usize = 64;
+    let mut id = named.as_reference()?;
+    for _ in 0..LONGEST_CHAIN {
+        steps::step();
+        let Object::Reference(next) = document.get(id) else {
+            return Some(id.number);
+        };
+        id = next;
     }
     None
 }

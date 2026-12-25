@@ -47,6 +47,7 @@ pub(crate) use decoding::{chain_of, stated_stages};
 use encryption::EmbeddedFileStreams;
 pub use encryption::StreamRole;
 pub(crate) use encryption::is_signature_dictionary;
+use objects::Reading;
 use reports::LostToDamage;
 pub use reports::{CompressedRecovery, ObjectsLost};
 
@@ -187,11 +188,17 @@ pub struct Document {
     /// Object streams already expanded, keyed by the stream's object number — and those that
     /// failed to expand, so that a failure costs one decode however many entries name the stream
     /// (ADR 3950).
-    expanded_streams: RwLock<BTreeMap<u32, object_streams::Expansion>>,
-    /// Object numbers currently being loaded **on each thread**, so that a self-referential
-    /// file cannot recurse. See [`Document::get`], and [`Document::begin_loading`] for why
-    /// the set is per thread rather than per document.
-    loading: RwLock<HashMap<ThreadId, BTreeSet<u32>>>,
+    expanded_streams: RwLock<BTreeMap<u32, object_streams::Kept>>,
+    /// What **each thread** is reading now, so that a self-referential file cannot recurse. See
+    /// [`Document::get`], and [`Document::begin_loading`] for why it is per thread rather than per
+    /// document.
+    loading: RwLock<HashMap<ThreadId, Reading>>,
+    /// How many object streams are being read now, on every thread together: [`Document::get`]
+    /// asks which thread only where there is one (ADR 10090).
+    streams_under_way: std::sync::atomic::AtomicUsize,
+    /// The streams and the nulls another object named for a value, a stream without its data, each
+    /// with its generation, so that one many objects name so is parsed once ([`Document::get`]).
+    named_for_a_value: RwLock<BTreeMap<u32, (u16, Object)>>,
     /// Where the file's own object headers are, built the first time an entry is disproved.
     ///
     /// Empty for every document whose table is right about every object it is asked for,
@@ -211,9 +218,11 @@ pub struct Document {
     scan_refused: OnceLock<NoRoom>,
     /// See [`Self::bytes_expanded`].
     bytes_expanded: std::sync::atomic::AtomicUsize,
+    /// See [`Self::bytes_parsed`].
+    bytes_parsed: std::sync::atomic::AtomicUsize,
     /// How far the reading of each object reaches, once something has asked. See
     /// [`Self::is_read_within`].
-    extents: OnceLock<BTreeMap<u32, usize>>,
+    extents: OnceLock<extents::Extents>,
     /// Which object numbers were found by their own header rather than through the table.
     ///
     /// Counted rather than merely handled, because a document that needed this is a document
@@ -478,10 +487,13 @@ impl Document {
             cache: RwLock::new(BTreeMap::new()),
             expanded_streams: RwLock::new(BTreeMap::new()),
             loading: RwLock::new(HashMap::new()),
+            streams_under_way: std::sync::atomic::AtomicUsize::new(0),
+            named_for_a_value: RwLock::new(BTreeMap::new()),
             headers: RwLock::new(None),
             damaged: RwLock::new(None),
             scan_refused: OnceLock::new(),
             bytes_expanded: std::sync::atomic::AtomicUsize::new(0),
+            bytes_parsed: std::sync::atomic::AtomicUsize::new(0),
             extents: OnceLock::new(),
             misfiled: RwLock::new(BTreeSet::new()),
             padded: RwLock::new(BTreeMap::new()),
@@ -888,7 +900,9 @@ mod tests {
         let id = ObjectId::new(3, 0);
         let first = document.get(id);
         let first = first.as_stream().expect("object 3 is a stream");
-        let (generation, late) = document.load(id).expect("object 3 loads again");
+        let (generation, late) = document
+            .load(id, Document::parse_at)
+            .expect("object 3 loads again");
         let late_stream = late.as_stream().expect("object 3 is a stream");
         assert!(
             !Arc::ptr_eq(first, late_stream),

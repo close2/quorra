@@ -233,7 +233,7 @@ impl Interpreter<'_> {
         }
         if subtype != b"Form" {
             self.note(Unsupported::Operator {
-                operator: format!("Do on /{label}"),
+                operator: format!("{}{label}", super::report::DO_ON),
             });
             return;
         }
@@ -256,7 +256,7 @@ impl Interpreter<'_> {
         let Some(data) = self.content_stream(stream, &format!("a form XObject /{label} (§8.10)"))
         else {
             self.note(Unsupported::Operator {
-                operator: format!("undecodable form /{label}"),
+                operator: format!("{}form /{label}", super::report::UNDECODABLE),
             });
             return;
         };

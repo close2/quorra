@@ -11585,6 +11585,76 @@ fn an_annotation_goes_where_it_is_drawn_in_the_region() {
     assert_eq!(listed(&out), 0, "the direct note stays");
 }
 
+/// **What the reader could not draw was not judged, and the report says so** (§12.5.6.23's "all
+/// content that can exist in a PDF document"). A stamp with `NoRotate` on a page turned by 90 is
+/// drawn beside its `/Rect`: a square clear of the region, and an image over it. Where the image
+/// does not decode it has no place in the list, and another reader may show it.
+#[test]
+fn an_annotation_drawn_in_part_does_not_stay_unsaid() {
+    let stamp = "<< /Type /Annot /Subtype /Stamp /F 16 /Rect [100 100 120 120] \
+                 /AP << /N 7 0 R >> >>";
+    let square = "0 0 4 4 re f ";
+    let appearance = |marks: &str| {
+        let drawn = format!("{square}{marks}");
+        format!(
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] \
+             /Resources << /XObject << /I 8 0 R >> >> /Length {} >>\nstream\n{drawn}\nendstream",
+            drawn.len()
+        )
+    };
+    let image = |filter: &str, data: &str| {
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray /Filter /{filter} /Length {} >>\nstream\n{data}\nendstream",
+            data.len()
+        )
+    };
+    let whole = image("ASCIIHexDecode", "00>");
+    let broken = image("JPXDecode", "no codestream");
+    // A form in the image's place that does not decode, which leaves as much out.
+    let broken_form = "<< /Type /XObject /Subtype /Form /BBox [0 0 1 1] /Filter /JPXDecode \
+                       /Length 13 >>\nstream\nno codestream\nendstream";
+    let paints = "q 6 0 0 6 13 13 cm /I Do Q";
+    // Turned about the upper-left corner of its `/Rect`, the stamp covers `[100 120 120 140]`: the
+    // square is in one corner of that and the image in the opposite one.
+    let corners = [
+        "101 121 102 122",
+        "101 138 102 139",
+        "118 121 119 122",
+        "118 138 119 139",
+    ];
+    let redacted = |over: &str, marks: &str, image: &str| {
+        let form = appearance(marks);
+        let (report, out) = redact(&annotated("/Rotate 90", over, stamp, "", &[&form, image]));
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        let is_named = report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("could not be drawn whole"));
+        (listed(&out) == 1, is_named)
+    };
+    let mut over_the_image = 0;
+    for over in corners {
+        let (stays, is_named) = redacted(over, paints, &whole);
+        assert!(!is_named, "{over}: every mark was judged");
+        let (stays_without, _) = redacted(over, "", &whole);
+        if !stays && stays_without {
+            over_the_image += 1;
+            for broken in [&broken, broken_form] {
+                assert_eq!(
+                    redacted(over, paints, broken),
+                    (true, true),
+                    "{over}: a mark is there and nobody knows where: {broken}"
+                );
+            }
+        }
+        // A keyword no table defines leaves nothing out.
+        let (stays, is_named) = redacted(over, "nonsense", &whole);
+        assert_eq!((stays, is_named), (stays_without, false), "{over}");
+    }
+    assert_eq!(over_the_image, 1, "one corner is the image's");
+}
+
 /// **An annotation nobody is shown is in the file all the same** (§12.5.6.23, "all content that can
 /// exist in a PDF document"). Its layer is off (§8.11.3.3), or a flag hides it (Table 167), and
 /// whoever turns either sees the marks in the region again.

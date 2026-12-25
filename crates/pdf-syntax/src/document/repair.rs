@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::objects::ParseAt;
 use super::{Document, read, write};
 use crate::file::NoRoom;
 use crate::object::{Object, ObjectId};
@@ -42,12 +43,12 @@ impl Document {
     ///
     /// One linear scan of the file, memoised, and only for a document that has already been
     /// found to be wrong about one of its objects. Two of the 974 corpus documents reach it.
-    pub(super) fn load_by_header(&self, id: ObjectId) -> Option<(u16, Object)> {
+    pub(super) fn load_by_header(&self, id: ObjectId, parse_at: ParseAt) -> Option<(u16, Object)> {
         let headers = self.object_headers();
         let Location::Offset(offset) = headers.location(id.number)? else {
             return None;
         };
-        let (found, object) = self.parse_at(offset)?;
+        let (found, object) = parse_at(self, offset)?;
         if found.number != id.number {
             return None;
         }

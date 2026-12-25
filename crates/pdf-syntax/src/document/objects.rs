@@ -1,6 +1,10 @@
 //! Object resolution: the trailer, the catalogue, one object by number, and one entry of a
 //! dictionary, each followed through §7.3.10's references and remembered once parsed.
 
+use std::collections::BTreeMap;
+use std::sync::atomic::Ordering;
+
+use super::object_streams::StreamUnderWay;
 use super::{Document, MAX_REFERENCE_DEPTH, read, write};
 use crate::error::{SyntaxError, SyntaxResult};
 use crate::object::{Dictionary, Name, Object, ObjectId};
@@ -22,8 +26,12 @@ enum Held {
     Unread,
 }
 
-/// The cut of a chain of references, or of nested loads, given up at `at`.
-fn chain_cut(at: ObjectId) -> repair::Cut {
+/// How the object at an offset is read: whole ([`Document::parse_at`]), or for its value
+/// ([`Document::parse_value_at`]).
+pub(super) type ParseAt = fn(&Document, usize) -> Option<(ObjectId, Object)>;
+
+/// The cut of a chain of references, or of object streams that need each other, given up at `at`.
+pub(super) fn chain_cut(at: ObjectId) -> repair::Cut {
     // not a repair: this reader's own bound, widened to be reported.
     let limit = u64::try_from(MAX_REFERENCE_DEPTH).unwrap_or(u64::MAX);
     repair::Cut {
@@ -75,29 +83,47 @@ impl Document {
     /// non-existent object *is* null. A missing object is therefore ordinary, not
     /// exceptional, and forcing every caller to handle a `Result` for it would bury the
     /// cases that matter.
+    ///
+    /// # One value, whichever object was asked for first
+    ///
+    /// Reading an object can need others: an indirect `/Length`, an indirect `/Filter`, or the
+    /// object stream a compressed object lives in. A file may point any of those at the object
+    /// being read, so an answer given while another object is read must not depend on which one
+    /// that is (ADR 10090):
+    ///
+    /// - an object at an offset is read for its value and leads to no other
+    ///   (`parse_value_at`), since the one kind that would, a stream, is no length, name
+    ///   or parameter whatever it holds;
+    /// - a compressed object is `expand_object_stream`'s to answer, or to withhold.
     #[must_use]
     pub fn get(&self, id: ObjectId) -> Object {
-        if let Some((generation, cached)) = read(&self.cache).get(&id.number) {
+        if self.streams_under_way.load(Ordering::Relaxed) > 0
+            && let Some(answer) = self.member_needed_by_a_stream(id)
+        {
+            return answer;
+        }
+        if let Some((generation, cached)) = read(&self.cache).get(&id.number)
+            && (!matches!(cached, Object::Null) || !self.is_reading())
+        {
             return defined_at(*generation, id, cached.clone());
         }
 
-        // Loading an object can need other objects: an indirect `/Length`, an indirect
-        // `/Filter`, or the object stream a compressed object lives in. A file may point
-        // any of those at the object being loaded, and the resulting recursion is bounded
-        // by nothing in the parser, so it is bounded here. Null is what §7.3.10 gives a
-        // reference that resolves to nothing, which is what a cycle amounts to.
-        match self.begin_loading(id.number) {
-            Loading::Begun => {}
-            Loading::Cycle => {
-                self.record_repair(&repair::REFERENCE_CYCLE, Site::Object(id));
-                return Object::Null;
-            }
-            Loading::TooDeep => {
-                self.record_cut(chain_cut(id));
-                return Object::Null;
-            }
+        let loading = self.begin_loading(id.number);
+        let is_whole = loading == Loading::Begun;
+        let parse_at: ParseAt = if is_whole {
+            Self::parse_at
+        } else {
+            Self::parse_value_at
+        };
+        if loading == Loading::Cycle {
+            self.record_repair(&repair::REFERENCE_CYCLE, Site::Object(id));
         }
-        let (generation, object) = self.load(id).unwrap_or_else(|| {
+        if !is_whole
+            && let Some((generation, named)) = read(&self.named_for_a_value).get(&id.number)
+        {
+            return defined_at(*generation, id, named.clone());
+        }
+        let (generation, object) = self.load(id, parse_at).unwrap_or_else(|| {
             // An object the table places at an offset and this reader could not load there or by
             // its header is an object that exists and is damaged; a number the table does not
             // name is §7.3.10's undefined object, whose null is not a repair. A compressed
@@ -107,7 +133,15 @@ impl Document {
             }
             (id.generation, Object::Null)
         });
-        self.end_loading(id.number);
+        if is_whole {
+            self.end_loading(id.number);
+        } else if matches!(object, Object::Stream(_) | Object::Null) {
+            // A stream without its data is not what the cache may answer. A null is kept here as
+            // well: asked for itself, an object that is null for a value is null too, and the
+            // reverse does not hold of a stream past this reader's bound on one.
+            write(&self.named_for_a_value).insert(id.number, (generation, object.clone()));
+            return defined_at(generation, id, object);
+        }
 
         let (generation, object) = self.keep(id.number, generation, object);
         defined_at(generation, id, object)
@@ -162,38 +196,43 @@ impl Document {
         ObjectId::new(number, self.generation_of(number))
     }
 
-    /// Records that this thread has begun loading `number`, or reports a cycle or a chain of
-    /// loads past the bound.
+    /// Drops every object kept, in each of the places one is kept, where what they were read with
+    /// has changed: the table, or the key.
+    pub(super) fn forget_what_was_read(&self) {
+        write(&self.cache).clear();
+        write(&self.named_for_a_value).clear();
+        write(&self.expanded_streams).clear();
+    }
+
+    /// Whether this thread is reading an object or an object stream, so that what it asks for is
+    /// another's value.
+    fn is_reading(&self) -> bool {
+        read(&self.loading).contains_key(&std::thread::current().id())
+    }
+
+    /// Records that this thread has begun loading `number`, or says that it is reading another
+    /// object already, or this one.
     ///
-    /// # Why the set's length is a bound
-    ///
-    /// The set holds the objects this thread is loading *now*, each inside the load of the one
-    /// before, so its length is how deep the loads are nested. §7.3.8.2 lets a stream's `/Length`
-    /// be an indirect object, and that object may be a stream whose `/Length` is indirect in
-    /// turn; nothing in a file ends such a chain, and each link is several frames of this call
-    /// stack. [`MAX_REFERENCE_DEPTH`], the bound a chain of references meets in [`Self::resolve`],
-    /// is the bound here as well, so twenty thousand chained streams end in §7.3.10's null and a
-    /// repair rather than in an overflowed stack (review 2490, N01; ADR 4329).
-    ///
-    /// # Why the set is per thread
+    /// # Why the record is per thread
     ///
     /// It is a guard on the *call stack*, not on the document: `get` is re-entrant because
     /// loading an object can need an indirect `/Length`, an indirect `/Filter` or the object
     /// stream it lives in, and a file may point any of those back at the object being loaded.
-    /// A set shared between threads would answer §7.3.10's null to a second thread merely
-    /// because a first happened to be reading the same object — a wrong answer produced by
-    /// timing, which is the one kind this program must not have. Two threads loading one
-    /// object duplicate the parse instead, and the cache makes that the last time.
+    /// A record shared between threads would read an object for its value alone, for a second
+    /// thread that wants all of it, merely because a first happened to be reading — a wrong answer
+    /// produced by timing, which is the one kind this program must not have. Two threads loading
+    /// one object duplicate the parse instead, and the cache makes that the last time.
     pub(super) fn begin_loading(&self, number: u32) -> Loading {
         let mut loading = write(&self.loading);
-        let numbers = loading.entry(std::thread::current().id()).or_default();
-        if numbers.contains(&number) {
-            Loading::Cycle
-        } else if numbers.len() >= MAX_REFERENCE_DEPTH {
-            Loading::TooDeep
-        } else {
-            numbers.insert(number);
-            Loading::Begun
+        let reading = loading.entry(std::thread::current().id()).or_default();
+        match reading.object {
+            Some(object) if object == number => Loading::Cycle,
+            Some(_) => Loading::ForAnother,
+            None if !reading.streams.is_empty() => Loading::ForAnother,
+            None => {
+                reading.object = Some(number);
+                Loading::Begun
+            }
         }
     }
 
@@ -204,9 +243,11 @@ impl Document {
     pub(super) fn end_loading(&self, number: u32) {
         let mut loading = write(&self.loading);
         let thread = std::thread::current().id();
-        if let Some(numbers) = loading.get_mut(&thread) {
-            numbers.remove(&number);
-            if numbers.is_empty() {
+        if let Some(reading) = loading.get_mut(&thread) {
+            if reading.object == Some(number) {
+                reading.object = None;
+            }
+            if reading.is_over() {
                 loading.remove(&thread);
             }
         }
@@ -388,7 +429,9 @@ impl Document {
     /// An object at an offset is defined at the generation its own header states; a compressed
     /// object at zero, because ISO 32000-2 §7.5.7 says "The generation number of an object
     /// stream and of any compressed object shall be zero".
-    pub(super) fn load(&self, id: ObjectId) -> Option<(u16, Object)> {
+    ///
+    /// `parse_at` reads an object that stands at an offset.
+    pub(super) fn load(&self, id: ObjectId, parse_at: ParseAt) -> Option<(u16, Object)> {
         let Some(location) = self.xref.location(id.number) else {
             // The table's own header said an entry for this number was there and the entry
             // itself was not read, so nothing has said the number names nothing — which is
@@ -398,7 +441,7 @@ impl Document {
             return self
                 .xref
                 .declared_and_unread(id.number)
-                .then(|| self.load_by_header(id))
+                .then(|| self.load_by_header(id, parse_at))
                 .flatten();
         };
         match location {
@@ -407,11 +450,11 @@ impl Document {
                 // another object's contents under this number would corrupt the document
                 // graph silently, so what is at the offset is used only when it says it is
                 // this object — and where it does not, the file's own headers are asked.
-                match self.parse_at(offset) {
+                match parse_at(self, offset) {
                     Some((found, object)) if found.number == id.number => {
                         Some((found.generation, object))
                     }
-                    _ => self.load_by_header(id),
+                    _ => self.load_by_header(id, parse_at),
                 }
             }
             Location::InStream { stream, .. } => {
@@ -423,19 +466,28 @@ impl Document {
                     self.record_repair(&repair::OBJECT_STREAM_UNREADABLE, Site::Object(id));
                     return None;
                 };
-                // A member is found by the number the stream's own header pairs with it, and
-                // the entry's index is not consulted. Where the stream holds no member of this
-                // number the entry pointed at the wrong stream, and handing back the member at
-                // that index would put another object's value under this number — the silent
-                // substitution the offset branch above refuses — so the answer is no object,
-                // which §7.3.10 reads as null (ADR 3250).
-                let member = expanded.get(&id.number).cloned().map(|object| (0, object));
-                if member.is_none() {
-                    self.record_repair(&repair::COMPRESSED_OBJECT_ABSENT, Site::Object(id));
-                }
-                member
+                self.member_of(&expanded, id).map(|object| (0, object))
             }
         }
+    }
+
+    /// The member `id` names among an object stream's `objects`.
+    ///
+    /// A member is found by the number the stream's own header pairs with it, and the entry's index
+    /// is not consulted. Where the stream holds no member of this number the entry pointed at the
+    /// wrong stream, and handing back the member at that index would put another object's value
+    /// under this number — the silent substitution [`Self::load`]'s offset branch refuses — so the
+    /// answer is no object, which §7.3.10 reads as null (ADR 3250).
+    pub(super) fn member_of(
+        &self,
+        objects: &BTreeMap<u32, Object>,
+        id: ObjectId,
+    ) -> Option<Object> {
+        let member = objects.get(&id.number).cloned();
+        if member.is_none() {
+            self.record_repair(&repair::COMPRESSED_OBJECT_ABSENT, Site::Object(id));
+        }
+        member
     }
 }
 
@@ -448,7 +500,7 @@ impl Document {
 /// > processor; it shall be treated as a reference to the null object.
 ///
 /// So a reference naming a defined number at another generation is a reference to null.
-fn defined_at(generation: u16, id: ObjectId, object: Object) -> Object {
+pub(super) fn defined_at(generation: u16, id: ObjectId, object: Object) -> Object {
     // not a repair: ISO 32000-2 §7.3.10, a reference at another generation names an undefined
     // object, and that object's value is null.
     if generation == id.generation {
@@ -465,6 +517,26 @@ pub(super) enum Loading {
     Begun,
     /// This thread is already loading it: its loading refers back to itself.
     Cycle,
-    /// This thread is already [`MAX_REFERENCE_DEPTH`] loads deep.
-    TooDeep,
+    /// This thread is reading something else, which this object is asked for.
+    ForAnother,
+}
+
+/// What one thread is reading.
+#[derive(Debug, Default)]
+pub(super) struct Reading {
+    /// The object it is loading for its own sake. One, since what that asks for is read for its
+    /// value.
+    pub(super) object: Option<u32>,
+    /// The object streams it is reading, each needed by the one before it.
+    pub(super) streams: Vec<StreamUnderWay>,
+    /// Whether the first of [`Self::streams`] turned out to need more of them than are followed.
+    /// What the others came to so far is then no answer and is not kept.
+    pub(super) is_given_up: bool,
+}
+
+impl Reading {
+    /// Whether the thread is reading nothing.
+    pub(super) fn is_over(&self) -> bool {
+        self.object.is_none() && self.streams.is_empty()
+    }
 }

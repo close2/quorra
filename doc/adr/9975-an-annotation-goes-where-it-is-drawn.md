@@ -1,5 +1,8 @@
 # 9975 — An annotation goes with the region it is drawn in
 
+> **Amended by ADR 10094**: an annotation the reader did not draw whole, not only one that drew
+> nothing at all, is named in the report where the annotation stays.
+
 Status: accepted. Session 3273. Review 3272 findings C13 and C16. Clauses: ISO 32000-2 §12.5.3 Table 167, §12.5.6.4, §12.5.6.6 to §12.5.6.13,
 §12.5.6.23. Amends ADR 3725.
 

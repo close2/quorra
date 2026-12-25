@@ -137,6 +137,9 @@ pub struct Parser<'a> {
     short_of_data: bool,
     /// Whether the object [`Self::short_of_data`] asked about turned out to be a stream.
     stopped_at_data: bool,
+    /// The bytes read past the cursor: where a stated `/Length` ends, to see whether `endstream`
+    /// stands there, and the data of a stream refused for its length.
+    checked: usize,
 }
 
 /// The whole file and its `endstream` keywords, for a parser whose tokens are read over a stretch
@@ -204,6 +207,7 @@ impl<'a> Parser<'a> {
             delimiting: None,
             short_of_data: false,
             stopped_at_data: false,
+            checked: 0,
         }
     }
 
@@ -220,6 +224,7 @@ impl<'a> Parser<'a> {
             delimiting: None,
             short_of_data: false,
             stopped_at_data: false,
+            checked: 0,
         }
     }
 
@@ -276,6 +281,18 @@ impl<'a> Parser<'a> {
     #[must_use]
     pub fn examined(&self) -> usize {
         self.lexer.examined()
+    }
+
+    /// How many bytes this parser has read, for a caller that holds what a file's objects cost it to
+    /// the file's size: as far as the tokens went, and beside that what was read past them.
+    ///
+    /// Not as far as the cursor stands: `0 (` is an integer and a look-ahead over a string that may
+    /// run to the end of the file, taken back once it is no reference.
+    ///
+    /// [`Self::examined`] is how far the parse *looked*, and a `/Length` of a gigabyte looks that
+    /// far without reading what lies between.
+    pub(crate) fn bytes_read(&self) -> usize {
+        self.lexer.furthest().saturating_add(self.checked)
     }
 
     /// Returns the limits in force.
@@ -701,11 +718,17 @@ impl<'a> Parser<'a> {
         // search note how far they looked, because over a *window* of a longer file (ADR 0809)
         // a stated end past the window's end is a question the window cannot answer — the
         // note is what has the window grown to where it can, and over a whole file it is moot.
-        let confirmed = |from: usize, lexer: &mut Lexer<'a>| {
+        let mut checked = 0usize;
+        let mut confirmed = |from: usize, lexer: &mut Lexer<'a>| {
             declared.and_then(|length| {
                 let stated_end = from.saturating_add(length);
                 let (follows, looked) = follows(stated_end);
                 lexer.note_examined(looked);
+                checked = checked.saturating_add(
+                    looked
+                        .min(input.len())
+                        .saturating_sub(stated_end.min(input.len())),
+                );
                 (stated_end <= input.len() && follows).then_some(stated_end)
             })
         };
@@ -721,6 +744,7 @@ impl<'a> Parser<'a> {
                 skipped = 0;
             }
         }
+        self.checked = self.checked.saturating_add(checked);
         self.stream_keyword_padding = (skipped > 0).then_some(KeywordPadding {
             keyword_end,
             bytes: skipped,
@@ -756,6 +780,8 @@ impl<'a> Parser<'a> {
 
         let length = end.saturating_sub(start);
         if length > self.limits.max_stream_len {
+            // The cursor stays at the keyword, and the data was read past it all the same.
+            self.checked = self.checked.saturating_add(length);
             return Err(SyntaxError::LimitExceeded {
                 at: start,
                 limit: "max_stream_len",
@@ -768,19 +794,11 @@ impl<'a> Parser<'a> {
         self.stream_data_at = Some(start);
         self.lexer.seek(end);
 
-        // Consume `endstream` if present. Its absence is not fatal: the data has already
-        // been delimited, and rejecting the object would lose a page over a missing
-        // keyword.
-        let rewind = self.lexer.position();
-        if self.lexer.next_token() != Some(Token::Keyword(b"endstream")) {
-            self.lexer.seek(rewind);
-            if end < input.len() {
-                self.lexer.note(&repair::ENDSTREAM_MISSING, end);
-            }
-        }
+        self.read_endstream(end, input.len());
 
         // A view of the caller's buffer where the input is one of its ranges, so that k streams
-        // whose extents overlap hold the overlap once (review 2490's N12); a copy otherwise.
+        // whose extents overlap hold the overlap once (review 2490's N12).
+        // not a repair: a copy of the same bytes otherwise.
         let data = self
             .shared
             .as_ref()
@@ -807,26 +825,47 @@ impl<'a> Parser<'a> {
         Ok((id, object))
     }
 
-    /// [`Self::parse_indirect_object`] for a reader that wants no stream: `None` where the object
-    /// is a stream, read only as far as its `stream` keyword, so that its data is neither searched
-    /// for its end nor held (review 2490's N04, ADR 5606).
+    /// [`Self::parse_indirect_object`] for a reader that wants no stream's data: a stream is read
+    /// only as far as its `stream` keyword and answered as one that holds nothing, so that its data
+    /// is neither searched for its end nor held (review 2490's N04, ADR 5606).
     ///
     /// For a pass over every object that looks for dictionaries — the embedded-file scan, which
     /// wants Table 43's file specifications and their `/EF` and `/RF`, all of them dictionaries
-    /// and arrays.
+    /// and arrays — and for an object that another names for its value (ADR 10090).
     pub(crate) fn parse_indirect_object_short_of_data(
         &mut self,
-    ) -> SyntaxResult<Option<(ObjectId, Object)>> {
+    ) -> SyntaxResult<(ObjectId, Object)> {
         let id = self.parse_object_header()?;
         self.short_of_data = true;
         let object = self.parse_object();
         self.short_of_data = false;
         let object = object?;
         if std::mem::take(&mut self.stopped_at_data) {
-            return Ok(None);
+            let Object::Dictionary(dict) = object else {
+                return Ok((id, object));
+            };
+            let stream = Stream {
+                dict,
+                data: SharedBytes::default(),
+                decryption_failed: false,
+            };
+            return Ok((id, Object::Stream(Arc::new(stream))));
         }
         self.read_endobj();
-        Ok(Some((id, object)))
+        Ok((id, object))
+    }
+
+    /// Consumes the `endstream` at `end`, in an input of `length` bytes, where there is one. Its
+    /// absence is not fatal: the data has already been delimited, and rejecting the object would
+    /// lose a page over a missing keyword.
+    fn read_endstream(&mut self, end: usize, length: usize) {
+        let rewind = self.lexer.position();
+        if self.lexer.next_token() != Some(Token::Keyword(b"endstream")) {
+            self.lexer.seek(rewind);
+            if end < length {
+                self.lexer.note(&repair::ENDSTREAM_MISSING, end);
+            }
+        }
     }
 
     /// Reads the `endobj` that closes an indirect object, recording its absence.

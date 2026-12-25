@@ -558,7 +558,8 @@ pub(crate) fn run(
                         page: Some(index.saturating_add(1)),
                         detail: format!(
                             "§12.5.6.23: {} annotation(s) clear of every region by their /Rect \
-                             could not be drawn, so whether their marks lie in one was not judged",
+                             could not be drawn whole, so whether what is missing lies in one was \
+                             not judged",
                             removed.undrawn
                         ),
                     });

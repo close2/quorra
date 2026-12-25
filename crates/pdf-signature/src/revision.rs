@@ -208,8 +208,8 @@ pub enum NotComparable {
     /// What an object of one of the two states reads as is not one answer: it is loaded through a
     /// reference to itself, or past one of this reader's bounds, or its stream lies inside others.
     ///
-    /// What the page then shows depends on what was read before it, and what this comparison read
-    /// need not be that (ADR 9959).
+    /// What another program shows of it, or this one once a bound is spent, need not be what this
+    /// comparison read (ADRs 9959 and 10091).
     #[error(
         "an object of the signed or the current document reads differently by what is read before it"
     )]
@@ -993,6 +993,21 @@ impl Comparison {
     ///
     /// [`NotComparable`], one variant per way the two states cannot be put beside each other.
     pub fn of(signature: &Signature, current: &Document) -> Result<Self, NotComparable> {
+        let compared = Self::through(signature, current);
+        // What the document at hand has met may be what a window or an earlier comparison asked it
+        // for, and nothing this one rests on. One that has read nothing then says.
+        if matches!(compared, Err(NotComparable::NotReadOneWay))
+            && !reading::has_one_answer(current)
+            && let Ok(unread) = current.open_revision(current.bytes().clone())
+        {
+            steps::open();
+            return Self::through(signature, &unread);
+        }
+        compared
+    }
+
+    /// [`Self::of`], `current` being asked at the end whether what it answered is the one answer.
+    fn through(signature: &Signature, current: &Document) -> Result<Self, NotComparable> {
         let boundary = boundary(signature, current)?;
         match signature.signed_end(current.bytes()) {
             SignedEnd::AtAnEndOfFileMarker => {}
@@ -1044,9 +1059,18 @@ impl Comparison {
         subjects.cut |= !all_read;
         let mut form = form_objects(current);
         form.extend(form_objects(&signed));
+        let inherited = inherited_from(&signed, current, &touched);
+        let defaults = Defaults::of(&signed, current, subjects.fields(), &classified.changed);
+        // Everything has been read. Where nothing was appended there is one state, whatever it says.
+        let is_one_state = current.bytes().len() <= boundary;
+        let is_read_one_way =
+            !classified.is_doubtful && [&signed, current].into_iter().all(reading::has_one_answer);
+        if !is_one_state && !is_read_one_way {
+            return Err(NotComparable::NotReadOneWay);
+        }
         Ok(Self {
-            inherited: inherited_from(&signed, current, &touched),
-            defaults: Defaults::of(&signed, current, subjects.fields(), &classified.changed),
+            inherited,
+            defaults,
             material: classified.material,
             signed,
             end,
@@ -1640,6 +1664,8 @@ struct Classified {
     of_the_form: BTreeSet<u32>,
     /// [`Reached::written_in_a_page`].
     written_in_a_page: bool,
+    /// [`Reached::is_doubtful`].
+    is_doubtful: bool,
 }
 
 /// The document timestamps of §12.8.5 that the updates added, by object number.
@@ -2079,6 +2105,7 @@ fn classify(
             .map(|(number, _)| *number)
             .collect(),
         written_in_a_page: evidence.reached.written_in_a_page,
+        is_doubtful: evidence.reached.is_doubtful,
         of_the_form: evidence.reached.of_the_form,
     }
 }

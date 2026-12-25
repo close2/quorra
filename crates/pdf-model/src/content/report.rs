@@ -641,6 +641,27 @@ pub enum Unsupported {
 /// The sentence an [`Unsupported::Operator`] carries for a text object its stream ended inside.
 pub(super) const TEXT_OBJECT_LEFT_OPEN: &str = "BT without ET";
 
+/// What precedes the name in the sentence an [`Unsupported::Operator`] carries for a content stream
+/// that does not decode at all.
+pub(super) const UNDECODABLE: &str = "undecodable ";
+
+/// What precedes the resource name in the sentence an [`Unsupported::Operator`] carries for a `Do` on
+/// an external object of a subtype this reader does not draw.
+pub(super) const DO_ON: &str = "Do on /";
+
+/// The sentence an [`Unsupported::Operator`] carries for a stream that ended inside marked content
+/// that hides.
+pub(super) const HIDING_LEFT_OPEN: &str = "BDC without EMC";
+
+/// Whether `operator`, what an [`Unsupported::Operator`] carries, says that content the file names or
+/// states is not in the drawing, rather than that a keyword or an operand asks for nothing.
+///
+/// Beside the sentences it reads, so that one changed here is changed for its reader too.
+#[must_use]
+pub fn leaves_content_out(operator: &str) -> bool {
+    operator.starts_with(UNDECODABLE) || operator.starts_with(DO_ON) || operator == HIDING_LEFT_OPEN
+}
+
 /// The sentence an [`Unsupported::Operator`] carries for a `Do` whose operand is not a name.
 pub(super) const DO_WITHOUT_A_NAME: &str = "Do with no name operand";
 

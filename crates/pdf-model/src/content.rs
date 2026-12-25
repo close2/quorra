@@ -83,7 +83,7 @@ pub use list_budget::{ListBound, MAX_LIST_BYTES};
 pub use report::{
     AfterDrawing, AnnotationMarks, ArtifactSource, ArtifactSpan, ContentStream, DamagedStream,
     FormEntryRefusal, Interpretation, MarkedSpan, ObjectItem, ObjectSpan, Placed, Presence,
-    Shortfall, StreamSyntaxFault, UnnamedCodes, Unsupported, named_sequences,
+    Shortfall, StreamSyntaxFault, UnnamedCodes, Unsupported, leaves_content_out, named_sequences,
 };
 pub use resident::{RESIDENT_BYTES, RESIDENT_HEADROOM, ResidentLines};
 pub use survey::Survey;

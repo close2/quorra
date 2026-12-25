@@ -15,11 +15,17 @@
 //!
 //! What goes with an annotation is also what is looked for elsewhere in the file: the words it was
 //! drawn in, its `/Contents` and `/RC`, and the text a choice field showed for its value.
+//!
+//! What the reader could not draw has no place to judge. An annotation that stays with such a mark
+//! in it is counted, for the report to say so (ADR 10094).
 
 use std::collections::HashSet;
 
 use pdf_model::Page;
-use pdf_model::content::{FontCache, Interpretation, base_transform, interpret_with_fonts};
+use pdf_model::content::{
+    FontCache, Interpretation, Unsupported, base_transform, interpret_with_fonts,
+    leaves_content_out,
+};
 use pdf_model::view::ViewState;
 use pdf_render::geom::Rect;
 use pdf_render::{Command, DisplayList, Transform, marked_bounds};
@@ -37,7 +43,8 @@ pub(super) struct Taken {
     pub(super) direct: HashSet<usize>,
     /// The words they were drawn in or state, a trimmed line each.
     pub(super) words: Vec<String>,
-    /// How many that stay the reader could not draw, so that only their `/Rect` was judged.
+    /// How many that stay the reader did not draw whole, so that a mark of theirs was judged by
+    /// their `/Rect` alone.
     pub(super) undrawn: usize,
 }
 
@@ -104,9 +111,12 @@ pub(super) fn taken(
                 marks_meet(list, list.commands(), &regions)
             });
         if !is_taken {
-            let is_undrawn = drawn.iter().all(|drawn| {
-                drawn.display_list.commands().is_empty() && !drawn.unsupported.is_empty()
-            });
+            let is_undrawn = drawn
+                .iter()
+                .any(|drawn| drawn.unsupported.iter().any(leaves_a_mark_out))
+                || drawn.iter().all(|drawn| {
+                    drawn.display_list.commands().is_empty() && !drawn.unsupported.is_empty()
+                });
             taken.undrawn = taken.undrawn.saturating_add(usize::from(is_undrawn));
             continue;
         }
@@ -123,6 +133,58 @@ pub(super) fn taken(
     taken.words.sort();
     taken.words.dedup();
     taken
+}
+
+/// Whether `note` says that something the file has drawn is missing from the list, rather than
+/// there in another colour or grouping, or no mark at all.
+///
+/// Every kind is written out, so that one added later is decided here.
+fn leaves_a_mark_out(note: &Unsupported) -> bool {
+    match note {
+        Unsupported::Text { .. }
+        | Unsupported::Image { .. }
+        | Unsupported::MalformedInlineImage { .. }
+        | Unsupported::Shading { .. }
+        | Unsupported::MalformedMesh { .. }
+        | Unsupported::Font { .. }
+        | Unsupported::Content { .. }
+        | Unsupported::DamagedContentStream { .. }
+        | Unsupported::Annotation { .. }
+        | Unsupported::NoninvertibleMatrix { .. }
+        | Unsupported::UndefinedCurrentPoint { .. }
+        | Unsupported::OperandShortfall { .. }
+        | Unsupported::LimitReached { .. }
+        | Unsupported::FormEntryAllowance(_)
+        | Unsupported::NestingCycle { .. }
+        | Unsupported::ListBytes { .. }
+        | Unsupported::ResidentBytes { .. } => true,
+        // Of what a stream names and its resources do not define, a graphics state is no mark.
+        Unsupported::MissingResource { category, .. } => *category != "ExtGState",
+        // A keyword no table defines draws nothing in any reader. A form that does not decode is
+        // told by the same kind, and does.
+        Unsupported::Operator { operator } => leaves_content_out(operator),
+        // Drawn where the file has it, in another colour, grouping or shape of its own.
+        Unsupported::ColourSpace { .. }
+        | Unsupported::ShadingBackground { .. }
+        | Unsupported::AppearanceRepaired { .. }
+        | Unsupported::Guidelines { .. }
+        | Unsupported::TextKnockout { .. }
+        | Unsupported::CompositedInParts { .. }
+        | Unsupported::Overprint { .. }
+        | Unsupported::SoftMask { .. }
+        | Unsupported::TransparencyGroup { .. }
+        | Unsupported::OptionalContent { .. }
+        | Unsupported::MediaBox { .. }
+        | Unsupported::PageDictionary { .. }
+        | Unsupported::ColourOperands { .. }
+        | Unsupported::PatternOperands { .. }
+        | Unsupported::ReferenceXObject { .. }
+        | Unsupported::SpotColourantsWithoutAPlane { .. }
+        | Unsupported::SeparationGivenUp { .. }
+        | Unsupported::UnreadableBlackGeneration { .. }
+        | Unsupported::UnknownBlendMode { .. }
+        | Unsupported::FunctionEvaluation { .. } => false,
+    }
 }
 
 /// Every optional content group the document states (§8.11.4.2, Table 98's `/OCGs`).

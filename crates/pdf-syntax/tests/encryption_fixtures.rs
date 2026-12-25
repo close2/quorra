@@ -1779,3 +1779,67 @@ fn a_deep_direct_nest_under_the_encryption_dictionary_is_carried_whole() {
     }
     assert_eq!(value.as_integer(), Some(7));
 }
+
+/// **What was read before the key is not what is read after it** (§7.5.7 has an object stream
+/// encrypted as a whole). The trailer's `/ID` is a stream here, so it is no identifier, and its
+/// `/Length` is a member of an object stream that is ciphertext while the key is worked out: null
+/// then, and the integer the file states from there on, whether or not the integer is asked for
+/// first.
+#[test]
+fn a_length_read_before_the_key_is_read_again_after_it() {
+    use std::fmt::Write as _;
+
+    let owner = owner_entry(OWNER, "", REVISION_3);
+    let key = file_key_identified("", &owner, REVISION_3, b"");
+    let dictionary = format!(
+        "<< /Filter /Standard /V 2 /R 3 /Length 128 /O {} /U {} /P {} >>",
+        hex_string(&owner),
+        hex_string(&user_entry_identified(&key, REVISION_3, b"")),
+        REVISION_3.flags,
+    );
+    let data = b"ab endstream cd";
+    let mut identifier = b"<< /Length 6 0 R >>\nstream\n".to_vec();
+    identifier.extend_from_slice(data);
+    identifier.extend_from_slice(b"\nendstream");
+    let objects = [
+        b"<< /Type /Catalog >>".to_vec(),
+        dictionary.into_bytes(),
+        identifier,
+        stream(
+            &encrypt(Method::Rc4, &key, 4, b"6 0 15 "),
+            "/Type /ObjStm /N 1 /First 4",
+        ),
+    ];
+    let mut bytes = b"%PDF-1.7\n".to_vec();
+    let mut entries = String::new();
+    for (index, body) in objects.iter().enumerate() {
+        let _ = write!(entries, "01{:08x}00", bytes.len());
+        bytes.extend_from_slice(format!("{} 0 obj\n", index + 1).as_bytes());
+        bytes.extend_from_slice(body);
+        bytes.extend_from_slice(b"\nendobj\n");
+    }
+    entries.push_str("020000000400>");
+    let table = bytes.len();
+    bytes.extend_from_slice(b"7 0 obj\n");
+    bytes.extend_from_slice(&stream(
+        entries.as_bytes(),
+        "/Type /XRef /Size 8 /Root 1 0 R /Encrypt 2 0 R /ID 3 0 R /W [1 4 1] /Index [1 4 6 1] \
+         /Filter /ASCIIHexDecode",
+    ));
+    bytes.extend_from_slice(format!("\nendobj\nstartxref\n{table}\n%%EOF\n").as_bytes());
+
+    for asked in [&[][..], &[6]] {
+        let document = open(&bytes, "").expect("the empty password opens it");
+        for &number in asked {
+            assert_eq!(
+                document
+                    .get(pdf_syntax::ObjectId::new(number, 0))
+                    .as_integer(),
+                Some(15)
+            );
+        }
+        let read = document.get(pdf_syntax::ObjectId::new(3, 0));
+        let length = read.as_stream().map(|stream| stream.data.len());
+        assert_eq!(length, Some(data.len()), "after {asked:?}");
+    }
+}

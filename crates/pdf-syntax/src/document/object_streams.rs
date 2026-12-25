@@ -2,9 +2,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use super::{CompressedRecovery, Document, RECOVERY_DECODE_BUDGET, read, write};
-use crate::object::Object;
+use super::extents::refers_to_nothing_read;
+use super::objects::{chain_cut, defined_at};
+use super::{
+    CompressedRecovery, Document, MAX_REFERENCE_DEPTH, RECOVERY_DECODE_BUDGET, read, write,
+};
+use crate::object::{Object, ObjectId};
 use crate::parser::Parser;
 use crate::repair::{self, Site};
 use crate::xref::Location;
@@ -81,6 +86,50 @@ pub(super) enum ExpansionFailure {
 /// What one object stream number came to: its objects, or why there are none.
 pub(super) type Expansion = Result<Arc<BTreeMap<u32, Object>>, ExpansionFailure>;
 
+/// How many object streams reading one takes, itself among them, or that none may be read for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Needs {
+    /// It and the streams it needs, those that they need, and so on: the longest such row.
+    Streams(usize),
+    /// It needs itself, or a stream that does, and what its dictionary names in an object stream is
+    /// read as null.
+    Itself,
+    /// It needs more streams than are followed, and is read as one that needs itself is.
+    TooMany,
+}
+
+/// An object stream that has been read, as the document keeps it.
+#[derive(Debug, Clone)]
+pub(super) struct Kept {
+    /// What it came to.
+    objects: Expansion,
+    /// What it took to read it.
+    needs: Needs,
+}
+
+/// An object stream one thread is reading now.
+#[derive(Debug)]
+pub(super) struct StreamUnderWay {
+    /// Its object number.
+    number: u32,
+    /// What it needs, as far as its reading has come.
+    needs: Needs,
+    /// Whether it is read a second time, with nothing read out of an object stream for it.
+    is_read_alone: bool,
+}
+
+/// An object stream decoded, with the entries of Table 16 that say where its members stand.
+struct Decoded {
+    /// Its identifier, which its repairs are recorded under.
+    id: ObjectId,
+    /// Its data, and whether that stops short.
+    data: crate::filter::Decoded,
+    /// Table 16's `/N`, zero where it states no integer.
+    count: i64,
+    /// Table 16's `/First`.
+    first: usize,
+}
+
 impl Document {
     /// The bytes this document's object streams came to when they were decoded for their members,
     /// each counted when it is.
@@ -89,63 +138,318 @@ impl Document {
     /// objects of a file held decoded has come to more than a caller means to hold.
     #[must_use]
     pub fn bytes_expanded(&self) -> usize {
-        self.bytes_expanded
-            .load(std::sync::atomic::Ordering::Relaxed)
+        self.bytes_expanded.load(Ordering::Relaxed)
     }
 
     /// Expands an object stream into its contained objects.
     ///
     /// `None` where the stream holds no object any entry can reach; a failure past the table's
     /// location is remembered as its [`ExpansionFailure`], so it is reached once.
+    ///
+    /// # A stream that needs itself
+    ///
+    /// An object stream's dictionary may name members of other object streams: ISO 32000-2 §7.5.7
+    /// forbids it of the `/Length` alone. Where such a member stands in the stream itself, or in one
+    /// that needs this one in turn, no reading of either is first, and which value each member
+    /// had would be a matter of which was asked for before the other. So **a stream that needs
+    /// itself, or needs one that does, is read with null for everything its dictionary names in
+    /// an object stream**, which is what §7.3.10 gives a reference that leads to no object, and
+    /// every other stream with the values the file states. Whether a stream is one of those is a
+    /// fact about the file, so its members read one way (ADR 10090).
+    ///
+    /// A stream that needs a row of more than [`MAX_REFERENCE_DEPTH`] streams, itself counted, is
+    /// read so too, and the bound recorded.
     pub(super) fn expand_object_stream(&self, number: u32) -> Option<Arc<BTreeMap<u32, Object>>> {
-        if let Some(cached) = read(&self.expanded_streams).get(&number) {
-            // not a repair: a failure is the refusal it was the first time, logged then.
-            return cached.as_ref().ok().map(Arc::clone);
-        }
-
-        let expansion = self.expansion_of(number);
         // not a repair: a failure is remembered as the refusal it was, and nothing stands in for
         // the objects; `expansion_of` logged the repair that names it.
-        let objects = expansion.as_ref().ok().map(Arc::clone);
-        write(&self.expanded_streams).insert(number, expansion);
-        objects
+        self.expanded(number)?.objects.ok()
+    }
+
+    /// Whether this document has read an object stream that needs itself to be read, or more
+    /// object streams than are followed ([`Self::get`] reads either one way, and another program
+    /// may read it another).
+    #[must_use]
+    pub fn has_circular_object_streams(&self) -> bool {
+        read(&self.expanded_streams)
+            .values()
+            .any(|kept| !matches!(kept.needs, Needs::Streams(_)))
+    }
+
+    /// The object `id` names, where this thread is reading an object stream that asks for it and
+    /// it stands in one; `None` where it is [`Self::get`]'s to answer as any other.
+    ///
+    /// The object cache is passed over: what it holds does not say what the stream under way
+    /// comes to need.
+    pub(super) fn member_needed_by_a_stream(&self, id: ObjectId) -> Option<Object> {
+        let Some(Location::InStream { stream, .. }) = self.xref.location(id.number) else {
+            return None;
+        };
+        read(&self.loading)
+            .get(&std::thread::current().id())
+            .filter(|reading| !reading.streams.is_empty())?;
+        // not a repair: §7.3.10's null for a reference that leads back to where it stands, which
+        // is recorded once for the stream (`expanded`).
+        let Some(kept) = self.expanded(stream) else {
+            return Some(Object::Null);
+        };
+        let Ok(objects) = kept.objects else {
+            self.record_repair(&repair::OBJECT_STREAM_UNREADABLE, Site::Object(id));
+            return Some(Object::Null);
+        };
+        // not a repair: `member_of` has recorded the member the stream does not hold.
+        let member = self.member_of(&objects, id).unwrap_or(Object::Null);
+        Some(defined_at(0, id, member))
+    }
+
+    /// Object stream `number` as it is kept, read now where it is not; `None` where a stream this
+    /// thread is reading asks for it and may not have it ([`Self::expand_object_stream`]).
+    fn expanded(&self, number: u32) -> Option<Kept> {
+        let row = self.may_be_needed(number)?;
+        let kept = read(&self.expanded_streams).get(&number).cloned();
+        let kept = match kept {
+            Some(kept) => kept,
+            None if row >= MAX_REFERENCE_DEPTH => {
+                self.give_up_the_row();
+                return None;
+            }
+            None => {
+                let (objects, needs) = self.in_one_reading(number, Self::expansion_of)?;
+                write(&self.expanded_streams)
+                    .entry(number)
+                    .or_insert(Kept { objects, needs })
+                    .clone()
+            }
+        };
+        if row > 0 {
+            match kept.needs {
+                needs @ (Needs::Itself | Needs::TooMany) => {
+                    self.lead_back(needs);
+                    return None;
+                }
+                Needs::Streams(more) if row.saturating_add(more) > MAX_REFERENCE_DEPTH => {
+                    self.give_up_the_row();
+                    return None;
+                }
+                Needs::Streams(more) => self.need(more),
+            }
+        }
+        Some(kept)
+    }
+
+    /// How many streams this thread is reading, each for the one before, where the last of them
+    /// may need stream `number`. Where `number` is one of them, all of them need themselves or
+    /// one that does.
+    fn may_be_needed(&self, number: u32) -> Option<usize> {
+        let mut loading = write(&self.loading);
+        let Some(reading) = loading.get_mut(&std::thread::current().id()) else {
+            return Some(0);
+        };
+        let is_alone = reading
+            .streams
+            .last()
+            .is_some_and(|under_way| under_way.is_read_alone);
+        if reading.is_given_up || is_alone {
+            return None;
+        }
+        if reading.streams.iter().any(|other| other.number == number) {
+            for under_way in &mut reading.streams {
+                under_way.needs = Needs::Itself;
+            }
+            return None;
+        }
+        Some(reading.streams.len())
+    }
+
+    /// Applies `change` to what this thread is reading.
+    fn to_the_reading(&self, change: impl FnOnce(&mut super::objects::Reading)) {
+        if let Some(reading) = write(&self.loading).get_mut(&std::thread::current().id()) {
+            change(reading);
+        }
+    }
+
+    /// Every stream this thread is reading needs one that `needs` itself or too many.
+    fn lead_back(&self, needs: Needs) {
+        self.to_the_reading(|reading| {
+            for under_way in &mut reading.streams {
+                under_way.needs = needs;
+            }
+        });
+    }
+
+    /// The last stream this thread is reading needs one that takes `more` of them.
+    fn need(&self, more: usize) {
+        self.to_the_reading(|reading| {
+            if let Some(under_way) = reading.streams.last_mut()
+                && let Needs::Streams(so_far) = &mut under_way.needs
+            {
+                *so_far = (*so_far).max(more.saturating_add(1));
+            }
+        });
+    }
+
+    /// The first stream this thread is reading needs a longer row of them than is followed. It is
+    /// the only one of which that is known, so the others are left without an answer.
+    fn give_up_the_row(&self) {
+        let mut first = None;
+        self.to_the_reading(|reading| {
+            reading.is_given_up = true;
+            if let Some(under_way) = reading.streams.first_mut() {
+                under_way.needs = Needs::TooMany;
+                first = Some(under_way.number);
+            }
+        });
+        if let Some(first) = first {
+            self.record_cut(chain_cut(ObjectId::new(first, 0)));
+        }
+    }
+
+    /// What `reading` makes of object stream `number`, with what that took.
+    ///
+    /// `reading` answers `None` where the stream turns out to need itself, and is then asked again
+    /// with nothing read out of an object stream. `None` where the row it stands in was given up.
+    fn in_one_reading<T>(
+        &self,
+        number: u32,
+        reading: impl Fn(&Self, u32) -> Option<T>,
+    ) -> Option<(T, Needs)> {
+        self.begin_reading(number, false);
+        let answer = reading(self, number);
+        let needs = self.end_reading()?;
+        if let (Some(answer), Needs::Streams(_)) = (answer, needs) {
+            return Some((answer, needs));
+        }
+        // Too long a row is this reader's bound, and `give_up_the_row` recorded the cut.
+        if needs != Needs::TooMany {
+            self.record_repair(
+                &repair::REFERENCE_CYCLE,
+                Site::Object(ObjectId::new(number, 0)),
+            );
+        }
+        self.begin_reading(number, true);
+        let answer = reading(self, number);
+        self.end_reading();
+        answer.map(|answer| (answer, needs))
+    }
+
+    /// Puts object stream `number` on the row of those this thread is reading.
+    fn begin_reading(&self, number: u32, is_read_alone: bool) {
+        self.streams_under_way.fetch_add(1, Ordering::Relaxed);
+        write(&self.loading)
+            .entry(std::thread::current().id())
+            .or_default()
+            .streams
+            .push(StreamUnderWay {
+                number,
+                needs: Needs::Streams(1),
+                is_read_alone,
+            });
+    }
+
+    /// Takes the last stream off that row and says what it needs, `None` where the row was given up
+    /// and this is not the stream it was given up for.
+    fn end_reading(&self) -> Option<Needs> {
+        self.streams_under_way.fetch_sub(1, Ordering::Relaxed);
+        let mut loading = write(&self.loading);
+        let thread = std::thread::current().id();
+        let reading = loading.get_mut(&thread)?;
+        let ended = reading.streams.pop()?;
+        let is_left_open = reading.is_given_up && !reading.streams.is_empty();
+        if reading.streams.is_empty() {
+            reading.is_given_up = false;
+        }
+        if reading.is_over() {
+            loading.remove(&thread);
+        }
+        (!is_left_open).then_some(ended.needs)
+    }
+
+    /// Object stream `number` decoded, or why it is not; `None` where it turned out to need itself.
+    fn decoded_object_stream(&self, number: u32) -> Option<Result<Decoded, ExpansionFailure>> {
+        let Some((id, object)) = self.object_stream_object(number) else {
+            return Some(Err(ExpansionFailure::NotAStream));
+        };
+        let Some(stream) = object.as_stream() else {
+            return Some(Err(ExpansionFailure::NotAStream));
+        };
+        // What the dictionary names is asked for before anything is decoded with it, so that a
+        // stream that needs itself is decoded once.
+        if !refers_to_nothing_read(&stream.dict) {
+            for key in ["Length", "F", "N", "First"] {
+                let _ = self.get_key(&stream.dict, key);
+            }
+            // not a repair: a chain Table 5 does not admit is refused, and recorded, by the decode
+            // below.
+            let _ = self.stated_chain(&stream.dict);
+            if self.needs_itself() {
+                return None;
+            }
+        }
+        // The `StreamRefusal` was logged as its repair where it was met; what is remembered here
+        // is only that this stream holds nothing, and nothing reads a cause back from the record.
+        let Ok(decoded) = self.decoded_stream_data_reported(stream) else {
+            return Some(Err(ExpansionFailure::Undecodable));
+        };
+        let count = self.get_key(&stream.dict, "N").as_integer();
+        let first = self
+            .get_key(&stream.dict, "First")
+            .as_integer()
+            .and_then(|value| usize::try_from(value).ok());
+        // Table 16's `/N` and `/First` are required. An `/N` that is not an integer is read as 0.
+        if count.is_none() || first.is_none() {
+            self.record_repair(&repair::OBJECT_STREAM_HEADER, Site::Object(id));
+        }
+        Some(
+            first
+                .map(|first| Decoded {
+                    id,
+                    data: decoded,
+                    count: count.unwrap_or(0),
+                    first,
+                })
+                .ok_or(ExpansionFailure::NoFirst),
+        )
+    }
+
+    /// Whether the stream this thread is reading turned out to need itself or too many, or its row
+    /// was given up. Asked of a second reading, which needs nothing, the answer is no.
+    fn needs_itself(&self) -> bool {
+        read(&self.loading)
+            .get(&std::thread::current().id())
+            .is_some_and(|reading| {
+                reading.is_given_up
+                    || reading
+                        .streams
+                        .last()
+                        .is_some_and(|under_way| !matches!(under_way.needs, Needs::Streams(_)))
+            })
     }
 
     /// `data`, counted among [`Self::bytes_expanded`].
     fn counted_expanded<T: std::ops::Deref<Target = [u8]>>(&self, data: T) -> T {
-        self.bytes_expanded
-            .fetch_add(data.len(), std::sync::atomic::Ordering::Relaxed);
+        self.bytes_expanded.fetch_add(data.len(), Ordering::Relaxed);
         data
     }
 
-    /// [`Self::expand_object_stream`]'s reading of object stream `number`.
-    fn expansion_of(&self, number: u32) -> Expansion {
-        let (stream_id, object) = self
-            .object_stream_object(number)
-            .ok_or(ExpansionFailure::NotAStream)?;
-        let stream = object.as_stream().ok_or(ExpansionFailure::NotAStream)?;
-        // The `StreamRefusal` was logged as its repair where it was met; what is remembered here
-        // is only that this stream holds nothing, and nothing reads a cause back from the record.
-        let decoded = self
-            .decoded_stream_data_reported(stream)
-            .map_err(|_| ExpansionFailure::Undecodable)?;
-        let data = self.counted_expanded(decoded.data);
+    /// [`Self::expand_object_stream`]'s reading of object stream `number`; `None` where it turned
+    /// out to need itself.
+    fn expansion_of(&self, number: u32) -> Option<Expansion> {
+        Some(
+            self.decoded_object_stream(number)?
+                .and_then(|stream| self.members_of(number, stream)),
+        )
+    }
 
+    /// The members of object stream `number`, each parsed.
+    fn members_of(&self, number: u32, stream: Decoded) -> Expansion {
+        let Decoded {
+            id: stream_id,
+            data: decoded,
+            count,
+            first,
+        } = stream;
+        let data = self.counted_expanded(decoded.data);
         let header_repair = || {
             self.record_repair(&repair::OBJECT_STREAM_HEADER, Site::Object(stream_id));
-        };
-        let count = self.get_key(&stream.dict, "N").as_integer();
-        if count.is_none() {
-            header_repair();
-        }
-        let count = count.unwrap_or(0);
-        let Some(first) = self
-            .get_key(&stream.dict, "First")
-            .as_integer()
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            header_repair();
-            return Err(ExpansionFailure::NoFirst);
         };
         let (pairs, header_damaged) =
             object_stream_pairs(&data, first, count).ok_or(ExpansionFailure::HeaderRefused)?;
@@ -227,7 +531,7 @@ impl Document {
                     if matches!(parsed, Object::Reference(_)) {
                         self.record_repair(
                             &repair::OBJECT_STREAM_MEMBER_A_REFERENCE,
-                            Site::Object(crate::object::ObjectId::new(object_number, 0)),
+                            Site::Object(ObjectId::new(object_number, 0)),
                         );
                     }
                     objects.insert(object_number, parsed);
@@ -248,7 +552,7 @@ impl Document {
         for &member in &lost {
             self.record_repair(
                 &repair::OBJECT_STREAM_MEMBER_LOST,
-                Site::Object(crate::object::ObjectId::new(member, 0)),
+                Site::Object(ObjectId::new(member, 0)),
             );
         }
         if short_by > 0 {
@@ -293,17 +597,21 @@ impl Document {
     /// `None` where the stream's own entry is a type 2 entry: §7.5.7 forbids a stream in an
     /// object stream, and following one would be a route to unbounded recursion. The loss is
     /// logged where a member is asked for (`OBJECT_STREAM_UNREADABLE`).
-    fn object_stream_object(&self, number: u32) -> Option<(crate::object::ObjectId, Object)> {
+    fn object_stream_object(&self, number: u32) -> Option<(ObjectId, Object)> {
         let Location::Offset(offset) = self.object_stream_location(number)? else {
             return None;
         };
+        // The entry that leads here says what the stream is, so whether a file specification names
+        // it too is not asked: that is a pass over every object, this stream's members among them.
+        self.reached_as(
+            &Object::Reference(ObjectId::new(number, 0)),
+            super::StreamRole::Objects,
+        );
         let found = match self.parse_at(offset) {
             Some((found, object)) if found.number == number => Some((found, object)),
             _ => self
-                .load_by_header(crate::object::ObjectId::new(number, 0))
-                .map(|(generation, object)| {
-                    (crate::object::ObjectId::new(number, generation), object)
-                }),
+                .load_by_header(ObjectId::new(number, 0), Self::parse_at)
+                .map(|(generation, object)| (ObjectId::new(number, generation), object)),
         };
         // Table 16's `/Type` "shall be ObjStm for an object stream": one that names another type
         // is that type's stream, and its data is no header of pairs. An absent `/Type` is read as
@@ -330,42 +638,32 @@ impl Document {
         if let Some(cached) = read(&self.expanded_streams).get(&number) {
             // not a repair: a stream that failed to expand names no member here either.
             return cached
+                .objects
                 .as_ref()
                 .ok()
                 .map(|objects| (objects.keys().copied().collect(), 0));
         }
-
-        let (stream_id, object) = self.object_stream_object(number)?;
-        let stream = object.as_stream()?;
-        // A refusal is recorded as `STREAM_DATA_UNDECODABLE` by `decoded_stream_data_reported`.
-        let decoded = self.decoded_stream_data_reported(stream).ok()?;
-
-        // Table 16's `/N` and `/First` are required: one missing or unusable, and a header short or
-        // out of order, is `OBJECT_STREAM_HEADER`, as `expand_object_stream` records it; the log
-        // keeps one repair per class and site, so a stream both read is logged once.
-        let header_repair = || {
-            self.record_repair(&repair::OBJECT_STREAM_HEADER, Site::Object(stream_id));
-        };
-        let count = self.get_key(&stream.dict, "N").as_integer();
-        if count.is_none() {
-            header_repair();
-        }
-        let Some(first) = self
-            .get_key(&stream.dict, "First")
-            .as_integer()
-            .and_then(|value| usize::try_from(value).ok())
-        else {
-            header_repair();
-            return None;
-        };
-        // An `/N` that is not an integer is read as 0 here, and logged as `OBJECT_STREAM_HEADER`
-        // above.
-        let (pairs, damaged) = object_stream_pairs(&decoded.data, first, count.unwrap_or(0))?;
-        if damaged {
-            header_repair();
-        }
-        let numbers = pairs.into_iter().map(|(number, _)| number).collect();
-        Some((numbers, decoded.data.len()))
+        let (members, _) = self.in_one_reading(number, |document, number| {
+            Some(
+                document
+                    .decoded_object_stream(number)?
+                    // not a repair: `decoded_object_stream` has recorded why there is none.
+                    .ok()
+                    .and_then(|stream| {
+                        let (pairs, damaged) =
+                            object_stream_pairs(&stream.data.data, stream.first, stream.count)?;
+                        if damaged {
+                            document.record_repair(
+                                &repair::OBJECT_STREAM_HEADER,
+                                Site::Object(stream.id),
+                            );
+                        }
+                        let numbers = pairs.into_iter().map(|(number, _)| number).collect();
+                        Some((numbers, stream.data.data.len()))
+                    }),
+            )
+        })?;
+        members
     }
 
     /// Enters §7.5.7's compressed objects into a table that was rebuilt by scanning.
@@ -523,6 +821,11 @@ impl Document {
 
         let offered = members.len();
         report.objects = self.xref.enter_compressed(members);
+        // An object a stream's dictionary named while the table did not place it was null, and what
+        // was read with that null in its place is not what the file holds either.
+        if report.objects > 0 {
+            self.forget_what_was_read();
+        }
         // Each entered object is one the file's cross-reference information did not give, and
         // each stream skipped or unreadable is a part of the file the recovery could not read.
         if report.objects > 0 || report.beyond_the_budget > 0 || report.unreadable > 0 {

@@ -1807,6 +1807,14 @@ impl Update {
     /// above it are folded into it only where the file wrote them inline. A document with no
     /// interactive form dictionary at all gets one, with Table 224's Required `/Fields` as the
     /// empty array — a form with no fields, which is what the document has.
+    ///
+    /// **A dictionary that is no catalog is given no form.** A trailer's `/Root` may name an object
+    /// that is something else, and the page the annotation stands on was then found by scanning
+    /// ([`crate::Pages::found_by_scanning`]). Table 29's `/AcroForm` is an entry of the catalog, so
+    /// there is no place for one in such a file; writing it into the object `/Root` names rewrites
+    /// what that object is, a document information dictionary in `issue9418.pdf`, and gives a
+    /// reader that rebuilds the file a newer object under that number to take for the catalog
+    /// (ADR 10115). The annotation keeps its own appearance, which Table 177 puts first.
     fn state_default_font(&mut self, document: &Document) {
         let root = document
             .trailer()
@@ -1820,6 +1828,9 @@ impl Update {
         else {
             return;
         };
+        if !is_a_catalog(&catalog) {
+            return;
+        }
         let held = |update: &Self, entry: Option<&Object>| match entry {
             Some(Object::Reference(id)) => (Some(*id), update.current(document, *id)),
             other => (None, other.and_then(Object::as_dict).cloned()),
@@ -2586,6 +2597,16 @@ fn promote_streams(update: &mut Update, value: Object) -> Object {
         ),
         other => other,
     }
+}
+
+/// Whether the dictionary a trailer's `/Root` names is a document catalog: one that says so, or one
+/// that states the page tree a catalog is there to name. Table 29 requires both entries, and a file
+/// that leaves out one of them still has a catalog.
+fn is_a_catalog(root: &Dictionary) -> bool {
+    root.get("Type")
+        .and_then(Object::as_name)
+        .is_some_and(|name| name.as_bytes() == b"Catalog")
+        || root.get("Pages").is_some()
 }
 
 /// [`Update::stamp`] at the instant `at`, where a host has stated one.

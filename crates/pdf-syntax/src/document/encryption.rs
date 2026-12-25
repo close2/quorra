@@ -168,16 +168,14 @@ impl Document {
                 crate::repair::Site::WholeFile,
             );
         }
-        write(&self.cache).clear();
-        write(&self.expanded_streams).clear();
-        // Anything decoded on the way to the key was decoded from ciphertext, so what is held
-        // is a filter chain's opinion of bytes that were never plaintext. The two lines above
-        // drop the objects for that reason and this one drops their decoded form.
-        write(&self.decoded).clear();
         // Step (e) is Algorithm 2's, which only revisions 2, 3 and 4 of the standard handler run:
         // revision 6's Algorithm 2.A and §7.6.5's public-key seed read no identifier.
         let revision = self.get_key(&dict, "R").as_integer();
         self.key_hashed_no_identifier = id_unstated && standard && matches!(revision, Some(2..=4));
+        // Everything read on the way to the key, the line above included, was read from ciphertext,
+        // and what was decoded is a filter chain's opinion of bytes that were never plaintext.
+        self.forget_what_was_read();
+        write(&self.decoded).clear();
         self.encryption = Some(encryption);
         Ok(())
     }
@@ -886,6 +884,9 @@ pub enum StreamRole {
     /// An appearance dictionary's `/N`, `/R` or `/D`, or a state of one (§12.5.5 Table 170): an
     /// appearance stream, which is a form `XObject`.
     Appearance,
+    /// The stream a cross-reference entry of type 2 names (§7.5.8.3 Table 18): an object stream
+    /// (§7.5.7).
+    Objects,
 }
 
 /// The embedded file streams of one document, found once (see

@@ -202,6 +202,8 @@ pub struct Lexer<'a> {
     position: usize,
     /// The furthest byte a rewind gave up, or a lookahead reported; see [`Self::examined`].
     examined: usize,
+    /// The furthest position a look-ahead that was taken back came to; see [`Self::furthest`].
+    taken_back: usize,
     /// What the hexadecimal strings read so far looked like; see [`HexadecimalStrings`].
     hexadecimal: HexadecimalStrings,
     /// The salvage behind the last token [`Self::next_token`] returned; see [`Self::salvaged`].
@@ -230,6 +232,7 @@ impl<'a> Lexer<'a> {
             input,
             position: 0,
             examined: 0,
+            taken_back: 0,
             hexadecimal: HexadecimalStrings {
                 read: 0,
                 completed: 0,
@@ -254,6 +257,7 @@ impl<'a> Lexer<'a> {
             input,
             position: offset.min(input.len()),
             examined: 0,
+            taken_back: 0,
             hexadecimal: HexadecimalStrings {
                 read: 0,
                 completed: 0,
@@ -366,6 +370,7 @@ impl<'a> Lexer<'a> {
     /// strings counted, the last token's salvage and wide integer, and the repairs noted — the
     /// state a clone made at the mark would have had.
     pub(crate) fn restore(&mut self, mark: Mark<'a>) {
+        self.taken_back = self.taken_back.max(self.position);
         self.position = mark.position;
         self.examined = mark.examined;
         self.hexadecimal = mark.hexadecimal;
@@ -377,6 +382,7 @@ impl<'a> Lexer<'a> {
     /// Moves the cursor, clamped to the end of the input.
     pub fn seek(&mut self, offset: usize) {
         self.examined = self.examined.max(self.position);
+        self.taken_back = self.taken_back.max(self.position);
         self.position = offset.min(self.input.len());
     }
 
@@ -392,6 +398,15 @@ impl<'a> Lexer<'a> {
     #[must_use]
     pub fn examined(&self) -> usize {
         self.examined.max(self.position).saturating_add(1)
+    }
+
+    /// The furthest position the cursor has been at, whether or not it was taken back.
+    ///
+    /// Every byte before it was read, and a few times at the most: a look-ahead begins at a token
+    /// and is two tokens long. [`Self::examined`] is not that, since [`Self::restore`] takes it back
+    /// and [`Self::note_examined`] moves it past bytes nobody read.
+    pub(crate) fn furthest(&self) -> usize {
+        self.taken_back.max(self.position)
     }
 
     /// Records that bytes up to `upto` decided something, for a look-ahead the cursor did not

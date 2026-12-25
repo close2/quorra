@@ -1,5 +1,18 @@
 # 9959 — A comparison ends where its reader has no one answer
 
+> **Amended by ADR 10091**: decision 1 no longer turns on a reference cycle — ADR 10090 gives an
+> object stream that needs itself one answer — but on a stream that needs itself or a bound spent;
+> both documents a change is ranked from are now asked at the end whether they read one way, and the
+> current document is read again where its own doubt, not the file's, refused the comparison.
+
+> **Amended by ADR 10090**: the "Not chosen" section — making an object stream answer one way
+> whichever of its members is asked for first — is now built; a stream that needs itself, or a row
+> of them past the reader's depth, reads null for everything named in an object stream.
+
+> **Amended by ADR 10093**: decision 5 reaches a locked field's appearance: one whose own `/OC` names a
+> group that moved is changed, and one that only draws with such a group, or that is shown under a
+> widget its own layer hides, is undecided.
+
 Status: accepted. Session 3269. Review 3284 findings C01, C02, C03, C06, C07 and C08.
 Clauses: ISO 32000-2 §7.3.10, §7.5.7, §7.7.3.2, §8.11.4.3, §9.6.4, §12.8.2.2.2, §12.8.2.4. Completes ADR 9969.
 

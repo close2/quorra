@@ -134,6 +134,15 @@ fn the_signatures_report_is_said_once() {
         super::losing::kill_the_worker_with(window, viewer_core::Command::Copy);
     };
     killed(&window);
+    // A report is asked for by a page that has been drawn, so "not again" is judged after the new
+    // worker's page is, and not while it is still on the drawing thread.
+    turn_until(&window, "drew the new worker's page", |window| {
+        !window.slots.is_empty()
+            && window
+                .slots
+                .iter()
+                .all(|slot| matches!(slot.content, super::super::Content::Pixels(..)))
+    });
     settled(&window);
     assert_eq!(verified(&window.borrow()), 1, "and not again");
     let _ = std::fs::remove_file(&path);

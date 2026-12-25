@@ -797,16 +797,27 @@ impl Host {
     }
 
     /// Turns a pipe failure into the reason the worker is gone, when it is.
+    ///
+    /// **A closed input is waited on as a closed output is** ([`Self::died`]): `EPIPE`, or
+    /// `ECONNRESET` where part of a message was left unread, is what a killed worker's socket says
+    /// before its exit status is there to be read, and a status only sampled then answers that the
+    /// connection failed and the worker lives. A host starts another worker for a death alone, so
+    /// that answer cost its reader every unsaved edit (ADR 10114). The wait is short whatever the
+    /// worker does, because it is killed before it is waited for.
+    ///
+    /// Any other failure is the connection's own, unless the worker is seen to have ended.
     fn explain(&mut self, error: std::io::Error) -> TransportError {
+        let closed = matches!(
+            error.kind(),
+            std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+        );
+        if closed || self.canceller.ended().is_some() {
+            return self.died();
+        }
         if self.canceller.is_cancelled() {
             return TransportError::Cancelled;
         }
-        match self.canceller.ended() {
-            Some(detail) => TransportError::WorkerDied {
-                detail: self.why_stopped(detail),
-            },
-            None => TransportError::Connection(error),
-        }
+        TransportError::Connection(error)
     }
 }
 

@@ -65,6 +65,14 @@ impl Field {
             (None, None) => None,
         }
     }
+
+    /// The number of the field's own object, `None` where the file wrote it inside another.
+    pub(super) fn own_number(&self) -> Option<u32> {
+        self.under
+            .first()
+            .copied()
+            .filter(|_| self.direct.is_none())
+    }
 }
 
 /// The fields of both states of a document, and the changed objects that belong to them.

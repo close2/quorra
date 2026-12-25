@@ -186,10 +186,19 @@ struct Level {
     /// Free text and field edits that were checked against all three readers.
     free_texts_checked: usize,
     fields_checked: usize,
+    /// Documents with a fillable text field whose value did not take, so that a save checked no
+    /// field of theirs: name and why.
+    unfilled: Vec<(String, String)>,
     /// Documents where no edit applied, so there was nothing to save: name and why.
     nothing_to_save: Vec<(String, String)>,
     /// Saves the writer refused, by `UpdateError` — §7.5.6 cannot honestly be appended.
     save_refused: Vec<(String, String)>,
+    /// Those of them whose newest section states a `/Root` past its own `/Size`
+    /// ([`root_past_size`]), kept apart because the cause is the producer's one number.
+    root_past_size: Vec<(String, String)>,
+    /// How many of [`Self::root_past_size`] would have had a free text, and a field value, checked.
+    past_size_free_texts: usize,
+    past_size_fields: usize,
     /// Assertion 1 failures: the producer's bytes were not a prefix of the save.
     prefix_failed: Vec<String>,
     /// Assertion 2 failures: this tree could not read its own save back.
@@ -251,14 +260,42 @@ fn corpus() -> Option<Vec<PathBuf>> {
     Some(files)
 }
 
-/// Where the saved files are written for the references to read.
+/// Where `test`'s saved files are written for the references to read, emptied of an earlier run's.
 ///
 /// A file that passes is deleted; one that fails any assertion is left here and named, the
-/// oracle-artefact habit — what is on disk afterwards is exactly the set worth looking at.
-fn artefacts() -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("save-round-trip");
+/// oracle-artefact habit — what is on disk afterwards is exactly the set worth looking at. **Each
+/// test has a directory of its own**: the two tests here save the same document under the same
+/// name, and in one directory each deletes or rewrites the file the other's reference is reading.
+fn artefacts(test: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("save-round-trip")
+        .join(test);
+    let emptied = std::fs::remove_dir_all(&dir);
+    assert!(
+        !dir.exists(),
+        "{} is not emptied: {emptied:?}",
+        dir.display()
+    );
     std::fs::create_dir_all(&dir).expect("the target tmpdir is writable");
     dir
+}
+
+/// Whether the newest cross-reference section of `document` states a `/Root` numbered past its own
+/// `/Size`, which is why the document's table is not used and it was read by scanning.
+///
+/// Table 15 has a reader ignore such an entry, "defined to be missing", so the table leads to no
+/// catalog (ADR 5933, `doc/questions/A2196`). An update cannot mend that: §7.5.6 leaves the section
+/// in place and adds entries "only for objects that have been changed, replaced, or deleted", so
+/// the catalog and every object past the number would still be missing from the file it makes.
+fn root_past_size(document: &Document) -> bool {
+    pdf_syntax::xref::sections(document.bytes(), Limits::DEFAULT)
+        .first()
+        .is_some_and(|newest| {
+            let size = newest.trailer.get("Size").and_then(Object::as_integer);
+            let root = newest.trailer.get("Root").and_then(Object::as_reference);
+            size.zip(root)
+                .is_some_and(|(size, root)| i64::from(root.number) > size)
+        })
 }
 
 /// The witness rectangle, anchored to the page's own crop box.
@@ -332,7 +369,8 @@ fn reason(restriction: Restriction) -> String {
 /// honestly fill, so Table 227 bit 1's read-only fields and Table 231 bit 14's password fields
 /// are passed over — the second because [`ViewState::save`] rightly withholds their values
 /// (ADR 0247), which would leave assertion 3 asking the references to see a value the file
-/// must not contain. A field whose one-call keystroke script is Tier 0's is typed a value that
+/// must not contain. A field whose Table 232 `/MaxLen` is zero holds no character, so what is typed
+/// into it leaves nothing to look for, and it is passed over too. A field whose one-call keystroke script is Tier 0's is typed a value that
 /// script accepts — [`witness_for`] — because Table 199's `/K` "may check the added text for
 /// validity and reject" it, and typing letters into a number field would witness the script's
 /// refusal rather than the save (ADR 1579).
@@ -350,6 +388,7 @@ fn fillable_text_field(document: &Document, pages: &Pages) -> Option<(String, us
             let name = field.name.qualified.to_string();
             if let pdf_model::form::Control::Text(control) = field.control
                 && !control.password
+                && control.max_len != Some(0)
                 && ViewState::of(document).set_field(
                     document,
                     &name,
@@ -520,6 +559,8 @@ struct Performed {
     /// holds — read back through [`ViewState::field_value`] *before* saving, because
     /// §12.7.5.3's truncation means the stored value is the document's, not the keystroke's.
     field: Option<(String, usize, String)>,
+    /// Why a field that was asked for is not in [`Self::field`].
+    unfilled: Option<String>,
     /// What the field displays through its format script, where that differs from its value —
     /// the text the saved appearance must show (ADR 1579).
     formatted: Option<String>,
@@ -549,17 +590,26 @@ fn perform(
     } else {
         None
     };
-    let field = field.and_then(|(name, page_index)| {
+    let filled = field.map(|(name, page_index)| {
         if view.set_field(document, name, &Entered::Text(witness_for(document, name))) == 0 {
-            return None;
+            return Err(format!("field {name:?} takes no typed value"));
         }
         // A person leaves the field after typing, which is the commit its scripts run at.
-        if let pdf_model::view::Committed::Refused(_) = view.commit_field(document, name) {
-            return None;
+        if let pdf_model::view::Committed::Refused(why) = view.commit_field(document, name) {
+            return Err(format!(
+                "field {name:?} refuses the value at its commit: {why:?}"
+            ));
         }
-        let held = view.field_value(document, name).map(|shown| shown.text)?;
-        (!held.is_empty()).then_some((name.clone(), *page_index, held))
+        match view.field_value(document, name).map(|shown| shown.text) {
+            Some(held) if !held.is_empty() => Ok((name.clone(), *page_index, held)),
+            held => Err(format!("field {name:?} holds {held:?} after its commit")),
+        }
     });
+    let (field, unfilled) = match filled {
+        Some(Ok(field)) => (Some(field), None),
+        Some(Err(why)) => (None, Some(why)),
+        None => (None, None),
+    };
     let formatted = field.as_ref().and_then(|(name, _, held)| {
         view.displayed_value(document, name)
             .filter(|shown| shown != held)
@@ -571,6 +621,7 @@ fn perform(
         Ok(written) => Ok(Performed {
             free_text,
             field,
+            unfilled,
             formatted,
             written: written.bytes,
         }),
@@ -772,9 +823,10 @@ fn references_see(
     password: &str,
     crop: [f32; 4],
     rotate: u16,
+    artefacts: &Path,
     level: &mut Level,
 ) {
-    let path = artefacts().join(format!("{stem}-{name}"));
+    let path = artefacts.join(format!("{stem}-{name}"));
     std::fs::write(&path, &performed.written).expect("the artefact directory is writable");
     let field_page = performed
         .field
@@ -834,6 +886,7 @@ fn sweep(
     rotate: u16,
     add_free_text: bool,
     field: Option<&(String, usize)>,
+    artefacts: &Path,
     level: &mut Level,
 ) {
     if !add_free_text && field.is_none() {
@@ -848,7 +901,15 @@ fn sweep(
     let performed = match perform(document, page_id, witness_rect(crop), add_free_text, field) {
         Ok(performed) => performed,
         Err((why, was_save)) => {
-            if was_save {
+            if was_save && root_past_size(document) {
+                level.root_past_size.push((name.to_owned(), why));
+                level.past_size_free_texts = level
+                    .past_size_free_texts
+                    .saturating_add(usize::from(add_free_text));
+                level.past_size_fields = level
+                    .past_size_fields
+                    .saturating_add(usize::from(field.is_some()));
+            } else if was_save {
                 level.save_refused.push((name.to_owned(), why));
             } else {
                 level.nothing_to_save.push((name.to_owned(), why));
@@ -859,6 +920,9 @@ fn sweep(
     level.saved = level.saved.saturating_add(1);
     if performed.free_text.is_some() {
         level.free_texts_checked = level.free_texts_checked.saturating_add(1);
+    }
+    if let Some(why) = &performed.unfilled {
+        level.unfilled.push((name.to_owned(), why.clone()));
     }
     if performed.field.is_some() {
         level.fields_checked = level.fields_checked.saturating_add(1);
@@ -883,6 +947,7 @@ fn sweep(
         reference_password,
         crop,
         rotate,
+        artefacts,
         level,
     );
 }
@@ -907,8 +972,9 @@ fn open_corpus_document(
     None
 }
 
-/// Opens, edits, saves and verifies one corpus document, under both `Restrict` levels.
-fn examine(path: &Path, tally: &Mutex<Tally>) {
+/// Opens, edits, saves and verifies one corpus document, under both `Restrict` levels, its saved
+/// files written into `artefacts`.
+fn examine(path: &Path, artefacts: &Path, tally: &Mutex<Tally>) {
     let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
@@ -986,6 +1052,7 @@ fn examine(path: &Path, tally: &Mutex<Tally>) {
         rotate,
         annotate_on,
         field.as_ref().filter(|_| fill_on),
+        artefacts,
         &mut on,
     );
     // The differing population only: where `On` refused nothing, `Off` would repeat the same
@@ -1005,6 +1072,7 @@ fn examine(path: &Path, tally: &Mutex<Tally>) {
             rotate,
             true,
             field.as_ref(),
+            artefacts,
             &mut off,
         );
     }
@@ -1024,8 +1092,14 @@ fn merge(into: &mut Level, from: Level) {
         .free_texts_checked
         .saturating_add(from.free_texts_checked);
     into.fields_checked = into.fields_checked.saturating_add(from.fields_checked);
+    into.unfilled.extend(from.unfilled);
     into.nothing_to_save.extend(from.nothing_to_save);
     into.save_refused.extend(from.save_refused);
+    into.root_past_size.extend(from.root_past_size);
+    into.past_size_free_texts = into
+        .past_size_free_texts
+        .saturating_add(from.past_size_free_texts);
+    into.past_size_fields = into.past_size_fields.saturating_add(from.past_size_fields);
     into.prefix_failed.extend(from.prefix_failed);
     into.readback_failed.extend(from.readback_failed);
     into.reference_failed.extend(from.reference_failed);
@@ -1034,26 +1108,37 @@ fn merge(into: &mut Level, from: Level) {
     into.panicked.extend(from.panicked);
 }
 
-/// Whether the machine can run both witness scripts, with the reason where it cannot.
+/// Whether the machine can run both witness scripts, with the one plain sentence that says what is
+/// missing where it cannot.
 ///
-/// Both instruments panic on a machine without the references, because a census silently missing
-/// its third assertion is worse than none.
+/// Both instruments fail with that sentence on a machine without the references: the stage did not
+/// run, and a census silently missing its third assertion would read as one that passed. The
+/// package need not be installed: `GI_TYPELIB_PATH` and `LD_LIBRARY_PATH` may name an unpacked one.
 fn references_available() -> Result<(), String> {
     let poppler = std::process::Command::new("python3")
         .args(["-c", "import gi; gi.require_version('Poppler', '0.18')"])
         .output();
     match poppler {
         Ok(output) if output.status.success() => {}
-        Ok(_) => return Err("python3 has no poppler-glib (gi Poppler 0.18)".to_owned()),
-        Err(error) => return Err(format!("python3 is not runnable: {error}")),
+        Ok(_) => {
+            return Err(did_not_run(
+                "python3 finds no introspection data for poppler-glib (Debian's gir1.2-poppler-0.18)",
+            ));
+        }
+        Err(error) => return Err(did_not_run(&format!("python3 does not start: {error}"))),
     }
     match std::process::Command::new(pdfref::Reference::MuPdf.program_path())
         .arg("-v")
         .output()
     {
         Ok(_) => Ok(()),
-        Err(error) => Err(format!("mutool is not runnable: {error}")),
+        Err(error) => Err(did_not_run(&format!("mutool does not start: {error}"))),
     }
+}
+
+/// The sentence for a stage that did not run, because of `missing`.
+fn did_not_run(missing: &str) -> String {
+    format!("this stage did not run, and no saved file was judged: {missing}")
 }
 
 /// Prints one census list, capped, with its length.
@@ -1073,10 +1158,15 @@ fn print_level(label: &str, level: &Level) {
         "{label}: {} saved ({} free texts, {} field values checked)",
         level.saved, level.free_texts_checked, level.fields_checked
     );
+    print_list("field not filled", &level.unfilled);
     print_list("nothing to save", &level.nothing_to_save);
     print_list(
         "save refused (§7.5.6 cannot be appended)",
         &level.save_refused,
+    );
+    print_list(
+        "save refused (the /Root is past the newest section's /Size)",
+        &level.root_past_size,
     );
     println!("  prefix failed: {:?}", level.prefix_failed);
     print_list("readback failed", &level.readback_failed);
@@ -1104,18 +1194,19 @@ fn print_level(label: &str, level: &Level) {
 #[ignore = "corpus-scale; spawns poppler and mupdf per document — run explicitly, in release"]
 fn every_corpus_document_saves_and_three_readers_see_the_edit() {
     if let Err(missing) = references_available() {
-        panic!("the references are not runnable, so assertion 3 cannot be made: {missing}");
+        panic!("{missing}");
     }
     let Some(files) = corpus() else {
         panic!("doc/pdf.js is absent: run `git submodule update --init doc/pdf.js`");
     };
 
     let tally = Mutex::new(Tally::default());
+    let artefacts = artefacts("corpus");
     let started = Instant::now();
     files.par_iter().for_each(|path| {
         let name = path.display().to_string();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            examine(path, &tally);
+            examine(path, &artefacts, &tally);
         }));
         if let Err(payload) = outcome {
             let what = payload
@@ -1188,12 +1279,15 @@ const TRACKED_POPULATION: usize = 974;
 /// open, and whose key pdf.js's own unit test publishes (ADRs 1040 and 1534).
 const REFUSED_OPEN: &[&str] = &["PDFBOX-4352-0.pdf"];
 
-/// The documents with no page an update can put an annotation on — five with no reachable page
+/// The documents with no page an update can put an annotation on — six with no reachable page
 /// one, and `issue9105_other.pdf`, whose page one is an inline dictionary in `/Kids`.
+/// `issue15716.pdf`'s page is object 10 under a `/Size` of 8, which Table 15 defines to be missing
+/// (ADR 5933); `corpus.rs` holds it by the same reason.
 const PAGELESS: &[&str] = &[
     "Brotli-Prototype-FileA.pdf",
     "REDHAT-1531897-0.pdf",
     "bug1020226.pdf",
+    "issue15716.pdf",
     "issue9105_other.pdf",
     "poppler-85140-0.pdf",
     "poppler-937-0-fuzzed.pdf",
@@ -1259,6 +1353,78 @@ const SAVE_REFUSED_ON: &[&str] = &[
     "xref_command_missing.pdf",
 ];
 
+/// The saves §7.5.6 cannot append because the newest section states a `/Root` past its own `/Size`,
+/// by name ([`root_past_size`] says why no update mends one). Every one was saved until Table 15's
+/// sentence was obeyed (ADR 5933), by an update chained to a table a reader is told to ignore.
+/// `doc/questions/Q2805` asks whether such a file may be saved as a whole copy instead.
+const ROOT_PAST_SIZE_ON: &[&str] = &[
+    "bug1011159.pdf",
+    "bug1027533.pdf",
+    "bug1028735.pdf",
+    "bug1046314.pdf",
+    "bug1068432.pdf",
+    "bug1392647.pdf",
+    "bug1811668_reduced.pdf",
+    "bug1953099.pdf",
+    "bug847420.pdf",
+    "bug850854.pdf",
+    "bug859204.pdf",
+    "bug860632.pdf",
+    "bug866395.pdf",
+    "bug868745.pdf",
+    "bug878026.pdf",
+    "bug893730.pdf",
+    "bug898853.pdf",
+    "bug903856.pdf",
+    "bug921409.pdf",
+    "glyph_accent.pdf",
+    "issue10084_reduced.pdf",
+    "issue1045.pdf",
+    "issue11549_reduced.pdf",
+    "issue1171.pdf",
+    "issue13147.pdf",
+    "issue13316_reduced.pdf",
+    "issue14048.pdf",
+    "issue14462_reduced.pdf",
+    "issue14618.pdf",
+    "issue14953.pdf",
+    "issue15441.pdf",
+    "issue15443.pdf",
+    "issue15977_reduced.pdf",
+    "issue19550.pdf",
+    "issue19695.pdf",
+    "issue215.pdf",
+    "issue2537r.pdf",
+    "issue2833.pdf",
+    "issue2840.pdf",
+    "issue2931.pdf",
+    "issue3025.pdf",
+    "issue3323.pdf",
+    "issue3438.pdf",
+    "issue3566.pdf",
+    "issue3584.pdf",
+    "issue4304.pdf",
+    "issue4573.pdf",
+    "issue4630.pdf",
+    "issue4650.pdf",
+    "issue4668.pdf",
+    "issue4800.pdf",
+    "issue4801.pdf",
+    "issue4875.pdf",
+    "issue4934.pdf",
+    "issue5010.pdf",
+    "issue5039.pdf",
+    "issue5244.pdf",
+    "issue5291.pdf",
+    "issue5704.pdf",
+    "issue7507.pdf",
+    "issue8187.pdf",
+    "issue8586.pdf",
+    "issue8707.pdf",
+    "issue8795_reduced.pdf",
+    "mmtype1.pdf",
+];
+
 /// The one document of the policy-refused population whose save `Restrict(Off)` refuses too.
 const SAVE_REFUSED_OFF: &[&str] = &["issue15893_reduced.pdf"];
 
@@ -1266,11 +1432,16 @@ const SAVE_REFUSED_OFF: &[&str] = &["issue15893_reduced.pdf"];
 /// `Restrict(On)` — every one a file this reader opens through §7.7.3.3's recovery and the
 /// reference refuses. A pair that leaves is a reference that learned to read a file, or this
 /// reader that stopped opening one, and either is examined.
+///
+/// Taken with poppler 25.03 and the pinned mupdf 1.28.0 (`PDFREF_MUTOOL`, ADR 4309).
+/// `operator_list_cycle.pdf`'s table puts its page tree's object at offset 4 294 967 295 of a file of
+/// under two thousand bytes: this reader finds the object by its own header, and this poppler reads
+/// the tree as null and reaches no page.
 const REFERENCE_EXCLUDED_ON: &[(&str, &str)] = &[
     ("bug1978317.pdf", "poppler"),
     ("issue21436.pdf", "mupdf"),
     ("issue9418.pdf", "mupdf"),
-    ("issue9418.pdf", "poppler"),
+    ("operator_list_cycle.pdf", "poppler"),
     ("poppler-395-0-fuzzed.pdf", "mupdf"),
     ("poppler-395-0-fuzzed.pdf", "poppler"),
     ("poppler-67295-0.pdf", "poppler"),
@@ -1343,6 +1514,16 @@ fn ratchet(tally: &Tally, population: usize) {
         SAVE_REFUSED_ON,
     );
     held(
+        "save refused for a /Root past /Size under Restrict(On)",
+        names(&tally.on.root_past_size),
+        ROOT_PAST_SIZE_ON,
+    );
+    held(
+        "save refused for a /Root past /Size under Restrict(Off)",
+        names(&tally.off.root_past_size),
+        &[],
+    );
+    held(
         "save refused under Restrict(Off)",
         names(&tally.off.save_refused),
         SAVE_REFUSED_OFF,
@@ -1377,15 +1558,28 @@ fn ratchet(tally: &Tally, population: usize) {
         tally.with_text_field,
         80,
     );
-    gate_ratchet::floor("saved under Restrict(On)", tally.on.saved, 935);
+    // The refusals for a `/Root` past `/Size` are held by name above, so each stands here in the
+    // place of the save it was: the floors are the ones taken when those documents still saved, and
+    // a save lost for any other reason falls below them.
     gate_ratchet::floor(
-        "free texts checked under Restrict(On)",
-        tally.on.free_texts_checked,
+        "saved, or refused for a /Root past /Size, under Restrict(On)",
+        tally.on.saved.saturating_add(tally.on.root_past_size.len()),
+        935,
+    );
+    gate_ratchet::floor(
+        "free texts checked, or so refused, under Restrict(On)",
+        tally
+            .on
+            .free_texts_checked
+            .saturating_add(tally.on.past_size_free_texts),
         933,
     );
     gate_ratchet::floor(
-        "field values checked under Restrict(On)",
-        tally.on.fields_checked,
+        "field values checked, or so refused, under Restrict(On)",
+        tally
+            .on
+            .fields_checked
+            .saturating_add(tally.on.past_size_fields),
         80,
     );
     gate_ratchet::floor("saved under Restrict(Off)", tally.off.saved, 9);
@@ -1408,7 +1602,7 @@ fn ratchet(tally: &Tally, population: usize) {
             --run-ignored where they are installed"]
 fn the_witness_readers_see_one_documents_saved_edit() {
     if let Err(missing) = references_available() {
-        panic!("the references are not runnable: {missing}");
+        panic!("{missing}");
     }
     let path =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs/160F-2019.pdf");
@@ -1418,7 +1612,7 @@ fn the_witness_readers_see_one_documents_saved_edit() {
         path.display()
     );
     let tally = Mutex::new(Tally::default());
-    examine(&path, &tally);
+    examine(&path, &artefacts("one-document"), &tally);
     let tally = tally.into_inner().expect("nothing panicked");
     assert_eq!(tally.on.saved, 1, "the fixture saves");
     assert_eq!(tally.on.fields_checked, 1, "160F-2019.pdf has a text field");

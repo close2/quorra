@@ -204,3 +204,32 @@ fn a_devmode_that_states_more_than_the_worker_sent_is_refused_on_receipt() {
         assert!(refused.is_err(), "{call}: {refused:?}");
     }
 }
+
+/// ADR 10114: a worker that closes its pipes and stays is ended and said to have ended, and its
+/// broker is not held for as long as it stays. A script stands in the worker's place, where the
+/// system runs one.
+#[cfg(unix)]
+#[test]
+fn a_worker_that_closes_its_pipes_and_stays_is_ended() {
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", "exec sleep 600 <&- >&- 2>&-"]);
+    let (answered, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let started = super::Confined::start(
+            &mut command,
+            1 << 30,
+            super::Win32kAtStart::Open,
+            super::TokenAtStart::Full,
+            None,
+        );
+        let _ = answered.send(started.map(|_| ()));
+    });
+    // A bound on a hang, a tenth of the worker's stay.
+    let started = answer
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the broker is answered while the worker would stay");
+    assert!(
+        matches!(started, Err(super::ConfinedError::Ended { .. })),
+        "{started:?}"
+    );
+}

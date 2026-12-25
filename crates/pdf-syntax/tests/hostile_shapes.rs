@@ -36,10 +36,10 @@ fn bounds() -> Bounds {
 /// thread of one mebibyte.
 ///
 /// ISO 32000-2 §7.3.8.2 lets `/Length` be "an indirect reference", so loading a stream may load
-/// another, and nothing in a file stops that other from being a stream with an indirect
-/// `/Length` of its own. The reader follows a bounded number of such loads — the per-thread set of
-/// objects being loaded is the chain, and its length is the depth — and reads the one past the
-/// bound as §7.3.10's null, recording the repair, rather than recursing until the stack is gone.
+/// another object, and nothing in a file stops that other from being a stream with an indirect
+/// `/Length` of its own. No stream is a length, whatever its own is, so the reader stops at the
+/// second: the first is cut at its `endstream`, the repair recorded, and the second is read the same
+/// when it is asked for itself (ADR 10090).
 #[test]
 fn a_chain_of_indirect_lengths_ends_in_a_repair_not_an_overflow() {
     const STREAMS: u32 = 20_000;
@@ -62,10 +62,15 @@ fn a_chain_of_indirect_lengths_ends_in_a_repair_not_an_overflow() {
         );
         assert!(
             document
-                .cuts()
+                .repair_classes()
                 .iter()
-                .any(|cut| cut.bound.name == "syntax/reference-chain-depth"),
-            "the load past the bound is recorded by name"
+                .any(|class| class.name == "syntax/stream-extent-from-endstream"),
+            "a length that is no integer is recorded by name"
+        );
+        assert!(
+            document.cuts().is_empty(),
+            "nothing was given up: {:?}",
+            document.cuts()
         );
     });
     outcome.assert_within_bounds();
