@@ -90,7 +90,7 @@ flowchart TD
     CHECK["stage 2: the verdict, then one decision per failure<br/>pdf-archive/src/lib.rs, pdf-archive-convert/src/decision.rs, pdf-archive-convert/src/prepare.rs<br/>ADR 0947"]
     COPY["conforms, structure as written, nothing to cut, no unmet claim: copied byte for byte"]
     REFUSE["a decision that does not proceed: refused by name, nothing written"]
-    NOSOURCE["a source with none of its pages, a declined structure, an unstatable loss,<br/>a source asked attached whole and not attached:<br/>Err(Refusal::Reconstructed), exit 4, nothing written<br/>ADR 2670, ADR 2502, ADR 2596, ADR 9166"]
+    NOSOURCE["a source with none of its pages, a declined structure, an unstatable loss,<br/>a source asked attached whole and not attached:<br/>Err(Refusal::HoldsNoPage) for no page, else Reconstructed; exit 4, nothing written<br/>ADR 2670, ADR 2502, ADR 2596, ADR 9166"]
     APPLY["stage 3: the remedy<br/>pdf-archive-convert/src/rewrite.rs and the remedy modules<br/>ADR 0927, ADR 1014"]
     SETTLE["stage 4: the output held to the target, and settled<br/>pdf-archive-convert/src/settle.rs, pdf-archive-convert/src/redrawn.rs<br/>ADR 2534, ADR 9856, ADR 9870, ADR 9901"]
     REPORT["stage 5: the report and the file's history<br/>pdf-archive-convert/src/report.rs, pdf-model/src/xmp.rs"]
@@ -509,10 +509,11 @@ are redrawn before that answer is taken: stage 4 says how. If any decision does 
 report's `refused` list with `describe_decision`'s sentence and nothing is written.
 
 That is the refusal a requirement earns, and not the only one. Four refusals come before or beside
-the decision list, as `Err(Refusal::Reconstructed)` from
-`crates/pdf-archive-convert/src/lib.rs::run_pass`, with a sentence of their own and the same exit
-status 4: a source whose page tree counts pages and holds none of them, under every profile and
-before anything else is asked (`refuse_a_document_holding_none_of_its_pages`, ADR 2670); a source
+the decision list, as errors from `crates/pdf-archive-convert/src/lib.rs::run_pass`, with a sentence
+of their own and the same exit status 4: a source with no page to archive, as `Err(Refusal::HoldsNoPage)`,
+whether its page tree counts pages and holds none of them (under every profile and before anything
+else is asked, `refuse_a_document_holding_none_of_its_pages`, ADR 2670) or counts none; and three as
+`Err(Refusal::Reconstructed)`: a source
 whose structure is read only through this reader's recovery, refused unless the loss
 `recovered-structure` is authorised and the rebuild accepts it (`rebuild_a_declined_structure`, ADR
 2502); and a `recovered-structure`, `page-not-held`, `unmapped-structure-type` or `program-redrawn` loss the
@@ -542,7 +543,7 @@ flowchart TD
     MET["met_by_the_replacement, an_earlier_edit, restatement, retyping, normal_again; actions.rs removal, resetting_nothing, triggers;<br/>relocation; removing_nothing_shown, removing_nothing: rewrite rows another remedy meets, or the file at no cost"]
     DECISION["Decision: Mechanical, Stated, Authorised, Unauthorised, Configured, Refused(Because)"]
     REFUSED["report.refused, nothing written"]
-    NOPAGE["refuse_a_document_holding_none_of_its_pages<br/>Err(Refusal::Reconstructed), ADR 2670"]
+    NOPAGE["refuse_a_document_holding_none_of_its_pages<br/>Err(Refusal::HoldsNoPage), ADR 2670"]
     UNSTATED["a stated loss whose page cannot be composed, or a source asked attached that is not<br/>Err(Refusal::Reconstructed), ADR 2596, ADR 9166"]
 
     RUN --> NOPAGE -->|"holds a page"| REBUILD --> CHECK
