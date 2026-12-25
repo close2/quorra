@@ -1,0 +1,86 @@
+[
+ {
+  "id": "3318-C01",
+  "kind": "an action performed twice by one click",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.5.6.19: \"An action that shall be performed when the annotation is activated\" (one activation, one performance); ADR 10109: \"nothing is activated twice\"",
+  "summary": "In the GTK window, the confined GTK window and the Qt window a mouse click on a check box or a radio button reaches the core by two ways. The press and the release on the placed control are told to the core as the pointer's own (ADR 1752), and that release raises `/U`, for which `/A` stands. The control then toggles, and its callback sends `Edit::Turn`, whose `operate` raises `/D` and `/U` again. So everything the box does is done twice: a SubmitForm is sent (or asked about) twice, a script that shows or hides a field by turning its state round leaves it as it was, a counter goes up by two. At the level `ask` the release's run comes before the question about the value is put, so a no has still run the action once: C04 and C05 of review 3308 are open for these windows' mouse. The click is also two steps to undo.",
+  "code": "crates/viewer-gtk/src/host/input.rs:297-304 and 950-976; crates/viewer-gtk/src/controls.rs:743 with host/forms.rs:236-241; crates/viewer-gtk/src/confined/filling.rs:488-497 and 533-538; crates/viewer-qt/cpp/window.cpp:3236, 3264-3315 and 4330-4337 with src/host/forms.rs:240-245; crates/viewer-core/src/viewer/pointer.rs:345-359 (the release's `/U`) and 683-742 (`operate`); crates/pdf-model/src/action.rs:1634 (`/A` for `/U`)",
+  "source": "Tried to refute: (1) the release might be kept from the core for a box: `in_a_control` takes every placed widget and Qt's filter is installed on every control; no branch asks its kind. (2) The core might drop the second: `waits_for_its_value` holds only a value that waits or was refused, and nothing remembers that a `/U` was just raised. (3) `busy_` might swallow Qt's toggle: the guard of `pointerThroughControl` ends before Qt handles the release. (4) The base: at 6d02dfe7d the callback sent `SetField` alone, so the action ran once with the mouse. ADR 10109 and review 3308 both say no window does this; they looked at quorra. The two windows' tests call `set_active` and `toggle_control`, with no pointer. The Windows window sends its page's pointer only for the page itself (`IsPage`), so it is not hit; quorra places no controls. Read, not run: a release whose action makes the controls again could lose the toggle instead.",
+  "failing_test": "viewer-gtk host/turned_controls_tests.rs, confined/tests/filling.rs and viewer-qt host/tests/turned_controls.rs: a box whose `/A` is a script adding one to a field `count`, scripts on; tell the press and the release at the box as the window's filter does, then turn the control. Expected: `count` is 1 and one Undo gives 0 and the box off. By reading, today it is 2. The same with filling at `ask` and a no: `count` stays 0. For Qt the test must go through `pointerThroughControl`, or its rule about the control's kind must sit in Rust.",
+  "fix_group": "G1, a button clicked with the mouse or by an assistive technology: crates/viewer-gtk/src/{controls.rs,access.rs,host/input.rs,host/forms.rs,confined/filling.rs,confined/speaking.rs}, crates/viewer-qt/{cpp/window.cpp,src/access.rs,src/host/forms.rs}, crates/viewer-ui/src/bin/quorra/{window.rs,aiming.rs}, crates/viewer-core/src/viewer/pointer.rs, crates/viewer-host/tests/field_keys.rs, ADR 10147. Suggested: do not tell the core the press and release that go to a check box or radio control, because `Edit::Turn` raises `/E`, `/D`, `/Fo` and `/U` itself, after the value and under the level; send `Command::Activate` where the click `Stays`, so that its `/U` still runs. `/D` then comes with the turn and not with the button going down, which ADR 10147 must say.",
+  "origin": "draft"
+ },
+ {
+  "id": "3318-C02",
+  "kind": "a promised action that never runs",
+  "severity": "medium",
+  "principle": "ADR 10147: \"a \"yes\" performs them\"; ISO 32000-2 §12.5.6.19: \"An action that shall be performed when the annotation is activated\"",
+  "summary": "In quorra, with filling in a form at `ask`, a mouse click on a box puts the question's card up inside the handler of the press. The release that follows meets `if self.question.shown || self.print_panel.is_some() { return; }` and never reaches the core. The core therefore never learns that a release waits (`Held::Edit` is not made a `Held::Turn`), and a yes turns the box without its `/U` or `/A`. `App.dragging` and the core's `button_down` stay true as well, so the next move of the mouse goes out as a drag and sweeps a selection; any question raised by a press does that.",
+  "code": "crates/viewer-ui/src/bin/quorra/window.rs:390; dispatch.rs:1225-1243 (the card at once); sidebar.rs:319-326 (`Dragged`); aiming.rs:394; crates/viewer-core/src/viewer/pointer.rs (`waits_for_its_value`, `Rest::Release`)",
+  "source": "Tried to refute: the card is not deferred, and no other path sends the release when it closes. The branch is reached by an assistive technology's click, which sends both ends at once, and by the tests, which drive `Viewer` or call `click_page` past this gate. Older than the draft (the base lost the release too), but ADR 10147's promise rests on it.",
+  "failing_test": "quorra headless, through the mouse handler's own gate (factored out so a test can call it): filling at `ask`, a box with `/A` Hide; press, the card is up, release, yes. Expected: the box is on, the field is hidden and `dragging` is false.",
+  "fix_group": "G1, a button clicked with the mouse or by an assistive technology: crates/viewer-gtk/src/{controls.rs,access.rs,host/input.rs,host/forms.rs,confined/filling.rs,confined/speaking.rs}, crates/viewer-qt/{cpp/window.cpp,src/access.rs,src/host/forms.rs}, crates/viewer-ui/src/bin/quorra/{window.rs,aiming.rs}, crates/viewer-core/src/viewer/pointer.rs, crates/viewer-host/tests/field_keys.rs, ADR 10147. Suggested: let through a release whose press the page had.",
+  "origin": "older"
+ },
+ {
+  "id": "3318-C03",
+  "kind": "a click that is two commands",
+  "severity": "low",
+  "principle": "ADR 10147: \"One undo takes both back\"; ISO 32000-2 Table 197, `/D`: \"An action that shall be performed when the mouse button is pressed inside the annotation's active area.\"",
+  "summary": "Doubt 1 of the draft. A click on the page's box in quorra, and an assistive technology's click in quorra, GTK, confined GTK and Qt, stay `SetField`, a press and a release. One undo takes back what the action did and leaves the box on. `/D` and `/Fo` run while the value waits at `ask`, and also where it is refused at `on`, because `refused_turn` is read only at the release. The comments beside the assistive click in GTK (access.rs:254, 301) and Qt (access.rs:240) say the control's callback sends the same `SetField`; it sends `Edit::Turn`.",
+  "code": "crates/viewer-ui/src/bin/quorra/aiming.rs:394; crates/viewer-gtk/src/access.rs:326; crates/viewer-gtk/src/confined/speaking.rs:384; crates/viewer-qt/src/access.rs:315; crates/viewer-core/src/viewer/editing.rs:505-512",
+  "source": "Tried to refute: ADR 10147 states the two commands as a choice, since a press must answer before the button comes up. That argues for the mouse and not for an assistive technology's click, which has no button. Nothing is lost: a second undo takes the box back. Hence low.",
+  "failing_test": "quorra headless: click a box with `/A` Hide, one Undo; expected the box off and the field shown. viewer-host/tests/field_keys.rs: a box with `/AA /D` Hide, filling at `on` and at `ask`; expected nothing hidden before a yes.",
+  "fix_group": "G1, a button clicked with the mouse or by an assistive technology: crates/viewer-gtk/src/{controls.rs,access.rs,host/input.rs,host/forms.rs,confined/filling.rs,confined/speaking.rs}, crates/viewer-qt/{cpp/window.cpp,src/access.rs,src/host/forms.rs}, crates/viewer-ui/src/bin/quorra/{window.rs,aiming.rs}, crates/viewer-core/src/viewer/pointer.rs, crates/viewer-host/tests/field_keys.rs, ADR 10147. Suggested: an assistive click sends `form::turned`; a release whose box's value is the last entry goes on with that entry's act; a press on a box whose value waits or was refused holds its `/D`.",
+  "origin": "draft"
+ },
+ {
+  "id": "3318-C04",
+  "kind": "an undo made again that takes back more",
+  "severity": "medium",
+  "principle": "ADR 9821: a kept undo must not \"take back more than it did in the old one\"",
+  "summary": "In a confined window the edits made again after a worker's death hold each `Undo` but not the steps the document made for itself: a reset button's press and, since the draft, the work of a script's answer. Fill A, press a reset button, Undo (A is back), the worker dies: the list is SetField A, CommitField A, Undo, and the new worker's undo takes back A. What the person typed is lost and only the general sentence is said.",
+  "code": "crates/viewer-host/src/kept_edits.rs (`send_one`, `Act::Undo`); crates/viewer-core/src/open/edits.rs (`Done::Acted`, `step_between`)",
+  "source": "Tried to refute: no event tells the window that the core made a step, and nothing in `KeptEdits` counts one. Not filed in reviews 3263, 3276, 3290 or the queue. Older since ADR 10051; the draft adds the answers' steps to it. It needs a worker's death after such an undo, hence medium.",
+  "failing_test": "quorra-confined's test of edits made again, with a reset button: fill, reset, Undo, kill the worker. Expected: the field holds what was typed.",
+  "fix_group": "G2, the kept edits: crates/viewer-host/src/kept_edits.rs, crates/viewer-core/src/open/edits.rs (a count of steps, C04 only), ADR 9821",
+  "origin": "older"
+ },
+ {
+  "id": "3318-C05",
+  "kind": "an answer about media taken for one about the edit",
+  "severity": "low",
+  "principle": "ADR 9821 (an edit that was made is made again)",
+  "summary": "`Edit::Turn` performs the box's action in the same exchange as its value, and `KeptEdits::settle` takes any `Event::Asking`, `Event::Refused` or one-question note in that exchange as being about the edit. A box whose action hands over a media file, with media at `ask` or `on`, is turned but kept as asked, and dropped on a no, or dropped at once on a refusal. After the worker's death the box is off, and a later kept Undo counts one entry too few.",
+  "code": "crates/viewer-host/src/kept_edits.rs:1105-1146; crates/viewer-core/src/viewer/media.rs:77-145",
+  "source": "Tried to refute: before the draft the value and the activation went in two exchanges, so the question was not the edit's. The default level is `off` and it takes a worker's death. Hence low.",
+  "failing_test": "kept_edits.rs: `exchange(turned(\"Yes\"), [Asking { operation: HandOverMedia }])`, answer no, the worker dies; expected the box is sent again. The same with `Refused`.",
+  "fix_group": "G2, the kept edits: crates/viewer-host/src/kept_edits.rs, crates/viewer-core/src/open/edits.rs (a count of steps, C04 only), ADR 9821. Suggested: compare the event's operation with the edit's own (FillInForm, ChangeReadOnly).",
+  "origin": "draft"
+ },
+ {
+  "id": "3318-C06",
+  "kind": "runs held by a runner that is gone",
+  "severity": "low",
+  "principle": "ADR 10146 (an answer's work is laid at its own act)",
+  "summary": "`run_scripts_with` replaces the runner and leaves `scripting.pending` as it is. Runs the old runner held stay for ever, and since they are matched by site and field with the first one winning, the next question of the same field takes the old act and the old value: its answer becomes a step apart, and a late refusal puts back the value from before an earlier typing.",
+  "code": "crates/pdf-model/src/view/scripts/events.rs:20-24",
+  "source": "Tried to refute: the bound of 256 keeps the list small, and a worker's death does end its runs. A change of the scripts' level while a question is out does not. Hence low.",
+  "failing_test": "viewer-core/tests/unsaved_mark.rs: a question out, the scripts' level changed, the field typed again and asked again, a refusing answer. Expected: the value from before the second typing.",
+  "fix_group": "G3, pdf-model: crates/pdf-model/src/view/scripts/events.rs, crates/pdf-model/src/view/scripts.rs, their tests, ADR 10148. Suggested: clear `pending` there.",
+  "origin": "older"
+ },
+ {
+  "id": "3318-C07",
+  "kind": "a line break that comes back longer",
+  "severity": "low",
+  "principle": "ADR 10148: \"A break the field already has never becomes longer.\"; ISO 32000-2 Table 232, `/MaxLen`: \"maximum length of the field's text, in characters\"",
+  "summary": "3308-C11 is not mended for every spelling. `respelled` compares lengths in bytes. U+2028 and U+2029 are three bytes and one break, so `one<U+2029>two` in a field of `/MaxLen` 7, sent back with CR LF, is judged shorter and stays at 8 characters.",
+  "code": "crates/pdf-model/src/view/scripts.rs:784 (`had.len() < sent.len()`)",
+  "source": "Tried to refute: `read_as` counts both separators as one break, so the text does reach the comparison. Few files hold one. Hence low.",
+  "failing_test": "max_len_model.rs: that value sent back as `one\\r\\ntwo` with `/MaxLen` 7. Expected: 7 characters, both words whole.",
+  "fix_group": "G3, pdf-model: crates/pdf-model/src/view/scripts/events.rs, crates/pdf-model/src/view/scripts.rs, their tests, ADR 10148. Suggested: compare counts of characters.",
+  "origin": "draft"
+ }
+]
