@@ -1,0 +1,58 @@
+[
+ {
+  "id": "3330-C01",
+  "kind": "words the file states are lost and called unnamed",
+  "severity": "medium",
+  "principle": "ISO 32000-2 section 14.9.4: \"The ActualText value shall be used as a replacement, not a description, for the content\". ADR 10021: \"What the file does state comes first\".",
+  "summary": "The text under a kept page is judged a piece at a time, and a piece is the whole of a replacement. `is_usable` refuses a piece that holds U+0000, U+FEFF or U+FFFE anywhere in it. So one U+FEFF (the zero width no-break space) inside an /ActualText takes the whole replacement with it: every word the file states there is left out, or becomes one U+FFFD. At Levels U and A of part 2 a profile that does not accept `unknown-character` then refuses the page, and one that does names a loss the file did not cause. The report counts a code that names no character, which is untrue, and names no font for it, because `unnamed_in` is filled only for assumed text. The clause that refuses the three values speaks of what a /ToUnicode maps to; it says nothing of a replacement that holds one beside words.",
+  "code": "crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs:105-109 (`is_usable`), :159-172; crates/pdf-archive-convert/src/fonts/photographed.rs:890-893; the piece is the whole replacement: crates/pdf-archive-convert/src/fonts/photographed/pieces.rs, `of_glyphs`",
+  "source": "`is_usable` came with the text layer (train V). The loss, the refusal's exception and the sentence about fonts are c117c651a and 1c6e028a2. Tried to refute: `replace_content` pushes the decoded text unchanged, `stated_from` takes the entry out of `assumed_text` and `stated_text`, and nothing between there and `is_usable` removes a character.",
+  "failing_test": "tests/archive/the_picture_is_always_had.rs: a page that has to be kept as its picture, with `/Span << /ActualText <FEFF0077006F00720064FEFF> >> BDC (x) Tj EMC`, target 2u, profile as-shown. Assert that the output's text under the picture is `word`, that no `unknown-character` is named and that `unnamed_codes` is 0. Today: U+FFFD, the loss, and `1 character codes that name no character`.",
+  "change": "For a piece that a replacement gave, take the three characters out and lay what is left. A replacement of nothing but them has no visible text, and is laid and counted as an empty one is. A code's own mapping keeps today's rule. `Piece` has to say which of the two it is.",
+  "fix_group": "G1-the-text-under-a-picture: crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs, crates/pdf-archive-convert/tests/archive/the_picture_is_always_had.rs, doc/adr/10021 (an amending line); crates/pdf-archive-convert/src/fonts/photographed/pieces.rs",
+  "execution": "Not run: the brief forbids building. Read at the lines given.",
+  "remaining": "No real file with such an entry was looked for."
+ },
+ {
+  "id": "3330-C02",
+  "kind": "no way back once a cmap is owed",
+  "severity": "low",
+  "principle": "ADR 10018: \"The shipped face goes in only where one of the two bars the other, and only under a profile that accepts `machine-face`.\"",
+  "summary": "A symbolic TrueType font with an /Encoding is now given the machine's face, and the font is noted as owed a cmap. `machine_face_first` has then returned success. The cmap is written much later. If it cannot be, `owed_routes_restated` refuses every substitution of the document, and nothing goes back to the shipped face, although the profile accepts that loss. Before ADR 10175 the refusal of the read-back led to the shipped face, whose cmap was then written. Two causes belong to the machine's face alone: its names cannot be rewritten (`own_as` answers nothing), and the budget of 32 MiB over all copied programs, which counts the whole face once for each font. The shipped faces are some 0.4 MB each.",
+  "code": "crates/pdf-archive-convert/src/fonts.rs:2343-2367 (the font is owed), :869-884 (the refusal of all); crates/pdf-archive-convert/src/prepare.rs:3112-3134; crates/pdf-archive-convert/src/fonts/truetype_cmap.rs:836-839 (the budget), :855-865 (the names); crates/pdf-archive-convert/src/fonts/machine_bar.rs:54-75",
+  "source": "1c6e028a2. Tried to refute: `embed_faces` repeats a pass only for a refusal inside the pass, and this one comes after it. Where the shipped face would fail in the same way, for instance because another font of the file cannot be restated, nothing changed. The held-face walk would not show it: `Answers::faults` compares the file without and with the face under as-shown only, and prints a refusal under state-every-loss without calling it a fault.",
+  "failing_test": "tests/archive_machine_face_renamed.rs: the page of `a_machines_face_given_a_cmap_for_a_symbolic_font_names_no_face`, with a face whose `name` table cannot be rewritten, under state-every-loss. Assert that the file is written with the shipped face and that `machine_face_left` says why. Today the document is refused with ROUTE_NOT_RESTATED.",
+  "change": "Where an owed cmap was not prepared for a font given the machine's face, and the profile accepts `machine-face`, make the substitution again without that face for that font. Or prepare the cmap where the face is chosen, so that `machine_face_first` sees the refusal. In the walk, let `faults` name a file written without the face and refused with it under state-every-loss too.",
+  "fix_group": "G3-the-machines-face-with-a-cmap: crates/pdf-archive-convert/src/fonts.rs, crates/pdf-archive-convert/src/fonts/machine_bar.rs, crates/pdf-archive-convert/src/prepare.rs, crates/pdf-archive-convert/tests/archive_held_face_corpus.rs, crates/pdf-archive-convert/tests/archive_machine_face_renamed.rs, doc/adr/10175 (an amending line)",
+  "execution": "Not run: the brief forbids building. Read at the lines given.",
+  "remaining": "How often a face on a person's machine meets either cause was not measured."
+ },
+ {
+  "id": "3330-C03",
+  "kind": "a glyph name brings in a value Level A refuses",
+  "severity": "low",
+  "principle": "ISO 19005-2 section 6.2.11.7.3, as crates/pdf-archive/src/table/fonts.rs reads it: at Level A a character mapped into the Private Use Area has to be covered by an /ActualText.",
+  "summary": "At Level A `characters` keeps a private-use value read out of a font's program out of the map, because it would put a requirement on the page that nothing answers. Two other routes do not ask. `derive_one`, which runs first, takes the name `uniE001` as U+E001 for every simple font, and so does the Type 3 branch of `characters`. The map written then holds a private value the source did not state, the check of the output fails, and the document is refused. With U+FFFD at the loss `unknown-character` it would be written.",
+  "code": "crates/pdf-archive-convert/src/to_unicode.rs:354-385 (`derive_one` is not given the target), :508-517 (`characters_for`); crates/pdf-archive-convert/src/to_unicode/unknown.rs:198-205 (the Type 3 branch), against :224-229",
+  "source": "`derive_one` is older. The rule, its use on one route only and the Type 3 branch are c117c651a's. The same shape as 3296-C05, which was about the three refused values and is mended. The checker does read the map written: `stated_map`, then `private_use_codes`.",
+  "failing_test": "tests/archive.rs: a tagged page at 2a, a Type 3 font without /ToUnicode whose /Differences names the shown glyph `uniE001`, no /ActualText, `unknown-character` accepted. Assert an output whose map holds U+FFFD for the code. Today no output, for `fonts/actual-text-covers-private-use-characters`.",
+  "change": "Give both routes the target and pass over a private-use value there as the program's is. Where every showing of the code is under a replacement (`around.unreplaced` is false) the value is covered and may stay.",
+  "fix_group": "G2-the-map-that-is-written: crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-archive-convert/src/to_unicode/unknown.rs, crates/pdf-archive-convert/src/to_unicode/placeholders.rs, crates/pdf-archive-convert/tests/archive.rs. After round 3328, which works on the rewritten maps",
+  "execution": "Not run: the brief forbids building. Read at the lines given.",
+  "remaining": "Nothing."
+ },
+ {
+  "id": "3330-C04",
+  "kind": "a rewritten map states characters the file leaves undefined",
+  "severity": "low",
+  "principle": "ISO 32000-2 section 9.10.3: \"the last byte of the string shall not be incremented past 255; otherwise, the result of mapping is undefined\".",
+  "summary": "The reader cuts a range where its last byte would pass 255 (`Span::defined_high`) and leaves the codes above unmapped. `split_span` takes a placeholder out of the range as it is written, over its full length, and starts a new range after the hole with a destination of its own. That range is defined from there on. So <0000> <01FF> <FEF0> maps codes 0 to 0F only; rewritten, it also maps codes 10 to 10D to U+FF00 to U+FFFD. The proof does not see it: `prove` asks that every old answer is given again and that no placeholder is left, and not that there is no new answer. The proof beside it, for maps written as read, asks both. A shown code of this kind gets a character the file does not state, and no U+FFFD and no loss is named for it.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/placeholders.rs:308-352 (`split_span`), :428-477 (`prove`); crates/pdf-font/src/tounicode.rs:246-251",
+  "source": "Older than the train; the train's rules (ADRs 10098 to 10100) rest on it. Tried to refute: in the common map <0000> <FFFF> <0000> only the codes from FF00 on gain an answer, since the range before that hole is cut where it was. `an_identity_span_is_split_around_its_three_placeholders` asserts those ranges and has to change.",
+  "failing_test": "placeholders.rs: `restate` of `1 beginbfrange <0000> <01FF> <FEF0> endbfrange`; for every code, the new map answers nothing where the old one answered nothing. Today code 0010 answers U+FF00.",
+  "change": "Cut the range at the last code the clause defines before it is split, and leave the holes past it out of `unmapped`. Let `prove` ask for new answers too.",
+  "fix_group": "G2-the-map-that-is-written: crates/pdf-archive-convert/src/to_unicode.rs, crates/pdf-archive-convert/src/to_unicode/unknown.rs, crates/pdf-archive-convert/src/to_unicode/placeholders.rs, crates/pdf-archive-convert/tests/archive.rs. After round 3328, which works on the rewritten maps",
+  "execution": "Not run: the brief forbids building. Read at the lines given.",
+  "remaining": "No real file was looked for."
+ }
+]
