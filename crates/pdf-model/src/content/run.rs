@@ -241,7 +241,8 @@ impl Interpreter<'_> {
             // one. Exact rather than a guess, because §7.8.2 makes an operator's operands the
             // ones since the last operator and every operator clears them below: a string read
             // now can only reach an operator dispatched under the state in force now (ADR 1521).
-            let strings = if machine.state.text.font.is_none() {
+            // A ledger is told of a string that was shown and not read, and an empty one is none.
+            let strings = if machine.state.text.font.is_none() && self.ledger.is_none() {
                 Strings::StepOver
             } else {
                 Strings::Read

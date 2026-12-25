@@ -145,10 +145,10 @@ impl Fonts {
         spare: &mut Spare,
         (read, ledger): (&Interpretation, &Ledger),
         into_user: Transform,
+        unknown: bool,
     ) -> Result<Layer, Because> {
         let pieces = pieces::of_page(read, ledger);
         let mut layer = Layer {
-            unnamed: read.codes_without_a_character.total(),
             unseen: pieces.unseen,
             unplaced: pieces.unplaced,
             ..Layer::default()
@@ -156,13 +156,21 @@ impl Fonts {
         let mut laid = Vec::new();
         for piece in &pieces.shown {
             // A character this reader chose for itself is not the file's to state (ADR 10001).
-            if !is_usable(piece.text) || piece.assumed {
+            let named = is_usable(piece.text) && !piece.assumed;
+            if !named {
                 layer.unnamed = layer.unnamed.saturating_add(1);
-                continue;
+                if !unknown {
+                    continue;
+                }
             }
-            for (text, quad) in pieces::in_codes(piece) {
+            let parts = if named {
+                pieces::in_codes(piece)
+            } else {
+                vec![(to_unicode::unknown::UNKNOWN, piece.quad)]
+            };
+            for (text, quad) in parts {
                 let Some((width, across, up, origin)) = box_of(quad, into_user) else {
-                    layer.unnamed = layer.unnamed.saturating_add(1);
+                    layer.unnamed = layer.unnamed.saturating_add(usize::from(named));
                     continue;
                 };
                 laid.push(Laid {

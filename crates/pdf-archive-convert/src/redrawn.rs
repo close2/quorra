@@ -373,7 +373,11 @@ pub(super) fn instead(
     if fonts.len() > MOST_FONTS {
         declined.push((base_font(document, &fonts[0].dict), TOO_MANY_FONTS));
     } else {
-        let every_character = matches!(plan.target, Target::Two(Level::U | Level::A));
+        // Where U+FFFD may stand for a character nobody states, the archive's own map holds it.
+        let every_character = matches!(plan.target, Target::Two(Level::U | Level::A))
+            && !plan
+                .authorised_at_any(&super::to_unicode::unknown::UNICODE_REQUIREMENTS)
+                .grants(Loss::UnknownCharacter);
         let asked = (&withheld as &dyn Fn(Losses) -> bool, every_character);
         draw_each(document, &fonts, asked, &mut drawn, &mut declined);
     }

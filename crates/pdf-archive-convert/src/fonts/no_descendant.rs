@@ -185,6 +185,7 @@ pub(super) fn written(
         descendant_written: true,
         twin_codes: Vec::new(),
         cut_program: None,
+        machine_face_left: None,
         font: selected(used),
     });
     Ok(())

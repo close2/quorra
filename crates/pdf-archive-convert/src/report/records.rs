@@ -180,6 +180,8 @@ impl Conversion {
             transcoded_images: _,
             embedded_cmaps: _,
             substituted: _,
+            unknown_characters: _,
+            enveloped: _,
             photographed: _,
             restated: _,
             // Printed by `render_departures` and `render_configured`.

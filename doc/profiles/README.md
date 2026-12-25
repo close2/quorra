@@ -32,6 +32,19 @@ comes first.
 
 `derive-attachments` and `factur-x` each answer one problem and stop at every other. They are examples to copy.
 
+## Fonts the file does not carry
+
+Every profile embeds the face the window drew, where its licence and its form permit it. So two machines that hold different
+fonts may write two different archives of one file. For the same letters on every machine, name the font:
+`--font <base>=<path>` (ADR 10018).
+
+## A file nobody can open
+
+A file whose password nobody gave, a file that is no PDF, and a PDF without a page are refused under every shipped profile. A
+profile may ask for an envelope: `[profile] unopenable-source = "envelope"` writes, at 4f alone, a one-page archive that says
+what arrived and why it was not opened, with the file inside. It is no conversion. The report says that the document needs a
+person, and the exit status is 5 (ADR 10022).
+
 ## `at-least-a-scan` is the lowest bar
 
 It is not an imitation of printing. A company that cannot archive a letter prints it, scans the print and files the scan. The archive

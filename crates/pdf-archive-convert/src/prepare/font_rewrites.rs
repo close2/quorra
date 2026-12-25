@@ -9,10 +9,11 @@
 //! `doc/pdfa-blocking-issues.md`.
 
 use super::super::ArchivePlan;
-use super::super::decision::{Because, Loss, REMEDIES};
+use super::super::decision::{Authorisations, Because, Loss, REMEDIES};
 use super::super::fonts::{self, Directions, Metrics, Substitutes};
 use super::super::rewrite::Rewrite;
 use super::super::sites;
+use super::super::to_unicode::unknown::UNICODE_REQUIREMENTS;
 use super::{NOT_ASKED_FOR, Spare};
 use pdf_archive::survey::Survey;
 use pdf_syntax::Document;
@@ -45,13 +46,6 @@ pub(super) fn unicode_fonts(input: &pdf_archive::Report) -> Result<Vec<ObjectId>
     out.dedup();
     Ok(out)
 }
-
-/// The three requirements a derived `/ToUnicode` `CMap` answers.
-const UNICODE_REQUIREMENTS: [&str; 3] = [
-    "fonts/to-unicode-present",
-    "fonts/to-unicode-values-are-usable",
-    "fonts/to-unicode-maps-every-shown-code",
-];
 
 /// How many substituted fonts the `xmpMM:History` entry names before it stops listing them.
 const MOST_FONTS_NAMED: usize = 8;
@@ -127,6 +121,16 @@ pub(super) struct KeptAsPictures<'a> {
     pub(super) drawn: Option<&'a fonts::Pictures>,
 }
 
+/// What is accepted of an embedded face: the font row's losses where it failed, and the descendant
+/// row's where only that one did; each decision asks its own site for them.
+fn losses_of_the_faces(plan: &ArchivePlan, failed: &BTreeSet<&'static str>) -> Authorisations {
+    plan.authorised_at(if failed.contains(fonts::EMBEDDED_PROGRAMS) {
+        fonts::EMBEDDED_PROGRAMS
+    } else {
+        fonts::DESCENDANT_ROW
+    })
+}
+
 /// Works out both font rewrites, from one walk of the document's content.
 ///
 /// **The content walk is made once and only where a font rewrite asked for it.** Both
@@ -177,13 +181,7 @@ pub(super) fn prepare_fonts(
         }
         _ => super::super::fenced::Fenced::default(),
     };
-    // The losses of the faces are the font row's where it failed, and the descendant row's where
-    // only that one did; each decision asks its own site for them.
-    let faces = plan.authorised_at(if failed.contains(fonts::EMBEDDED_PROGRAMS) {
-        fonts::EMBEDDED_PROGRAMS
-    } else {
-        fonts::DESCENDANT_ROW
-    });
+    let faces = losses_of_the_faces(plan, failed);
     let of_the_fonts = plan.authorised_at(fonts::EMBEDDED_PROGRAMS);
     let keeps_pictures = !fenced.pages.is_empty();
     let keepers = sites_that_keep_a_picture(plan, pictured, blended, along.is_some());
@@ -216,10 +214,14 @@ pub(super) fn prepare_fonts(
                     ),
                     &fenced,
                     kept.drawn.unwrap_or(&none_drawn),
+                )
+                .with_unknown_characters(
+                    plan.authorised_at_any(&UNICODE_REQUIREMENTS)
+                        .grants(Loss::UnknownCharacter),
                 ),
                 defined,
                 write_fitting: !faces.grants(Loss::SubstituteStretch),
-                embed_machine_face: !faces.grants(Loss::MachineFace),
+                shipped_over_the_machines: faces.grants(Loss::MachineFace),
             },
         ),
         _ => Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
@@ -338,9 +340,15 @@ pub(crate) fn substituted_fonts_recorded(fonts: &[fonts::SubstitutedFont]) -> St
                 .cut_program
                 .as_ref()
                 .map_or_default(|cut| format!("; {}", cut.describe()));
+            // Which face the window drew and what kept it out, where another stands in its place
+            // (ADR 10018).
+            let left = font
+                .machine_face_left
+                .as_ref()
+                .map_or_default(|left| format!("; {}", left.describe()));
             format!(
                 "{} (resource {}) {} and {} was embedded in its place, {}, taking \
-                 the {} route{described}{lost}{fitting}{layout}{empty}{twins}{cut}",
+                 the {} route{described}{lost}{fitting}{layout}{empty}{twins}{cut}{left}",
                 font.requested,
                 font.resource,
                 font.what_the_file_held(),

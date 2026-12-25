@@ -76,6 +76,7 @@ impl Interpreter<'_> {
         self.survey_shown(bytes, state);
         let Some(font) = self.font_to_show(state) else {
             if !bytes.is_empty() {
+                self.note_unread_text();
                 self.show_draws_nothing(state);
             }
             return;
@@ -172,7 +173,7 @@ impl Interpreter<'_> {
     /// Asked once for a show string, after it, so that a page nobody writes down pays one test.
     #[cold]
     fn note_assumed_text(&self, font: &Font, codes: &[Code], placed: usize) {
-        let (Some(ledger), Font::Program(program)) = (self.ledger, font) else {
+        let Some(ledger) = self.ledger else {
             return;
         };
         let entries = placed..self.text_layer.len();
@@ -186,8 +187,13 @@ impl Interpreter<'_> {
                 nth
             };
             stated.clear();
+            // A Type 3 font has no program to guess by: what it reads back is what the file says.
+            let read_from_the_file = |code: Code, out: &mut String| match font {
+                Font::Program(program) => program.stated_text(code, out),
+                Font::Type3(_) => font.text(code, out),
+            };
             if let Some(code) = codes.get(nth)
-                && !program.stated_text(*code, &mut stated)
+                && !read_from_the_file(*code, &mut stated)
             {
                 ledger.borrow_mut().assumed(at);
             }
@@ -231,6 +237,17 @@ impl Interpreter<'_> {
             {
                 ledger.borrow_mut().clipped(at);
             }
+        }
+    }
+
+    /// Records, where the caller keeps a ledger, a shown string whose codes were not read, unless
+    /// section 8.11 hides it.
+    #[cold]
+    fn note_unread_text(&self) {
+        if let Some(ledger) = self.ledger
+            && !self.is_hidden()
+        {
+            ledger.borrow_mut().left_text_unread();
         }
     }
 
@@ -767,9 +784,6 @@ impl Interpreter<'_> {
         // What the report at the end of the page says about *why* nothing
         // was drawn, asked here where the code and the program are both at
         // hand, and each asked once per font (ADR 1411).
-        if coverage.cycle.is_none() {
-            coverage.cycle = program.composite_cycle(code);
-        }
         coverage.both_flags |= program.states_both_symbolic_flags();
         if coverage.outline_free.is_none() {
             coverage.outline_free = Some(program.holds_no_outline());
@@ -919,6 +933,11 @@ impl Interpreter<'_> {
             self.text_operations = self.text_operations.saturating_add(1);
         }
         let codes = font.decode(bytes);
+        // A string whose codes cannot be told apart is not read, and owes the marks it has not.
+        let unread = codes.is_empty() && !bytes.is_empty();
+        if unread {
+            self.note_unread_text();
+        }
         let (size, scale) = (state.text.size, state.text.horizontal_scale);
         if !codes.is_empty() {
             let to_page = text.matrix.then(state.transform);
@@ -939,7 +958,7 @@ impl Interpreter<'_> {
         let painting = GlyphPainting::read(3, self.is_hidden(), state, blank);
         let mut show = ShowString::begin(font, state, state, painting, self.text_of_a_show());
         let placed = self.text_layer.len();
-        let mut owes_marks = false;
+        let mut owes_marks = unread;
         for &code in &codes {
             let start = self.text.len();
             let read = self.read_back(font, code, show.text_of, &mut show.pieces);

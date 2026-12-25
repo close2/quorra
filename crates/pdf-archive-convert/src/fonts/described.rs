@@ -68,6 +68,7 @@ use super::{
 pub(super) use pdf_font::shipped_program::{Measured, restated_encoding, state_widths};
 use pdf_font::shipped_program::{ResolvedCopy, postscript_name, truetype_encoding};
 
+mod from_machine;
 mod from_pack;
 mod undrawn;
 pub(super) use from_pack::described_from_pack;
@@ -918,6 +919,32 @@ pub(super) fn describe(
     spare: &mut Spare,
     substitutes: &mut Substitutes,
     (target, write_fitting): (pdf_archive::Target, bool),
+    machine_first: bool,
+) -> Result<(), Because> {
+    // The machine's face the window drew the font from, before the one this program ships
+    // (`doc/questions/A2746`); what refused it is named on the entry the shipped face gets.
+    let refused = if machine_first {
+        match from_machine::described_from_machine(document, used, spare, substitutes) {
+            Ok(true) => return Ok(()),
+            Ok(false) => None,
+            Err(refusal) => Some(refusal),
+        }
+    } else {
+        None
+    };
+    let before = substitutes.done.len();
+    describe_from_the_shipped_face(document, used, spare, substitutes, (target, write_fitting))?;
+    super::machine_bar::name_what_was_left(document, used, refused.as_ref(), substitutes, before);
+    Ok(())
+}
+
+/// [`describe`]'s font drawn from the face this program ships.
+fn describe_from_the_shipped_face(
+    document: &Document,
+    used: &SelectedFont,
+    spare: &mut Spare,
+    substitutes: &mut Substitutes,
+    (target, write_fitting): (pdf_archive::Target, bool),
 ) -> Result<(), Because> {
     let requested = base_font(document, &used.dict);
     let stated_subtype = name_of(document, &used.dict, "Subtype").unwrap_or_default();
@@ -1021,6 +1048,7 @@ pub(super) fn describe(
         descendant_written: false,
         twin_codes: Vec::new(),
         cut_program: None,
+        machine_face_left: None,
         font: super::selected(used),
     });
     Ok(())

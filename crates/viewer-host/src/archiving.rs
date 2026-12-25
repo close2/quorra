@@ -592,6 +592,8 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        // What a window archives is a document it has open.
+        envelope: None,
     };
     Some(Planned {
         plan,

@@ -59,23 +59,36 @@ use super::{
 /// CJK pack for a collection's font, re-keying for an `Adobe-Identity` font whose `/ToUnicode` the
 /// glyphs can be chosen by, and the photographed page for one no face can be keyed to.
 ///
-/// Ahead of all three, where the profile withholds the loss `machine-face`, the machine's face the
-/// window drew the font from (`doc/adr/2807`, `doc/adr/2774`). Where that route does not answer the
-/// font, why is not carried: the route taken instead names `machine-face`, which the same profile
-/// stops on, so nothing the window drew is lost in silence.
+/// Ahead of all three, under every profile, the machine's face the window drew the font from
+/// (`doc/adr/2807`, `doc/questions/A2746`). Where that route does not answer the font, the route
+/// taken instead names the loss `machine-face` with the face and the reason (`super::machine_bar`).
 fn unnamed(
     document: &Document,
     used: &SelectedFont,
     descendant: &Dictionary,
-    (pack, lgc, embed_machine_face): (Option<&super::CjkPack>, Option<&super::LgcPack>, bool),
+    (pack, lgc): (Option<&super::CjkPack>, Option<&super::LgcPack>),
     spare: &mut Spare,
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
-    if embed_machine_face
-        && super::machine_cid::embed(document, used, descendant, spare, substitutes).is_ok()
-    {
+    let Err(refused) = super::machine_cid::embed(document, used, descendant, spare, substitutes)
+    else {
         return Ok(());
-    }
+    };
+    let before = substitutes.done.len();
+    without_the_machines(document, used, descendant, (pack, lgc), spare, substitutes)?;
+    super::machine_bar::name_what_was_left(document, used, Some(&refused), substitutes, before);
+    Ok(())
+}
+
+/// [`unnamed`]'s routes after the machine's face: the pack, re-keying and the photographed page.
+fn without_the_machines(
+    document: &Document,
+    used: &SelectedFont,
+    descendant: &Dictionary,
+    (pack, lgc): (Option<&super::CjkPack>, Option<&super::LgcPack>),
+    spare: &mut Spare,
+    substitutes: &mut Substitutes,
+) -> Result<(), Because> {
     if let Some(collection) = super::pack::collection_of(document, &used.dict, descendant) {
         return super::pack::embed(
             document,
@@ -113,7 +126,7 @@ pub(super) fn embed(
     used: &SelectedFont,
     spare: &mut Spare,
     supplied: &BTreeMap<String, Arc<[u8]>>,
-    (pack, lgc, embed_machine_face): (Option<&super::CjkPack>, Option<&super::LgcPack>, bool),
+    (pack, lgc): (Option<&super::CjkPack>, Option<&super::LgcPack>),
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
     let requested = base_font(document, &used.dict);
@@ -135,7 +148,7 @@ pub(super) fn embed(
             document,
             used,
             &descendant_dict,
-            (pack, lgc, embed_machine_face),
+            (pack, lgc),
             spare,
             substitutes,
         );
@@ -239,6 +252,7 @@ pub(super) fn embed(
         descendant_written: false,
         twin_codes: Vec::new(),
         cut_program: None,
+        machine_face_left: None,
         font: super::selected(used),
     });
     Ok(())

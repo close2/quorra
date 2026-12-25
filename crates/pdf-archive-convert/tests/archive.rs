@@ -140,6 +140,7 @@ fn convert_at(
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock,
+            envelope: None,
         },
         &[&Source::new(bytes.to_vec())],
         &sinks,
@@ -2468,6 +2469,7 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -4470,6 +4472,7 @@ fn a_supplied_profile_is_the_one_embedded_and_its_copyright_tag_is_reported() {
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            envelope: None,
         },
         &[&Source::new(source)],
         &sinks,
@@ -4979,6 +4982,7 @@ fn convert_with_profile(
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            envelope: None,
         },
         &[&Source::new(bytes.to_vec())],
         &sinks,
@@ -5067,6 +5071,7 @@ fn the_face_losses_authorised() -> Authorisations {
         machine_face: true,
         substitute_stretch: true,
         glyphs_from_to_unicode: true,
+        unknown_character: true,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: true,
@@ -5231,30 +5236,16 @@ fn a_font_the_file_never_embedded_is_given_a_face_the_report_names() {
     // this program ships the **default** rather than a refusal — `doc/questions/A47` settled
     // that. The width the fixture states is the face's own, so this is section 4.9's *first*
     // metric route and nothing inside the program is touched.
-    // Where this machine has a Liberation Sans of its own, the viewer draws that, and embedding
-    // the shipped one over it is the loss `machine-face` instead (`doc/adr/2279`).
+    // The machine offers no face here: one the window drew would go in ahead of the shipped one
+    // (`doc/adr/10018`).
+    no_face_of_this_machine();
     let source = a_font_stating("667", false);
-    let machine = drawn_from_a_machine_face(&source);
-    let authorised = Authorisations {
-        machine_face: true,
-        ..Authorisations::default()
-    };
-    let (report, output) = convert(&source, Target::Two(Level::B), authorised);
+    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
     let decided = decision(&report, "fonts/font-programs-embedded");
-    if machine {
-        assert_eq!(
-            decided,
-            Decision::Authorised {
-                losses: Losses::one(Loss::MachineFace),
-                rewrite: Rewrite::SubstituteFontProgram,
-            }
-        );
-    } else {
-        assert!(
-            matches!(decided, Decision::Stated { .. }),
-            "embedding a face states an interpretation rather than losing something: {decided:?}"
-        );
-    }
+    assert!(
+        matches!(decided, Decision::Stated { .. }),
+        "embedding a face states an interpretation rather than losing something: {decided:?}"
+    );
     let output = output.expect("the document converts");
     assert_eq!(
         holds(&output, Target::Two(Level::B)).verdict(),
@@ -5504,6 +5495,7 @@ fn no_substitute_turns_the_font_back_into_a_refusal_the_caller_can_take_back() {
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            envelope: None,
         },
         &[&Source::new(source)],
         &sinks,
@@ -5857,8 +5849,44 @@ fn a_usable_value_the_producer_wrote_is_kept_rather_than_re_derived() {
     );
 }
 
+/// The document refused at Level U for `row` alone until the loss `unknown-character` is accepted,
+/// and then the map its one font is given: a file that conforms, says what is unknown in the
+/// report, and shows the same page (`doc/adr/10021`).
+fn unknown_only_where_accepted(source: &[u8], row: &str) -> String {
+    let target = Target::Two(Level::U);
+    let losses = Losses::one(Loss::UnknownCharacter);
+    let rewrite = Rewrite::ToUnicode;
+    let (report, output) = convert(source, target, Authorisations::default());
+    assert_eq!(
+        decision(&report, row),
+        Decision::Unauthorised { losses, rewrite }
+    );
+    assert!(output.is_none(), "no file claims what it does not hold");
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    let (report, output) = convert(source, target, authorised);
+    assert_eq!(
+        decision(&report, row),
+        Decision::Authorised { losses, rewrite }
+    );
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(drawn(source), drawn(&output));
+    let [font] = conversion(&report).unknown_characters.as_slice() else {
+        panic!("one font: {}", conversion(&report).render());
+    };
+    assert!(
+        conversion(&report).render().contains(&font.describe()),
+        "{}",
+        conversion(&report).render()
+    );
+    let map = derived_cmap(&output);
+    assert_eq!(map.matches("<FFFD>").count(), font.unknown, "{map}");
+    map
+}
+
 #[test]
-fn a_code_whose_glyph_name_is_nobodys_refuses_rather_than_inventing_a_meaning() {
+fn a_code_whose_glyph_name_is_nobodys_is_unknown_rather_than_given_a_meaning() {
     // `doc/pdf-a-conversion-limits.md` section 4.3: a code whose meaning is not derivable is a
     // refusal, not an invention. The fixture's `/Differences` gives code 0x41 a subsetter's
     // private label, which is in neither list ISO 19005-2 section 6.2.11.7.2's second exemption
@@ -5867,16 +5895,8 @@ fn a_code_whose_glyph_name_is_nobodys_refuses_rather_than_inventing_a_meaning() 
         "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /g4711] >>",
         "<41> <0000>",
     );
-    let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
-    let decided = decision(&report, "fonts/to-unicode-values-are-usable");
-    assert!(
-        matches!(decided, Decision::Refused(Because::NotBuiltYet(_))),
-        "a private glyph name derives nothing: {decided:?}"
-    );
-    assert!(
-        output.is_none(),
-        "and no file is written wearing a claim it has not earned"
-    );
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
+    assert!(map.contains("<41> <FFFD>"), "{map}");
 }
 
 #[test]
@@ -6006,20 +6026,19 @@ fn a_shown_code_the_producers_cmap_leaves_out_is_derived_and_the_producers_value
 }
 
 #[test]
-fn a_shown_code_nothing_in_the_file_maps_refuses_the_row_by_name() {
-    // `doc/pdf-a-conversion-limits.md` section 4.3: a code whose meaning is not derivable is a
-    // refusal rather than an invention. `g471` is a subsetter's label the Adobe Glyph List's
-    // algorithm reads nothing from, and the producer's map is silent on it (ADR 5944).
-    // Nothing else in the file states a character for it, so Level U is out of reach and the
-    // refusal is not this target's (`doc/adr/8485`).
+fn a_shown_code_nothing_in_the_file_maps_is_the_loss_unknown_character() {
+    // `doc/pdf-a-conversion-limits.md` section 4.3: a code whose meaning is not derivable is
+    // never given one. `g471` is a subsetter's label the Adobe Glyph List's algorithm reads nothing
+    // from, and the producer's map is silent on it (ADR 5944), so it is U+FFFD where that loss is
+    // accepted, and Level U is out of reach where it is not (`doc/adr/10021`).
     let source = a_type1_font_mapping_one_of_two_codes_with("g471");
-    let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
-    let decided = decision(&report, "fonts/to-unicode-maps-every-shown-code");
-    let Decision::Refused(Because::NotThisTarget(why)) = &decided else {
-        panic!("a private glyph name derives nothing: {decided:?}");
-    };
-    assert!(why.contains("neither the Adobe Glyph List"), "{why}");
-    assert!(output.is_none(), "and no file is written");
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-maps-every-shown-code");
+    assert_eq!(map.matches("<FFFD>").count(), 1, "{map}");
+    assert_eq!(map.matches("beginbfchar").count(), 1, "{map}");
+    assert!(
+        map.contains("2 beginbfchar"),
+        "the other code keeps its own: {map}"
+    );
 }
 
 #[test]
@@ -6164,25 +6183,13 @@ fn a_type_three_fonts_shown_code_its_cmap_leaves_out_is_derived_from_its_differe
 }
 
 #[test]
-fn a_type_three_fonts_shown_code_nothing_maps_refuses_the_row_by_name() {
+fn a_type_three_fonts_shown_code_nothing_maps_is_the_loss_unknown_character() {
     // The Type 3 control: `/C66` is a glyph procedure's name the Adobe Glyph List's algorithm
-    // reads nothing from, and the producer's map is silent on it, so the row is refused with the
-    // sentence that says so rather than with a font this reader could not load. The sentence
-    // names a Type 3 font's procedure names beside a subsetter's labels, because no subsetter
-    // chose this one: most of the corpus's sources refused for an unlisted name hold a Type 3
-    // font (ADR 5973, ADR 5974).
+    // reads nothing from, and the producer's map is silent on it, so the code is
+    // unknown and the other keeps the character the map states (ADR 5974, ADR 10021).
     let source = a_type_three_font_mapping_one_of_two_codes_with("C66");
-    let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
-    let decided = decision(&report, "fonts/to-unicode-maps-every-shown-code");
-    let Decision::Refused(Because::NotThisTarget(why)) = &decided else {
-        panic!("a private glyph name derives nothing: {decided:?}");
-    };
-    assert!(why.contains("neither the Adobe Glyph List"), "{why}");
-    assert!(
-        why.contains("a Type 3 font's name for one of its glyph procedures"),
-        "{why}"
-    );
-    assert!(output.is_none(), "and no file is written");
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-maps-every-shown-code");
+    assert_eq!(map.matches("<FFFD>").count(), 1, "{map}");
 }
 
 #[test]
@@ -6215,29 +6222,15 @@ fn a_type_three_fonts_differences_array_is_the_glyph_selection_the_cmap_is_deriv
 }
 
 #[test]
-fn a_type_three_font_is_refused_for_its_unlisted_name_rather_than_for_being_unloadable() {
+fn a_type_three_fonts_unlisted_name_is_unknown_and_the_font_is_read() {
     // The control for the test above, and the sentence is what it is about. A Type 3 font is one
     // `pdf_font` refuses to load at all, so a converter that reached for a `LoadedFont` first
     // told every one of them that its font could not be read — which is true of the program and
     // says nothing about the file. What is true of *this* file is that `/g4711` is a subsetter's
     // private label, in neither list ISO 19005-2 section 6.2.11.7.2's second exemption names.
     let source = a_type_three_font_naming("g4711");
-    let row = "fonts/to-unicode-values-are-usable";
-    let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
-    let Decision::Refused(Because::NotThisTarget(because)) = decision(&report, row) else {
-        panic!(
-            "a private glyph name derives nothing: {:?}",
-            decision(&report, row)
-        );
-    };
-    assert!(
-        because.contains("in neither the Adobe Glyph List"),
-        "and the refusal names the absence in the file rather than one in this program: {because}"
-    );
-    assert!(
-        output.is_none(),
-        "and no file is written wearing a claim it has not earned"
-    );
+    let map = unknown_only_where_accepted(&source, "fonts/to-unicode-values-are-usable");
+    assert!(map.contains("<41> <FFFD>"), "{map}");
 }
 
 /// A Type 3 font in Pol.pdf's shape: two glyph procedures named `/0` and `/1`, shown by the codes
@@ -6267,33 +6260,23 @@ fn a_type_three_font_with_digit_names() -> Vec<u8> {
 }
 
 #[test]
-fn a_type_three_fonts_digit_names_state_no_character_and_the_row_is_refused_by_name() {
+fn a_type_three_fonts_digit_names_state_no_character() {
     // ISO 19005-2 section 6.2.11.7.2 asks a level U file for a `/ToUnicode` on this font, and
     // §9.10.2's second method derives a value only from a glyph name the Adobe Glyph List or
     // Annex D lists. Annex D lists the digit glyphs as `zero` and `one`; `/0` and `/1` are names
     // the producer gave its `/CharProcs` entries (§9.6.4), which say which procedure draws and
     // not which character it stands for. The clause's last sentence lets a processor choose a
     // character to extract, which is not a statement a file may carry as its producer's
-    // (`doc/adr/5974`), so the row is refused with the sentence naming that absence — as not this
-    // target, since nothing built could reach Level U from it and Level B asks nothing of
-    // extraction (`doc/adr/8485`).
-    let (report, output) = convert(
+    // (`doc/adr/5974`), so each code is mapped to
+    // U+FFFD, and only where that loss is accepted (`doc/adr/10021`).
+    let map = unknown_only_where_accepted(
         &a_type_three_font_with_digit_names(),
-        Target::Two(Level::U),
-        Authorisations::default(),
+        "fonts/to-unicode-present",
     );
-    let row = "fonts/to-unicode-present";
-    let Decision::Refused(Because::NotThisTarget(because)) = decision(&report, row) else {
-        panic!(
-            "a procedure's name derives nothing: {:?}",
-            decision(&report, row)
-        );
-    };
     assert!(
-        because.contains("in neither the Adobe Glyph List"),
-        "{because}"
+        map.contains("<30> <FFFD>") && map.contains("<31> <FFFD>"),
+        "{map}"
     );
-    assert!(output.is_none(), "and no file is written");
     // The control: at level B the clause asks no map, so the same font converts.
     let (report, output) = convert(
         &a_type_three_font_with_digit_names(),
@@ -6308,34 +6291,26 @@ fn a_type_three_fonts_digit_names_state_no_character_and_the_row_is_refused_by_n
     }
 }
 
-#[test]
-fn a_composite_font_is_refused_for_its_kind_rather_than_for_a_missing_glyph_name() {
-    // The `Identity` ordering is none of the four character collections ISO 19005-2 section
-    // 6.2.11.7.2's third exemption names, so this font needs a `/ToUnicode` CMap and has none.
-    // §9.7.4.2 makes its codes select a CID, which is an index into the glyphs of the font that
-    // defined it and says nothing about any character; what can is the program's own Unicode
-    // subtable, read back from the glyph, and that reading is not built.
-    //
-    // **The sentence is what this test is for.** The font shows CID 1, whose code fits in a
-    // byte, so a rule written about the *width* of a code lets a composite font through to a
-    // refusal about glyph names — a construction the font does not have at all. The kind is
-    // asked of the font instead (ADR 1115).
-    let source = Conforming {
+/// A composite font over Liberation Sans, embedded, whose page shows CID `code`, `width` wide, and
+/// which states no `/ToUnicode`.
+fn a_composite_font_without_a_map(code: u16, width: u16) -> Vec<u8> {
+    Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
             .to_owned(),
         contents: Some((
             String::new(),
-            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <0001> Tj ET".to_vec(),
+            format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td <{code:04X}> Tj ET").into_bytes(),
         )),
         objects: vec![
             "<< /Type /Font /Subtype /Type0 /BaseFont /LiberationSans /Encoding /Identity-H \
              /DescendantFonts [7 0 R] >>"
                 .to_owned(),
-            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo \
-             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
-             /DW 1000 /W [1 [0]] /CIDToGIDMap /Identity >>"
-                .to_owned(),
+            format!(
+                "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /LiberationSans /CIDSystemInfo \
+                 << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
+                 /DW 1000 /W [{code} [{width}]] /CIDToGIDMap /Identity >>"
+            ),
             "<< /Type /FontDescriptor /FontName /LiberationSans /Flags 4 \
              /FontBBox [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 \
              /CapHeight 716 /StemV 80 /FontFile2 9 0 R >>"
@@ -6347,26 +6322,33 @@ fn a_composite_font_is_refused_for_its_kind_rather_than_for_a_missing_glyph_name
         )],
         ..Conforming::part_two()
     }
-    .build();
+    .build()
+}
+
+/// The `Identity` ordering is none of the four character collections ISO 19005-2 section
+/// 6.2.11.7.2's third exemption names, so this font needs a `/ToUnicode` map and has none.
+/// §9.7.4.2 makes its codes select a CID, an index into the glyphs of the font that defined it,
+/// which says nothing about any character; what can is the program's own Unicode `cmap`, which
+/// names glyph 36 of Liberation Sans `A` and glyph 1 nothing. The first is the file's own statement
+/// and loses nothing; the second is unknown (`doc/adr/10021`).
+#[test]
+fn a_composite_fonts_codes_are_read_through_its_programs_own_unicode_table() {
     let row = "fonts/to-unicode-present";
-    let (report, output) = convert(&source, Target::Two(Level::U), Authorisations::default());
-    let Decision::Refused(Because::NotBuiltYet(because)) = decision(&report, row) else {
-        panic!(
-            "a CID says nothing about a character: {:?}",
-            decision(&report, row)
-        );
-    };
-    // Liberation Sans carries a (3, 1) subtable, which states a character for the glyph each CID
-    // reaches, so the refusal names that reading as the route not built (`doc/adr/8485`).
-    assert!(
-        because.contains("cmap subtable keyed by Unicode"),
-        "and the refusal is about what the composite font's program states: {because}"
+    let target = Target::Two(Level::U);
+    let source = a_composite_font_without_a_map(36, 667);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert_eq!(
+        decision(&report, row),
+        Decision::Mechanical(Rewrite::ToUnicode)
     );
-    assert!(
-        !because.contains("selects its glyph without a name"),
-        "rather than about a glyph name a composite font never had: {because}"
-    );
-    assert!(output.is_none(), "and nothing is written");
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(drawn(&source), drawn(&output));
+    assert_eq!(conversion(&report).unknown_characters, []);
+    let map = derived_cmap(&output);
+    assert!(map.contains("<0024> <0041>"), "{map}");
+    let map = unknown_only_where_accepted(&a_composite_font_without_a_map(1, 0), row);
+    assert!(map.contains("<0001> <FFFD>"), "{map}");
 }
 
 /// A part 4 fixture under the header given, whose one composite font embeds its `TrueType`
@@ -8892,6 +8874,7 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -8988,6 +8971,7 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -9086,6 +9070,7 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -9173,6 +9158,7 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -10082,6 +10068,7 @@ fn convert_with_departure(
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            envelope: None,
         },
         &[&Source::new(bytes.to_vec())],
         &sinks,
@@ -12930,6 +12917,7 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -13360,6 +13348,7 @@ fn every_loss() -> Authorisations {
         machine_face: false,
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
+        unknown_character: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -14347,6 +14336,7 @@ fn a_supplied_font(target: Target, base_font: &str, program: &[u8]) -> ArchivePl
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        envelope: None,
     }
 }
 
@@ -14432,6 +14422,7 @@ fn a_supplied_program_keeps_every_advance_and_every_glyph_where_the_page_put_it(
 
 #[test]
 fn a_program_named_for_another_font_is_not_reached_and_the_shipped_face_answers() {
+    no_face_of_this_machine();
     // **A supply is never a default** (`doc/questions/A55`'s rule, applied to this remedy): a
     // `--font` naming a /BaseFont this document does not state changes nothing, and the font the
     // document *does* state takes ISO 19005-2 section 6.2.11.4.1's shipped-face route exactly as
@@ -20158,12 +20149,21 @@ fn a_direct_font_stating_no_type_and_given_a_face_states_type_font_in_its_new_ob
     );
 }
 
+/// Gives the window no face of this machine's, so that a font the file does not embed reaches the
+/// routes behind the machine's face (`doc/adr/10018`) whatever is installed here.
+///
+/// It cannot be undone. The gate runs each test in a process of its own (`cargo nextest`); where
+/// `cargo test` shares one, a test that wants a face of this machine's finds none and says so.
+fn no_face_of_this_machine() {
+    pdf_font::substitute::no_machine_fonts();
+}
+
 #[test]
-fn a_standard_font_drawn_from_a_machines_face_takes_the_shipped_one_only_as_an_authorised_loss() {
+fn a_standard_font_drawn_from_a_machines_face_is_given_that_face() {
     // The encoding names a Cyrillic glyph at a code the page never shows. ADR 0270 then draws
-    // the font from a face of this machine's that has it, where one is installed; the shipped face
-    // has a glyph for every code shown, so embedding it changes the shapes and loses no mark — the
-    // loss `machine-face`, which a run authorises or is refused over (`doc/adr/2162`).
+    // the font from a face of this machine's that has it, where one is installed; that face is
+    // what is embedded, with a descriptor measured from it, whether or not the loss `machine-face`
+    // is accepted (`doc/adr/10018`, `doc/adr/10019`).
     let source = a_standard_font_by_name(
         "Times-Roman",
         "/FirstChar 32 /LastChar 200 /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding \
@@ -20182,33 +20182,32 @@ fn a_standard_font_drawn_from_a_machines_face_takes_the_shipped_one_only_as_an_a
         println!("skipped: this machine offers no wider Times face (ADR 0270)");
         return;
     }
-    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-    assert!(output.is_none());
-    assert_eq!(
-        decision(&report, "fonts/font-programs-embedded"),
-        Decision::Unauthorised {
-            losses: Losses::one(Loss::MachineFace),
-            rewrite: Rewrite::SubstituteFontProgram,
-        }
-    );
-    let mut authorised = Authorisations::default();
-    authorised.authorise(Loss::MachineFace);
-    let (report, output) = convert(&source, Target::Two(Level::B), authorised);
-    let output = written(&report, output);
-    assert_eq!(
-        holds(&output, Target::Two(Level::B)).verdict(),
-        Verdict::Conforms
-    );
-    let (held, dict) = described_font(&output);
-    let embedded = pdf_font::LoadedFont::load(&held, &dict, "F1").expect("it loads");
-    assert!(!embedded.is_substituted(), "drawn from its own program");
-    for code in b"Hello's" {
-        let code = pdf_font::Code::single_byte(*code);
+    for authorised in [Authorisations::default(), the_face_losses_authorised()] {
+        let (report, output) = convert(&source, Target::Two(Level::B), authorised);
+        let output = written(&report, output);
         assert_eq!(
-            embedded.glyph_index(code),
-            shipped.glyph(u8::try_from(code.value()).expect("one byte")),
-            "the shipped face's glyph for every code shown"
+            holds(&output, Target::Two(Level::B)).verdict(),
+            Verdict::Conforms
         );
+        let font = &conversion(&report).substituted[0];
+        assert_eq!(
+            (font.authority, font.losses),
+            (
+                pdf_archive_convert::FaceAuthority::Machine,
+                Losses::default()
+            )
+        );
+        let (held, dict) = described_font(&output);
+        let embedded = pdf_font::LoadedFont::load(&held, &dict, "F1").expect("it loads");
+        assert!(!embedded.is_substituted(), "drawn from its own program");
+        for code in b"Hello's" {
+            let code = pdf_font::Code::single_byte(*code);
+            assert!((embedded.advance(code) - drawn.advance(code)).abs() < 0.001);
+            assert_eq!(
+                embedded.outline(code).is_some(),
+                drawn.outline(code).is_some()
+            );
+        }
     }
 }
 
@@ -20628,112 +20627,6 @@ fn a_shipped_face_fitted_horizontally_is_the_loss_substitute_stretch_where_autho
     }
 }
 
-/// `doc/questions/A566`'s precondition: one embedding decision carries every loss it incurs. A page
-/// with a Times drawn from a machine's face and a fitted Helvetica embedded unmodified needs both
-/// `machine-face` and `substitute-stretch`, names both, and converts only once both are authorised.
-#[test]
-fn one_embedding_decision_names_every_loss_it_incurs() {
-    let source = Conforming {
-        resources: "/Font << /F1 6 0 R /F2 7 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
-                    [0.9505 1.0 1.089] >>] >>"
-            .to_owned(),
-        contents: Some((
-            String::new(),
-            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (Hello's) Tj /F2 12 Tf 0 20 Td (H) Tj ET"
-                .to_vec(),
-        )),
-        objects: vec![
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /FirstChar 32 /LastChar 200 \
-             /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding \
-             /Differences [200 /afii10017] >> >>"
-                .to_owned(),
-            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding \
-             /FirstChar 72 /LastChar 72 /Widths [721.9] >>"
-                .to_owned(),
-        ],
-        ..Conforming::part_two()
-    }
-    .build();
-    let document = Document::open_with_limits(source.clone(), Limits::DEFAULT).expect("it opens");
-    let times = document.get(ObjectId::new(6, 0));
-    let times = times.as_dict().expect("the font");
-    let drawn = pdf_font::LoadedFont::load(&document, times, "F1").expect("the font loads");
-    let shipped =
-        pdf_font::standard::shipped_face(&document, times, "F1").expect("a face is shipped");
-    if drawn
-        .substitute_program()
-        .is_none_or(|program| program == shipped.program)
-    {
-        println!("skipped: this machine offers no wider Times face (ADR 0270)");
-        return;
-    }
-    let both = Losses::one(Loss::MachineFace).with(Loss::SubstituteStretch);
-    // Withheld, the fitting is written into the face (ADR 2769) and `machine-face` is the one loss
-    // left; authorised, the face goes in unmodified and the decision names both.
-    for (substitute_stretch, losses) in [(false, Losses::one(Loss::MachineFace)), (true, both)] {
-        let partial = Authorisations {
-            machine_face: false,
-            substitute_stretch,
-            glyphs_from_to_unicode: false,
-            press_assumed: false,
-            recovered_structure: false,
-            text_as_image: false,
-            ..Authorisations::default()
-        };
-        let (report, output) = convert(&source, Target::Two(Level::B), partial);
-        assert!(output.is_none(), "{partial:?} withholds machine-face");
-        assert_eq!(
-            decision(&report, "fonts/font-programs-embedded"),
-            Decision::Unauthorised {
-                losses,
-                rewrite: Rewrite::SubstituteFontProgram,
-            }
-        );
-    }
-    let authorised = Authorisations {
-        machine_face: true,
-        substitute_stretch: true,
-        glyphs_from_to_unicode: true,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: true,
-        ..Authorisations::default()
-    };
-    let (report, output) = convert(&source, Target::Two(Level::B), authorised);
-    let output = written(&report, output);
-    assert_eq!(
-        decision(&report, "fonts/font-programs-embedded"),
-        Decision::Authorised {
-            losses: both,
-            rewrite: Rewrite::SubstituteFontProgram,
-        }
-    );
-    let named: Vec<Losses> = conversion(&report)
-        .substituted
-        .iter()
-        .map(|font| font.losses)
-        .collect();
-    assert_eq!(
-        named,
-        vec![
-            Losses::one(Loss::MachineFace),
-            Losses::one(Loss::SubstituteStretch)
-        ]
-    );
-    // The file's own history names both, so the archive says what it lost without the run's
-    // report beside it.
-    let recorded = conversion(&report).recorded.clone().unwrap_or_default();
-    assert!(
-        recorded.contains("losing machine-face"),
-        "the history names the machine's face: {recorded}"
-    );
-    assert!(
-        recorded.contains("losing substitute-stretch"),
-        "and the fitting: {recorded}"
-    );
-    assert_ne!(output, [] as [u8; 0]);
-}
-
 /// §9.6.5.1 gives an absent Encoding the program's built-in table, which changes when a
 /// TrueType substitute becomes an embedded CFF. Annex D.5's names must be stated first.
 #[test]
@@ -20797,6 +20690,7 @@ fn the_fitting_authorised() -> Authorisations {
     Authorisations {
         substitute_stretch: true,
         glyphs_from_to_unicode: true,
+        unknown_character: true,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: true,
@@ -20880,12 +20774,11 @@ fn a_symbolic_descriptor_restated_as_truetype_is_made_nonsymbolic() {
     }
 }
 
-/// `doc/todo/72`'s owed entry: a TrueType font whose own descriptor states no program, drawn by the
-/// viewer from a face of this machine's, loses that face's shapes when the shipped one is embedded
-/// — the loss `machine-face`, as on the other two routes (`doc/adr/2279`). Where the profile
-/// withholds the loss, the machine's face goes in instead (`doc/adr/2773`), so nothing is refused.
+/// A TrueType font whose own descriptor states no program, drawn by the viewer from a face of this
+/// machine's, is given that face whether or not the loss `machine-face` is accepted
+/// (`doc/adr/10018`): nothing is lost.
 #[test]
-fn the_unrestated_route_over_a_machines_face_is_the_loss_machine_face() {
+fn the_unrestated_route_over_a_machines_face_embeds_that_face() {
     let source = one_font_showing_h(
         "<< /Type /Font /Subtype /TrueType /BaseFont /LiberationSans /Encoding /WinAnsiEncoding \
          /FirstChar 72 /LastChar 72 /Widths [722] /FontDescriptor 7 0 R >>",
@@ -20908,36 +20801,29 @@ fn the_unrestated_route_over_a_machines_face_is_the_loss_machine_face() {
         println!("skipped: this machine offers no Liberation Sans of its own");
         return;
     }
-    let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
-    written(&report, output);
-    assert_eq!(
-        conversion(&report)
-            .substituted
-            .first()
-            .map(|font| (font.authority, font.losses)),
-        Some((
-            pdf_archive_convert::FaceAuthority::Machine,
-            Losses::default()
-        )),
-        "the machine's face is embedded where the loss is withheld, and nothing is lost"
-    );
-    let authorised = Authorisations {
-        machine_face: true,
-        ..Authorisations::default()
-    };
-    let (report, output) = convert(&source, Target::Two(Level::B), authorised);
-    let output = written(&report, output);
-    assert_eq!(
-        holds(&output, Target::Two(Level::B)).verdict(),
-        Verdict::Conforms
-    );
-    let font = conversion(&report)
-        .substituted
-        .first()
-        .cloned()
-        .expect("the font was substituted");
-    assert_eq!(font.losses, Losses::one(Loss::MachineFace));
-    assert_eq!(font.fitting, None);
+    for machine_face in [false, true] {
+        let authorised = Authorisations {
+            machine_face,
+            ..Authorisations::default()
+        };
+        let (report, output) = convert(&source, Target::Two(Level::B), authorised);
+        let output = written(&report, output);
+        assert_eq!(
+            holds(&output, Target::Two(Level::B)).verdict(),
+            Verdict::Conforms
+        );
+        assert_eq!(
+            conversion(&report)
+                .substituted
+                .first()
+                .map(|font| (font.authority, font.losses)),
+            Some((
+                pdf_archive_convert::FaceAuthority::Machine,
+                Losses::default()
+            )),
+            "machine-face accepted: {machine_face}"
+        );
+    }
 }
 
 /// Each font's proved program must survive even when the producer shared its descriptor.

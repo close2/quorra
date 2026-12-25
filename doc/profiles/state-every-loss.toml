@@ -65,6 +65,13 @@
 name = "state-every-loss"
 sentence = "Convert whatever the window can show: keep what can be kept, and state every loss taken on an appended page."
 default = "stop"
+# Three files give a conversion nothing to draw: one encrypted under a password nobody gave, one that is no
+# PDF, and one that holds no page. What can be done, by what each costs: ask for the password, or for the
+# file again (it needs a person); `unopenable-source = "envelope"`, at 4f alone, which files a one-page
+# archive stating the name, the size, the SHA-256 and why the file was not opened, with the file inside
+# (the archive is valid and nobody can read the document in it, so the report and the exit status still say it needs a
+# person); or refuse. No shipped profile takes the envelope, and this one refuses: it
+# states what a conversion lost, and here nothing was converted (doc/questions/A2750, doc/adr/10022).
 # A document whose trailer, catalog or page tree node states no page tree is written out as the
 # structure this viewer recovered, the loss `recovered-structure`: a catalog and one page tree node
 # listing the pages it found, each page the producer's (ADR 2502). This profile states every loss
@@ -713,6 +720,15 @@ try = ["append-statement", "discard"]
 [site."graphics/separations-of-one-name-agree"]
 try = ["picture:page"]
 
+# A font the file does not embed, and that the window drew from a face of this machine's, is embedded
+# from that face: the output shows what the window showed. A face goes in only where its licence
+# permits it (the `fsType` of its OS/2 table) and where a program of its form can carry it. Where
+# one of the two bars it, the face this program ships goes in at the same widths, which changes the
+# shapes and no character: the loss `machine-face`, named with the font and with what barred the
+# face. A shown code the shipped face lacks is refused by that route: that is a mark (doc/adr/2162).
+# The cost: two machines that hold different faces may write two different archives of one file. To
+# have the same letters on every machine, name the font: --font <base>=<path> (doc/adr/10018).
+#
 # A font this file does not embed, or embeds as a program nothing reads. `discard` takes every loss of
 # embedding one: `machine-face`, `substitute-stretch`, `glyphs-from-to-unicode`,
 # `layout-from-this-viewer`, `unreadable-program` and `refused-map-as-drawn`, each named with its font
@@ -879,9 +895,26 @@ try = ["picture:page"]
 [site."fonts/truetype-codes-reach-glyphs-by-the-standard-route"]
 try = ["picture:page"]
 
-# A font says a glyph stands for the character zero, U+FEFF or U+FFFE.
+# A code the pages show of which neither the file nor the program it embeds states a character, such
+# as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every
+# code shown, at Levels U and A only. Every character the file does state is written in either case.
+# This profile maps each such code to U+FFFD, the character that says the value is unknown, and states the
+# loss `unknown-character` on the appended page (doc/adr/10021). A font whose codes cannot be read has no
+# map to write, and the page showing it is kept as a picture, with U+FFFD under it. The other mitigation
+# is `stop`, with 2b as the target that asks nothing of text extraction.
+# Not taken by any shipped profile: a Private Use value for each code, which Level A refuses and which
+# tells a reader no more; a character guessed from a glyph's shape, which would stand in the archive as
+# the file's own statement; and the operator's own table, which nothing here reads.
+[site."fonts/to-unicode-present"]
+try = ["append-statement", "discard", "picture:page"]
+
+[site."fonts/to-unicode-maps-every-shown-code"]
+try = ["append-statement", "discard", "picture:page"]
+
+# A font says a glyph stands for the character zero, U+FEFF or U+FFFE: where the file states no other for
+# the code it is U+FFFD as above, and the page as a picture as above.
 [site."fonts/to-unicode-values-are-usable"]
-try = ["picture:page"]
+try = ["append-statement", "discard", "picture:page"]
 
 # A font states other widths than its program does; the text is kept as it is laid out.
 [site."fonts/widths-agree-with-the-program"]

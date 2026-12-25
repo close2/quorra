@@ -1,5 +1,7 @@
 # 9981 — The text of a page lies under its picture
 
+> **Amended by ADR 10020**, on which codes lack a character, and by ADR 10021, on U+FFFD laid for one.
+
 Status: accepted, 2026-12-24; built in `fonts/photographed/text_layer.rs` and, in `pdf-model`,
 `content/ledger.rs` (`assumed_text`). Context: ADRs 2394, 9870;
 `doc/questions/A694`. Tests: `tests/archive/the_picture_is_always_had.rs`

@@ -267,6 +267,9 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         transcoded_images,
         embedded_cmaps,
         substituted,
+        unknown_characters,
+        // Set once the whole conversion has answered, on the envelope's own report.
+        enveloped: _,
         photographed,
         restated,
         departures,
@@ -362,6 +365,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
     conversion.transcoded_images.extend(transcoded_images);
     conversion.embedded_cmaps.extend(embedded_cmaps);
     conversion.substituted.extend(substituted);
+    conversion.unknown_characters.extend(unknown_characters);
     conversion.photographed.extend(photographed);
     conversion.restated.extend(restated);
     conversion.derived.extend(derived);

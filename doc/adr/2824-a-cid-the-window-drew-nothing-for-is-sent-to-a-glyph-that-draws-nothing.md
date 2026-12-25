@@ -1,5 +1,7 @@
 # 2824 — A CID the window drew nothing for is sent to a glyph that draws nothing
 
+> **Amended by ADR 10018**: the machine's face goes first under every profile, not only where `machine-face` is withheld.
+
 Session 2003, a single archive round.
 Status: accepted and built. In `pdf-font`: `embed::for_embedding_with_empty_glyphs` (new) beside
 `for_embedding`, both now through one writer that appends empty glyphs. In `pdf-transform`:

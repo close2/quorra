@@ -82,9 +82,6 @@ impl Coverage {
         if self.refusal.is_none() {
             self.refusal = counted.refusal;
         }
-        if self.cycle.is_none() {
-            self.cycle = counted.cycle;
-        }
         if self.outline_free.is_none() {
             self.outline_free = counted.outline_free;
         }

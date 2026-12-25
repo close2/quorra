@@ -1,5 +1,7 @@
 # 2807 — A composite font's machine face the window drew is embedded as a `CIDFontType2` subset
 
+> **Amended by ADR 10018**: the machine's face goes first under every profile, not only where `machine-face` is withheld.
+
 Session 1998, a single archive round.
 Status: accepted and built. In `pdf-transform`: `archive/fonts/machine_cid.rs` (new),
 `archive/fonts/composite.rs` (`unnamed` and `embed` take `embed_machine_face`), `archive/fonts.rs`

@@ -142,10 +142,12 @@ fn a_font_naming_no_base_font_is_given_one_equal_to_its_descriptors_font_name() 
 
 #[test]
 fn the_name_supplied_is_the_postscript_name_the_embedded_program_states() {
+    use skrifa::MetadataProvider as _;
+
+    no_face_of_this_machine();
     // ISO 32000-2 §9.6.3: "If the TrueType or OpenType font program's "name" table contains a
     // PostScript language name, it should be used." The name table's name ID 6 is read from the
     // program the output carries, not from anything the converter wrote beside it.
-    use skrifa::MetadataProvider as _;
     let source = a_font_stating_nothing("TrueType", "", "");
     for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
         let (_, output) = converted(&source, target);

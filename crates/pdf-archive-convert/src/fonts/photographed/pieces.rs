@@ -43,7 +43,7 @@ pub(super) type Quad = [f32; 8];
 /// One piece of a page's text.
 #[derive(Debug, Clone)]
 pub(super) struct Piece<'a> {
-    /// Its characters.
+    /// Its characters; empty for a code nothing names, which is [`Self::assumed`] too.
     pub(super) text: &'a str,
     /// Its box, in the display list's space.
     pub(super) quad: Quad,
@@ -162,19 +162,28 @@ fn of_glyphs<'a>(
     let mut spans: BTreeMap<Span, Glyphs> = BTreeMap::new();
     let mut at = 0_usize;
     while let Some(first) = read.text_layer.get(at) {
-        // The glyphs under one replacement all read back as all of it.
+        let text = read.text.get(first.span.clone()).unwrap_or_default();
+        // The glyphs under one replacement all read back as all of it. Codes nothing names have empty
+        // entries, which side by side share a span and are a code each.
         let alike = read.text_layer.get(at..).unwrap_or_default();
-        let count = alike
-            .iter()
-            .take_while(|one| one.span == first.span)
-            .count()
-            .max(1);
+        let count = if text.is_empty() {
+            1
+        } else {
+            alike
+                .iter()
+                .take_while(|one| one.span == first.span)
+                .count()
+                .max(1)
+        };
         #[cfg(test)]
         (0..count).for_each(|_| tests::look());
         let group: Vec<(usize, &Placed)> = (at..).zip(alike.iter().take(count)).collect();
         at = at.saturating_add(count);
-        let text = read.text.get(first.span.clone()).unwrap_or_default();
-        if text.is_empty() {
+        // What has no text and was not found to lack it reads back as nothing, by a replacement.
+        let assumed = group
+            .first()
+            .is_some_and(|(at, _)| ledger.assumed_text().contains(at));
+        if text.is_empty() && !assumed {
             continue;
         }
         let key = (first.span.start, first.span.end);
@@ -205,9 +214,7 @@ fn of_glyphs<'a>(
         pieces.push(Piece {
             text,
             quad,
-            assumed: group
-                .first()
-                .is_some_and(|(at, _)| ledger.assumed_text().contains(at)),
+            assumed,
             span: first.span.clone(),
             stands,
         });

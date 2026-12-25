@@ -1,5 +1,8 @@
 # 2774 — The machine's face is embedded where the profile withholds its loss
 
+> **Superseded by ADR 10018**: on the owner's answer A2746 every profile embeds the machine's face first, where its
+> licence and form permit it.
+
 Session 1981, a single archive round.
 Status: accepted and built: `prepare/font_rewrites.rs` sets `Routes::embed_machine_face` from the
 plan's authorisations.

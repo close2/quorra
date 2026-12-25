@@ -1065,7 +1065,11 @@ fn fonts_read_back_against(conversion: &pdf_archive_convert::Conversion, page: &
             let fonts = following
                 .clone()
                 .find_map(|line| line.strip_prefix("Fonts not drawn: "))
-                .map_or_default(|fonts| fonts.split(',').map(str::trim).collect::<Vec<_>>());
+                .map_or_default(|fonts| {
+                    // The entry's next field, which the page's text runs on with.
+                    let fonts = fonts.split("Characters shown").next().unwrap_or_default();
+                    fonts.split(',').map(str::trim).collect::<Vec<_>>()
+                });
             assert_eq!(fonts, photographed.fonts, "page {number}'s fonts: {page}");
             read = read.saturating_add(1);
         } else if let Some(stated) = line.strip_prefix("Font: ") {

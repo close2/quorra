@@ -438,6 +438,20 @@ pub(super) const REMEDIES: &[Remedy] = &[
 
 /// This family's rows of [`super::CONDITIONAL`].
 pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
+    // A map of the characters the file states loses nothing; a shown code it states none for is
+    // mapped to U+FFFD and its character is lost (`doc/adr/10021`).
+    (
+        "fonts/to-unicode-present",
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+    ),
+    (
+        "fonts/to-unicode-values-are-usable",
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+    ),
+    (
+        "fonts/to-unicode-maps-every-shown-code",
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+    ),
     // A font outside the fourteen that states no `/Widths` is given this viewer's layout, and
     // every other font the row reaches loses nothing (`doc/questions/A859`, ADR 2898).
     (

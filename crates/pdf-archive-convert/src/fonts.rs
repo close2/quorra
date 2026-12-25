@@ -76,6 +76,7 @@ pub(crate) mod embedded_cmap;
 mod empty;
 mod fresh_cid;
 mod lgc_pack;
+mod machine_bar;
 mod machine_cid;
 mod made_symbolic;
 mod names;
@@ -91,6 +92,8 @@ mod sharers;
 mod truetype_cmap;
 mod twin_codes;
 mod untagged;
+
+pub use machine_bar::MachineFaceLeft;
 
 pub use lgc_pack::{LgcFace, LgcPack};
 pub use pack::{CjkPack, Collection, PackFiles, PackGap};
@@ -227,6 +230,9 @@ pub struct SubstitutedFont {
     /// The program the file held only the front of, which this substitution dropped, where the
     /// font had one (`doc/adr/2636`).
     pub cut_program: Option<CutProgram>,
+    /// The machine's face the window drew the font from, and why the archive holds another, where
+    /// [`Self::losses`] names `machine-face` (ADR 10018).
+    pub machine_face_left: Option<MachineFaceLeft>,
     /// The font this entry substituted, as a content stream's lookup finds it — its object, or
     /// its dictionary where a resource dictionary states it directly — so that an entry whose
     /// font no object of the output holds is not reported (`doc/adr/2454`).
@@ -1747,10 +1753,10 @@ pub(super) struct Routes<'a> {
     /// (`doc/adr/2769`): so where the profile withholds the loss `substitute-stretch`, and not
     /// where it authorises it, which keeps the unmodified face `doc/questions/A566` chose.
     pub(super) write_fitting: bool,
-    /// Whether the machine's face the viewer drew a font from is embedded where its licence
-    /// permits (`doc/adr/2773`): where the profile withholds the loss `machine-face`, and not where
-    /// it authorises it, which keeps the shipped face (`doc/adr/2774`).
-    pub(super) embed_machine_face: bool,
+    /// Whether the shipped face may stand where the machine's face the viewer drew a font from does
+    /// not go in: where the profile authorises the loss `machine-face`. The machine's face is tried
+    /// first under every profile (ADR 10018).
+    pub(super) shipped_over_the_machines: bool,
 }
 
 /// How many fonts one conversion photographs around ([`embed_faces`]): far more than a document of
@@ -1791,7 +1797,7 @@ fn embed_pass(
         gate,
         defined,
         write_fitting,
-        embed_machine_face,
+        shipped_over_the_machines,
     } = *routes;
     let mut substitutes = Substitutes::default();
     let mut drawn_whole = false;
@@ -1813,6 +1819,7 @@ fn embed_pass(
             spare,
             &mut substitutes,
             (target, write_fitting),
+            true,
         )?;
     }
     for (index, used) in fonts.iter().map(Cow::as_ref).enumerate() {
@@ -1911,7 +1918,7 @@ fn embed_pass(
                 used,
                 spare,
                 supplied,
-                (pack, lgc, embed_machine_face),
+                (pack, lgc),
                 &mut substitutes,
             )?;
             for entry in substitutes.done.iter_mut().skip(before) {
@@ -1919,629 +1926,23 @@ fn embed_pass(
             }
             continue;
         }
-        let requested = base_font(document, &used.dict);
-        if document.get_key(&used.dict, "FontDescriptor").is_null() {
-            // The descriptor written here describes the face this program ships, so a program the
-            // operator named is not one it can stand beside.
-            if named_program(supplied, &requested).is_some() {
-                return Err(Because::NotBuiltYet(NO_DESCRIPTOR_FOR_A_SUPPLIED_PROGRAM));
-            }
-            // A standard font whose shown codes only the pack's face draws is given that face and
-            // a descriptor measured off it (`doc/adr/2938`).
-            if lgc.is_some() {
-                let font = LoadedFont::load(document, &used.dict, &used.name)
-                    .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
-                let shipped =
-                    pdf_font::standard::shipped_face(document, &used.dict, &used.name).ok();
-                if let Some((face, wanted)) =
-                    pack_answers(document, used, &font, shipped.as_ref(), lgc)?
-                    && described::described_from_pack(
-                        document,
-                        used,
-                        spare,
-                        &mut substitutes,
-                        (&face, wanted),
-                    )?
-                {
-                    continue;
-                }
-            }
-            described::describe(
-                document,
-                used,
-                spare,
-                &mut substitutes,
-                (target, write_fitting),
-            )?;
-            continue;
-        }
-        // The descriptor as the file states it, an object of its own or written directly inside
-        // the font dictionary. ISO 32000-2 §9.6.2.1's Table 109 makes the entry an indirect
-        // reference, and the descriptor this route writes is always a new object of its own
-        // ([`embed_at_descriptor`]), so one written inside the font is copied into that object
-        // as one written beside it is, and the written font names it by reference
-        // (`doc/adr/3209`).
-        let descriptor = document
-            .get_key(&used.dict, "FontDescriptor")
-            .as_dict()
-            .cloned()
-            .ok_or(Because::NotBuiltYet(DESCRIPTOR_NOT_A_DICTIONARY))?;
-        // Every reading of the font from here on is of the font a cut program leaves: the
-        // descriptor's names and the dictionary's widths, and no program (`doc/adr/2636`). The
-        // writes go to the font and the descriptor the file holds.
-        let dropped = cut.as_ref().map(|_| program_dropped(document, used));
-        let reading = dropped.as_ref().unwrap_or(used);
-        // **The operator's face first, and only where the operator named one.** ISO 19005-2
-        // section 6.2.11.4.1 admits a program that may lawfully be embedded for unlimited
-        // universal rendering, which ISO 32000-2 §9.9.1 makes a fact about a licence — so it is
-        // the operator's to state and never this program's to find. `--font` is the statement,
-        // and it is never a default: a font nobody named takes the shipped route exactly as
-        // before (`doc/adr/1209`, `doc/questions/A47`). Then, where the profile withholds the
-        // loss `machine-face`, the machine's face the viewer drew the font from, where that face's
-        // own licence permits (`doc/adr/2773`).
-        let font = LoadedFont::load(document, &reading.dict, &reading.name)
-            .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
-        // A font the window drew as nothing is written drawing nothing, so no face of the machine's
-        // is carried for it (`doc/adr/2830`); one it drew from a substitute is the font a file
-        // naming no program states, and may carry the face it was drawn from (`doc/adr/2870`).
-        let emptied = cut.as_ref().is_some_and(|cut| cut.drawn_as_nothing);
-        let machine = (embed_machine_face && !emptied).then_some(&font);
-        let face = face_for(
+        machine_bar::machine_face_first(
             document,
-            supplied,
-            &requested,
-            reading,
-            (machine, &font, lgc),
-        )?;
-        let (row, restated) = row_for(document, reading, &subtype, &face)?;
-        // **A code the file's encoding sends to `.notdef`, under a `glyf` face**: the font is made
-        // symbolic and the code reaches a glyph drawing nothing (`made_symbolic`, `doc/adr/3125`),
-        // at the targets the empty glyph is offered at, for the shipped face or the machine's the
-        // window drew, where the dictionary keeps its kind.
-        // Under a Compact Font Format face the dictionary restated as `Type1` names the empty
-        // glyph in its restated encoding, as the route writing a descriptor does (`doc/adr/2458`).
-        let empty_allowed = empty::offered(target)
-            && !emptied
-            && matches!(face, Face::Shipped(_) | Face::Machine(..))
-            && match face.format() {
-                // An `OpenType` face with `CFF ` outlines goes under the `Type1` dictionary it is
-                // restated as, and names its empty glyphs as a bare one does (`doc/adr/3493`).
-                Format::Sfnt if pdf_font::embed::has_cff_outlines(face.program()) => restated
-                    .as_ref()
-                    .is_some_and(|restatement| restatement.described == Described::RestatedAsType1),
-                Format::Sfnt => restated.as_ref().is_none_or(|restatement| {
-                    restatement.described == Described::RestatedAsTrueType
-                }),
-                Format::BareCff => restated
-                    .as_ref()
-                    .is_none_or(|restatement| restatement.described == Described::RestatedAsType1),
-                _ => false,
-            };
-        // **A code Annex D encodes twice, at a width of its own**: named for the character ISO
-        // 32000-1 says it means, it reaches the face's glyph for that character, and the face
-        // is read again under the restated encoding (`twin_codes`, `doc/adr/2723`). Not beside a
-        // restatement of the dictionary's kind, which writes an encoding of its own.
-        // Under a shipped Compact Font Format face, which is name-keyed and holds no glyph for
-        // the character, the code is held to its twin's glyph under the encoding as stated and
-        // the program gains a copy of that glyph under the name, where the dictionary keeps its
-        // kind or is restated as `Type1`, whose encoding is the file's (`doc/adr/3154`).
-        let (face, font, found, twins) =
-            match face_widths(&font, &face, reading, (&[], empty_allowed)) {
-                Ok(found) => (face, font, found, None),
-                Err(refusal @ Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))
-                    if matches!(face, Face::Shipped(_))
-                        && face.format() == Format::BareCff
-                        && restated.as_ref().is_none_or(|restatement| {
-                            restatement.described == Described::RestatedAsType1
-                        }) =>
-                {
-                    let twins = twin_codes::renamed(
-                        document,
-                        &reading.dict,
-                        &shown_bytes(&font, reading),
-                        |code| font.advance(Code::single_byte(code)),
-                        target,
-                    )
-                    .ok_or(refusal.clone())?;
-                    let found = face_widths(&font, &face, reading, (&twins.codes, false))
-                        .map_err(|_| refusal)?;
-                    (face, font, found, Some(twins))
-                }
-                Err(refusal @ Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))
-                    if restated.is_none() =>
-                {
-                    let twins = twin_codes::renamed(
-                        document,
-                        &reading.dict,
-                        &shown_bytes(&font, reading),
-                        |code| font.advance(Code::single_byte(code)),
-                        target,
-                    )
-                    .ok_or(refusal.clone())?;
-                    let renamed = SelectedFont {
-                        dict: twins.dict.clone(),
-                        ..reading.clone()
-                    };
-                    let font = LoadedFont::load(document, &renamed.dict, &renamed.name)
-                        .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
-                    let machine = (embed_machine_face && !emptied).then_some(&font);
-                    let face = face_for(
-                        document,
-                        supplied,
-                        &requested,
-                        &renamed,
-                        (machine, &font, lgc),
-                    )?;
-                    let found = face_widths(&font, &face, &renamed, (&twins.codes, false))
-                        .map_err(|_| refusal)?;
-                    (face, font, found, Some(twins))
-                }
-                // The empty glyph states no character, which Levels U and A ask of every glyph shown
-                // (`empty::offered`): the target's refusal, naming the targets that take it.
-                Err(Because::NotBuiltYet(empty::NOTDEF_BESIDE_A_DESCRIPTOR))
-                    if !empty::offered(target) =>
-                {
-                    return Err(Because::NotThisTarget(empty::NO_CHARACTER_AT_THIS_LEVEL));
-                }
-                Err(refusal) => return Err(refusal),
-            };
-        let FaceWidths {
-            mut widths,
-            route,
-            splits,
-            empty,
-            unreached,
-        } = found;
-        // A renamed code that still reaches its twin's glyph is given a copy of it (`twin_codes`).
-        let copied = if splits.is_empty() {
-            None
-        } else {
-            Some(
-                split_twins(&face, &splits, &mut widths)
-                    .ok_or(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))?,
-            )
-        };
-        // Which face the viewer drew the font from decides what embedding the shipped one loses:
-        // the restatement's proof has already held the font to it (`doc/adr/2162`). The unrestated
-        // route, whose own comparison is of advances, reads the same answer off the font as
-        // loaded: the fitting it removes from the shipped face (`doc/adr/2262`), or a machine's
-        // face it embeds over, which is the loss `machine-face` there exactly as on the other two
-        // routes (`doc/adr/2279`). An operator's face is the operator's statement and costs
-        // neither.
-        let drawn = match (&face, &restated) {
-            (Face::Supplied(..), _) => None,
-            // Neither the producer's face nor the one the window drew: `machine-face`.
-            (Face::Pack(..), _) => Some(described::Drawn::FromAMachineFace),
-            (Face::Shipped(_) | Face::Machine(..), Some(restatement)) => Some(restatement.drawn),
-            (Face::Shipped(shipped), None) => described::drawn_by_the_viewer(&font, shipped),
-            // The face embedded is the one the viewer drew: `machine_face` took its bytes from
-            // the font as loaded.
-            (Face::Machine(..), None) => Some(described::Drawn::FromTheShippedFace),
-        };
-        // The fitting written into the face where the profile keeps it (`doc/adr/2769`), before
-        // the advances are restated: the scale moves outlines only, and the advances are then
-        // made the file's widths exactly as for a face embedded unscaled.
-        let base = copied.as_deref().unwrap_or(face.program());
-        let fitting_written =
-            described::with_the_fitting(base, face.format(), drawn, &font, write_fitting);
-        let program = match (route, &fitting_written) {
-            (MetricRoute::FaceMetrics, None) => face.program().to_vec(),
-            (MetricRoute::FaceMetrics, Some((scaled, _))) => {
-                renamed_modified_face(scaled, face.format(), face.authority())?
-            }
-            (_, scaled) => {
-                let base = scaled
-                    .as_ref()
-                    .map_or(base, |(scaled, _)| scaled.as_slice());
-                let modified = pdf_font::restate::with_widths(base, face.format(), &widths)
-                    .map_err(|_| {
-                        Because::NotBuiltYet(match face.authority() {
-                            FaceAuthority::Machine => MACHINE_FACE_NOT_RESTATABLE,
-                            FaceAuthority::Shipped | FaceAuthority::Operator => FACE_NOT_RESTATABLE,
-                        })
-                    })?;
-                renamed_modified_face(&modified, face.format(), face.authority())?
-            }
-        };
-        // The face made symbolic where a shown code reached `.notdef`, and renamed as its licence
-        // asks of a modified copy; each empty glyph's advance is held below as every other is.
-        let mut named_empty: BTreeMap<u8, String> = BTreeMap::new();
-        let (program, made) = if empty.is_empty() {
-            (program, None)
-        } else if face.format() == Format::BareCff
-            || pdf_font::embed::has_cff_outlines(face.program())
-        {
-            let advances: BTreeMap<u8, f32> = empty
-                .iter()
-                .map(|byte| (*byte, font.advance(Code::single_byte(*byte)) * 1000.0))
-                .collect();
-            let (rebuilt, names) = empty::written(&program, face.format(), &advances)?;
-            named_empty = names;
-            let renamed = renamed_modified_face(&rebuilt, face.format(), face.authority())?;
-            (renamed, None)
-        } else {
-            let mut made =
-                made_symbolic::restated(&font, &program, &empty, &|byte| face.glyph(byte))?;
-            for (code, glyph) in &made.given {
-                widths.insert(*glyph, font.advance(Code::single_byte(*code)));
-            }
-            made.program = renamed_modified_face(&made.program, face.format(), face.authority())?;
-            (made.program.clone(), Some(made))
-        };
-        // **The invariant the whole supply rests on, proved rather than trusted.** Section 4.9
-        // ranks restating the program above restating `/Widths` because `/Widths` is what
-        // positions the glyphs; a face whose advances do not read back as the file's numbers
-        // would move every line of the page, so the program is asked again through the same two
-        // readers a caller holding nothing but bytes has.
-        proves(&program, face.format(), &widths, &BTreeMap::new())?;
-        // The proofs below read the output as it is written, and a font stating no `/Widths` is
-        // written with the ones the window lays it out by (Table 109's all-or-none, below), so
-        // the restatement they read states them too: without them the read-back font advances by
-        // `/MissingWidth` where the window used the published metrics (ADR 2899).
-        let restated = restated.map(|mut restatement| {
-            if document.get_key(&used.dict, "Widths").is_null() {
-                state_laid_out_widths(&mut restatement.entries, &font);
-            }
-            // Every code names the glyph it named, and each code on `.notdef` its empty glyph.
-            if !named_empty.is_empty() {
-                let (key, value) = empty::encoding_entry(&font, &named_empty);
-                restatement.entries.insert(key, value);
-            }
-            // A twin code's name is part of the font the restatement's proof reads back.
-            if let Some(twins) = &twins {
-                restatement
-                    .entries
-                    .insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
-            }
-            restatement
-        });
-        // A machine's face the dictionary already admits is held to the viewer's drawing by the
-        // same proof a restatement is, over the file's own descriptor (`doc/adr/2773`).
-        // A pack's face is held to its own code table: the same program on both sides
-        // (`doc/adr/2934`), with a restatement's entries where the dictionary was re-filed
-        // (`doc/adr/2938`). It is then cut to the glyphs the page shows, the whole face being
-        // some 0.7 MB, and the subset is held to the whole (`doc/adr/2939`). A font the window
-        // drew as nothing keeps the whole face, whose glyphs are emptied below.
-        let mut subset_name = None;
-        let program = if let Face::Pack(pack_face, _) = &face {
-            // Read back as it is written: the twin codes' encoding and the laid-out widths too,
-            // so that the glyphs the subset keeps are the ones the written font reaches.
-            let (mut pack_entries, pack_gains) = restated.as_ref().map_or_else(
-                || (Dictionary::new(), Dictionary::new()),
-                |restatement| (restatement.entries.clone(), restatement.descriptor.clone()),
-            );
-            if let Some(twins) = &twins {
-                pack_entries.insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
-            }
-            if document.get_key(&used.dict, "Widths").is_null() {
-                state_laid_out_widths(&mut pack_entries, &font);
-            }
-            let whole = described::pack_face_proved(
-                document,
-                reading,
-                (&font, &|code| pack_face.glyph(code)),
-                (&pack_entries, &pack_gains),
-                row,
-                &program,
-                &|code| font.advance(code),
-            )?;
-            let subset = if emptied {
-                None
-            } else {
-                described::pack_face_subset(
-                    document,
-                    reading,
-                    &font,
-                    (&pack_entries, &pack_gains),
-                    row,
-                    (&program, &whole),
-                )?
-            };
-            match subset {
-                Some(subset) => {
-                    subset_name = Some(Object::Name(Name::new(subset.name.as_bytes())));
-                    subset.program
-                }
-                None => program,
-            }
-        } else {
-            program
-        };
-        if let (Face::Machine(_, _, shipped), None, None) = (&face, &restated, &made) {
-            described::machine_face_proved(
-                document,
-                reading,
-                (&font, shipped),
-                row,
-                (
-                    &program,
-                    fitting_written.as_ref().map(|(_, stretch)| *stretch),
-                ),
-            )?;
-        }
-        // A font made symbolic is proved as it is written, below; the restatement's own proof
-        // reads the non-symbolic encoding it no longer states.
-        if let Some(restatement) = &restated
-            && !matches!(face, Face::Pack(..))
-            && made.is_none()
-        {
-            described::restatement_proved(
-                document,
-                reading,
-                restatement,
-                (
-                    &program,
-                    fitting_written.as_ref().map(|(_, stretch)| *stretch),
-                ),
-            )?;
-        }
-        // **A font the window drew as nothing is written drawing nothing.** Its program did not
-        // decode whole, or is no program in its format, and the window reached no substitute
-        // either, so it drew none of its glyphs and advanced by the dictionary's widths alone
-        // (`doc/adr/1094`); the face the route above chose and proved carries the encoding, the
-        // advances and the dictionary's kind, and every glyph a shown code reaches in it is
-        // emptied, so the page shows what the window showed rather than text it never drew
-        // (`doc/adr/2830`). Where the window drew a substitute, the face is written whole: it is
-        // the face the window drew (`doc/adr/2870`).
-        let program = if emptied {
-            let mut written_entries = restated
-                .as_ref()
-                .map_or_else(Dictionary::new, |restatement| restatement.entries.clone());
-            if let Some(twins) = &twins {
-                written_entries.insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
-            }
-            if document.get_key(&used.dict, "Widths").is_null() {
-                state_laid_out_widths(&mut written_entries, &font);
-            }
-            let gains = restated
-                .as_ref()
-                .map_or_else(Dictionary::new, |restatement| {
-                    restatement.descriptor.clone()
-                });
-            described::drawn_as_nothing(
-                document,
-                (used, reading),
-                (&written_entries, &gains),
-                row,
-                &program,
-            )?
-        } else {
-            program
-        };
-        let digest = shared_programs::digest(&program);
-        let at = if let Some(at) = substitutes.embedded.find(row, &digest) {
-            at
-        } else {
-            let at = spare
-                .take(document)
-                .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
-            let mut stream = program_stream(
-                subtype_dictionary(row).as_ref(),
-                &program,
-                row.key == "FontFile2",
-            )
-            .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
-            if let Face::Pack(..) = face {
-                notices::attach_notice(
-                    document,
-                    lgc_pack::LICENCE,
-                    &mut stream,
-                    spare,
-                    &mut substitutes.written,
-                )?;
-            } else {
-                notices::attach(
-                    document,
-                    face.program(),
-                    &mut stream,
-                    spare,
-                    &mut substitutes.written,
-                )?;
-            }
-            substitutes.written.insert(at, stream);
-            substitutes.embedded.insert(row, digest, at);
-            at
-        };
-        // A subset is named by §9.9.2 in both places the clause names (`doc/adr/2939`), and a
-        // font whose own name is no UTF-8 by the program embedded for it (`doc/adr/3210`).
-        let program_name = subset_name.or_else(|| {
-            names::embedded_program_name(document, &used.dict, &program).map(Object::Name)
-        });
-        let mut descriptor_gains = restated
-            .as_ref()
-            .map_or_else(Dictionary::new, |restatement| {
-                restatement.descriptor.clone()
-            });
-        if let Some(name) = &program_name {
-            descriptor_gains.insert(Name::new(&b"FontName"[..]), name.clone());
-        }
-        if made.is_some() {
-            let stated = document
-                .get_key(&descriptor, "Flags")
-                .as_integral()
-                .unwrap_or(0);
-            descriptor_gains.insert(Name::new(&b"Flags"[..]), made_symbolic::flags(stated));
-        }
-        // The copy carries section 5.1's answer for its extent as the file's own object does, the
-        // entry the file left unstated read from the program now in it (ADR 6573).
-        let extent =
-            super::base_standard::descriptor_extents::written_over(document, &descriptor, &program);
-        for (key, value) in extent.iter() {
-            descriptor_gains.insert(key.clone(), value.clone());
-        }
-        let own = embed_at_descriptor(
-            document,
-            &descriptor,
-            Embedding { key: row.key, at },
-            Some(&descriptor_gains),
-            spare,
+            used,
+            shipped_over_the_machines,
             &mut substitutes,
-        )?;
-        let mut entries = restated
-            .as_ref()
-            .map_or_else(Dictionary::new, |restatement| restatement.entries.clone());
-        entries.insert(Name::new(&b"FontDescriptor"[..]), Object::Reference(own));
-        if let Some(name) = program_name {
-            entries.insert(Name::new(&b"BaseFont"[..]), name);
-        }
-        if let Some(twins) = &twins {
-            entries.insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
-        }
-        // Table 109 makes a font's `/FirstChar`, `/LastChar`, `/Widths` and `/FontDescriptor` all
-        // present or all absent for the fourteen, and a font that states a descriptor and no widths
-        // has its glyphs positioned by the viewer's own: the output states those numbers.
-        if document.get_key(&used.dict, "Widths").is_null() {
-            state_laid_out_widths(&mut entries, &font);
-        }
-        // The symbolic font states no `/Encoding` (§7.3.9: a null value is no entry, and the
-        // rewriter removes the key), and keeps as `/ToUnicode` the characters its encoding named.
-        // A Compact Font Format face names each empty glyph in the encoding (`doc/adr/3126`).
-        if !named_empty.is_empty() {
-            if restated.is_none() {
-                let (key, value) = empty::encoding_entry(&font, &named_empty);
-                entries.insert(key, value);
-            }
-            empty::named_proved(
-                document,
-                reading,
-                (&font, &|byte| face.glyph(byte)),
-                &named_empty,
-                (&descriptor, &descriptor_gains, row, &entries),
-                &program,
-            )?;
-        }
-        if let Some(made) = &made {
-            let written_descriptor =
-                made_symbolic::proof_descriptor(document, &descriptor, &descriptor_gains);
-            made_symbolic::written(
-                document,
-                (reading, &font),
-                made,
-                (&written_descriptor, row),
-                &mut entries,
-                (spare, &mut substitutes),
-            )?;
-        }
-        // **A face the dictionary already admits is read back as it is written** (review 2380
-        // finding V05): every other route above has held its font to the window's drawing, and
-        // here the encoding and `/Flags` the file states choose the glyphs in a program they were
-        // never written for. A font made symbolic, or given empty glyphs by name, was proved
-        // as written above; a pack's face by its own code table; one drawn as nothing by
-        // `drawn_as_nothing`.
-        let mut shown_names_stated = false;
-        if restated.is_none() && made.is_none() && named_empty.is_empty() && !emptied {
-            match (&face, drawn) {
-                (Face::Shipped(shipped), Some(drawn)) => {
-                    let proved = |entries: &Dictionary| {
-                        described::same_kind_face_proved(
-                            document,
-                            reading,
-                            (&font, shipped, drawn),
-                            row,
-                            (entries, &descriptor_gains),
-                            (
-                                &program,
-                                fitting_written.as_ref().map(|(_, stretch)| *stretch),
-                            ),
-                        )
-                    };
-                    match proved(&entries) {
-                        Ok(()) => {}
-                        // A `Type1` dictionary stating no `/Encoding` over a face with no encoding
-                        // of its own: §9.6.5.2 hands a reader the program's standard built-in
-                        // encoding where the window drew by the font's own. The names the window
-                        // drew each shown code from are stated, and the font is written only if
-                        // the read-back then reaches those glyphs (`doc/adr/6773`).
-                        Err(refusal)
-                            if described::drew_differently(&refusal)
-                                && row.key != "FontFile2"
-                                && entries.get("Encoding").is_none() =>
-                        {
-                            let mut stated = entries.clone();
-                            let Some(encoding) =
-                                described::shown_names_stated(document, reading, &font)
-                            else {
-                                return Err(refusal);
-                            };
-                            stated
-                                .insert(Name::new(&b"Encoding"[..]), Object::Dictionary(encoding));
-                            if proved(&stated).is_err() {
-                                return Err(refusal);
-                            }
-                            entries = stated;
-                            shown_names_stated = true;
-                        }
-                        // A `TrueType` dictionary over a `glyf` face: §9.6.5.4's route is the
-                        // `cmap`'s, which the restatement of `truetype_cmap` restates to the
-                        // shipped face's own code table, so the difference is owed to it.
-                        Err(refusal)
-                            if described::drew_differently(&refusal)
-                                && row.key == "FontFile2"
-                                && let Some(id) = used.id =>
-                        {
-                            substitutes.owed_route.insert(id);
-                        }
-                        Err(refusal) => return Err(refusal),
-                    }
-                }
-                (Face::Supplied(..), _) => described::operator_face_proved(
+            |machine_first, substitutes| {
+                embed_simple(
                     document,
-                    reading,
-                    (&font, &|byte| face.glyph(byte)),
-                    row,
-                    (&entries, &descriptor_gains),
-                    &program,
-                )?,
-                // A machine's face is proved above (`doc/adr/2773`), a pack's by its own code
-                // table, and a shipped face the window drew from no program draws nothing it
-                // could be held to.
-                (Face::Shipped(_) | Face::Machine(..) | Face::Pack(..), _) => {}
-            }
-        }
-        let (mut losses, fitting) = match (drawn, &fitting_written) {
-            // No shape is drawn, so no face's shapes and no fitting are lost or written: the loss
-            // is the program the file held and the substitute another reader may have drawn.
-            _ if emptied => (Losses::one(Loss::UnreadableProgram), None),
-            (_, Some((_, stretch))) => (Losses::default(), Some(Fitting::Written(*stretch))),
-            (None, None) => (Losses::default(), None),
-            (Some(drawn), None) => described::losses_of(drawn, &font),
-        };
-        // A font outside the fourteen that states no `/Widths` is laid out by this viewer's
-        // choice on the file's defect (Table 109; `doc/questions/A859`, ADR 2898), and the array
-        // written above is that layout, so it is the loss `layout-from-this-viewer` as it is on
-        // the no-descriptor route.
-        if font.supplied_widths().is_some() {
-            losses = losses.with(Loss::LayoutFromThisViewer);
-        }
-        substitutes.done.push(SubstitutedFont {
-            resource: used.name.clone(),
-            requested,
-            face: face.describe(),
-            authority: face.authority(),
-            route,
-            described: if made.is_some() {
-                Some(Described::MadeSymbolic)
-            } else if shown_names_stated {
-                Some(Described::ShownNamesStated)
-            } else {
-                restated.as_ref().map(|restatement| restatement.described)
+                    used,
+                    (cut.clone(), &subtype),
+                    spare,
+                    routes,
+                    machine_first,
+                    substitutes,
+                )
             },
-            losses,
-            fitting,
-            empty_glyphs: made.as_ref().map_or_else(
-                || named_empty.keys().copied().collect(),
-                |made| made.given.keys().copied().collect(),
-            ),
-            unreached_glyphs: unreached.into_iter().collect(),
-            empty_cids: Vec::new(),
-            descendant_written: false,
-            twin_codes: twins.map_or_default(|twins| twins.codes),
-            cut_program: cut,
-            font: selected(used),
-        });
-        if !entries.is_empty() {
-            gains(document, used, entries, spare, &mut substitutes)?;
-        }
+        )?;
     }
     *failing = None;
     // Once every font is in, the descriptors the routes renamed are known, and so are the fonts
@@ -2574,6 +1975,652 @@ fn embed_pass(
         }));
     }
     Ok(substitutes)
+}
+
+/// One simple font given a program: the operator's face, the machine's face the window drew it from
+/// where `machine_first` asks for that one, the pack's, or the one this program ships.
+///
+/// `cut` is the program the file held and this conversion drops, where there was one.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered preparation: select, prove, allocate, attach and report one font"
+)]
+fn embed_simple(
+    document: &Document,
+    used: &SelectedFont,
+    (cut, subtype): (Option<CutProgram>, &str),
+    spare: &mut Spare,
+    routes: &Routes<'_>,
+    machine_first: bool,
+    substitutes: &mut Substitutes,
+) -> Result<(), Because> {
+    let Routes {
+        supplied,
+        lgc,
+        target,
+        write_fitting,
+        ..
+    } = *routes;
+    let requested = base_font(document, &used.dict);
+    if document.get_key(&used.dict, "FontDescriptor").is_null() {
+        // The descriptor written here describes the face this program ships, so a program the
+        // operator named is not one it can stand beside.
+        if named_program(supplied, &requested).is_some() {
+            return Err(Because::NotBuiltYet(NO_DESCRIPTOR_FOR_A_SUPPLIED_PROGRAM));
+        }
+        // A standard font whose shown codes only the pack's face draws is given that face and
+        // a descriptor measured off it (`doc/adr/2938`).
+        if lgc.is_some() {
+            let font = LoadedFont::load(document, &used.dict, &used.name)
+                .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
+            let shipped = pdf_font::standard::shipped_face(document, &used.dict, &used.name).ok();
+            if let Some((face, wanted)) =
+                pack_answers(document, used, &font, shipped.as_ref(), lgc)?
+                && described::described_from_pack(
+                    document,
+                    used,
+                    spare,
+                    substitutes,
+                    (&face, wanted),
+                )?
+            {
+                return Ok(());
+            }
+        }
+        return described::describe(
+            document,
+            used,
+            spare,
+            substitutes,
+            (target, write_fitting),
+            machine_first,
+        );
+    }
+    // The descriptor as the file states it, an object of its own or written directly inside
+    // the font dictionary. ISO 32000-2 §9.6.2.1's Table 109 makes the entry an indirect
+    // reference, and the descriptor this route writes is always a new object of its own
+    // ([`embed_at_descriptor`]), so one written inside the font is copied into that object
+    // as one written beside it is, and the written font names it by reference
+    // (`doc/adr/3209`).
+    let descriptor = document
+        .get_key(&used.dict, "FontDescriptor")
+        .as_dict()
+        .cloned()
+        .ok_or(Because::NotBuiltYet(DESCRIPTOR_NOT_A_DICTIONARY))?;
+    // Every reading of the font from here on is of the font a cut program leaves: the
+    // descriptor's names and the dictionary's widths, and no program (`doc/adr/2636`). The
+    // writes go to the font and the descriptor the file holds.
+    let dropped = cut.as_ref().map(|_| program_dropped(document, used));
+    let reading = dropped.as_ref().unwrap_or(used);
+    // **The operator's face first, and only where the operator named one.** ISO 19005-2
+    // section 6.2.11.4.1 admits a program that may lawfully be embedded for unlimited
+    // universal rendering, which ISO 32000-2 §9.9.1 makes a fact about a licence — so it is
+    // the operator's to state and never this program's to find. `--font` is the statement,
+    // and it is never a default: a font nobody named takes the shipped route exactly as
+    // before (`doc/adr/1209`, `doc/questions/A47`). Then the machine's face the viewer drew the
+    // font from, where that face's own licence permits (`doc/adr/2773`, `doc/adr/10018`).
+    let font = LoadedFont::load(document, &reading.dict, &reading.name)
+        .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
+    // A font the window drew as nothing is written drawing nothing, so no face of the machine's
+    // is carried for it (`doc/adr/2830`); one it drew from a substitute is the font a file
+    // naming no program states, and may carry the face it was drawn from (`doc/adr/2870`).
+    let emptied = cut.as_ref().is_some_and(|cut| cut.drawn_as_nothing);
+    let machine = (machine_first && !emptied).then_some(&font);
+    let face = face_for(
+        document,
+        supplied,
+        &requested,
+        reading,
+        (machine, &font, lgc),
+    )?;
+    let (row, restated) = row_for(document, reading, subtype, &face)?;
+    // **A code the file's encoding sends to `.notdef`, under a `glyf` face**: the font is made
+    // symbolic and the code reaches a glyph drawing nothing (`made_symbolic`, `doc/adr/3125`),
+    // at the targets the empty glyph is offered at, for the shipped face or the machine's the
+    // window drew, where the dictionary keeps its kind.
+    // Under a Compact Font Format face the dictionary restated as `Type1` names the empty
+    // glyph in its restated encoding, as the route writing a descriptor does (`doc/adr/2458`).
+    let empty_allowed = empty::offered(target)
+        && !emptied
+        && matches!(face, Face::Shipped(_) | Face::Machine(..))
+        && match face.format() {
+            // An `OpenType` face with `CFF ` outlines goes under the `Type1` dictionary it is
+            // restated as, and names its empty glyphs as a bare one does (`doc/adr/3493`).
+            Format::Sfnt if pdf_font::embed::has_cff_outlines(face.program()) => restated
+                .as_ref()
+                .is_some_and(|restatement| restatement.described == Described::RestatedAsType1),
+            Format::Sfnt => restated
+                .as_ref()
+                .is_none_or(|restatement| restatement.described == Described::RestatedAsTrueType),
+            Format::BareCff => restated
+                .as_ref()
+                .is_none_or(|restatement| restatement.described == Described::RestatedAsType1),
+            _ => false,
+        };
+    // **A code Annex D encodes twice, at a width of its own**: named for the character ISO
+    // 32000-1 says it means, it reaches the face's glyph for that character, and the face
+    // is read again under the restated encoding (`twin_codes`, `doc/adr/2723`). Not beside a
+    // restatement of the dictionary's kind, which writes an encoding of its own.
+    // Under a shipped Compact Font Format face, which is name-keyed and holds no glyph for
+    // the character, the code is held to its twin's glyph under the encoding as stated and
+    // the program gains a copy of that glyph under the name, where the dictionary keeps its
+    // kind or is restated as `Type1`, whose encoding is the file's (`doc/adr/3154`).
+    let (face, font, found, twins) = match face_widths(&font, &face, reading, (&[], empty_allowed))
+    {
+        Ok(found) => (face, font, found, None),
+        Err(refusal @ Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))
+            if matches!(face, Face::Shipped(_))
+                && face.format() == Format::BareCff
+                && restated.as_ref().is_none_or(|restatement| {
+                    restatement.described == Described::RestatedAsType1
+                }) =>
+        {
+            let twins = twin_codes::renamed(
+                document,
+                &reading.dict,
+                &shown_bytes(&font, reading),
+                |code| font.advance(Code::single_byte(code)),
+                target,
+            )
+            .ok_or(refusal.clone())?;
+            let found =
+                face_widths(&font, &face, reading, (&twins.codes, false)).map_err(|_| refusal)?;
+            (face, font, found, Some(twins))
+        }
+        Err(refusal @ Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH)) if restated.is_none() => {
+            let twins = twin_codes::renamed(
+                document,
+                &reading.dict,
+                &shown_bytes(&font, reading),
+                |code| font.advance(Code::single_byte(code)),
+                target,
+            )
+            .ok_or(refusal.clone())?;
+            let renamed = SelectedFont {
+                dict: twins.dict.clone(),
+                ..reading.clone()
+            };
+            let font = LoadedFont::load(document, &renamed.dict, &renamed.name)
+                .map_err(|_| Because::NotBuiltYet(FONT_NOT_READ))?;
+            let machine = (machine_first && !emptied).then_some(&font);
+            let face = face_for(
+                document,
+                supplied,
+                &requested,
+                &renamed,
+                (machine, &font, lgc),
+            )?;
+            let found =
+                face_widths(&font, &face, &renamed, (&twins.codes, false)).map_err(|_| refusal)?;
+            (face, font, found, Some(twins))
+        }
+        // The empty glyph states no character, which Levels U and A ask of every glyph shown
+        // (`empty::offered`): the target's refusal, naming the targets that take it.
+        Err(Because::NotBuiltYet(empty::NOTDEF_BESIDE_A_DESCRIPTOR)) if !empty::offered(target) => {
+            return Err(Because::NotThisTarget(empty::NO_CHARACTER_AT_THIS_LEVEL));
+        }
+        Err(refusal) => return Err(refusal),
+    };
+    let FaceWidths {
+        mut widths,
+        route,
+        splits,
+        empty,
+        unreached,
+    } = found;
+    // A renamed code that still reaches its twin's glyph is given a copy of it (`twin_codes`).
+    let copied = if splits.is_empty() {
+        None
+    } else {
+        Some(
+            split_twins(&face, &splits, &mut widths)
+                .ok_or(Because::TheFence(TWO_WIDTHS_FOR_ONE_GLYPH))?,
+        )
+    };
+    // Which face the viewer drew the font from decides what embedding the shipped one loses:
+    // the restatement's proof has already held the font to it (`doc/adr/2162`). The unrestated
+    // route, whose own comparison is of advances, reads the same answer off the font as
+    // loaded: the fitting it removes from the shipped face (`doc/adr/2262`), or a machine's
+    // face it embeds over, which is the loss `machine-face` there exactly as on the other two
+    // routes (`doc/adr/2279`). An operator's face is the operator's statement and costs
+    // neither.
+    let drawn = match (&face, &restated) {
+        (Face::Supplied(..), _) => None,
+        // Neither the producer's face nor the one the window drew: `machine-face`.
+        (Face::Pack(..), _) => Some(described::Drawn::FromAMachineFace),
+        (Face::Shipped(_) | Face::Machine(..), Some(restatement)) => Some(restatement.drawn),
+        (Face::Shipped(shipped), None) => described::drawn_by_the_viewer(&font, shipped),
+        // The face embedded is the one the viewer drew: `machine_face` took its bytes from
+        // the font as loaded.
+        (Face::Machine(..), None) => Some(described::Drawn::FromTheShippedFace),
+    };
+    // The fitting written into the face where the profile keeps it (`doc/adr/2769`), before
+    // the advances are restated: the scale moves outlines only, and the advances are then
+    // made the file's widths exactly as for a face embedded unscaled.
+    let base = copied.as_deref().unwrap_or(face.program());
+    let fitting_written = described::with_the_fitting(
+        base,
+        face.format(),
+        drawn,
+        &font,
+        write_fitting || matches!(face, Face::Machine(..)),
+    );
+    let program = match (route, &fitting_written) {
+        (MetricRoute::FaceMetrics, None) => face.program().to_vec(),
+        (MetricRoute::FaceMetrics, Some((scaled, _))) => {
+            renamed_modified_face(scaled, face.format(), face.authority())?
+        }
+        (_, scaled) => {
+            let base = scaled
+                .as_ref()
+                .map_or(base, |(scaled, _)| scaled.as_slice());
+            let modified =
+                pdf_font::restate::with_widths(base, face.format(), &widths).map_err(|_| {
+                    Because::NotBuiltYet(match face.authority() {
+                        FaceAuthority::Machine => MACHINE_FACE_NOT_RESTATABLE,
+                        FaceAuthority::Shipped | FaceAuthority::Operator => FACE_NOT_RESTATABLE,
+                    })
+                })?;
+            renamed_modified_face(&modified, face.format(), face.authority())?
+        }
+    };
+    // The face made symbolic where a shown code reached `.notdef`, and renamed as its licence
+    // asks of a modified copy; each empty glyph's advance is held below as every other is.
+    let mut named_empty: BTreeMap<u8, String> = BTreeMap::new();
+    let (program, made) = if empty.is_empty() {
+        (program, None)
+    } else if face.format() == Format::BareCff || pdf_font::embed::has_cff_outlines(face.program())
+    {
+        let advances: BTreeMap<u8, f32> = empty
+            .iter()
+            .map(|byte| (*byte, font.advance(Code::single_byte(*byte)) * 1000.0))
+            .collect();
+        let (rebuilt, names) = empty::written(&program, face.format(), &advances)?;
+        named_empty = names;
+        let renamed = renamed_modified_face(&rebuilt, face.format(), face.authority())?;
+        (renamed, None)
+    } else {
+        let mut made = made_symbolic::restated(&font, &program, &empty, &|byte| face.glyph(byte))?;
+        for (code, glyph) in &made.given {
+            widths.insert(*glyph, font.advance(Code::single_byte(*code)));
+        }
+        made.program = renamed_modified_face(&made.program, face.format(), face.authority())?;
+        (made.program.clone(), Some(made))
+    };
+    // **The invariant the whole supply rests on, proved rather than trusted.** Section 4.9
+    // ranks restating the program above restating `/Widths` because `/Widths` is what
+    // positions the glyphs; a face whose advances do not read back as the file's numbers
+    // would move every line of the page, so the program is asked again through the same two
+    // readers a caller holding nothing but bytes has.
+    proves(&program, face.format(), &widths, &BTreeMap::new())?;
+    // The proofs below read the output as it is written, and a font stating no `/Widths` is
+    // written with the ones the window lays it out by (Table 109's all-or-none, below), so
+    // the restatement they read states them too: without them the read-back font advances by
+    // `/MissingWidth` where the window used the published metrics (ADR 2899).
+    let restated = restated.map(|mut restatement| {
+        if document.get_key(&used.dict, "Widths").is_null() {
+            state_laid_out_widths(&mut restatement.entries, &font);
+        }
+        // Every code names the glyph it named, and each code on `.notdef` its empty glyph.
+        if !named_empty.is_empty() {
+            let (key, value) = empty::encoding_entry(&font, &named_empty);
+            restatement.entries.insert(key, value);
+        }
+        // A twin code's name is part of the font the restatement's proof reads back.
+        if let Some(twins) = &twins {
+            restatement
+                .entries
+                .insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
+        }
+        restatement
+    });
+    // A machine's face the dictionary already admits is held to the viewer's drawing by the
+    // same proof a restatement is, over the file's own descriptor (`doc/adr/2773`).
+    // A pack's face is held to its own code table: the same program on both sides
+    // (`doc/adr/2934`), with a restatement's entries where the dictionary was re-filed
+    // (`doc/adr/2938`). It is then cut to the glyphs the page shows, the whole face being
+    // some 0.7 MB, and the subset is held to the whole (`doc/adr/2939`). A font the window
+    // drew as nothing keeps the whole face, whose glyphs are emptied below.
+    let mut subset_name = None;
+    let program = if let Face::Pack(pack_face, _) = &face {
+        // Read back as it is written: the twin codes' encoding and the laid-out widths too,
+        // so that the glyphs the subset keeps are the ones the written font reaches.
+        let (mut pack_entries, pack_gains) = restated.as_ref().map_or_else(
+            || (Dictionary::new(), Dictionary::new()),
+            |restatement| (restatement.entries.clone(), restatement.descriptor.clone()),
+        );
+        if let Some(twins) = &twins {
+            pack_entries.insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
+        }
+        if document.get_key(&used.dict, "Widths").is_null() {
+            state_laid_out_widths(&mut pack_entries, &font);
+        }
+        let whole = described::pack_face_proved(
+            document,
+            reading,
+            (&font, &|code| pack_face.glyph(code)),
+            (&pack_entries, &pack_gains),
+            row,
+            &program,
+            &|code| font.advance(code),
+        )?;
+        let subset = if emptied {
+            None
+        } else {
+            described::pack_face_subset(
+                document,
+                reading,
+                &font,
+                (&pack_entries, &pack_gains),
+                row,
+                (&program, &whole),
+            )?
+        };
+        match subset {
+            Some(subset) => {
+                subset_name = Some(Object::Name(Name::new(subset.name.as_bytes())));
+                subset.program
+            }
+            None => program,
+        }
+    } else {
+        program
+    };
+    if let (Face::Machine(_, _, shipped), None, None) = (&face, &restated, &made) {
+        described::machine_face_proved(
+            document,
+            reading,
+            (&font, shipped),
+            row,
+            (
+                &program,
+                fitting_written.as_ref().map(|(_, stretch)| *stretch),
+            ),
+        )?;
+    }
+    // A font made symbolic is proved as it is written, below; the restatement's own proof
+    // reads the non-symbolic encoding it no longer states.
+    if let Some(restatement) = &restated
+        && !matches!(face, Face::Pack(..))
+        && made.is_none()
+    {
+        described::restatement_proved(
+            document,
+            reading,
+            restatement,
+            (
+                &program,
+                fitting_written.as_ref().map(|(_, stretch)| *stretch),
+            ),
+        )?;
+    }
+    // **A font the window drew as nothing is written drawing nothing.** Its program did not
+    // decode whole, or is no program in its format, and the window reached no substitute
+    // either, so it drew none of its glyphs and advanced by the dictionary's widths alone
+    // (`doc/adr/1094`); the face the route above chose and proved carries the encoding, the
+    // advances and the dictionary's kind, and every glyph a shown code reaches in it is
+    // emptied, so the page shows what the window showed rather than text it never drew
+    // (`doc/adr/2830`). Where the window drew a substitute, the face is written whole: it is
+    // the face the window drew (`doc/adr/2870`).
+    let program = if emptied {
+        let mut written_entries = restated
+            .as_ref()
+            .map_or_else(Dictionary::new, |restatement| restatement.entries.clone());
+        if let Some(twins) = &twins {
+            written_entries.insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
+        }
+        if document.get_key(&used.dict, "Widths").is_null() {
+            state_laid_out_widths(&mut written_entries, &font);
+        }
+        let gains = restated
+            .as_ref()
+            .map_or_else(Dictionary::new, |restatement| {
+                restatement.descriptor.clone()
+            });
+        described::drawn_as_nothing(
+            document,
+            (used, reading),
+            (&written_entries, &gains),
+            row,
+            &program,
+        )?
+    } else {
+        program
+    };
+    let digest = shared_programs::digest(&program);
+    let at = if let Some(at) = substitutes.embedded.find(row, &digest) {
+        at
+    } else {
+        let at = spare
+            .take(document)
+            .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
+        let mut stream = program_stream(
+            subtype_dictionary(row).as_ref(),
+            &program,
+            row.key == "FontFile2",
+        )
+        .ok_or(Because::NotBuiltYet(PROGRAM_NOT_ENCODED))?;
+        if let Face::Pack(..) = face {
+            notices::attach_notice(
+                document,
+                lgc_pack::LICENCE,
+                &mut stream,
+                spare,
+                &mut substitutes.written,
+            )?;
+        } else {
+            notices::attach(
+                document,
+                face.program(),
+                &mut stream,
+                spare,
+                &mut substitutes.written,
+            )?;
+        }
+        substitutes.written.insert(at, stream);
+        substitutes.embedded.insert(row, digest, at);
+        at
+    };
+    // A subset is named by §9.9.2 in both places the clause names (`doc/adr/2939`), and a
+    // font whose own name is no UTF-8 by the program embedded for it (`doc/adr/3210`).
+    let program_name = subset_name
+        .or_else(|| names::embedded_program_name(document, &used.dict, &program).map(Object::Name));
+    let mut descriptor_gains = restated
+        .as_ref()
+        .map_or_else(Dictionary::new, |restatement| {
+            restatement.descriptor.clone()
+        });
+    if let Some(name) = &program_name {
+        descriptor_gains.insert(Name::new(&b"FontName"[..]), name.clone());
+    }
+    if made.is_some() {
+        let stated = document
+            .get_key(&descriptor, "Flags")
+            .as_integral()
+            .unwrap_or(0);
+        descriptor_gains.insert(Name::new(&b"Flags"[..]), made_symbolic::flags(stated));
+    }
+    // The copy carries section 5.1's answer for its extent as the file's own object does, the
+    // entry the file left unstated read from the program now in it (ADR 6573).
+    let extent =
+        super::base_standard::descriptor_extents::written_over(document, &descriptor, &program);
+    for (key, value) in extent.iter() {
+        descriptor_gains.insert(key.clone(), value.clone());
+    }
+    let own = embed_at_descriptor(
+        document,
+        &descriptor,
+        Embedding { key: row.key, at },
+        Some(&descriptor_gains),
+        spare,
+        substitutes,
+    )?;
+    let mut entries = restated
+        .as_ref()
+        .map_or_else(Dictionary::new, |restatement| restatement.entries.clone());
+    entries.insert(Name::new(&b"FontDescriptor"[..]), Object::Reference(own));
+    if let Some(name) = program_name {
+        entries.insert(Name::new(&b"BaseFont"[..]), name);
+    }
+    if let Some(twins) = &twins {
+        entries.insert(Name::new(&b"Encoding"[..]), twins.encoding.clone());
+    }
+    // Table 109 makes a font's `/FirstChar`, `/LastChar`, `/Widths` and `/FontDescriptor` all
+    // present or all absent for the fourteen, and a font that states a descriptor and no widths
+    // has its glyphs positioned by the viewer's own: the output states those numbers.
+    if document.get_key(&used.dict, "Widths").is_null() {
+        state_laid_out_widths(&mut entries, &font);
+    }
+    // The symbolic font states no `/Encoding` (§7.3.9: a null value is no entry, and the
+    // rewriter removes the key), and keeps as `/ToUnicode` the characters its encoding named.
+    // A Compact Font Format face names each empty glyph in the encoding (`doc/adr/3126`).
+    if !named_empty.is_empty() {
+        if restated.is_none() {
+            let (key, value) = empty::encoding_entry(&font, &named_empty);
+            entries.insert(key, value);
+        }
+        empty::named_proved(
+            document,
+            reading,
+            (&font, &|byte| face.glyph(byte)),
+            &named_empty,
+            (&descriptor, &descriptor_gains, row, &entries),
+            &program,
+        )?;
+    }
+    if let Some(made) = &made {
+        let written_descriptor =
+            made_symbolic::proof_descriptor(document, &descriptor, &descriptor_gains);
+        made_symbolic::written(
+            document,
+            (reading, &font),
+            made,
+            (&written_descriptor, row),
+            &mut entries,
+            (spare, substitutes),
+        )?;
+    }
+    // **A face the dictionary already admits is read back as it is written** (review 2380
+    // finding V05): every other route above has held its font to the window's drawing, and
+    // here the encoding and `/Flags` the file states choose the glyphs in a program they were
+    // never written for. A font made symbolic, or given empty glyphs by name, was proved
+    // as written above; a pack's face by its own code table; one drawn as nothing by
+    // `drawn_as_nothing`.
+    let mut shown_names_stated = false;
+    if restated.is_none() && made.is_none() && named_empty.is_empty() && !emptied {
+        match (&face, drawn) {
+            (Face::Shipped(shipped), Some(drawn)) => {
+                let proved = |entries: &Dictionary| {
+                    described::same_kind_face_proved(
+                        document,
+                        reading,
+                        (&font, shipped, drawn),
+                        row,
+                        (entries, &descriptor_gains),
+                        (
+                            &program,
+                            fitting_written.as_ref().map(|(_, stretch)| *stretch),
+                        ),
+                    )
+                };
+                match proved(&entries) {
+                    Ok(()) => {}
+                    // A `Type1` dictionary stating no `/Encoding` over a face with no encoding
+                    // of its own: §9.6.5.2 hands a reader the program's standard built-in
+                    // encoding where the window drew by the font's own. The names the window
+                    // drew each shown code from are stated, and the font is written only if
+                    // the read-back then reaches those glyphs (`doc/adr/6773`).
+                    Err(refusal)
+                        if described::drew_differently(&refusal)
+                            && row.key != "FontFile2"
+                            && entries.get("Encoding").is_none() =>
+                    {
+                        let mut stated = entries.clone();
+                        let Some(encoding) =
+                            described::shown_names_stated(document, reading, &font)
+                        else {
+                            return Err(refusal);
+                        };
+                        stated.insert(Name::new(&b"Encoding"[..]), Object::Dictionary(encoding));
+                        if proved(&stated).is_err() {
+                            return Err(refusal);
+                        }
+                        entries = stated;
+                        shown_names_stated = true;
+                    }
+                    // A `TrueType` dictionary over a `glyf` face: §9.6.5.4's route is the
+                    // `cmap`'s, which the restatement of `truetype_cmap` restates to the
+                    // shipped face's own code table, so the difference is owed to it.
+                    Err(refusal)
+                        if described::drew_differently(&refusal)
+                            && row.key == "FontFile2"
+                            && let Some(id) = used.id =>
+                    {
+                        substitutes.owed_route.insert(id);
+                    }
+                    Err(refusal) => return Err(refusal),
+                }
+            }
+            (Face::Supplied(..), _) => described::operator_face_proved(
+                document,
+                reading,
+                (&font, &|byte| face.glyph(byte)),
+                row,
+                (&entries, &descriptor_gains),
+                &program,
+            )?,
+            // A machine's face is proved above (`doc/adr/2773`), a pack's by its own code
+            // table, and a shipped face the window drew from no program draws nothing it
+            // could be held to.
+            (Face::Shipped(_) | Face::Machine(..) | Face::Pack(..), _) => {}
+        }
+    }
+    let (mut losses, fitting) = match (drawn, &fitting_written) {
+        // No shape is drawn, so no face's shapes and no fitting are lost or written: the loss
+        // is the program the file held and the substitute another reader may have drawn.
+        _ if emptied => (Losses::one(Loss::UnreadableProgram), None),
+        (_, Some((_, stretch))) => (Losses::default(), Some(Fitting::Written(*stretch))),
+        (None, None) => (Losses::default(), None),
+        (Some(drawn), None) => described::losses_of(drawn, &font),
+    };
+    // A font outside the fourteen that states no `/Widths` is laid out by this viewer's
+    // choice on the file's defect (Table 109; `doc/questions/A859`, ADR 2898), and the array
+    // written above is that layout, so it is the loss `layout-from-this-viewer` as it is on
+    // the no-descriptor route.
+    if font.supplied_widths().is_some() {
+        losses = losses.with(Loss::LayoutFromThisViewer);
+    }
+    substitutes.done.push(SubstitutedFont {
+        resource: used.name.clone(),
+        requested,
+        face: face.describe(),
+        authority: face.authority(),
+        route,
+        described: if made.is_some() {
+            Some(Described::MadeSymbolic)
+        } else if shown_names_stated {
+            Some(Described::ShownNamesStated)
+        } else {
+            restated.as_ref().map(|restatement| restatement.described)
+        },
+        losses,
+        fitting,
+        empty_glyphs: made.as_ref().map_or_else(
+            || named_empty.keys().copied().collect(),
+            |made| made.given.keys().copied().collect(),
+        ),
+        unreached_glyphs: unreached.into_iter().collect(),
+        empty_cids: Vec::new(),
+        descendant_written: false,
+        twin_codes: twins.map_or_default(|twins| twins.codes),
+        cut_program: cut,
+        machine_face_left: None,
+        font: selected(used),
+    });
+    if !entries.is_empty() {
+        gains(document, used, entries, spare, substitutes)?;
+    }
+    Ok(())
 }
 
 /// Gives each simple font its own descriptor: even unused aliases must keep their old value.

@@ -873,7 +873,10 @@ impl Measured {
         }
     }
 
-    fn of_sfnt(program: &[u8], latin: bool) -> Option<Self> {
+    /// Reads and measures an sfnt program, `glyf` or `CFF ` alike, its Latin glyphs alone where
+    /// `latin`; `None` where the program does not open.
+    #[must_use]
+    pub fn of_sfnt(program: &[u8], latin: bool) -> Option<Self> {
         // not a repair: the shipped face compiled in, not a file's program.
         let font = skrifa::FontRef::new(program).ok()?;
         let stated = font.metrics(Size::unscaled(), LocationRef::default());

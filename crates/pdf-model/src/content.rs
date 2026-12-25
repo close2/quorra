@@ -2785,19 +2785,13 @@ fn report_an_empty_font(
             coverage.empty
         )
     } else {
-        // Why, where the file says why: a composite glyph that includes itself is no
-        // outline under Table 124's TrueType Reference Manual, and a descriptor setting both
-        // of Table 121's Symbolic and Nonsymbolic flags is what §9.8.2 forbids. ADR 1411.
-        let cause = match (coverage.cycle, coverage.both_flags) {
-            (Some(glyph), _) => format!(
-                "; its glyph {glyph} is a composite glyph whose components include itself, \
-                 which describes no outline (Table 124)"
-            ),
-            (None, true) => "; its descriptor sets both the Symbolic and the Nonsymbolic \
-                             flag, which §9.8.2 says shall not both be set, and read as \
-                             Symbolic its /Encoding is ignored"
-                .to_owned(),
-            (None, false) => String::new(),
+        // Why, where the file says why: a descriptor setting both of Table 121's Symbolic and
+        // Nonsymbolic flags is what §9.8.2 forbids. ADR 1411.
+        let cause = if coverage.both_flags {
+            "; its descriptor sets both the Symbolic and the Nonsymbolic flag, which §9.8.2 \
+             says shall not both be set, and read as Symbolic its /Encoding is ignored"
+        } else {
+            ""
         };
         format!(
             "font /{name}'s program has no outline for any of the {} code(s) the page \

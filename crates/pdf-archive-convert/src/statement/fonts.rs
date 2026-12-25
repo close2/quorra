@@ -268,13 +268,17 @@ const fn line(loss: Loss) -> Option<&'static str> {
              states, where this viewer drew it from a face of its own machine"
         }
         Loss::SubstituteStretch => {
-            "the font is drawn in a face this program ships at that face's own widths, where this \
+            "the font is drawn in the face embedded for it at that face's own widths, where this \
              viewer narrowed it to the widths the file states"
         }
         Loss::GlyphsFromToUnicode => {
             "the font's codes are drawn with the glyphs a face holds for the characters its \
              ToUnicode map states, the face this program ships or the face of this machine's \
              the viewer drew it from"
+        }
+        Loss::UnknownCharacter => {
+            "the file states no character for some of the codes shown in the font, and its \
+             ToUnicode map holds U+FFFD for each of them, which says that the character is unknown"
         }
         Loss::LayoutFromThisViewer => {
             "the file states no widths for the font, and the widths written are the layout this \
@@ -333,6 +337,9 @@ pub(crate) fn entries(
             super::escaped(&face.resource)
         );
         losses(out, face.losses.iter())?;
+        if let Some(left) = &face.machine_face_left {
+            let _ = writeln!(out, "   {}", super::escaped(&left.describe()));
+        }
         tried(out, stated.asked);
     }
     if out.len() > MOST_STATEMENT_BYTES {

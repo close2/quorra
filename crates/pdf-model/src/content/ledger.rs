@@ -178,6 +178,8 @@ pub struct Ledger {
     undrawn: BTreeSet<Undrawn>,
     /// How many steps the question what a clip leaves has taken in this run ([`super::clipped`]).
     clip_steps: usize,
+    /// How many shown strings' codes were never read, so that the text layer lacks them.
+    text_unread: usize,
 }
 
 impl Ledger {
@@ -215,8 +217,9 @@ impl Ledger {
     }
 
     /// The entries of [`super::Interpretation::text_layer`] whose text is this reader's own choice
-    /// and no statement of the file's (`pdf_font::LoadedFont::stated_text`), for a caller that
-    /// writes a page's text into a file (ADR 10001).
+    /// and no statement of the file's (`pdf_font::LoadedFont::stated_text`), or that have none
+    /// because nothing names their code, for a caller that writes a page's text into a file (ADR
+    /// 10001).
     #[must_use]
     pub const fn assumed_text(&self) -> &BTreeSet<usize> {
         &self.assumed_text
@@ -274,13 +277,18 @@ impl Ledger {
     /// A run of the page's content begins, which writes the whole of its text: what one before it
     /// recorded of the text layer was of another copy of it.
     pub(super) fn begin_run(&mut self) {
-        self.rewind(0, 0);
+        self.rewind(0, 0, 0);
         self.clip_steps = 0;
     }
 
     /// Forgets what was recorded of the text layer from the entry `at` and of the text from the byte
-    /// `from`, which the interpreter takes back: another run of the content writes them anew.
-    pub(super) fn rewind(&mut self, at: usize, from: usize) {
+    /// `from`, which the interpreter takes back: another run of the content writes them anew, or none
+    /// does because a soft mask's group shows no text of the page.
+    ///
+    /// A string whose codes were not read has no entry to be found by, so `unread` is how many there
+    /// were at the place gone back to.
+    pub(super) fn rewind(&mut self, at: usize, from: usize, unread: usize) {
+        self.text_unread = self.text_unread.min(unread);
         self.assumed_text.split_off(&at);
         self.clipped_away.split_off(&at);
         // The sequences are in the order of their text and none holds another's, so those to forget
@@ -305,6 +313,25 @@ impl Ledger {
     /// Records marks of a font as not made.
     pub(super) fn lacks(&mut self, undrawn: Undrawn) {
         self.undrawn.insert(undrawn);
+    }
+
+    /// Whether the page shows a string none of whose codes this reader read: one shown with no font
+    /// to read it by, or in a font whose codes cannot be told apart. Such a string has no entry in
+    /// the text layer, so what it says is not known to be missing from there. A string in a font
+    /// that is drawn wrongly or not at all is read all the same and is none of these (ADR 8709).
+    #[must_use]
+    pub const fn text_unread(&self) -> bool {
+        self.text_unread > 0
+    }
+
+    /// How many shown strings that is, for a mark to rewind to.
+    pub(super) const fn strings_unread(&self) -> usize {
+        self.text_unread
+    }
+
+    /// Records a shown string whose codes were not read.
+    pub(super) fn left_text_unread(&mut self) {
+        self.text_unread = self.text_unread.saturating_add(1);
     }
 
     /// Records the entry `at` of the text layer as one whose text this reader assumed.

@@ -191,8 +191,10 @@ fn an_lzw_inline_image_is_written_as_flate_at_every_target_and_its_page_stays_te
 }
 
 #[test]
-fn an_unknown_cmap_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
-    for target in PHOTOGRAPHED_AT {
+fn an_unknown_cmap_is_photographed_and_refused_only_at_2a() {
+    // At Level U the codes are unread, so what they say is unknown, which the profile accepts
+    // (ADR 10021); a photograph is nothing Level A admits.
+    for target in PHOTOGRAPHED_AT.into_iter().chain([Target::Two(Level::U)]) {
         assert_photographed(
             &an_unknown_cmap(target),
             target,
@@ -200,14 +202,13 @@ fn an_unknown_cmap_is_photographed_at_2b_and_4_and_refused_at_2u_and_2a() {
             authorised_by("at-least-a-scan", target),
         );
     }
-    for target in REFUSED_AT {
-        assert_refused(
-            &an_unknown_cmap(target),
-            target,
-            CMAP,
-            authorised_by("at-least-a-scan", target),
-        );
-    }
+    let target = Target::Two(Level::A);
+    assert_refused(
+        &an_unknown_cmap(target),
+        target,
+        CMAP,
+        authorised_by("at-least-a-scan", target),
+    );
 }
 
 #[test]
@@ -362,11 +363,13 @@ fn a_cmap_building_on_an_unknown_one(target: Target) -> Vec<u8> {
 /// No answer at the `CMap` can be built: the shipped program leaves the reference in place
 /// (`doc/adr/1286`), and rewriting the `CMap` writes the font's encoding (ADR 0816). So the profiles
 /// whose answer there is `picture:page` keep the page as its picture, and the page is found through
-/// the font's `/Encoding`, where the row's place is the `CMap` stream (ADR 9870). A level asking for
-/// text keeps the refusal, which is the fence's.
+/// the font's `/Encoding`, where the row's place is the `CMap` stream (ADR 9870). At Level U
+/// the codes say nothing, which those profiles accept as unknown characters (ADR 10021); Level A
+/// admits no picture, and keeps the refusal, which is the fence's.
 #[test]
-fn a_cmap_chain_is_pictured_at_2b_and_4_and_refused_by_the_fence_at_2u_and_2a() {
+fn a_cmap_chain_is_pictured_everywhere_but_at_2a_where_the_fence_refuses_it() {
     const CHAIN: &str = "fonts/cmap-uses-only-predefined-cmaps";
+    let refused_at = Target::Two(Level::A);
     for profile in ["state-every-loss", "at-least-a-scan"] {
         for target in PHOTOGRAPHED_AT.into_iter().chain(REFUSED_AT) {
             let source = a_cmap_building_on_an_unknown_one(target);
@@ -376,7 +379,7 @@ fn a_cmap_chain_is_pictured_at_2b_and_4_and_refused_by_the_fence_at_2u_and_2a() 
             );
             let (report, output) = convert_with_plan(&source, &under(profile, target));
             let decided = decision(&report, CHAIN);
-            if REFUSED_AT.contains(&target) {
+            if target == refused_at {
                 assert!(output.is_none(), "{profile} at {target}");
                 assert!(
                     matches!(decided, Decision::Refused(Because::TheFence(_))),

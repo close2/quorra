@@ -11,6 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::decision::{Authorisations, Loss, Losses};
+use super::to_unicode::unknown::UNICODE_REQUIREMENTS;
 
 /// The answers a configuration gives at its sites, by requirement identifier.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -84,12 +85,16 @@ pub(crate) const PICTURE: Losses = Losses::one(Loss::TextAsImage)
 
 impl super::ArchivePlan {
     /// What is accepted whichever site failed: what the caller accepts wherever the document costs
-    /// it, and the loss of the overprint row.
+    /// it, and the losses that belong to a row of their own.
     ///
     /// **`overprint-mode` is asked of the overprint row whichever site needs it**: the row binds a
     /// mark painted through an `ICCBased` `CMYK` space, and it is the `/DefaultCMYK` written for
     /// another row that makes the document's own marks such ones, so the loss is that row's
     /// although the source did not fail it.
+    ///
+    /// **`unknown-character` is asked of the three rows about characters, for the same reason**: a page
+    /// another site's fault made a picture keeps its codes under it, and one the file names no
+    /// character for reads there as U+FFFD, the value those rows accept (ADR 10021).
     fn authorised_everywhere(&self) -> Authorisations {
         let modes = self.stopped.at(super::overprint::SITE);
         let modes = if modes.contains(Loss::OverprintMode) {
@@ -97,7 +102,20 @@ impl super::ArchivePlan {
         } else {
             Losses::default()
         };
-        self.authorised.with(modes)
+        self.authorised.with(modes).with(self.unknown_characters())
+    }
+
+    /// The loss of a code the file names no character for, where one of the rows about characters
+    /// accepts it.
+    fn unknown_characters(&self) -> Losses {
+        if UNICODE_REQUIREMENTS
+            .iter()
+            .any(|site| self.stopped.at(site).contains(Loss::UnknownCharacter))
+        {
+            Losses::one(Loss::UnknownCharacter)
+        } else {
+            Losses::default()
+        }
     }
 
     /// What is accepted where `site` failed: `Self::authorised_everywhere`, and what the site's
@@ -130,13 +148,15 @@ impl super::ArchivePlan {
     ///
     /// A page's group, a font only its resources reach and a digit missing in its content are no
     /// reason the page was photographed. They go because the page went, and the loss is the one
-    /// already answered where the page's own fault was.
+    /// already answered where the page's own fault was. The characters under the picture are answered
+    /// as in [`Self::authorised_everywhere`].
     pub(crate) fn authorised_by_photographs(&self) -> Authorisations {
         let taken = PICTURE
             .iter()
             .filter(|loss| self.stopped.admitting(*loss).next().is_some());
         self.authorised
             .with(taken.fold(Losses::default(), Losses::with))
+            .with(self.unknown_characters())
     }
 }
 

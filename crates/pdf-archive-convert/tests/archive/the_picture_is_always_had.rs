@@ -14,6 +14,7 @@ use super::photographed::{
 };
 use super::statement::{holds_fact, stated};
 use super::*;
+use pdf_archive_convert::SiteAnswers;
 use pdf_syntax::object::Object;
 use pdf_transform::render::{Drawing, Sizing};
 
@@ -254,16 +255,55 @@ fn the_text_under_a_picture_lies_where_the_page_showed_it() {
     }
 }
 
+/// ADR 10021: a code nothing names reads as U+FFFD under the picture where the rows about
+/// characters accept the loss, whichever site's fault made the page a picture; where they do not,
+/// Level U is refused with the level that converts.
 #[test]
-fn a_code_no_character_names_stops_level_u_with_the_level_that_converts() {
+fn a_code_no_character_names_reads_as_unknown_under_the_picture() {
     let source = a_page_no_reader_can_read("", b"1 2 Frobnicate", "", &[]);
-    let (report, output) =
-        convert_with_plan(&source, &shipped("at-least-a-scan", Target::Two(Level::U)));
+    let level_u = Target::Two(Level::U);
+    let plan = shipped("at-least-a-scan", level_u);
+    let (report, output) = convert_with_plan(&source, &plan);
+    let output = written(&report, output);
+    assert_eq!(holds(&output, level_u).verdict(), Verdict::Conforms);
+    assert_eq!(read_back(&output).trim(), "\u{FFFD}\u{FFFD}");
+    let said = conversion(&report);
+    assert_eq!(said.photographed.len(), 1);
+    assert!(said.photographed[0].unknown_characters);
+    assert!(said.losses().contains(Loss::UnknownCharacter));
+    // The font went with the page, so it is not named a second time as a font of the output.
+    assert_eq!(said.unknown_characters, []);
+
+    let mut stops = plan;
+    for site in [
+        "fonts/to-unicode-present",
+        "fonts/to-unicode-values-are-usable",
+        "fonts/to-unicode-maps-every-shown-code",
+    ] {
+        stops.stopped = without(&stops.stopped, site);
+    }
+    let (report, output) = convert_with_plan(&source, &stops);
     assert!(output.is_none(), "level U asks a character of every code");
     let said = conversion(&report).render();
     assert!(said.contains("PDF/A-2b"), "{said}");
     let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
     written(&report, output);
+}
+
+/// `answers` with nothing admitted at `site`.
+fn without(answers: &SiteAnswers, site: &str) -> SiteAnswers {
+    let mut left = SiteAnswers::default();
+    for (at, losses) in answers.iter() {
+        left.admit(
+            at,
+            if at == site {
+                Losses::default()
+            } else {
+                losses
+            },
+        );
+    }
+    left
 }
 
 #[test]
@@ -293,6 +333,126 @@ fn text_the_file_replaces_is_laid_once() {
     }
 }
 
+/// 3290-C05, ADR 10020: a code nothing names, shown in a layer that is off or under a replacement
+/// the file states. ISO 32000-2 §8.11.4.1 has the first not shown, and §14.9.4 has the
+/// replacement stand for the second, so neither is a character the archive's text lacks.
+#[test]
+fn a_code_the_page_hides_or_replaces_lacks_no_character() {
+    let replaced = a_page_no_reader_can_read(
+        "",
+        b"BT /F1 12 Tf 10 60 Td /Span << /ActualText (a) >> BDC <0024> Tj EMC ET",
+        "",
+        &[],
+    );
+    // The fixture shows its codes once in the open; the case under test wants them only covered.
+    let covered = |bytes: Vec<u8>, by: &[u8; 15]| -> Vec<u8> {
+        let open = b"<00240025> Tj ET ";
+        let at = bytes
+            .windows(open.len())
+            .position(|window| window == open)
+            .expect("the fixture's string");
+        let mut bytes = bytes;
+        bytes[at..at + 14].copy_from_slice(&by[..14]);
+        bytes
+    };
+    let replaced = covered(replaced, b"()             ");
+    for target in [TWO_B, Target::Two(Level::U)] {
+        let (report, output) = convert_with_plan(&replaced, &shipped("at-least-a-scan", target));
+        let output = written(&report, output);
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        assert_eq!(read_back(&output).trim(), "a", "{target}");
+        let conversion = conversion(&report);
+        let page = conversion.photographed.first().expect("one page a picture");
+        assert_eq!(page.unnamed_codes, 0, "{target}");
+    }
+}
+
+/// The other half of 3290-C05: ISO 32000-2 §8.11.3.2 shows nothing of a group that is off, so a code
+/// there has no character to owe the text under the picture.
+#[test]
+fn a_code_in_a_layer_that_is_off_lacks_no_character() {
+    let source = Conforming {
+        catalog: "/OCProperties << /OCGs [9 0 R] /D << /Name (Default) /Order [9 0 R] \
+                  /OFF [9 0 R] >> >>"
+            .to_owned(),
+        resources: "/Font << /F1 6 0 R >> /Properties << /MC0 9 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"1 2 Frobnicate /OC /MC0 BDC BT /F1 12 Tf 10 60 Td <0024> Tj ET EMC".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Arial /Encoding /Identity-H \
+             /DescendantFonts [7 0 R] >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Arial /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 8 0 R \
+             /DW 1000 /W [36 [667 667]] >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Arial /Flags 32 \
+             /FontBBox [-665 -325 2000 1006] /ItalicAngle 0 /Ascent 905 /Descent -212 \
+             /CapHeight 716 /StemV 80 >>"
+                .to_owned(),
+            "<< /Type /OCG /Name (Hidden) >>".to_owned(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    for target in [TWO_B, Target::Two(Level::U)] {
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let output = written(&report, output);
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        let conversion = conversion(&report);
+        let page = conversion.photographed.first().expect("one page a picture");
+        assert_eq!(page.unnamed_codes, 0, "{target}");
+        assert!(!page.unknown_characters, "{target}");
+    }
+}
+
+/// 3290-C06, ADR 10020: a report about a font says nothing of its characters. The program here is
+/// no program, which the page reports, and `/WinAnsiEncoding` names every code it shows (ISO
+/// 32000-2 Annex D.2), so the picture at Level U has its text under it.
+#[test]
+fn a_report_about_a_font_is_not_a_code_without_a_character() {
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"BT /F1 12 Tf 10 100 Td (Hello) Tj ET 1 2 Frobnicate".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Damaged /FirstChar 72 /LastChar 111 \
+             /Widths 9 0 R /FontDescriptor 7 0 R /Encoding /WinAnsiEncoding >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Damaged /Flags 32 /FontBBox [0 -200 1000 900] \
+             /ItalicAngle 0 /Ascent 900 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 8 0 R >>"
+                .to_owned(),
+            "<< /Length 4 /Length1 4 >>\nstream\njunk\nendstream".to_owned(),
+            format!("[{}]", "600 ".repeat(40)),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    for target in [TWO_B, Target::Two(Level::U)] {
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let output = written(&report, output);
+        assert_eq!(
+            holds(&output, target).verdict(),
+            Verdict::Conforms,
+            "{target}"
+        );
+        assert_eq!(conversion(&report).photographed.len(), 1, "{target}");
+        assert_eq!(read_back(&output).trim(), "Hello", "{target}");
+    }
+}
+
 #[test]
 fn a_character_this_reader_assumed_is_not_laid_under_the_picture() {
     // §9.6.5.1 has the encoding of a symbolic font be its program's own, and this one embeds none and
@@ -318,9 +478,14 @@ fn a_character_this_reader_assumed_is_not_laid_under_the_picture() {
     let pages = &conversion(&report).photographed;
     assert_eq!((pages.len(), pages[0].unnamed_codes), (1, 3));
     assert_eq!(read_back(&output).trim(), "Hello");
+    // Level U asks a value of each code: the one that says the character is unknown, never the guess.
     let (report, output) =
         convert_with_plan(&source, &shipped("at-least-a-scan", Target::Two(Level::U)));
-    assert!(output.is_none(), "{}", conversion(&report).render());
+    let output = written(&report, output);
+    let under = read_back(&output);
+    assert!(!under.contains("abc"), "{under}");
+    assert_eq!(under.matches('\u{FFFD}').count(), 3, "{under}");
+    assert!(conversion(&report).photographed[0].unknown_characters);
 }
 
 /// An operator no standard defines beside an image behind a filter this reader does not run.

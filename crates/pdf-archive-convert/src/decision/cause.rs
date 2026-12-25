@@ -63,6 +63,9 @@ pub enum Cause {
     /// The file the step wrote would not reopen.
     #[error("the file as written: {0}")]
     Syntax(pdf_syntax::SyntaxError),
+    /// An object could not be given its place in the step's assembly.
+    #[error("laying the file out: {0}")]
+    Assembly(Arc<pdf_syntax::serialize::AssemblyError>),
     /// The step's assembly could not be written.
     #[error("writing the file: {0}")]
     Serialize(Arc<pdf_syntax::serialize::SerializeError>),
@@ -113,6 +116,7 @@ impl PartialEq for Cause {
             (Self::Embed(a), Self::Embed(b)) => a == b,
             (Self::Font(a), Self::Font(b)) => a == b,
             (Self::Syntax(a), Self::Syntax(b)) => a == b,
+            (Self::Assembly(a), Self::Assembly(b)) => Arc::ptr_eq(a, b),
             (Self::Serialize(a), Self::Serialize(b)) => Arc::ptr_eq(a, b),
             (Self::XmpRead(a), Self::XmpRead(b)) => a == b,
             (Self::XmpWrite(a), Self::XmpWrite(b)) => a == b,
@@ -169,6 +173,12 @@ impl From<pdf_font::FontError> for Cause {
 impl From<pdf_syntax::SyntaxError> for Cause {
     fn from(error: pdf_syntax::SyntaxError) -> Self {
         Self::Syntax(error)
+    }
+}
+
+impl From<pdf_syntax::serialize::AssemblyError> for Cause {
+    fn from(error: pdf_syntax::serialize::AssemblyError) -> Self {
+        Self::Assembly(Arc::new(error))
     }
 }
 

@@ -167,6 +167,7 @@ pub(in crate::fonts) fn described_from_pack(
         descendant_written: false,
         twin_codes: Vec::new(),
         cut_program: None,
+        machine_face_left: None,
         font: selected(used),
     });
     Ok(true)

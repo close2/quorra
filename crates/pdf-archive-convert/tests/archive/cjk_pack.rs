@@ -65,10 +65,11 @@ impl PackFiles for NotThePack {
     }
 }
 
-/// The refusal of the fixture where the pack route is the one taken: with `machine-face`
-/// authorised, as `at-least-a-scan` authorises it, so that the machine's face the window drew is not
-/// embedded ahead of the pack (`doc/adr/2774`, `doc/adr/2807`).
+/// The refusal of the fixture where the pack route is the one taken: the machine offers the window
+/// no face, which would be embedded ahead of the pack (`doc/adr/10018`), and `machine-face` is
+/// authorised, as `at-least-a-scan` authorises it.
 fn refusal_of(pack: Option<CjkPack>) -> String {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.cjk_pack = pack;
     plan.authorised.authorise(Loss::MachineFace);

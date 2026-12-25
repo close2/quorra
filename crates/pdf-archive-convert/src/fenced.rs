@@ -120,6 +120,8 @@ pub(super) const HELD_BY_A_PAGE: &[&str] = &[
     "fonts/simple-font-states-its-widths",
     "fonts/symbolic-truetype-program-has-a-usable-cmap",
     "fonts/symbolic-truetype-states-no-encoding",
+    "fonts/to-unicode-maps-every-shown-code",
+    "fonts/to-unicode-present",
     "fonts/to-unicode-values-are-usable",
     "fonts/truetype-codes-reach-glyphs-by-the-standard-route",
     "fonts/type1-programs-follow-their-format",

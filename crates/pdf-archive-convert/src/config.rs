@@ -1709,6 +1709,10 @@ pub struct Configuration {
     /// asked for refuses, as ISO 19005-2's Level A refused for want of a structure tree, which this
     /// converter never invents, leaves Level U or B open.
     pub fallback: Option<Target>,
+    /// `[profile] unopenable-source` — whether a file nobody can open is given the PDF/A-4f
+    /// envelope [`crate::Envelope`] describes, as a caller that knows the file's name asks for it
+    /// ([`super::ArchivePlan::envelope`], ADR 10022).
+    pub envelope: bool,
     /// Every site the file named that answers this target, with the remedy it chose and its keys.
     ///
     /// One row per site: a qualified row wins its site over the unqualified default, whichever
@@ -2096,6 +2100,7 @@ impl Configuration {
         let mut sentence = None;
         let mut press = None;
         let mut fallback = None;
+        let mut envelope = false;
         let mut losses = ProfileLosses::default();
         let mut sites: Vec<Row> = Vec::new();
         let mut applicable: Vec<(bool, Row)> = Vec::new();
@@ -2116,6 +2121,7 @@ impl Configuration {
                     check_profile_default(tbl)?;
                     press = press_key(tbl)?.map(|path| (path, tbl.line));
                     fallback = fallback_key(tbl)?.filter(|second| *second != target);
+                    envelope = envelope_key(tbl)?;
                 }
                 Some("site") => {
                     let site = site_identifier(tbl, &requirements)?;
@@ -2172,6 +2178,7 @@ impl Configuration {
             sentence,
             press: press.as_ref().map(|(path, _)| path.clone()),
             fallback,
+            envelope,
             sites,
             tools,
             departures,
@@ -3525,6 +3532,29 @@ fn press_key(tbl: &toml::Table) -> Result<Option<String>, ConfigError> {
         },
     }
 }
+
+/// `[profile] unopenable-source`: `envelope`, or `stop`, which is what a profile without the key
+/// has. The key is read the same at every target, and the target that admits an envelope is asked
+/// for where a file needs one.
+fn envelope_key(tbl: &toml::Table) -> Result<bool, ConfigError> {
+    let Some(value) = tbl.get(ENVELOPE_KEY) else {
+        return Ok(false);
+    };
+    match value.as_text() {
+        Some("envelope") => Ok(true),
+        Some("stop") => Ok(false),
+        _ => Err(ConfigError::WrongValue {
+            line: tbl.line,
+            site: "profile".to_owned(),
+            key: ENVELOPE_KEY.to_owned(),
+            wanted: "the string \"stop\" or the string \"envelope\"",
+            found: value.kind(),
+        }),
+    }
+}
+
+/// The `[profile]` key [`envelope_key`] reads.
+const ENVELOPE_KEY: &str = "unopenable-source";
 
 /// `[profile] or-else-to`: one of the six targets, spelt as the verb's `--to` spells it
 /// (ADR 9016).
@@ -4981,7 +5011,7 @@ mod tests {
         let held = crate::fenced::HELD_BY_A_PAGE;
         assert!(held.is_sorted(), "in the order of their names");
         for site in held.iter().chain(&crate::fenced::PICTURED_BY_THE_FONT_ROW) {
-            let target = [TWO_B, Target::Four(Flavour::Plain)]
+            let target = [TWO_B, Target::Two(Level::U), Target::Four(Flavour::Plain)]
                 .into_iter()
                 .find(|target| requirement_binds(site, *target))
                 .unwrap_or_else(|| panic!("{site} binds no target that offers a picture"));

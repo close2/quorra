@@ -20,20 +20,22 @@
 //! The name comes from `pdf_font`'s own reading of that mapping, which is the same table the
 //! renderer selected the glyph with less the names that renderer had to assume (ADR 10001), and it is turned into characters by the Adobe Glyph List
 //! Specification's algorithm — so a ligature name and a variant suffix resolve, and a private
-//! name resolves to nothing at all. A font with one code this cannot answer for produces no `CMap`:
-//! a half-written table would say that the codes it omits mean nothing, which is worse than the
+//! name resolves to nothing at all. A code nothing in the file answers for is left to
+//! [`unknown`]: at a loss the profile accepts it reads as U+FFFD, and without that the font is refused.
+//! A table that merely left it out would say that the code means nothing, which is worse than the
 //! absent entry the clause is complaining about.
 //!
-//! # Simple fonts only, and that is the clause rather than a limit
+//! # A composite font, and every code no name answers for
 //!
 //! §9.10.2's second method turns on a *glyph name*, and only a simple font selects its glyph by
 //! one. A Type 0 font's codes reach a CID, which §9.7.4.2 makes an index into the glyphs of the
 //! font that defined it and which therefore says nothing about any character; the clause's third
 //! method is for the registered collections, and ISO 19005-2 section 6.2.11.7.2 exempts four of
-//! those outright. So a composite font outside the exemption is a refusal here, by the standard's
-//! own account of what its codes are.
+//! those outright. What such a font can still state is its own `/ToUnicode` and the Unicode `cmap` of
+//! the program it embeds, and [`unknown::map_of_every_code`] reads both before it says that a code is
+//! unknown.
 //!
-//! **The font's kind is what decides that, rather than how wide a code came out.** The two
+//! **The font's kind is what decides which way it goes, rather than how wide a code came out.** The two
 //! disagree for a composite font whose text happens to show small CIDs: every code fits in a byte,
 //! and a rule written about the byte would send such a font to a refusal about *glyph names* —
 //! which is a sentence about a construction the font does not have. So `/Subtype /Type0` is asked
@@ -73,7 +75,9 @@ use super::COMPRESSION_LEVEL;
 use super::decision::Because;
 use super::prepare::Spare;
 
+pub(super) mod by_code;
 mod placeholders;
+pub(super) mod unknown;
 
 /// The three values ISO 19005-2 section 6.2.11.7.2 names as placeholders rather than mappings.
 ///
@@ -88,6 +92,8 @@ pub(super) struct DerivedMaps {
     pub(super) at: BTreeMap<ObjectId, ObjectId>,
     /// The streams themselves, in the source's numbering, for the walk to add.
     pub(super) written: BTreeMap<ObjectId, Object>,
+    /// The fonts whose map holds a placeholder, in the order the validator named them ([`unknown`]).
+    pub(super) unknown: Vec<unknown::UnknownCharacters>,
 }
 
 /// Derives a `/ToUnicode` `CMap` for each of the fonts the validator named, or restates the
@@ -143,6 +149,7 @@ pub(super) fn derive(
     let mut maps = DerivedMaps {
         at: BTreeMap::new(),
         written: BTreeMap::new(),
+        unknown: Vec::new(),
     };
     for id in fonts {
         let used = complete.get(id).copied();
@@ -158,7 +165,15 @@ pub(super) fn derive(
             Ok(stream) => stream,
             Err(why) => {
                 let unread = selected.contains(id) || survey.content_unread();
-                restated(document, *id, used, unread, target, as_read).ok_or(why)?
+                if let Some(stream) = restated(document, *id, used, unread, target, as_read) {
+                    stream
+                } else {
+                    let (stream, left) = used
+                        .and_then(|used| unknown::map_of_every_code(document, used, target))
+                        .ok_or(why)?;
+                    maps.unknown.extend(left);
+                    stream
+                }
             }
         };
         let at = spare
@@ -251,7 +266,7 @@ fn derive_one(
 ) -> Result<BTreeMap<u8, String>, Because> {
     if subtype_is(document, &used.dict, b"Type0") {
         // Asked of the font rather than of its codes: see the module comment's second section.
-        return Err(nothing_stated(document, &used.dict, NOT_A_SIMPLE_FONT));
+        return Err(Because::NotThisTarget(NOT_A_SIMPLE_FONT));
     }
     let naming = Naming::of(document, used).map_err(Because::NotBuiltYet)?;
     let stated = producer_map(document, &used.dict);
@@ -261,7 +276,7 @@ fn derive_one(
             let Ok(byte) = u8::try_from(code.value()) else {
                 // §9.10.3 writes a simple font's codes as one byte. The kind was asked above, so
                 // reaching this is a font that says it is simple and decodes like a composite one.
-                return Err(nothing_stated(document, &used.dict, NOT_A_SIMPLE_FONT));
+                return Err(Because::NotThisTarget(NOT_A_SIMPLE_FONT));
             };
             if let Some(kept) = stated
                 .as_ref()
@@ -272,9 +287,8 @@ fn derive_one(
             }
             let name = naming
                 .name(code)
-                .ok_or_else(|| nothing_stated(document, &used.dict, NO_GLYPH_NAME))?;
-            let characters = characters_for(name)
-                .ok_or_else(|| nothing_stated(document, &used.dict, NAME_NOT_LISTED))?;
+                .ok_or(Because::NotThisTarget(NO_GLYPH_NAME))?;
+            let characters = characters_for(name).ok_or(Because::NotThisTarget(NAME_NOT_LISTED))?;
             out.insert(byte, characters);
         }
     }
@@ -282,62 +296,6 @@ fn derive_one(
         return Err(Because::NotBuiltYet(CODES_NOT_KNOWN));
     }
     Ok(out)
-}
-
-/// The refusal a shown code that derives no character takes, `why` being the reason it derived
-/// none.
-///
-/// §9.10.2 closes its methods with "there is no way to determine what the character code
-/// represents", so where the file states nothing else about the code no implementation reaches
-/// Level U, and Level B, which asks nothing of text extraction, is the target that remains
-/// (ADR 8485). The one other statement a file can hold is a `cmap` subtable of the embedded
-/// program keyed by Unicode, which names a character for every glyph it reaches: where the program
-/// carries one, reading the code's glyph back through it is the route not built.
-fn nothing_stated(document: &Document, font: &Dictionary, why: &'static str) -> Because {
-    if program_maps_unicode(document, font) {
-        Because::NotBuiltYet(PROGRAM_CMAP_NOT_READ)
-    } else {
-        Because::NotThisTarget(why)
-    }
-}
-
-/// Whether the program `font` embeds — its descendant's, for a `Type0` font — carries a `cmap`
-/// subtable keyed by Unicode: platform 0, or platform 3 with encoding 1 or 10.
-fn program_maps_unicode(document: &Document, font: &Dictionary) -> bool {
-    use skrifa::raw::TableProvider as _;
-    use skrifa::raw::tables::cmap::PlatformId;
-    let descendant = document
-        .get_key(font, "DescendantFonts")
-        .as_array()
-        .and_then(<[Object]>::first)
-        .map(|first| document.resolve(first));
-    let holder = descendant
-        .as_ref()
-        .and_then(|held| held.as_dict())
-        .unwrap_or(font);
-    let descriptor = document.get_key(holder, "FontDescriptor");
-    let Some(descriptor) = descriptor.as_dict() else {
-        return false;
-    };
-    ["FontFile2", "FontFile3"].iter().any(|key| {
-        let Object::Stream(program) = document.get_key(descriptor, key) else {
-            return false;
-        };
-        let Some(bytes) = document.decoded_stream_data(&program) else {
-            return false;
-        };
-        let Ok(face) = skrifa::FontRef::new(&bytes) else {
-            return false;
-        };
-        face.cmap().is_ok_and(|cmap| {
-            cmap.encoding_records().iter().any(|record| {
-                matches!(
-                    (record.platform_id(), record.encoding_id()),
-                    (PlatformId::Unicode, _) | (PlatformId::Windows, 1 | 10)
-                )
-            })
-        })
-    })
 }
 
 /// Where a font's referenced codes get the glyph names §9.10.2's second method looks up.
@@ -681,13 +639,6 @@ const NO_GLYPH_NAME: &str = "ISO 32000-2 \u{a7}9.10.2's second method maps a cod
      code means is not stated anywhere in this file, and manufacturing it would manufacture the \
      evidence Level U exists to require. PDF/A-2b asks nothing of text extraction and PDF/A-4 \
      states the same rule as a recommendation";
-
-/// Why a code whose glyph the program's own Unicode `cmap` names a character for derives nothing
-/// yet (ADR 8485).
-const PROGRAM_CMAP_NOT_READ: &str = "one of this font's referenced codes reaches its glyph by no \
-     name the Adobe Glyph List maps, and the font's embedded program carries a cmap subtable keyed \
-     by Unicode, which states a character for each glyph it reaches. Reading a code's glyph back \
-     through that subtable is a derivation this conversion has not built (doc/adr/8485)";
 
 /// Why a code whose glyph name is nobody's derives nothing.
 ///

@@ -1,5 +1,7 @@
 # 8485 — A code the file states no character for keeps PDF/A-2u out of reach, and says so
 
+> **Amended by ADR 10021**: a code the file states no character for may be mapped to U+FFFD, at the loss `unknown-character`.
+
 Session 3035. Status: **accepted**.
 Context: ISO 19005-2 section 6.2.11.7.2; ISO 32000-2 §9.10.2, §9.10.3, §9.6.5.4, §9.7.4.2;
 ADR 1115 (the font's kind decides), ADR 5974 (a Type 3 procedure's name), ADR 8469 (what a file

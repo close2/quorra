@@ -973,6 +973,12 @@ fn a_font_refusal(detail: &str) -> Option<(Whose, &'static str)> {
             Whose::ThisReader,
             "a glyph whose charstring reaches a known defect of the charstring interpreter, drawn as .notdef (ADR 4027)",
         ),
+        // Before the row of a refused outline, whose sentence carries this one as its reason: the
+        // program states the cause, so the defect is the file's (ADRs 1411 and 10023).
+        _ if has("whose components include itself") => (
+            Whose::TheFile,
+            "a TrueType composite glyph that includes itself (Table 124)",
+        ),
         _ if has("the evaluator refuses the outline of glyph") => (
             Whose::NeitherOne,
             "a glyph whose program the charstring evaluator refuses, malformed or past its operation budget (ADR 2586)",
@@ -1012,13 +1018,8 @@ fn a_font_refusal(detail: &str) -> Option<(Whose, &'static str)> {
             Whose::TheFile,
             "an embedded font program whose data its filter's grammar does not admit (§7.4)",
         ),
-        // ADR 1411: the same report where the program or the descriptor states the reason — a
-        // composite glyph that includes itself, which Table 124's TrueType Reference Manual gives
-        // no depth for, and §9.8.2's two flags both set, which "shall not both be set".
-        _ if has("whose components include itself") => (
-            Whose::TheFile,
-            "a TrueType composite glyph that includes itself (Table 124)",
-        ),
+        // ADR 1411: the same report where the descriptor states the reason: §9.8.2's two flags
+        // both set, which "shall not both be set".
         _ if has("sets both the Symbolic and the Nonsymbolic flag") => (
             Whose::TheFile,
             "a font descriptor setting both flags §9.8.2 says shall not both be set",

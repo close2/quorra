@@ -251,7 +251,8 @@ name starts being answered from the machine in more than the one case above.
   fails is drawn again unhinted and recorded, glyph and interpreter's reason, so that stage 3's
   report can say it (ADR 3894). The interpreter runs under `skrifa`'s own bounds — a million
   instructions, 32 nested calls, a cap on backward jumps — stated on `hinting` and held at their
-  edges by tests, not by an argument of ours (ADR 8800).
+  edges by tests, not by an argument of ours (ADR 8800). A glyph the program counts and whose
+  description cannot be read, a composite containing itself for one, is a refusal like a charstring's (ADR 10023).
 
 **Each point is the one the charstring states.** `read-fonts`' own drawing keeps a Type 1 or CFF
 point only in whole units, rounded down, before any matrix; every one of the three routes above
@@ -452,7 +453,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712 and 9925.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712, 9925 and 10023.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 

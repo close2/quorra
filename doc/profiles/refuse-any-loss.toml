@@ -25,6 +25,24 @@ sentence = "Every site stops. Nothing is lost, moved or derived without a later,
 # of this profile. A `default` that may only be "stop" costs nothing and makes the statement
 # expressible.
 default = "stop"
+# Three files give a conversion nothing to draw: one encrypted under a password nobody gave, one that is no
+# PDF, and one that holds no page. What can be done, by what each costs: ask for the password, or for the
+# file again (it needs a person); `unopenable-source = "envelope"`, at 4f alone, which files a one-page
+# archive stating the name, the size, the SHA-256 and why the file was not opened, with the file inside
+# (the archive is valid and nobody can read the document in it, so the report and the exit status still say it needs a
+# person); or refuse. No shipped profile takes the envelope, and this one refuses, as it
+# does wherever a conversion would keep less than arrived (doc/questions/A2750, doc/adr/10022).
+
+# A code the pages show of which neither the file nor the program it embeds states a character, such
+# as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every
+# code shown, at Levels U and A only. Every character the file does state is written in either case.
+# A map that says U+FFFD in place of a character is the loss `unknown-character` (doc/adr/10021), and this
+# profile refuses every loss: the document stops. Convert to 2b, or with `--or-else-to 2b`, which asks
+# nothing of text extraction and loses nothing.
+# No row states it, because a `stop` at the three rows would also stop the maps there that lose nothing.
+# Not taken by any shipped profile: a Private Use value for each code, which Level A refuses and which
+# tells a reader no more; a character guessed from a glyph's shape, which would stand in the archive as
+# the file's own statement; and the operator's own table, which nothing here reads.
 
 # A font no rewrite of its own program brings to ISO 19005 stops here. Written from the outlines the
 # window drew (the loss `program-redrawn`, ADR 9901) the page would show and read the same, and the
@@ -34,6 +52,14 @@ default = "stop"
 # `picture-incomplete`, ADR 9980). The picture would keep how the page looks and its text, and lose its
 # shapes and whatever this viewer could not draw of it, so the document stops.
 
+# A font the file does not embed, and that the window drew from a face of this machine's, is embedded
+# from that face: the output shows what the window showed. A face goes in only where its licence
+# permits it (the `fsType` of its OS/2 table) and where a program of its form can carry it. Where
+# one of the two bars it, the face this program ships would show other shapes, the loss
+# `machine-face`, and this profile stops there.
+# The cost: two machines that hold different faces may write two different archives of one file. To
+# have the same letters on every machine, name the font: --font <base>=<path> (doc/adr/10018).
+#
 # A damaged font program of a font no page shows text with (the loss `unshown-damaged-program`) stops
 # here: its removal draws nothing otherwise and takes the producer's bytes, which this profile keeps
 # or refuses over. No row states it, because a `stop` at the three font-format sites would also stop

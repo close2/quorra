@@ -7,7 +7,8 @@
 //! 2*c* and 2*c* + 1) and Table 124 (a TrueType program goes under `/FontFile2`); and from A570's
 //! reading that the shipped face's glyphs chosen by those characters are two losses,
 //! `machine-face` and `glyphs-from-to-unicode`, which `at-least-a-scan` discards and `as-shown`
-//! does not.
+//! does not. The machine offers no face in any of these, because one of its own would be embedded
+//! ahead of the re-keying (ADR 10018).
 use super::{Conforming, Decision, Level, Target, a_supplied_font, convert_with_plan, decision};
 use super::{font_resource, stream};
 use pdf_archive_convert::{Authorisations, Loss};
@@ -148,6 +149,7 @@ fn an_identity_fixture(
 /// (`doc/adr/2807`, `doc/adr/2828`), which is a fact of the machine and not asserted here.
 #[test]
 fn an_identity_font_is_a_loss_nobody_authorised() {
+    super::no_face_of_this_machine();
     let plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let (report, output) = convert_with_plan(&an_identity_font_not_embedded(true), &plan);
     assert!(output.is_none(), "the losses nobody authorised stop it");
@@ -160,6 +162,7 @@ fn an_identity_font_is_a_loss_nobody_authorised() {
 
 #[test]
 fn an_identity_font_is_given_the_glyphs_its_to_unicode_values_select_at_its_own_cids() {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
@@ -267,6 +270,7 @@ fn fonts_and_their_descriptors(held: &Document) -> Vec<(Vec<u8>, bool)> {
 // the same object must be pointed at a descriptor stating its own name instead.
 #[test]
 fn a_font_that_shares_a_rekeyed_descriptor_keeps_the_name_it_states() {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
@@ -300,6 +304,7 @@ fn a_font_that_shares_a_rekeyed_descriptor_keeps_the_name_it_states() {
 // pointed at the producer's descriptor by being written out as an object of its own.
 #[test]
 fn an_inline_font_that_shares_a_rekeyed_descriptor_keeps_the_name_it_states() {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
@@ -341,6 +346,7 @@ fn an_inline_font_that_shares_a_rekeyed_descriptor_keeps_the_name_it_states() {
 // descendant must state the name the descriptor ends with.
 #[test]
 fn two_shown_descendants_of_one_rekeyed_descriptor_state_the_descriptors_final_name() {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
@@ -370,6 +376,7 @@ fn two_shown_descendants_of_one_rekeyed_descriptor_state_the_descriptors_final_n
 
 #[test]
 fn a_shown_code_the_to_unicode_does_not_state_keeps_the_refusal() {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
@@ -401,6 +408,7 @@ impl pdf_archive_convert::PackFiles for Directory {
 #[ignore = "needs the CJK pack, a second download that is not part of a checkout: \
             QUORRA_CJK_PACK=<dir> names it (doc/cjk-pack.md)"]
 fn a_character_the_shipped_face_lacks_is_drawn_from_the_pack_at_the_documents_cid() {
+    super::no_face_of_this_machine();
     let directory = std::env::var_os("QUORRA_CJK_PACK")
         .expect("QUORRA_CJK_PACK names the directory the pack was unpacked into");
     // CID 256 states あ, which no shipped Latin face draws and kana sends to Adobe-Japan1, whose
@@ -495,6 +503,7 @@ fn written_name(output: Vec<u8>) -> Vec<u8> {
 // and moves to the next tag (ADR 2832's record, which the conversion's writers share, ADR 2838).
 #[test]
 fn a_rekeyed_subset_passes_over_a_tag_the_file_already_states() {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
@@ -645,6 +654,7 @@ fn drawn_by_code_one(held: &Document, name: &str, candidates: &str) -> (char, u1
 // one CID is `a` in one font and `b` in the other, and each draws its own letter.
 #[test]
 fn two_fonts_over_one_descriptor_each_draw_their_own_character() {
+    super::no_face_of_this_machine();
     let (_, output) = converted(&two_fonts_over_one_descriptor(
         ('a', 'b'),
         (556, 556),
@@ -661,6 +671,7 @@ fn two_fonts_over_one_descriptor_each_draw_their_own_character() {
 // one advance a glyph: two `/W` widths of one CID are two programs.
 #[test]
 fn two_fonts_over_one_descriptor_each_keep_their_own_width() {
+    super::no_face_of_this_machine();
     let (_, output) = converted(&two_fonts_over_one_descriptor(
         ('a', 'a'),
         (556, 700),
@@ -677,6 +688,7 @@ fn two_fonts_over_one_descriptor_each_keep_their_own_width() {
 // cannot be `a` for one of them and `b` for the other: the font is not written, by name.
 #[test]
 fn two_characters_for_one_cid_of_one_descendant_are_refused() {
+    super::no_face_of_this_machine();
     let (report, output) = converted(&two_fonts_over_one_descriptor(('a', 'b'), (556, 556), true));
     assert!(
         output.is_none(),
@@ -699,6 +711,7 @@ fn two_characters_for_one_cid_of_one_descendant_are_refused() {
 // renames a descriptor reads is the objects the file holds, whatever that integer says.
 #[test]
 fn a_size_far_past_the_files_objects_costs_a_renaming_conversion_nothing() {
+    super::no_face_of_this_machine();
     let source = an_identity_font_beside(
         "3 beginbfchar\n<0024> <0041>\n<0025> <0042>\n<0030> <0041>\nendbfchar\n",
         b"<002400250030>",

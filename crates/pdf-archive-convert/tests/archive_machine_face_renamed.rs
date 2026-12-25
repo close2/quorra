@@ -15,7 +15,8 @@
 //!
 //! - a sans-serif request is answered with the `glyf` fixture, `fsType` 0x0004 (preview and print);
 //! - a serif request with the OpenType `CFF ` fixture, `fsType` 0x0004;
-//! - a fixed-pitch request with the `glyf` fixture restated to `fsType` 0x0002 (restricted).
+//! - a fixed-pitch request with the `glyf` fixture restated to `fsType` 0x0002 (restricted), and an
+//!   italic one with the same whose `A` answers to Greek small beta alone.
 
 #![expect(
     clippy::expect_used,
@@ -27,12 +28,13 @@
 )]
 
 use std::fmt::Write as _;
-use std::sync::Once;
+use std::sync::{Arc, Once};
 
 use pdf_archive::{Level, Target};
 use pdf_archive_convert::Converted;
 use pdf_archive_convert::{
-    ArchivePlan, Authorisations, Decision, FaceAuthority, FormAnswers, Loss, Losses,
+    ArchivePlan, Authorisations, Decision, FaceAuthority, FormAnswers, LgcPack, Loss, Losses,
+    PackFiles,
 };
 use pdf_syntax::{Document, Limits};
 use pdf_transform::tool::ToolOutputs;
@@ -69,6 +71,30 @@ fn restricted() -> Vec<u8> {
     face
 }
 
+/// [`restricted`], its one `cmap` segment restated from U+0041 and U+0042 to U+03B2, which reaches
+/// glyph 1: a face that draws what no shipped face does and may not be embedded.
+fn restricted_greek() -> Vec<u8> {
+    // The format 4 subtable's `endCode`, `reservedPad`, `startCode` and `idDelta` (OpenType `cmap`).
+    let stated: [u8; 12] = [
+        0x00, 0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x41, 0xFF, 0xFF, 0xFF, 0xC0,
+    ];
+    let mut face = restricted();
+    let found: Vec<usize> = face
+        .windows(stated.len())
+        .enumerate()
+        .filter(|(_, window)| *window == stated)
+        .map(|(at, _)| at)
+        .collect();
+    let [at] = found.as_slice() else {
+        panic!("the fixture's one segment: {found:?}");
+    };
+    // 0x03B2 + 0xFC4F is 1 modulo 65 536.
+    face[*at..at + stated.len()].copy_from_slice(&[
+        0x03, 0xB2, 0xFF, 0xFF, 0x00, 0x00, 0x03, 0xB2, 0xFF, 0xFF, 0xFC, 0x4F,
+    ]);
+    face
+}
+
 /// The port's answer: one fixture face per generic family the request names.
 fn ask(request: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let (request, _, skip) = pdf_font::provider::decode_request(request)?;
@@ -78,6 +104,9 @@ fn ask(request: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let (name, face) = match request.family {
         pdf_font::substitute::Family::SansSerif => ("AuditGlyf", GLYF.to_vec()),
         pdf_font::substitute::Family::Serif => ("AuditCFF", CFF.to_vec()),
+        pdf_font::substitute::Family::Monospace if request.italic => {
+            ("AuditRestrictedGreek", restricted_greek())
+        }
         pdf_font::substitute::Family::Monospace => ("AuditRestricted", restricted()),
         _ => return None,
     };
@@ -109,13 +138,19 @@ fn a_page(subtype: &str, base_font: &str, flags: u32, width: u32) -> Vec<u8> {
 
 /// [`a_page`] showing `text` in a font whose dictionary holds `entries`, its descriptor naming
 /// `base_font` and stating `flags`.
-fn a_page_showing(text: &str, entries: &str, (base_font, flags): (&str, u32)) -> Vec<u8> {
-    let content = format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td ({text}) Tj ET");
+fn a_page_showing(text: &str, entries: &str, described: (&str, u32)) -> Vec<u8> {
+    a_page_of(&format!("({text}) Tj"), entries, described, "null")
+}
+
+/// [`a_page_showing`] with the operators `shown` after the first font is selected and `second` as
+/// object 8, the font `/F2`.
+fn a_page_of(shown: &str, entries: &str, (base_font, flags): (&str, u32), second: &str) -> Vec<u8> {
+    let content = format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td {shown} ET");
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << \
-         /Font << /F1 6 0 R >> /ColorSpace << /CS0 5 0 R >> >> >>"
+         /Font << /F1 6 0 R /F2 8 0 R >> /ColorSpace << /CS0 5 0 R >> >> >>"
             .to_owned(),
         format!(
             "<< /Length {} >>\nstream\n{content}\nendstream",
@@ -127,6 +162,7 @@ fn a_page_showing(text: &str, entries: &str, (base_font, flags): (&str, u32)) ->
             "<< /Type /FontDescriptor /FontName /{base_font} /Flags {flags} /FontBBox \
              [0 0 1000 1000] /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 >>"
         ),
+        second.to_owned(),
     ];
     let mut out = String::from("%PDF-1.7\n%\u{e2}\u{e3}\u{cf}\u{d3}\n");
     let mut offsets = Vec::new();
@@ -154,32 +190,43 @@ fn convert(
     target: Target,
     authorised: Authorisations,
 ) -> (Converted, Option<Vec<u8>>) {
+    convert_with(bytes, &a_plan(target, authorised))
+}
+
+/// The plan of [`convert`].
+fn a_plan(target: Target, authorised: Authorisations) -> ArchivePlan {
+    ArchivePlan {
+        source: 0,
+        names: "out.pdf".parse().expect("a pattern"),
+        target,
+        authorised,
+        profile: None,
+        press: None,
+        substitute_fonts: true,
+        supplied_fonts: std::collections::BTreeMap::new(),
+        cjk_pack: None,
+        lgc_pack: None,
+        departures: Vec::new(),
+        claim_conformance: false,
+        forms: FormAnswers::default(),
+        derivations: Vec::new(),
+        supplies: Vec::new(),
+        preservations: Vec::new(),
+        annotation_flags: None,
+        stopped: pdf_archive_convert::SiteAnswers::default(),
+        resolutions: Vec::new(),
+        tool_outputs: ToolOutputs::new(),
+        external_data: std::collections::BTreeMap::new(),
+        clock: pdf_archive_convert::Clock::System,
+        envelope: None,
+    }
+}
+
+/// The document converted by `plan`.
+fn convert_with(bytes: &[u8], plan: &ArchivePlan) -> (Converted, Option<Vec<u8>>) {
     let sinks = MemorySinks::new();
     let report = pdf_archive_convert::convert(
-        &ArchivePlan {
-            source: 0,
-            names: "out.pdf".parse().expect("a pattern"),
-            target,
-            authorised,
-            profile: None,
-            press: None,
-            substitute_fonts: true,
-            supplied_fonts: std::collections::BTreeMap::new(),
-            cjk_pack: None,
-            lgc_pack: None,
-            departures: Vec::new(),
-            claim_conformance: false,
-            forms: FormAnswers::default(),
-            derivations: Vec::new(),
-            supplies: Vec::new(),
-            preservations: Vec::new(),
-            annotation_flags: None,
-            stopped: pdf_archive_convert::SiteAnswers::default(),
-            resolutions: Vec::new(),
-            tool_outputs: ToolOutputs::new(),
-            external_data: std::collections::BTreeMap::new(),
-            clock: pdf_archive_convert::Clock::System,
-        },
+        plan,
         &[&Source::new(bytes.to_vec())],
         &sinks,
         &Policy::default(),
@@ -446,9 +493,195 @@ fn a_machines_face_whose_licence_forbids_embedding_is_the_loss_machine_face() {
         (font.authority, font.losses),
         (FaceAuthority::Shipped, Losses::one(Loss::MachineFace))
     );
+    // Which font, and which bar (`doc/questions/A2746`): in the report and in the file's history.
+    let left = font.machine_face_left.as_ref().expect("the face left out");
+    assert!(
+        left.face.contains("restricted embedding") && left.why.contains("permits no embedding"),
+        "{left:?}"
+    );
+    let recorded = report.conversion.recorded.clone().expect("a history");
+    for said in [report.conversion.render(), recorded] {
+        assert!(said.contains(&left.describe()), "{said}");
+    }
     let (_, program) = embedded(&output);
     assert!(
         !states(&program, "AuditGlyf"),
         "the restricted face is not what is embedded"
     );
+}
+
+/// The losses of embedding another face than the one the window drew, all accepted: what
+/// `at-least-a-scan` and `state-every-loss` answer at `fonts/font-programs-embedded`.
+fn another_face_accepted() -> Authorisations {
+    Authorisations {
+        machine_face: true,
+        substitute_stretch: true,
+        ..Authorisations::default()
+    }
+}
+
+/// `doc/questions/A2746`: the window's font goes in first under every profile that converts. ISO
+/// 19005-2 section 6.2.11.4.1 asks for the program of every font shown; the one that shows what the
+/// window showed is the one the window drew, so accepting the loss of its shapes does not cause it.
+#[test]
+fn a_profile_that_accepts_another_face_is_still_given_the_one_the_window_drew() {
+    faces_from_the_fixtures();
+    for (subtype, name, flags) in [("TrueType", "AuditSans", 32), ("Type1", "AuditSerif", 34)] {
+        for width in [400, 500] {
+            let source = a_page(subtype, name, flags, width);
+            let (report, output) = convert(&source, TWO_B, another_face_accepted());
+            let output = written(&report, output);
+            let font = substituted(&report);
+            assert_eq!(
+                (font.authority, font.losses, font.machine_face_left),
+                (FaceAuthority::Machine, Losses::default(), None),
+                "{name} at {width}"
+            );
+            let (withheld, as_shown) = convert(&source, TWO_B, Authorisations::default());
+            assert_eq!(
+                embedded(&output),
+                embedded(&written(&withheld, as_shown)),
+                "{name} at {width}: the program a profile that accepts no loss is given"
+            );
+        }
+    }
+}
+
+/// ADR 10019: a font that states no descriptor is given the machine's face the window drew it from,
+/// with a descriptor measured off that face. ISO 32000-2 §9.6.2.1's Table 109 lets the entry be
+/// missing for the standard 14 alone, and real files leave it out elsewhere.
+#[test]
+fn a_font_without_a_descriptor_is_given_the_face_the_window_drew() {
+    faces_from_the_fixtures();
+    for (subtype, name) in [("TrueType", "AuditSans"), ("Type1", "AuditSans")] {
+        let source = a_page_showing(
+            "AB",
+            &format!(
+                "/Type /Font /Subtype /{subtype} /BaseFont /{name} /FirstChar 65 /LastChar 66 \
+                 /Widths [500 500] /Encoding /WinAnsiEncoding"
+            ),
+            (name, 32),
+        );
+        for authorised in [Authorisations::default(), another_face_accepted()] {
+            let (report, output) = convert(&source, TWO_B, authorised);
+            let output = written(&report, output);
+            let font = substituted(&report);
+            assert_eq!(
+                (font.authority, font.losses, font.machine_face_left),
+                (FaceAuthority::Machine, Losses::default(), None),
+                "{subtype}"
+            );
+            let (_, program) = embedded(&output);
+            assert!(
+                states(&program, "AuditGlyf"),
+                "{subtype}: the fixture's program"
+            );
+        }
+    }
+}
+
+/// `doc/questions/A566`'s precondition: one embedding decision carries every loss it incurs. A font
+/// whose machine's face may not be written and a Helvetica whose face goes in without its fitting
+/// are both at one row, which names both losses and converts only once both are accepted.
+#[test]
+fn one_embedding_decision_names_every_loss_it_incurs() {
+    faces_from_the_fixtures();
+    let source = a_page_of(
+        "(AB) Tj /F2 12 Tf 0 20 Td (H) Tj",
+        "/Type /Font /Subtype /TrueType /BaseFont /AuditMono /FirstChar 65 /LastChar 66 /Widths \
+         [500 500] /FontDescriptor 7 0 R /Encoding /WinAnsiEncoding",
+        ("AuditMono", 33),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding /FirstChar \
+         72 /LastChar 72 /Widths [721.9] >>",
+    );
+    let machine = Losses::one(Loss::MachineFace);
+    let both = machine.with(Loss::SubstituteStretch);
+    let decided = |report: &Converted| {
+        report
+            .conversion
+            .decided
+            .iter()
+            .find(|decided| decided.requirement == "fonts/font-programs-embedded")
+            .map(|decided| decided.decision.clone())
+            .expect("the fonts are not embedded")
+    };
+    // Withheld, the fitting is written into the face (ADR 2769) and `machine-face` is the one loss
+    // left; accepted, the face goes in unmodified and the decision names both.
+    for (substitute_stretch, losses) in [(false, machine), (true, both)] {
+        let partial = Authorisations {
+            substitute_stretch,
+            ..Authorisations::default()
+        };
+        let (report, output) = convert(&source, TWO_B, partial);
+        assert!(output.is_none(), "{losses:?}");
+        assert!(
+            matches!(decided(&report), Decision::Unauthorised { losses: named, .. } if named == losses),
+            "{:?}",
+            decided(&report)
+        );
+    }
+    let (report, output) = convert(&source, TWO_B, another_face_accepted());
+    written(&report, output);
+    assert!(
+        matches!(decided(&report), Decision::Authorised { losses, .. } if losses == both),
+        "{:?}",
+        decided(&report)
+    );
+    let named: Vec<Losses> = report
+        .conversion
+        .substituted
+        .iter()
+        .map(|font| font.losses)
+        .collect();
+    assert_eq!(named, [machine, Losses::one(Loss::SubstituteStretch)]);
+    let recorded = report.conversion.recorded.clone().unwrap_or_default();
+    for loss in ["losing machine-face", "losing substitute-stretch"] {
+        assert!(recorded.contains(loss), "{loss}: {recorded}");
+    }
+}
+
+/// A pack reader whose every file holds the same bytes, none of them a pack program.
+#[derive(Debug)]
+struct NotThePack;
+
+impl PackFiles for NotThePack {
+    fn read(&self, _: &str) -> Option<Vec<u8>> {
+        Some(b"a bare CFF, but not the program this tree's builder writes".to_vec())
+    }
+}
+
+/// Where the machine's face may not be written and no shipped face draws the character, the refusal
+/// names the pack that does (`doc/adr/2938`), and a file that is not the pack's program is not one.
+#[test]
+fn a_barred_face_whose_character_no_shipped_face_draws_names_the_pack() {
+    faces_from_the_fixtures();
+    let source = a_page_showing(
+        "A",
+        "/Type /Font /Subtype /Type1 /BaseFont /Courier-Oblique /FirstChar 65 /LastChar 65 /Widths \
+         [600] /FontDescriptor 7 0 R /Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding \
+         /Differences [65 /beta] >>",
+        ("Courier-Oblique", 97),
+    );
+    let refused = |pack: Option<LgcPack>| {
+        let mut plan = a_plan(TWO_B, another_face_accepted());
+        plan.lgc_pack = pack;
+        let (report, output) = convert_with(&source, &plan);
+        assert!(output.is_none(), "no file is written");
+        report
+            .conversion
+            .decided
+            .iter()
+            .find_map(|decided| match &decided.decision {
+                Decision::Refused(because) => Some(because.sentence().to_owned()),
+                _ => None,
+            })
+            .expect("a character no installed face draws is refused by name")
+    };
+    let sentence = refused(None);
+    assert!(
+        sentence.contains("Latin-Greek-Cyrillic pack") && sentence.contains(".notdef"),
+        "{sentence}"
+    );
+    let sentence = refused(Some(LgcPack::new(Arc::new(NotThePack))));
+    assert!(sentence.contains("SHA-256"), "{sentence}");
 }

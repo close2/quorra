@@ -1611,6 +1611,12 @@ pub struct Conversion {
     /// that default honest — a reader of the output can see which of its typefaces are the
     /// producer's and which are this program's.
     pub substituted: Vec<SubstitutedFont>,
+    /// The fonts whose `/ToUnicode` map holds U+FFFD, for codes the file states no character for
+    /// ([`crate::Loss::UnknownCharacter`]).
+    pub unknown_characters: Vec<crate::UnknownCharacters>,
+    /// The envelope written in place of an archive, where the document could not be opened: this
+    /// report is then the envelope's, and the document needs a person.
+    pub enveloped: Option<crate::Enveloped>,
     /// Every page this conversion replaced by a photograph of itself, because it showed an
     /// `Adobe-Identity` font whose codes no reader can name (`doc/questions/A570`, `doc/adr/2394`),
     /// or, where the profile authorised `page-as-image`, a font no route could carry or a fault
@@ -1786,6 +1792,8 @@ impl Conversion {
             transcoded_images: Vec::new(),
             embedded_cmaps: Vec::new(),
             substituted: Vec::new(),
+            unknown_characters: Vec::new(),
+            enveloped: None,
             photographed: Vec::new(),
             restated: Vec::new(),
             signatures: None,
@@ -2269,6 +2277,21 @@ impl Conversion {
                 ),
             ),
             (
+                "envelope".to_owned(),
+                self.enveloped
+                    .as_ref()
+                    .map_or(Value::Null, crate::Enveloped::to_json),
+            ),
+            (
+                "unknown_characters".to_owned(),
+                Value::Array(
+                    self.unknown_characters
+                        .iter()
+                        .map(unknown_characters_to_json)
+                        .collect(),
+                ),
+            ),
+            (
                 "substituted_fonts".to_owned(),
                 Value::Array(self.substituted.iter().map(substituted_to_json).collect()),
             ),
@@ -2383,6 +2406,9 @@ impl Conversion {
         let mut out = String::new();
         if let Some(fallback) = &self.fallback {
             out.push_str(&fallback.render(self.target));
+        }
+        if let Some(enveloped) = &self.enveloped {
+            out.push_str(&enveloped.render());
         }
         let _ = writeln!(
             out,
@@ -3141,11 +3167,21 @@ impl Conversion {
                 let _ = writeln!(out, "        {}", unmapped.offer());
             }
         }
+        if !self.unknown_characters.is_empty() {
+            let _ = writeln!(
+                out,
+                "  {} font(s) show codes the file states no character for, each mapped to U+FFFD:",
+                self.unknown_characters.len()
+            );
+            for font in &self.unknown_characters {
+                let _ = writeln!(out, "    {}", font.describe());
+            }
+        }
         if !self.substituted.is_empty() {
             let _ = writeln!(
                 out,
-                "  {} font(s) this file names and does not carry now embed a face this program \
-                 ships; no glyph moved, because the widths the font dictionaries state were not \
+                "  {} font(s) this file names and does not carry now embed a face \
+                 this conversion chose; no glyph moved, because the widths the font dictionaries state were not \
                  touched:",
                 self.substituted.len()
             );
@@ -3171,6 +3207,9 @@ impl Conversion {
                 }
                 if !font.losses.is_empty() {
                     let _ = write!(out, "; it loses {}", font.losses.words());
+                }
+                if let Some(left) = &font.machine_face_left {
+                    let _ = write!(out, "; {}", left.describe());
                 }
                 if let Some(Fitting::Removed(fitting)) = font.fitting {
                     let _ = write!(
@@ -3604,6 +3643,16 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
     ])
 }
 
+/// One font with codes the file states no character for, as JSON.
+fn unknown_characters_to_json(font: &crate::UnknownCharacters) -> Value {
+    let count = |n: usize| Value::Integer(i64::try_from(n).unwrap_or(i64::MAX));
+    Value::Object(vec![
+        ("font".to_owned(), Value::text(&font.font)),
+        ("unknown".to_owned(), count(font.unknown)),
+        ("codes".to_owned(), count(font.codes)),
+    ])
+}
+
 /// One substituted font as JSON.
 fn substituted_to_json(font: &SubstitutedFont) -> Value {
     let mut fields = vec![
@@ -3689,6 +3738,15 @@ fn substituted_to_json(font: &SubstitutedFont) -> Value {
             held.push(("refused_map".to_owned(), Value::text(value.clone())));
         }
         fields.push(("cut_program".to_owned(), Value::Object(held)));
+    }
+    if let Some(left) = &font.machine_face_left {
+        fields.push((
+            "machine_face_left".to_owned(),
+            Value::Object(vec![
+                ("face".to_owned(), Value::text(left.face.clone())),
+                ("why".to_owned(), Value::text(left.why.to_owned())),
+            ]),
+        ));
     }
     Value::Object(fields)
 }

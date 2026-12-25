@@ -1,5 +1,7 @@
 # 2829 — `as-shown` admits the glyph choice where the machine's face went in proved
 
+> **Amended by ADR 10018**: the machine's face goes first under every profile, not only where `machine-face` is withheld.
+
 Session 2005, a single archive round.
 Status: accepted and built. In `pdf-transform`: `archive/config.rs` (the site key
 `glyphs-from-to-unicode`, read beside `text-as-image`, and the authorisation it stands for);

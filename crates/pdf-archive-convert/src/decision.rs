@@ -417,6 +417,14 @@ pub enum Loss {
     /// §9.10's extraction aid, and a producer may have written it for searching rather than for
     /// drawing (`doc/questions/A570`, `doc/adr/2378`).
     GlyphsFromToUnicode,
+    /// ISO 19005-2 section 6.2.11.7.2, Levels U and A: a code the pages show, of which the file
+    /// states no character by any of ISO 32000-2 §9.10.2's methods nor in the program it embeds,
+    /// is mapped to U+FFFD.
+    ///
+    /// The page is unchanged. What is lost is the level's promise for those codes: the clause's
+    /// note asks for "useful values and not simply placeholders", and U+FFFD says that nobody
+    /// knows the character (ADR 10021).
+    UnknownCharacter,
     /// ISO 32000-2 §9.6.2.1's Table 109, ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section
     /// 6.2.10.4.1: a simple font outside the standard 14 that states neither a descriptor nor
     /// `/Widths` is embedded with a shipped face and the widths this viewer lays it out by.
@@ -792,7 +800,7 @@ pub enum Loss {
 
 impl Loss {
     /// Every loss this converter knows how to ask about.
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 60] = [
         Self::ImageSmoothing,
         Self::MetadataProperty,
         Self::MetadataPacket,
@@ -817,6 +825,7 @@ impl Loss {
         Self::MachineFace,
         Self::SubstituteStretch,
         Self::GlyphsFromToUnicode,
+        Self::UnknownCharacter,
         Self::LayoutFromThisViewer,
         Self::PressAssumed,
         Self::RecoveredStructure,
@@ -882,6 +891,7 @@ impl Loss {
             Self::MachineFace => "machine-face",
             Self::SubstituteStretch => "substitute-stretch",
             Self::GlyphsFromToUnicode => "glyphs-from-to-unicode",
+            Self::UnknownCharacter => "unknown-character",
             Self::LayoutFromThisViewer => "layout-from-this-viewer",
             Self::PressAssumed => "press-assumed",
             Self::RecoveredStructure => "recovered-structure",
@@ -1085,11 +1095,12 @@ impl Loss {
             Self::MachineFace => {
                 "a font this viewer draws from a face of this machine's, because the document's \
                  encoding names characters the face this program ships lacks, is embedded with \
-                 the shipped face: every character the pages show is drawn, at the same widths, \
-                 in the shipped face's shapes rather than the machine's — the page a reader \
-                 without that face already shows. Name the machine's face with --font, a \
-                 statement that it may lawfully be embedded, to keep its shapes instead where the \
-                 font states a descriptor"
+                 the shipped face where the machine's own may not be written: its licence or its \
+                 file's form forbids it, and the report says which face and which bar. Every \
+                 character the pages show is drawn, at the same widths, in the shipped face's \
+                 shapes rather than the machine's - the page a reader without that face already \
+                 shows. Name a face with --font, a statement that it may lawfully be embedded, to \
+                 have its shapes instead"
             }
             Self::SubstituteStretch => {
                 "a font this viewer draws from the face this program ships, narrowed to the \
@@ -1106,6 +1117,14 @@ impl Loss {
                  it; where the producer wrote the map for searching rather than to describe the \
                  glyphs, the page shows what the map says rather than what was drawn. Name the \
                  producer's program with --font to keep its own glyphs instead"
+            }
+            Self::UnknownCharacter => {
+                "a code the pages show, of which neither the file nor the program it embeds states \
+                 a character, is mapped to U+FFFD, the character that says the value is unknown: \
+                 no mark on any page moves, every character the file does state is written, and \
+                 searching, copying and reading aloud meet U+FFFD where the text has the others. \
+                 The report names each font and how many of its codes these are. PDF/A-2b asks \
+                 nothing of text extraction and needs no such map"
             }
             Self::LayoutFromThisViewer => {
                 "a simple font outside the fourteen standard fonts that states no Widths, which \
@@ -1520,6 +1539,8 @@ pub struct Authorisations {
     pub substitute_stretch: bool,
     /// Whether [`Loss::GlyphsFromToUnicode`] was authorised.
     pub glyphs_from_to_unicode: bool,
+    /// Whether [`Loss::UnknownCharacter`] was authorised.
+    pub unknown_character: bool,
     /// Whether [`Loss::LayoutFromThisViewer`] was authorised.
     pub layout_from_this_viewer: bool,
     /// Whether [`Loss::PressAssumed`] was authorised.
@@ -1644,6 +1665,7 @@ impl Authorisations {
             Loss::MachineFace => self.machine_face,
             Loss::SubstituteStretch => self.substitute_stretch,
             Loss::GlyphsFromToUnicode => self.glyphs_from_to_unicode,
+            Loss::UnknownCharacter => self.unknown_character,
             Loss::LayoutFromThisViewer => self.layout_from_this_viewer,
             Loss::PressAssumed => self.press_assumed,
             Loss::RecoveredStructure => self.recovered_structure,
@@ -1730,6 +1752,7 @@ impl Authorisations {
             Loss::MachineFace => self.machine_face = true,
             Loss::SubstituteStretch => self.substitute_stretch = true,
             Loss::GlyphsFromToUnicode => self.glyphs_from_to_unicode = true,
+            Loss::UnknownCharacter => self.unknown_character = true,
             Loss::LayoutFromThisViewer => self.layout_from_this_viewer = true,
             Loss::PressAssumed => self.press_assumed = true,
             Loss::RecoveredStructure => self.recovered_structure = true,
@@ -3322,6 +3345,18 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
             }
             Ok(_) => answer_of(
                 Answer::Loses(Loss::PageBoundary, Rewrite::PageBoundaryRemoved),
+                authorised,
+                prepared,
+            ),
+        },
+        // ISO 19005-2 section 6.2.11.7.2: a map of the characters the file states loses nothing,
+        // and one that holds U+FFFD for a code nothing is stated for loses that code's character;
+        // which of the two a document's fonts take is what the derivation found (`doc/adr/10021`).
+        Answer::Mechanical(Rewrite::ToUnicode) => match &prepared.to_unicode {
+            Err(because) => Decision::Refused(because.clone()),
+            Ok(maps) if maps.unknown.is_empty() => Decision::Mechanical(Rewrite::ToUnicode),
+            Ok(_) => answer_of(
+                Answer::Loses(Loss::UnknownCharacter, Rewrite::ToUnicode),
                 authorised,
                 prepared,
             ),

@@ -380,7 +380,14 @@ impl LoadedFont {
                 }
                 let glyphs = font.outline_glyphs();
                 let Some(outline) = glyphs.get(GlyphId::from(glyph)) else {
-                    return Ok(None);
+                    // An empty description is an outline without contours, so what is missing here
+                    // is a glyph the program counts and does not describe readably, a composite
+                    // that contains itself for one: said, as a charstring's refusal is.
+                    return if holds_a_place_for(&font, glyph) {
+                        Err(refused(why_not_read(data, glyph)))
+                    } else {
+                        Ok(None)
+                    };
                 };
                 // Unhinted and unscaled by default: hinting is a device-resolution decision,
                 // and this outline is resolution-independent because the text matrix scales
@@ -564,23 +571,6 @@ impl LoadedFont {
                 })
             })
             .as_ref()
-    }
-
-    /// The glyph at which the `glyf` composite `code` reaches includes itself, where it does.
-    ///
-    /// Only the producer's own `TrueType` program is asked: a substitute's glyphs are this
-    /// machine's, and a name-keyed or CFF program has no composite glyphs of this kind.
-    /// [`crate::sfnt::composite_cycle`] holds the reading (ADR 1411).
-    #[must_use]
-    pub fn composite_cycle(&self, code: Code) -> Option<u16> {
-        if self.substituted || self.program != Program::Sfnt {
-            return None;
-        }
-        let placed = self.placed_glyph(code)?;
-        if placed.face != Face::Own {
-            return None;
-        }
-        crate::sfnt::composite_cycle(&self.data, placed.glyph)
     }
 
     /// Whether the producer's own program describes no outline for any glyph it holds.
@@ -841,6 +831,32 @@ fn keep_outline(
     }
     cache.bytes = held;
     cache.glyphs.insert(placed, built.clone());
+}
+
+/// Why a TrueType glyph is not drawn whose description the program holds and nothing reads.
+const GLYF_NOT_READ: &str = "the glyph's description in the glyf table could not be read";
+
+/// The reason of a glyph [`GLYF_NOT_READ`] is said of, narrower where the program states one: a
+/// composite that includes itself describes no outline under Table 124's TrueType Reference Manual
+/// (ADR 1411).
+fn why_not_read(data: &[u8], glyph: u16) -> String {
+    crate::sfnt::composite_cycle(data, glyph).map_or_else(
+        || GLYF_NOT_READ.to_owned(),
+        |closing| {
+            format!(
+                "glyph {closing} is a composite glyph whose components include itself, which \
+                 describes no outline (Table 124)"
+            )
+        },
+    )
+}
+
+/// Whether `font` holds TrueType outlines and counts `glyph` among its glyphs.
+fn holds_a_place_for(font: &FontRef<'_>, glyph: u16) -> bool {
+    use skrifa::raw::TableProvider as _;
+    font.glyf().is_ok()
+        && font.loca(None).is_ok()
+        && font.maxp().is_ok_and(|maxp| glyph < maxp.num_glyphs())
 }
 
 #[cfg(test)]

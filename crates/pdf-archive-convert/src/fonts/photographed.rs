@@ -102,8 +102,8 @@ use std::fmt::Write as _;
 use pdf_archive::survey::SelectedFont;
 use pdf_archive::{Level, Target};
 use pdf_model::Pages;
-use pdf_model::content::Unsupported;
 use pdf_model::content::ledger::{Ledger, Outcome, Undrawn};
+use pdf_model::content::{Interpretation, Unsupported};
 use pdf_model::optional_content::{
     OptionalContent, groups_referenced_by, groups_referenced_by_content,
 };
@@ -175,6 +175,9 @@ pub struct PhotographedPage {
     pub unplaced_characters: usize,
     /// Whether any of the page's text lies under the picture.
     pub text_laid: bool,
+    /// Whether the target asks a character of every code shown and this page has one that names
+    /// none: the loss [`crate::Loss::UnknownCharacter`], U+FFFD lying under the picture for it.
+    pub unknown_characters: bool,
     /// What the picture does not show although the page asks for it, because this reader could not
     /// draw it, as far as [`MAX_MISSING_NAMED`]: the loss [`crate::Loss::PictureIncomplete`].
     pub missing: Vec<String>,
@@ -320,6 +323,9 @@ impl PhotographedPage {
         }
         if !self.missing.is_empty() {
             losses.push(Loss::PictureIncomplete);
+        }
+        if self.unknown_characters {
+            losses.push(Loss::UnknownCharacter);
         }
         losses
     }
@@ -477,6 +483,9 @@ pub(in super::super) struct Gate<'a> {
     /// Whether it admits one only where every code shown names a character
     /// ([`asks_every_character`]).
     every_character: bool,
+    /// Whether [`crate::Loss::UnknownCharacter`] is accepted, so that a code naming none is laid
+    /// under the picture as U+FFFD instead (ADR 10021).
+    unknown: bool,
     /// Whether [`crate::Loss::PictureIncomplete`] is accepted, so that a page this reader draws in
     /// part is kept as far as it is drawn, with what is missing named (ADR 9980).
     pub(in super::super) incomplete: bool,
@@ -519,6 +528,7 @@ impl<'a> Gate<'a> {
         Self {
             offered: offered(target),
             every_character: asks_every_character(target),
+            unknown: false,
             incomplete,
             pictures,
             anywhere: anywhere && offered(target),
@@ -528,6 +538,12 @@ impl<'a> Gate<'a> {
                 layers: layers && offered(target),
             },
         }
+    }
+
+    /// The gate with [`crate::Loss::UnknownCharacter`] accepted or not.
+    pub(in super::super) const fn with_unknown_characters(mut self, accepted: bool) -> Self {
+        self.unknown = accepted;
+        self
     }
 
     /// Whether `target` offers a photographed page.
@@ -742,10 +758,8 @@ fn pages_to_photograph(
         let into_user = pdf_model::content::base_transform(&content)
             .invert()
             .ok_or(Because::NotBuiltYet(PAGE_NOT_DRAWN))?;
-        let text = fonts.layer(document, spare, (&read, &ledger), into_user)?;
-        if gate.every_character && (text.unnamed > 0 || leaves_text_unread(&read)) {
-            return Err(Because::NotBuiltYet(TEXT_HAS_NO_CHARACTER));
-        }
+        let (text, unknown) =
+            text_under(document, gate, (&read, &ledger), into_user, (spare, fonts))?;
         for (font, reached) in reached.iter_mut().enumerate() {
             *reached |= any || shown.contains(&font);
         }
@@ -763,6 +777,7 @@ fn pages_to_photograph(
             &substitutes.deferred,
             (&text, &missing),
         );
+        record.unknown_characters = unknown;
         record.took_along(along, gate.fenced);
         record.optional_content = stated.layered.then(|| {
             fixed_groups(
@@ -805,12 +820,31 @@ fn pages_to_photograph(
     Ok(seen)
 }
 
-/// Whether this reader read no codes of some of the page's text, so that how many of them name a
-/// character is not known.
-fn leaves_text_unread(read: &pdf_model::content::Interpretation) -> bool {
-    read.unsupported
-        .iter()
-        .any(|report| matches!(report, Unsupported::Text { .. } | Unsupported::Font { .. }))
+/// The text laid under the picture of the page `read` was interpreted from, and whether the target asks
+/// a character of a code it shows that names none (ADR 10021).
+///
+/// # Errors
+///
+/// [`TEXT_HAS_NO_CHARACTER`] where it does and [`Gate::unknown`] is not accepted.
+fn text_under(
+    document: &Document,
+    gate: Gate<'_>,
+    (read, ledger): (&Interpretation, &Ledger),
+    into_user: Transform,
+    (spare, fonts): (&mut Spare, &mut text_layer::Fonts),
+) -> Result<(text_layer::Layer, bool), Because> {
+    let text = fonts.layer(
+        document,
+        spare,
+        (read, ledger),
+        into_user,
+        gate.every_character && gate.unknown,
+    )?;
+    let unknown = gate.every_character && (text.unnamed > 0 || ledger.text_unread());
+    if unknown && !gate.unknown {
+        return Err(Because::NotBuiltYet(TEXT_HAS_NO_CHARACTER));
+    }
+    Ok((text, unknown))
 }
 
 /// The places in a page's `/Annots` of the annotations of `along`.
@@ -1009,6 +1043,7 @@ fn photographed_page(
         unseen_characters: layer.unseen,
         unplaced_characters: layer.unplaced,
         text_laid: !layer.operators.is_empty(),
+        unknown_characters: false,
         missing: missing
             .iter()
             .take(MAX_MISSING_NAMED)
@@ -1185,7 +1220,7 @@ fn still_held(
 /// (unless `anywhere`, the wider gate), and what the window left undrawn besides the fonts it could
 /// not draw, which is what the picture will not show and is refused where nobody accepted that loss.
 fn admitted<'a>(
-    (interpretation, ledger): (&'a pdf_model::content::Interpretation, &'a Ledger),
+    (interpretation, ledger): (&'a Interpretation, &'a Ledger),
     shown: &[usize],
     deferred: &[Deferred],
     gate: Gate<'_>,

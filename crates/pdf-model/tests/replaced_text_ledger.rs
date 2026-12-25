@@ -13,6 +13,9 @@ use pdf_model::content::{Interpretation, Ledger, interpret_ledgered};
 use pdf_syntax::Document;
 
 /// A page 200 units square with `entries` in its dictionary and `content` in Helvetica as `/F1`.
+///
+/// `/F2` is a composite font whose encoding nothing defines and whose program is not there. `/M`
+/// sets a soft mask whose group shows a string and selects no font.
 fn read(entries: &str, content: &str) -> (Interpretation, Ledger) {
     let source = format!(
         "%PDF-1.7\n\
@@ -20,17 +23,28 @@ fn read(entries: &str, content: &str) -> (Interpretation, Ledger) {
          /D << /Order [] /OFF [6 0 R] >> >> >>\nendobj\n\
          2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 5 0 R {entries} \
-         /Resources << /Font << /F1 4 0 R >> /Properties << /Away 6 0 R >> >> >>\nendobj\n\
+         /Resources << /Font << /F1 4 0 R /F2 8 0 R >> /Properties << /Away 6 0 R >> \
+         /ExtGState << /M << /SMask << /S /Alpha /G 7 0 R >> >> >> >> >>\nendobj\n\
          4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n\
          5 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
          6 0 obj\n<< /Type /OCG /Name (Away) >>\nendobj\n\
-         trailer\n<< /Size 7 /Root 1 0 R >>\n",
-        content.len()
+         7 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Length {} \
+         /Group << /S /Transparency /CS /DeviceGray >> >>\nstream\n{MASK}\nendstream\nendobj\n\
+         8 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /Gone /Encoding /Nobodys-H \
+         /DescendantFonts [9 0 R] >>\nendobj\n\
+         9 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /Gone /DW 500 /CIDSystemInfo \
+         << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> >>\nendobj\n\
+         trailer\n<< /Size 10 /Root 1 0 R >>\n",
+        content.len(),
+        MASK.len()
     );
     let document = Document::open(source.into_bytes()).expect("a document");
     let page = pdf_model::Pages::new(&document).get(0).expect("its page");
     interpret_ledgered(&document, &page)
 }
+
+/// The content of the soft mask's group.
+const MASK: &str = "0 0 200 200 re f BT 10 10 Td (masked) Tj ET";
 
 /// The text of each replaced sequence, as the page's text holds it where the ledger says it is.
 fn texts<'a>(read: &'a Interpretation, ledger: &Ledger) -> Vec<&'a str> {
@@ -116,4 +130,53 @@ fn text_outside_the_shape_of_a_clip_is_away_though_it_is_inside_its_rectangle() 
         .collect();
     // The third stands on the slope at (98, 92), so some of it is seen.
     assert_eq!(away, ["a"], "{:?}", read.text);
+}
+
+/// A string whose codes this reader did not read has no entry in the text layer to be found missing by,
+/// so the ledger says that there is one (ADR 10020, ADR 10172), and that its marks are not there.
+#[test]
+fn a_shown_string_whose_codes_were_not_read_is_told_and_no_other() {
+    let drawn = "BT /F1 20 Tf 10 100 Td (ab) Tj ET";
+    let of = |content: &str| {
+        let (_, ledger) = read("", content);
+        (ledger.text_unread(), !ledger.undrawn().is_empty())
+    };
+    for (why, content, expected) in [
+        ("read", drawn.to_owned(), (false, false)),
+        (
+            "no font",
+            format!("BT /Nope 20 Tf 10 50 Td (x) Tj ET {drawn}"),
+            (true, true),
+        ),
+        (
+            "codes that cannot be told apart",
+            format!("{drawn} BT /F2 20 Tf (x) Tj ET"),
+            (true, true),
+        ),
+        (
+            "nothing shown with no font",
+            format!("BT () Tj ET {drawn}"),
+            (false, false),
+        ),
+        (
+            "in a layer that is off",
+            format!("/OC /Away BDC BT (x) Tj /F2 20 Tf (x) Tj ET EMC {drawn}"),
+            (false, false),
+        ),
+    ] {
+        assert_eq!(of(&content), expected, "{why}");
+    }
+}
+
+/// Section 11.6.5.1 uses a soft mask's group for its mask values, so what it shows is no text of the
+/// page: a string unread there takes nothing from the page's text, and one unread before it still does.
+#[test]
+fn a_string_unread_in_a_masks_group_is_none_of_the_pages() {
+    let masked = "/M gs 0 0 200 200 re f";
+    for group in ["", "/Group << /S /Transparency /CS /DeviceCMYK >>"] {
+        let (_, ledger) = read(group, masked);
+        assert!(!ledger.text_unread(), "{group}");
+        let (_, ledger) = read(group, &format!("BT (x) Tj ET {masked}"));
+        assert!(ledger.text_unread(), "{group}");
+    }
 }

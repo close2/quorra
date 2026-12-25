@@ -1312,7 +1312,7 @@ fn embedded(
 }
 
 /// A file's characters with everything outside printable ASCII written `<U+XXXX>`.
-fn escaped(text: &str) -> String {
+pub(super) fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for character in text.chars() {
         if character.is_ascii_graphic() || character == ' ' {
@@ -1325,7 +1325,7 @@ fn escaped(text: &str) -> String {
 }
 
 /// Lower-case hexadecimal.
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
         let _ = write!(out, "{byte:02x}");

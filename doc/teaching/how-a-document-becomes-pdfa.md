@@ -166,6 +166,8 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    key of that table too, and so is `or-else-to`, the target to try where the one
    asked for refuses: `Configuration::fallback`, which the command line reads as it reads its own
    `--or-else-to` flag, the flag outranking it, while the plan still names one target (ADR 9016).
+   `unopenable-source` is the one key there about no loss: `envelope` asks for a page of facts with the file
+   inside where the source gives nothing to convert, and no shipped profile writes it (ADR 10022).
    Each `[site."<requirement>"]` table is one row:
    `site_identifier` holds the name to a requirement `pdf_archive`'s tables define, `site_remedy`
    to the words of `crates/pdf-archive-convert/src/config.rs::Kind` (`stop`, `discard`,
@@ -180,8 +182,9 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    `discard` or `append-statement` for each object it could not keep — at the rows whose keeping
    step reports per object; a second step anywhere else is refused by name. **After those comes the
    picture**: `picture:page`, the last step of any row a page of its own can answer, keeps the page as
-   the image the window drew, and is asked only where every step before it failed. At PDF/A-2u and
-   PDF/A-2a a page without text does not conform, so the step is passed over there (ADR 9870). At the
+   the image the window drew, and is asked only where every step before it failed. Its text lies under it,
+   so PDF/A-2u takes it too; at PDF/A-2a a page without its tags does not conform, and the step is passed
+   over there (ADRs 9870, 9981). At the
    four rows that forbid an annotation's subtype it stands after the marks' own page and before the
    annotation is dropped (ADR 9871). A row
    qualified `.target."4f"` wins its site over the unqualified one whatever order the file wrote
@@ -203,7 +206,8 @@ converter asks, so its answer can be written down in advance**, in a file. That 
    holding for each site the losses its own row admits and the sites answered `stop`. **An answer
    belongs to the site it is written at** (ADR 9869): a `discard` admits what
    `config.rs::loss_sites` says that site costs, there and nowhere else, so a row accepting a loss
-   answers no other row that costs the same one. A forbidden-annotation row's `discard` takes the
+   answers no other row that costs the same one. Two losses are asked of a row of their own whichever site
+   needs them: `overprint-mode`, and `unknown-character`, a code the file names no character for (ADR 10021). A forbidden-annotation row's `discard` takes the
    annotation where no page carries its marks (ADR 8942); the encryption row's `preserve` is the
    same removal with its claim kept where its `record` names (ADR 9062); and the signature row's
    takes `signature-assertion` at every target, as its loss is asked there, and keeps what each
@@ -240,7 +244,9 @@ try = ["discard", "picture:page"]
 ```
 
 The first admits `image-smoothing` at its site. The second admits every loss the font row can incur,
-among them `machine-face`, a face of this machine's carried by the one this program ships. Where
+among them `machine-face`: a font the window drew from a face of this machine's is embedded from that face
+under every profile, and only where its licence or its form bars it does the one this program ships go in,
+at that loss (ADR 10018). Where
 neither `discard` answers, the page is kept as its picture (ADR 2516, ADR 9870). The invoice needs no
 picture, and its font row incurs no loss: its `Helvetica` is embedded from the face this program ships, a statement rather than a loss. **A profile
 is a lower bound on what a conversion may lose, never an instruction to lose it** (ADR 1942): a
@@ -288,10 +294,12 @@ about each one?
 opens the source and asks the policy through `crates/pdf-transform/src/lib.rs::open_and_consult`,
 as every verb of the seam is asked, and runs `run_pass` as `Pass::Source`. Before
 anything is judged, `refuse_a_document_holding_none_of_its_pages` refuses a source whose page tree
-counts pages and holds none (ADR 2670), and `rebuild_a_declined_structure` asks whether the
+counts pages and holds none (ADR 2670), and `refuse_a_document_of_no_page` one whose tree counts none; `rebuild_a_declined_structure`, between the two, asks whether the
 source states its catalog and page tree at all; one that does not is refused unless the profile
 authorised `recovered-structure`, and then the conversion goes on over the structure this reader
-recovered (ADR 2502). A rebuild whose file would carry a stream the source's §7.6 decryption
+recovered (ADR 2502). A file with nothing to convert, by one of these or because its password is missing or
+it is no PDF, stays refused; where the profile asks and the target is 4f, `crates/pdf-archive-convert/src/envelope.rs`
+writes beside that refusal a one-page file that says what arrived and holds it, never opening it again (ADR 10022). A rebuild whose file would carry a stream the source's §7.6 decryption
 refused is the document's refusal by name, as stage 3's is: the `Declined` goes into the report's
 `refused` list, nothing is written, and the conversion returned decides nothing, since there is no
 rebuilt document to decide over (ADR 9135).
@@ -881,7 +889,8 @@ Where the pass wrote no file for its fonts alone, or took a picture for one, and
 says `program-redrawn`, `crates/pdf-archive-convert/src/redrawn.rs::instead` writes each such font from
 the outlines the window drew, one glyph for each code the pages and the constructed appearances show.
 It states the characters the file states and none this viewer assumed. At a level that asks a character
-of every code, a font showing one the file does not name is therefore left out, by its own name. A glyph
+of every code, a font showing one the file does not name is therefore left out, by its own name, unless
+the profile accepts `unknown-character`: the code then reads as U+FFFD (ADR 10021). A glyph
 this viewer could not draw is a loss of its own. A font read back differently from the source's is left out, and the
 conversion runs over the file that holds the others. Halves of the redrawn fonts are put back while the output
 still conforms, so a producer's program that can stay stays, and none is put back at the price of a
@@ -936,7 +945,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/redrawn.rs`,
 `crates/pdf-archive-convert/src/report.rs`, `crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534,
 ADR 2795, ADR 2803, ADR 9595, ADR 9856, ADR 9870, ADR 9901, ADR 9921, ADR 10001,
-ADR 10003, ADR 10004, ADR 10005 and ADR 10026. Redraw it when a
+ADR 10003, ADR 10004, ADR 10005, ADR 10021 and ADR 10026. Redraw it when a
 second pass may run for a
 reason other than those three, a list cut short, a font to redraw or a picture still to be asked, when settling may nest, or when a file can be written
 whose output verdict was not taken.
@@ -982,6 +991,8 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   archive no longer points a press at (`PRESERVED_HALFTONE_NAME`, ADR 9447), and the threshold
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
+  Each font holding codes the file names no character for is counted with them (`unknown_characters`, ADR
+  10021), and an envelope says first that the document was not converted and needs a person (ADR 10022).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
   ADR 9813), each step a site tried before the one that answered it is a line *tried first* with why
   it did not (`Conversion::tried`, ADR 9870), each font redrawn is named with what of it was kept and lost,
@@ -994,7 +1005,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `unmapped_structure_types`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `unmapped_structure_types`, `unknown_characters`, `enveloped`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what

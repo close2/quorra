@@ -319,6 +319,7 @@ pub(super) fn embed(
         descendant_written: false,
         twin_codes: Vec::new(),
         cut_program: None,
+        machine_face_left: None,
         font: super::selected(used),
     });
     Ok(())

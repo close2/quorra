@@ -160,6 +160,16 @@ impl Source {
         self.bytes.len()
     }
 
+    /// The source's bytes, all of them, for a caller that carries the file as it is and reads
+    /// nothing in it. [`Self::len`] says what that costs before it is asked.
+    ///
+    /// # Errors
+    ///
+    /// [`pdf_syntax::NoRoom`] where the process cannot hold the file.
+    pub fn whole(&self) -> Result<&[u8], pdf_syntax::NoRoom> {
+        self.bytes.whole()
+    }
+
     /// Whether the source is empty, which no PDF is.
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -838,6 +848,21 @@ pub enum Refusal {
     /// the clause.
     #[error("{0}")]
     Reconstructed(String),
+    /// The document holds no page, so a verb that keeps its pages has nothing to keep: its page
+    /// tree counts pages the file does not hold, or counts none. The sentence says which.
+    ///
+    /// Exit 4, as [`Refusal::Reconstructed`] is.
+    #[error("{0}")]
+    HoldsNoPage(String),
+    /// `refusal`, of a document whose caller asked for an envelope in its place (`doc/adr/10022`),
+    /// and why there is none. It is about the same source and has the same status.
+    #[error("{refusal}. No envelope was written in its place: {why}")]
+    NoEnvelope {
+        /// The document's own refusal.
+        refusal: Box<Refusal>,
+        /// Why the envelope could not be had.
+        why: String,
+    },
     /// `optimize --linearize` was given a document the Annex F writer cannot lay out — a page that
     /// is not an indirect object its page tree names — and it says which by clause.
     ///
@@ -1125,6 +1150,7 @@ impl Refusal {
             | Self::AttachmentExists { at, .. }
             | Self::NotInTheTree { at, .. }
             | Self::Update { at, .. } => Some(*at),
+            Self::NoEnvelope { refusal, .. } => refusal.source(),
             _ => None,
         }
     }
@@ -1137,6 +1163,7 @@ impl Refusal {
         match self {
             Self::PasswordRequired { at } => Some((*at, Unopened::PasswordRequired)),
             Self::Unopenable { at, error } => Some((*at, Unopened::of(error))),
+            Self::NoEnvelope { refusal, .. } => refusal.unopened(),
             _ => None,
         }
     }
@@ -1162,6 +1189,7 @@ impl Refusal {
             | Self::StructureConflict { .. }
             | Self::DuplicateWidget { .. }
             | Self::Reconstructed(_)
+            | Self::HoldsNoPage(_)
             | Self::Linearization(_) => Exit::Refused,
             Self::NoSuchSource { .. }
             | Self::Unopenable { .. }
@@ -1183,6 +1211,7 @@ impl Refusal {
                 std::io::ErrorKind::InvalidInput => Exit::Usage,
                 _ => Exit::Error,
             },
+            Self::NoEnvelope { refusal, .. } => refusal.exit(),
             // Not a thread to draw on is this program unable to run, whatever the document.
             Self::Threads(_) => Exit::CouldNotRun,
         }

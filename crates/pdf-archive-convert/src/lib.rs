@@ -165,6 +165,7 @@ mod drawn;
 mod drawn_twice;
 mod duplicate_profiles;
 mod encoding_cmaps;
+mod envelope;
 mod every_page;
 mod extension_container;
 mod external;
@@ -267,11 +268,13 @@ pub use decision::{
     refused_by_name,
 };
 pub use drawn_twice::{PageDrawnTwice, TransferEvidence, WithoutTheFunction};
+pub use envelope::{Envelope, Enveloped, MOST_ENCLOSED_BYTES, Unconvertible};
 pub use fallback::Fallback;
 pub use fonts::{
     CjkPack, Collection, DOTS_PER_INCH, Described, FaceAuthority, Fitting, FixedGroup, FixedGroups,
     LgcFace, LgcPack, MAX_GROUP_NAME_CHARS, MAX_GROUPS_NAMED, MAX_MISSING_NAMED, MAX_TEXT_CHARS,
-    MetricRoute, PackFiles, PackGap, PhotographedPage, RestatedFont, SubstitutedFont,
+    MachineFaceLeft, MetricRoute, PackFiles, PackGap, PhotographedPage, RestatedFont,
+    SubstitutedFont,
 };
 pub use halftones::{
     PRESERVED_HALFTONE_NAME, PRESERVED_HALFTONE_ORIGIN, PRESERVED_THRESHOLD_SCREEN,
@@ -296,6 +299,7 @@ pub use report::{
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
 pub use site_answers::SiteAnswers;
+pub use to_unicode::unknown::UnknownCharacters;
 pub use transcode::TranscodedImage;
 pub use transfer::{PRESERVED_TRANSFER_FUNCTION, RemovedTransferFunction};
 pub use type3_widths::RestatedType3Width;
@@ -538,6 +542,10 @@ pub struct ArchivePlan {
     /// pure function of its inputs — which is what makes a tool-invoking conversion replayable and
     /// deterministic (RFC 0002 section 9).
     pub tool_outputs: ToolOutputs,
+    /// Whether a source nobody can open is given a PDF/A-4f envelope instead of a refusal alone,
+    /// and the name it arrived under (`[profile] unopenable-source`, ADR 10022). `None` in every
+    /// shipped profile.
+    pub envelope: Option<Envelope>,
     /// The instant this conversion's recorded actions say they happened.
     ///
     /// ISO 19005-2 section 6.6.6 asks each action an `xmpMM:History` records for when it took
@@ -628,6 +636,20 @@ pub fn convert(
     policy: &Policy,
     budget: &Budget,
 ) -> Result<Converted, Refusal> {
+    match convert_the_document(plan, sources, sinks, *policy, budget) {
+        Err(refusal) => envelope::instead_of(refusal, plan, sources, sinks, (policy, budget)),
+        converted => converted,
+    }
+}
+
+/// [`convert`], without the envelope the plan may ask for where the source gives nothing to convert.
+fn convert_the_document(
+    plan: &ArchivePlan,
+    sources: &[&Source],
+    sinks: &dyn Sinks,
+    policy: Policy,
+    budget: &Budget,
+) -> Result<Converted, Refusal> {
     let Opened {
         documents,
         mut report,
@@ -635,7 +657,7 @@ pub fn convert(
         &[plan.source],
         Some(ArchivePlan::OPERATION),
         sources,
-        *policy,
+        policy,
         budget,
     )?;
     let spent = decisions::Spent::default();
@@ -829,6 +851,9 @@ fn run_pass(
             ));
         }
     };
+    if recovered.is_none() {
+        refuse_a_document_of_no_page(document)?;
+    }
     let recovered_note = recovered.as_ref().map(|recovered| recovered.note.clone());
     // What the converted document is beside the source, each a sentence of the same history entry:
     // the structure rebuilt and the fonts redrawn.
@@ -1210,10 +1235,28 @@ fn fonts_are_stated(plan: &ArchivePlan) -> bool {
 /// [`Refusal::Reconstructed`] with that sentence (exit 4).
 fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<(), Refusal> {
     match pdf_archive::NoPageHeld::of(document) {
-        Some(none_held) => Err(Refusal::Reconstructed(none_held.to_string())),
+        Some(none_held) => Err(Refusal::HoldsNoPage(none_held.to_string())),
         None => Ok(()),
     }
 }
+
+/// Refuses a source whose page tree states no page and whose file holds none a scan finds, which
+/// [`rebuild_a_declined_structure`] was asked about first.
+///
+/// # Errors
+///
+/// [`Refusal::HoldsNoPage`].
+fn refuse_a_document_of_no_page(document: &Document) -> Result<(), Refusal> {
+    if Pages::new(document).is_empty() {
+        return Err(Refusal::HoldsNoPage(COUNTS_NO_PAGE.to_owned()));
+    }
+    Ok(())
+}
+
+/// Why a source whose page tree counts no page is not converted: an archive of no page would have
+/// archived nothing a reader saw (`doc/questions/A775`).
+const COUNTS_NO_PAGE: &str = "the document's page tree counts no page and holds none, so there is \
+     no page of it to archive (doc/questions/A775)";
 
 /// The declining checks of a source's structure, and the rebuild that answers them where the caller
 /// authorised [`Loss::RecoveredStructure`].
@@ -3343,6 +3386,11 @@ fn apply_the_decisions(
             "{SUBSTITUTED_FONTS_ACTION} — {}",
             substitutes.recorded()
         ));
+    }
+    if wanted.contains(&Rewrite::ToUnicode)
+        && let Ok(maps) = &prepared.to_unicode
+    {
+        conversion.unknown_characters.clone_from(&maps.unknown);
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))

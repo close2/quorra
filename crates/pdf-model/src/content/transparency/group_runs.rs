@@ -52,6 +52,7 @@ pub(super) struct ReadbackMark {
 pub(super) struct ReadingMark {
     text: usize,
     text_layer: usize,
+    strings_unread: usize,
     described: usize,
     artifacts: usize,
     marked: usize,
@@ -93,6 +94,9 @@ impl<'a> Interpreter<'a> {
         ReadingMark {
             text: self.text.len(),
             text_layer: self.text_layer.len(),
+            strings_unread: self
+                .ledger
+                .map_or(0, |ledger| ledger.borrow().strings_unread()),
             described: self.described.len(),
             artifacts: self.artifacts.len(),
             marked: self.marked.len(),
@@ -119,7 +123,9 @@ impl<'a> Interpreter<'a> {
         self.reversed_chars = mark.reversed_chars;
         self.text_cursor = mark.text_cursor;
         if let Some(ledger) = self.ledger {
-            ledger.borrow_mut().rewind(mark.text_layer, mark.text);
+            ledger
+                .borrow_mut()
+                .rewind(mark.text_layer, mark.text, mark.strings_unread);
         }
     }
 

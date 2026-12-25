@@ -1,5 +1,6 @@
 //! A composite font the window drew from a face of this machine's, embedded with that face where
-//! the profile withholds the loss `machine-face` (`doc/adr/2807`, `doc/adr/2774`).
+//! its licence and its form admit that, whatever losses the profile accepts (`doc/adr/2807`,
+//! `doc/adr/10018`).
 //!
 //! The expected values come from ISO 32000-2: Table 116 (`UniJIS-UCS2-H` maps U+3042 and U+3044
 //! to CIDs 843 and 845 of `Adobe-Japan1`), Table 124 (a TrueType program goes under `/FontFile2`)
@@ -453,25 +454,26 @@ fn a_collections_font_the_window_drew_from_a_machines_face_is_embedded_with_that
     }
 }
 
-/// ADR 2774: where the profile authorises `machine-face`, as `at-least-a-scan` does, this route is
-/// not taken: the font keeps the route it took before, which is never the machine's face. The
-/// plant: computing the route's switch as `true` under every profile makes the authority
-/// `Machine` here.
+/// ADR 10018: a profile that authorises `machine-face`, as `at-least-a-scan` does, is given the
+/// face the window drew all the same, because the loss is for a face that may not be written. The
+/// plant: trying the routes behind the machine's face first where the loss is granted makes the
+/// authority the pack's or refuses the font here.
 #[test]
-fn where_the_profile_authorises_the_loss_a_composite_font_keeps_its_route() {
+fn where_the_profile_authorises_the_loss_a_composite_font_still_takes_the_machines_face() {
     let source = a_japanese_font_not_embedded();
     if !drawn_from_a_machine_face(&source) {
         eprintln!("this machine has no face drawing the fixture's characters");
         return;
     }
-    let (report, _) = convert(&source, Target::Two(Level::B), the_face_losses_authorised());
-    assert!(
-        conversion(&report)
-            .substituted
-            .iter()
-            .all(|font| font.authority != pdf_archive_convert::FaceAuthority::Machine),
-        "at-least-a-scan keeps the face every machine would write (doc/adr/2774)"
+    let (report, output) = convert(&source, Target::Two(Level::B), the_face_losses_authorised());
+    written(&report, output);
+    let substituted = &conversion(&report).substituted;
+    assert_eq!(substituted.len(), 1);
+    assert_eq!(
+        substituted[0].authority,
+        pdf_archive_convert::FaceAuthority::Machine
     );
+    assert!(substituted[0].losses.is_empty(), "nothing is lost");
 }
 
 /// An `Identity-H` font over an `Adobe-Identity` descendant named `Arial` with no program,

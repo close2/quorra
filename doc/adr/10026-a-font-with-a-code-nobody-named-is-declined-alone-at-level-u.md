@@ -1,5 +1,7 @@
 # 10026 — A font with a code nobody named is declined alone at Level U
 
+> **Amended by ADR 10021**: under a profile that accepts `unknown-character` such a font is written, its unnamed codes as U+FFFD.
+
 Status: accepted, 2026-12-24; built in `crates/pdf-archive-convert/src/redrawn.rs` (`draw_each`) and
 `redrawn/written.rs` (`characters_of`).
 Context: ISO 19005-2 section 6.2.11.7.2; ADRs 2294, 8485, 9901, 10001, 10005.

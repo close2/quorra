@@ -32,7 +32,10 @@ use super::super::fonts::embedded_cmap::{RANGES_PER_BLOCK, stream_stating};
 use super::super::fonts::{base_font, program_stream};
 use super::super::prepare::Spare;
 use super::super::shown_fonts::distinct_codes;
-use super::super::to_unicode::{BFCHAR_LIMIT, UNUSABLE, stream_object, utf16be};
+use super::super::to_unicode::by_code::{
+    codespace_text, lengths_by_first_byte, spelling, to_unicode_text,
+};
+use super::super::to_unicode::{UNUSABLE, stream_object};
 
 /// The most codes one font is written for: a CID is a 16-bit number and CID 0 is `.notdef`.
 const MOST_CODES: usize = pdf_font::drawn_program::MOST_DRAWN_GLYPHS;
@@ -162,7 +165,8 @@ pub(super) fn written(
     (spare, names): (&mut Spare, &mut SubsetNames),
 ) -> Result<Written, &'static str> {
     let shown = every_code(used, font)?;
-    let lengths = lengths_by_first_byte(&shown)?;
+    let lengths =
+        lengths_by_first_byte(shown.iter().map(|shown| shown.code)).ok_or(NOT_ONE_READING)?;
     let vertical = font.is_vertical();
 
     let system = (b"Adobe".to_vec(), b"Identity".to_vec(), 0);
@@ -241,7 +245,15 @@ pub(super) fn written(
     if characters > 0 {
         objects.insert(
             to_unicode,
-            stream_object(to_unicode_text(&lengths, &shown).into_bytes()),
+            stream_object(
+                to_unicode_text(
+                    &lengths,
+                    shown
+                        .iter()
+                        .filter_map(|shown| Some((shown.code, shown.text.as_deref()?))),
+                )
+                .into_bytes(),
+            ),
         );
         dict.insert(key("ToUnicode"), Object::Reference(to_unicode));
     }
@@ -312,77 +324,6 @@ fn characters_of(font: &LoadedFont, code: Code) -> Option<String> {
         .then_some(text)
 }
 
-/// How many bytes the codes beginning with each byte take: what makes a codespace of ranges that
-/// splits every shown string as the source's did.
-///
-/// §9.7.6.2 matches a string's next bytes against the codespace ranges, first byte first; with one
-/// length for each first byte the match is decided by it.
-fn lengths_by_first_byte(shown: &[Shown]) -> Result<BTreeMap<u8, u8>, &'static str> {
-    let mut lengths = BTreeMap::new();
-    for Shown { code, .. } in shown {
-        let length = code.length();
-        if !(1..=4).contains(&length) {
-            return Err(NOT_ONE_READING);
-        }
-        let first = first_byte(*code);
-        if *lengths.entry(first).or_insert(length) != length {
-            return Err(NOT_ONE_READING);
-        }
-    }
-    Ok(lengths)
-}
-
-/// The first byte of a code's spelling.
-fn first_byte(code: Code) -> u8 {
-    let [a, b, c, d] = code.value().to_be_bytes();
-    match code.length() {
-        4 => a,
-        3 => b,
-        2 => c,
-        _ => d,
-    }
-}
-
-/// A code's spelling in a `CMap` file: its bytes in hexadecimal.
-fn spelling(code: Code) -> String {
-    let digits = usize::from(code.length()).saturating_mul(2);
-    format!("<{:0digits$X}>", code.value())
-}
-
-/// The codespace ranges `lengths` asks for, each a run of first bytes whose codes are one length.
-fn codespace(lengths: &BTreeMap<u8, u8>) -> Vec<(String, String)> {
-    let mut runs: Vec<(u8, u8, u8)> = Vec::new();
-    for (&byte, &length) in lengths {
-        match runs.last_mut() {
-            Some((_, high, of)) if *of == length && high.checked_add(1) == Some(byte) => {
-                *high = byte;
-            }
-            _ => runs.push((byte, byte, length)),
-        }
-    }
-    runs.into_iter()
-        .map(|(low, high, length)| {
-            let rest = usize::from(length.saturating_sub(1));
-            (
-                format!("<{low:02X}{}>", "00".repeat(rest)),
-                format!("<{high:02X}{}>", "FF".repeat(rest)),
-            )
-        })
-        .collect()
-}
-
-/// The `begincodespacerange` blocks both `CMap`s state.
-fn codespace_text(out: &mut String, lengths: &BTreeMap<u8, u8>) {
-    // Writing into a `String` cannot fail, so each `write!` result here is discarded deliberately.
-    for block in codespace(lengths).chunks(RANGES_PER_BLOCK) {
-        let _ = writeln!(out, "{} begincodespacerange", block.len());
-        for (low, high) in block {
-            let _ = writeln!(out, "{low} {high}");
-        }
-        out.push_str("endcodespacerange\n");
-    }
-}
-
 /// The `CMap` that sends the *n*th code shown to CID *n* (§9.7.5.3, Adobe Technical Note #5014).
 fn cmap_text(name: &str, mode: i64, lengths: &BTreeMap<u8, u8>, shown: &[Shown]) -> String {
     let mut out = format!(
@@ -405,29 +346,6 @@ fn cmap_text(name: &str, mode: i64, lengths: &BTreeMap<u8, u8>, shown: &[Shown])
     out.push_str(
         "endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n%%EndResource\n%%EOF\n",
     );
-    out
-}
-
-/// The `/ToUnicode` `CMap` stating each code's characters (§9.10.3).
-fn to_unicode_text(lengths: &BTreeMap<u8, u8>, shown: &[Shown]) -> String {
-    let mut out = String::from(
-        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
-         /CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def\n\
-         /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n",
-    );
-    codespace_text(&mut out, lengths);
-    let named: Vec<(Code, &String)> = shown
-        .iter()
-        .filter_map(|shown| Some((shown.code, shown.text.as_ref()?)))
-        .collect();
-    for block in named.chunks(BFCHAR_LIMIT) {
-        let _ = writeln!(out, "{} beginbfchar", block.len());
-        for (code, text) in block {
-            let _ = writeln!(out, "{} <{}>", spelling(*code), utf16be(text));
-        }
-        out.push_str("endbfchar\n");
-    }
-    out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
     out
 }
 

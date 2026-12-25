@@ -9,9 +9,8 @@
 //! to a glyph of the face — on this machine, for the documents that reach here, a face installed
 //! on it rather than one this program ships. The CJK pack and the re-keying routes embed another
 //! face, so the archive shows other shapes than the window did, which is the loss `machine-face`.
-//! This route embeds the face that was drawn instead, as ADR 2773 does for a simple font, and only
-//! where the profile withholds that loss (ADR 2774), so `at-least-a-scan` keeps the face every
-//! machine would write.
+//! This route embeds the face that was drawn instead, as ADR 2773 does for a simple font, and it is
+//! tried first under every profile (ADR 10018).
 //!
 //! # How the program is written
 //!
@@ -286,6 +285,7 @@ fn written_in(
         descendant_written: false,
         twin_codes: Vec::new(),
         cut_program: None,
+        machine_face_left: None,
         font: super::selected(used),
     });
     Ok(())
@@ -496,6 +496,21 @@ fn drawn_face<'a>(
         return Err(Because::NotBuiltYet(NOT_THIS_ROUTES));
     }
     Ok(program)
+}
+
+/// Whether `program` is one of the faces this program ships.
+pub(super) fn is_shipped_program(program: &[u8]) -> bool {
+    [false, true].into_iter().any(|standard| {
+        is_shipped(
+            program,
+            Request {
+                family: Family::Serif,
+                bold: false,
+                italic: false,
+                standard,
+            },
+        )
+    })
 }
 
 /// Whether `program` is one of the faces this program ships, for any request.

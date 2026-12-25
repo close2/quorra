@@ -4688,7 +4688,7 @@ pub(super) struct Spare {
 
 impl Spare {
     /// Begins where every writer in this tree numbers its first new object.
-    fn of(document: &Document) -> Self {
+    pub(super) fn of(document: &Document) -> Self {
         Self {
             next: document.xref().next_object_number(),
         }

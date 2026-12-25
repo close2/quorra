@@ -11,8 +11,7 @@
 use std::sync::Arc;
 
 use super::{
-    Conforming, Decision, Level, Target, a_supplied_font, conversion, convert_with_plan, decision,
-    font_resource,
+    Conforming, Level, Target, a_supplied_font, conversion, convert_with_plan, font_resource,
 };
 use pdf_archive_convert::{Authorisations, LgcPack, Loss, PackFiles};
 use pdf_syntax::{Document, Limits};
@@ -69,55 +68,17 @@ impl PackFiles for Directory {
     }
 }
 
-/// A reader whose every file holds the same bytes, none of them a pack program.
-#[derive(Debug)]
-struct NotThePack;
-
-impl PackFiles for NotThePack {
-    fn read(&self, _: &str) -> Option<Vec<u8>> {
-        Some(b"a bare CFF, but not the program this tree's builder writes".to_vec())
-    }
-}
-
-/// The plan `at-least-a-scan` would make of the fixture's font: `machine-face` authorised, so that
-/// no face of this machine's is embedded ahead of the shipped face and the pack (`doc/adr/2774`).
+/// The plan `at-least-a-scan` would make of the fixture's font, `machine-face` authorised, on a
+/// machine that offers the window no face, which would be embedded ahead of the shipped face and
+/// the pack (`doc/adr/10018`).
 fn plan_with(pack: Option<LgcPack>) -> pdf_archive_convert::ArchivePlan {
+    super::no_face_of_this_machine();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.lgc_pack = pack;
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::MachineFace);
     plan.authorised = authorised;
     plan
-}
-
-/// The fixture's refusal under `plan`.
-fn refusal_of(pack: Option<LgcPack>) -> String {
-    let (report, output) = convert_with_plan(
-        &a_serif_font_showing_greek_polish_and_cyrillic(),
-        &plan_with(pack),
-    );
-    assert!(output.is_none(), "no file is written");
-    let Decision::Refused(because) = decision(&report, "fonts/font-programs-embedded") else {
-        panic!("a code no installed face draws is refused by name");
-    };
-    because.sentence().to_owned()
-}
-
-#[test]
-fn without_the_pack_the_shipped_faces_refusal_names_the_pack() {
-    for pack in [None, Some(LgcPack::new(Arc::new(Directory(None))))] {
-        let sentence = refusal_of(pack);
-        assert!(
-            sentence.contains("Latin-Greek-Cyrillic pack") && sentence.contains(".notdef"),
-            "{sentence}"
-        );
-    }
-}
-
-#[test]
-fn a_pack_file_that_is_not_this_trees_program_is_refused_rather_than_embedded() {
-    let sentence = refusal_of(Some(LgcPack::new(Arc::new(NotThePack))));
-    assert!(sentence.contains("SHA-256"), "{sentence}");
 }
 
 #[test]

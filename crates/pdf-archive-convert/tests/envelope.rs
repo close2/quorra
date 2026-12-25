@@ -1,0 +1,359 @@
+//! The one-page PDF/A-4f file written around a file nobody can open (`doc/questions/A2750`, ADR
+//! 10022).
+//!
+//! The expected values come from ISO 19005-4 Annex A (a level F file carries a file of any kind,
+//! listed in `/EmbeddedFiles`), ISO 32000-2 §7.11.4 (the embedded stream's data are the file's
+//! bytes) and §7.6.4.1 (a password the reader lacks), from FIPS 180-4's SHA-256, and from the
+//! owner's answer: only where it is asked for, only at PDF/A-4f, and the document still needs a
+//! person.
+#![expect(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "test code: a fixture that cannot exercise the rule must fail loudly"
+)]
+
+use std::collections::BTreeMap;
+
+use pdf_archive::{Flavour, Level, Target};
+use pdf_archive_convert::{
+    ArchivePlan, Authorisations, Clock, Converted, Envelope, FormAnswers, MOST_ENCLOSED_BYTES,
+    Unconvertible,
+};
+use pdf_syntax::object::Object;
+use pdf_syntax::{Document, Limits};
+use pdf_transform::tool::ToolOutputs;
+use pdf_transform::{Budget, Exit, MemorySinks, Policy, Refusal, Source};
+use sha2::{Digest as _, Sha256};
+
+const FOUR_F: Target = Target::Four(Flavour::F);
+
+/// A conversion of `bytes`, which arrived as `file_name`, with the envelope asked for or not.
+fn convert(
+    bytes: &[u8],
+    target: Target,
+    file_name: Option<&str>,
+) -> (Result<Converted, Refusal>, Option<Vec<u8>>) {
+    convert_source(&Source::new(bytes.to_vec()), target, file_name)
+}
+
+/// [`convert`] of a source already made.
+fn convert_source(
+    source: &Source,
+    target: Target,
+    file_name: Option<&str>,
+) -> (Result<Converted, Refusal>, Option<Vec<u8>>) {
+    let plan = ArchivePlan {
+        source: 0,
+        names: "out.pdf".parse().expect("a pattern"),
+        target,
+        authorised: Authorisations::default(),
+        profile: None,
+        press: None,
+        substitute_fonts: true,
+        supplied_fonts: BTreeMap::new(),
+        cjk_pack: None,
+        lgc_pack: None,
+        departures: Vec::new(),
+        claim_conformance: false,
+        forms: FormAnswers::default(),
+        derivations: Vec::new(),
+        supplies: Vec::new(),
+        preservations: Vec::new(),
+        annotation_flags: None,
+        stopped: pdf_archive_convert::SiteAnswers::default(),
+        resolutions: Vec::new(),
+        tool_outputs: ToolOutputs::new(),
+        external_data: BTreeMap::new(),
+        clock: Clock::System,
+        envelope: file_name.map(|name| Envelope {
+            file_name: name.to_owned(),
+        }),
+    };
+    let sinks = MemorySinks::new();
+    let converted = pdf_archive_convert::convert(
+        &plan,
+        &[source],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    );
+    (
+        converted,
+        sinks.into_outputs().pop().map(|(_, bytes)| bytes),
+    )
+}
+
+/// A PDF file of one page, or of none, in the clear.
+fn a_document(pages: usize) -> Vec<u8> {
+    let kids = if pages == 0 { "" } else { "3 0 R" };
+    format!(
+        "%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages \
+         /Kids [{kids}] /Count {pages} >>\nendobj\n{}trailer\n<< /Root 1 0 R /Size 4 >>\n%%EOF\n",
+        if pages == 0 {
+            ""
+        } else {
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> \
+             >>\nendobj\n"
+        }
+    )
+    .into_bytes()
+}
+
+/// [`a_document`] of one page, encrypted under a user password.
+fn under_a_password() -> Vec<u8> {
+    use pdf_syntax::serialize::{Assembly, Form, Options};
+    let source = Document::open_with_limits(a_document(1), Limits::DEFAULT).expect("it opens");
+    let mut assembly = Assembly::new(vec![&source]);
+    let root = assembly
+        .copy(0, pdf_syntax::object::ObjectId::new(1, 0))
+        .expect("it copies");
+    for number in 2..=3 {
+        assembly
+            .copy(0, pdf_syntax::object::ObjectId::new(number, 0))
+            .expect("it copies");
+    }
+    assembly.set_root(root);
+    let mut protection = pdf_syntax::Protection::owner_only("owner");
+    protection.user_password = "reader";
+    let mut out = Vec::new();
+    pdf_syntax::serialize_encrypted(
+        &assembly,
+        pdf_syntax::Version { major: 1, minor: 7 },
+        Options::new(Form::Table),
+        &protection,
+        &mut pdf_syntax::SystemEntropy,
+        &mut out,
+    )
+    .expect("it is encrypted");
+    out
+}
+
+/// A word-processing file's first bytes and a few that would end a PDF stream early: whatever the
+/// file holds, the envelope holds the same.
+const NO_PDF: &[u8] = b"PK\x03\x04 endstream endobj %%EOF \x00\xff\r\n";
+
+/// The one file an envelope carries: its `/UF`, its `/AFRelationship` and its bytes.
+fn carried(output: &[u8]) -> (String, String, Vec<u8>) {
+    let held = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
+    let files = pdf_model::attachment::attachments(&held);
+    let [file] = files.as_slice() else {
+        panic!("one file: {}", files.len());
+    };
+    let catalog = held.catalog().expect("a catalog");
+    let associated = held.get_key(&catalog, "AF");
+    let [specification] = associated.as_array().expect("/AF") else {
+        panic!("one associated file");
+    };
+    let specification = held.resolve(specification);
+    let specification = specification.as_dict().expect("a file specification");
+    let embedded = held.get_key(specification, "EF");
+    let Object::Stream(stream) = held.get_key(embedded.as_dict().expect("/EF"), "F") else {
+        panic!("an embedded file stream");
+    };
+    (
+        file.name.clone(),
+        held.get_key(specification, "AFRelationship")
+            .as_name()
+            .map_or_default(|name| String::from_utf8_lossy(name.as_bytes()).into_owned()),
+        held.decoded_stream_data(&stream)
+            .expect("it decodes")
+            .to_vec(),
+    )
+}
+
+/// The text of the page, without its line ends.
+fn page_text(output: &[u8]) -> String {
+    let held = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
+    let pages = pdf_model::Pages::new(&held).every();
+    let [Some(page)] = pages.as_slice() else {
+        panic!("one page: {}", pages.len());
+    };
+    pdf_model::content::interpret(&held, page)
+        .text
+        .split_whitespace()
+        .collect()
+}
+
+#[test]
+fn each_of_the_three_kinds_is_given_one_page_of_facts_with_the_file_inside() {
+    for (bytes, why, sentence) in [
+        (
+            under_a_password(),
+            Unconvertible::PasswordRequired,
+            "no password that opens it was given",
+        ),
+        (NO_PDF.to_vec(), Unconvertible::NotAPdf, "It is no PDF file"),
+        (
+            a_document(0),
+            Unconvertible::NoPage,
+            "It is a PDF file that holds no page",
+        ),
+    ] {
+        let (converted, output) = convert(&bytes, FOUR_F, Some("letter (2).pdf"));
+        let converted = converted.unwrap_or_else(|error| panic!("{why:?}: {error}"));
+        let output = output.expect("the envelope is written");
+        if let Some(directory) = std::env::var_os("PDF_ARCHIVE_ARTIFACTS") {
+            let path =
+                std::path::Path::new(&directory).join(format!("envelope-{}.pdf", why.word()));
+            std::fs::write(path, &output).expect("the artifact is written");
+        }
+        let held = Document::open_with_limits(output.clone(), Limits::DEFAULT).expect("it opens");
+        let report = pdf_archive::check(&held, FOUR_F);
+        assert_eq!(
+            report.verdict(),
+            pdf_archive::Verdict::Conforms,
+            "{why:?}: {}",
+            report.render()
+        );
+        assert_eq!(
+            carried(&output),
+            (
+                "letter (2).pdf".to_owned(),
+                "Source".to_owned(),
+                bytes.clone()
+            ),
+            "{why:?}"
+        );
+        let digest = Sha256::digest(&bytes)
+            .iter()
+            .fold(String::new(), |out, byte| format!("{out}{byte:02x}"));
+        let text = page_text(&output);
+        for fact in [
+            "A file that could not be opened".to_owned(),
+            "File name: letter (2).pdf".to_owned(),
+            format!("Size: {} bytes", bytes.len()),
+            format!("SHA-256: {digest}"),
+            sentence.to_owned(),
+        ] {
+            let fact: String = fact.split_whitespace().collect();
+            assert!(text.contains(&fact), "{why:?}: {fact}: {text}");
+        }
+        // It is no converted document, in the status, the seam's report and the converter's own.
+        assert_eq!(converted.report.exit(false, true), Exit::Partial, "{why:?}");
+        let [declined] = converted.report.refused.as_slice() else {
+            panic!("{why:?}: {:?}", converted.report.refused);
+        };
+        assert!(declined.detail.contains("needs a person"), "{declined:?}");
+        let enveloped = converted.conversion.enveloped.as_ref().expect("said");
+        assert_eq!((enveloped.why, &enveloped.sha256), (why, &digest));
+        assert!(
+            converted
+                .conversion
+                .render()
+                .starts_with("NOT CONVERTED, AND IT NEEDS A PERSON"),
+            "{}",
+            converted.conversion.render()
+        );
+        assert!(
+            converted
+                .to_json()
+                .render()
+                .replace(' ', "")
+                .contains("\"needs_a_person\":true"),
+        );
+    }
+}
+
+/// Without the answer the three are refused as they are under every shipped profile, and a file of
+/// no page is refused rather than archived as nothing (`doc/questions/A775`).
+#[test]
+fn nothing_is_written_where_no_envelope_was_asked_for() {
+    for (bytes, exit) in [
+        (under_a_password(), Exit::Error),
+        (NO_PDF.to_vec(), Exit::Error),
+        (a_document(0), Exit::Refused),
+    ] {
+        for target in [FOUR_F, Target::Two(Level::B)] {
+            let (converted, output) = convert(&bytes, target, None);
+            let refusal = converted.expect_err("refused");
+            assert_eq!(refusal.exit(), exit, "{refusal}");
+            assert!(output.is_none());
+        }
+    }
+    for shipped in pdf_archive_convert::profiles::SHIPPED {
+        for target in [FOUR_F, Target::Two(Level::B)] {
+            let read = pdf_archive_convert::profiles::Contribution::read(shipped.text, target)
+                .expect("a shipped profile reads");
+            assert!(!read.envelope, "{} takes no envelope", shipped.name);
+        }
+    }
+}
+
+/// ISO 19005-2 section 6.8 admits an embedded file only where it is PDF/A itself, and ISO 19005-4
+/// section 6.9 at the plain level the same, so the envelope is refused by name at every other
+/// target, beside the document's own refusal and at its status.
+#[test]
+fn at_another_target_the_envelope_is_refused_by_name() {
+    for target in [
+        Target::Two(Level::B),
+        Target::Two(Level::U),
+        Target::Two(Level::A),
+        Target::Four(Flavour::Plain),
+        Target::Four(Flavour::E),
+    ] {
+        let (converted, output) = convert(&under_a_password(), target, Some("letter.pdf"));
+        let refusal = converted.expect_err("refused");
+        let said = refusal.to_string();
+        assert!(
+            said.contains("password") && said.contains("only PDF/A-4f"),
+            "{target}: {said}"
+        );
+        assert_eq!(refusal.exit(), Exit::Error);
+        assert_eq!(
+            refusal.unopened().map(|(_, why)| why.name()),
+            Some("password-required")
+        );
+        assert!(output.is_none(), "{target}");
+    }
+}
+
+/// A document that opens and is refused, or does not open for another reason, is no such file.
+#[test]
+fn a_file_refused_for_another_reason_is_given_no_envelope() {
+    let mut broken = b"%PDF-1.7\n".to_vec();
+    broken.extend_from_slice(NO_PDF);
+    let (converted, output) = convert(&broken, FOUR_F, Some("letter.pdf"));
+    let refusal = converted.expect_err("refused");
+    assert!(!matches!(refusal, Refusal::NoEnvelope { .. }), "{refusal}");
+    assert!(output.is_none());
+}
+
+/// The name is the sender's. It is cleaned as an attachment's is before it names a file, and the
+/// page spells what is outside ASCII instead of choosing glyphs for it.
+#[test]
+fn a_name_is_cleaned_before_it_is_written_and_its_length_is_bounded() {
+    let (converted, output) = convert(NO_PDF, FOUR_F, Some("../a\u{202E}b/Grüße.doc"));
+    converted.expect("an envelope");
+    let output = output.expect("written");
+    let (name, _, _) = carried(&output);
+    assert_eq!(name, ".._a_b_Grüße.doc");
+    let text = page_text(&output);
+    assert!(
+        text.contains("Filename:.._a_b_Gr<U+00FC><U+00DF>e.doc"),
+        "{text}"
+    );
+    let (converted, output) = convert(NO_PDF, FOUR_F, Some(&"a".repeat(255)));
+    converted.expect("the longest name a file system admits still leaves one page");
+    assert!(output.is_some());
+    let (converted, output) = convert(NO_PDF, FOUR_F, Some(&"a".repeat(256)));
+    let said = converted.expect_err("refused").to_string();
+    assert!(said.contains("255 bytes"), "{said}");
+    assert!(output.is_none());
+}
+
+/// `CLAUDE.md` principle 3: the size is asked before the bytes are.
+#[test]
+fn a_file_past_the_bound_is_refused_without_being_read() {
+    let at = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("past-the-envelope.bin");
+    let file = std::fs::File::create(&at).expect("a file");
+    // Sparse: it occupies no such room, and reading it would.
+    file.set_len(u64::try_from(MOST_ENCLOSED_BYTES).expect("a length") + 1)
+        .expect("a length");
+    let source = Source::new(pdf_syntax::FileBytes::on_disk(&at).expect("it opens"));
+    assert!(source.len() > MOST_ENCLOSED_BYTES);
+    let (converted, output) = convert_source(&source, FOUR_F, Some("large.bin"));
+    let _ = std::fs::remove_file(&at);
+    let said = converted.expect_err("refused").to_string();
+    assert!(said.contains("holds a file of at most"), "{said}");
+    assert!(output.is_none());
+}

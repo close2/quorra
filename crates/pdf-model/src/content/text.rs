@@ -147,9 +147,6 @@ pub(super) struct Coverage {
     /// drawn one; a show string's own `Coverage` leaves it `None`, so a page that never meets
     /// such a glyph pays one pointer and no work per string or glyph.
     pub(super) stand_in: Option<Box<StandIn>>,
-    /// A `glyf` composite one of the empty codes reached that includes itself, which describes no
-    /// outline at all: the program's fault, named in the report (ADR 1411).
-    pub(super) cycle: Option<u16>,
     /// Whether the font's descriptor sets both Table 121's Symbolic and Nonsymbolic flags, which
     /// §9.8.2 says "shall not both be set": the reading that chose the empty glyphs is the one the
     /// clause's "should always check the Symbolic flag" gives such a file (ADR 1411).

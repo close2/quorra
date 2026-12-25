@@ -1,5 +1,5 @@
-//! The machine's face the viewer drew a font from is embedded where the profile withholds the loss
-//! `machine-face` and the face's own licence permits (`doc/adr/2773`, `doc/adr/2774`).
+//! The machine's face the viewer drew a font from is embedded under every profile where the face's
+//! own licence permits (`doc/adr/2773`, ADR 10018).
 //!
 //! ISO 19005-2 section 6.2.11.4.1 and ISO 19005-4 section 6.2.10.4.1 require the program of every
 //! rendered font in the file. Where the file names a face this machine has installed, the viewer
@@ -141,7 +141,7 @@ fn the_machines_face_the_viewer_drew_is_embedded_where_the_profile_withholds_its
     ignore = "needs a machine face for one of NAMED, which CI installs on Linux only \
               (fonts-dejavu-core)"
 )]
-fn where_the_profile_authorises_the_loss_the_shipped_face_goes_in_and_names_it() {
+fn where_the_profile_authorises_the_loss_the_machines_face_still_goes_in() {
     let mut judged = 0;
     for (subtype, base_font) in NAMED {
         let source = a_font_named(subtype, base_font);
@@ -155,14 +155,10 @@ fn where_the_profile_authorises_the_loss_the_shipped_face_goes_in_and_names_it()
         let font = conversion(&report).substituted.first().expect("one font");
         assert_eq!(
             font.authority,
-            pdf_archive_convert::FaceAuthority::Shipped,
-            "{subtype} {base_font}: at-least-a-scan keeps the shipped face (doc/adr/2774)"
+            pdf_archive_convert::FaceAuthority::Machine,
+            "{subtype} {base_font}: the window's face first under every profile (ADR 10018)"
         );
-        assert!(
-            font.losses.contains(Loss::MachineFace),
-            "{subtype} {base_font}: {}",
-            font.losses.words()
-        );
+        assert_eq!(font.losses, Losses::default(), "{subtype} {base_font}");
         judged += 1;
     }
     assert!(

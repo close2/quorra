@@ -380,6 +380,11 @@ fn a_composite_that_names_itself_departs() {
         .map(|(tag, body)| match &tag {
             b"glyf" => (tag, glyf.clone()),
             b"loca" => (tag, loca.clone()),
+            b"head" => {
+                let mut head = body;
+                head[18..20].copy_from_slice(&be16(1000)); // unitsPerEm
+                (tag, head)
+            }
             _ => (tag, body),
         })
         .collect();
@@ -488,5 +493,51 @@ fn a_cut_directory_departs() {
     assert_eq!(
         faults(font.get(..40).expect("the program is longer")),
         [Fault::DirectoryCut]
+    );
+}
+
+/// ISO/IEC 14496-22's composite glyph is made of other glyphs, so one naming itself describes
+/// nothing. It draws nothing, and the font says so; a triangle in its place draws, and an empty
+/// description draws nothing the program did not state.
+#[test]
+fn a_composite_that_names_itself_is_refused_by_name() {
+    use crate::cmap::Code;
+    use crate::loading::LoadedFont;
+    // Glyph 1 is `glyph`, 0 and 2 are empty, and the `cmap` sends `A` to glyph 1.
+    let holding = |glyph: Vec<u8>| {
+        let end = u16::try_from(glyph.len() / 2).expect("a fixture's length fits");
+        let tables: Vec<_> = tables()
+            .into_iter()
+            .map(|(tag, mut body)| {
+                match &tag {
+                    b"cmap" => put(&mut body, 36, &be16(1u16.wrapping_sub(0x41))),
+                    b"glyf" => body.clone_from(&glyph),
+                    b"loca" => body = [0, 0, end, end].into_iter().flat_map(be16).collect(),
+                    _ => {}
+                }
+                (tag, body)
+            })
+            .collect();
+        let (document, dict) = crate::fixture::symbolic_font_with_binary_program(
+            "TrueType",
+            &program(&tables, |_| {}),
+        );
+        LoadedFont::load(&document, &dict, "F1").expect("the program loads")
+    };
+    let code = Code::single_byte(b'A');
+    let triangle = holding(triangle());
+    assert!(triangle.outline(code).is_some());
+    assert_eq!(triangle.outline_refusal(code), None);
+    assert_eq!(holding(Vec::new()).outline_refusal(code), None);
+
+    let unreadable = holding(composite_of(1));
+    assert!(unreadable.outline(code).is_none());
+    let refusal = unreadable.outline_refusal(code).expect("it says why");
+    assert!(
+        refusal
+            .reason
+            .contains("glyph 1 is a composite glyph whose components include itself"),
+        "{}",
+        refusal.reason
     );
 }

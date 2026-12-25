@@ -228,6 +228,14 @@ fn flavour_word(target: Target) -> String {
         .to_ascii_lowercase()
 }
 
+/// Takes the machine's faces away from this process before the first conversion. Every profile embeds
+/// first the face the window drew (ADR 10018), so what converts, and at which loss, would otherwise
+/// depend on the fonts of the machine the gate runs on. Without them each font is drawn, and
+/// embedded, from what this program ships, and the counts are the same everywhere.
+fn only_the_faces_this_program_ships() {
+    pdf_font::substitute::no_machine_fonts();
+}
+
 /// The corpus root, or `None` where the submodule is not checked out.
 fn corpus() -> Option<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/veraPDF-corpus");
@@ -774,6 +782,7 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
                 clock: pdf_archive_convert::Clock::System,
+                envelope: None,
             },
             &[&Source::new(bytes)],
             &sinks,
@@ -846,6 +855,7 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
 #[test]
 #[ignore = "needs doc/veraPDF-corpus, which is 239 MB and not part of a checkout"]
 fn a_conforming_document_stays_conforming_and_nothing_errors() {
+    only_the_faces_this_program_ships();
     println!("{}", pack_line());
     let Some(root) = corpus() else {
         println!("doc/veraPDF-corpus is not here; nothing to sweep");
@@ -992,6 +1002,7 @@ fn plan_under(
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        envelope: None,
     }
 }
 
@@ -1200,6 +1211,7 @@ fn tables_of(program: &[u8]) -> BTreeMap<[u8; 4], Vec<u8>> {
 #[test]
 #[ignore = "needs doc/pdf.js, which is not part of a checkout"]
 fn a_refiled_composite_font_draws_every_code_as_its_source_did() {
+    only_the_faces_this_program_ships();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/pdf.js/test/pdfs");
     if !root.is_dir() {
         println!("doc/pdf.js is not here; nothing to compare");
@@ -1329,6 +1341,7 @@ fn print_refusals(label: &str, census: &UnderProfile) {
 #[test]
 #[ignore = "needs doc/veraPDF-corpus, which is 239 MB and not part of a checkout"]
 fn the_shipped_profiles_list_every_refusal_by_site_and_reason() {
+    only_the_faces_this_program_ships();
     println!("{}", pack_line());
     let Some(root) = corpus() else {
         println!("doc/veraPDF-corpus is not here; nothing to sweep");
@@ -1369,6 +1382,7 @@ const REAL_TARGETS: [Target; 2] = [Target::Two(Level::B), Target::Four(Flavour::
 #[test]
 #[ignore = "needs doc/pdf.js and doc/corpora, which are not part of a checkout"]
 fn the_shipped_profiles_list_what_real_producers_files_refuse_on() {
+    only_the_faces_this_program_ships();
     sweep_real_producers(&["at-least-a-scan", "as-shown"]);
 }
 
@@ -1379,6 +1393,7 @@ fn the_shipped_profiles_list_what_real_producers_files_refuse_on() {
 #[test]
 #[ignore = "needs doc/pdf.js and doc/corpora, which are not part of a checkout"]
 fn the_stating_profiles_list_what_real_producers_files_refuse_on() {
+    only_the_faces_this_program_ships();
     sweep_real_producers(&["state-every-loss", "no-data-loss"]);
 }
 
@@ -1463,6 +1478,7 @@ fn print_either_part(label: &str, two_b: &UnderProfile, four: &UnderProfile) {
 #[test]
 #[ignore = "needs doc/veraPDF-corpus, which is 239 MB and not part of a checkout"]
 fn a_supplied_press_profile_answers_the_colour_family_refusals() {
+    only_the_faces_this_program_ships();
     println!("{}", pack_line());
     let Some(root) = corpus() else {
         println!("doc/veraPDF-corpus is not here; nothing to sweep");
@@ -1557,6 +1573,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
                 clock: pdf_archive_convert::Clock::System,
+                envelope: None,
             },
             &[&Source::new(bytes)],
             &sinks,
@@ -1606,6 +1623,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
 #[test]
 #[ignore = "needs doc/veraPDF-corpus, which is 239 MB and not part of a checkout"]
 fn preserving_forbidden_annotations_relocates_where_it_can() {
+    only_the_faces_this_program_ships();
     println!("{}", pack_line());
     let Some(root) = corpus() else {
         println!("doc/veraPDF-corpus is not here; nothing to sweep");
@@ -1693,6 +1711,7 @@ fn separation_sweep(root: &Path, part: &str, target: Target, winner: &str) -> Ag
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
                 clock: pdf_archive_convert::Clock::System,
+                envelope: None,
             },
             &[&Source::new(bytes)],
             &sinks,
@@ -1743,6 +1762,7 @@ fn separation_sweep(root: &Path, part: &str, target: Target, winner: &str) -> Ag
 #[test]
 #[ignore = "needs doc/veraPDF-corpus, which is 239 MB and not part of a checkout"]
 fn a_supplied_separation_winner_answers_the_documents_that_disagree() {
+    only_the_faces_this_program_ships();
     println!("{}", pack_line());
     let Some(root) = corpus() else {
         println!("doc/veraPDF-corpus is not here; nothing to sweep");

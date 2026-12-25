@@ -250,3 +250,36 @@ fn a_base_answers_every_site_the_file_does_not() {
         "{printed}"
     );
 }
+
+/// ADR 10022: an operator's file that asks for it is given an envelope around a file that is no
+/// PDF, under the name the file arrived with, and the status is a refused document's (5) and no
+/// converted one's.
+#[test]
+fn an_operators_file_may_ask_for_an_envelope_and_the_status_stays_a_refusal() {
+    let config = operator_file(
+        "envelope.toml",
+        "[profile]\nname = \"mine\"\nbase = \"at-least-a-scan\"\nunopenable-source = \
+         \"envelope\"\n",
+    );
+    let directory = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let arrived = directory.join("arrived.doc");
+    std::fs::write(&arrived, b"no PDF at all").expect("the fixture");
+    let written = directory.join("arrived-envelope.pdf");
+    let _ = std::fs::remove_file(&written);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
+        .arg("archive")
+        .arg(&arrived)
+        .args(["--to", "4f", "--in-process", "--config"])
+        .arg(&config)
+        .arg("-o")
+        .arg(&written)
+        .output()
+        .expect("the program runs");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(5), "{said}");
+    assert!(
+        said.contains("NOT CONVERTED, AND IT NEEDS A PERSON") && said.contains("\"arrived.doc\""),
+        "{said}"
+    );
+    assert!(written.exists(), "{said}");
+}

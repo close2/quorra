@@ -315,6 +315,8 @@ pub struct Contribution {
     /// face converting resolves against the file's directory, reads, and holds to the target with
     /// [`crate::configured_press`] (`doc/adr/2704`). A shipped profile names none.
     pub press: Option<String>,
+    /// Whether a file nobody can open is given an envelope (`[profile] unopenable-source`).
+    pub envelope: bool,
 }
 
 impl Contribution {
@@ -342,6 +344,7 @@ impl Contribution {
             unbuilt: config.unbuilt(target),
             tools: config.tools().cloned().collect(),
             press: config.press,
+            envelope: config.envelope,
         })
     }
 }

@@ -262,8 +262,7 @@ every one. *A company* that must keep what it saw keeps what its screen showed. 
 window drew*, where the face's own `fsType` permits: **built for a simple font with a descriptor**
 (ADR 2773), whole rather than a subset, the bytes the window loaded, a name-keyed `CFF ` OpenType
 face under a `Type1` dictionary (a `TrueType` one restated), held to the window's outline code by
-code, and only where the profile withholds the loss (ADR 2774), so `at-least-a-scan` keeps the shipped
-face. What it frees is what the census counts under `machine-face` on the machine it runs on; this VM's drawn faces are URW's Nimbus faces
+code, and first under every profile (ADR 10018); the shipped face goes in only where the licence or the form bars it. What it frees is what the census counts under `machine-face` on the machine it runs on; this VM's drawn faces are URW's Nimbus faces
 (`fsType` preview-and-print, the permission §9.9.1 names) and, for composite fonts,
 `DroidSansFallback`; a machine with other faces converts other documents. A glyph whose width a
 subroutine carries behind a nested call or a hint mask is restated since ADR 2779 (every glyph of
@@ -434,8 +433,7 @@ producer's is no UTF-8, the restated name lets R11's `cmap` restatement be prepa
 photograph passes over a simple font that embeds no program, so the page keeps its text. Both
 documents convert at 2b and 4 under both shipped profiles, veraPDF 1.30.3 passing all eight outputs;
 page 1 at 150 dpi differs from the source's under `as-shown` by antialiasing alone (at most 4 of 255
-in a channel, the machine's face written with the window's fitting), and under `at-least-a-scan` by
-the shipped face's shapes in place of the machine's (`machine-face`, ADR 2774).
+in a channel, the machine's face written with the window's fitting), and under `at-least-a-scan` likewise since ADR 10018.
 
 **A code Annex D encodes twice** (built, ADR 2723): `WinAnsiEncoding`'s 173 and 160 and
 `MacRomanEncoding`'s 202, shown at a width other than their twin's, are named `softhyphen` or

@@ -224,6 +224,7 @@ fn a_plan() -> ArchivePlan {
         supplied_fonts: BTreeMap::new(),
         cjk_pack: None,
         lgc_pack: None,
+        envelope: None,
         departures: Vec::new(),
         claim_conformance: false,
         forms: crate::FormAnswers::default(),

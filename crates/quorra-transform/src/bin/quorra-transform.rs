@@ -1470,6 +1470,19 @@ fn archive_plan(
         // what `--resolve-external-data` allows it to and applies again (`doc/adr/1199`).
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        // The name is the one the file arrived under, which only this program knows: the converter
+        // is given bytes (`doc/adr/10022`).
+        envelope: read
+            .envelope
+            .then(|| arguments.positional.first())
+            .flatten()
+            .map(|spec| pdf_archive_convert::Envelope {
+                file_name: arguments
+                    .input(spec)
+                    .0
+                    .file_name()
+                    .map_or_default(|name| name.to_string_lossy().into_owned()),
+            }),
     })
 }
 
@@ -1594,6 +1607,8 @@ struct FromConfig {
     /// The operator's CMYK press its `[profile] press` names, read and checked
     /// ([`configured_press`]).
     press: Option<Arc<[u8]>>,
+    /// Whether it asks for an envelope around a file nobody can open.
+    envelope: bool,
 }
 
 /// Reads every `--font <base-font>=<path>`, one program per `/BaseFont` the operator names.
@@ -1822,6 +1837,7 @@ fn read_config(
             stopped: pdf_archive_convert::SiteAnswers::default(),
             resolutions: Vec::new(),
             press: None,
+            envelope: false,
         });
     };
     every_target(&label, &text)?;
@@ -1919,6 +1935,7 @@ fn read_config(
         annotation_flags: config.annotation_flags,
         stopped: config.stopped,
         resolutions: config.resolutions,
+        envelope: config.envelope,
     })
 }
 
@@ -3314,7 +3331,10 @@ archive:
                            embedding somebody's profile means shipping their terms with it.
                            This flag outranks a press the --config file names
   --no-substitute          a font the file renders and does not embed is refused by name instead
-                           of being given one of the faces this program ships. The default is to
+                           of being given a face: the one this viewer draws it from, where that
+                           face's licence and form permit, or else one this program ships. Machines
+                           with other fonts may so write other archives; --font names one face for
+                           every machine. The default is to
                            substitute, because a PDF whose font is not embedded has no appearance
                            of its own — every reader picks a face at display time and they pick
                            different ones — so embedding one removes that indeterminacy, which is
@@ -3401,6 +3421,10 @@ archive:
                            media type — which is recorded as the operator's in both places too.
                            doc/profiles/ ships eight configurations; derive-attachments.toml is the
                            worked example of a tool.
+                           [profile] unopenable-source = \"envelope\" writes, at 4f alone, a
+                           one-page archive that says what arrived and holds it, for a file whose
+                           password nobody gave, one that is no PDF, and one without a page. Such a
+                           document still needs a person, and the exit status is 5.
                            [profile] press = \"<file.icc>\" names your CMYK press once, for every
                            conversion that reads the file (a FOGRA profile from ECI, say): a
                            relative path is taken from the configuration file's own directory.

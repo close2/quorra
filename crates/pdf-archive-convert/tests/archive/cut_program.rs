@@ -167,6 +167,7 @@ fn embedded_program(output: &[u8]) -> Vec<u8> {
 
 #[test]
 fn a_program_cut_mid_stream_is_dropped_and_the_face_the_window_drew_is_written_whole() {
+    no_face_of_this_machine();
     // ISO 32000-2 §9.9 embeds a program "as data contained in a PDF stream object", and a stream
     // cut inside a stored block whose LEN runs past the bytes holds only the front of one. The
     // checker fails it as it fails a font naming none (ADR 2619); the converter drops the front

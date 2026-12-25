@@ -16,6 +16,13 @@
 name = "as-shown"
 sentence = "Discard what this viewer's window would not have shown of a page; touch nothing it would."
 default = "stop"
+# Three files give a conversion nothing to draw: one encrypted under a password nobody gave, one that is no
+# PDF, and one that holds no page. What can be done, by what each costs: ask for the password, or for the
+# file again (it needs a person); `unopenable-source = "envelope"`, at 4f alone, which files a one-page
+# archive stating the name, the size, the SHA-256 and why the file was not opened, with the file inside
+# (the archive is valid and nobody can read the document in it, so the report and the exit status still say it needs a
+# person); or refuse. No shipped profile takes the envelope, and this one refuses: the window
+# shows no page of such a file (doc/questions/A2750, doc/adr/10022).
 # A document whose trailer, catalog or page tree node states no page tree is written out as the
 # structure this viewer recovered, the loss `recovered-structure`: a catalog and one page tree node listing the
 # pages it found, each page the producer's. The standard defines no such recovery, so this is a
@@ -709,6 +716,25 @@ remedy = "discard"
 [site."fonts/type3-glyph-procedures-state-their-width"]
 remedy = "discard"
 
+# A code the pages show of which neither the file nor the program it embeds states a character, such
+# as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every
+# code shown, at Levels U and A only. Every character the file does state is written in either case.
+# The window shows a mark for the code and says nothing of its character, so the mark stays as it is and
+# the code is mapped to U+FFFD, the character that says the value is unknown: the loss
+# `unknown-character`, each font and how many of its codes in the report (doc/adr/10021). The other
+# mitigation is `stop`, with 2b as the target that asks nothing of text extraction.
+# Not taken by any shipped profile: a Private Use value for each code, which Level A refuses and which
+# tells a reader no more; a character guessed from a glyph's shape, which would stand in the archive as
+# the file's own statement; and the operator's own table, which nothing here reads.
+[site."fonts/to-unicode-present"]
+remedy = "discard"
+
+[site."fonts/to-unicode-maps-every-shown-code"]
+remedy = "discard"
+
+[site."fonts/to-unicode-values-are-usable"]
+remedy = "discard"
+
 [site."graphics/no-overprint-mode-one-under-icc-cmyk"]
 remedy = "discard"
 
@@ -784,8 +810,11 @@ remedy = "discard"
 #   fonts/font-programs-embedded   where the window drew a font from a face of this machine's,
 #                                  that face goes in, where its licence permits it and it is
 #                                  proved the one drawn (ADR 2773); where not, the shipped face
-#                                  would show other shapes, and --font names a face as the
-#                                  operator's statement (doc/adr/2162);
+#                                  would show other shapes, the loss machine-face, and this
+#                                  profile stops. Two machines that hold different faces may
+#                                  therefore write two archives of one file; for the same
+#                                  letters on every machine, name the font:
+#                                  --font <base>=<path> (doc/adr/10018);
 #                                  where it drew the shipped face narrowed to the file's widths,
 #                                  the face goes in with that narrowing written into its
 #                                  outlines and nothing is lost (doc/adr/2769, 2770); where it

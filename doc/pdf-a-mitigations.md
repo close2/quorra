@@ -2447,10 +2447,15 @@ rewrite
   mapping being a recommendation there; part 2 at Level U and A admits it only where no content
   stream showed the code.
 - **Where the file states no character** for a shown code — a name no list maps, a code reaching
-  its glyph by no name, a composite font's CID — and the embedded program carries no Unicode `cmap`
-  subtable, the refusal is `not-this-target`: §9.10.2 ends "there is no way to determine what the
-  character code represents", so nothing built reaches Level U and 2b remains (ADR 8485; veraPDF's
-  eight 6.2.11.7.2 witnesses). With such a subtable it is `not-built-yet`, the reverse reading owed.
+  its glyph by no name, a composite font's CID — the embedded program's own Unicode `cmap` subtable is read next. What is
+  left after it, §9.10.2 says no method determines. Six mitigations, of which the profiles choose (ADR 10021):
+  1. **U+FFFD for each such code**, the loss `unknown-character`: the page, its font and every stated character stay. Built;
+     taken by `at-least-a-scan`, `as-shown` and `state-every-loss`.
+  2. **The page as its picture**, U+FFFD under it for each such code: the last step of the two that take pictures. Built.
+  3. **`--or-else-to 2b`**: everything but the level asked for. Built (ADR 2499); what the four other profiles point to.
+  4. **One private-use character for each code**: equal codes stay equal; it means nothing outside the file. Not built.
+  5. **A table the operator supplies**: everything, where somebody knows the characters. Not built.
+  6. **This viewer's guess**: it reads afterwards as the producer's word (ADR 10001). Refused.
 - **By target** — 2b states no Unicode rule.
 - **From a configuration** — nothing: the removal states nothing about any character.
 - **Witnesses** — 26 of the 32 pdf.js documents part 4 refused on it convert, page 1 within one

@@ -91,7 +91,7 @@ actually emits the construct:
 F, which `optimize --linearize` emits (`doc/questions/A03`). The ledger's `writer-side` status
 narrows accordingly.
 
-## The four amendments to the authoring line
+## The five amendments to the authoring line
 
 The boundary line they sit on is in `CLAUDE.md`: does the operation invent marks?
 
@@ -164,6 +164,22 @@ this reader did not draw. It is the last step of a list, taken only by a profile
 where no page can be drawn, and never at level U without that text. Ratified 2026-10-26 (A570), widened by A694, A707, A717
 and A1176, and on 2026-12-22 by the project owner: "IMO there are very few cases, where there shouldn't be a possible
 mitigation.  (but all well documented in the profile config files)".
+
+### A page that says what arrived, where the file cannot be opened
+
+**One page that states facts about a file nobody could open, in the archive that holds that file.** Three kinds of file give a
+conversion nothing to draw: one encrypted under a password nobody gave, one that is no PDF, and one that holds no page. A
+profile may ask, by `[profile] unopenable-source = "envelope"`, for a PDF/A-4f file of one page with the file inside unchanged.
+
+This program composes that page, so the exception is bounded. It says the file's name, its size, its SHA-256 and which of the
+three it is, in fixed words, and nothing else; no profile and no document can add to it. It is written for those three kinds of
+file and at 4f alone. No shipped profile asks for it. The report says that the document needs a person, and the exit status is not
+that of a converted document. What stays on the far side: a cover page for a document that did open, a text a user supplies, and
+any page that says something of what the file contains.
+
+Ratified 2026-12-24 (`doc/questions/Q2750`, `A2750`: "agreed", option 2); ADR 10022 is the construction. It is reopened if the page
+is asked to carry anything not computed from the arriving bytes or their name, if a shipped profile is to take it, or if it is
+wanted for a fourth kind of file.
 
 ### A page laid out by a producer's own XFA template
 

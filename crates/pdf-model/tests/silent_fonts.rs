@@ -94,18 +94,15 @@ fn a_font_that_draws_none_of_its_codes_is_reported() {
     );
 }
 
-/// And the mechanism the document above used to witness still has three of its own.
-///
-/// Worth keeping as a test rather than a note: the report above moved to a different sentence,
-/// and a rule whose only witness moves is a rule nothing checks any more. `recursiveCompositGlyf.pdf`
-/// is the narrowest — ten codes through `/F1`, not one of which the program draws.
+/// A program that parses, of which not one of the ten codes the page shows through `/F1` reaches an
+/// outline the program describes: it is said, and with the glyph and the reason (ADR 10023).
 #[test]
 fn a_program_that_parses_and_draws_no_code_is_still_reported() {
     let interpretation = page_one("recursiveCompositGlyf.pdf");
     let said = reports(&interpretation);
     assert!(
-        said.contains("/F1") && said.contains("no outline for any"),
-        "a program that parses and draws nothing is the other report, and it still fires: {said}"
+        said.contains("/F1") && said.contains("refuses the outline of glyph 2"),
+        "a program that parses and draws nothing is reported: {said}"
     );
     // And it says why, because the file does: every code reaches `space`, a composite whose
     // components are glyph 1 and `space` itself — no depth of nesting the program's `maxp`
