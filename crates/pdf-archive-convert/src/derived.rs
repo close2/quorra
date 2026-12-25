@@ -51,8 +51,48 @@ use super::preserve::{Marks, Painted, blend_state, group_around, is_a_group, nor
 use super::{ArchivePlan, Conversion, Report, run_every_step};
 use pdf_transform::tool::ToolOutputs;
 use pdf_transform::{Budget, MemorySinks, Sinks};
+use sha2::{Digest as _, Sha256};
+
+/// What decides what a derived PDF comes to within one conversion, whose plan is one.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Asked {
+    /// The SHA-256 of the file.
+    digest: [u8; 32],
+    /// The part it is converted to.
+    target: Target,
+    /// What was left of the budget for it.
+    remaining: usize,
+    /// What the sentences call it.
+    what: String,
+}
+
+#[cfg(test)]
+impl Asked {
+    /// The `number`th of a test's files.
+    pub(super) fn numbered(number: usize) -> Self {
+        Self {
+            digest: Sha256::digest(number.to_be_bytes()).into(),
+            target: Target::Two(Level::B),
+            remaining: 0,
+            what: String::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Converted {
+    /// One of a test's files, of so many bytes.
+    pub(super) fn of_bytes(bytes: usize) -> Self {
+        Self {
+            bytes: vec![0; bytes],
+            target: Target::Two(Level::B),
+            conversion: Conversion::over(0, Target::Two(Level::B)),
+        }
+    }
+}
 
 /// What one derived PDF became under this converter.
+#[derive(Clone)]
 pub(super) struct Converted {
     /// The inner conversion's file.
     pub(super) bytes: Vec<u8>,
@@ -76,7 +116,8 @@ pub(super) const fn target_for(outer: Target, placement: Placement) -> Target {
     }
 }
 
-/// Converts the PDF a declared program returned, or says in a sentence why it was not.
+/// Converts the PDF a declared program returned, or says in a sentence why it was not. Once for a
+/// file, however often the document that holds it is decided.
 ///
 /// `held` is what earlier derived files of this conversion already hold of the budget, and grows
 /// by this file's output where it converts. `what` names the file in the sentences: the PDF a
@@ -101,6 +142,34 @@ pub(super) fn convert(
     if bytes.len() > remaining {
         return Err(past_the_budget(bytes.len(), remaining, *held));
     }
+    let asked = Asked {
+        digest: Sha256::digest(bytes).into(),
+        target,
+        remaining,
+        what: what.to_owned(),
+    };
+    let converted = decisions.converted_once(asked, |decisions| {
+        convert_now(
+            plan,
+            (budget, decisions),
+            (target, remaining, *held),
+            bytes,
+            what,
+        )
+    })?;
+    *held = held.saturating_add(converted.bytes.len());
+    Ok(converted)
+}
+
+/// [`convert`], for a file not converted before: `remaining` of the budget is left for it, and
+/// `held` is taken.
+fn convert_now(
+    plan: &ArchivePlan,
+    (budget, decisions): (&Budget, Decisions<'_>),
+    (target, remaining, held): (Target, usize, usize),
+    bytes: &[u8],
+    what: &str,
+) -> Result<Converted, String> {
     let mut child = *budget;
     child.limits.max_stream_len = remaining;
     let document = Document::open_with_limits(Arc::<[u8]>::from(bytes), child.limits)
@@ -127,12 +196,15 @@ pub(super) fn convert(
     };
     let sinks = MemorySinks::new();
     let mut report = Report::default();
+    // The derived document becomes a file by itself, so its pictures and its decisions are its own.
+    let pictures = super::Pictures::default();
     let run = super::Run {
         plan: &inner,
         at: 0,
         documents: std::slice::from_ref(&document),
         budget: &child,
         decisions,
+        pictures: &pictures,
         redrawn: None,
     };
     let conversion = run_every_step(run, &sinks as &dyn Sinks, &mut report, super::Pass::Once)
@@ -171,9 +243,8 @@ pub(super) fn convert(
         .pop()
         .ok_or_else(|| format!("the conversion of {what} to {target} wrote nothing"))?;
     if output.len() > remaining {
-        return Err(past_the_budget(output.len(), remaining, *held));
+        return Err(past_the_budget(output.len(), remaining, held));
     }
-    *held = held.saturating_add(output.len());
     Ok(Converted {
         bytes: output,
         target,

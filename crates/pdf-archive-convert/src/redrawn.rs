@@ -118,6 +118,8 @@ pub(super) struct Redrawn {
     pub(super) document: Document,
     /// The fonts redrawn in it.
     pub(super) fonts: Vec<RedrawnFont>,
+    /// The objects they are in it.
+    pub(super) at: BTreeSet<ObjectId>,
 }
 
 impl Redrawn {
@@ -914,6 +916,7 @@ fn redrawn_file(
     }
     Some(Redrawn {
         document: super::as_drawn::second_file(document, &at)?,
+        at: chosen.iter().map(|one| one.written.font).collect(),
         fonts: chosen
             .iter()
             .map(|one| RedrawnFont {

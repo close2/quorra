@@ -118,6 +118,9 @@ impl<'a> Interpreter<'a> {
         self.inferred_separators = mark.inferred_separators;
         self.reversed_chars = mark.reversed_chars;
         self.text_cursor = mark.text_cursor;
+        if let Some(ledger) = self.ledger {
+            ledger.borrow_mut().rewind(mark.text_layer, mark.text);
+        }
     }
 
     /// The second run of a group compositing in a press — its elements in the black

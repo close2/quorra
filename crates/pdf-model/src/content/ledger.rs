@@ -109,6 +109,49 @@ pub struct Occurrence {
     pub ordinal: usize,
 }
 
+/// A font through which the page asked for marks this reader did not make.
+///
+/// Apart from [`super::Unsupported::Font`], which also says of a font that it was drawn in another
+/// way than its file states: a glyph drawn without its instructions, a layout this reader supplied,
+/// a face standing in for one it could not read. Those are remarks on marks the page has. A caller
+/// that keeps the page as it is drawn has to tell the two apart, because a mark that is missing
+/// from what it keeps is lost (ADR 10058).
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Undrawn {
+    /// The font's object, or `None` for one a resource dictionary states directly and for text
+    /// shown with no font of the file's at all.
+    pub font: Option<ObjectId>,
+    /// The resource name the page's reports call the font by.
+    pub name: String,
+    /// What of it is not drawn, and why.
+    pub detail: String,
+}
+
+/// A marked-content sequence whose content ISO 32000-2 section 14.9.4's `/ActualText` replaces.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replaced {
+    /// The range of [`super::Interpretation::text`] the replacement is.
+    pub span: std::ops::Range<usize>,
+    /// The marks of the sequence.
+    pub marks: Marks,
+}
+
+/// The marks a [`Replaced`] sequence made, or why it made none. The four are different facts about
+/// the text that stands for them: only one of them is text the page has and hides (ADR 10066).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Marks {
+    /// The rectangle that bounds them, `[x0, y0, x1, y1]` in the display list's space, clipped as
+    /// they were.
+    Within([f32; 4]),
+    /// None, because this reader could not draw what is there, with the rectangle it would lie in
+    /// where that is known: an image has the unit square of ISO 32000-2 section 8.9.5.
+    Refused(Option<[f32; 4]>),
+    /// None, because the clip in force left nothing of them (section 8.5.4).
+    ClippedAway,
+    /// None at all: there is nothing in the sequence that marks a page, or section 8.11 hides it.
+    Nothing,
+}
+
 /// The selections one interpretation made, deduplicated, with where each was first made.
 #[derive(Debug, Clone, Default)]
 pub struct Ledger {
@@ -127,6 +170,14 @@ pub struct Ledger {
     survey: Option<Survey>,
     /// The entries of [`super::Interpretation::text_layer`] whose text the file does not state.
     assumed_text: BTreeSet<usize>,
+    /// The entries of [`super::Interpretation::text_layer`] the clip in force left nothing of.
+    clipped_away: BTreeSet<usize>,
+    /// The sequences a replacement was written for, in the order of their text.
+    replaced: Vec<Replaced>,
+    /// The fonts the page's text lacks marks of.
+    undrawn: BTreeSet<Undrawn>,
+    /// How many steps the question what a clip leaves has taken in this run ([`super::clipped`]).
+    clip_steps: usize,
 }
 
 impl Ledger {
@@ -169,6 +220,91 @@ impl Ledger {
     #[must_use]
     pub const fn assumed_text(&self) -> &BTreeSet<usize> {
         &self.assumed_text
+    }
+
+    /// Every font through which the page shows text that is not drawn, or not all of it, with why:
+    /// each cause of each font once.
+    #[must_use]
+    pub const fn undrawn(&self) -> &BTreeSet<Undrawn> {
+        &self.undrawn
+    }
+
+    /// The entries of [`super::Interpretation::text_layer`] that lie wholly outside the clip they
+    /// were shown under, so that ISO 32000-2 section 8.5.4 leaves nothing of them on the page.
+    #[must_use]
+    pub const fn clipped_away(&self) -> &BTreeSet<usize> {
+        &self.clipped_away
+    }
+
+    /// The marked-content sequences whose content a replacement stands for, in the order of the
+    /// text, for a caller that places the page's text: one may hold a drawing and no glyph, and
+    /// then no entry of [`super::Interpretation::text_layer`] says where its text is.
+    #[must_use]
+    pub fn replaced(&self) -> &[Replaced] {
+        &self.replaced
+    }
+
+    /// Records the entry `at` of the text layer as clipped away.
+    pub(super) fn clipped(&mut self, at: usize) {
+        self.clipped_away.insert(at);
+    }
+
+    /// Records a replaced sequence, which takes the place of those inside it.
+    pub(super) fn replaced_by(&mut self, replaced: Replaced) {
+        let from = replaced.span.start;
+        while self
+            .replaced
+            .last()
+            .is_some_and(|last| last.span.start >= from)
+        {
+            self.replaced.pop();
+        }
+        if !replaced.span.is_empty() {
+            self.replaced.push(replaced);
+        }
+    }
+
+    /// Applies `restate` to every range recorded over the text.
+    pub(super) fn each_range(&mut self, restate: impl Fn(&mut std::ops::Range<usize>)) {
+        for replaced in &mut self.replaced {
+            restate(&mut replaced.span);
+        }
+    }
+
+    /// A run of the page's content begins, which writes the whole of its text: what one before it
+    /// recorded of the text layer was of another copy of it.
+    pub(super) fn begin_run(&mut self) {
+        self.rewind(0, 0);
+        self.clip_steps = 0;
+    }
+
+    /// Forgets what was recorded of the text layer from the entry `at` and of the text from the byte
+    /// `from`, which the interpreter takes back: another run of the content writes them anew.
+    pub(super) fn rewind(&mut self, at: usize, from: usize) {
+        self.assumed_text.split_off(&at);
+        self.clipped_away.split_off(&at);
+        // The sequences are in the order of their text and none holds another's, so those to forget
+        // are the last ones.
+        while self
+            .replaced
+            .last()
+            .is_some_and(|last| last.span.end > from)
+        {
+            self.replaced.pop();
+        }
+    }
+
+    /// What is left of the steps this page's text may take of its clips, for `ask` to take from.
+    pub(super) fn with_clip_steps<T>(&mut self, ask: impl FnOnce(&mut usize) -> T) -> T {
+        let mut left = super::clipped::MOST_STEPS.saturating_sub(self.clip_steps);
+        let answer = ask(&mut left);
+        self.clip_steps = super::clipped::MOST_STEPS.saturating_sub(left);
+        answer
+    }
+
+    /// Records marks of a font as not made.
+    pub(super) fn lacks(&mut self, undrawn: Undrawn) {
+        self.undrawn.insert(undrawn);
     }
 
     /// Records the entry `at` of the text layer as one whose text this reader assumed.

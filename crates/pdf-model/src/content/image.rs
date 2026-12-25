@@ -481,6 +481,7 @@ impl Interpreter<'_> {
                 // The page's resident account charges each distinct raster once, and refuses the
                 // page by name where this one passes its total (A1715, ADR 4486).
                 if self.charge_raster(&image) {
+                    self.image_left_out(state);
                     return;
                 }
                 let blend = self.image_blend(stencil, &stream.dict, resources, state);
@@ -509,9 +510,7 @@ impl Interpreter<'_> {
                     self.implicit_overprint_group(state, mark);
                 }
             }
-            Err(error) => self.note(Unsupported::Image {
-                name: format!("{name}: {error}"),
-            }),
+            Err(error) => self.image_refused(name, &error, state),
         }
     }
 
@@ -668,9 +667,7 @@ impl Interpreter<'_> {
                 (image, shape)
             }
             Err(error) => {
-                self.note(Unsupported::Image {
-                    name: format!("{name}: {error}"),
-                });
+                self.image_refused(name, &error, state);
                 return;
             }
         };

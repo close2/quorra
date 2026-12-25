@@ -1386,6 +1386,8 @@ impl KeptEdits {
         waiting: impl FnOnce(Goes) -> Vec<Command>,
     ) -> Handed {
         let given_up = self.given_up.take();
+        // A file that has changed is opened for the first time, and so is what it asks for (ADR 10064).
+        self.was_open &= same;
         self.coming_back = self.was_open.then(ComingBack::default);
         let around = self.around.take();
         let (why, view) = if std::mem::take(&mut self.embedded) {
@@ -2381,6 +2383,36 @@ mod tests {
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
         let _ = kept.opened(Shown::Another);
         assert!(kept.worker_died().lost, "nothing to send");
+    }
+
+    /// **What a file asks for as it opens again was asked for before, and what a file that has
+    /// changed on the disk asks for was not** (ISO 32000-2 §12.6.4, ADR 10064).
+    #[test]
+    fn only_the_same_file_has_asked_before() {
+        let opening = [
+            Event::Opened {
+                document: DOCUMENT,
+                pages: 1,
+            },
+            Event::OpenUri {
+                document: DOCUMENT,
+                uri: "https://example.org/".to_owned(),
+            },
+        ];
+        let [_, link] = &opening;
+        for same in [true, false] {
+            let mut kept = KeptEdits::default();
+            let _ = kept.answered(&opening, None);
+            assert!(!kept.withholds(link), "the first time");
+            let _ = kept.opened(Shown::ItsOwn);
+            let _ = kept.worker_died();
+            assert_eq!(kept.handed_again(same, |_| Vec::new()).same, same);
+            // A second worker that ends before the file is open leaves the question where it was.
+            let _ = kept.worker_died();
+            let _ = kept.handed_again(true, |_| Vec::new());
+            let _ = kept.answered(&opening, None);
+            assert_eq!(kept.withholds(link), same, "the same file: {same}");
+        }
     }
 
     /// **Past the bound nothing is kept, which is said once, as it is passed.**

@@ -118,6 +118,16 @@ impl Pages<'_> {
                  nothing: {annotations}"
             );
         }
+        let states = self.pages.iter().fold(0_usize, |sum, page| {
+            sum.saturating_add(page.states_emptied.len())
+        });
+        if states > 0 {
+            let _ = writeln!(
+                out,
+                "   Appearance states of theirs that no page shows, which held a fault and draw \
+                 nothing any more: {states}"
+            );
+        }
         let mut lines = 0_usize;
         for page in self.pages.iter().filter(|page| !page.missing.is_empty()) {
             lines = lines.saturating_add(1);

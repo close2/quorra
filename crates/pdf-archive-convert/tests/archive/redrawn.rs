@@ -946,6 +946,15 @@ fn the_conversions_that_look_for_a_font_and_the_pictures_inside_them_share_one_c
         "the document was decided {} times",
         conversion.decisions
     );
+    // The two pages with faults of their own show none of the fonts, so each is drawn once, and one
+    // of them once more with its annotation's marks. The first page is drawn as it was, and at most
+    // twice for each of the three times eight fonts are halved (ADR 10059).
+    assert!(
+        (3..=3 + 1 + 2 * 3).contains(&conversion.drawings),
+        "{} pictures were drawn in {} decisions",
+        conversion.drawings,
+        conversion.decisions
+    );
 }
 
 /// A page that stays a picture for a fault of its own has no font redrawn for it: nothing would

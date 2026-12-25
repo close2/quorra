@@ -1,6 +1,8 @@
 //! What the operator loop says about what it could not run: the report's entry points and the
 //! translation of a nested stream's damage into the words a form, a pattern or a glyph can use.
 
+use crate::content::font::{FontKey, FontOrigin};
+use crate::content::ledger::Undrawn;
 use crate::content::report::{DamagedStream, KeywordNote, Unsupported};
 
 use crate::content::Interpreter;
@@ -13,6 +15,31 @@ impl Interpreter<'_> {
     pub(in crate::content) fn note(&mut self, item: Unsupported) {
         self.notes_raised = self.notes_raised.saturating_add(1);
         self.unsupported.insert(item);
+    }
+
+    /// Tells the ledger, where a caller asked for one, that the page lacks marks of the font
+    /// `origin`, which its reports call `name`, for the reason `detail` words (ADR 10058).
+    ///
+    /// Beside [`Self::note`] and not instead of it: the page's report says what is unusual about a
+    /// font, and only some of that is a mark missing from the page.
+    pub(in crate::content) fn note_undrawn(
+        &self,
+        origin: &FontOrigin,
+        name: &str,
+        detail: impl FnOnce() -> String,
+    ) {
+        if let Some(ledger) = self.ledger {
+            ledger.borrow_mut().lacks(Undrawn {
+                font: match origin {
+                    FontOrigin::Keyed(FontKey::Referenced(id)) => Some(*id),
+                    FontOrigin::Keyed(FontKey::NullSubstitute)
+                    | FontOrigin::Stated(_)
+                    | FontOrigin::Unselected => None,
+                },
+                name: name.to_owned(),
+                detail: detail(),
+            });
+        }
     }
 
     /// Logs a repair of `class` made in the content stream being read, at its content site: the

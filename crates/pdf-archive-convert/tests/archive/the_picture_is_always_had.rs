@@ -136,6 +136,14 @@ fn a_page_three_metres_wide_is_kept_at_full_sharpness_in_pictures_that_meet_with
     for dpi in [7.0, 31.7, 72.0, 100.3] {
         let raster = drawn_at(&output, dpi);
         let first = &raster.data[..4];
+        // §8.6.4.3: each component is a share of the greatest there is, 255 here.
+        assert!(
+            first
+                .iter()
+                .zip([51_u8, 26, 102])
+                .all(|(drawn, stated)| drawn.abs_diff(stated) <= 1),
+            "the colour the content states, not paper: {first:?}"
+        );
         // The last column and row hold the page's own fraction of a pixel.
         let odd = raster
             .data
@@ -478,6 +486,356 @@ fn a_fault_inside_an_appearance_puts_the_annotations_marks_in_the_picture_and_th
     );
 }
 
+/// A CFF INDEX (Adobe Technical Note #5176 section 5) with offsets of four bytes.
+fn index(items: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = u16::try_from(items.len())
+        .expect("few items")
+        .to_be_bytes()
+        .to_vec();
+    if items.is_empty() {
+        return out;
+    }
+    out.push(4);
+    let mut offset = 1_u32;
+    out.extend(offset.to_be_bytes());
+    for item in items {
+        offset = offset.saturating_add(u32::try_from(item.len()).expect("a small item"));
+        out.extend(offset.to_be_bytes());
+    }
+    out.extend(items.concat());
+    out
+}
+
+/// A bare CFF of `.notdef`, `space`, `exclam` and `quotedbl` under the predefined `ISOAdobe`
+/// charset, both marks a triangle 500 units wide. `exclam` then calls ten levels of global
+/// subroutines, each calling the next `fan` times: at 3 it is drawn, at 5 it is past the operations
+/// this program's evaluator runs for one glyph (ADR 2572).
+fn two_triangles(fan: usize) -> Vec<u8> {
+    const LEVELS: u8 = 10;
+    let subroutines: Vec<Vec<u8>> = (1..=LEVELS)
+        .map(|next| {
+            // Technical Note #5177 section 4.7: the operand is 107 less than the subroutine's
+            // number, and a number `v` of one byte is `v + 139`; 29 is `callgsubr`, 11 `return`.
+            let calls = if next < LEVELS { fan } else { 0 };
+            let mut one = [next.saturating_add(32), 29].repeat(calls);
+            one.push(11);
+            one
+        })
+        .collect();
+    // `500 0 0 rmoveto 100 0 rlineto 0 100 rlineto`, whose first number is the width.
+    let triangle = [28, 1, 244, 139, 139, 21, 239, 139, 5, 139, 239, 5];
+    let glyphs = index(&[
+        vec![28, 1, 244, 14],
+        vec![28, 1, 244, 14],
+        [&triangle[..], &[32, 29, 14]].concat(),
+        [&triangle[..], &[14]].concat(),
+    ]);
+    let header = [vec![1, 0, 4, 4], index(&[b"Triangles".to_vec()])].concat();
+    let after = [index(&[]), index(&subroutines)].concat();
+    // The Top DICT: `CharStrings` (17) and `Private` (18), of no bytes, each offset five bytes long.
+    let top = |at: u32| {
+        let offset = |at: u32| [&[29][..], &at.to_be_bytes()[..]].concat();
+        index(&[[offset(at), vec![17], offset(0), offset(at), vec![18]].concat()])
+    };
+    let at: usize = [header.len(), top(0).len(), after.len()].iter().sum();
+    let top = top(u32::try_from(at).expect("a small program"));
+    [header, top, after, glyphs].concat()
+}
+
+/// A page showing two glyphs of an embedded font every row about fonts passes, and then an operator
+/// no standard defines.
+fn a_page_with_two_triangles(fan: usize) -> Vec<u8> {
+    let program = two_triangles(fan);
+    Conforming {
+        resources: "/Font << /F1 6 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"BT /F1 48 Tf 10 100 Td (!\") Tj ET 1 2 Frobnicate".to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Triangles /FirstChar 33 /LastChar 34 \
+             /Widths [500 500] /FontDescriptor 7 0 R /Encoding /WinAnsiEncoding >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Triangles /Flags 32 /FontBBox [0 0 500 100] \
+             /ItalicAngle 0 /Ascent 100 /Descent 0 /CapHeight 100 /StemV 80 /FontFile3 8 0 R >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream("/Subtype /Type1C", &program)],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// `at-least-a-scan` for a person who takes a picture of a page and not one that lacks a mark.
+fn without_an_incomplete_picture(target: Target) -> ArchivePlan {
+    let text = pdf_archive_convert::profiles::named("at-least-a-scan")
+        .expect("a shipped profile")
+        .text;
+    let line = "picture-incomplete = \"discard\"\n";
+    assert!(text.contains(line), "the profile answers it once");
+    let text = text.replace(line, "");
+    let config = pdf_archive_convert::Configuration::read(&text, target).expect("it reads");
+    ArchivePlan {
+        authorised: config.everywhere(),
+        stopped: config.stopped(target),
+        ..plan_from(&text, target)
+    }
+}
+
+#[test]
+fn a_glyph_the_picture_lacks_is_named_though_every_row_about_fonts_passed() {
+    // ADR 9980: what the picture does not show is a loss of its own, wherever it is asked.
+    let source = a_page_with_two_triangles(5);
+    let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+    let output = written(&report, output);
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    let pages = &conversion(&report).photographed;
+    assert_eq!(pages.len(), 1);
+    assert_eq!(pages[0].fonts, Vec::<String>::new(), "no font row failed");
+    let said = conversion(&report).render();
+    assert!(said.contains("picture-incomplete"), "{said}");
+    assert!(said.contains("font /F1: the evaluator refuses"), "{said}");
+    let history = String::from_utf8_lossy(&output).into_owned();
+    assert!(
+        history.contains("the evaluator refuses the outline"),
+        "the file's own history"
+    );
+
+    let (report, output) = convert_with_plan(&source, &without_an_incomplete_picture(TWO_B));
+    assert!(output.is_none(), "{}", conversion(&report).render());
+    let said = conversion(&report).render();
+    assert!(
+        said.contains("picture-incomplete"),
+        "the refusal says how: {said}"
+    );
+
+    // Both glyphs drawn: there is nothing to name, and nothing to ask.
+    let sound = a_page_with_two_triangles(3);
+    let (report, output) = convert_with_plan(&sound, &without_an_incomplete_picture(TWO_B));
+    written(&report, output);
+    assert_eq!(conversion(&report).photographed[0].missing, [""; 0]);
+}
+
+/// A page whose content is `content` in Helvetica as `/F1`, then an operator no standard defines.
+fn a_page_showing(content: &str) -> Vec<u8> {
+    Conforming {
+        resources: "/Font << /F1 6 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            format!("{content} 1 2 Frobnicate").into_bytes(),
+        )),
+        objects: vec![HELVETICA.to_owned()],
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+#[test]
+fn a_replacement_longer_than_one_code_may_stand_for_is_read_back_whole() {
+    // §9.10.3 gives the destination of one code at most 512 bytes, 256 units of UTF-16BE, and
+    // §14.9.4 sets no length to a replacement.
+    let words = (0..100).fold(String::new(), |words, word| words + &format!("w{word:02} "));
+    let words = words.trim_end();
+    let source = a_page_showing(&format!(
+        "/Span << /ActualText ({words}) >> BDC BT /F1 12 Tf 10 100 Td (x) Tj ET EMC"
+    ));
+    assert_eq!(read_back(&source), words);
+    for target in [TWO_B, Target::Two(Level::U), Target::Four(Flavour::Plain)] {
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let output = written(&report, output);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(read_back(&output), words, "{target}");
+    }
+}
+
+#[test]
+fn a_letter_that_is_a_drawing_is_read_back_where_the_file_says_which_letter_it_is() {
+    // §14.9.4: the replacement stands for "the content", and names an illuminated character as a case.
+    let source = a_page_showing(
+        "/Span << /ActualText (W) >> BDC 10 10 20 20 re f EMC BT /F1 12 Tf 40 10 Td (ord) Tj ET",
+    );
+    assert_eq!(read_back(&source), "Word");
+    for target in [TWO_B, Target::Two(Level::U)] {
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+        let output = written(&report, output);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(read_back(&output), "Word", "{target}");
+        let letter = &placed(&output)[0];
+        assert_eq!(letter.0, "W");
+        // The drawing is 20 units square at (10, 10), and a letter's box reaches below its foot.
+        let (left, foot) = (letter.1[0], letter.1[1]);
+        assert!((left - 10.0).abs() < 0.5, "{:?}", letter.1);
+        assert!((0.0..=10.5).contains(&foot), "{:?}", letter.1);
+    }
+}
+
+#[test]
+fn text_written_downwards_is_read_back_as_the_line_it_is() {
+    // §9.7.4.3: in vertical writing the glyphs of one line follow one another down the page.
+    let map = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap \
+               1 begincodespacerange <0000> <FFFF> endcodespacerange \
+               3 beginbfchar <0001> <7E26> <0002> <66F8> <0003> <304D> endbfchar \
+               endcmap end end";
+    let source = Conforming {
+        resources: "/Font << /F1 6 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"BT /F1 20 Tf 100 180 Td <000100020003> Tj 0 -70 Td <0001> Tj -40 70 Td <0002> Tj ET \
+              1 2 Frobnicate"
+                .to_vec(),
+        )),
+        objects: vec![
+            "<< /Type /Font /Subtype /Type0 /BaseFont /Upright-Identity-V /Encoding /Identity-V \
+             /DescendantFonts [7 0 R] /ToUnicode 9 0 R >>"
+                .to_owned(),
+            "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /Upright /CIDSystemInfo \
+             << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /DW 1000 \
+             /FontDescriptor 8 0 R >>"
+                .to_owned(),
+            "<< /Type /FontDescriptor /FontName /Upright /Flags 4 /FontBBox [0 -120 1000 880] \
+             /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 880 /StemV 80 >>"
+                .to_owned(),
+        ],
+        binary_objects: vec![stream("", map.as_bytes())],
+        ..Conforming::part_two()
+    }
+    .build();
+    let read = read_back(&source);
+    assert_eq!(
+        read.lines().next(),
+        Some("\u{7e26}\u{66f8}\u{304d} \u{7e26}")
+    );
+    assert_eq!(read.lines().count(), 2, "two columns are two lines");
+    let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+    let output = written(&report, output);
+    assert_eq!(conversion(&report).photographed.len(), 1);
+    assert_eq!(read_back(&output), read);
+    // Each character is over the ground it stood on.
+    for (one, other) in placed(&source).iter().zip(placed(&output)) {
+        assert_eq!(one.0, other.0);
+        let middle = |quad: &[f32; 8]| {
+            (
+                (quad[0] + quad[2] + quad[4] + quad[6]) / 4.0,
+                (quad[1] + quad[3] + quad[5] + quad[7]) / 4.0,
+            )
+        };
+        let (one, other) = (middle(&one.1), middle(&other.1));
+        assert!(
+            (one.0 - other.0).abs() < 0.5 && (one.1 - other.1).abs() < 0.5,
+            "{one:?} {other:?}"
+        );
+    }
+}
+
+#[test]
+fn text_the_page_does_not_show_is_not_written_under_its_picture() {
+    // §14.11.2: the crop box is "the region to which the contents of the page shall be clipped",
+    // and §8.5.4 paints nothing outside the clipping path.
+    let shown = "BT /F1 12 Tf 10 100 Td (Shown) Tj ET ";
+    let cut_away = [
+        (
+            "/CropBox [0 0 100 200]",
+            "BT /F1 12 Tf 150 100 Td (Cut) Tj ET",
+        ),
+        (
+            "",
+            "q 0 0 50 50 re W n BT /F1 12 Tf 150 100 Td (Cut) Tj ET Q",
+        ),
+    ];
+    for (page, cut) in cut_away {
+        let source = Conforming {
+            resources: "/Font << /F1 6 0 R >>".to_owned(),
+            page: page.to_owned(),
+            contents: Some((
+                String::new(),
+                format!("{shown} {cut} 1 2 Frobnicate").into_bytes(),
+            )),
+            objects: vec![HELVETICA.to_owned()],
+            ..Conforming::part_two()
+        }
+        .build();
+        assert!(read_back(&source).contains("Cut"));
+        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+        let output = written(&report, output);
+        assert_eq!(read_back(&output).trim(), "Shown", "{cut}");
+        let said = conversion(&report).render();
+        assert!(said.contains("does not show"), "the report says so: {said}");
+    }
+}
+
+/// A page with a check box that is off, whose appearance for that state is `off` and for the other
+/// `yes`.
+fn a_page_with_a_check_box(state: &str, off: &[u8], yes: &[u8]) -> Vec<u8> {
+    let form = |marks| {
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 20 20] /Resources << >>",
+            marks,
+        )
+    };
+    Conforming {
+        page: "/Annots [6 0 R]".to_owned(),
+        contents: Some((String::new(), b"0 0 5 5 re f".to_vec())),
+        objects: vec![format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /T (box) {state} /Rect [20 20 40 40] \
+                 /F 4 /AP << /N << /Off 7 0 R /Yes 8 0 R >> >> >>"
+        )],
+        binary_objects: vec![form(off), form(yes)],
+        catalog: "/AcroForm << /Fields [6 0 R] >>".to_owned(),
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// ISO 32000-2 section 12.5.5: a check box states an appearance for each of its states, and the page
+/// shows the one `/AS` names.
+/// Converts [`a_page_with_a_check_box`] to a file whose page is drawn as the source's, and says how
+/// many bytes of marks its states `/Off` and `/Yes` keep, and what is reported.
+fn the_states_kept(state: &str, off: &[u8], yes: &[u8]) -> (usize, usize, String) {
+    let source = a_page_with_a_check_box(state, off, yes);
+    let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+    let output = written(&report, output);
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    assert!(largest_difference(&drawn(&source), &drawn(&output)) <= 1);
+    let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+    let page = pdf_model::Pages::new(&document).get(0).expect("a page");
+    let annotations = document.get_key(&page.dict, "Annots");
+    let widget = document.resolve(&annotations.as_array().expect("the page lists it")[0]);
+    let appearance = document.get_key(widget.as_dict().expect("a dictionary"), "AP");
+    let states = document.get_key(appearance.as_dict().expect("a dictionary"), "N");
+    let marks = |state: &str| {
+        let stream = document.get_key(states.as_dict().expect("the states"), state);
+        let stream = stream.as_stream().expect("a stream").clone();
+        document
+            .decoded_stream_data(&stream)
+            .expect("it decodes")
+            .len()
+    };
+    let (off, yes) = (marks("Off"), marks("Yes"));
+    (off, yes, conversion(&report).render())
+}
+
+/// Marks no rule is against, and the same with an operator no standard defines.
+const SOUND: &[u8] = b"0 0 9 9 re f";
+/// The second.
+const FAULT: &[u8] = b"0 0 9 9 re f 3 Twirl";
+
+#[test]
+fn an_appearance_the_page_does_not_show_is_kept_where_it_is_sound_and_named_where_it_is_lost() {
+    let converted = |off, yes| the_states_kept("/V /Off /AS /Off", off, yes);
+    // The box as it is shown holds the fault: it is in the picture, and its tick still draws.
+    let (off, yes, report) = converted(FAULT, SOUND);
+    assert_eq!(off, 0);
+    assert!(yes > 0, "{report}");
+    assert!(!report.contains("draw nothing any more"), "{report}");
+    // The tick holds it: no picture shows that, so the report says which state is gone.
+    let (_, yes, report) = converted(SOUND, FAULT);
+    assert_eq!(yes, 0);
+    assert!(
+        report.contains("draw nothing any more: /Yes of the annotation at 6 0"),
+        "{report}"
+    );
+}
+
 #[test]
 fn a_profile_that_refuses_a_loss_refuses_every_picture() {
     for source in [
@@ -488,4 +846,86 @@ fn a_profile_that_refuses_a_loss_refuses_every_picture() {
         let (_, output) = convert_with_plan(&source, &shipped("refuse-any-loss", TWO_B));
         assert!(output.is_none());
     }
+}
+
+#[test]
+fn the_state_of_a_box_that_states_none_is_the_one_its_value_names() {
+    // Section 12.7.5.2.3: a check box's value "shall be used to select the appropriate appearance", so
+    // with no /AS the page shows /Yes (ADR 9798), and that is what the picture shows.
+    let converted = |off, yes| the_states_kept("/V /Yes", off, yes);
+    let (off, yes, report) = converted(SOUND, FAULT);
+    assert!(!report.contains("draw nothing any more"), "{report}");
+    assert_eq!(yes, 0, "it is in the picture");
+    assert!(off > 0, "and this one is not");
+    // The other state holds the fault: that one is lost, and the shown one is not painted twice.
+    let (off, yes, report) = converted(FAULT, SOUND);
+    assert!(
+        report.contains("draw nothing any more: /Off of the annotation at 6 0"),
+        "{report}"
+    );
+    assert_eq!((off, yes), (0, 0));
+}
+
+#[test]
+fn a_drawn_initial_after_a_heading_is_read_back_with_its_word() {
+    let source = a_page_showing(
+        "BT /F1 12 Tf 10 150 Td (Title) Tj ET /Span << /ActualText (W) >> BDC 10 -10 20 40 re f \
+         EMC BT /F1 12 Tf 35 20 Td (ord) Tj ET",
+    );
+    let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+    let output = written(&report, output);
+    let (letter, word) = (&placed(&output)[5], &placed(&output)[6]);
+    assert_eq!((letter.0.as_str(), word.0.as_str()), ("W", "o"));
+    // One line: the same foot and the same height, and the letter ends where its word begins.
+    assert!((letter.1[1] - word.1[1]).abs() < 0.5, "{letter:?} {word:?}");
+    assert!((letter.1[5] - word.1[5]).abs() < 0.5, "{letter:?} {word:?}");
+    assert!((letter.1[2] - word.1[0]).abs() < 0.5, "{letter:?} {word:?}");
+    assert_eq!(read_back(&output), "Title\nWord");
+}
+
+#[test]
+fn text_that_stands_for_what_was_not_drawn_is_not_said_to_be_clipped_away() {
+    // Section 14.9.4's replacement is all that is left of an image under a filter nobody knows, so it
+    // lies where the image would be.
+    let source = a_page_showing(
+        "/Span << /ActualText (seal) >> BDC q 30 0 0 20 50 60 cm BI /W 1 /H 1 /BPC 8 /CS /G \
+         /F /Nobodys ID x EI Q EMC",
+    );
+    let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", TWO_B));
+    let output = written(&report, output);
+    let said = conversion(&report).render();
+    assert!(!said.contains("clipped away"), "{said}");
+    assert!(said.contains("picture-incomplete"), "{said}");
+    assert_eq!(read_back(&output), "seal");
+    let seal = &placed(&output)[0];
+    assert!((seal.1[0] - 50.0).abs() < 0.5, "{seal:?}");
+    assert!((seal.1[5] - 80.0).abs() < 0.5, "{seal:?}");
+
+    // What a layer turned off holds is not on the page for a reason of its own (section 8.11.3.1), as
+    // hidden glyphs are not, and it is not counted.
+    let layered = Conforming {
+        resources: "/Font << /F1 6 0 R >> /Properties << /Away 7 0 R >>".to_owned(),
+        contents: Some((
+            String::new(),
+            b"/OC /Away BDC /Span << /ActualText (seal) >> BDC 50 60 30 20 re f EMC EMC \
+              1 2 Frobnicate"
+                .to_vec(),
+        )),
+        objects: vec![
+            HELVETICA.to_owned(),
+            "<< /Type /OCG /Name (Away) >>".to_owned(),
+        ],
+        catalog: "/OCProperties << /OCGs [7 0 R] /D << /Name (As shown) /Order [7 0 R] \
+                  /OFF [7 0 R] >> >>"
+            .to_owned(),
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, output) = convert_with_plan(&layered, &shipped("at-least-a-scan", TWO_B));
+    written(&report, output);
+    let page = &conversion(&report).photographed[0];
+    assert_eq!((page.unseen_characters, page.unplaced_characters), (0, 0));
+    assert!(!page.text_laid);
+    let named = page.text_layer_named();
+    assert!(!named.contains("lies invisible under"), "{named}");
 }

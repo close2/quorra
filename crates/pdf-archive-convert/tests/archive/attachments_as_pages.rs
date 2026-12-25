@@ -28,7 +28,7 @@ pub(super) fn a_document_holding(files: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 /// The same, with the page's content stream given.
-fn a_document_painting(files: &[(&str, &[u8])], contents: &[u8]) -> Vec<u8> {
+pub(super) fn a_document_painting(files: &[(&str, &[u8])], contents: &[u8]) -> Vec<u8> {
     let mut names = String::new();
     let mut binary = Vec::new();
     for (index, (name, data)) in files.iter().enumerate() {

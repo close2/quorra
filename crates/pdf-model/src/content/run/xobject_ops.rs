@@ -80,6 +80,7 @@ impl Interpreter<'_> {
                                 self.note(Unsupported::MalformedInlineImage {
                                     detail: format!("no /{key}, which Table 91 requires"),
                                 });
+                                self.image_left_out(state);
                             } else {
                                 // The stream is new at every `BI`, so `image::RasterCache` is
                                 // told to name it by its content: a hatching states the same
@@ -100,12 +101,13 @@ impl Interpreter<'_> {
                         Err(
                             error @ (InlineImageError::Malformed { .. }
                             | InlineImageError::Truncated),
-                        ) => self.note(Unsupported::MalformedInlineImage {
-                            detail: error.to_string(),
-                        }),
-                        Err(error) => self.note(Unsupported::Image {
-                            name: format!("<inline>: {error}"),
-                        }),
+                        ) => {
+                            self.note(Unsupported::MalformedInlineImage {
+                                detail: error.to_string(),
+                            });
+                            self.image_left_out(state);
+                        }
+                        Err(error) => self.image_refused("<inline>", &error, state),
                     }
                 }
             }

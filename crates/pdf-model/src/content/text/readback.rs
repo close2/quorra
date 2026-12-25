@@ -572,7 +572,7 @@ impl Interpreter<'_> {
     fn restate_replaced(&mut self, replacement: &Replacement<'_>, range: std::ops::Range<usize>) {
         let since = replacement.records;
         let nothing = range.start..range.start;
-        let has_item = !self.marking.is_empty();
+        let has_item = self.marking.iter().any(|open| open.item);
         for placed in self.text_layer.iter_mut().skip(since.text_layer) {
             #[cfg(test)]
             super::super::marked::tests::look_at(1);
@@ -654,6 +654,9 @@ impl Interpreter<'_> {
         }
         for object in &mut self.object_items {
             restate(&mut object.range);
+        }
+        if let Some(ledger) = self.ledger {
+            ledger.borrow_mut().each_range(restate);
         }
     }
 

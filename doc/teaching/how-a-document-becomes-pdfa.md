@@ -436,11 +436,14 @@ rebuilt document to decide over (ADR 9135).
    gives back each picture another row's made needless, the row on the most pages asked first. Each asking
    is a preparation of its own, so both are bounded, and the report names the rows that kept their pictures
    unasked (`MOST_GIVEN_BACK`, `MOST_TURNS`, ADR 9923). Each page
-   is drawn once and kept compressed (`crates/pdf-archive-convert/src/fonts/photographed/pictures.rs`),
-   a large one in several pictures that meet, and its text is laid under it, invisible
-   (`crates/pdf-archive-convert/src/fonts/photographed/text_layer.rs`, ADRs 9977, 9978, 9981). All these
-   decisions, and those of the search for fonts, draw on one count
-   (`crates/pdf-archive-convert/src/decisions.rs`, ADR 9983). A picture draws the marks of a forbidden
+   is drawn once for the whole conversion and kept compressed
+   (`crates/pdf-archive-convert/src/fonts/photographed/kept.rs`, ADR 10059), a large one in several pictures
+   that meet (`crates/pdf-archive-convert/src/fonts/photographed/pictures.rs`, ADR 9978), and its text is laid
+   under it, invisible, in the pieces the page shows
+   (`crates/pdf-archive-convert/src/fonts/photographed/pieces.rs` and `text_layer.rs`, ADRs 9981, 10061). All
+   these decisions, and those of the search for fonts, draw on one count
+   (`crates/pdf-archive-convert/src/decisions.rs`, ADR 9983), with one beside it for the PDFs embedded in the
+   document (ADRs 10062, 10070). A picture draws the marks of a forbidden
    annotation too where the page could not be kept without them, or where no appended page could be
    written to carry them (`marks_to_take_along`, ADR 9871). What was tried and why it did not answer
    goes into the report (`report.rs::Tried`, ADR 9870). A document no
@@ -568,9 +571,11 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854, ADR 9855, ADR 9869, ADR 9870, ADR 9871, ADR 9874, ADR 9923 and ADR 9924,
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854, ADR 9855, ADR 9869, ADR 9870, ADR 9871, ADR 9874, ADR 9923, ADR 9924,
 `crates/pdf-archive-convert/src/site_answers.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
-`crates/pdf-archive-convert/src/numbered.rs` and `crates/pdf-archive-convert/src/content_edits.rs`.
+`crates/pdf-archive-convert/src/numbered.rs`, `crates/pdf-archive-convert/src/content_edits.rs`,
+`crates/pdf-archive-convert/src/fonts/photographed/kept.rs`, `crates/pdf-archive-convert/src/fonts/photographed/pieces.rs`,
+`crates/pdf-archive-convert/src/decisions.rs`, ADR 10059, ADR 10061, ADR 10062 and ADR 10070.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a

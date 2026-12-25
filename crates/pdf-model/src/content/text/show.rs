@@ -6,6 +6,7 @@ use super::{Coverage, TextObject};
 use pdf_font::{Code, LoadedFont};
 use pdf_render::{ClipId, Transform};
 
+use crate::content::clipped::leaves_nothing_of;
 use crate::content::font::Font;
 use crate::content::overprint::FirstBullet;
 use crate::content::report::{Placed, Presence, Unsupported};
@@ -74,6 +75,9 @@ impl Interpreter<'_> {
     ) {
         self.survey_shown(bytes, state);
         let Some(font) = self.font_to_show(state) else {
+            if !bytes.is_empty() {
+                self.show_draws_nothing(state);
+            }
             return;
         };
 
@@ -156,13 +160,17 @@ impl Interpreter<'_> {
             self.count_stand_ins(&state.text, program, &codes);
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
-        self.note_assumed_text(&font, &codes, placed);
+        if self.ledger.is_some() {
+            self.note_assumed_text(&font, &codes, placed);
+            self.note_clipped_text(state.clip, placed);
+        }
     }
 
     /// Records, where the caller keeps a ledger, which of the codes just placed from `placed` on
     /// were read as characters this reader chose and the file does not state (ADR 10001).
     ///
     /// Asked once for a show string, after it, so that a page nobody writes down pays one test.
+    #[cold]
     fn note_assumed_text(&self, font: &Font, codes: &[Code], placed: usize) {
         let (Some(ledger), Font::Program(program)) = (self.ledger, font) else {
             return;
@@ -182,6 +190,46 @@ impl Interpreter<'_> {
                 && !program.stated_text(*code, &mut stated)
             {
                 ledger.borrow_mut().assumed(at);
+            }
+        }
+    }
+
+    /// Records, where the caller keeps a ledger, which of the codes just placed from `placed` on
+    /// have a box wholly outside `clip`, by its path and not by the rectangle around it (ADR 10061,
+    /// ADR 10067).
+    ///
+    /// Asked once for a show string, after it, as [`Self::note_assumed_text`] is. Both are cold, and
+    /// asked only where there is a ledger, because a page may show each of its glyphs by a string of
+    /// its own: asking inside them cost ISO 32000-2's page 101, drawn for a window, 169 thousand
+    /// instructions, a hundredth of its interpretation.
+    #[cold]
+    fn note_clipped_text(&mut self, clip: Option<ClipId>, placed: usize) {
+        let (Some(ledger), Some(clip)) = (self.ledger, clip) else {
+            return;
+        };
+        let region = self.clip_extent(clip);
+        for (at, one) in self.text_layer.iter().enumerate().skip(placed) {
+            let within = region.is_some_and(|region| {
+                let box_of = |along: usize| {
+                    let sides = one.quad.iter().skip(along).step_by(2).copied();
+                    (
+                        sides.clone().fold(f32::INFINITY, f32::min),
+                        sides.fold(f32::NEG_INFINITY, f32::max),
+                    )
+                };
+                let ((left, right), (low, high)) = (box_of(0), box_of(1));
+                left < region.max.x
+                    && right > region.min.x
+                    && low < region.max.y
+                    && high > region.min.y
+            });
+            // The rectangle first, since it settles all but the text near an edge that is not one.
+            if !within
+                || ledger
+                    .borrow_mut()
+                    .with_clip_steps(|steps| leaves_nothing_of(&self.list, clip, &one.quad, steps))
+            {
+                ledger.borrow_mut().clipped(at);
             }
         }
     }
@@ -757,6 +805,7 @@ impl Interpreter<'_> {
             // character; the rest is in `codes_without_a_character`.
             if read.is_some_and(Readback::names_a_mark) {
                 coverage.empty = coverage.empty.saturating_add(1);
+                coverage.described_empty = coverage.described_empty.saturating_add(1);
                 self.codes_reaching_a_blank_glyph =
                     self.codes_reaching_a_blank_glyph.saturating_add(1);
             }
@@ -890,9 +939,11 @@ impl Interpreter<'_> {
         let painting = GlyphPainting::read(3, self.is_hidden(), state, blank);
         let mut show = ShowString::begin(font, state, state, painting, self.text_of_a_show());
         let placed = self.text_layer.len();
+        let mut owes_marks = false;
         for &code in &codes {
             let start = self.text.len();
-            self.read_back(font, code, show.text_of, &mut show.pieces);
+            let read = self.read_back(font, code, show.text_of, &mut show.pieces);
+            owes_marks |= read != Some(Readback::Whitespace);
             let advance_em = font.advance(code);
             // §9.7.4.3's `w1` and position vector, read from `/W2` and `/DW2` like every other
             // metric here.
@@ -904,7 +955,32 @@ impl Interpreter<'_> {
             self.advance_past(&show, text, code, advance_em, program_metrics.0[1]);
         }
         self.append_reversed(&show.pieces, show.reversed_quads, show.vertical);
-        self.note_assumed_text(font, &codes, placed);
+        if self.ledger.is_some() {
+            self.note_assumed_text(font, &codes, placed);
+            self.note_clipped_text(state.clip, placed);
+        }
+        if owes_marks {
+            self.show_draws_nothing(state);
+        }
+    }
+
+    /// Tells the ledger that a show string which owed marks made none, because the font of the text
+    /// state is one this reader refused or no font at all (ADR 10058).
+    ///
+    /// Nothing is owed by text section 8.11 hides, by §9.3.6's modes 3 and 7, which paint nothing
+    /// whatever the font is, nor at a size of zero.
+    #[cold]
+    fn show_draws_nothing(&self, state: &GraphicsState) {
+        let text = &state.text;
+        if self.is_hidden() || matches!(text.render_mode, 3 | 7) || text.size == 0.0 {
+            return;
+        }
+        self.note_undrawn(&text.font_origin, &text.font_name, || {
+            let name = &text.font_name;
+            format!(
+                "text shown through font /{name}, which this reader could not load, is not drawn"
+            )
+        });
     }
 }
 /// A show string's constants and tallies: what §9.4.4's glyph loop carries from one code to the

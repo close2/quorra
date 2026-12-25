@@ -228,6 +228,12 @@ fn a_glyph_whose_instructions_fail_is_drawn_from_its_outline_and_named() {
         .map(|repair| repair.class.name)
         .collect();
     assert_eq!(logged, ["font/truetype-glyph-instructions-failed"]);
+    // It is drawn, so the report is a remark: the ledger holds nothing the page lacks.
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("the fixture has a page");
+    let (_, ledger) = pdf_model::content::interpret_ledgered(&document, &page);
+    assert!(ledger.undrawn().is_empty(), "{:?}", ledger.undrawn());
 }
 
 #[test]

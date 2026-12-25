@@ -1685,6 +1685,9 @@ pub struct Conversion {
     /// How many times the document was decided before its file was written, over everything it was
     /// tried as: with its pictures, with fewer of them, with its fonts redrawn (ADR 9983).
     pub decisions: usize,
+    /// How many pictures of pages were drawn for it, over all those decisions: one for each page,
+    /// unless the pictures together passed what one file is let hold (ADR 10059).
+    pub drawings: usize,
     /// What the source's encryption asserted about its reader, where the source carried one.
     ///
     /// **`doc/pdf-a-mitigations.md` section 2's `preserve` beside the `discard`**, and
@@ -1796,6 +1799,7 @@ impl Conversion {
             tried: Vec::new(),
             pictures_not_weighed: Vec::new(),
             decisions: 0,
+            drawings: 0,
             protection: None,
             recovered_structure: None,
             redrawn: crate::Redrawing::default(),
@@ -3542,6 +3546,24 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
         (
             "annotations_drawn_into_it".to_owned(),
             count(page.annotations_drawn),
+        ),
+        (
+            "appearance_states_that_draw_nothing_any_more".to_owned(),
+            Value::Array(
+                page.states_emptied
+                    .iter()
+                    .cloned()
+                    .map(Value::text)
+                    .collect(),
+            ),
+        ),
+        (
+            "characters_the_page_does_not_show".to_owned(),
+            count(page.unseen_characters),
+        ),
+        (
+            "characters_of_content_not_drawn_and_not_placed".to_owned(),
+            count(page.unplaced_characters),
         ),
         (
             "codes_without_a_character".to_owned(),

@@ -126,6 +126,9 @@ pub(super) struct Coverage {
     pub(super) unreached: u32,
     /// The first of them, for the page's report to name.
     pub(super) first_unreached: Option<pdf_font::UnreachedCode>,
+    /// How many of `empty` reached a glyph the program holds and describes as empty, though the file
+    /// names a character for the code: a mark no reader makes, and none this one failed to.
+    pub(super) described_empty: u32,
     /// How many of `empty` reached a glyph the program's repair could not draw — a CID-keyed
     /// CFF read against an empty Private DICT, whose glyph calls a local subroutine (ADR 0808).
     pub(super) lost: u32,

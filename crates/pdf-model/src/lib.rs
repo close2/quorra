@@ -115,7 +115,7 @@ pub mod xmp;
 
 /// A page's `/Annots` as every reader of a page's annotations reads it (ADR 3750), for the readers
 /// outside this crate.
-pub use annotation::{page_annots, shown_appearance};
+pub use annotation::{page_annots, shown_appearance, shown_state};
 pub use content::{
     FONT_BUDGET, FontCache, FontCacheReport, FormEntryRefusal, Interpretation, MAX_LIST_BYTES,
     RESIDENT_BYTES, RESIDENT_HEADROOM, ResidentLines, Unsupported, interpret,

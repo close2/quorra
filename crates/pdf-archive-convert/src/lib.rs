@@ -231,7 +231,6 @@ mod unreferenced;
 mod unshown_programs;
 mod xfdf;
 
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write as _;
 
@@ -639,17 +638,20 @@ pub fn convert(
         *policy,
         budget,
     )?;
-    let taken = Cell::new(0);
+    let spent = decisions::Spent::default();
+    let pictures = Pictures::default();
     let run = Run {
         plan,
         at: 0,
         documents: &documents,
         budget,
-        decisions: Decisions::over(&taken),
+        decisions: Decisions::over(&spent),
+        pictures: &pictures,
         redrawn: None,
     };
     let mut conversion = run_every_step(run, sinks, &mut report, Pass::Source)?;
-    conversion.decisions = taken.get();
+    conversion.decisions = spent.decisions();
+    conversion.drawings = pictures.drawings();
     warn_of_the_losses_taken(plan, &conversion, &mut report);
     Ok(Converted { report, conversion })
 }
@@ -691,6 +693,8 @@ struct Run<'a> {
     budget: &'a Budget,
     /// How many times the document may still be decided, counted over everything it is tried as.
     decisions: Decisions<'a>,
+    /// The pictures drawn so far, whatever the document was tried as (ADR 10059).
+    pictures: &'a Pictures,
     /// The source with fonts written from the outlines the window drew, converted in its place
     /// ([`redrawn::instead`], ADR 9901).
     redrawn: Option<&'a redrawn::Redrawn>,
@@ -793,9 +797,9 @@ fn run_pass(
         documents,
         budget,
         decisions,
+        pictures,
         redrawn,
     } = run;
-    let pictures = Pictures::default();
     let document = documents.get(at).ok_or(Refusal::NoSuchSource {
         at: plan.source,
         count: documents.len(),
@@ -863,6 +867,10 @@ fn run_pass(
     } else {
         input
     };
+    let pictures = pictures.for_a_pass(
+        redrawn.map(|redrawn| redrawn.at.clone()),
+        in_rounds && pass == Pass::Source,
+    );
     // `doc/rfc/0007` section 4.7's departures, decided over the *source*: a departure applies where
     // the requirement it names is failing and its predicate covers this document. A departure named
     // over a requirement the document meets is inert, and one whose predicate a file escapes leaves
@@ -1152,7 +1160,7 @@ fn run_pass(
         omit_identification,
         sinks,
         (pass, in_rounds),
-        (budget, decisions),
+        (budget, decisions, &pictures),
     )?;
     match written {
         Written::Refused(declined) => {
@@ -1664,7 +1672,8 @@ fn marks_to_take_along(
     // A row whose fault an appearance that stays holds is answered with that one's marks.
     let removed = removals.map_or_else(BTreeSet::new, |removals| removals.at.clone());
     let with_a_fault = fenced::staying::with_a_fault(document, input, &left, &removed);
-    let staying = with_a_fault.values().flatten().copied().collect();
+    let held = with_a_fault.values().flatten().copied();
+    let staying = fenced::staying::unshown(document, input, &left, held);
     for (page, held) in with_a_fault {
         shown.entry(page).or_default().extend(held);
     }
@@ -3131,7 +3140,7 @@ fn apply_the_decisions(
     omit_identification: bool,
     sinks: &dyn Sinks,
     (pass, in_rounds): (Pass, bool),
-    (budget, decisions): (&Budget, Decisions<'_>),
+    (budget, decisions, pictures): (&Budget, Decisions<'_>, &Pictures),
 ) -> Result<Written, Refusal> {
     // Asked here for a document whose header already conformed, which is every document that
     // reaches this line without a `FileHeader` decision.
@@ -3728,7 +3737,11 @@ fn apply_the_decisions(
             &bytes,
             input,
             Pass::Once,
-            (budget, decisions),
+            (
+                budget,
+                decisions,
+                &pictures.beside(&conversion.photographed),
+            ),
         )
         && stands_as_departed(&second.achieved, departed_ids, omit_identification)
     {
@@ -3760,7 +3773,11 @@ fn apply_the_decisions(
                     &bytes,
                     input,
                     Pass::Round,
-                    (budget, decisions),
+                    (
+                        budget,
+                        decisions,
+                        &pictures.beside(&conversion.photographed),
+                    ),
                 )
                 .map_err(|declined| {
                     declined.map_or_else(

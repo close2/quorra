@@ -6,15 +6,16 @@
 //! about it — and the types here are that nesting's state.
 
 use pdf_render::display_list::Command;
-use pdf_render::geom::{Rect, Transform};
+use pdf_render::geom::{Point, Rect, Transform};
 use pdf_render::paint::Color;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Object, ObjectId};
 
-use super::Interpreter;
+use super::ledger::Marks;
 use super::report::Unsupported;
+use super::{GraphicsState, Interpreter};
 use crate::transfer::Transfer;
 
 /// §14.9.4's replacement text, with the §7.9.2.2.2 languages its escapes state, each beside the
@@ -164,6 +165,13 @@ pub(super) struct OpenSequence {
     /// A high-water mark rather than a flag: a note raised anywhere between here and the `EMC`
     /// was raised *inside* this sequence, and one raised before it was not.
     notes_at_open: usize,
+    /// Whether it is a content item of the structure (§14.7.5), and not a sequence whose extent is
+    /// kept only because a ledger asks where its replacement's marks are.
+    pub(super) item: bool,
+    /// Whether a mark was made in it that its clip left nothing of.
+    clipped: bool,
+    /// Where the images lie that this reader could not draw, kept for a ledger alone.
+    refused: Option<Rect>,
 }
 
 /// What one marked-content sequence turned out to be, at its `EMC`.
@@ -186,6 +194,23 @@ pub(super) struct Closed {
     pub(super) drawn: Option<[f32; 4]>,
     /// Whether any content the sequence enclosed produced an [`super::report::Unsupported`].
     pub(super) enclosed_a_refusal: bool,
+    /// Whether a mark was made in it that its clip left nothing of.
+    clipped: bool,
+    /// Where the images lie that this reader could not draw, `[x0, y0, x1, y1]`.
+    refused: Option<[f32; 4]>,
+}
+
+impl Closed {
+    /// What the sequence's marks came to, for the text that stands for them.
+    pub(super) fn marks(&self) -> Marks {
+        match (self.drawn, self.refused) {
+            (Some(drawn), _) => Marks::Within(drawn),
+            (None, Some(place)) => Marks::Refused(Some(place)),
+            (None, None) if self.clipped => Marks::ClippedAway,
+            (None, None) if self.enclosed_a_refusal => Marks::Refused(None),
+            (None, None) => Marks::Nothing,
+        }
+    }
 }
 
 /// §14.9's three spoken-form entries as one section states them.
@@ -424,20 +449,23 @@ impl Interpreter<'_> {
     pub(super) fn draw(&mut self, command: Command) {
         if !self.marking.is_empty() {
             let bounds = command.device_bounds(Transform::IDENTITY);
-            let bounds = match (bounds, command.clip()) {
-                (Some(bounds), None) => Some(bounds),
+            let seen = match (bounds, command.clip()) {
                 (Some(bounds), Some(clip)) => self
                     .clip_extent(clip)
                     .and_then(|region| bounds.intersection(region)),
-                (None, _) => None,
+                (bounds, _) => bounds,
             };
-            if let Some(bounds) = bounds
+            if let Some(seen) = seen {
+                if let Some(slot) = self.marking.last_mut() {
+                    slot.extent = Some(match slot.extent {
+                        None => seen,
+                        Some(open) => open.union(seen),
+                    });
+                }
+            } else if bounds.is_some()
                 && let Some(slot) = self.marking.last_mut()
             {
-                slot.extent = Some(match slot.extent {
-                    None => bounds,
-                    Some(open) => open.union(bounds),
-                });
+                slot.clipped = true;
             }
         }
         self.list.push(command);
@@ -469,14 +497,25 @@ impl Interpreter<'_> {
         answer
     }
 
-    /// Opens a sequence's extent, where the sequence stated an `/MCID`.
-    pub(super) fn open_marking(&mut self, mcid: Option<i64>) {
-        if mcid.is_some() {
+    /// Opens a sequence's extent, where the sequence stated an `/MCID` or where a ledger is to say
+    /// where the marks a replacement stands for are ([`super::ledger::Replaced`]).
+    pub(super) fn open_marking(&mut self, mcid: Option<i64>, is_replaced: bool) {
+        let item = mcid.is_some();
+        if item || self.asks_where(is_replaced) {
             self.marking.push(OpenSequence {
                 extent: None,
                 notes_at_open: self.notes_raised,
+                item,
+                clipped: false,
+                refused: None,
             });
         }
+    }
+
+    /// Whether a ledger keeps where the marks of a sequence are, which it does where a replacement
+    /// stands for them.
+    const fn asks_where(&self, is_replaced: bool) -> bool {
+        self.ledger.is_some() && is_replaced
     }
 
     /// Closes it, and hands the enclosing sequence what this one enclosed.
@@ -489,9 +528,10 @@ impl Interpreter<'_> {
     /// The refusal travels the same way and needs no propagation of its own: an enclosing
     /// sequence opened *before* the inner one, so a note raised inside the inner one is already
     /// past the outer one's mark.
-    pub(super) fn close_marking(&mut self, mcid: Option<i64>) -> Option<Closed> {
-        mcid?;
-        self.close_extent()
+    pub(super) fn close_marking(&mut self, mcid: Option<i64>, is_replaced: bool) -> Option<Closed> {
+        (mcid.is_some() || self.asks_where(is_replaced))
+            .then(|| self.close_extent())
+            .flatten()
     }
 
     /// Opens the extent of a §14.7.5.3 object content item drawn by `Do`: a form or image
@@ -504,6 +544,9 @@ impl Interpreter<'_> {
         self.marking.push(OpenSequence {
             extent: None,
             notes_at_open: self.notes_raised,
+            item: true,
+            clipped: false,
+            refused: None,
         });
     }
 
@@ -515,20 +558,63 @@ impl Interpreter<'_> {
     /// Pops the innermost open extent, handing what it enclosed to the one around it.
     fn close_extent(&mut self) -> Option<Closed> {
         let mine = self.marking.pop()?;
-        if let Some(extent) = mine.extent
-            && let Some(slot) = self.marking.last_mut()
-        {
-            slot.extent = Some(match slot.extent {
-                None => extent,
-                Some(open) => open.union(extent),
-            });
+        if let Some(slot) = self.marking.last_mut() {
+            let both = |one: Option<Rect>, other: Option<Rect>| match (one, other) {
+                (Some(one), Some(other)) => Some(one.union(other)),
+                (one, other) => one.or(other),
+            };
+            slot.extent = both(slot.extent, mine.extent);
+            slot.refused = both(slot.refused, mine.refused);
+            slot.clipped |= mine.clipped;
         }
+        let sides = |rect: Rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y];
         Some(Closed {
-            drawn: mine
-                .extent
-                .map(|rect| [rect.min.x, rect.min.y, rect.max.x, rect.max.y]),
+            drawn: mine.extent.map(sides),
             enclosed_a_refusal: self.notes_raised > mine.notes_at_open,
+            clipped: mine.clipped,
+            refused: mine.refused.map(sides),
         })
+    }
+
+    /// Reports the image `name`, which this reader could not draw because of `error`, and keeps where
+    /// it lies.
+    #[cold]
+    pub(super) fn image_refused(
+        &mut self,
+        name: &str,
+        error: &dyn std::fmt::Display,
+        state: &GraphicsState,
+    ) {
+        self.note(Unsupported::Image {
+            name: format!("{name}: {error}"),
+        });
+        self.image_left_out(state);
+    }
+
+    /// Keeps, for a ledger, where an image lies that this reader could not draw: the unit square of
+    /// ISO 32000-2 section 8.9.5 under `state`, as the clip leaves it. The text that stands for the
+    /// image is all that is left of it, and this is where it stood (ADR 10066).
+    #[cold]
+    pub(super) fn image_left_out(&mut self, state: &GraphicsState) {
+        if self.ledger.is_none() || self.marking.is_empty() || self.is_hidden() {
+            return;
+        }
+        let whole =
+            Rect::from_corners(Point::new(0.0, 0.0), Point::new(1.0, 1.0)).mapped(state.transform);
+        let seen = match state.clip {
+            None => Some(whole),
+            Some(clip) => self
+                .clip_extent(clip)
+                .and_then(|region| whole.intersection(region)),
+        };
+        if let Some(slot) = self.marking.last_mut() {
+            match seen {
+                Some(seen) => {
+                    slot.refused = Some(slot.refused.map_or(seen, |open| open.union(seen)));
+                }
+                None => slot.clipped = true,
+            }
+        }
     }
 
     /// Whether the content being interpreted right now belongs to a hidden layer.

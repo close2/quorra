@@ -727,7 +727,7 @@ impl Interpreter<'_> {
         // recorded because no `EMC` reached it. Reported through the same operator note above,
         // which is the same defect said once.
         for section in &marked {
-            self.close_marking(section.mcid);
+            self.close_marking(section.mcid, section.records.is_some());
         }
     }
 }

@@ -30,6 +30,7 @@ impl Interpreter<'_> {
         // position, which the caller does whatever happens here. A key present with a value that
         // is no content stream is drawn the same way, and `glyph` records it as a repair.
         let Some(glyph) = font.glyph(self.document, code) else {
+            self.note_lost_to_damage(font, code, state);
             return;
         };
 
@@ -79,9 +80,11 @@ impl Interpreter<'_> {
             return;
         }
         let Some(data) = self.content_stream(&glyph, &detail) else {
-            self.note(Unsupported::Font {
-                detail: format!("Type 3 glyph for code {code} could not be decoded"),
+            let detail = format!("Type 3 glyph for code {code} could not be decoded");
+            self.note_undrawn(&state.text.font_origin, &state.text.font_name, || {
+                detail.clone()
             });
+            self.note(Unsupported::Font { detail });
             return;
         };
 
@@ -151,5 +154,27 @@ impl Interpreter<'_> {
         // inner one's end re-enabling colour for the rest of the outer.
         self.uncoloured = saved_uncoloured;
         self.shape_only_glyph = saved_shape_only;
+    }
+
+    /// Tells the ledger of a code whose glyph name `/CharProcs` stated no description for as far as
+    /// it can be read, where it stops being readable: a mark the file may well hold, and one this
+    /// page has not (ADR 10058). A name a whole `/CharProcs` leaves out paints nothing by §9.6.4 b)
+    /// and is no such mark.
+    #[cold]
+    fn note_lost_to_damage(
+        &self,
+        font: &crate::type3::Type3Font,
+        code: u32,
+        state: &GraphicsState,
+    ) {
+        let text = &state.text;
+        if let Some(damage) = font.char_procs_damage()
+            && let Some(name) = font.glyph_name(code)
+            && damage.undescribed.contains(name)
+        {
+            self.note_undrawn(&text.font_origin, &text.font_name, || {
+                damage.detail(&text.font_name)
+            });
+        }
     }
 }

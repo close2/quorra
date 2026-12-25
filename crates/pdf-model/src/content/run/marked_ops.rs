@@ -5,7 +5,8 @@ use super::operands::name_at;
 
 use pdf_syntax::{Dictionary, Name, Object};
 
-use crate::content::marked::{Accessible, Marked};
+use crate::content::ledger::{Marks, Replaced};
+use crate::content::marked::{Accessible, Closed, Marked};
 use crate::content::text::Replacement;
 
 use crate::content::reader::Operator;
@@ -130,7 +131,7 @@ impl Interpreter<'_> {
         if list.is_none() && matches!(operand, Some(Object::Name(_))) {
             self.say_repair(&crate::repair::PROPERTY_LIST_UNRESOLVED);
         }
-        self.open_marking(section.mcid);
+        self.open_marking(section.mcid, section.records.is_some());
         let reversed = section.reversed;
         marked.push(section);
         if hides {
@@ -251,6 +252,7 @@ impl Interpreter<'_> {
                 self.forget_replaced_elements(records);
             }
             let mut replacement_languages = Vec::new();
+            let mut replaced = None;
             // §14.9.4 substitutes a structure element's `/ActualText` for the whole of the
             // content the element encloses, so where the element owns several content items
             // the first one met carries the replacement and the rest are replaced by nothing
@@ -285,6 +287,7 @@ impl Interpreter<'_> {
                     open.starts_at = open.starts_at.min(replaced_from);
                 }
                 *replaced_ends_at = Some(self.text.len());
+                replaced = Some(replaced_from..self.text.len());
                 replacement_languages = language_runs(
                     replaced_from,
                     self.text.len(),
@@ -349,7 +352,15 @@ impl Interpreter<'_> {
             // §14.7.5.2's identifier over the same range, for the same reason and
             // after the same replacements: this is where a structure element's
             // content actually is in the readback.
-            let closed = self.close_marking(section.mcid);
+            let closed = self.close_marking(section.mcid, section.records.is_some());
+            if let Some(ledger) = self.ledger
+                && let Some(span) = replaced
+            {
+                ledger.borrow_mut().replaced_by(Replaced {
+                    span,
+                    marks: closed.as_ref().map_or(Marks::Nothing, Closed::marks),
+                });
+            }
             if let Some(mcid) = section.mcid
                 && let Some(closed) = closed
             {

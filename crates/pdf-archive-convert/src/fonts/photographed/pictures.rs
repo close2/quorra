@@ -1,5 +1,5 @@
-//! The pictures of the pages a conversion photographs: at which resolution, in how many parts, and
-//! drawn once.
+//! The pictures of the pages a conversion photographs: at which resolution and in how many parts.
+//! Which of them are kept, and how each is drawn once, is [`super::kept`]'s.
 //!
 //! # No count of pages, and no size of page, stops a picture
 //!
@@ -7,7 +7,7 @@
 //! page or a document (ADR 9977). A part holds at most [`MOST_OF_A_PART`] pixels; a page past that
 //! is drawn as several parts beside and above one another ([`parts`], ADR 9978). Only past what one
 //! file is let hold — [`MOST_OF_A_DOCUMENT`] pixels, or [`MOST_BYTES`] once compressed — is the
-//! resolution lowered, and then of the largest pages first ([`shares`], ADR 9979).
+//! resolution lowered, and then of the largest pages first ([`most_each`], ADR 9979).
 //!
 //! # Where two parts meet
 //!
@@ -20,9 +20,6 @@
 //! from the same marks, and the next one is painted over them: a choice of this converter's, which
 //! no clause asks for or forbids.
 
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
-
 use pdf_render::{Rasterizer as _, Size, TargetSpec, Transform};
 use pdf_syntax::SharedBytes;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -32,7 +29,7 @@ use render_cpu::CpuRasterizer;
 
 use super::super::super::COMPRESSION_LEVEL;
 use super::super::super::decision::Because;
-use super::{DOTS_PER_INCH, PAGE_NOT_DRAWN, PICTURES_TOO_LARGE};
+use super::{DOTS_PER_INCH, PAGE_NOT_DRAWN};
 
 /// The most pixels one part of a page's picture holds: some thirty-three million, which is a page
 /// of ISO 216's A3 at [`DOTS_PER_INCH`] with room to spare, 128 MiB while it is drawn.
@@ -53,31 +50,18 @@ const MOST_OF_A_PAGE: u64 = 1 << 32;
 
 /// The most pixels the pictures of one document are drawn to together: some two thousand Letter
 /// pages at [`DOTS_PER_INCH`], and a bound on the time a document of enormous pages can ask for.
-const MOST_OF_A_DOCUMENT: u64 = 1 << 34;
+pub(super) const MOST_OF_A_DOCUMENT: u64 = 1 << 34;
 
 /// The most bytes the pictures of one document take together once compressed.
 ///
 /// The output is held in memory while it is checked against its target, and a confined worker
 /// answers with a copy of it inside an address space of 4 GiB, so a larger file could be written
 /// by nobody.
-const MOST_BYTES: u64 = 512 << 20;
-
-/// How many times a document past [`MOST_BYTES`] is drawn again at a lower resolution. Each time
-/// takes at least a tenth of the pixels away and as many as the bytes said were too many.
-const MOST_REDRAWINGS: usize = 8;
+pub(super) const MOST_BYTES: u64 = 512 << 20;
 
 /// The longest side drawn, in pixels: the bound up to which an `f32` holds a pixel's centre
 /// ([`pdf_render::MAX_EXTENT`]'s own comment).
 const LONGEST_SIDE: f64 = 8_388_608.0;
-
-/// How large a document's pictures are let be.
-#[derive(Debug, Clone, Copy)]
-struct Bounds {
-    /// [`MOST_OF_A_DOCUMENT`].
-    pixels: u64,
-    /// [`MOST_BYTES`].
-    bytes: u64,
-}
 
 /// The resolution one page's picture is drawn at.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -92,6 +76,11 @@ impl Resolution {
     /// Device pixels to a unit of the display list's space, section 8.3.2.3's 72 to the inch.
     pub(super) fn scale(self) -> f32 {
         self.0 / 72.0
+    }
+
+    /// The resolution as something pictures are kept by: equal for the same resolution and no other.
+    pub(super) fn exactly(self) -> u32 {
+        self.0.to_bits()
     }
 
     /// The whole dots to the inch, zero for a page so large that there is not one.
@@ -111,7 +100,7 @@ impl Resolution {
         clippy::cast_precision_loss,
         reason = "a resolution between nothing and DOTS_PER_INCH, whose rounding is downwards"
     )]
-    fn within(page: Size, pixels: u64) -> Self {
+    pub(super) fn within(page: Size, pixels: u64) -> Self {
         let full = Self::full();
         let longest = f64::from(page.width.max(page.height)) * f64::from(full.scale());
         let stated = pixels_at(page, full);
@@ -131,14 +120,13 @@ impl Resolution {
     clippy::cast_sign_loss,
     reason = "a float cast saturates: NaN or a negative side is 0 and a huge one u64::MAX, which the bounds read"
 )]
-fn pixels_at(page: Size, resolution: Resolution) -> u64 {
+pub(super) fn pixels_at(page: Size, resolution: Resolution) -> u64 {
     let side = |side: f32| pdf_render::whole_pixels(side.abs(), resolution.scale()) as u64;
     side(page.width).saturating_mul(side(page.height))
 }
 
-/// Whether pages of these sizes together are drawn at [`DOTS_PER_INCH`], as far as their pixels
-/// decide it.
-pub(super) fn all_at_full(pages: impl Iterator<Item = Size>) -> bool {
+/// Whether pages of these sizes together are drawn at [`DOTS_PER_INCH`] in at most `pixels`.
+pub(super) fn all_at_full(pages: impl Iterator<Item = Size>, pixels: u64) -> bool {
     let mut together = 0_u64;
     for page in pages {
         if Resolution::within(page, MOST_OF_A_PAGE) != Resolution::full() {
@@ -146,35 +134,30 @@ pub(super) fn all_at_full(pages: impl Iterator<Item = Size>) -> bool {
         }
         together = together.saturating_add(pixels_at(page, Resolution::full()));
     }
-    together <= MOST_OF_A_DOCUMENT
+    together <= pixels
 }
 
-/// The resolution of each page, so that together they take at most `pixels`.
+/// The most pixels each page is given, so that together they take at most `pixels`.
 ///
 /// The largest pages are lowered first: every page is given the same number of pixels at most, the
 /// largest number at which they fit together, so a page that asks for fewer keeps its sharpness
 /// beside one that cannot.
-fn shares(pages: &[Size], pixels: u64) -> Vec<Resolution> {
+pub(super) fn most_each(pages: &[Size], pixels: u64) -> u64 {
     let mut asked: Vec<u64> = pages
         .iter()
         .map(|&page| pixels_at(page, Resolution::full()).min(MOST_OF_A_PAGE))
         .collect();
     asked.sort_unstable();
     let mut left = pixels;
-    let mut most = MOST_OF_A_PAGE;
     for (at, &page) in asked.iter().enumerate() {
         let rest = u64::try_from(asked.len().saturating_sub(at)).unwrap_or(u64::MAX);
         let share = left.checked_div(rest).unwrap_or(left);
         if page > share {
-            most = share;
-            break;
+            return share;
         }
         left = left.saturating_sub(page);
     }
-    pages
-        .iter()
-        .map(|&page| Resolution::within(page, most))
-        .collect()
+    MOST_OF_A_PAGE
 }
 
 /// One part of a page's picture.
@@ -230,7 +213,7 @@ pub(super) struct Picture {
     /// page has others.
     pub(super) parts: Vec<Part>,
     /// The bytes of the parts together.
-    bytes: u64,
+    pub(super) bytes: u64,
 }
 
 /// The parts a grid of `width` by `height` is drawn in: one, or squares of `side` that each repeat
@@ -354,172 +337,16 @@ fn one_part(
     }))
 }
 
-/// A page's picture is of its content and of the annotations it is drawn with.
-type Key = (usize, BTreeSet<ObjectId>);
-
-/// The pictures drawn so far for one document, each kept until the page is asked for at another
-/// resolution.
-///
-/// A document is decided many times over before it is written, each time with the pages its answers
-/// then photograph, and what a page looks like is the same every time. Drawing is the dear part,
-/// so it is done once (ADR 9977).
-#[derive(Debug, Default)]
-pub(in super::super::super) struct Pictures {
-    /// Each picture, by its page.
-    held: RefCell<BTreeMap<Key, Picture>>,
-}
-
-/// The most pixels of pages that wait to be drawn together: eight Letter pages.
-const MOST_WAITING: u64 = 1 << 26;
-
-/// Pages read and not yet drawn, because they are drawn beside one another.
-#[derive(Debug, Default)]
-pub(super) struct Waiting {
-    /// Each page and its marks.
-    pages: Vec<(Key, pdf_render::DisplayList)>,
-    /// The pixels they take.
-    pixels: u64,
-}
-
-impl Waiting {
-    /// Adds a page, and says whether they are to be drawn before another is read.
-    pub(super) fn with(&mut self, key: Key, list: pdf_render::DisplayList) -> bool {
-        let pixels = pixels_at(list.page_size, Resolution::full());
-        self.pixels = self.pixels.saturating_add(pixels);
-        self.pages.push((key, list));
-        self.pixels >= MOST_WAITING
-    }
-}
-
-/// One page to be drawn: which, how large, and the marks.
-pub(super) struct Asked<'a> {
-    /// The page (zero-based) and the annotations it is drawn with.
-    pub(super) key: Key,
-    /// Its size in the display list's units.
-    pub(super) size: Size,
-    /// Interprets the page again, for its marks.
-    pub(super) list: Box<dyn Fn() -> pdf_render::DisplayList + 'a>,
-}
-
-impl Pictures {
-    /// Whether the page `key` is held at [`DOTS_PER_INCH`].
-    pub(super) fn holds_at_full(&self, key: &Key) -> bool {
-        self.held
-            .borrow()
-            .get(key)
-            .is_some_and(|picture| picture.resolution == Resolution::full())
-    }
-
-    /// The pages of `waiting` drawn at [`DOTS_PER_INCH`], where [`all_at_full`] said they are, and
-    /// none left waiting.
-    ///
-    /// Beside one another, because a page of text is one part, which one thread draws and deflates:
-    /// one after another, three hundred pages took a second and more each.
-    pub(super) fn at_full(&self, waiting: &mut Waiting) -> Result<(), Because> {
-        let drawn: Vec<(Key, Result<Picture, Because>)> = std::mem::take(&mut waiting.pages)
-            .into_par_iter()
-            .map(|(key, list)| (key, drawn_whole(&list, Resolution::full())))
-            .collect();
-        waiting.pixels = 0;
-        for (key, picture) in drawn {
-            self.keep(&key, picture?);
-        }
-        Ok(())
-    }
-
-    /// The held picture of `key` at `resolution`, or the one `draw` makes.
-    fn one(
-        &self,
-        key: &Key,
-        resolution: Resolution,
-        draw: impl FnOnce() -> Result<Picture, Because>,
-    ) -> Result<Picture, Because> {
-        if let Some(picture) = self
-            .held
-            .borrow()
-            .get(key)
-            .filter(|picture| picture.resolution == resolution)
-        {
-            return Ok(picture.clone());
-        }
-        let picture = draw()?;
-        self.keep(key, picture.clone());
-        Ok(picture)
-    }
-
-    /// Holds `picture`, giving up the others where they would take more than one document's
-    /// pictures may: a page drawn with an annotation and without it is two pictures here.
-    fn keep(&self, key: &Key, picture: Picture) {
-        let mut held = self.held.borrow_mut();
-        held.remove(key);
-        let together = held
-            .values()
-            .map(|one| one.bytes)
-            .fold(picture.bytes, u64::saturating_add);
-        if together > MOST_BYTES {
-            held.clear();
-        }
-        held.insert(key.clone(), picture);
-    }
-
-    /// The picture of each page, at the resolutions at which they make one file.
-    pub(super) fn of(&self, pages: &[Asked<'_>]) -> Result<Vec<Picture>, Because> {
-        self.within(
-            pages,
-            Bounds {
-                pixels: MOST_OF_A_DOCUMENT,
-                bytes: MOST_BYTES,
-            },
-        )
-    }
-
-    /// [`Self::of`], under `bounds`.
-    fn within(&self, pages: &[Asked<'_>], bounds: Bounds) -> Result<Vec<Picture>, Because> {
-        let sizes: Vec<Size> = pages.iter().map(|page| page.size).collect();
-        let mut pixels = bounds.pixels;
-        for _ in 0..=MOST_REDRAWINGS {
-            let mut pictures = Vec::new();
-            let (mut bytes, mut painted) = (0_u64, 0_u64);
-            for (page, resolution) in pages.iter().zip(shares(&sizes, pixels)) {
-                let picture = self.one(&page.key, resolution, || {
-                    drawn_whole(&(page.list)(), resolution)
-                })?;
-                bytes = bytes.saturating_add(picture.bytes);
-                painted = painted.saturating_add(pixels_at(page.size, resolution));
-                if bytes <= bounds.bytes {
-                    pictures.push(picture);
-                } else {
-                    // The rest are drawn for their number of bytes alone.
-                    pictures.clear();
-                }
-            }
-            if bytes <= bounds.bytes {
-                return Ok(pictures);
-            }
-            pixels = fewer(pixels.min(painted), bytes, bounds.bytes);
-        }
-        Err(Because::NotBuiltYet(PICTURES_TOO_LARGE))
-    }
-}
-
 /// `list` drawn whole at `resolution`, in as many parts as that takes.
-fn drawn_whole(list: &pdf_render::DisplayList, resolution: Resolution) -> Result<Picture, Because> {
+pub(super) fn drawn_whole(
+    list: &pdf_render::DisplayList,
+    resolution: Resolution,
+) -> Result<Picture, Because> {
     drawn(list, resolution, |grid| {
         parts(grid, MOST_OF_A_PART, PART_SIDE, OVERLAP)
     })
 }
 
-/// The pixels to draw in place of `pixels`, which came to `bytes` where `most` are let: as many
-/// fewer as the bytes were too many, and a tenth again, because a smaller drawing of the same marks
-/// takes more bytes to the pixel.
-fn fewer(pixels: u64, bytes: u64, most: u64) -> u64 {
-    let share = u128::from(pixels)
-        .saturating_mul(u128::from(most))
-        .checked_div(u128::from(bytes))
-        .unwrap_or(0);
-    u64::try_from(share.saturating_mul(9) / 10).unwrap_or(pixels)
-}
-
 #[cfg(test)]
 #[path = "pictures_tests.rs"]
-mod tests;
+pub(super) mod tests;

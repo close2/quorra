@@ -718,7 +718,7 @@ pub(super) struct Provenance<'a> {
     /// The annotations those pictures may be drawn with, where neither step before the picture
     /// keeps their marks (ADR 9871).
     pub(super) along: Option<&'a super::fenced::TakenAlong>,
-    /// The pictures drawn so far, which every decision of this document shares (ADR 9977).
+    /// The pictures drawn so far, which every decision of this document shares (ADR 10059).
     pub(super) pictures: Option<&'a fonts::Pictures>,
 }
 

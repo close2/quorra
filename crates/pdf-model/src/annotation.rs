@@ -2012,6 +2012,15 @@ pub fn shown_appearance(
     }
 }
 
+/// The appearance state `annotation` shows on its page as `document` states it: its `/AS`, and for a
+/// button that leaves the entry out the state its field's value names, as [`shown_appearance`] has
+/// it. `None` where neither names one. Whether `/AP` defines the state is not asked.
+#[must_use]
+pub fn shown_state(document: &Document, annotation: &Dictionary) -> Option<Name> {
+    let view = crate::view::AnnotationView::default();
+    crate::appearance::appearance_state(document, annotation, view.value).map(Name::new)
+}
+
 /// The box a *stored* appearance's marks are written in, and §12.5.5's map from it to the page.
 ///
 /// `None` where the file states no stream for the state the annotation is showing, which is the

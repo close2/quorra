@@ -42,6 +42,7 @@
 use pdf_syntax::{Document, FileBytes};
 
 use super::decisions::Decisions;
+use super::fonts::Pictures;
 use super::report::Again;
 use super::{ArchivePlan, Conversion, Pass, Report, Run, hold_the_output_to_the_target, run_pass};
 use pdf_transform::Sinks;
@@ -141,7 +142,7 @@ pub(super) fn converted_again(
     first: &FileBytes,
     input: &pdf_archive::Report,
     pass: Pass,
-    (budget, decisions): (&pdf_transform::Budget, Decisions<'_>),
+    (budget, decisions, pictures): (&pdf_transform::Budget, Decisions<'_>, &Pictures),
 ) -> Result<Second, Option<pdf_transform::Declined>> {
     let document = Document::open_with_limits(first.clone(), budget.limits).map_err(|_| None)?;
     let sinks = pdf_transform::MemorySinks::new();
@@ -152,6 +153,7 @@ pub(super) fn converted_again(
         documents: std::slice::from_ref(&document),
         budget,
         decisions,
+        pictures,
         redrawn: None,
     };
     let conversion =
@@ -277,6 +279,7 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         pictures_not_weighed,
         // Counted over every pass together (`super::convert`).
         decisions: _,
+        drawings: _,
     } = second;
     fold_decided(
         &mut conversion.decided,

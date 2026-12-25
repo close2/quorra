@@ -10,7 +10,7 @@ use pdf_syntax::Document;
 use super::*;
 
 /// A page of `side` units covered in triangles of many colours, whose edges fall on no pixel.
-fn busy(side: f32) -> DisplayList {
+pub(in super::super) fn busy(side: f32) -> DisplayList {
     let mut list = DisplayList::new(Size::new(side, side));
     let mut state = 7_u32;
     let mut next = move || {
@@ -115,6 +115,15 @@ fn a_part_of_paper_alone_is_left_out_and_a_page_of_paper_is_not() {
     assert!(divided.parts.is_empty());
 }
 
+/// The resolution of each page where together they take at most `pixels`.
+fn shares(pages: &[Size], pixels: u64) -> Vec<Resolution> {
+    let most = most_each(pages, pixels);
+    pages
+        .iter()
+        .map(|&page| Resolution::within(page, most))
+        .collect()
+}
+
 #[test]
 fn the_largest_page_part_two_admits_is_drawn_at_full_resolution() {
     // ISO 19005-2 section 6.1.13: no side over 14 400 units.
@@ -141,58 +150,4 @@ fn a_page_with_no_whole_dot_to_the_inch_has_a_resolution() {
     let given = shares(&[page], MOST_OF_A_DOCUMENT);
     assert!(given[0].0 > 0.0);
     assert!(f64::from(page.width) * f64::from(given[0].scale()) <= LONGEST_SIDE);
-}
-
-#[test]
-fn a_document_past_its_bytes_is_drawn_again_at_less() {
-    let pages = || {
-        [0_usize, 1].map(|page| Asked {
-            key: (page, BTreeSet::new()),
-            size: Size::new(100.0, 100.0),
-            list: Box::new(|| busy(100.0)),
-        })
-    };
-    let pixels = MOST_OF_A_DOCUMENT;
-    let full = Pictures::default()
-        .within(
-            &pages(),
-            Bounds {
-                pixels,
-                bytes: u64::MAX,
-            },
-        )
-        .expect("nothing bounds it");
-    let bytes: u64 = full.iter().map(|picture| picture.bytes).sum();
-    let bounds = Bounds {
-        pixels,
-        bytes: bytes / 3,
-    };
-    let less = Pictures::default()
-        .within(&pages(), bounds)
-        .expect("it is drawn");
-    assert_eq!(less.len(), 2);
-    assert!(less.iter().map(|picture| picture.bytes).sum::<u64>() <= bounds.bytes);
-    for (full, less) in full.iter().zip(&less) {
-        assert_eq!(full.resolution, Resolution::full());
-        assert!((20..300).contains(&less.resolution.dots_per_inch()));
-    }
-    // Bytes nothing fits in are said to be too few rather than asked for without end.
-    assert!(
-        Pictures::default()
-            .within(&pages(), Bounds { pixels, bytes: 1 })
-            .is_err()
-    );
-}
-
-#[test]
-fn a_page_drawn_once_is_not_drawn_again() {
-    let held = Pictures::default();
-    let key = (0, BTreeSet::new());
-    let list = busy(50.0);
-    let mut waiting = Waiting::default();
-    assert!(!waiting.with(key.clone(), list));
-    held.at_full(&mut waiting).expect("it is drawn");
-    assert!(held.holds_at_full(&key));
-    let again = held.one(&key, Resolution::full(), || panic!("it is held"));
-    assert!(again.is_ok());
 }

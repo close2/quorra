@@ -4700,16 +4700,16 @@ impl Rewriter<'_> {
         true
     }
 
-    /// The appearance of an annotation whose marks are in its page's picture, written to draw
-    /// nothing (`super::fenced::staying`). Everything else the annotation states stays.
+    /// The appearance of an annotation whose marks are in its page's picture, the one shown written
+    /// to draw nothing (`super::fenced::staying`). Everything else the annotation states stays.
     fn emptied_appearance(&self, id: ObjectId, out: &mut Dictionary) -> bool {
         if !self.wants(Rewrite::SubstituteFontProgram) {
             return false;
         }
-        let Some((_, nothing)) = self
+        let Some((unshown, nothing)) = self
             .substitutes
             .and_then(|substitutes| substitutes.emptied.as_ref())
-            .filter(|(annotations, _)| annotations.contains(&id))
+            .and_then(|(annotations, nothing)| Some((annotations.get(&id)?, nothing)))
         else {
             return false;
         };
@@ -4717,7 +4717,7 @@ impl Rewriter<'_> {
         let Some(appearance) = appearance.as_dict() else {
             return false;
         };
-        let emptied = super::fenced::staying::emptied(self.document, appearance, *nothing);
+        let emptied = super::fenced::staying::emptied(self.document, appearance, *nothing, unshown);
         out.insert(Name::new(&b"AP"[..]), Object::Dictionary(emptied));
         true
     }

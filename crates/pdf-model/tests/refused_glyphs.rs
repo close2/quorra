@@ -260,3 +260,26 @@ fn a_glyph_the_evaluator_would_draw_wrong_is_drawn_as_notdef_and_named_with_its_
     );
     assert!(commands > 0);
 }
+
+/// What the page's ledger says no mark was made for.
+fn undrawn(document: &Document) -> Vec<String> {
+    let page = pdf_model::Pages::new(document)
+        .get(0)
+        .expect("the fixture has a page");
+    let (_, ledger) = pdf_model::content::interpret_ledgered(document, &page);
+    ledger
+        .undrawn()
+        .iter()
+        .map(|text| format!("{} {:?}: {}", text.name, text.font, text.detail))
+        .collect()
+}
+
+#[test]
+fn the_ledger_holds_a_glyph_that_was_not_drawn_and_no_other() {
+    // ISO 32000-2 section 9.4.3 has a string's glyphs painted, so a mark is owed for the one refused.
+    let missing = undrawn(&page(5));
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(missing[0].starts_with("F1 Some("), "{missing:?}");
+    assert!(missing[0].contains("glyph 2"), "{missing:?}");
+    assert_eq!(undrawn(&page(3)), [""; 0]);
+}

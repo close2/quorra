@@ -744,8 +744,11 @@ pub(super) struct Substitutes {
     /// of the output lists (`super::fenced::TakenAlong`).
     pub(super) along: BTreeSet<ObjectId>,
     /// Those of `along` that stay on their page, and the form that draws nothing each is given for
-    /// its appearance (`super::fenced::staying`).
-    pub(super) emptied: Option<(BTreeSet<ObjectId>, ObjectId)>,
+    /// the appearance shown (`super::fenced::staying`).
+    pub(super) emptied: Option<(
+        BTreeMap<ObjectId, super::fenced::staying::Unshown>,
+        ObjectId,
+    )>,
     /// The font objects this conversion itself added, which `gains` writes whole into `written`
     /// where it would otherwise restate an object of the source (`doc/adr/2522`).
     added_fonts: BTreeSet<ObjectId>,

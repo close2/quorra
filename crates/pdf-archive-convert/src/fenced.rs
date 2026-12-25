@@ -237,7 +237,7 @@ pub(super) struct Fenced {
     /// ([`TakenAlong`]).
     pub(super) along: BTreeMap<usize, BTreeSet<ObjectId>>,
     /// [`TakenAlong::staying`].
-    pub(super) staying: BTreeSet<ObjectId>,
+    pub(super) staying: BTreeMap<ObjectId, staying::Unshown>,
     /// The rows of [`TakenAlong::of_the_marks`] the pictures answer.
     pub(super) of_the_marks: BTreeSet<&'static str>,
 }
@@ -275,8 +275,9 @@ pub(super) struct TakenAlong {
     /// Each page's (zero-based) annotations no annotation that stays lies under, so that drawing
     /// them into the picture keeps what the window painted over what.
     pub(super) shown: BTreeMap<usize, BTreeSet<ObjectId>>,
-    /// Those of [`Self::shown`] the output keeps, each with an appearance that draws nothing.
-    pub(super) staying: BTreeSet<ObjectId>,
+    /// Those of [`Self::shown`] the output keeps, each with what becomes of the appearances its page
+    /// does not show; the one it does draws nothing.
+    pub(super) staying: BTreeMap<ObjectId, staying::Unshown>,
     /// Those of [`Self::shown`] whose marks were to go onto an appended page none could be written
     /// as, each with its page and the row that asked for it. An annotation the picture leaves out is
     /// not here: a page kept as a picture for it would lose its text and its marks both (ADR 9946).

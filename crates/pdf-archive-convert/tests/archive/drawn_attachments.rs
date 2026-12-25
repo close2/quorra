@@ -6,8 +6,9 @@
 //! converter and its pages imported, each image one page at one unit per sample, and the device
 //! colour both paint in licensed by the archive's own output intent.
 
-use super::attachments_as_pages::{a_document_holding, pages_of};
+use super::attachments_as_pages::{a_document_holding, a_document_painting, pages_of};
 use super::*;
+use crate::annotation_flags::shipped;
 use pdf_archive_convert::AttachmentAnswer;
 
 /// The row the tests answer the site with, at the part's own identifier.
@@ -359,4 +360,42 @@ fn an_annotation_a_file_hides_is_left_off_its_appended_page() {
         !paints("0.5 0 0.5 rg"),
         "the hidden annotation's marks did not"
     );
+}
+
+/// The files a document carries take none of the decisions its own pages are answered by (ADR
+/// 10062): with three PDFs that each need their page kept as a picture, it is decided as often as
+/// with none.
+#[test]
+fn embedded_files_take_none_of_the_documents_own_decisions() {
+    // An image under a filter nobody knows, so that the page can only be kept as its picture.
+    let faulty = |files: &[(&str, &[u8])]| {
+        a_document_painting(
+            files,
+            b"1 0 0 rg 10 10 50 50 re f \
+              q 9 0 0 9 0 0 cm BI /W 2 /H 2 /CS /G /BPC 8 /F /Frobnicate ID abcd EI Q",
+        )
+    };
+    let target = Target::Two(Level::B);
+    // Each a different file, so that none is found converted before.
+    let inner = [
+        faulty(&[]),
+        faulty(&[("one.txt", b"one")]),
+        faulty(&[("two.txt", b"two")]),
+    ];
+    let files: Vec<(&str, &[u8])> = ["a.pdf", "b.pdf", "c.pdf"]
+        .into_iter()
+        .zip(inner.iter().map(Vec::as_slice))
+        .collect();
+    let decided = |source: &[u8]| {
+        let (report, output) = convert_with_plan(source, &shipped("at-least-a-scan", target));
+        let conversion = conversion(&report);
+        assert!(output.is_some(), "{}", conversion.render());
+        assert_eq!(conversion.photographed.len(), 1, "{}", conversion.render());
+        (conversion.decisions, conversion.attachments.len())
+    };
+    let (alone, _) = decided(&faulty(&[]));
+    let (with_files, attachments) = decided(&faulty(&files));
+    assert_eq!(attachments, 3);
+    // The row of the embedded files is one more to weigh the picture beside, never one per file.
+    assert!(with_files <= alone + 1, "{with_files} against {alone}");
 }

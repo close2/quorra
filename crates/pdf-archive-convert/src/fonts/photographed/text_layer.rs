@@ -5,8 +5,9 @@
 //! The producer's own characters, as ISO 32000-2 section 9.10.2 and section 14.9.4 have a reader
 //! extract them, each at the place its glyph stood on the page. Nothing is recognised in the
 //! picture and nothing is guessed: a code that names no character is left out and counted, and so is
-//! one whose character is this reader's own assumption and no statement of the file's (ADR 10001). Text
-//! section 8.11 hides is left out too, because the picture does not show it either.
+//! one whose character is this reader's own assumption and no statement of the file's (ADR 10001).
+//! Text the picture does not show is left out too. Which pieces the text is laid in and the box of
+//! each are [`super::pieces`]'s.
 //!
 //! # In which font
 //!
@@ -18,10 +19,11 @@
 //! text is shown in mode 3 too, the mode section 9.3.6 has for text that makes no mark, which is
 //! how other tools tell such a layer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use pdf_model::content::{Interpretation, Presence};
+use pdf_model::content::Interpretation;
+use pdf_model::content::ledger::Ledger;
 use pdf_render::{Point, Transform};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
@@ -29,16 +31,16 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use super::super::super::decision::Because;
 use super::super::super::prepare::Spare;
 use super::super::super::to_unicode;
-use super::NO_SPARE_OBJECT;
+use super::{NO_SPARE_OBJECT, pieces};
 
 /// The em of the fonts written, section 9.6.4's glyph space to the unit of text space.
 const EM: f32 = 1000.0;
 
-/// How far under the baseline a glyph's box reaches, in the em. The box of a glyph is as tall as
+/// How far under the baseline a glyph's box reaches, in ems. The box of a glyph is as tall as
 /// its font's ascent and descent together (`pdf_model::content::Placed::quad`), which the em here is
 /// taken to be; where in it the baseline runs is not known any more, and a quarter is where Latin
 /// type puts it.
-const DESCENT: f32 = 250.0;
+pub(super) const RAISED: f32 = 0.25;
 
 /// The widest glyph written, in the em: an advance past it is a tabulation, not a glyph.
 const WIDEST: f32 = 100_000.0;
@@ -70,6 +72,10 @@ pub(super) struct Layer {
     pub(super) fonts: Dictionary,
     /// How many of the page's codes name no character and are not in it.
     pub(super) unnamed: usize,
+    /// How many characters of the page's text it does not show, so that they are not in it.
+    pub(super) unseen: usize,
+    /// How many characters stand for content this reader could not draw and could not place.
+    pub(super) unplaced: usize,
 }
 
 /// One character code of the page as it is laid.
@@ -132,54 +138,41 @@ impl Fonts {
     }
 
     /// The layer of the page `read` was interpreted from, `into_user` taking the display list's
-    /// space to the default user space of the page's content, and `assumed` its entries whose text
-    /// this reader chose.
+    /// space to the default user space of the page's content, and `ledger` that interpretation's.
     pub(super) fn layer(
         &mut self,
         document: &Document,
         spare: &mut Spare,
-        (read, assumed): (&Interpretation, &BTreeSet<usize>),
+        (read, ledger): (&Interpretation, &Ledger),
         into_user: Transform,
     ) -> Result<Layer, Because> {
+        let pieces = pieces::of_page(read, ledger);
         let mut layer = Layer {
             unnamed: read.codes_without_a_character.total(),
+            unseen: pieces.unseen,
+            unplaced: pieces.unplaced,
             ..Layer::default()
         };
         let mut laid = Vec::new();
-        let mut laid_before = None;
-        for (at, placed) in read.text_layer.iter().enumerate() {
-            if placed.presence != Presence::Shown {
-                continue;
-            }
-            let text = read.text.get(placed.span.clone()).unwrap_or_default();
-            if text.is_empty() {
-                continue;
-            }
-            // Section 14.9.4's replacement is what every glyph under it reads back as, whole, so it
-            // is laid once, over the glyphs of the line its first one stands on.
-            if laid_before.as_ref() == Some(&placed.span) {
-                continue;
-            }
-            laid_before = Some(placed.span.clone());
-            let alike = read.text_layer.get(at..).unwrap_or_default();
-            let alike = alike.iter().take_while(|one| one.span == placed.span);
-            let quad = over_one_line(placed.quad, alike.map(|one| one.quad));
+        for piece in &pieces.shown {
             // A character this reader chose for itself is not the file's to state (ADR 10001).
-            if !is_usable(text) || assumed.contains(&at) {
+            if !is_usable(piece.text) || piece.assumed {
                 layer.unnamed = layer.unnamed.saturating_add(1);
                 continue;
             }
-            let Some((width, across, up, origin)) = box_of(quad, into_user) else {
-                layer.unnamed = layer.unnamed.saturating_add(1);
-                continue;
-            };
-            laid.push(Laid {
-                glyph: self.code(document, spare, (text.to_owned(), width))?,
-                width,
-                across,
-                up,
-                origin,
-            });
+            for (text, quad) in pieces::in_codes(piece) {
+                let Some((width, across, up, origin)) = box_of(quad, into_user) else {
+                    layer.unnamed = layer.unnamed.saturating_add(1);
+                    continue;
+                };
+                laid.push(Laid {
+                    glyph: self.code(document, spare, (text.to_owned(), width))?,
+                    width,
+                    across,
+                    up,
+                    origin,
+                });
+            }
         }
         if laid.is_empty() {
             return Ok(layer);
@@ -328,28 +321,6 @@ fn resource(font: usize) -> String {
     format!("Text{font}")
 }
 
-/// `first` drawn out along its own baseline to the last of `alike` that stands on it.
-fn over_one_line(first: [f32; 8], alike: impl Iterator<Item = [f32; 8]>) -> [f32; 8] {
-    let mut over = first;
-    let (up, low) = (
-        (first[6] - first[0], first[7] - first[1]),
-        (first[0], first[1]),
-    );
-    let em = up.0.hypot(up.1);
-    for one in alike {
-        // How far the end of its box is from the first one's lower edge, across the baseline.
-        let to = (one[2] - low.0, one[3] - low.1);
-        let across = (to.0 * up.0 + to.1 * up.1).abs();
-        if !(em > 0.0 && across <= em * em * 0.01) {
-            break;
-        }
-        for (over, one) in over[2..6].iter_mut().zip(&one[2..6]) {
-            *over = *one;
-        }
-    }
-    over
-}
-
 /// A glyph's width in the em, the em's two directions and its origin, from the box its glyph has on
 /// the page (`pdf_model::content::Placed::quad`), or `None` where the box is no area a glyph has.
 fn box_of(quad: [f32; 8], into_user: Transform) -> Option<(u32, Point, Point, Point)> {
@@ -359,8 +330,7 @@ fn box_of(quad: [f32; 8], into_user: Transform) -> Option<(u32, Point, Point, Po
     let advance = Point::new(ahead.x - low.x, ahead.y - low.y);
     let em = up.x.hypot(up.y);
     let length = advance.x.hypot(advance.y);
-    let raised = DESCENT / EM;
-    let origin = Point::new(low.x + up.x * raised, low.y + up.y * raised);
+    let origin = Point::new(low.x + up.x * RAISED, low.y + up.y * RAISED);
     let width = (length / em * EM).round();
     if !(em > 0.0 && origin.x.is_finite() && origin.y.is_finite() && width <= WIDEST) {
         return None;

@@ -38,6 +38,7 @@ mod panose;
 mod pdf_ua_vertical_metrics;
 mod refused_font_metrics;
 mod refused_glyphs;
+mod replaced_text_ledger;
 mod selection_geometry;
 mod silent_fonts;
 mod simple_font_standard_fill_spec_audit;

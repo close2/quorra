@@ -47,17 +47,17 @@ impl FontAccounts {
             .coverage
     }
 
-    /// Every account with the name its report uses, in the order of the names.
+    /// Every account with its font and the name its report uses, in the order of the names.
     ///
     /// Two fonts under one name keep the order of their objects, and two stated directly that of
     /// their digests, so that the page's reports come in an order the file alone decides.
-    pub(in crate::content) fn into_named(self) -> Vec<(String, Coverage)> {
-        let mut named: Vec<(String, Coverage)> = self
+    pub(in crate::content) fn into_named(self) -> Vec<(FontOrigin, String, Coverage)> {
+        let mut named: Vec<(FontOrigin, String, Coverage)> = self
             .0
-            .into_values()
-            .map(|account| (account.name, account.coverage))
+            .into_iter()
+            .map(|(origin, account)| (origin, account.name, account.coverage))
             .collect();
-        named.sort_by(|(one, _), (other, _)| one.cmp(other));
+        named.sort_by(|(_, one, _), (_, other, _)| one.cmp(other));
         named
     }
 }
@@ -69,6 +69,7 @@ impl Coverage {
         self.empty = self.empty.saturating_add(counted.empty);
         self.uncovered = self.uncovered.saturating_add(counted.uncovered);
         self.unreached = self.unreached.saturating_add(counted.unreached);
+        self.described_empty = self.described_empty.saturating_add(counted.described_empty);
         self.lost = self.lost.saturating_add(counted.lost);
         self.refused = self.refused.saturating_add(counted.refused);
         self.both_flags |= counted.both_flags;
@@ -144,7 +145,7 @@ pub(in crate::content) mod tests {
         accounts
             .into_named()
             .into_iter()
-            .map(|(name, coverage)| (name, coverage.drawn, coverage.empty))
+            .map(|(_, name, coverage)| (name, coverage.drawn, coverage.empty))
             .collect()
     }
 

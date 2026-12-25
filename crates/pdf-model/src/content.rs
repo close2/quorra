@@ -46,6 +46,7 @@ use transparency::{PagePress, Readings, page_blending_space, page_cmyk_group, pa
 pub(crate) use ext_gstate::resources_blend;
 
 mod annotations;
+mod clipped;
 mod colour;
 mod colour_marks;
 mod content_index;
@@ -1715,6 +1716,11 @@ impl<'a> Interpreter<'a> {
         references: &'a Supply,
         ledger: Option<&'a std::cell::RefCell<Ledger>>,
     ) -> Self {
+        // Every run of the page writes the whole of its text, a page composited in a press twice,
+        // so what a run before this one recorded of the text goes with that run's (ADR 10066).
+        if let Some(ledger) = ledger {
+            ledger.borrow_mut().begin_run();
+        }
         let size = displayed_size(page);
         // A subtractive run's spot colourants are the run's too; `interpret_into` states them for
         // a run compositing in anything else (ADR 1329).
@@ -2641,17 +2647,7 @@ fn report_unhinted_glyphs(document: &Document, interpreter: &mut Interpreter<'_>
 /// Says, per font the page showed text through, what its glyph coverage found: glyphs a repair
 /// or the evaluator could not draw, and a font that drew nothing.
 fn report_glyph_coverage(interpreter: &mut Interpreter<'_>) {
-    // A font that drew *nothing* of what it was asked to show. Two ways to get there and one
-    // condition: §9.10.2 gave the codes characters and the substitute face has none of them,
-    // or the program — embedded or not — answers every code with no outline. Reported per font
-    // and only where the count of glyphs drawn through it is zero, which is what keeps a space
-    // and a deliberate `.notdef` from being news; see `Interpreter::glyph_coverage`.
-    //
-    // A report is only as wide as the count it fires on (trap 11): `Coverage::empty` is raised
-    // for a code that reached no glyph whether or not §9.10.2 could also *name* it, because a
-    // font whose codes reach no glyph *and* no character otherwise draws a blank page with
-    // nothing to report it. `text.rs` divides that branch on the glyph (ADR 0520).
-    for (name, coverage) in std::mem::take(&mut interpreter.glyph_coverage).into_named() {
+    for (origin, name, coverage) in std::mem::take(&mut interpreter.glyph_coverage).into_named() {
         // The one kind of empty outline with a known reason: a glyph the program's repair could
         // not supply (ADR 0808). Said whether or not the font drew anything else, because a
         // page that shows such a glyph is short of it either way, and said once per font with
@@ -2660,13 +2656,15 @@ fn report_glyph_coverage(interpreter: &mut Interpreter<'_>) {
         if coverage.lost > 0
             && let Some(shortfall) = &coverage.shortfall
         {
-            interpreter.note(Unsupported::Font {
-                detail: format!(
+            say_undrawn(
+                interpreter,
+                (&origin, &name),
+                format!(
                     "font /{name}: {shortfall}; {} of the code(s) the page shows through it \
                      reach such a glyph",
                     coverage.lost
                 ),
-            });
+            );
         }
         // A glyph the evaluator refused to run, said on the same terms as the repair's: whatever
         // else the font drew, with the first such glyph named and the evaluator's own reason
@@ -2674,27 +2672,31 @@ fn report_glyph_coverage(interpreter: &mut Interpreter<'_>) {
         if coverage.refused > 0
             && let Some(refusal) = &coverage.refusal
         {
-            interpreter.note(Unsupported::Font {
-                detail: format!(
+            say_undrawn(
+                interpreter,
+                (&origin, &name),
+                format!(
                     "font /{name}: the evaluator refuses the outline of glyph {} ({}), and {} of \
                      the code(s) the page shows through it reach a refused glyph and are not \
                      drawn",
                     refusal.glyph, refusal.reason, coverage.refused
                 ),
-            });
+            );
         }
         // A glyph refused before the evaluator ran, because its charstring reaches a construction
         // the evaluator draws wrong, and drawn as `.notdef`: said with the defect and its draft
         // (A1264, ADR 4027).
         if let Some(stand_in) = &coverage.stand_in {
             let refused = &stand_in.first;
-            interpreter.note(Unsupported::Font {
-                detail: format!(
+            say_undrawn(
+                interpreter,
+                (&origin, &name),
+                format!(
                     "font /{name}: glyph {} is refused: {}; {} of the code(s) the page shows \
                      through it draw .notdef in place of such a glyph",
                     refused.glyph, refused.reason, stand_in.codes
                 ),
-            });
+            );
         }
         // A substituted font's codes that what the file states takes to no glyph, said whatever
         // else the font drew: the font's own report says it is drawn from a substitute, and for
@@ -2711,60 +2713,111 @@ fn report_glyph_coverage(interpreter: &mut Interpreter<'_>) {
                     "is given no glyph name by the font's encoding (§9.6.5.1)".to_owned()
                 }
             };
-            interpreter.note(Unsupported::Font {
-                detail: format!(
+            say_undrawn(
+                interpreter,
+                (&origin, &name),
+                format!(
                     "font /{name} is substituted, and {} of the code(s) the page shows through it \
                      reach no glyph by anything the file states, so they are not drawn: the first \
                      {why}",
                     coverage.unreached
                 ),
-            });
+            );
         }
-        if coverage.drawn > 0
-            || coverage.empty == 0
-            || coverage
-                .lost
-                .saturating_add(coverage.refused)
-                .saturating_add(coverage.unreached)
-                == coverage.empty
-        {
-            continue;
-        }
-        // A program with no outline anywhere draws nothing for any code by §9.7.6.3's own route
-        // — the codes it lacks are given CID 0, and CID 0 is empty too — so the page is what the
-        // file states and there is nothing to report. ADR 1411; `LoadedFont::holds_no_outline`.
-        if coverage.uncovered == 0 && coverage.outline_free == Some(true) {
-            continue;
-        }
-        let detail = if coverage.uncovered > 0 {
-            format!(
-                "font /{name} is substituted and the face this machine offers draws none of \
-                 the {} character(s) it is asked for (§9.10.2)",
-                coverage.empty
-            )
-        } else {
-            // Why, where the file says why: a composite glyph that includes itself is no
-            // outline under Table 124's TrueType Reference Manual, and a descriptor setting both
-            // of Table 121's Symbolic and Nonsymbolic flags is what §9.8.2 forbids. ADR 1411.
-            let cause = match (coverage.cycle, coverage.both_flags) {
-                (Some(glyph), _) => format!(
-                    "; its glyph {glyph} is a composite glyph whose components include itself, \
-                     which describes no outline (Table 124)"
-                ),
-                (None, true) => "; its descriptor sets both the Symbolic and the Nonsymbolic \
-                                 flag, which §9.8.2 says shall not both be set, and read as \
-                                 Symbolic its /Encoding is ignored"
-                    .to_owned(),
-                (None, false) => String::new(),
-            };
-            format!(
-                "font /{name}'s program has no outline for any of the {} code(s) the page \
-                 shows through it, so the text it states is not drawn{cause}",
-                coverage.empty
-            )
-        };
-        interpreter.note(Unsupported::Font { detail });
+        report_an_empty_font(interpreter, (&origin, &name), &coverage);
     }
+}
+
+/// Says of a font that it drew nothing of what the page shows through it, and tells the ledger alone
+/// where a substitute face drew only a part.
+fn report_an_empty_font(
+    interpreter: &mut Interpreter<'_>,
+    (origin, name): (&FontOrigin, &str),
+    coverage: &text::Coverage,
+) {
+    // A substitute face that lacks a glyph for some of the characters it is asked for: no report of
+    // the page's, because the face is this machine's (ADR 0152), and a mark the page has not
+    // all the same, which a caller that keeps the page is told.
+    if coverage.uncovered > 0 && coverage.drawn > 0 {
+        interpreter.note_undrawn(origin, name, || {
+            format!(
+                "font /{name} is substituted and the face this machine offers draws none of {} \
+                 of the character(s) it is asked for",
+                coverage.uncovered
+            )
+        });
+    }
+    // A font that drew *nothing* of what it was asked to show. Two ways to get there and one
+    // condition: §9.10.2 gave the codes characters and the substitute face has none of them,
+    // or the program — embedded or not — answers every code with no outline. Reported per font
+    // and only where the count of glyphs drawn through it is zero, which is what keeps a space
+    // and a deliberate `.notdef` from being news; see `Interpreter::glyph_coverage`.
+    //
+    // A report is only as wide as the count it fires on (trap 11): `Coverage::empty` is raised
+    // for a code that reached no glyph whether or not §9.10.2 could also *name* it, because a
+    // font whose codes reach no glyph *and* no character otherwise draws a blank page with
+    // nothing to report it. `text.rs` divides that branch on the glyph (ADR 0520).
+    if coverage.drawn > 0
+        || coverage.empty == 0
+        || coverage
+            .lost
+            .saturating_add(coverage.refused)
+            .saturating_add(coverage.unreached)
+            == coverage.empty
+    {
+        return;
+    }
+    // A program with no outline anywhere draws nothing for any code by §9.7.6.3's own route
+    // — the codes it lacks are given CID 0, and CID 0 is empty too — so the page is what the
+    // file states and there is nothing to report. ADR 1411; `LoadedFont::holds_no_outline`.
+    if coverage.uncovered == 0 && coverage.outline_free == Some(true) {
+        return;
+    }
+    let detail = if coverage.uncovered > 0 {
+        format!(
+            "font /{name} is substituted and the face this machine offers draws none of \
+             the {} character(s) it is asked for (§9.10.2)",
+            coverage.empty
+        )
+    } else {
+        // Why, where the file says why: a composite glyph that includes itself is no
+        // outline under Table 124's TrueType Reference Manual, and a descriptor setting both
+        // of Table 121's Symbolic and Nonsymbolic flags is what §9.8.2 forbids. ADR 1411.
+        let cause = match (coverage.cycle, coverage.both_flags) {
+            (Some(glyph), _) => format!(
+                "; its glyph {glyph} is a composite glyph whose components include itself, \
+                 which describes no outline (Table 124)"
+            ),
+            (None, true) => "; its descriptor sets both the Symbolic and the Nonsymbolic \
+                             flag, which §9.8.2 says shall not both be set, and read as \
+                             Symbolic its /Encoding is ignored"
+                .to_owned(),
+            (None, false) => String::new(),
+        };
+        format!(
+            "font /{name}'s program has no outline for any of the {} code(s) the page \
+             shows through it, so the text it states is not drawn{cause}",
+            coverage.empty
+        )
+    };
+    if coverage.described_empty == coverage.empty {
+        // The program holds every one of these glyphs and gives it no contour, so no reader
+        // draws them.
+        interpreter.note(Unsupported::Font { detail });
+    } else {
+        say_undrawn(interpreter, (origin, name), detail);
+    }
+}
+
+/// Says in the page's report, and to the ledger where a caller keeps one, that marks of the font
+/// `origin`, called `name`, are not drawn.
+fn say_undrawn(
+    interpreter: &mut Interpreter<'_>,
+    (origin, name): (&FontOrigin, &str),
+    detail: String,
+) {
+    interpreter.note_undrawn(origin, name, || detail.clone());
+    interpreter.note(Unsupported::Font { detail });
 }
 
 /// The passes a finished page's list takes once nothing more is drawn onto it.
