@@ -26,11 +26,55 @@ const HELD_BY_ONE_PAIR: usize = 64 * 1024;
 /// small streams that each expand to a large one would otherwise cost its table once for each.
 const PAIRS: usize = 64;
 
-/// How many times the file one reader of a pair may read to parse its objects.
+/// How many times the file one reader may read to parse its objects.
 ///
 /// One reading of each object is one reading of the file, and an object found by its header is
 /// read twice. What comes to more lies inside other objects (ADR 10092).
 const TIMES_THE_FILE: usize = 4;
+
+/// Whether `document` has read its file [`TIMES_THE_FILE`] times over to parse objects since
+/// [`Document::bytes_parsed`] answered `since`.
+///
+/// The one bound every step of a comparison is held to: the pairs that put unmoved objects beside
+/// each other, the walk of the signed revision, and the ranking (ADR 10160).
+pub(super) fn has_read_too_much(document: &Document, since: usize) -> bool {
+    let parsed = document.bytes_parsed().saturating_sub(since);
+    parsed > document.bytes().len().saturating_mul(TIMES_THE_FILE)
+}
+
+/// Reads each of `numbers` in both states and says whether that stayed within what the two files
+/// can hold, stopping where it does not.
+///
+/// The ranking reads what an update changed from the two documents at hand, many times over and in
+/// many places. A document keeps every object it has read, so what is read here is parsed once,
+/// and this is where that is counted: [`read_otherwise`] is not asked of an object the update
+/// moved. Streams are counted by their data as well, which [`Document::bytes_parsed`] leaves out
+/// where a stated `/Length` says how far to go, and held to as many times the files: two that
+/// overlap, one of them stated too long, are a change the ranking can still name.
+pub(super) fn are_read_within_the_files(
+    signed: &Document,
+    current: &Document,
+    numbers: impl Iterator<Item = u32>,
+) -> bool {
+    let since = [signed, current].map(|document| (document, document.bytes_parsed()));
+    let held = signed.bytes().len().saturating_add(current.bytes().len());
+    let mut left = held.saturating_mul(TIMES_THE_FILE);
+    for number in numbers {
+        steps::step();
+        for (document, since) in since {
+            if let Object::Stream(stream) = document.get(document.defined_id(number)) {
+                let Some(less) = left.checked_sub(stream.data.len()) else {
+                    return false;
+                };
+                left = less;
+            }
+            if has_read_too_much(document, since) {
+                return false;
+            }
+        }
+    }
+    true
+}
 
 /// Those of `numbers`, whose entries place them alike in both states, that do not read alike.
 ///
@@ -68,9 +112,7 @@ pub(super) fn read_otherwise(
     }
     let reopened = || {
         steps::open();
-        let again = |document: &Document| {
-            Document::open_with_limits(document.bytes().clone(), document.limits())
-        };
+        let again = |document: &Document| document.open_revision(document.bytes().clone());
         Some((again(signed).ok()?, again(current).ok()?))
     };
     let mut readers = reopened();
@@ -95,8 +137,8 @@ pub(super) fn read_otherwise(
             readers = reopened();
             held = 0;
         }
-        // A document opened with a password does not open again without it. The two at hand read
-        // the same objects and only hold more of them.
+        // Both were opened from these bytes under these limits and by this key already; were a
+        // second opening to fail, the two at hand read the same objects and only hold more of them.
         let (before, after) = readers
             .as_ref()
             .map_or((signed, current), |(before, after)| (before, after));
@@ -112,9 +154,9 @@ pub(super) fn read_otherwise(
             }
         }
         if let Some((before, after)) = &readers
-            && [before, after].into_iter().any(|document| {
-                document.bytes_parsed() > document.bytes().len().saturating_mul(TIMES_THE_FILE)
-            })
+            && [before, after]
+                .into_iter()
+                .any(|document| has_read_too_much(document, 0))
         {
             return Err(NotComparable::NotReadOneWay);
         }

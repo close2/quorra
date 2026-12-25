@@ -206,10 +206,10 @@ pub enum NotComparable {
         which: &'static str,
     },
     /// What an object of one of the two states reads as is not one answer: it is loaded through a
-    /// reference to itself, or past one of this reader's bounds, or its stream lies inside others.
+    /// reference to itself, or past one of this reader's bounds, or objects lie inside one another.
     ///
     /// What another program shows of it, or this one once a bound is spent, need not be what this
-    /// comparison read (ADRs 9959 and 10091).
+    /// comparison read (ADRs 9959, 10091 and 10160).
     #[error(
         "an object of the signed or the current document reads differently by what is read before it"
     )]
@@ -993,11 +993,13 @@ impl Comparison {
     ///
     /// [`NotComparable`], one variant per way the two states cannot be put beside each other.
     pub fn of(signature: &Signature, current: &Document) -> Result<Self, NotComparable> {
+        let since = current.bytes_parsed();
         let compared = Self::through(signature, current);
-        // What the document at hand has met may be what a window or an earlier comparison asked it
-        // for, and nothing this one rests on. One that has read nothing then says.
+        // What the document at hand has met, or has read, may be what a window or an earlier
+        // comparison asked it for, and nothing this one rests on. One that has read nothing then
+        // says.
         if matches!(compared, Err(NotComparable::NotReadOneWay))
-            && !reading::has_one_answer(current)
+            && (!reading::has_one_answer(current) || reading::has_read_too_much(current, since))
             && let Ok(unread) = current.open_revision(current.bytes().clone())
         {
             steps::open();
@@ -1039,7 +1041,12 @@ impl Comparison {
             .collect();
         let updates_after = tables.len();
         let (changes, touched) = compare(&signed, current, end)?;
-        let classified = classify(&signed, current, &touched, &changes, &tables);
+        let moved = touched.iter().map(|&(number, _)| number);
+        if !reading::are_read_within_the_files(&signed, current, moved) {
+            return Err(NotComparable::NotReadOneWay);
+        }
+        let classified = classify(&signed, current, &touched, &changes, &tables)
+            .ok_or(NotComparable::NotReadOneWay)?;
         let listed = listed_otherwise(&signed, current, &touched);
         let all_read = listed.is_some();
         let Listed { gained, lost } = listed.unwrap_or_default();
@@ -1734,13 +1741,14 @@ struct Evidence<'a> {
 }
 
 impl<'a> Evidence<'a> {
-    /// Gathers them.
+    /// Gathers them; `None` where a walk ended before it had an answer ([`reach::ways`],
+    /// [`reach::still_reached`]).
     fn of(
         signed: &'a Document,
         current: &'a Document,
         touched: &[(u32, Bucket)],
         tables: &'a BTreeSet<usize>,
-    ) -> Self {
+    ) -> Option<Self> {
         // An added object is one the signed revision can only have been left waiting for, at the
         // generation it was then defined at.
         let watched: BTreeMap<u32, Option<u16>> = touched
@@ -1753,7 +1761,7 @@ impl<'a> Evidence<'a> {
         let reached = if watched.is_empty() {
             Reached::default()
         } else {
-            reach::ways(signed, &watched)
+            reach::ways(signed, &watched)?
         };
         let mut evidence = Self {
             signed,
@@ -1783,11 +1791,11 @@ impl<'a> Evidence<'a> {
                         bucket == Bucket::Redefined || evidence.carries_the_update(number)
                     })
                     .map(|(&number, _)| number),
-            );
+            )?;
         }
         evidence.named = evidence.named();
         evidence.timestamps = evidence.timestamps();
-        evidence
+        Some(evidence)
     }
 
     /// Whether object `number` is the catalog of the signed revision and nothing else.
@@ -1998,14 +2006,16 @@ impl<'a> Evidence<'a> {
 /// number may be higher than its own: the first decides every object on its own evidence, the
 /// second raises the ones an owner claimed and nothing else reaches. Both read objects through
 /// [`Document::get`], which caches, so the second pass re-parses nothing.
+///
+/// `None` where [`Evidence::of`] has none to rank from.
 fn classify(
     signed: &Document,
     current: &Document,
     touched: &[(u32, Bucket)],
     changes: &Changes,
     tables: &BTreeSet<usize>,
-) -> Classified {
-    let evidence = Evidence::of(signed, current, touched, tables);
+) -> Option<Classified> {
+    let evidence = Evidence::of(signed, current, touched, tables)?;
     let mut kinds: BTreeMap<u32, Kind> = BTreeMap::new();
     // The second vocabulary, kept per object beside the first for the reason in this function's
     // own comment; an appearance stream takes its owner's entry, so this is filled in two passes
@@ -2093,7 +2103,7 @@ fn classify(
             (*number, (*kind, disposition))
         })
         .collect();
-    Classified {
+    Some(Classified {
         tally: tally_by(&ranked),
         exercises: tally_by(&exercises),
         changed: kinds
@@ -2109,7 +2119,7 @@ fn classify(
         written_in_a_page: evidence.reached.written_in_a_page,
         is_doubtful: evidence.reached.is_doubtful,
         of_the_form: evidence.reached.of_the_form,
-    }
+    })
 }
 
 /// Raises each unclassified object that a filled field, an annotation, an instantiated page or a

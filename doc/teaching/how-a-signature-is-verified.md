@@ -653,7 +653,8 @@ or when a broken constraint stops withholding the verdict of stage 5.
    revision names and does not define was null there (§7.3.10), so one an update supplies under its
    number is ranked by what it was named for (ADR 9830), a `/P` or `/Pg` that only names a page
    excepted. An object the update adds that nothing in the document leads to is no change (ADR 9957),
-   and two states whose reading has no one answer are not compared (ADR 9959). A later update that
+   and two states whose reading has no one answer are not compared (ADR 9959), nor are two whose
+   objects lie over one another and would be read many times the file (ADR 10160). A later update that
    dropped `/Perms` or loosened `/P` therefore weakens nothing, and what it changed is said beside the ranking (ADRs
    4058, 4063) — then question 2, then what the document's material said about revocation, then the host's
    `Acceptance` where that material decided nothing, then the document timestamps. A revocation that
@@ -759,7 +760,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939 and ADR 9942, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942 and ADR 10160, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

@@ -1,6 +1,8 @@
 //! An object whose entry did not move, and which an update made to read otherwise (ISO 32000-2
 //! §12.8.2.2.2, §7.5.4, §7.5.7, §7.5.8, §7.3.8.2), with the same storage used honestly beside it.
 
+use std::collections::BTreeMap;
+
 use super::what_a_change_was::{
     LEVELS, compared, permitted, refused, refused_or_not_ranked, signed_with_page, total_locked,
 };
@@ -699,7 +701,132 @@ fn objects_that_run_over_one_another_are_not_compared() {
         let mut bytes = signed_with_a_stream(PAGE, &plain, &[], &packed(&[], ""));
         under_a_table_stream(&mut bytes, &[(91, "null")], &[], "");
         assert_eq!(read_one_way(&bytes).is_ok(), is_compared, "{body}");
+
+        // The page names them and the update writes each again, so nothing puts the two readings
+        // of one beside each other: the walk of the signed revision and the ranking read them.
+        let names = references(10..50);
+        let page = PAGE.replace(">>", &format!("/Kept [{names}] >>"));
+        let signed = signed_with_a_stream(&page, &plain, &[], &packed(&[], ""));
+        let restated: Vec<(u32, &str)> = (10..50).map(|number| (number, "(a)")).collect();
+        let mut bytes = signed.clone();
+        under_a_table_stream(&mut bytes, &restated, &[], "");
+        let answer = read_one_way(&bytes);
+        let is_refused = matches!(answer, Err(NotComparable::NotReadOneWay));
+        assert_eq!(!is_refused, is_compared, "{body}, restated");
+
+        let signed = Document::open(signed).expect("a valid file");
+        let reached = super::super::reach::ways(&signed, &BTreeMap::from([(6, None)]));
+        assert_eq!(reached.is_some(), is_compared, "{body}, walked");
+
+        // Written by the update and named by nothing but it: only the current state reads them.
+        let mut bytes = signed_with_a_stream(PAGE, &[(6, CONTENT)], &[], &packed(&[], ""));
+        let catalog = CATALOG.replace("/Perms", &format!("/Kept [{names}] /Perms"));
+        let added: Vec<(u32, &str)> = std::iter::once((1, catalog.as_str()))
+            .chain((10..50).map(|number| (number, body)))
+            .collect();
+        under_a_table_stream(&mut bytes, &added, &[], "");
+        assert_eq!(read_one_way(&bytes).is_ok(), is_compared, "{body}, added");
+
+        // And by the walk of the current state alone, which nothing has read them for.
+        let current = Document::open(bytes).expect("a valid file");
+        let none = super::super::reach::Reached::default();
+        let led_to =
+            super::super::reach::still_reached(&current, &none, |_| true, std::iter::empty());
+        assert_eq!(led_to.is_some(), is_compared, "{body}, led to");
     }
+}
+
+/// **Nor in a file held for its password** (§7.6.4), which is opened again by the key it was opened
+/// by. Every string of the fixture reads as what the cipher makes of it, alike in both states.
+#[test]
+fn nor_are_they_under_a_password() {
+    // Table 21's `/O` and `/U` for the password `reader`, by §7.6.4.4's algorithms 3 and 5.
+    const LOCK: &str = "/ID [(0123456789abcdef) (0123456789abcdef)] /Encrypt << /Filter /Standard \
+        /V 2 /R 3 /Length 128 /P -4 \
+        /O <d92ff6ff09a94d6cda0243550bb3d9f2baa056376d82ade7ae574f6122ed296f> \
+        /U <566d682e18dc0452ef5ac0c0adffb0e100000000000000000000000000000000> >>";
+    for (body, is_compared) in [("(", false), ("(a)", true)] {
+        let plain: Vec<(u32, &str)> = std::iter::once((6, CONTENT))
+            .chain((10..50).map(|number| (number, body)))
+            .collect();
+        let open = signed_with_a_stream(PAGE, &plain, &[], &packed(&[], ""));
+        let open = String::from_utf8(open).expect("ascii");
+        let mut bytes = open
+            .replace("/W [1 4 4]", &format!("/W [1 4 4] {LOCK}"))
+            .into_bytes();
+        fill_in_the_range(&mut bytes);
+        under_a_table_stream(&mut bytes, &[(91, "null")], &[], LOCK);
+        assert!(
+            Document::open(bytes.clone()).is_err(),
+            "the premise: it is locked"
+        );
+        let limits = pdf_syntax::Limits::default();
+        let document = Document::open_with_password(bytes, limits, "reader").expect("the key");
+        let read = Comparison::of(&only_signature(&document), &document);
+        assert_eq!(read.is_ok(), is_compared, "{body}: {:?}", read.err());
+    }
+}
+
+/// **An honest file stays below every one of those bounds**, read as dearly as this reader reads one:
+/// from disk, where a window grows until it holds the object, by objects a little longer than a
+/// window. The update writes every one of them again as it stood, and the document at hand has read
+/// nothing before, or served a session that read all it holds, which came to more than the file.
+#[test]
+fn a_large_file_changed_in_many_places_is_compared() {
+    // Past a window of 32 KiB, so that one is read through every smaller window first.
+    let long = format!("[ {}]", "0 ".repeat(16_600));
+    let changed: Vec<(u32, &str)> = (10..40).map(|number| (number, long.as_str())).collect();
+    let mut plain = changed.clone();
+    plain.push((6, CONTENT));
+    let page = PAGE.replace(">>", &format!("/Kept [{}] >>", references(10..40)));
+    let mut bytes = signed_with_a_stream(&page, &plain, &[], &packed(&[], ""));
+    under_a_table_stream(&mut bytes, &changed, &[], "");
+
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = folder.path().join("large.pdf");
+    std::fs::write(&path, &bytes).expect("room for it");
+    for has_served in [false, true] {
+        let on_disk = pdf_syntax::FileBytes::on_disk(&path).expect("it is there");
+        let document = Document::open(on_disk).expect("a valid file");
+        if has_served {
+            for number in document.xref().object_numbers() {
+                let _ = document.get(document.defined_id(number));
+            }
+            assert!(document.bytes_parsed() > bytes.len());
+        }
+        let comparison = Comparison::of(&only_signature(&document), &document);
+        let comparison = comparison.expect("two comparable states");
+        assert_eq!(comparison.changes().redefined.count(), 30);
+        permitted(&comparison, Modification::None);
+    }
+}
+
+/// **A stream named in every way there is does not end the walk**, though it is most of the file and
+/// is entered once for each.
+#[test]
+fn a_stream_reached_in_every_way_is_walked() {
+    let data = "0 g ".repeat(16_000);
+    let stream = format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len());
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 10 0 R \
+                /Annots [10 0 R] /Kids [10 0 R] >>";
+    let catalog = CATALOG.replace(
+        "/Perms",
+        "/DSS 10 0 R /Kept << /Held 10 0 R /Resources 10 0 R /Popup 10 0 R /AcroForm 10 0 R >> \
+         /Perms",
+    );
+    let mut bytes = signed_with_a_stream(page, &[(10, &stream)], &[], &packed(&[], ""));
+    under_a_table_stream(&mut bytes, &[(1, &catalog)], &[], "");
+    let document = Document::open(bytes).expect("a valid file");
+    let reached = super::super::reach::ways(&document, &BTreeMap::from([(10, None)]));
+    assert!(reached.is_some());
+}
+
+/// References to `numbers`.
+fn references(numbers: std::ops::Range<u32>) -> String {
+    numbers.fold(String::new(), |mut out, number| {
+        let _ = write!(out, "{number} 0 R ");
+        out
+    })
 }
 
 /// **A tree whose one node states no `/Kids` leads to no page** (§7.7.3.2, Table 30), whatever it

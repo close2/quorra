@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
-use super::reading::has_one_answer;
+use super::reading::{has_one_answer, has_read_too_much};
 use super::{all_named, is_annotation, name, steps};
 
 /// The bytes of stream data one reader of the walk may hold before the next takes over.
@@ -25,6 +25,10 @@ use super::{all_named, is_annotation, name, steps};
 /// with it, so a walk through one reader would end holding the whole file. A reader is a
 /// cross-reference table and an empty cache; opening another costs the table's parse.
 const HELD_BY_ONE_READER: usize = 64 * 1024 * 1024;
+
+/// The ways of [`Through`]. The walk enters a stream once for each way at the most, and streams that
+/// do not lie inside one another hold no more than the file between them.
+const WAYS_THROUGH: usize = 8;
 
 /// The ways one object is reached in the signed revision.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -242,16 +246,19 @@ fn names_its_page(dict: &Dictionary, key: &[u8]) -> bool {
     }
 }
 
-/// How `signed` reaches each object of `watched`; one it does not reach has no entry.
+/// How `signed` reaches each object of `watched`; one it does not reach has no entry. `None` where
+/// the walk ended before it had entered everything.
 ///
 /// An object only an update defines is watched with the generation the update gave it: §7.3.10
 /// identifies an object by both numbers, so a reference that states another generation is to an
 /// object nobody defined, before the update and after it.
 ///
 /// Each object is entered at most once per [`Through`], so the walk is linear in the signed
-/// revision, whose every byte the digest has read already. It has no bound of its own: one that
-/// stopped short would answer that an object is reached no other way without having looked.
-pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> Reached {
+/// revision, whose every byte the digest has read already, unless its objects lie inside one
+/// another. Where they do, it ends at [`has_read_too_much`], or once the streams it entered came to
+/// [`WAYS_THROUGH`] times the file, each reader's share of which costs opening the next. It then has
+/// no answer: what it had not entered may reach any object another way (ADR 10160).
+pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> Option<Reached> {
     let mut walk = Walk {
         watched,
         found: Reached::default(),
@@ -285,6 +292,8 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
     let reopened = || signed.open_revision(signed.bytes().clone());
     let mut reader = reopened();
     let mut held = 0_usize;
+    let mut left = signed.bytes().len().saturating_mul(WAYS_THROUGH);
+    let since = signed.bytes_parsed();
     while let Some((number, through)) = walk.waiting.pop() {
         if held > HELD_BY_ONE_READER {
             walk.found.is_doubtful |= reader.as_ref().is_ok_and(|reader| !has_one_answer(reader));
@@ -293,10 +302,15 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
         }
         // The signed revision was opened from these bytes under these limits already; were a
         // second opening to fail, the first reads the same objects and only holds more of them.
-        let document = reader.as_ref().unwrap_or(signed);
+        let (document, since) = reader
+            .as_ref()
+            .map_or((signed, since), |reader| (reader, 0));
         let object = document.get(document.defined_id(number));
-        if let Object::Stream(stream) = &object {
-            held = held.saturating_add(stream.data.len());
+        let data = object.as_stream().map_or(0, |stream| stream.data.len());
+        held = held.saturating_add(data);
+        left = left.checked_sub(data)?;
+        if has_read_too_much(document, since) {
+            return None;
         }
         if through == Through::Listed
             && let Object::Dictionary(dict) = &object
@@ -310,7 +324,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
     walk.found.is_doubtful |= reader.as_ref().is_ok_and(|reader| !has_one_answer(reader));
     walk.found.entered = walk.entered.iter().map(|&(number, _)| number).collect();
     walk.found.entered.insert(root.number);
-    walk.found
+    Some(walk.found)
 }
 
 /// The objects among those an update changed that the current state's trailer leads to, `reached`
@@ -324,13 +338,14 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> R
 /// What the signed revision reached is taken to be reached still, whether or not the update left
 /// it so: such an object was the document's, and its change is judged as one. An object the update
 /// left alone is entered only where the signed revision did not reach it, so the walk costs what
-/// was changed.
+/// was changed. `None` where those lie inside one another and `current` [`has_read_too_much`].
 pub(super) fn still_reached(
     current: &Document,
     reached: &Reached,
     changed: impl Fn(u32) -> bool,
     besides: impl Iterator<Item = u32>,
-) -> BTreeSet<u32> {
+) -> Option<BTreeSet<u32>> {
+    let since = current.bytes_parsed();
     let mut found: BTreeSet<u32> = reached.ways.keys().copied().collect();
     let mut entered = BTreeSet::new();
     let mut waiting: Vec<u32> = found.iter().copied().chain(besides).collect();
@@ -351,8 +366,11 @@ pub(super) fn still_reached(
             }
         }
         let Some(number) = waiting.pop() else {
-            return found;
+            return Some(found);
         };
+        if has_read_too_much(current, since) {
+            return None;
+        }
         all_named(&current.get(current.defined_id(number)), &mut named);
     }
 }
