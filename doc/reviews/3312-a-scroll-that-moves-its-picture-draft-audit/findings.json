@@ -1,0 +1,98 @@
+[
+ {
+  "id": "3312-C01",
+  "kind": "work nobody waits for in front of work somebody does",
+  "severity": "high",
+  "new_with": "the draft",
+  "principle": "CLAUDE.md principle 2 (latency before throughput); ADR 1289, quoted in thread.rs:333-342: \"The view has to have been still for as long as the pass will take before the pass may begin\"",
+  "summary": "After each frame that scrolled the thread draws the margin as soon as no job is waiting. None is: the window sends the next one only after it is woken for the frame. The margin is a device call that cannot be taken back, and it is admitted after any frame of up to 400 ms. The sharp pass is admitted only where four times the frame is within 400 ms, and only after a stillness. On a page whose frame takes 300 ms, a frame asked for in mid-scroll can so wait up to another 300 ms, and real frames then come about half as often as before the draft. A scroll of more than half a window in that time outruns the margin, so the wait buys little. ADR 10142's sentence that a view waits for the margin \"as it does for the sharp pass\" is not true. The prediction is unsound as well: last_built is the time of a frame that may have kept its scene and lines, while render_aside goes through Device::render, which keeps no encode and walks the whole of it.",
+  "code": "crates/viewer-device/src/renderer/thread.rs:306-326; crates/viewer-device/src/renderer/margin.rs:234-240 (`affordable`); thread.rs:343-354 (the sharp pass's wait and bound)",
+  "source": "Tried to refute: on a cheap page (a frame of a few ms) the margin is cheap too and the draft does what it says. `serves` keeps a margin from being drawn again only while half of it is unused, which a fast scroll uses up in each heavy frame. The 300 ms and the rates are arithmetic from the code's own bounds; nothing was measured. ADR 0443's figures for a whole walk against a kept one (82.0 ms and 1.9 ms) are of another page and show only that the two costs differ.",
+  "failing_test": "viewer-device, beside `affordable`'s own test: `affordable(Some(200 ms))` is false (red now: it is true). Then the order in the thread: a scrolled frame whose last_built is 200 ms, and a job sent on the wake; the job's frame is finished before any `Finished::Margin`.",
+  "fix_group": "G1, what the render thread does in a scroll: crates/viewer-device/src/renderer/thread.rs, crates/viewer-device/src/renderer/margin.rs, crates/viewer-device/src/renderer/window.rs, crates/viewer-ui/src/bin/quorra/surface/device_frame.rs, ADR 10142"
+ },
+ {
+  "id": "3312-C02",
+  "kind": "a moving view taken for one at rest",
+  "severity": "high",
+  "new_with": "the draft",
+  "principle": "ADR 1289 (as C01): the pass begins \"only after the person has already been still for at least as long as the delay\"",
+  "summary": "The sharp pass, the scene build, the retained pages and the whole build all take the absence of a job for stillness. Before the draft each step of a scroll sent a job. Now a step inside the margin presents the frame moved and sends none. With frames of 20 ms, the thread sees 80 ms without a job in the middle of a scroll and starts the sharp pass, which is predicted at 80 ms and may be up to 400 ms on dearer pages, for a view the person has already left. The next real frame waits behind it. Supersampling by 2 is the default, so this is the ordinary configuration.",
+  "code": "crates/viewer-device/src/renderer/thread.rs:333-368 (sharp), :375-395 (scene), :421-436 (whole build); crates/viewer-ui/src/bin/quorra/surface/device_frame.rs:147-155 (no `ask` inside the margin)",
+  "source": "Tried to refute: `within.ask` is true again when the margin runs short or `Pace` finds a frame due, but between those the thread gets nothing and the wait it uses is `jobs.recv_timeout`. Nothing in the job channel or beside it says that the view is moving. How long a scroll goes without a job depends on its speed and the window: half a window at 1250 px/s and 800 px is about 320 ms, and half of that before the margin is asked for again. So it is reached at ordinary speeds for frames of up to about 40 ms, and at slower scrolls for all.",
+  "failing_test": "viewer-device, renderer thread with supersample 2: draw a scrolled frame, let the margin land, move inside it every 8 ms for longer than four times the frame, and send no job. Expected: no `Finished::Sharp` until the view has been still for the pass's predicted length. The window needs a way to tell the thread it is moving, which the test then uses.",
+  "fix_group": "G1, what the render thread does in a scroll: crates/viewer-device/src/renderer/thread.rs, crates/viewer-device/src/renderer/margin.rs, crates/viewer-device/src/renderer/window.rs, crates/viewer-ui/src/bin/quorra/surface/device_frame.rs, ADR 10142"
+ },
+ {
+  "id": "3312-C03",
+  "kind": "a picture of another view presented as this one",
+  "severity": "high",
+  "new_with": "the draft",
+  "principle": "ADR 0457 (no picture of other ink); ISO 32000-2 §8.7.3.1 and §8.11.4.5, whose marks depend on the magnification; `withholds_frames` in dispatch.rs: \"the ground stands only where a page has still to be read\"",
+  "summary": "In quorra a zoom or a resize drops a page whose marks depend on the magnification, and the page is read again beside the window. The draft lets frames go up during that read. The window still holds the page's old request, and the page has a geometry because it is the page being read. So `arrangement` places the old list, at its old scale, at the new origin, and it goes up as the view's own frame until the read lands: the page is the wrong size and in the wrong place. Where the page was dropped because a layer depends on the zoom, the list is also of older ink. Before the draft no frame went up while a read was out, and the last picture stayed.",
+  "code": "crates/viewer-ui/src/bin/quorra/dispatch.rs:74 (`moved_beside_the_read`), :163-172 (`withholds_frames`); crates/viewer-ui/src/bin/quorra/surface/processor_frame.rs (`arrangement`); crates/viewer-core/src/viewer/geometry.rs (`shown_geometry`)",
+  "source": "Tried to refute: a page whose only such mark is a NoZoom annotation keeps a checkpoint, is placed again at once and is not affected. A page with a tiling that the magnification places is: pdf-model/src/content.rs:2911 makes it view-dependent and :2554-2557 keeps no checkpoint for it, on purpose (ADR 1080). So is one with a layer whose View usage states a zoom range that the step crosses (`stale`). `requests` is cleaned only of pages without a geometry, and this page has one.",
+  "failing_test": "quorra's headless window tests: one page filled with a tiling pattern of /TilingType 1; draw it, send Zoom::Scale(2), and ask for a frame before the read lands. Expected: `withholds_frames()` is true, or no page is placed from a request whose target is not the view's. Red now: the page is placed at the old scale. Then the same with a layer whose /Usage /Zoom /max is 1.5, where the old ink must not be placed.",
+  "fix_group": "G2, what is shown and read beside a read: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-core/src/viewer/geometry.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/dispatch.rs, crates/viewer-ui/src/bin/quorra/surface/processor_frame.rs, ADR 10139"
+ },
+ {
+  "id": "3312-C04",
+  "kind": "a page that may never be read",
+  "severity": "medium",
+  "new_with": "the draft",
+  "principle": "ADR 10139: what the view shows unread \"is asked for next\"",
+  "summary": "A read that lands after the ink has changed is dropped and handed out again. An edit is carried out at once while a read is out. If the ink changes at least once in every read, the page is dropped each time and stays bare ground for as long as that goes on. Typing in a field beside a page that is slow to read does it, as does a pointer moving over fields whose appearance changes. Before the draft the drop was followed by `read_the_rest`, which read the page in place. A page with a magnification-dependent tiling does the same during a long zoom gesture.",
+  "code": "crates/viewer-core/src/viewer/anticipation.rs:299-307 (dropped for its ink), :333-347 (dropped for its magnification); crates/viewer-host/src/loading.rs:823-834 (`read_on` hands it out again)",
+  "source": "Tried to refute: there is no count of drops and no fall-back to a read in place while `read_out` has an answer. The page does arrive once the ink rests for one read, so nothing is lost for good; hence medium.",
+  "failing_test": "viewer-host/tests/moving_beside_a_read.rs: scroll to a read, then five times change the ink and land. Expected: the page is read after a bounded number of drops (two, say). Red now: it is unread after any number. The present test holds one drop only.",
+  "fix_group": "G2, what is shown and read beside a read: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-core/src/viewer/geometry.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/dispatch.rs, crates/viewer-ui/src/bin/quorra/surface/processor_frame.rs, ADR 10139"
+ },
+ {
+  "id": "3312-C05",
+  "kind": "a stand-in that covers a better one",
+  "severity": "medium",
+  "new_with": "the draft",
+  "principle": "ADR 2344: a window shows what it retains of a page where the page will be until the frame lands",
+  "summary": "In a column with two or more pages in the window the scene has an opaque surround. A margin drawn then has ground where a page stands that was not in the frame's arrangement. When that page comes into view the step is a stand-in, but the margin is still drawn, and above the retained pictures. The retained low-resolution picture of the page coming on, held from an earlier pass over it, is covered by ground as far as the margin reaches. Before the draft it showed.",
+  "code": "crates/viewer-device/src/renderer/window.rs:1030-1047 (`under` first, the margin over it, whenever the base is one whole part moved)",
+  "source": "Tried to refute: with one page in the window the scene is in page space and its surround is transparent, so the picture beneath shows; that case is sound. The step does stop counting as within the margin (`moved_rows` is None), but the drawing does not ask that. It lasts until the next frame lands.",
+  "failing_test": "viewer-device, on the layers of a present: a frame of pages 1 and 2 with its margin, a retained picture of page 3, and a view in which page 3 has come on. Expected: no margin layer above page 3's picture where the page stands. Clipping the margin to its own pages, or drawing it only for a step within it, both pass.",
+  "fix_group": "G1, what the render thread does in a scroll: crates/viewer-device/src/renderer/thread.rs, crates/viewer-device/src/renderer/margin.rs, crates/viewer-device/src/renderer/window.rs, crates/viewer-ui/src/bin/quorra/surface/device_frame.rs, ADR 10142"
+ },
+ {
+  "id": "3312-C06",
+  "kind": "a read on the window's thread",
+  "severity": "medium",
+  "new_with": "the draft",
+  "principle": "ADR 10139: what the view uncovered is read next, beside the window",
+  "summary": "If a command waits when a read lands, `read_on` leaves the pages uncovered meanwhile unread for that command. If the command then turns no page (a script's tick, a search without a match, a link to a web page), `turn` ends it with `read_the_rest`, which reads those pages in place. The window stands still for a page's read, which is what the draft is for avoiding.",
+  "code": "crates/viewer-host/src/loading.rs:819-830; crates/viewer-host/src/native_window.rs:2834-2840; crates/viewer-ui/src/bin/quorra/dispatch.rs:47-54",
+  "source": "Tried to refute: before the draft no page could be uncovered during a read, so `read_the_rest` found nothing there; the state is new. It needs a waiting command and a scroll past the page being read, so it is rarer than C04.",
+  "failing_test": "viewer-host/tests/moving_beside_a_read.rs: scroll to a read, scroll on to a page further down, dispatch Command::Tick, settle. Expected: no page was read in place. Red now: one was.",
+  "fix_group": "G2, what is shown and read beside a read: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-core/src/viewer/geometry.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/dispatch.rs, crates/viewer-ui/src/bin/quorra/surface/processor_frame.rs, ADR 10139"
+ },
+ {
+  "id": "3312-C07",
+  "kind": "a record the code contradicts",
+  "severity": "low",
+  "new_with": "the draft",
+  "principle": "CLAUDE.md: a document says what is; ADR 10139 lines 34 and 54",
+  "summary": "ADR 10139 says \"A command that changes the document waits, as it did\" and lists \"An edit: waits\". `waits` makes only commands that may turn wait, or those behind another that waits. An edit is carried out at once, and the draft's own test drives that. The reader of the record is told that no ink can change beside a read, which is the assumption C04 breaks.",
+  "code": "doc/adr/10139-the-view-moves-while-a-page-is-read.md:34, :54; crates/viewer-host/src/loading.rs:772-782, :812-814",
+  "source": "Tried to refute: the ADR's next words, that an edit whose ink reaches the document drops the read, describe the code. The two sentences cannot both hold.",
+  "failing_test": "None in code: `a_change_of_ink_while_a_page_is_read_drops_the_read` already holds what the code does. The record is to be corrected before it lands. If the owner of the draft means edits to wait, the test is the same one with the edit expected to be held.",
+  "fix_group": "G2, what is shown and read beside a read: crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-core/src/viewer/geometry.rs, crates/viewer-host/src/loading.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/tests/moving_beside_a_read.rs, crates/viewer-ui/src/bin/quorra/dispatch.rs, crates/viewer-ui/src/bin/quorra/surface/processor_frame.rs, ADR 10139"
+ },
+ {
+  "id": "3312-C08",
+  "kind": "a claim of sameness that supersampling breaks",
+  "severity": "low",
+  "new_with": "the draft",
+  "principle": "ADR 10142:20-21, \"every pixel the device would draw\"; margin.rs:8, \"to the one level its arithmetic rounds by\"",
+  "summary": "When a scroll starts from a view at rest, the window's part is the sharp picture, 2 by 2 samples averaged, and the margin's rows are drawn at one sample. A line or an edge that crosses from one to the other changes its look where they meet, until the next frame lands. With the default of supersample 2 the claim holds only between a frame and a margin both drawn at one sample.",
+  "code": "crates/viewer-device/src/renderer/window.rs:1049-1070 (the sharp picture replaces the base under a moved placement as well); crates/viewer-device/src/renderer/margin.rs:1-10",
+  "source": "Tried to refute: the sharp picture is matched on the pages of the frame shown, not on the view asked for, so it does stay under the moved placement. The difference is one of smoothing, not of place, and is brief; hence low.",
+  "failing_test": "viewer-device, reading a present back at supersample 2: a rested view with a thin slanted line, one step within the margin, compared with the same view drawn. Either it agrees to the stated bound, or the record states the bound that holds.",
+  "fix_group": "G1, what the render thread does in a scroll: crates/viewer-device/src/renderer/thread.rs, crates/viewer-device/src/renderer/margin.rs, crates/viewer-device/src/renderer/window.rs, crates/viewer-ui/src/bin/quorra/surface/device_frame.rs, ADR 10142"
+ }
+]
