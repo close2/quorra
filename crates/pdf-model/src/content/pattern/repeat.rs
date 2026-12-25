@@ -11,9 +11,9 @@ use pdf_render::{
 use crate::content::report::Unsupported;
 use crate::content::{Interpreter, list_budget};
 
+use super::joined::{Sites, worth_joining};
 use super::lattice::{displacement, extent};
 use super::tiling::Tiling;
-use pdf_render::lattice_reach::Reach;
 
 /// What one pattern cell's commands fold, by position within the cell.
 ///
@@ -138,44 +138,38 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Most commands one tiling may copy, whatever its cell holds and whatever the fill spans.
+    /// Most commands one tiling may copy, a site at a time, before its sites are joined.
     ///
-    /// A site is a copy of the cell's commands (ADR 0430), and a copy costs what a command
-    /// costs: about 225 bytes of display list and, on this machine, two to three microseconds
-    /// of rasterisation — so a tiling's cost is the commands it copies, and that is the unit this
-    /// bound is in. `MAX_TILES` bounded the same loop in *sites* until ADR 0810, at 4096
-    /// whatever the cell held, and the unit was the whole of what was wrong with it: a fill of
-    /// 4480 sites of a two-command cell (`PDFIUM-1122-0.pdf`, 8960 commands) was refused its
-    /// top fifth while a cell of forty commands was afforded 163 840.
+    /// A site is a copy of the cell's commands (ADR 0430), and a copy costs what a command costs
+    /// whatever it draws: 225 bytes of display list and about a microsecond in a rasteriser. So
+    /// the copies are bounded in commands, not in sites (ADR 0810), and a lattice past the bound
+    /// is stated another way: [`Interpreter::lay_joined`] puts a block of sites in one path, whose
+    /// cost is its segments and has a bound of its own, [`Self::MAX_JOINED_SEGMENTS`].
     ///
-    /// **The value is a choice, and it is sixteen times the count at a one-command cell.** What
-    /// it admits and refuses was measured before it was chosen (ADR 0810): every tiling of the
-    /// crawl's `7803372.pdf` (21 320), `4650000.pdf` (17 384), `7680183.pdf` (7610 at most of
-    /// 249) and the head above draws whole, and the two that do not are the two that want a
-    /// hundred thousand sites or more — `2760154.pdf`'s 762 930 and `PDFIUM-1497-2.pdf`'s
-    /// 448 632 at four commands apiece, 1.8 million commands for one operator, eleven seconds
-    /// and nine tenths of a gibibyte for the page. Why not the page's whole budget: one
-    /// operator's expansion would then starve every operator after it, which is what
-    /// `PDFIUM-1497-2.pdf` did to its own frame and title block when this was tried, and a
-    /// page of sixty such fills would cost eleven seconds where the count cost two.
+    /// **Under the bound the copies stand**, though the joined form is no dearer there: where two
+    /// sites share a device pixel the two forms differ by what §11.6.2 says of one object's
+    /// portions, and every page inside the bound is one the cross-backend comparison has read
+    /// (ADR 10202).
     ///
-    /// **What those two are cut of is measured, and it is small** (ADR 0828). Both arms in one
-    /// sitting, `examples/open_one` at scale 1: `PDFIUM-1497-2.pdf` draws a **byte-identical**
-    /// raster with the bound lifted, for 1.87 s against 10.53 and 0.19 GiB against 0.93;
-    /// `2760154.pdf` is 0.33 s and 0.02 GiB against 2.08 s and 0.42, and its whole tiling is worth
-    /// a mean of 1.087 of 255 — 33.583 of ink against 34.670, the pale wash behind its title.
-    /// Eighty-one and ninety-four per cent of that gap is *rasterisation* rather than this list, so
-    /// a display-list paint carrying a cell and its lattice for a backend to replicate as geometry
-    /// would buy the memory and a fifth of the shorter gap. The sentence about a cell "evaluated
-    /// once and then replicated" is §11.6.7's NOTE 1, which says it of the *opaque* imaging model;
-    /// §8.7.3.1's NOTE 2 is about `/XStep` and `/YStep` differing from the `/BBox` (ADR 0827).
-    /// `doc/todo/49` carries the closed item and `doc/checks/fixed-documents.toml` the two pages.
+    /// The bound is also the last word for a cell that cannot be joined
+    /// ([`pdf_render::joined_sites`] says which): its sites past the bound are refused and said.
     const MAX_TILE_COPIES: usize = 65_536;
+
+    /// Most path segments one tiling's joined sites may come to, over every block and class.
+    ///
+    /// A segment is what a joined site costs a rasteriser, so this is the tiling's time and its
+    /// value is a choice: an A4 page of rectangles every half point is ten million segments and
+    /// the processor draws it in 0.6 s, and every quarter point forty million in 1.7
+    /// (`examples/tiling_cost`, ADR 10202). So the bound is about a second and a half of a page.
+    ///
+    /// The page's bound beside it is `MAX_LIST_BYTES`, charged for every segment laid as though
+    /// no two blocks shared a path, so sixty such fills are not sixty times this.
+    pub(super) const MAX_JOINED_SEGMENTS: usize = 1 << 25;
 
     /// Most edge tests one page may spend on `pdf_render::lattice_reach`, proving which sites a fill can reach.
     ///
     /// The scan is a saving rather than a requirement, and a saving has to cost less than what
-    /// it saves. A row costs [`Reach::cost`] edge tests to ask about — every edge twice
+    /// it saves. A row costs [`pdf_render::lattice_reach::Reach::cost`] edge tests to ask about — every edge twice
     /// and every curve box once — and a row that reaches *no* site spends no copies, so nothing
     /// else in `repeat_cell` charges for it: a fill of a hundred thousand edges clustered at the
     /// foot of a lattice of a million rows would scan the other nine hundred thousand for
@@ -193,52 +187,51 @@ impl Interpreter<'_> {
     /// Running out is not a refusal and is not reported: the caller stops asking and keeps
     /// every site, which is what it does for a stroke and what it did before `pdf_render::lattice_reach` existed.
     /// The direction is the safe one — more sites, never fewer — and those sites are still
-    /// bounded by [`Self::MAX_TILE_COPIES`] and by `MAX_LIST_BYTES`.
+    /// bounded by [`Self::MAX_TILE_COPIES`] or [`Self::MAX_JOINED_SEGMENTS`] and by
+    /// `MAX_LIST_BYTES`.
     pub(in crate::content) const MAX_REACH_SCAN: usize = 4_194_304;
 
     /// Draws every site of a tiling but the one its cell was interpreted at.
     ///
     /// §8.7.3.1: "The pattern cell shall be replicated at fixed horizontal and vertical
     /// intervals to fill the area to be painted" — so what each site needs is the cell's marks
-    /// displaced, which is [`pdf_render::Cell::repeat`].
+    /// displaced. Up to [`Self::MAX_TILE_COPIES`] commands that is a copy a site,
+    /// [`pdf_render::Cell::repeat`]; past them it is [`Interpreter::lay_joined`]'s blocks, where
+    /// the cell's marks can be stated so, and otherwise the copies the bound affords.
     ///
-    /// # What bounds it, which is what bounded it before
+    /// # What bounds it
     ///
     /// Each copy is charged, before it is made, to the tiling's own [`Self::MAX_TILE_COPIES`]
     /// and to the page's `MAX_LIST_BYTES` — the memory the copy keeps, every command and every
-    /// clip in it. No count of operators is asked (ADR 1809): a copy is not an operator, and what a
-    /// runaway replication can exhaust is the list, which the second budget measures in its own
-    /// unit.
+    /// clip in it — and a block to the tiling's [`Self::MAX_JOINED_SEGMENTS`] and the same page
+    /// budget. The tiling's own bound is there so that one operator's expansion cannot take the
+    /// page's memory from the operators after it. No count of operators is asked (ADR 1809): a copy
+    /// is not an operator.
     ///
-    /// **Three things bound the site count, and none of them is a count of sites** (ADR 0810).
-    /// A charge per copy cannot see one case: a cell that draws *nothing* copies nothing, so a
-    /// loop over it would run the trip count `/XStep` and `/YStep` state — 3.6 × 10¹¹ of them for
-    /// a thousandth of a unit over a 600-unit fill, about four days at 0.89 µs a trip (ADR
-    /// 0271). But a cell with no marks replicated any number of times is no marks:
-    /// §8.7.3.1's replication has nothing to replicate, so the loop is not entered at all. Every
-    /// other cell costs at least one command a site, charged to the page's budget above and to
-    /// [`Self::MAX_TILE_COPIES`], the tiling's own — the same cost bounded twice, once for the
-    /// page and once so that one operator's expansion cannot take the page's memory from the
-    /// operators after it. And a site is only copied where the fill's interior can reach its cell at all
-    /// (`pdf_render::lattice_reach`), so a hatched wall costs its own area and not its hull's.
+    /// **None of them is a count of sites** (ADR 0810), and one case costs nothing any of them
+    /// sees: a cell that draws *nothing* copies nothing, so a loop over it would run the trip count
+    /// `/XStep` and `/YStep` state — 3.6 × 10¹¹ of them for a thousandth of a unit over a 600-unit
+    /// fill, about four days at 0.89 µs a trip (ADR 0271). A cell with no marks replicated any
+    /// number of times is no marks, so the loop is not entered at all. And a site is only laid
+    /// where the fill's interior can reach its cell (`pdf_render::lattice_reach`), so a hatched
+    /// wall costs its own area and not its hull's.
     ///
     /// The prefix a budget affords is whole rows, on the same argument ADR 0477 made for the
     /// constant: the sites are laid down row-major from the span's own corner, and a budget
-    /// running out mid-row would put a ragged edge where the file states none. And a row is
-    /// only the sites the fill's interior reaches — `reach` is that question, answered a row at
-    /// a time — so a hatched wall costs its own area in copies and not its hull's (ADR 0810).
+    /// running out mid-row would put a ragged edge where the file states none.
     ///
-    /// **Asking that question is work too, and the page has a budget for it.** A row that
-    /// reaches no site spends no copy, so a lattice of a million rows a fill barely touches
-    /// would be scanned for nothing at no charge to either budget above — the same shape the
-    /// retired count was retired for, one level in. [`Self::MAX_REACH_SCAN`] bounds the page's
-    /// whole scan; past it the rows are taken whole, which loses the saving and nothing else.
+    /// **Asking which sites a fill reaches is work too, and the page has a budget for it.** A row
+    /// that reaches no site spends no copy, so a lattice of a million rows a fill barely touches
+    /// would be scanned for nothing at no charge to any budget above. [`Self::MAX_REACH_SCAN`]
+    /// bounds the page's whole scan; past it the rows are taken whole, which loses the saving and
+    /// nothing else.
     pub(super) fn repeat_cell(
         &mut self,
         cell: &pdf_render::Cell,
+        mark: usize,
         tiling: &Tiling,
-        spans: ((i32, i32), (i32, i32)),
-        reach: Option<&Reach>,
+        sites: Sites<'_>,
+        to_pattern: Transform,
     ) {
         // A cell with no marks replicated any number of times is no marks, and the trip count
         // a file may state is the one cost a copy of nothing never charges — so the loop is not
@@ -246,25 +239,29 @@ impl Interpreter<'_> {
         if cell.is_empty() {
             return;
         }
-        let ((first_column, last_column), (first_row, last_row)) = spans;
-        let columns = (first_column, last_column);
+        if self.past_the_copies(cell.len(), sites)
+            && let Some(joined) = worth_joining(cell, &self.list, to_pattern, tiling.step)
+        {
+            // The blocks hold every site, the one the cell was interpreted at among them.
+            let interpreted = self.list.split_off_commands(mark);
+            if self.lay_joined(&joined, tiling, sites) {
+                return;
+            }
+            for command in interpreted {
+                self.draw(command);
+            }
+        }
+        let (first_column, first_row) = (sites.columns.0, sites.rows.0);
         let mut rows_laid = 0usize;
         let mut spent = 0usize;
         // What the next copy will charge to the list's bytes: the last copy's charge, clips
         // included, and before the first a command's own size for each of the cell's.
         let mut copy_bytes = cell.len().saturating_mul(list_budget::COMMAND_BYTES);
-        for row in first_row..=last_row {
-            // The sites of this row the fill's interior can reach at all (`pdf_render::lattice_reach`); a
-            // stroke's hull is taken whole, and so is every row once the page has spent its
-            // scan (see [`Self::MAX_REACH_SCAN`] for why asking is itself charged).
-            let sites = match reach {
-                Some(reach) if self.reach_scanned < Self::MAX_REACH_SCAN => {
-                    self.reach_scanned = self.reach_scanned.saturating_add(reach.cost());
-                    reach.row(row, columns)
-                }
-                _ => vec![columns],
-            };
-            let count: usize = sites.iter().map(|&(a, b)| extent(a, b)).sum();
+        for row in first_row..=sites.rows.1 {
+            // The sites of this row the fill's interior can reach at all; a stroke's hull is taken
+            // whole, and so is every row once the page has spent its scan.
+            let wanted = self.columns_wanted(sites, row);
+            let count: usize = wanted.iter().map(|&(a, b)| extent(a, b)).sum();
 
             // §8.7.3.1 puts the requirement on the processor rather than on the file: "[w]hen
             // performing painting operations such as S (stroke) or f (fill), the PDF processor
@@ -292,7 +289,7 @@ impl Interpreter<'_> {
                 });
                 return;
             }
-            for (low, high) in sites {
+            for (low, high) in wanted {
                 for column in low..=high {
                     if (column, row) == (first_column, first_row) {
                         continue;
@@ -348,6 +345,31 @@ impl Interpreter<'_> {
             }
             rows_laid = rows_laid.saturating_add(1);
         }
+    }
+
+    /// Whether a cell of `commands` wants more copies than [`Self::MAX_TILE_COPIES`] affords.
+    ///
+    /// Counted from the bounds first, which settles every ordinary tiling for nothing, and row by
+    /// row only where the bounds hold more sites than the fill may reach.
+    fn past_the_copies(&mut self, commands: usize, sites: Sites<'_>) -> bool {
+        // not a repair: an arithmetic guard on this reader's own copy budget, not a value the file
+        // states.
+        let affordable = Self::MAX_TILE_COPIES
+            .checked_div(commands)
+            .unwrap_or(usize::MAX);
+        let (first_row, last_row) = sites.rows;
+        let columns = extent(sites.columns.0, sites.columns.1);
+        if columns.saturating_mul(extent(first_row, last_row)) <= affordable {
+            return false;
+        }
+        let mut wanted = 0_usize;
+        (first_row..=last_row).any(|row| {
+            let reached = self.columns_wanted(sites, row);
+            wanted = reached
+                .iter()
+                .fold(wanted, |sum, &(a, b)| sum.saturating_add(extent(a, b)));
+            wanted > affordable
+        })
     }
 
     /// A stroke's own region, as the soft mask [`super::Tiled::Stroke`] cuts its tiles to.

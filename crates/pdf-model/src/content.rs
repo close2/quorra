@@ -3302,8 +3302,8 @@ struct Interpreter<'a> {
     /// What it was a budget for has a bound of its own in the unit of the work: the top-level
     /// stream's length is Table 31's `Limits::max_stream_len`, which every token spends at least a
     /// byte of; what a run keeps, however many times it re-reads a stream, is `MAX_LIST_BYTES`; a
-    /// tiling's copies are `MAX_TILE_COPIES`; and how deep streams nest is `MAX_FORM_DEPTH`. What is
-    /// left is a run that re-reads a stream which keeps nothing — the time a document's author
+    /// tiling's sites are `MAX_TILE_COPIES` and `MAX_JOINED_SEGMENTS`; and how deep streams nest is
+    /// `MAX_FORM_DEPTH`. What is left is a run that re-reads a stream which keeps nothing — the time a document's author
     /// chose, which the person stops (ADR 0657, ADR 0241). The project owner's A1 drawing, which an
     /// operator budget cut at four million and then admitted at forty (ADR 1808), states
     /// 28 992 250 and is drawn whole by no figure at all.

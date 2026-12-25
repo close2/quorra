@@ -824,7 +824,7 @@ over a 600-unit fill states 3.6 × 10¹¹ of them, about four days. None of the 
 need not be looped at all, a site the fill cannot reach is not copied, and every other site is a
 copy bounded in *commands* — `MAX_TILE_COPIES`, 65 536 a tiling. `7680183.pdf` draws in 2.2 s where
 it took 3.3, four fifths of its sites being outside the polygons they hatch; `2760154.pdf`'s
-762 930 sites are still cut, at 65 536 rather than 4096.
+762 930 sites are past that, and are laid as blocks of joined sites (ADR 10202).
 
 **And the second column of that table was in the wrong unit for the whole of the bound's life**
 (ADR 0306). `MAX_OPERATIONS` said *operators* and counted lexer tokens, which §7.8.2 makes seven of

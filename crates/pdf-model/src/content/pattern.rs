@@ -20,6 +20,7 @@ use super::{GraphicsState, Interpreter};
 mod cell;
 mod colouring;
 mod initial;
+mod joined;
 mod lattice;
 mod repeat;
 mod shading;
@@ -30,6 +31,7 @@ use pdf_render::lattice_reach::Reach;
 
 use colouring::MarkColouring;
 pub(super) use initial::PatternInitial;
+use joined::Sites;
 use lattice::{as_f32, bounds_of, spans};
 use tiling::Tiling;
 
@@ -190,6 +192,35 @@ pub(super) enum Tiled<'a> {
     Stroke(&'a Stroke),
 }
 
+/// Which sites the region reaches at all, where that can be asked.
+///
+/// A fill's interior is scanned onto the lattice ([`Reach`]), so a site whose cell box the interior
+/// never touches is not laid: a hatched wall is a few per cent of its own hull. A stroke's outline
+/// is not a region that scan can take, and its hull is kept whole.
+fn reached(
+    tiling: &Tiling,
+    path: &Path,
+    path_to_pattern: Transform,
+    region: Tiled<'_>,
+) -> Option<Reach> {
+    let Tiled::Fill(rule) = region else {
+        return None;
+    };
+    // not a repair: a cell box's absence is logged where the pattern is read
+    //   (`TILING_PATTERN_ENTRY_UNUSABLE`).
+    let cell = tiling
+        .bbox
+        .unwrap_or([0.0, 0.0, tiling.step.0, tiling.step.1]);
+    Reach::of(
+        path,
+        path_to_pattern,
+        rule,
+        tiling.step,
+        (cell[0], cell[2]),
+        (cell[1], cell[3]),
+    )
+}
+
 impl Interpreter<'_> {
     /// Paints a tiling pattern over the area a path's fill or stroke covers.
     ///
@@ -346,31 +377,17 @@ impl Interpreter<'_> {
         let cell = pdf_render::Cell::drawn(&self.list, at, clip);
         // Asked of the one cell before it is copied: the copies are the same marks displaced.
         let cell_composites = self.marks_composite(mark);
-        // Which sites the region reaches at all. A fill's interior is scanned onto the lattice
-        // (`pdf_render::lattice_reach`), so a site whose cell box the interior never touches is not copied — a
-        // hatched wall is a few per cent of its own hull. A stroke's outline is not a region
-        // that scan can take, and its hull is kept whole.
-        // not a repair: a cell box's absence is logged where the pattern is read
-        //   (`TILING_PATTERN_ENTRY_UNUSABLE`).
-        let box_extent = tiling
-            .bbox
-            .unwrap_or([0.0, 0.0, tiling.step.0, tiling.step.1]);
-        let reach = match region {
-            Tiled::Fill(rule) => Reach::of(
-                path,
-                path_to_pattern,
-                rule,
-                tiling.step,
-                (box_extent[0], box_extent[2]),
-                (box_extent[1], box_extent[3]),
-            ),
-            Tiled::Stroke(_) => None,
-        };
+        let reach = reached(tiling, path, path_to_pattern, region);
         self.repeat_cell(
             &cell,
+            mark,
             tiling,
-            ((first_column, last_column), (first_row, last_row)),
-            reach.as_ref(),
+            Sites {
+                columns: (first_column, last_column),
+                rows: (first_row, last_row),
+                reach: reach.as_ref(),
+            },
+            to_pattern,
         );
 
         // The two groups the finished tiling may want, and which of §11.6.4.1's sources of

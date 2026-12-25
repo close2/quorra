@@ -38,7 +38,8 @@
 //! Two charges are made where the thing is made rather than at the check, because one operator can
 //! be the whole budget: **a painted path's segments**, at the painting operator, once however many
 //! commands share the path (`Interpreter::charge_painted`); and **a tiling's copies**, every
-//! command and every element inside each, before the next copy is made. A third operator can be
+//! command and every element inside each, before the next copy is made — or, where its sites are
+//! joined into blocks, every segment of a row of them before the row is laid (ADR 10202). A third operator can be
 //! the whole budget too — **a show string**, one `TJ` holding any number of glyphs — so a show asks
 //! the bound every [`CHECK_EVERY`] glyphs, counted across its strings, and stops where it is spent
 //! (ADR 5607).
@@ -392,6 +393,18 @@ impl Interpreter<'_> {
     /// optional content is charged and then not kept, which errs towards refusing sooner.
     pub(super) fn charge_painted(&mut self, path: &pdf_render::geom::Path) {
         let bytes = elements(path.commands().len(), size_of::<PathCommand>());
+        self.list_budget.charged = self.list_budget.charged.saturating_add(bytes);
+    }
+
+    /// What a block of joined sites is charged: its segments, as though no other block shared its
+    /// path, since each is drawn wherever the path is kept (ADR 10202).
+    pub(super) const fn joined_bytes(segments: usize) -> usize {
+        elements(segments, size_of::<PathCommand>())
+    }
+
+    /// Charges the sites a tiling is about to state as joined paths ([`Self::joined_bytes`]).
+    pub(super) fn charge_joined(&mut self, segments: usize) {
+        let bytes = Self::joined_bytes(segments);
         self.list_budget.charged = self.list_budget.charged.saturating_add(bytes);
     }
 

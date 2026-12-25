@@ -1,5 +1,8 @@
 # ADR 0828 — The display list gains no lattice paint, and the two witnesses are what says so: one draws byte-identically whether the budget cuts it or not, the other is cut of 1.087 levels, and nine tenths of what drawing them whole costs is rasterisation
 
+> **Amended by ADR 10202**: the list still has no lattice paint, but past `MAX_TILE_COPIES` the sites are joined
+> into blocks of one path, so a fine hatch and both witnesses are drawn whole and neither reports the bound.
+
 Status: accepted. Session 891.
 Clauses: ISO 32000-2 §8.7.3.1 (the cell "replicated at fixed horizontal and vertical intervals",
 painted "as many times as necessary to fill an area", Table 74's `/TilingType`); §11.6.7 (NOTE 1's

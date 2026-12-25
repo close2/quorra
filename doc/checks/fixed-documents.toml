@@ -584,18 +584,18 @@ why = "thirteen markup annotations with no /AP and a /Rect written as a point â€
 [[document]]
 path = "corpus-cache/safedocs/cc-main-2021-31/2760/2760154.pdf"
 page = 1
-session = 891
-reports = ["MAX_TILE_COPIES"]
-ink = 32.583 .. 34.583
-why = "not a fix: the first of the two witnesses doc/todo/49 carried for a rasteriser-side lattice, pinned where a command can see them because the item was closed by measurement rather than by work (ADR 0828, 8.7.3.1). Its 762 930 sites are cut to 65 536 commands and the shortfall is reported; drawing them whole costs 2.08 s and 0.42 GiB against 0.33 s and 0.02 GiB and raises the ink to 34.670, so the band discriminates by 0.087 of a level and this row fails if the budget stops firing, if the cut moves, or if a paint draws the wash whole"
+session = 3326
+reports = []
+ink = 34.304 .. 35.304
+why = "a poster whose pale wash is an image tiled at 762 930 sites, more than MAX_TILE_COPIES affords; the sites are joined into blocks and every one is drawn, at 34.80 of ink where the cut tiling read 33.59 and reported the bound (ADR 10202, 8.7.3.1). The band is half a level each way so that a cut wash fails it"
 
 [[document]]
 path = "corpus-cache/tika-issue-tracker/batch5/PDFIUM/PDFIUM-1497-2.pdf"
 page = 1
-session = 891
-reports = ["MAX_TILE_COPIES"]
+session = 3326
+reports = []
 ink = 10.905 .. 12.905
-why = "the second witness, and the measurement that closed the item: this page's raster is byte-identical whether MAX_TILE_COPIES cuts its two largest tilings or the bound is lifted, at 11.9049 of ink either way, for 1.87 s and 0.19 GiB against 10.53 s and 0.93 GiB (ADR 0828, 8.7.3.1). The ink therefore cannot discriminate the cut and is not asked to; what this row pins is that the floor plan draws and that the report is still MAX_TILE_COPIES rather than MAX_OPERATIONS, which is what starved its frame and title block when the per-tiling budget was tried as the page's own"
+why = "a floor plan whose two largest tilings state 448 632 and 389 205 sites of a four-command cell; joined into blocks none is refused, and the raster is byte-identical to the cut one, so what this row pins is that the plan, its frame and its title block draw and that no bound is reported (ADR 10202, ADR 0828, 8.7.3.1)"
 
 [[document]]
 path = "corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-3631-15.pdf"

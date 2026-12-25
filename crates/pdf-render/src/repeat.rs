@@ -282,7 +282,7 @@ pub fn without_subpaths(path: &Path, repeats: &Repeats) -> Option<Path> {
 /// 0459). [`DisplayList::add_clip`] hands back the identifier of an
 /// equal clip already in the table, so a second tiling whose cell states the same box as a first
 /// one's gets that first cell's identifier — which is *below* this mark although the cell built
-/// it. See `Displaced::is_the_cells_own` for what asks instead, and why a soft mask is not
+/// it. See `Cell::built_clip` for what asks instead, and why a soft mask is not
 /// affected: [`DisplayList::add_soft_mask`] appends unconditionally.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mark {
@@ -368,6 +368,41 @@ impl Cell {
     #[must_use]
     pub fn len(&self) -> usize {
         self.commands.len()
+    }
+
+    /// What the cell drew, in painting order.
+    pub(crate) fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+
+    /// Whether `id` names a clip the cell built, rather than one that bounds the whole tiling.
+    ///
+    /// **The question is asked of the clips that were in force, because those are the ones that
+    /// can be enumerated.** A tiling is given one clip and the cell's graphics state begins with
+    /// it, so what bounds the whole tiling is that clip and its ancestors — a short, closed chain
+    /// — and every other clip a cell's commands name is one the cell put there. `None` where the
+    /// tiling was given no clip at all, in which case there is nothing in force to share.
+    ///
+    /// **The alternative is an identifier's position, and a table that interns cannot be asked
+    /// that way.** [`DisplayList::add_clip`] hands back the identifier of an equal clip already
+    /// in the table, so a cell that states the same box a previous cell stated is handed the
+    /// previous cell's identifier — one minted before this cell began — and looked, by position,
+    /// like a clip that was already in force. What that costs is a page: `4113230.pdf` of the
+    /// `SafeDocs` crawl fills one path with two tiling patterns in turn, each a full-bleed
+    /// photograph, and asked by position the second one's every site keeps the *first*
+    /// pattern's first-site box — which is off the page, so the second photograph vanishes and
+    /// the first stays visible under it (ADR 0459).
+    ///
+    /// **Asking it the other way round — "does this clip descend from the one in force" — is not
+    /// the same question and is too narrow.** A cell may build a clip whose chain is rooted
+    /// somewhere else entirely: a soft mask's group is interpreted in a clip context of its own,
+    /// and its commands are displaced with the cell. `issue8565.pdf` is the corpus page that says
+    /// so, one radial gradient under a cell the size of the page.
+    ///
+    /// The walk terminates because a clip's parent is added to the table before the clip itself
+    /// and therefore has a strictly smaller identifier.
+    pub(crate) fn built_clip(&self, list: &DisplayList, id: ClipId) -> bool {
+        is_built_inside(self.base, list, id)
     }
 
     /// Whether the cell drew nothing at all, in which case repeating it is free.
@@ -526,43 +561,6 @@ impl Displaced<'_> {
         Ok(())
     }
 
-    /// Whether `id` names a clip the cell built, rather than one that bounds the whole tiling.
-    ///
-    /// **The question is asked of the clips that were in force, because those are the ones that
-    /// can be enumerated.** A tiling is given one clip and the cell's graphics state begins with
-    /// it, so what bounds the whole tiling is that clip and its ancestors — a short, closed chain
-    /// — and every other clip a cell's commands name is one the cell put there. `None` where the
-    /// tiling was given no clip at all, in which case there is nothing in force to share.
-    ///
-    /// **The alternative is an identifier's position, and a table that interns cannot be asked
-    /// that way.** [`DisplayList::add_clip`] hands back the identifier of an equal clip already
-    /// in the table, so a cell that states the same box a previous cell stated is handed the
-    /// previous cell's identifier — one minted before this cell began — and looked, by position,
-    /// like a clip that was already in force. What that costs is a page: `4113230.pdf` of the
-    /// `SafeDocs` crawl fills one path with two tiling patterns in turn, each a full-bleed
-    /// photograph, and asked by position the second one's every site keeps the *first*
-    /// pattern's first-site box — which is off the page, so the second photograph vanishes and
-    /// the first stays visible under it (ADR 0459).
-    ///
-    /// **Asking it the other way round — "does this clip descend from the one in force" — is not
-    /// the same question and is too narrow.** A cell may build a clip whose chain is rooted
-    /// somewhere else entirely: a soft mask's group is interpreted in a clip context of its own,
-    /// and its commands are displaced with the cell. `issue8565.pdf` is the corpus page that says
-    /// so, one radial gradient under a cell the size of the page.
-    ///
-    /// The walk terminates because a clip's parent is added to the table before the clip itself
-    /// and therefore has a strictly smaller identifier.
-    fn is_the_cells_own(&self, id: ClipId) -> bool {
-        let mut at = self.base;
-        while let Some(current) = at {
-            if current == id {
-                return false;
-            }
-            at = self.list.clip(current).and_then(|clip| clip.parent);
-        }
-        true
-    }
-
     /// The displaced copy of one clip chain, built outermost first.
     ///
     /// The walk terminates because a clip's parent is added to the list before the clip itself
@@ -571,7 +569,7 @@ impl Displaced<'_> {
         let mut chain: Vec<ClipId> = Vec::new();
         let mut at = id;
         loop {
-            if !self.is_the_cells_own(at) || self.clips.contains_key(&at.index()) {
+            if !is_built_inside(self.base, self.list, at) || self.clips.contains_key(&at.index()) {
                 break;
             }
             chain.push(at);
@@ -622,6 +620,18 @@ impl Displaced<'_> {
         self.masks.insert(id.index(), copy);
         Ok(copy)
     }
+}
+
+/// Whether `id` is neither `base` nor an ancestor of it: [`Cell::built_clip`]'s question.
+fn is_built_inside(base: Option<ClipId>, list: &DisplayList, id: ClipId) -> bool {
+    let mut at = base;
+    while let Some(current) = at {
+        if current == id {
+            return false;
+        }
+        at = list.clip(current).and_then(|clip| clip.parent);
+    }
+    true
 }
 
 /// Which subpaths survive: the first of each set that are lattice translations of one another.

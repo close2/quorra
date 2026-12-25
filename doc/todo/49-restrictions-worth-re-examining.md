@@ -203,8 +203,11 @@ change to *what* is bounded, and both need the argument before the code.
   which bakes a flattening resolution into a display list that has none (`doc/todo/11`'s own words
   about the same construction) and composites tile edges with one another where §11.6.2 forbids it
   — the 13% loss ADR 0213 removed — and which two of the three backends are other repositories
-  with no notion of a pattern. Both pages have rows in `doc/checks/fixed-documents.toml` now, so
-  the figures above are a gate's rather than this file's. The argument that was here
+  with no notion of a pattern. **Reopened and
+  closed by work** (ADR 10202): a plain A4 hatch at two points lost half its page to the same bound, so past it the
+  sites are joined into blocks of one path, and both pages are drawn whole; their rows in
+  `doc/checks/fixed-documents.toml` say so. What is left is a stroked hatch at half a point, whose clip costs the device
+  five seconds on its first frame, and the cells ADR 10202 lists as not joined. The argument that was here
   is kept for what it measured: `7680183.pdf` wants 42 282 tiles
   and takes 14.2 s; `2760154.pdf` wants 765 440 and takes 8.7. So the number that decides admits
   the expensive document and refuses the cheap one, and raising it would move an arbitrary line

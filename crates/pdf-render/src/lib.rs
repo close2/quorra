@@ -35,6 +35,7 @@ pub mod edge;
 pub mod geom;
 pub mod grid_fit;
 pub mod group_cost;
+pub mod joined_sites;
 pub mod lattice;
 pub mod lattice_reach;
 pub mod mask_nesting;
@@ -87,6 +88,7 @@ pub use group_cost::{
     MAX_GROUP_BLIT_PIXELS, check_group_blit, check_selected_blit, commands_blit_demand,
     group_blit_demand,
 };
+pub use joined_sites::{Block, JoinedCell};
 pub use lattice::{Lattice, MAX_DISTORTION, TilingType, snap_lattice, snap_steps};
 pub use mask_nesting::{check_mask_nesting, mask_depth};
 pub use medium::{

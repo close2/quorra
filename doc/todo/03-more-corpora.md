@@ -1672,17 +1672,13 @@ seconds where the count took two. The sheet draws at 80.52 by the ranking's inst
 square against `mupdf` at four times magnification; the fixed-documents gate reads 161.052 and that
 is the band. ADR 0477's two crawl rows moved with it — `7803372.pdf`'s hatched columns from 11.1 to
 18.9 by the gate's instrument, `4650000.pdf` from 49.2 to 57.3, inside its references' 43.7 to 62.9.
-What still wants more than the copies budget is `2760154.pdf`'s 762 930 sites and
-`PDFIUM-1497-2.pdf`'s 448 632, and what they want is a cell rendered once and replicated by the
-rasteriser, which [`49`](49-restrictions-worth-re-examining.md) carries with both as witnesses.
-`batch5/PDFIUM` is **65 incomplete** after it, `PDFIUM-1497-2.pdf` being the one page that still
-reports a budget and reporting `MAX_TILE_COPIES` for it.
+`2760154.pdf`'s 762 930 sites and `PDFIUM-1497-2.pdf`'s 448 632 want more than the copies budget, and are
+laid as blocks of joined sites (ADR 10202), so neither page reports a budget.
 
 **What is left here**: `batch5`'s other nineteen trackers; `batch4` once its pieces land;
 [`40`](40-mask-chain-crop.md)'s clip cost; [`10`](10-bounds-that-cap-size.md)'s file-backed
 reader; and [`49`](49-restrictions-worth-re-examining.md)'s budget on commands that prices them.
-In this tracker: `PDFIUM-1497-2.pdf`, the other `MAX_TILES` page, now `MAX_TILE_COPIES` on its two
-largest tilings and [`49`](49-restrictions-worth-re-examining.md)'s witness; `PDFIUM-407-0.pdf`, a short JPEG and a damaged
+In this tracker: `PDFIUM-407-0.pdf`, a short JPEG and a damaged
 `/FontFile2` where the two references disagree with each other by a third of a level; and, taken (ADR 0823),
 `PDFIUM-1236-1.pdf`.
 

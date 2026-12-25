@@ -282,7 +282,8 @@ fn a_tiling_whose_cell_is_empty_loops_nothing_and_reports_nothing() {
 ///
 /// The lattice of the test above with one square in the cell, at a step of 1/1024 — exact in
 /// binary, so the arithmetic below is the file's and not the rounding's: 3.8 × 10¹¹ sites of
-/// one command each. Every copy is charged to the tiling's own 65 536 copies and to the page's
+/// one command each. The cell is 1024 steps across, so no two of its neighbours can share a path
+/// (`pdf_render::joined_sites`) and its sites stay copies. Every copy is charged to the tiling's own 65 536 copies and to the page's
 /// list bytes before it is made (`Interpreter::repeat_cell`), so what this fixture costs is the
 /// tiling's budget and not one command more — `commands` is the copies plus the one site the cell
 /// was interpreted at — and the page's budget is left for the operators after it.
@@ -317,15 +318,14 @@ fn a_tiling_whose_cell_marks_is_bounded_by_its_own_budget() {
     );
 }
 
-/// …and the same lattice over a fill of many rows keeps whole rows, on ADR 0477's argument.
+/// …and a lattice past the copies whose sites can be joined is drawn whole (ADR 10202).
 ///
-/// A unit cell stepped every 1/8 over 0..64 spans columns −8 to 512 — a cell one unit wide
-/// reaches the fill from a whole unit to the left — so the lattice is 521 columns by 521 rows,
-/// 271 441 sites; the tiling's budget of 65 536 copies buys 125 whole rows of 521 and not the
-/// 126th, so the cut is a straight edge along the 126th row rather than a ragged one 411 sites
-/// into it.
+/// A unit cell stepped every 1/8 over 0..64 spans columns −8 to 512, 521 columns by 521 rows, and
+/// each of its 271 441 sites is a rectangle of five segments: past the copies' bound four times over
+/// and a twenty-fifth of `MAX_JOINED_SEGMENTS`. The cell is eight steps across, so its sites fall
+/// into eight classes a side.
 #[test]
-fn a_tiling_over_its_budget_keeps_whole_rows() {
+fn a_tiling_past_the_copies_is_joined_and_refuses_nothing() {
     let cell = "0 0 1 1 re f";
     let pattern = format!(
         "5 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] \
@@ -337,17 +337,56 @@ fn a_tiling_over_its_budget_keeps_whole_rows() {
         "<< /Pattern << /P0 5 0 R >> >>",
         &pattern,
     );
+    assert_eq!(reported(&document), "[]", "every site is painted");
+    assert_eq!(rectangles(&document), 521 * 521, "and each of them once");
+    let commands = commands(&document);
+    assert!(
+        commands <= 64 * 9,
+        "sixty-four classes of three blocks a side at most: {commands}"
+    );
+}
+
+/// …and one past `MAX_JOINED_SEGMENTS` says so by name and keeps whole rows, on ADR 0477's
+/// argument.
+///
+/// A cell of 1/64 at a step of 1/64 over 0..100 spans columns and rows −1 to 6400, 6402 of each:
+/// forty-one million sites of five segments. The bound is 2²⁵ segments, 6 710 886 rectangles, which
+/// is 1048 whole rows and not the 1049th.
+#[test]
+fn a_tiling_over_its_budget_keeps_whole_rows() {
+    let cell = "0 0 0.015625 0.015625 re f";
+    let pattern = format!(
+        "5 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 0.015625 0.015625] \
+         /XStep 0.015625 /YStep 0.015625 /Resources << >> /Length {} >>\nstream\n{cell}\nendstream\nendobj\n",
+        cell.len()
+    );
+    let document = page(
+        "/Pattern cs /P0 scn 0 0 100 100 re f",
+        "<< /Pattern << /P0 5 0 R >> >>",
+        &pattern,
+    );
     let reported = reported(&document);
     assert!(
-        reported.contains("MAX_TILE_COPIES"),
-        "a quarter of a million sites is over the tiling's budget and said so: {reported}"
+        reported.contains("MAX_JOINED_SEGMENTS") && !reported.contains("ListBytes"),
+        "forty-one million sites are over the tiling's budget and said so: {reported}"
     );
-    let commands = commands(&document);
-    assert_eq!(
-        commands,
-        521 * 125,
-        "125 whole rows of 521 sites: the interpreted site and 65 124 copies, the 126th row not begun"
-    );
+    let laid = rectangles(&document);
+    assert_eq!(laid % 6402, 0, "whole rows of 6402 sites: {laid}");
+    assert_eq!(laid / 6402, 1048, "as many as the budget affords");
+}
+
+/// The rectangles the page's commands hold between them, a joined path's every one counted.
+fn rectangles(document: &Document) -> usize {
+    let page = pdf_model::Pages::new(document)
+        .get(0)
+        .expect("the fixture has a page");
+    pdf_model::interpret(document, &page)
+        .display_list
+        .commands()
+        .iter()
+        .filter_map(pdf_render::Command::path)
+        .map(|path| path.commands().len() / 5)
+        .sum()
 }
 
 /// A fill whose *edges* are the bomb: the reach scan is bounded by the page, not by the file.
