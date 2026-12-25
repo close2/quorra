@@ -66,38 +66,21 @@ impl Interpreter<'_> {
         // that way and two codes may reach one description. `glyph` above returned `Some`, so
         // the encoding does name this code; the fallback is unreachable and is written rather
         // than unwrapped because nothing in the type system says so.
-        let name = font.glyph_name(code).map_or_else(
-            || "?".to_owned(),
-            |name| String::from_utf8_lossy(name.as_bytes()).into_owned(),
-        );
-        let detail = format!("a Type 3 glyph description /{name} (§9.6.4)");
+        let detail = || {
+            let name = font.glyph_name(code).map_or_else(
+                || "?".to_owned(),
+                |name| String::from_utf8_lossy(name.as_bytes()).into_owned(),
+            );
+            format!("a Type 3 glyph description /{name} (§9.6.4)")
+        };
         // By the stream object, because that is what "itself" is: two codes, or two fonts, that
         // reach one description reach the same glyph procedure. A `/CharProcs` value that is not
         // a reference is not the stream Table 110 requires and is not asked about.
         let reference = font.glyph_reference(self.document, code);
         if reference.is_some_and(|reference| self.descriptions_running.contains(&reference)) {
-            self.note(Unsupported::NestingCycle { stream: detail });
+            self.note(Unsupported::NestingCycle { stream: detail() });
             return;
         }
-        let Some(data) = self.content_stream(&glyph, &detail) else {
-            let detail = format!("Type 3 glyph for code {code} could not be decoded");
-            self.note_undrawn(&state.text.font_origin, &state.text.font_name, || {
-                detail.clone()
-            });
-            self.note(Unsupported::Font { detail });
-            return;
-        };
-
-        // §9.6.4: "When the glyph description begins execution, the current transformation
-        // matrix (CTM) shall be the concatenation of the font matrix (FontMatrix in the
-        // current font dictionary) and the text space that was in effect at the time the
-        // text-showing operator was invoked". Everything else is inherited: "Aside from the
-        // CTM, the graphics state shall be inherited from the graphics state at the point of
-        // invocation of the text-showing operator" — which is what cloning it does, and the
-        // clone is also step c)'s save and restore, since nothing the description changes can
-        // reach the caller's copy.
-        let mut inner = state.clone();
-        inner.transform = font.font_matrix().then(text_rendering);
 
         // §7.8.3's first step for a glyph description, which Errata Collection 3 put in front
         // of §9.6.4's own rule (Issue #128): "the stream dictionary of that glyph description
@@ -110,13 +93,6 @@ impl Interpreter<'_> {
             .as_dict()
             .cloned();
 
-        let saved_uncoloured = self.uncoloured;
-        let saved_shape_only = self.shape_only_glyph;
-        self.glyph_depth = self.glyph_depth.saturating_add(1);
-        self.enter_ledger_frame(crate::content::ledger::Route::Type3Glyph, reference);
-        if let Some(reference) = reference {
-            self.descriptions_running.push(reference);
-        }
         // §7.8.3's search for a glyph description's resources ends at the page: the glyph
         // stream's own dictionary, then the Type 3 font dictionary that held `/CharProcs`, then
         // the page and what §7.7.3.4 gave it — Errata Collection 3's Issue #128, stated in full
@@ -128,6 +104,41 @@ impl Interpreter<'_> {
         // `run` takes `&mut self`: one pointer clone per glyph description, against a `Dictionary`
         // that has to outlive the call. [`Interpreter::page_resources`](crate::content::Interpreter::page_resources) says why it is owned.
         let page_resources = Arc::clone(&self.page_resources);
+        let resources = font.resources(stated.as_ref(), &page_resources);
+
+        // What an earlier show of this description read, asked for by the object it is and the
+        // dictionary it is read with. A ledger is told of every operator a page runs, so a page
+        // read for one is read as it is written.
+        let keeps = reference.filter(|_| self.ledger.is_none());
+        let remembered =
+            keeps.and_then(|reference| self.glyph_readings.recall(reference, resources));
+        let mut content = None;
+        if remembered.is_none() {
+            content = self.content_stream(&glyph, &detail());
+            if content.is_none() {
+                self.note_undecodable(code, state);
+                return;
+            }
+        }
+
+        // §9.6.4: "When the glyph description begins execution, the current transformation
+        // matrix (CTM) shall be the concatenation of the font matrix (FontMatrix in the
+        // current font dictionary) and the text space that was in effect at the time the
+        // text-showing operator was invoked". Everything else is inherited: "Aside from the
+        // CTM, the graphics state shall be inherited from the graphics state at the point of
+        // invocation of the text-showing operator" — which is what cloning it does, and the
+        // clone is also step c)'s save and restore, since nothing the description changes can
+        // reach the caller's copy.
+        let mut inner = state.clone();
+        inner.transform = font.font_matrix().then(text_rendering);
+
+        let saved_uncoloured = self.uncoloured;
+        let saved_shape_only = self.shape_only_glyph;
+        self.glyph_depth = self.glyph_depth.saturating_add(1);
+        self.enter_ledger_frame(crate::content::ledger::Route::Type3Glyph, reference);
+        if let Some(reference) = reference {
+            self.descriptions_running.push(reference);
+        }
         // ISO 32000-2 §8.7.2: a pattern matrix maps "to the default coordinate system of the
         // pattern's parent content stream (the content stream in which the pattern is defined
         // as a resource)", and Table 110's `/Resources` are those "required by the glyph
@@ -138,11 +149,19 @@ impl Interpreter<'_> {
         // Issue #128's last step is still read *by this stream*, as it is for a form stating no
         // `/Resources` (ADR 3653).
         let outer_base = std::mem::replace(&mut self.base, inner.transform);
-        self.run(
-            &data,
-            font.resources(stated.as_ref(), &page_resources),
-            &inner,
-        );
+        let is_drawn =
+            remembered.is_some_and(|reading| self.draw_remembered(&reading, &mut inner, resources));
+        if !is_drawn {
+            // A reading that is kept and not drawn from is of a stream that decoded before.
+            let content = content.or_else(|| self.content_stream(&glyph, &detail()));
+            if let Some(content) = content {
+                self.run(&content, resources, &inner);
+                if let Some(reference) = keeps {
+                    self.glyph_readings
+                        .note_shown(self.document, reference, &content, resources);
+                }
+            }
+        }
         self.base = outer_base;
         self.leave_ledger_frame();
         if reference.is_some() {
@@ -154,6 +173,16 @@ impl Interpreter<'_> {
         // inner one's end re-enabling colour for the rest of the outer.
         self.uncoloured = saved_uncoloured;
         self.shape_only_glyph = saved_shape_only;
+    }
+
+    /// Reports a description whose stream cannot be decoded: a glyph that is not drawn.
+    #[cold]
+    fn note_undecodable(&mut self, code: u32, state: &GraphicsState) {
+        let detail = format!("Type 3 glyph for code {code} could not be decoded");
+        self.note_undrawn(&state.text.font_origin, &state.text.font_name, || {
+            detail.clone()
+        });
+        self.note(Unsupported::Font { detail });
     }
 
     /// Tells the ledger of a code whose glyph name `/CharProcs` stated no description for as far as

@@ -5692,8 +5692,7 @@ pub(crate) fn accepted_run(
     let fonts = LayoutFonts::new(document);
     let after = value.get(run.end..)?;
     let fits = |at: usize| {
-        // not a repair: a length of what is being typed, never of a value the file states.
-        let mut text = value.get(..at).unwrap_or(value).to_owned();
+        let mut text = value.get(..at)?.to_owned();
         text.push_str(after);
         let entered = Object::String(pdf_syntax::text_string::encode_text_string(&text).into());
         let laid_out = field_text(
@@ -5708,16 +5707,16 @@ pub(crate) fn accepted_run(
             &fonts,
             None,
         );
-        match laid_out {
+        Some(match laid_out {
             Ok(Some(laid_out)) => !laid_out.overflows,
             // not a repair: a layout this crate cannot build says nothing about how much text the
             // box holds, so it constrains nothing; the report the drawing raises is the honest
             // answer there. An empty value is laid out as nothing, and fits.
             Ok(None) | Err(_) => true,
-        }
+        })
     };
 
-    if fits(run.end) {
+    if fits(run.end)? {
         return Some(run.end);
     }
     let boundaries: Vec<usize> = value
@@ -5731,7 +5730,7 @@ pub(crate) fn accepted_run(
     while low < high {
         let middle = low.saturating_add(high.saturating_add(1).saturating_sub(low) / 2);
         let at = boundaries.get(middle).copied()?;
-        if fits(at) {
+        if fits(at)? {
             low = middle;
         } else {
             high = middle.saturating_sub(1);

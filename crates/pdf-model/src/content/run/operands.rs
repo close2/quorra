@@ -92,6 +92,16 @@ impl Operator {
     /// An operator this interpreter does not implement reaches here too, and gets [`None`]: it is
     /// reported rather than run, so how many operands it wanted is not a question anything asks.
     pub(in crate::content) const fn operand_count(self) -> Option<usize> {
+        self.operands_counted::<false>()
+    }
+
+    /// [`Self::operand_count`], in a copy for each caller that reads whole streams.
+    ///
+    /// `SCAN` is [`next_step`](super::steps::next_step)'s and changes nothing: it is `false` for the
+    /// interpreter's loop and `true` for the reading of a glyph description (`super::remembered`).
+    /// With this and [`corners_from`] shared between the two, the loop's own copies became calls,
+    /// and a page of 4 000 small rectangles ran 1 % more instructions (ADR 10186).
+    pub(super) const fn operands_counted<const SCAN: bool>(self) -> Option<usize> {
         Some(match self {
             Self::Save
             | Self::Restore
@@ -270,7 +280,9 @@ pub(super) fn numbers_from<const N: usize>(operands: &[Object]) -> Option<[f32; 
 ///
 /// Two numbers an `f32` holds may add to one it does not, which is no more a corner than an
 /// operand past the range is ([`number_at`]).
-pub(super) fn corners_from(operands: &[Object]) -> Option<(Point, Point)> {
+///
+/// `SCAN` is [`Operator::operands_counted`]'s.
+pub(super) fn corners_from<const SCAN: bool>(operands: &[Object]) -> Option<(Point, Point)> {
     let [x, y, ..] = numbers_from::<4>(operands)?;
     let sum = |at: usize, length: usize| {
         finite(operands.get(at)?.as_number()? + operands.get(length)?.as_number()?)

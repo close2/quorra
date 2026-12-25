@@ -73,7 +73,7 @@ how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/supplied_c
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/transfer.rs	7fe640919c318d76
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/unshown_programs.rs	d5300f755fc72905
 how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-archive-convert/src/xfdf.rs	3c35e3da373b7d5f
-how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-model/src/appearance.rs	675e383c281c1889
+how-a-document-becomes-pdfa.md	Stage 3	crates/pdf-model/src/appearance.rs	ac31c9863bdfd6ee
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/lib.rs	bcd95ca19c876123
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/redrawn.rs	ac734d953303d9d2
 how-a-document-becomes-pdfa.md	Stage 4	crates/pdf-archive-convert/src/report.rs	34ffb1bfd03102e0

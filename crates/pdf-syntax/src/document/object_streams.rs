@@ -185,7 +185,7 @@ impl Document {
             return None;
         };
         read(&self.loading)
-            .get(&std::thread::current().id())
+            .mine()
             .filter(|reading| !reading.streams.is_empty())?;
         // not a repair: §7.3.10's null for a reference that leads back to where it stands, which
         // is recorded once for the stream (`expanded`).
@@ -241,7 +241,7 @@ impl Document {
     /// one that does.
     fn may_be_needed(&self, number: u32) -> Option<usize> {
         let mut loading = write(&self.loading);
-        let Some(reading) = loading.get_mut(&std::thread::current().id()) else {
+        let Some(reading) = loading.mine_mut() else {
             return Some(0);
         };
         let is_alone = reading
@@ -262,7 +262,7 @@ impl Document {
 
     /// Applies `change` to what this thread is reading.
     fn to_the_reading(&self, change: impl FnOnce(&mut super::objects::Reading)) {
-        if let Some(reading) = write(&self.loading).get_mut(&std::thread::current().id()) {
+        if let Some(reading) = write(&self.loading).mine_mut() {
             change(reading);
         }
     }
@@ -334,15 +334,11 @@ impl Document {
     /// Puts object stream `number` on the row of those this thread is reading.
     fn begin_reading(&self, number: u32, is_read_alone: bool) {
         self.streams_under_way.fetch_add(1, Ordering::Relaxed);
-        write(&self.loading)
-            .entry(std::thread::current().id())
-            .or_default()
-            .streams
-            .push(StreamUnderWay {
-                number,
-                needs: Needs::Streams(1),
-                is_read_alone,
-            });
+        write(&self.loading).begun().streams.push(StreamUnderWay {
+            number,
+            needs: Needs::Streams(1),
+            is_read_alone,
+        });
     }
 
     /// Takes the last stream off that row and says what it needs, `None` where the row was given up
@@ -350,16 +346,13 @@ impl Document {
     fn end_reading(&self) -> Option<Needs> {
         self.streams_under_way.fetch_sub(1, Ordering::Relaxed);
         let mut loading = write(&self.loading);
-        let thread = std::thread::current().id();
-        let reading = loading.get_mut(&thread)?;
+        let reading = loading.mine_mut()?;
         let ended = reading.streams.pop()?;
         let is_left_open = reading.is_given_up && !reading.streams.is_empty();
         if reading.streams.is_empty() {
             reading.is_given_up = false;
         }
-        if reading.is_over() {
-            loading.remove(&thread);
-        }
+        loading.forget_mine_if_over();
         (!is_left_open).then_some(ended.needs)
     }
 
@@ -413,15 +406,13 @@ impl Document {
     /// Whether the stream this thread is reading turned out to need itself or too many, or its row
     /// was given up. Asked of a second reading, which needs nothing, the answer is no.
     fn needs_itself(&self) -> bool {
-        read(&self.loading)
-            .get(&std::thread::current().id())
-            .is_some_and(|reading| {
-                reading.is_given_up
-                    || reading
-                        .streams
-                        .last()
-                        .is_some_and(|under_way| !matches!(under_way.needs, Needs::Streams(_)))
-            })
+        read(&self.loading).mine().is_some_and(|reading| {
+            reading.is_given_up
+                || reading
+                    .streams
+                    .last()
+                    .is_some_and(|under_way| !matches!(under_way.needs, Needs::Streams(_)))
+        })
     }
 
     /// `data`, counted among [`Self::bytes_expanded`].

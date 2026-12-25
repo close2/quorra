@@ -16,7 +16,6 @@
 use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::thread::ThreadId;
 
 use crate::crypt::Encryption;
 use crate::error::SyntaxResult;
@@ -48,7 +47,7 @@ pub(crate) use decoding::{chain_of, stated_stages};
 use encryption::EmbeddedFileStreams;
 pub use encryption::StreamRole;
 pub(crate) use encryption::is_signature_dictionary;
-use objects::Reading;
+use objects::Readings;
 use reports::LostToDamage;
 pub use reports::{CompressedRecovery, ObjectsLost};
 use supplement::Standing;
@@ -195,7 +194,7 @@ pub struct Document {
     /// What **each thread** is reading now, so that a self-referential file cannot recurse. See
     /// [`Document::get`], and [`Document::begin_loading`] for why it is per thread rather than per
     /// document.
-    loading: RwLock<HashMap<ThreadId, Reading>>,
+    loading: RwLock<Readings>,
     /// How many object streams are being read now, on every thread together: [`Document::get`]
     /// asks which thread only where there is one (ADR 10090).
     streams_under_way: std::sync::atomic::AtomicUsize,
@@ -492,7 +491,7 @@ impl Document {
             limits,
             cache: RwLock::new(BTreeMap::new()),
             expanded_streams: RwLock::new(BTreeMap::new()),
-            loading: RwLock::new(HashMap::new()),
+            loading: RwLock::new(Readings::default()),
             streams_under_way: std::sync::atomic::AtomicUsize::new(0),
             named_for_a_value: RwLock::new(BTreeMap::new()),
             headers: RwLock::new(None),

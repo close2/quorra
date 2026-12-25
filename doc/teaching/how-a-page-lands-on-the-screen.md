@@ -305,7 +305,8 @@ outline of each glyph (via `skrifa`, §9.6, §9.7) and, in the text rendering mo
 emits a `Command::Fill` whose path is the glyph's outline, shared by `Arc` among every occurrence of
 the letter — the reason `Fill` holds an `Arc<Path>` (`crates/pdf-model/src/content/text/paint.rs`).
 The modes that stroke emit a `Command::Stroke` of the same outline, and a Type 3 glyph runs a
-content stream of its own (§9.6.4), whose marks take the road above. A text page is therefore mostly fills, and a rasteriser needs no notion of a font.
+content stream of its own (§9.6.4), whose marks take the road above; one that only fills and
+places inline images is read once and drawn from that reading at later shows (ADR 10186). A text page is therefore mostly fills, and a rasteriser needs no notion of a font.
 
 **The interpreter has budgets, because the standard describes valid files and the world has others.**
 A decompression bomb is turned into time rather than memory by the window the stream is read

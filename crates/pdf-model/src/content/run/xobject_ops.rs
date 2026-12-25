@@ -131,7 +131,7 @@ impl Interpreter<'_> {
 
 /// The first of an inline image's two required extents its pairs did not state, by Table 91's
 /// abbreviation.
-fn missing_extent(dict: &Dictionary) -> Option<&'static str> {
+pub(super) fn missing_extent(dict: &Dictionary) -> Option<&'static str> {
     [("Width", "W"), ("Height", "H")]
         .into_iter()
         .find(|(full, _)| dict.get(full).is_none())

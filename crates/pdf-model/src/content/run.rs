@@ -29,12 +29,14 @@ mod marked_ops;
 mod nested;
 mod notes;
 mod operands;
+mod remembered;
 mod steps;
 mod text_ops;
 mod xobject_ops;
 
 pub(super) use machine::{Composed, Leftover};
 pub(super) use operands::{FlatArray, integer_at, name_at, number_at};
+pub(super) use remembered::GlyphReadings;
 pub(super) use steps::{Step, next_step};
 
 use std::sync::Arc;

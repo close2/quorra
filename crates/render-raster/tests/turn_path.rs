@@ -91,6 +91,8 @@
 //! - **The instructions naming a colour space executes** (`named_space_kinstructions`, ADR 10123),
 //!   once for the gate, by the rows' own difference: a page that names one of four spaces before each
 //!   of its marks, none of them `ICCBased`, because no page of the table names one often.
+//! - **The instructions showing a bitmap font executes** (`bitmap_glyph_kinstructions`, ADR 10186),
+//!   once for the gate and by the same difference: a page of a few letters shown thousands of times.
 //!
 //! **What no count holds**: what the sandbox's worker executes to decode an image, because it is a
 //! program of its own and callgrind follows this one; and everything after the list, the scene walk,
@@ -130,6 +132,8 @@
 
 #[path = "../../../tools/conformance/test-support/absent_documents.rs"]
 mod absent_documents;
+#[path = "support/bitmap_glyphs.rs"]
+mod bitmap_glyphs;
 #[path = "../../../tools/conformance/test-support/callgrind.rs"]
 mod callgrind;
 #[path = "support/device_clock.rs"]
@@ -643,6 +647,9 @@ struct Check {
     /// How many thousands of instructions a page that names a colour space before each of its marks
     /// takes to interpret ([`count_the_naming`]).
     named_space_kinstructions: Option<Band>,
+    /// How many thousands of instructions a page set in a bitmap font takes to interpret
+    /// ([`count_the_bitmap_glyphs`]).
+    bitmap_glyph_kinstructions: Option<Band>,
     pages: Vec<Row>,
 }
 
@@ -718,6 +725,9 @@ fn parse(text: &str) -> Check {
             }
             (None, "named_space_kinstructions") => {
                 check.named_space_kinstructions = Some(band(value, at));
+            }
+            (None, "bitmap_glyph_kinstructions") => {
+                check.bitmap_glyph_kinstructions = Some(band(value, at));
             }
             (Some(row), "path") => row.path = text(),
             (Some(row), "page") => row.page = count(),
@@ -1403,7 +1413,13 @@ fn singles(check: &Check) -> Vec<Single> {
         band,
         count: count_the_naming,
     });
-    finding.into_iter().chain(naming).collect()
+    let showing = check.bitmap_glyph_kinstructions.map(|band| Single {
+        key: "bitmap_glyph_kinstructions",
+        what: format!("showing {} glyphs of a bitmap font", bitmap_glyphs::GLYPHS),
+        band,
+        count: count_the_bitmap_glyphs,
+    });
+    finding.into_iter().chain(naming).chain(showing).collect()
 }
 
 /// What interpreting one row's page executes, in thousands of instructions.
@@ -1498,6 +1514,26 @@ fn count_the_naming() -> Result<Turn, String> {
         path: named_spaces::path().to_string_lossy().into_owned(),
         page: 1,
         commands: named_spaces::MARKS,
+        ..Row::default()
+    };
+    turn_of(
+        &row,
+        count_a_child(&row, COUNT_BEFORE_THE_TURN),
+        count_a_child(&row, COUNT_THE_TURN),
+    )
+}
+
+/// What interpreting a page set in a bitmap font executes, as [`count_the_turns`] counts a row's
+/// page.
+///
+/// A count of its own because no page the check file names shows a Type 3 glyph often enough for the
+/// second show of a description to weigh.
+fn count_the_bitmap_glyphs() -> Result<Turn, String> {
+    bitmap_glyphs::write();
+    let row = Row {
+        path: bitmap_glyphs::path().to_string_lossy().into_owned(),
+        page: 1,
+        commands: bitmap_glyphs::GLYPHS,
         ..Row::default()
     };
     turn_of(

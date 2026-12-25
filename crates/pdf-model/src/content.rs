@@ -1856,6 +1856,7 @@ impl<'a> Interpreter<'a> {
             nesting: 0,
             chain: Vec::new(),
             descriptions_running: Vec::new(),
+            glyph_readings: run::GlyphReadings::default(),
             uncoloured: false,
             shape_only_glyph: false,
             enclosing_knockout: None,
@@ -1967,6 +1968,7 @@ impl<'a> Interpreter<'a> {
             tiling_cells_running: _,
             cell_box: _,
             descriptions_running: _,
+            glyph_readings: _,
             // Accumulated: the tail of every one of these is what the annotation pass appends.
             list,
             unsupported,
@@ -3718,6 +3720,10 @@ struct Interpreter<'a> {
     /// here is refused at its re-entry rather than at [`MAX_FORM_DEPTH`] (ADR 1792). Empty at every
     /// seam a checkpoint is taken at, like [`Self::chain`], because no glyph is being drawn there.
     descriptions_running: Vec<ObjectId>,
+    /// What reading the Type 3 glyph descriptions shown so far gave, for the shows to come
+    /// (ADR 10186). Bounded by its own constant, and a function of the document's bytes, so a
+    /// checkpoint need not take it back.
+    glyph_readings: run::GlyphReadings,
     /// Whether the content being run is a figure whose colour is supplied from outside it.
     ///
     /// ISO 32000-2 §8.6.8 names two such circumstances and gives them one rule: "in any glyph

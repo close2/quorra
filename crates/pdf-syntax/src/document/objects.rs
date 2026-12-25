@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
+use std::thread::ThreadId;
 
 use super::object_streams::StreamUnderWay;
 use super::{Document, MAX_REFERENCE_DEPTH, read, write};
@@ -207,7 +208,7 @@ impl Document {
     /// Whether this thread is reading an object or an object stream, so that what it asks for is
     /// another's value.
     fn is_reading(&self) -> bool {
-        read(&self.loading).contains_key(&std::thread::current().id())
+        read(&self.loading).mine().is_some()
     }
 
     /// Records that this thread has begun loading `number`, or says that it is reading another
@@ -224,7 +225,7 @@ impl Document {
     /// one object duplicate the parse instead, and the cache makes that the last time.
     pub(super) fn begin_loading(&self, number: u32) -> Loading {
         let mut loading = write(&self.loading);
-        let reading = loading.entry(std::thread::current().id()).or_default();
+        let reading = loading.begun();
         match reading.object {
             Some(object) if object == number => Loading::Cycle,
             Some(_) => Loading::ForAnother,
@@ -238,19 +239,16 @@ impl Document {
 
     /// Records that this thread has finished loading `number`.
     ///
-    /// Empties are removed so that the map is bounded by the threads *currently* inside
+    /// Empties are removed so that the record is bounded by the threads *currently* inside
     /// [`Self::get`] rather than by every thread that has ever touched the document.
     pub(super) fn end_loading(&self, number: u32) {
         let mut loading = write(&self.loading);
-        let thread = std::thread::current().id();
-        if let Some(reading) = loading.get_mut(&thread) {
-            if reading.object == Some(number) {
-                reading.object = None;
-            }
-            if reading.is_over() {
-                loading.remove(&thread);
-            }
+        if let Some(reading) = loading.mine_mut()
+            && reading.object == Some(number)
+        {
+            reading.object = None;
         }
+        loading.forget_mine_if_over();
     }
 
     /// Resolves an object if it is a reference, following chains.
@@ -520,6 +518,50 @@ pub(super) enum Loading {
     Cycle,
     /// This thread is reading something else, which this object is asked for.
     ForAnother,
+}
+
+/// What every thread inside [`Document::get`] is reading, each thread's under its identity.
+///
+/// **A row searched from its start rather than a hashed map**, because it is asked three times for
+/// every object loaded and holds one entry for each thread that is loading at that moment: almost
+/// always none or one. Hashing the thread's identity was 420 instructions of each load, 1.4 % of
+/// what opening a small form costs (ADR 10184).
+#[derive(Debug, Default)]
+pub(super) struct Readings(Vec<(ThreadId, Reading)>);
+
+impl Readings {
+    /// What this thread is reading, `None` where it is reading nothing.
+    pub(super) fn mine(&self) -> Option<&Reading> {
+        let thread = std::thread::current().id();
+        self.0
+            .iter()
+            .find_map(|(of, reading)| (*of == thread).then_some(reading))
+    }
+
+    /// [`Self::mine`], to be changed.
+    pub(super) fn mine_mut(&mut self) -> Option<&mut Reading> {
+        let thread = std::thread::current().id();
+        self.0
+            .iter_mut()
+            .find_map(|(of, reading)| (*of == thread).then_some(reading))
+    }
+
+    /// What this thread is reading, begun here where it was reading nothing.
+    pub(super) fn begun(&mut self) -> &mut Reading {
+        let thread = std::thread::current().id();
+        let mine = match self.0.iter().position(|(of, _)| *of == thread) {
+            Some(at) => self.0.swap_remove(at),
+            None => (thread, Reading::default()),
+        };
+        &mut self.0.push_mut(mine).1
+    }
+
+    /// Takes this thread off the row where it is reading nothing more.
+    pub(super) fn forget_mine_if_over(&mut self) {
+        let thread = std::thread::current().id();
+        self.0
+            .retain(|(of, reading)| *of != thread || !reading.is_over());
+    }
 }
 
 /// What one thread is reading.

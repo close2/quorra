@@ -115,6 +115,12 @@ find_page_kinstructions = 15.93 .. 16.37
 # later one is answered from it, so the figure is the marks and not the reading: with the space read
 # at every `cs` it was 308 512. Three runs read 34 115.5 to 34 115.6, widened by one per cent.
 named_space_kinstructions = 33774 .. 34457
+# Thousands of instructions a page of 4 000 glyphs of a bitmap font executes (`count_the_bitmap_glyphs`,
+# ADR 10186): twenty-six letters shown in turn, three in four a stencil in an inline image and the
+# fourth a path. A description is read at its second show and drawn from that reading at every later
+# one, so the figure is the marks; read at every show, the page takes two and a half times as much.
+# Three runs read 44 950.6 to 44 951.1, widened by one per cent.
+bitmap_glyph_kinstructions = 44501 .. 45401
 
 # **No form page has a row, on purpose** (ADR 1670). This harness interprets with the widgets drawn and
 # no `viewer-core`, so a row cannot see the field table a form's repaint builds; `opt_demo.pdf` and
