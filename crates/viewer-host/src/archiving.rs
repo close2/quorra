@@ -417,12 +417,20 @@ pub fn convert(
     password: Option<Secret>,
 ) -> Converted {
     let mut lines = Vec::new();
+    // Not a repair: a file system that says nothing leaves the plan without a date, and an
+    // archive that needs one is refused by name.
+    let modified = bytes
+        .metadata()
+        .ok()
+        .flatten()
+        .and_then(|metadata| metadata.modified().ok());
     let source = match password {
         Some(password) => Source::with_password(bytes, password),
         None => Source::new(bytes),
     };
     let (written, json) = match planned(&asked, &mut lines) {
-        Some(planned) => {
+        Some(mut planned) => {
+            planned.plan.source_modified = modified;
             asked.profile.clone_from(&planned.name);
             lines.extend(planned.renamed_base);
             lines.extend(planned.elsewhere);
@@ -592,6 +600,7 @@ fn planned(asked: &Archiving, lines: &mut Vec<String>) -> Option<Planned> {
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         // What a window archives is a document it has open.
         envelope: None,
     };

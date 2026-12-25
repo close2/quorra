@@ -47,6 +47,9 @@ impl MachineFaceLeft {
 /// Runs `route` for one font with the machine's face first, and once more without it where that
 /// face did not go in and the profile accepts the loss of another (`shipped_admitted`).
 ///
+/// `without` is why the machine's face was taken out again after an earlier pass gave it: the
+/// `cmap` it was owed could not be written (ADR 10221).
+///
 /// # Errors
 ///
 /// The route's own refusal: of the machine's face where the profile withholds `machine-face`, and
@@ -54,12 +57,16 @@ impl MachineFaceLeft {
 pub(super) fn machine_face_first(
     document: &Document,
     used: &SelectedFont,
-    shipped_admitted: bool,
+    (shipped_admitted, without): (bool, Option<&Because>),
     substitutes: &mut Substitutes,
     mut route: impl FnMut(bool, &mut Substitutes) -> Result<(), Because>,
 ) -> Result<(), Because> {
     let before = substitutes.done.len();
-    let refused = match route(true, substitutes) {
+    let first = match without {
+        Some(why) => Err(why.clone()),
+        None => route(true, substitutes),
+    };
+    let refused = match first {
         Ok(()) => None,
         Err(refusal) if shipped_admitted && drawn_from_the_machine(document, used).is_some() => {
             route(false, substitutes)?;

@@ -687,6 +687,14 @@ pub(super) fn redrawn_entries(
                 font.undrawn
             );
         }
+        if font.unshaped > 0 {
+            let _ = writeln!(
+                out,
+                "   No shape: {} of the glyphs, which the producer's program describes as made of \
+                 themselves, so that no reader could draw them and the archive shows none",
+                font.unshaped
+            );
+        }
         if !font.readings.is_empty() {
             let _ = writeln!(out, "   Beside it: {}", font.readings.words());
         }

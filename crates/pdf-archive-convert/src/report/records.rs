@@ -389,8 +389,14 @@ impl Conversion {
             },
         );
         list(out, attached, "file(s) attached by this conversion", |it| {
+            let dated = it
+                .dated_by_the_file_system
+                .as_ref()
+                .map_or_else(String::new, |date| {
+                    format!(", dated {date} by the file system, the source stating no date")
+                });
             format!(
-                "{}: {}, {} byte(s) of {}, relationship {}, answering {}",
+                "{}: {}, {} byte(s) of {}, relationship {}, answering {}{dated}",
                 it.name, it.description, it.size, it.media_type, it.relationship, it.site
             )
         });
@@ -621,9 +627,16 @@ mod tests {
                         size: 4321,
                         media_type: "application/pdf",
                         relationship: "Source",
+                        dated_by_the_file_system: Some("D:20260102030405Z".to_owned()),
                     });
                 }),
-                vec!["original.pdf", "the signed original", "4321", "Source"],
+                vec![
+                    "original.pdf",
+                    "the signed original",
+                    "4321",
+                    "Source",
+                    "D:20260102030405Z",
+                ],
             ),
             (
                 "kept_attachments",

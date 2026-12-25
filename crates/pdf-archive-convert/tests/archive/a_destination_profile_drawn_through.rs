@@ -266,6 +266,63 @@ fn the_replaced_profile_is_filed_where_the_target_holds_a_file() {
     }
 }
 
+/// ISO 32000-2 §14.13.2 dates an associated file by "the latest modification date of the source
+/// file". The source of the profile is the document: its own date is written where it states one,
+/// and where it states none, the file system's word for when it was last written, which the file's
+/// history then says it is (ADR 10225).
+#[test]
+fn a_file_of_a_document_without_a_date_is_dated_by_the_file_system() {
+    let written = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let target = Target::Four(Flavour::E);
+    for (info, date, by_the_file_system) in [
+        (None, "D:20231114221320Z", true),
+        (
+            Some("/ModDate (D:20260101000000Z)"),
+            "D:20260101000000Z",
+            false,
+        ),
+    ] {
+        let source = Conforming {
+            catalog: INTENT.to_owned(),
+            binary_objects: vec![stream("/N 3", &exchanged(*b"xxxx"))],
+            contents: Some((String::new(), b"0 0.4 0.6 rg 10 10 50 50 re f".to_vec())),
+            info: info.map(str::to_owned),
+            ..Conforming::part_two()
+        }
+        .build();
+        let plan = ArchivePlan {
+            authorised: Authorisations {
+                destination_profile_replaced: true,
+                ..Authorisations::default()
+            },
+            source_modified: Some(written),
+            ..plan_from("[profile]\nname = \"dated\"\n", target)
+        };
+        let (report, output) = convert_with_plan(&source, &plan);
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let [row] = conversion(&report).attached.as_slice() else {
+            panic!("one file: {:?}", conversion(&report).attached);
+        };
+        assert_eq!(row.dated_by_the_file_system.is_some(), by_the_file_system);
+        assert_eq!(
+            String::from_utf8_lossy(&document_packet(&output))
+                .contains("when the file system says the source was last written"),
+            by_the_file_system
+        );
+        let archive = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let dates: Vec<pdf_syntax::Date> = (1..archive.xref().next_object_number())
+            .filter_map(|number| {
+                let object = archive.get(ObjectId::new(number, 0));
+                let params = archive.get_key(&object.as_stream()?.dict, "Params");
+                let date = archive.get_key(params.as_dict()?, "ModDate");
+                pdf_syntax::Date::parse(&String::from_utf8_lossy(date.as_string()?))
+            })
+            .collect();
+        assert_eq!(dates, [pdf_syntax::Date::parse(date).expect("a date")]);
+    }
+}
+
 /// The same profile over a page that draws no device colour moves nothing, so it costs nothing.
 #[test]
 fn a_profile_no_page_draws_through_is_replaced_at_no_loss() {

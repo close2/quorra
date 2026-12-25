@@ -1574,8 +1574,9 @@ pub struct Conversion {
     ///
     /// ISO 19005-2 and ISO 19005-4 section 5.1, answered by [`super::Loss::FontMapsAsRead`]: what
     /// the producer wrote at those places is gone from the output, and a reader with a convention
-    /// of its own may have read it, so the report is where it is still named. Empty for every
-    /// conversion that restated none.
+    /// of its own may have read it, so the report is where it is still named. A `/ToUnicode` map
+    /// written again without the map it was based on, because this reader did not read that one, is
+    /// named here too (`doc/adr/10224`). Empty for every conversion that restated none.
     pub restated_font_maps: Vec<String>,
     /// Every annotation this conversion kept on its page and showed, rather than removing it.
     ///
@@ -2686,6 +2687,7 @@ fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
             ("glyphs".to_owned(), count(font.glyphs)),
             ("characters".to_owned(), count(font.characters)),
             ("not_drawn".to_owned(), count(font.undrawn)),
+            ("without_a_shape".to_owned(), count(font.unshaped)),
             ("stand_in".to_owned(), Value::Bool(font.stand_in)),
             (
                 "further_losses".to_owned(),

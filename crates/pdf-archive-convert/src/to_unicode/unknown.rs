@@ -195,14 +195,17 @@ fn characters(
                 .into_iter()
                 .map(|byte| {
                     let code = Code::single_byte(byte);
-                    let by_name =
-                        || characters_for(document, &used.dict, names.get(&i64::from(byte))?);
+                    let read_back = read_back.contains(&byte);
+                    let by_name = || {
+                        characters_for(document, &used.dict, names.get(&i64::from(byte))?)
+                            .filter(|text| !(read_back && asks_for_a_replacement(target, text)))
+                    };
                     ShownCode {
                         code,
                         text: kept(code)
                             .or_else(by_name)
                             .or_else(|| said_unknown(producer?, code)),
-                        read_back: read_back.contains(&byte),
+                        read_back,
                     }
                 })
                 .collect(),
@@ -222,28 +225,36 @@ fn characters(
             .map(|code| {
                 // Asked apart from the producer's map only for the private-use test below, which
                 // is about what this conversion would be adding to the file.
+                let read_back = read_back.contains(&(code.length(), code.value()));
                 let read = || {
                     let mut text = String::new();
                     let stated = font.stated_text(code, &mut text);
-                    let private = target == Target::Two(Level::A) && text.contains(is_private);
+                    let private = read_back && asks_for_a_replacement(target, &text);
                     (stated && !text.is_empty() && !private).then_some(text)
                 };
                 ShownCode {
                     code,
                     text: kept(code).or_else(read),
-                    read_back: read_back.contains(&(code.length(), code.value())),
+                    read_back,
                 }
             })
             .collect(),
     )
 }
 
+/// Whether `text`, which this conversion would add to the file, puts a requirement on every page
+/// that shows its code with no `/ActualText` around it.
+///
+/// ISO 19005-2 section 6.2.11.7.3 has Level A state what a private-use value stands for in an
+/// `/ActualText`, and nothing here can say what that is. So such a value is written there only for
+/// a code every showing of which has one already, wherever the value was read: in a glyph's name
+/// or in a program (ADR 10220).
+pub(super) fn asks_for_a_replacement(target: Target, text: &str) -> bool {
+    target == Target::Two(Level::A) && text.contains(is_private)
+}
+
 /// Whether `character` is in one of Unicode's Private Use Areas, whose values are nobody's
 /// characters but by agreement.
-///
-/// ISO 19005-2 section 6.2.11.7.3 has Level A state what such a value stands for in an
-/// `/ActualText`, so one read out of a program there would put a requirement on the page that
-/// nothing answers.
 fn is_private(character: char) -> bool {
     matches!(character, '\u{E000}'..='\u{F8FF}' | '\u{F0000}'..='\u{FFFFD}' | '\u{100000}'..='\u{10FFFD}')
 }

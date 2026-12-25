@@ -100,14 +100,6 @@ fn alike(one: Point, other: Point) -> bool {
     (one.x - other.x).hypot(one.y - other.y) <= length * 0.001
 }
 
-/// Whether section 6.2.11.7.2 of ISO 19005-2 lets a map state `text`: no character U+0000, U+FEFF
-/// or U+FFFE.
-fn is_usable(text: &str) -> bool {
-    !text
-        .chars()
-        .any(|c| matches!(c, '\u{0}' | '\u{feff}' | '\u{fffe}'))
-}
-
 impl Fonts {
     /// The font and code of `glyph`, given a font of its own where every other is full.
     fn code(
@@ -158,7 +150,7 @@ impl Fonts {
         let mut laid = Vec::new();
         for piece in &pieces.shown {
             // A character this reader chose for itself is not the file's to state (ADR 10001).
-            let named = is_usable(piece.text) && piece.assumed.is_none();
+            let named = piece.text.chars().all(pieces::is_usable) && piece.assumed.is_none();
             if !named {
                 layer.unnamed = layer.unnamed.saturating_add(1);
                 if let Some(font) = piece.assumed {

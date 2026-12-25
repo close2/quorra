@@ -45,6 +45,7 @@ fn plan(target: Target, authorised: Authorisations) -> ArchivePlan {
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         envelope: None,
     }
 }

@@ -1470,6 +1470,11 @@ fn archive_plan(
         // what `--resolve-external-data` allows it to and applies again (`doc/adr/1199`).
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        // Asked of the one input an archive has; an input nobody can open is said where it is opened.
+        source_modified: arguments
+            .positional
+            .first()
+            .and_then(|spec| io.modified(&arguments.input(spec).0)),
         // The name is the one the file arrived under, which only this program knows: the converter
         // is given bytes (`doc/adr/10022`).
         envelope: read

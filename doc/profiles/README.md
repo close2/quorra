@@ -100,6 +100,11 @@ bytes that are not a PDF.
 | `discard:<loss>` | one loss of the problem is taken, by the name the report gives it; the problem's other losses stop. In `try` only |
 | `picture:page` | the page is kept as a picture of itself, where no step before it worked. In `try` only, and last; at the four rows of a forbidden annotation one step may follow, for marks no picture holds |
 
+An attached file needs a date, and it is the document's own: its `/ModDate`, or its packet's
+`xmp:ModifyDate`. Where the document states neither, the file system's word for when it was last written is
+taken, and the archive's history says so ([ADR 10225](../adr/10225-a-kept-file-is-dated-by-the-file-system-where-the-document-states-no-date.md)). No
+profile has a key for it, because it costs the document nothing.
+
 `on-failure` names a second step for an object the first cannot answer. `try` names the steps in order instead, and the first
 that works for the object is taken. A problem nobody answered takes `[profile] default`. A key no code reads is not written in
 a shipped profile.

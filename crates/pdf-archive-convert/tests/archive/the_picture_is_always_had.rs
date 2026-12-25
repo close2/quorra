@@ -584,7 +584,30 @@ fn the_statement_page_says_of_an_unknown_character_where_it_is() {
         let said = stated(&output, statement);
         assert!(holds_fact(&said, says), "{target}: {said}");
         assert!(!holds_fact(&said, says_not), "{target}: {said}");
+        assert!(
+            holds_fact(&said, "Fonts they are shown in: Marks (3)"),
+            "{target}: {said}"
+        );
     }
+}
+
+/// The same loss where the page stays text: its entry names the font and how many of its codes.
+#[test]
+fn the_statement_page_names_the_font_of_a_code_mapped_to_an_unknown_character() {
+    let source = a_type_three_font_mapped_by("C66", &["<41> <0041>"]);
+    let (report, output) =
+        convert_with_plan(&source, &shipped("state-every-loss", Target::Two(Level::U)));
+    let output = written(&report, output);
+    assert_eq!(conversion(&report).photographed, []);
+    let statement = conversion(&report).statement.as_ref().expect("a statement");
+    let said = stated(&output, statement);
+    assert!(
+        holds_fact(
+            &said,
+            "Without a character: F1: 1 of the 2 codes shown in it"
+        ),
+        "{said}"
+    );
 }
 
 /// An operator no standard defines beside an image behind a filter this reader does not run.
@@ -909,6 +932,40 @@ fn a_replacement_longer_than_one_code_may_stand_for_is_read_back_whole() {
         let output = written(&report, output);
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
         assert_eq!(read_back(&output), words, "{target}");
+    }
+}
+
+/// 3330-C01, ADR 10219: ISO 19005-2 section 6.2.11.7.2 refuses U+0000, U+FEFF and U+FFFE in what a
+/// map states, and ISO 32000-2 §14.9.4 has the words beside one stand for the content all the same.
+#[test]
+fn a_replacement_keeps_its_words_where_it_holds_a_character_no_map_may_state() {
+    let text = "BT /F1 12 Tf 10 100 Td (x) Tj ET EMC";
+    let drawing = "10 10 20 20 re f EMC";
+    for (stated, content, kept) in [
+        ("0077006F00720064FEFF", text, "word"),
+        ("0077006F00000072FFFE0064", text, "word"),
+        ("0057FEFF", drawing, "W"),
+        // One of nothing else is an empty replacement: no word is there, and none is lacked.
+        ("FEFF", text, ""),
+        ("FEFF", drawing, ""),
+    ] {
+        let source = a_page_showing(&format!(
+            "/Span << /ActualText <FEFF{stated}> >> BDC {content}"
+        ));
+        for target in [TWO_B, Target::Two(Level::U), Target::Four(Flavour::Plain)] {
+            let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+            let output = written(&report, output);
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(read_back(&output), kept, "{target} {stated}");
+            let page = &conversion(&report).photographed[0];
+            assert_eq!(page.unnamed_codes, 0, "{target} {stated}");
+            assert_eq!(page.unseen_characters, 0, "{target} {stated}");
+            assert!(
+                !conversion(&report)
+                    .losses()
+                    .contains(Loss::UnknownCharacter)
+            );
+        }
     }
 }
 

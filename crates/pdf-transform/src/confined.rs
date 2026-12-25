@@ -88,6 +88,15 @@ pub trait World {
     /// The opening's own.
     fn document(&mut self, path: &Path) -> std::io::Result<pdf_syntax::FileBytes>;
 
+    /// When the file system says the document at `path` was last written, or `None` where it says
+    /// nothing: a file of the document's own bytes is dated by it where the document states no date.
+    ///
+    /// A world that reads its files itself answers from [`Self::document`]; the confined worker's
+    /// asks, since its filter admits no question of a file's metadata.
+    fn modified(&mut self, path: &Path) -> Option<std::time::SystemTime> {
+        self.document(path).ok()?.metadata().ok()??.modified().ok()
+    }
+
     /// One line from an open descriptor, the line ending kept, as `--password-fd` reads it.
     ///
     /// # Errors
@@ -149,6 +158,8 @@ mod ask {
     pub(super) const EXECUTE: u8 = 0x17;
     /// A file beside the document.
     pub(super) const BESIDE: u8 = 0x18;
+    /// When a document was last written, by path.
+    pub(super) const MODIFIED: u8 = 0x19;
     /// A pass's outputs begin; no answer.
     pub(super) const PASS: u8 = 0x20;
     /// A pass's outputs end; no answer.
@@ -326,6 +337,11 @@ mod request {
 
     /// `BESIDE`: the file beside the document.
     pub(super) fn beside(payload: &[u8]) -> Option<PathBuf> {
+        whole(payload, Decoder::path)
+    }
+
+    /// `MODIFIED`: the document whose time is asked.
+    pub(super) fn modified(payload: &[u8]) -> Option<PathBuf> {
         whole(payload, Decoder::path)
     }
 
@@ -599,6 +615,22 @@ fn unexpected() -> std::io::Error {
     std::io::Error::other("the broker answered with a frame this request does not take")
 }
 
+/// The answer to [`ask::MODIFIED`]: the whole seconds since 1970, or nothing where no such time is
+/// known. A time before 1970 is no time a file of this document was written.
+fn seconds_of(modified: Option<std::time::SystemTime>) -> Vec<u8> {
+    modified
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or_else(Vec::new, |since| {
+            Encoder::default().number(since.as_secs()).0
+        })
+}
+
+/// The time [`seconds_of`] answered with.
+fn written_at(answered: &[u8]) -> Option<std::time::SystemTime> {
+    let seconds = whole(answered, Decoder::number)?;
+    std::time::UNIX_EPOCH.checked_add(Duration::from_secs(seconds))
+}
+
 impl World for Forwarded {
     fn read(&mut self, path: &Path, how: Reading) -> std::io::Result<Vec<u8>> {
         let how = match how {
@@ -648,6 +680,13 @@ impl World for Forwarded {
                 Err(unexpected())
             }
         }
+    }
+
+    fn modified(&mut self, path: &Path) -> Option<std::time::SystemTime> {
+        let answered = self
+            .bytes(ask::MODIFIED, &Encoder::default().path(path).0)
+            .ok()?;
+        written_at(&answered)
     }
 
     fn password(&mut self, descriptor: u32) -> std::io::Result<String> {
@@ -1236,6 +1275,13 @@ impl Broker<'_> {
                 )),
                 None => Err(unexpected()),
             },
+            ask::MODIFIED => match request::modified(payload) {
+                Some(path) if self.fences.names(&path) => {
+                    Ok(seconds_of(self.world.modified(&path)))
+                }
+                Some(path) => Err(refused(&path, "a document the command line names")),
+                None => Err(unexpected()),
+            },
             ask::TERMINAL => Ok(vec![u8::from(self.world.is_terminal())]),
             ask::ANSWER => self.world.answer().map(String::into_bytes),
             ask::BESIDE => match request::beside(payload) {
@@ -1334,7 +1380,7 @@ pub fn exit(code: u8) -> std::io::Result<()> {
 mod tests {
     use super::{Encoder, Reading, ask, request};
     use super::{Fences, OpenedSinks, decode_error, decode_request, decode_result, encode_error};
-    use super::{encode_request, encode_result};
+    use super::{encode_request, encode_result, seconds_of, written_at};
     use crate::tool::{Bounds, Delivery, Tool, ToolOutcome, ToolRequest, ToolResult};
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1367,6 +1413,10 @@ mod tests {
         let beside = Encoder::default().path(path).0;
         assert_eq!(request::beside(&beside), Some(path.to_path_buf()));
         assert_eq!(request::beside(&tail(beside)), None);
+
+        let modified = Encoder::default().path(path).0;
+        assert_eq!(request::modified(&modified), Some(path.to_path_buf()));
+        assert_eq!(request::modified(&tail(modified)), None);
         let open = Encoder::default().text("out.pdf").0;
         assert_eq!(request::sink_open(&open).as_deref(), Some("out.pdf"));
         assert_eq!(request::sink_open(&tail(open)), None);
@@ -1523,6 +1573,18 @@ mod tests {
             assert!(native.admits(admitted), "{admitted}");
         }
         assert!(!native.admits("img-1.exe"));
+    }
+
+    /// A document's time crosses in whole seconds, and an unknown one crosses as nothing.
+    #[test]
+    fn the_time_a_document_was_written_crosses_in_whole_seconds() {
+        let at = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let finer = at + Duration::from_millis(250);
+        assert_eq!(written_at(&seconds_of(Some(finer))), Some(at));
+        assert_eq!(written_at(&seconds_of(None)), None);
+        let before = std::time::UNIX_EPOCH - Duration::from_secs(1);
+        assert_eq!(written_at(&seconds_of(Some(before))), None);
+        assert_eq!(written_at(&[1, 2, 3]), None);
     }
 
     /// A file beside the document is one name in its directory and nothing further.

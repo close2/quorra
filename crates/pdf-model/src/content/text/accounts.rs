@@ -63,6 +63,15 @@ impl FontAccounts {
 }
 
 impl Coverage {
+    /// Counts one code whose glyph the evaluator refused, keeping the first refusal's reason.
+    pub(super) fn refuse(&mut self, refusal: pdf_font::OutlineRefused) {
+        self.empty = self.empty.saturating_add(1);
+        self.refused = self.refused.saturating_add(1);
+        if self.refusal.is_none() {
+            self.refusal = Some(refusal);
+        }
+    }
+
     /// Adds what one show string got out of the font to what the page has got out of it.
     pub(super) fn add(&mut self, counted: Self) {
         self.drawn = self.drawn.saturating_add(counted.drawn);

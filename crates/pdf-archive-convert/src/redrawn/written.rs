@@ -83,6 +83,9 @@ pub(super) struct Written {
     /// How many of them this viewer could not draw, their descriptions being ones it does not run:
     /// each is empty here, or the source's `.notdef`, as the window showed it.
     pub(super) undrawn: usize,
+    /// How many of them the source's program states no outline for, their descriptions containing
+    /// themselves: each is empty here, and no reader could draw it from the source.
+    pub(super) unshaped: usize,
     /// The size of its program, before compression.
     pub(super) bytes: usize,
 }
@@ -96,6 +99,9 @@ struct Shown {
     /// Whether that outline is not the glyph the file describes, because this viewer refused it
     /// ([`LoadedFont::outline_refusal`]).
     refused: bool,
+    /// Whether the program states no outline for it at all
+    /// ([`pdf_font::OutlineRefused::states_no_outline`]), so that nothing is lost with the program.
+    unshaped: bool,
     /// Its vertical displacement and position vector, in ems.
     vertical: ([f32; 2], [f32; 2]),
     /// The characters it stands for, where the file or its program says.
@@ -266,6 +272,7 @@ pub(super) fn written(
         codes: shown.len(),
         characters,
         undrawn: shown.iter().filter(|shown| shown.refused).count(),
+        unshaped: shown.iter().filter(|shown| shown.unshaped).count(),
         bytes,
     })
 }
@@ -298,13 +305,17 @@ fn every_code(used: &SelectedFont, font: &LoadedFont) -> Result<Vec<Shown>, &'st
             if vertical.0.first().is_some_and(|sideways| *sideways != 0.0) {
                 return Err(NOT_WRITTEN);
             }
+            let glyph = DrawnGlyph {
+                outline: font.outline(code),
+                width: font.advance(code),
+            };
+            let refusal = font.outline_refusal(code);
+            let unshaped = refusal.as_ref().is_some_and(|why| why.states_no_outline);
             Ok(Shown {
                 code,
-                glyph: DrawnGlyph {
-                    outline: font.outline(code),
-                    width: font.advance(code),
-                },
-                refused: font.outline_refusal(code).is_some(),
+                glyph,
+                refused: refusal.is_some() && !unshaped,
+                unshaped,
                 vertical,
                 text: characters_of(font, code),
             })

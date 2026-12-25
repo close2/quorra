@@ -33,6 +33,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_font::substitute::Format;
 use pdf_font::{Code, LoadedFont};
+use pdf_model::content::ledger::Outcome;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
@@ -55,13 +56,17 @@ pub(crate) const ANSWERED: [&str; 3] = [
     "fonts/symbolic-truetype-program-has-a-usable-cmap",
 ];
 
+/// The row a symbolic font that states an `/Encoding` fails. Its own rewrite takes the entry out,
+/// which it does only for a font with a program of its own, so a font given a face is answered here.
+const STATES_AN_ENCODING: &str = "fonts/symbolic-truetype-states-no-encoding";
+
 /// The four rows whose own rewrites name a font's encoding, which this restatement answers for
 /// a font whose own preparation refused (`super::super::decision::Answer::OrStated`). The last
 /// is answered by the same names as the first (`super::super::sites::STANDARD_ROUTE_NAME_ROWS`,
 /// `doc/adr/8309`).
 pub(crate) const STANDARD_ROUTE_ROWS: [&str; 4] = [
     "fonts/truetype-codes-reach-glyphs-by-the-standard-route",
-    "fonts/symbolic-truetype-states-no-encoding",
+    STATES_AN_ENCODING,
     "fonts/non-symbolic-truetype-uses-a-standard-encoding",
     "fonts/non-symbolic-truetype-differences-are-listed-names",
 ];
@@ -541,6 +546,90 @@ pub(crate) fn restated(
     }
     found.notdef_answered = notdef_too && notdef.is_subset(&found.notdef_given);
     Ok(found)
+}
+
+/// The fonts given the machine's face that need a `cmap` written for them which this conversion will
+/// not have, each with why (ADR 10221).
+///
+/// A font needs one where the face it was given is owed it ([`Substitutes::owed_route`]), and where
+/// the checker names it by a row that nothing else answers for a font without a program of its own
+/// ([`ANSWERED`] and [`STATES_AN_ENCODING`]). The `cmap`s are written once every font is in, and one that cannot be refuses the
+/// whole document. So where another face may stand in the machine's place, this is asked as soon as
+/// the faces are in. Each restatement is made here as [`restated`] makes it, in the same order, and
+/// thrown away: it is made twice for these fonts and for no other. The budget is asked of them
+/// alone, so where the file's own programs use most of it, the refusal can still come later.
+pub(super) fn machine_faces_without_one(
+    document: &Document,
+    input: &pdf_archive::Report,
+    survey: &Survey,
+    next: &Spare,
+    substitutes: &Substitutes,
+) -> BTreeMap<ObjectId, Because> {
+    let mut without = BTreeMap::new();
+    let given_a_face: BTreeSet<ObjectId> = substitutes
+        .done
+        .iter()
+        .filter_map(|done| match done.font {
+            Outcome::Reference(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let of_the_machine = |id: &ObjectId| substitutes.gave_the_windows_face(*id);
+    if !given_a_face.iter().any(of_the_machine) {
+        return without;
+    }
+    // A population the checker did not list whole, or a place with no object, has no restatement
+    // at all.
+    let named_by =
+        |rows: &[&str]| {
+            objects_named(input, rows).map_or_default(|(named, elsewhere)| {
+                if elsewhere { BTreeSet::new() } else { named }
+            })
+        };
+    let mut answered_here = named_by(&ANSWERED);
+    answered_here.extend(named_by(&[STATES_AN_ENCODING]));
+    let mut named = named_by(&STANDARD_ROUTE_ROWS);
+    named.extend(&answered_here);
+    let needing: BTreeSet<ObjectId> = answered_here
+        .intersection(&given_a_face)
+        .chain(&substitutes.owed_route)
+        .copied()
+        .collect();
+    let nothing_named = BTreeSet::new();
+    let asked = Asked::of(document, &nothing_named, Some(survey));
+    let mut spare = Spare { next: next.next };
+    let mut found = CmapRestated::default();
+    let mut copied = 0_usize;
+    for id in needing {
+        let before = copied;
+        let resolved = document.get(id);
+        let made = named.contains(&id)
+            && dictionary_of(&resolved).is_some_and(|dict| {
+                let owes_a_map = owes_a_map(document, input, &asked, (id, dict));
+                restate_one(
+                    document,
+                    (id, false, None),
+                    owes_a_map.as_ref(),
+                    dict,
+                    (&mut spare, &BTreeMap::new(), &mut copied),
+                    Some(substitutes),
+                    &mut found,
+                )
+                .is_some()
+            });
+        if !made && of_the_machine(&id) {
+            let over = copied > MAX_COPIED_BYTES;
+            let why = if over {
+                OVER_BUDGET
+            } else {
+                super::ROUTE_NOT_RESTATED
+            };
+            without.insert(id, Because::NotBuiltYet(why));
+            // The face goes, and what its copy took of the budget goes with it.
+            copied = before;
+        }
+    }
+    without
 }
 
 /// What the restating asks of the `.notdef` rows and of the survey, each read once for all the

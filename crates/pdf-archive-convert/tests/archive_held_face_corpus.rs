@@ -203,6 +203,7 @@ fn convert(
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         envelope: None,
     };
     let sinks = MemorySinks::new();
@@ -411,6 +412,15 @@ impl Answers {
                 faults.push("written without the face and declined with it".to_owned());
             }
             _ => {}
+        }
+        // With every loss accepted the shipped face is to be had wherever it answered without the
+        // machine's (ADR 10221). The two passes ask different profiles, which part over a file's
+        // metadata too, so only a font's requirement speaks of the face.
+        if let (Answer::Written(_), Answer::Refused(why)) = (&self.without, &self.accepting) {
+            let fonts = why.iter().filter(|why| why.starts_with("fonts/"));
+            faults.extend(fonts.map(|why| {
+                format!("written without the face and refused with it, every loss accepted: {why}")
+            }));
         }
         if let Answer::Written(written) = &self.accepting {
             let lost = written.lost.iter();
@@ -781,6 +791,28 @@ fn a_file_the_face_alone_refuses_and_a_font_that_lost_it_are_faults() {
             && lost.contains("AuditMono (F1): ")
             && lost.contains("permits no embedding"),
         "{lost}"
+    );
+}
+
+/// A file written without the face and refused with every loss accepted is a fault where a font's
+/// requirement stopped it, and none where its metadata did: the two passes ask different profiles.
+#[test]
+fn a_font_refused_where_every_loss_is_accepted_is_a_fault() {
+    let mut answers = answers(SERIF, 667);
+    assert!(matches!(answers.without, Answer::Written(_)));
+    answers.accepting = Answer::Refused(vec![
+        "metadata/properties-use-known-schemas: a budget".to_owned(),
+        "fonts/font-programs-embedded: no program".to_owned(),
+    ]);
+    let faults = answers.faults();
+    let last = faults.last().expect("the font's refusal");
+    assert!(
+        last.ends_with("every loss accepted: fonts/font-programs-embedded: no program"),
+        "{last}"
+    );
+    assert!(
+        !faults.iter().any(|fault| fault.contains("metadata/")),
+        "{faults:?}"
     );
 }
 

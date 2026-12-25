@@ -237,6 +237,7 @@ fn a_plan() -> ArchivePlan {
         tool_outputs: pdf_transform::tool::ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: crate::Clock::System,
+        source_modified: None,
     }
 }
 

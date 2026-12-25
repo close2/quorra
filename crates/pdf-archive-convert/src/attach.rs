@@ -51,6 +51,7 @@
 //! [`Attached::associated`].
 
 use std::collections::BTreeSet;
+use std::time::SystemTime;
 
 use pdf_model::attachment::filing;
 use pdf_syntax::Document;
@@ -143,6 +144,16 @@ pub(super) fn attached_history(rows: &[AttachedFile]) -> Option<String> {
         }
         let _ = write!(out, "{}, filed as {}", row.description, row.name);
     }
+    if let Some(date) = rows
+        .iter()
+        .find_map(|row| row.dated_by_the_file_system.as_ref())
+    {
+        let _ = write!(
+            out,
+            "; dated {date}, when the file system says the source was last written, because the \
+             source states no modification date"
+        );
+    }
     Some(out)
 }
 
@@ -157,7 +168,8 @@ pub(super) const NO_MODIFICATION_DATE: &str = "ISO 32000-2 §7.11.4.1's Table 45
      date of the source file\"; the source of these bytes is this document, whose document \
      information dictionary states no ModDate in §7.9.4's grammar and whose metadata stream states \
      no xmp:ModifyDate naming an instant, which Table 349's NOTE 8 makes the other place the date \
-     is written, and a date this converter chose would be one nobody stated";
+     is written, no file system was asked when it last wrote the source, and a date this converter \
+     chose would be one nobody stated";
 
 /// Why a catalog this conversion cannot read stops an attachment.
 pub(super) const NO_CATALOG: &str = "the attachment is filed in the name tree §7.7.4 puts in the \
@@ -266,6 +278,9 @@ pub struct AttachedFile {
     pub media_type: &'static str,
     /// The relationship its specification states.
     pub relationship: &'static str,
+    /// The date its stream states, where that is the file system's word for when the source was
+    /// last written, the source itself stating none ([`super::ArchivePlan::source_modified`]).
+    pub dated_by_the_file_system: Option<String>,
 }
 
 impl AttachedFile {
@@ -295,6 +310,14 @@ impl AttachedFile {
             (
                 "relationship".to_owned(),
                 pdf_transform::json::Value::text(self.relationship.to_owned()),
+            ),
+            (
+                "dated_by_the_file_system".to_owned(),
+                self.dated_by_the_file_system
+                    .as_ref()
+                    .map_or(pdf_transform::json::Value::Null, |date| {
+                        pdf_transform::json::Value::text(date.clone())
+                    }),
             ),
         ])
     }
@@ -335,8 +358,8 @@ pub(super) struct Attached {
 pub(super) fn attach(
     document: &Document,
     catalog: Option<&Dictionary>,
-    keeps: &[Keeping<'_>],
-    filings: &[Filing],
+    (keeps, filings): (&[Keeping<'_>], &[Filing]),
+    source_modified: Option<SystemTime>,
     spare: &mut Spare,
 ) -> Result<Attached, Because> {
     let Some(catalog) = catalog else {
@@ -351,7 +374,7 @@ pub(super) fn attach(
         document.record_cut(cut);
         return Err(Because::NotBuiltYet(TREE_PAST_BOUND));
     }
-    let modified = modification_date(document);
+    let (modified, by_the_file_system) = dated(document, source_modified);
     // Every kept file is associated with the catalog, so each one's stream needs the date.
     if !keeps.is_empty() && modified.is_none() {
         return Err(Because::NotBuiltYet(NO_MODIFICATION_DATE));
@@ -381,7 +404,8 @@ pub(super) fn attach(
         // Table 45's `/ModDate`, required of an associated file's stream, answered from the file
         // rather than from a clock: §14.13.2 makes it "the latest modification date of the source
         // file", and the source of these bytes is this document, whose own latest modification
-        // date §14.3.3's Table 349 states. Table 45's `/CreationDate` is left out: it is "[t]he
+        // date §14.3.3's Table 349 states, or the file system does where the document does not (ADR
+        // 10225). Table 45's `/CreationDate` is left out: it is "[t]he
         // date and time when the embedded file was created" and nothing in the document says when
         // a packet it happened to hold came into being.
         written.push((
@@ -411,6 +435,7 @@ pub(super) fn attach(
             size: keep.bytes.len(),
             media_type: keep.media_type,
             relationship: keep.relationship,
+            dated_by_the_file_system: by_the_file_system.clone(),
         });
     }
     // A file the document already holds keeps its own name where no key is filed under it yet;
@@ -486,7 +511,7 @@ pub(super) fn attach(
 /// rather than write a stream without it (`doc/adr/2820`). The dictionary's date is read as the
 /// text string §7.9.4 makes it, in whichever of §7.9.2.2's encodings it is written
 /// (`doc/adr/2358`).
-pub(super) fn modification_date(document: &Document) -> Option<pdf_syntax::Date> {
+fn modification_date(document: &Document) -> Option<pdf_syntax::Date> {
     let info = document.get_key(document.trailer(), "Info");
     if let Some(stated) = info.as_dict().and_then(|info| info.get("ModDate")) {
         let text = document.resolve(stated);
@@ -496,6 +521,30 @@ pub(super) fn modification_date(document: &Document) -> Option<pdf_syntax::Date>
     // caller refuses by name (NO_MODIFICATION_DATE); nothing is read in its place.
     let packet = pdf_model::xmp::Xmp::document(document)?.ok()?;
     crate::prepare::xmp_date(packet.modified()?).filter(|date| date.offset.is_some())
+}
+
+/// The date of a file made of this document's bytes, and the same date in words where it is the
+/// file system's: the document's own where it states one, and else when the file system says the
+/// source was last written (`doc/adr/10225`).
+fn dated(
+    document: &Document,
+    source_modified: Option<SystemTime>,
+) -> (Option<pdf_syntax::Date>, Option<String>) {
+    if let Some(stated) = modification_date(document) {
+        return (Some(stated), None);
+    }
+    let kept = source_modified.and_then(file_system_date);
+    (kept, kept.map(|date| date.to_string()))
+}
+
+/// Whether a file made of this document's bytes can be dated.
+pub(super) fn is_dated(document: &Document, source_modified: Option<SystemTime>) -> bool {
+    dated(document, source_modified).0.is_some()
+}
+
+/// The date `modified` is in §7.9.4's grammar, in Greenwich time.
+fn file_system_date(modified: SystemTime) -> Option<pdf_syntax::Date> {
+    crate::prepare::xmp_date(&pdf_model::xmp::instant(modified)?)
 }
 
 /// The name one attachment is filed under: what it is, the object it came from, and an extension.

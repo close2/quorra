@@ -76,7 +76,7 @@ use pdf_font::LoadedFont;
 use pdf_font::cmap::Code;
 use pdf_font::encoding::{self, SymbolicEncoding};
 use pdf_font::stated::{unusable_value_of, unusable_values};
-use pdf_font::tounicode::ToUnicode;
+use pdf_font::tounicode::{MapUnread, ToUnicode};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 use pdf_syntax::{Document, serialize::flate_encode};
 
@@ -103,6 +103,9 @@ pub(super) struct DerivedMaps {
     pub(super) written: BTreeMap<ObjectId, Object>,
     /// The fonts whose map holds a placeholder, in the order the validator named them ([`unknown`]).
     pub(super) unknown: Vec<unknown::UnknownCharacters>,
+    /// One line for each font whose own map was based on a map this reader did not read, where the
+    /// map written stands in its place without that base ([`base_left_out`]).
+    pub(super) bases_left_out: Vec<String>,
 }
 
 /// Derives a `/ToUnicode` `CMap` for each of the fonts the validator named, or restates the
@@ -159,6 +162,7 @@ pub(super) fn derive(
         at: BTreeMap::new(),
         written: BTreeMap::new(),
         unknown: Vec::new(),
+        bases_left_out: Vec::new(),
     };
     for id in fonts {
         let used = complete.get(id).copied();
@@ -168,7 +172,7 @@ pub(super) fn derive(
         // silently short.
         let derived = used
             .ok_or(Because::NotBuiltYet(CODES_NOT_KNOWN))
-            .and_then(|used| derive_one(document, used))
+            .and_then(|used| derive_one(document, used, target))
             .map(|mapping| cmap_stream(&mapping));
         let stream = match derived {
             Ok(stream) => stream,
@@ -180,6 +184,8 @@ pub(super) fn derive(
                 stream
             }
         };
+        maps.bases_left_out
+            .extend(base_left_out(document, *id, &stream, as_read));
         let at = spare
             .take(document)
             .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
@@ -187,6 +193,41 @@ pub(super) fn derive(
         maps.at.insert(*id, at);
     }
     Ok(maps)
+}
+
+/// What the report says of the font `id`, whose own `/ToUnicode` the map `written` replaces, where
+/// that map was based on one this reader did not read and `written` names no base: what the unread
+/// map says of a code is then in the archive no more, whether a page shows the code or not (ADR
+/// 10224). `None` where every map was read, since `written` answers for them, and where the map is
+/// also written as read (`as_read`), whose own line says it ([`super::font_maps`]).
+fn base_left_out(
+    document: &Document,
+    id: ObjectId,
+    written: &Object,
+    as_read: bool,
+) -> Option<String> {
+    let font = document.get(id);
+    let dict = super::sites::dictionary_of(&font)?;
+    dict.get("ToUnicode")?;
+    let read = pdf_font::to_unicode(document, dict);
+    let why = read.unread_map()?;
+    let still_named = written
+        .as_stream()
+        .is_some_and(|map| map.dict.get("UseCMap").is_some());
+    if still_named || (read.damaged() && as_read) {
+        return None;
+    }
+    let base_font = document.get_key(dict, "BaseFont");
+    let name = base_font.as_name().map_or_else(String::new, |name| {
+        format!(" ({})", String::from_utf8_lossy(name.as_bytes()))
+    });
+    Some(format!(
+        "font object {} {}{name}: ToUnicode written again without the map it was based on, which was \
+         not read: {}",
+        id.number,
+        id.generation,
+        why.describe()
+    ))
 }
 
 /// The map of a font whose names do not answer for every code shown in it, with what it holds
@@ -291,7 +332,19 @@ fn restated(
     }
     let restated = restated.ok()?;
     let left_out = match shown {
-        Some(Some(shown)) => shown.intersection(&restated.unmapped).copied().collect(),
+        Some(Some(shown)) => {
+            // A code the producer's map said nothing of has no more of a character by it than one
+            // whose placeholder went (ADR 10220).
+            let written =
+                ToUnicode::parse_on(&restated.data, read.base().filter(|_| !whole).cloned());
+            // A map past the depth this reader follows is still named, and may state the code (ADR
+            // 10174): its silence is not known.
+            let a_map_unread = read.unread_map() == Some(MapUnread::PastTheDepth);
+            let lacks = |code: &u32| {
+                restated.unmapped.contains(code) || !(written.states(*code) || a_map_unread)
+            };
+            shown.into_iter().filter(lacks).collect()
+        }
         // An unshown font references no glyph.
         None if !may_be_shown => BTreeSet::new(),
         _ if target.part() == Part::Four => BTreeSet::new(),
@@ -354,6 +407,7 @@ fn without_placeholders_as_read(
 fn derive_one(
     document: &Document,
     used: &pdf_archive::survey::SelectedFont,
+    target: Target,
 ) -> Result<BTreeMap<u8, String>, Because> {
     if subtype_is(document, &used.dict, b"Type0") {
         // Asked of the font rather than of its codes: see the module comment's second section.
@@ -362,7 +416,7 @@ fn derive_one(
     let naming = Naming::of(document, used).map_err(Because::NotBuiltYet)?;
     let stated = producer_map(document, &used.dict);
     let mut out = BTreeMap::new();
-    for text in used.shown.keys() {
+    for (text, around) in &used.shown {
         for code in naming.codes(text) {
             let Ok(byte) = u8::try_from(code.value()) else {
                 // §9.10.3 writes a simple font's codes as one byte. The kind was asked above, so
@@ -381,6 +435,9 @@ fn derive_one(
             let characters = characters_for(document, &used.dict, name)
                 .filter(|text| !text.contains(unknown::UNKNOWN))
                 .ok_or(Because::NotThisTarget(NAME_NOT_LISTED))?;
+            if around.unreplaced && unknown::asks_for_a_replacement(target, &characters) {
+                return Err(Because::NotThisTarget(NAME_IN_PRIVATE_USE));
+            }
             out.insert(byte, characters);
         }
     }
@@ -778,6 +835,12 @@ const NAME_NOT_LISTED: &str = "one of this font's referenced codes selects a gly
      procedures. The name says which glyph was drawn and not which character it stands for, so \
      no ToUnicode entry follows from it. PDF/A-2b asks nothing of text extraction and PDF/A-4 \
      states the same rule as a recommendation";
+
+/// Why, at Level A, a glyph name that spells a private-use value derives nothing.
+const NAME_IN_PRIVATE_USE: &str = "one of this font's referenced codes selects a glyph whose name \
+     spells a value of Unicode's Private Use Area, such as uniE001. PDF/A-2a asks an ActualText \
+     beside every showing of such a value, and the page has none, so writing it in a ToUnicode \
+     map would put a requirement on the page that nothing answers";
 
 /// Why a document with no free object number gets no `CMap`.
 const NO_SPARE_OBJECT: &str = "this document uses every object number a conversion could give to \

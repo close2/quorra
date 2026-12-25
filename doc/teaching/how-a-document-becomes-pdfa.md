@@ -757,8 +757,10 @@ The remedies come in five shapes, and they differ by what happens to the documen
    failed, under its own site, and one file serves both rows where both ask (ADR 9167). Every file
    that machinery files is associated with the catalog, so its stream carries Table 45's `/ModDate`,
    the source's own: its document information dictionary's, or where that states none its packet's
-   `xmp:ModifyDate` naming an instant, which Table 349's NOTE 8 names as the same date; a source
-   stating neither has nothing attached, and the row is refused (ADRs 2820, 9487).
+   `xmp:ModifyDate` naming an instant, which Table 349's NOTE 8 names as the same date; for a source
+   stating neither, the time the file system keeps for the file it was read from, which its caller
+   hands over in `ArchivePlan::source_modified` and the file's history says was used. With none of
+   the three nothing is attached, and the row is refused (ADRs 2820, 9487, 10225).
    The statement page is bounded in objects, bytes and pages,
    and where it cannot be composed the row's objects pass to the next step; the report names it as
    `Conversion.statement` (ADRs 2562, 2600).
@@ -850,7 +852,7 @@ ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, 
 `crates/pdf-archive-convert/src/content_edits.rs`, `crates/pdf-archive-convert/src/prepare/text_bytes.rs`,
 `crates/pdf-archive-convert/src/decision.rs`,
 `crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
-`crates/pdf-archive-convert/src/rejected_destination.rs`, ADR 1270. Redraw it when a page stating a loss may carry text that
+`crates/pdf-archive-convert/src/rejected_destination.rs`, ADR 1270, ADR 10225. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy other than
 ADR 9818's five is carried out without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 
@@ -895,7 +897,8 @@ the outlines the window drew, one glyph for each code the pages and the construc
 It states the characters the file states and none this viewer assumed. At a level that asks a character
 of every code, a font showing one the file does not name is therefore left out, by its own name, unless
 the profile accepts `unknown-character`: the code then reads as U+FFFD (ADR 10021). A glyph
-this viewer could not draw is a loss of its own. A font read back differently from the source's is left out, and the
+this viewer could not draw is a loss of its own; one whose description holds no outline to draw, a
+composite made of itself for one, is written empty and named, and costs nothing (ADR 10222). A font read back differently from the source's is left out, and the
 conversion runs over the file that holds the others. Halves of the redrawn fonts are put back while the output
 still conforms, so a producer's program that can stay stays, and none is put back at the price of a
 picture. A row whose site says `stop` keeps its refusal, and a document that needs none of this pays
@@ -949,7 +952,7 @@ flowchart TD
 `crates/pdf-archive-convert/src/settle.rs`, `crates/pdf-archive-convert/src/redrawn.rs`,
 `crates/pdf-archive-convert/src/report.rs`, `crates/pdf-archive/src/lib.rs`, ADR 0947, ADR 2534,
 ADR 2795, ADR 2803, ADR 9595, ADR 9856, ADR 9870, ADR 9901, ADR 9921, ADR 10001,
-ADR 10003, ADR 10004, ADR 10005, ADR 10021 and ADR 10026. Redraw it when a
+ADR 10003, ADR 10004, ADR 10005, ADR 10021, ADR 10026 and ADR 10222. Redraw it when a
 second pass may run for a
 reason other than those three, a list cut short, a font to redraw or a picture still to be asked, when settling may nest, or when a file can be written
 whose output verdict was not taken.
@@ -996,7 +999,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
   Each font holding codes the file names no character for is counted with them (`unknown_characters`, ADR
-  10021), a page kept as a picture names the fonts of such codes and says whether some of its text was not read
+  10021) and named in the statement page's entry with the pages it is shown on (ADR 10224), a page kept as a picture names the fonts of such codes and says whether some of its text was not read
   (`PhotographedPage`, ADR 10173), and an envelope says first that the document was not converted and needs a person (ADR 10022).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
   ADR 9813), each step a site tried before the one that answered it is a line *tried first* with why
@@ -1074,7 +1077,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870 and ADR 10005,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005 and ADR 10224,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

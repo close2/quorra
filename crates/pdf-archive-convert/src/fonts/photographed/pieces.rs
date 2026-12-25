@@ -8,6 +8,11 @@
 //! reads back as all of it. The content may be a drawing, for which the clause names
 //! an illuminated character; then no glyph says where the text is, and the marks do.
 //!
+//! A replacement is read without U+0000, U+FEFF and U+FFFE. No map may state them (ISO 19005-2
+//! section 6.2.11.7.2), nobody can see them, and the words beside them are the file's. One that
+//! holds nothing else is an empty one (ADR 10219). A code whose own mapping holds one is no
+//! replacement, and names no character.
+//!
 //! # What is none
 //!
 //! Text the picture does not show: what section 8.11 hides, and what lies wholly off the page or
@@ -28,6 +33,7 @@
 //!   to it: a reader infers a space from a gap, and the file states there is none. A drawn initial
 //!   stands on the line of its word and not on that of the heading before it (ADR 10069).
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
@@ -45,7 +51,7 @@ pub(super) type Quad = [f32; 8];
 #[derive(Debug, Clone)]
 pub(super) struct Piece<'a> {
     /// Its characters; empty for a code nothing names, which is [`Self::assumed`] too.
-    pub(super) text: &'a str,
+    pub(super) text: Cow<'a, str>,
     /// Its box, in the display list's space.
     pub(super) quad: Quad,
     /// The font it is shown in, where its characters are this reader's assumption and not the file's
@@ -82,6 +88,21 @@ pub(super) struct Pieces<'a> {
     /// How many characters stand for content this reader could not draw, where nothing says where on
     /// the page that content is.
     pub(super) unplaced: usize,
+}
+
+/// Whether section 6.2.11.7.2 of ISO 19005-2 lets a map state `character`: not U+0000, U+FEFF or
+/// U+FFFE.
+pub(super) fn is_usable(character: char) -> bool {
+    !matches!(character, '\u{0}' | '\u{feff}' | '\u{fffe}')
+}
+
+/// The characters of a replacement that a map can state.
+fn usable(replacement: &str) -> Cow<'_, str> {
+    if replacement.chars().all(is_usable) {
+        Cow::Borrowed(replacement)
+    } else {
+        Cow::Owned(replacement.chars().filter(|c| is_usable(*c)).collect())
+    }
 }
 
 /// Where in the page's text something is, as a key: from which byte to which.
@@ -139,7 +160,11 @@ pub(super) fn of_page<'a>(read: &'a Interpretation, ledger: &'a Ledger) -> Piece
     let characters = |spans: &mut dyn Iterator<Item = Span>| {
         spans
             .filter_map(|(start, end)| read.text.get(start..end))
-            .map(|text| text.chars().filter(|c| !c.is_whitespace()).count())
+            .map(|text| {
+                text.chars()
+                    .filter(|c| !c.is_whitespace() && is_usable(*c))
+                    .count()
+            })
             .fold(0, usize::saturating_add)
     };
     Pieces {
@@ -162,6 +187,11 @@ fn of_glyphs<'a>(
     let size = read.display_list.page_size;
     let mut pieces: Vec<Piece<'a>> = Vec::new();
     let mut spans: BTreeMap<Span, Glyphs> = BTreeMap::new();
+    let replaced: BTreeSet<Span> = ledger
+        .replaced()
+        .iter()
+        .map(|replaced| (replaced.span.start, replaced.span.end))
+        .collect();
     let mut at = 0_usize;
     while let Some(first) = read.text_layer.get(at) {
         let text = read.text.get(first.span.clone()).unwrap_or_default();
@@ -196,6 +226,15 @@ fn of_glyphs<'a>(
             .and_then(|(at, _)| ledger.stated_text(*at))
             .unwrap_or(text);
         let key = (first.span.start, first.span.end);
+        let text = if !text.is_empty() && replaced.contains(&key) {
+            let words = usable(text);
+            if words.is_empty() {
+                continue;
+            }
+            words
+        } else {
+            Cow::Borrowed(text)
+        };
         let mut shown = group
             .iter()
             .filter(|(_, one)| one.presence == Presence::Shown)
@@ -233,7 +272,7 @@ fn of_glyphs<'a>(
 
 /// The piece of a replaced section whose content is a drawing the page shows at `place`.
 fn drawing(read: &Interpretation, span: Range<usize>, place: [f32; 4]) -> Option<Piece<'_>> {
-    let text = read.text.get(span.clone())?;
+    let text = usable(read.text.get(span.clone())?);
     let [left, low, right, high] = place;
     // The foot of the marks is the baseline, and a quarter of the em is under it.
     let under = low - (high - low) * RAISED / (1.0 - RAISED);
@@ -528,12 +567,12 @@ const MOST_OF_ONE_CODE: usize = 256;
 /// `piece` in as many parts as its characters need codes, each over its part of the box.
 ///
 /// A part ends after a space where one is near its end, so that no word is in two.
-pub(super) fn in_codes<'a>(piece: &Piece<'a>) -> Vec<(&'a str, Quad)> {
+pub(super) fn in_codes<'a>(piece: &'a Piece<'_>) -> Vec<(&'a str, Quad)> {
     if piece.text.encode_utf16().count() <= MOST_OF_ONE_CODE {
-        return vec![(piece.text, piece.quad)];
+        return vec![(&piece.text, piece.quad)];
     }
     let mut parts: Vec<&'a str> = Vec::new();
-    let mut left = piece.text;
+    let mut left = &*piece.text;
     while !left.is_empty() {
         let mut units = 0_usize;
         let mut fits = left.len();

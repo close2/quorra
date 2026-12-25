@@ -85,6 +85,10 @@ pub struct RedrawnFont {
     /// How many of those glyphs this viewer could not draw from the source's program: the archive
     /// shows no mark, or the program's `.notdef`, where the window did (ADR 10003).
     pub undrawn: usize,
+    /// How many of those glyphs the source's program states no outline for, each a composite that
+    /// contains itself: the archive shows no mark there, and no reader could have drawn one from
+    /// the source, so nothing is lost with the program (ADR 10222).
+    pub unshaped: usize,
     /// Whether the outlines are a stand-in's, because the source's own program is absent or could
     /// not be read.
     pub stand_in: bool,
@@ -151,13 +155,21 @@ pub(super) fn sentence(fonts: &[RedrawnFont]) -> String {
                     font.undrawn
                 )
             };
+            let unshaped = if font.unshaped == 0 {
+                String::new()
+            } else {
+                format!(
+                    ", {} glyph(s) the producer's program gives no shape, each made of itself",
+                    font.unshaped
+                )
+            };
             let beside = if font.readings.is_empty() {
                 String::new()
             } else {
                 format!(", at the further loss(es) {}", font.readings.words())
             };
             format!(
-                "{} ({object}) as {}, {} glyph(s), {} stating a character{undrawn}{of}{beside}",
+                "{} ({object}) as {}, {} glyph(s), {} stating a character{undrawn}{unshaped}{of}{beside}",
                 font.font, font.written, font.glyphs, font.characters
             )
         })
@@ -932,6 +944,7 @@ fn redrawn_file(
                 glyphs: one.written.codes,
                 characters: one.written.characters,
                 undrawn: one.written.undrawn,
+                unshaped: one.written.unshaped,
                 stand_in: one.font.is_substituted(),
                 readings: one.readings,
             })

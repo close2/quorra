@@ -89,6 +89,10 @@ unmapped-structure-type = "append-statement"
 # go with it. That is a loss of its own, `stand-in-outlines` at "fonts/font-programs-embedded", and
 # this profile stops for it as it does for every other face's shapes (ADR 9922). So it does for a
 # width, a map or a choice of glyph the file does not state and this viewer made.
+#
+# A glyph this viewer could not read is data the producer's program still holds, and this profile stops
+# for it (the loss `unreadable-program`). A glyph whose description contains itself is a shape for no
+# reader, so nothing goes with it: the font is redrawn, and the page counts such glyphs (ADR 10222).
 program-redrawn = "append-statement"
 # No page is kept as its picture here, so none is kept as an incomplete one (the loss
 # `picture-incomplete`, ADR 9980). A picture keeps the page's text under it and turns its shapes into

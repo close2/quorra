@@ -199,6 +199,7 @@ pub(super) fn prepare_fonts(
             survey,
             spare,
             &fonts::Routes {
+                input,
                 supplied: &plan.supplied_fonts,
                 pack: plan.cjk_pack.as_ref(),
                 lgc: plan.lgc_pack.as_ref(),

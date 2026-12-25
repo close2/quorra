@@ -1706,6 +1706,13 @@ fn disagrees(stated: f32, program: f32) -> bool {
 /// that nothing should now point at, and a pass that never began the font writes none. At most
 /// [`MAX_FONTS_PHOTOGRAPHED_AROUND`] fonts are held that way, so a document of hostile fonts costs
 /// that many passes and no more.
+///
+/// # A machine's face whose `cmap` cannot be written
+///
+/// A font that needs a `cmap` written for the face it was given refuses the document where that
+/// `cmap` cannot be written. The machine's has another to stand in its place where the profile
+/// accepts that, so the pass is made again without it, and the report says which face the window
+/// drew and why it is not in the file (ADR 10221). Each font is taken back once, so the passes end.
 pub(super) fn embed_faces(
     document: &Document,
     survey: &Survey,
@@ -1715,6 +1722,7 @@ pub(super) fn embed_faces(
     let gate = routes.gate;
     let fonts = shown_fonts::each_font_once(survey);
     let mut around: BTreeMap<Outcome, Because> = BTreeMap::new();
+    let mut without: BTreeMap<ObjectId, Because> = BTreeMap::new();
     loop {
         let mut failing = None;
         let pass = embed_pass(
@@ -1722,11 +1730,30 @@ pub(super) fn embed_faces(
             (survey, &fonts),
             spare,
             routes,
-            &around,
+            (&around, &without),
             &mut failing,
         );
-        let Err(refusal) = pass else {
-            return pass;
+        let refusal = match pass {
+            Ok(substitutes) => {
+                let mut taken_back = if routes.shipped_over_the_machines {
+                    truetype_cmap::machine_faces_without_one(
+                        document,
+                        routes.input,
+                        survey,
+                        spare,
+                        &substitutes,
+                    )
+                } else {
+                    BTreeMap::new()
+                };
+                taken_back.retain(|id, _| !without.contains_key(id));
+                if taken_back.is_empty() {
+                    return Ok(substitutes);
+                }
+                without.append(&mut taken_back);
+                continue;
+            }
+            Err(refusal) => refusal,
         };
         let held = gate.offered
             && gate.anywhere
@@ -1745,6 +1772,9 @@ pub(super) fn embed_faces(
 /// What the routes of [`embed_pass`] are given besides the document.
 #[derive(Clone, Copy)]
 pub(super) struct Routes<'a> {
+    /// What the checker found in the source: the fonts whose `cmap` this conversion writes are the
+    /// ones it names ([`truetype_cmap::machine_faces_without_one`]).
+    pub(super) input: &'a pdf_archive::Report,
     /// The programs the operator named.
     pub(super) supplied: &'a BTreeMap<String, std::sync::Arc<[u8]>>,
     /// The CJK pack, where one was found.
@@ -1794,7 +1824,7 @@ fn embed_pass(
     (survey, fonts): (&Survey, &[Cow<'_, SelectedFont>]),
     spare: &mut Spare,
     routes: &Routes<'_>,
-    around: &BTreeMap<Outcome, Because>,
+    (around, without): (&BTreeMap<Outcome, Because>, &BTreeMap<ObjectId, Because>),
     failing: &mut Option<usize>,
 ) -> Result<Substitutes, Because> {
     let Routes {
@@ -1806,6 +1836,7 @@ fn embed_pass(
         defined,
         write_fitting,
         shipped_over_the_machines,
+        input: _,
     } = *routes;
     let mut substitutes = Substitutes::default();
     let mut drawn_whole = false;
@@ -1937,7 +1968,10 @@ fn embed_pass(
         machine_bar::machine_face_first(
             document,
             used,
-            shipped_over_the_machines,
+            (
+                shipped_over_the_machines,
+                used.id.and_then(|id| without.get(&id)),
+            ),
             &mut substitutes,
             |machine_first, substitutes| {
                 embed_simple(

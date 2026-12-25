@@ -377,6 +377,7 @@ pub(crate) fn plan_from(text: &str, target: Target) -> ArchivePlan {
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         envelope: None,
     }
 }

@@ -1,5 +1,7 @@
 # 10175 — A symbolic font with an encoding is given the face the window drew
 
+> **Amended by ADR 10221**: a machine's face that cannot be given its cmap gives way to the shipped one.
+
 Status: accepted, 2026-12-25. Context: ISO 32000-2 §9.6.5.4; ISO 19005-2 section 6.2.11.6; ADRs 2744, 6685, 10018 and 10103. Code:
 `crates/pdf-archive-convert/src/fonts.rs` (`owed_route`), `fonts/truetype_cmap.rs` (`codes_drawn`, `restate_one`). Tests:
 `tests/archive_held_face_corpus.rs`, `a_symbolic_font_with_an_encoding_is_given_the_face_the_window_drew`;

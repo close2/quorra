@@ -66,6 +66,7 @@ fn archive(target: Target) -> ArchivePlan {
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: Clock::System,
+        source_modified: None,
         envelope: None,
     }
 }

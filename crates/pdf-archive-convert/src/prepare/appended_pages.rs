@@ -78,7 +78,10 @@ pub(super) fn the_preserved_pages(
     rebuilt: Option<&super::super::parent_tree::Rebuilt>,
     information: &[super::RemovedInformation],
     raised: &[(&'static str, usize)],
-    decided: &[(&'static str, Losses)],
+    decided: (
+        &[(&'static str, Losses)],
+        &[super::super::UnknownCharacters],
+    ),
     (spare, unplaced): (&mut Spare, &mut Unplaced),
 ) -> Result<Composed, Because> {
     let appended = &remedies.appended;
@@ -1421,6 +1424,18 @@ fn lowered_graphics<'a>(
     out
 }
 
+/// The fonts and pages of the codes with no character, for an entry that states that loss.
+fn unknown_of(
+    losses: Losses,
+    unknown: &[super::super::UnknownCharacters],
+) -> &[super::super::UnknownCharacters] {
+    if losses.contains(Loss::UnknownCharacter) {
+        unknown
+    } else {
+        &[]
+    }
+}
+
 /// Every requirement the source failed whose row states its loss by the places it failed at, in
 /// the order the input's verdict names them, then each requirement `raised` names: one the input
 /// met and the file this conversion writes would fail, or the encryption a source rebuilt from its
@@ -1435,7 +1450,10 @@ fn stated_requirements<'a>(
     input: &'a pdf_archive::Report,
     failed: &BTreeSet<&'static str>,
     raised: &[(&'static str, usize)],
-    decided: &[(&'static str, Losses)],
+    (decided, unknown): (
+        &[(&'static str, Losses)],
+        &'a [super::super::UnknownCharacters],
+    ),
     removed: &BTreeSet<ObjectId>,
     protection: Option<&'a super::super::SourceProtection>,
 ) -> Vec<statement::RequirementStated<'a>> {
@@ -1517,6 +1535,7 @@ fn stated_requirements<'a>(
                 asked: asked(judgement.id)?,
                 claim: claim_of(judgement.id),
                 press: press_of(losses),
+                unknown: unknown_of(losses, unknown),
             })
         })
         .collect();
@@ -1535,6 +1554,7 @@ fn stated_requirements<'a>(
             asked,
             claim: claim_of(id),
             press: press_of(losses),
+            unknown: unknown_of(losses, unknown),
         });
     }
     out

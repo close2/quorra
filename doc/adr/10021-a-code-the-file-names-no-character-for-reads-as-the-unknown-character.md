@@ -1,6 +1,8 @@
 # 10021 — A code the file names no character for reads as the unknown character
 
 > **Amended by ADRs 10098 and 10100**: a placeholder in one source does not hide what another states, and a map this reader cut is not called the file's silence.
+>
+> **Amended by ADR 10219**: a replacement text under a picture loses only the characters no map may state.
 
 Status: accepted, 2026-12-24. Context: ISO 19005-2 sections 6.2.11.7.2 and 6.2.11.7.3, ISO 19005-4 section 6.2.10.7;
 ISO 32000-2 §9.10.2 and §9.10.3; `doc/todo/72` section 4 item 7. Amends ADRs 8485, 9981 and 10026. Code:

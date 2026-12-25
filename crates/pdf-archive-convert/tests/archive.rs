@@ -140,6 +140,7 @@ fn convert_at(
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock,
+            source_modified: None,
             envelope: None,
         },
         &[&Source::new(bytes.to_vec())],
@@ -4472,6 +4473,7 @@ fn a_supplied_profile_is_the_one_embedded_and_its_copyright_tag_is_reported() {
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            source_modified: None,
             envelope: None,
         },
         &[&Source::new(source)],
@@ -4982,6 +4984,7 @@ fn convert_with_profile(
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            source_modified: None,
             envelope: None,
         },
         &[&Source::new(bytes.to_vec())],
@@ -5495,6 +5498,7 @@ fn no_substitute_turns_the_font_back_into_a_refusal_the_caller_can_take_back() {
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            source_modified: None,
             envelope: None,
         },
         &[&Source::new(source)],
@@ -6076,6 +6080,36 @@ fn a_private_use_character_no_actual_text_covers_is_refused_at_the_content_strea
     assert!(output.is_none(), "and no file is written");
 }
 
+/// 3330-C03, ADR 10220: a glyph called `uniE001` spells a private-use value (the Adobe Glyph List's
+/// own algorithm), and ISO 19005-2 section 6.2.11.7.3 asks an `/ActualText` around such a value at
+/// Level A. The name brings it into the map where every showing has one, and at Level U, which asks
+/// nothing. Else the code is unknown, at the loss, and the file is written.
+#[test]
+fn a_private_use_value_a_name_spells_is_written_only_where_no_requirement_waits_for_it() {
+    let tagged = "/MarkInfo << /Marked true >> /StructTreeRoot << /Type /StructTreeRoot >>";
+    let covered = "/Span << /ActualText (seal) >> BDC (A) Tj EMC";
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    for (level, shows, value) in [
+        (Level::A, "(A) Tj", "FFFD"),
+        (Level::A, covered, "E001"),
+        (Level::A, &format!("(A) Tj {covered}"), "FFFD"),
+        (Level::U, "(A) Tj", "E001"),
+    ] {
+        let source = a_type_three_font_shown_by("uniE001", shows, tagged);
+        let target = Target::Two(level);
+        let (report, output) = convert(&source, target, authorised);
+        let output = written(&report, output);
+        let held = holds(&output, target);
+        assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+        let map = derived_cmap(&output);
+        assert!(
+            map.contains(&format!("<41> <{value}>")),
+            "{target} {shows}: {map}"
+        );
+    }
+}
+
 /// A PDF/A-2 fixture whose one font is a Type 3 calling its single glyph `name`.
 ///
 /// Drawing code 0x41, with a `/ToUnicode` `CMap` that states U+0000 for it — the placeholder
@@ -6089,6 +6123,11 @@ fn a_private_use_character_no_actual_text_covers_is_refused_at_the_content_strea
 /// states no colour space and section 6.2.4's rules have nothing to catch. The page selects a
 /// `CalGray` for the same reason [`a_font_whose_cmap_states`] does.
 fn a_type_three_font_naming(name: &str) -> Vec<u8> {
+    a_type_three_font_shown_by(name, "(A) Tj", "")
+}
+
+/// [`a_type_three_font_naming`]'s font, shown by `shows`, in a file with `catalog` in its catalogue.
+fn a_type_three_font_shown_by(name: &str, shows: &str, catalog: &str) -> Vec<u8> {
     let glyph = b"1000 0 0 0 1000 1000 d1\n0 0 1000 1000 re f\n".to_vec();
     let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
          /CMapName /Test def\n/CMapType 2 def\n\
@@ -6096,12 +6135,13 @@ fn a_type_three_font_naming(name: &str) -> Vec<u8> {
          1 beginbfchar\n<41> <0000>\nendbfchar\n\
          endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n";
     Conforming {
+        catalog: catalog.to_owned(),
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
             .to_owned(),
         contents: Some((
             String::new(),
-            b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (A) Tj ET".to_vec(),
+            format!("/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td {shows} ET").into_bytes(),
         )),
         objects: vec![
             "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
@@ -6632,6 +6672,38 @@ fn a_map_written_again_keeps_the_way_to_a_base_nobody_read() {
         [character("A"), character("B"), None]
     );
     keeps_what_the_file_states(&source, Target::Two(Level::U), &[0x41, 0x42], &["A", "B"]);
+}
+
+/// A map written again for its placeholder alone, every code shown having its character, holds
+/// nothing of a base this reader did not read, and that base may speak of codes no page shows. The
+/// report says so (ADR 10224); of a map whose base was read it says nothing.
+#[test]
+fn a_map_written_again_for_a_placeholder_says_that_its_unread_base_went() {
+    let on = |base: &str| {
+        let map = "2 beginbfchar\n<41> <0000>\n<42> <0042>\nendbfchar\n";
+        let own = stream(
+            &format!("/UseCMap {base} /Length {}", map.len()),
+            map.as_bytes(),
+        );
+        let mut maps = vec![own];
+        maps.extend(to_unicode_chain("<00> <FF>", &["<43> <0043>"], 11));
+        a_type_three_font_showing("(AB) Tj", "C66", maps)
+    };
+    for (base, went) in [("/No-Such-UCS2", true), ("11 0 R", false)] {
+        let (report, output) = convert(&on(base), Target::Two(Level::U), Authorisations::default());
+        let output = written(&report, output);
+        let character = |text: &str| Some(text.to_owned());
+        assert_eq!(
+            mapped(&output, &[0x41, 0x42]),
+            [character("A"), character("B")]
+        );
+        let said = conversion(&report).render();
+        assert_eq!(
+            said.contains("without the map it was based on"),
+            went,
+            "{said}"
+        );
+    }
 }
 
 /// Adobe's published tables hold U+FFFD for a CID of no character (`Adobe-CNS1-UCS2`, 0x7C) and
@@ -10626,6 +10698,7 @@ fn convert_with_departure(
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            source_modified: None,
             envelope: None,
         },
         &[&Source::new(bytes.to_vec())],
@@ -14958,6 +15031,7 @@ fn a_supplied_font(target: Target, base_font: &str, program: &[u8]) -> ArchivePl
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         envelope: None,
     }
 }

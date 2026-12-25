@@ -1131,6 +1131,9 @@ pub struct LoadedFont {
     /// `.notdef` (ADR 4027), so that a caller asks [`Self::notdef_stand_in`] for a drawn glyph
     /// only once one has been: the question is a cache lookup per glyph shown otherwise.
     stood_in: AtomicBool,
+    /// Whether any glyph's outline has been refused, for whatever reason, so that a caller asks
+    /// [`Self::outline_refusal`] of a code that is a space by its text only once one has been.
+    refused_one: AtomicBool,
     /// The program's CFF subroutines already proven to need no walk, so that one many glyphs
     /// share is walked once per font (`embed::reach::CleanSubrs`, ADR 4027).
     clean_subrs: Mutex<crate::embed::reach::CleanSubrs>,
@@ -1421,6 +1424,7 @@ impl LoadedFont {
             notdef_advanced: CodeSet::default(),
             outlines: Mutex::new(OutlineCache::default()),
             stood_in: AtomicBool::new(false),
+            refused_one: AtomicBool::new(false),
             clean_subrs: Mutex::default(),
             codes_by_character: OnceLock::new(),
             agl_by_code: OnceLock::new(),

@@ -1417,6 +1417,68 @@ fn a_glyph_the_window_could_not_draw_is_a_loss_of_its_own() {
     the_same_page(&source, &output);
 }
 
+/// Where glyph `glyph` is described in [`LIBERATION_SANS`], by its `loca` table.
+#[expect(
+    clippy::arithmetic_side_effects,
+    reason = "the offsets are of a face this test holds, and a wrong one fails loudly"
+)]
+fn described_at(glyph: usize) -> std::ops::Range<usize> {
+    let number = |at: usize, bytes: usize| {
+        LIBERATION_SANS[at..at + bytes]
+            .iter()
+            .fold(0_usize, |sum, byte| (sum << 8) | usize::from(*byte))
+    };
+    let table = |tag: &[u8]| {
+        (0..number(4, 2))
+            .map(|entry| 12 + entry * 16)
+            .find(|entry| &LIBERATION_SANS[*entry..*entry + 4] == tag)
+            .map(|entry| number(entry + 8, 4))
+            .expect("the table")
+    };
+    // `head`'s `indexToLocFormat`: 0 counts words in two bytes, 1 counts bytes in four.
+    let long = number(table(b"head") + 50, 2) == 1;
+    let place = |glyph: usize| {
+        table(b"glyf")
+            + if long {
+                number(table(b"loca") + glyph * 4, 4)
+            } else {
+                number(table(b"loca") + glyph * 2, 2) * 2
+            }
+    };
+    place(glyph)..place(glyph + 1)
+}
+
+/// A composite that contains itself states no outline, so no reader draws one from the producer's
+/// program and none is lost with it (ADR 10222): the font is redrawn with no loss beside
+/// `program-redrawn`, and the report, the history and the statement count the glyph.
+#[test]
+fn a_glyph_made_of_itself_is_no_loss_of_the_redrawing() {
+    /// `LiberationSans`' `B`.
+    const LETTER: u8 = 37;
+    let place = described_at(usize::from(LETTER));
+    let mut described = LIBERATION_SANS[place].to_vec();
+    // One component, the glyph itself: a negative `numberOfContours`, the box, `ARGS_ARE_XY_VALUES`
+    // with offsets of a byte each.
+    described[..2].fill(0xFF);
+    described[10..16].copy_from_slice(&[0, 2, 0, LETTER, 0, 0]);
+    let place = described_at(usize::from(LETTER));
+    let source = replacing(&one_width_each(TWO_B), &LIBERATION_SANS[place], &described);
+
+    let (report, output) = under(&plan_of("no-data-loss", TWO_B), &source);
+    let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+    assert_eq!(holds(&output, TWO_B).verdict(), Verdict::Conforms);
+    let [font] = report.conversion.redrawn.fonts.as_slice() else {
+        panic!("one font: {:?}", report.conversion.redrawn);
+    };
+    assert_eq!((font.glyphs, font.undrawn, font.unshaped), (3, 0, 1));
+    assert!(!report.conversion.losses().contains(Loss::UnreadableProgram));
+    assert!(
+        String::from_utf8_lossy(&document_packet(&output))
+            .contains("1 glyph(s) the producer's program gives no shape")
+    );
+    assert_eq!(interpreted(&output).1.trim_end(), interpreted(&source).1);
+}
+
 /// A field's value is laid out in the font its `/DA` names (ISO 32000-2 §12.7.4.3), so where the
 /// conversion constructs its appearance the font redrawn holds the value's characters beside the
 /// page's: the page shows `A` and the value is `AB`.

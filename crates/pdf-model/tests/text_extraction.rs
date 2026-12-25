@@ -1236,7 +1236,12 @@ const SELECTION_BELOW_FLOOR: [&str; 10] = [
 /// names its ignored `/Encoding` writes, where §9.10.2's methods name none (ADR 4263): main had
 /// fallen to 509 since 2ae60ea3e read every such code as a (3, 0) subtable's Private Use Area key,
 /// and main at f4697c4a7 judged 509.
-const JUDGED_FLOOR: usize = 514;
+///
+/// **It rose from 514 to 527** as the readback came to part words it had run together. Both builds
+/// were asked document by document: none left the set, and the thirteen that joined it had no word
+/// the reference matched uniquely, `issue5044.pdf`'s page reading `HeaderBodyFooter` and `inks.pdf`'s
+/// `AcrobatEdgePdf.js`. Each word stands apart now (ADRs 7822 and 7823 are two of the rules).
+const JUDGED_FLOOR: usize = 527;
 
 /// The smallest cross-axis population [`VERTICAL_CENTRE_BOUND`] may be applied to.
 ///
@@ -1280,7 +1285,10 @@ const JUDGED_FLOOR: usize = 514;
 ///
 /// **It rose from 9708 to 9718** with ADR 4263's choice for a symbolic `TrueType` font's codes, and
 /// the matched pairs from 12 631 to 12 643.
-const CROSS_AXIS_FLOOR: usize = 9718;
+///
+/// **It rose from 9718 to 9883** with [`JUDGED_FLOOR`]'s rise to 527, and the matched pairs from
+/// 12 643 to 12 837.
+const CROSS_AXIS_FLOOR: usize = 9883;
 
 /// One point per axis before two statements of the page's frame count as the same frame.
 ///

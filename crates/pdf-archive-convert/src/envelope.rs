@@ -382,6 +382,7 @@ fn of_the_envelope(plan: &ArchivePlan) -> ArchivePlan {
         external_data: std::collections::BTreeMap::new(),
         tool_outputs: pdf_transform::tool::ToolOutputs::new(),
         clock: plan.clock,
+        source_modified: plan.source_modified,
         envelope: None,
     }
 }

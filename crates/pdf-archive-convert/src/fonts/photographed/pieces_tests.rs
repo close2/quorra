@@ -22,7 +22,7 @@ fn upright(x: f32, y: f32, width: f32, height: f32) -> Quad {
 /// A piece of `text` with an upright box.
 fn piece(text: &str, quad: Quad, span: Range<usize>, stands: Stands) -> Piece<'_> {
     Piece {
-        text,
+        text: text.into(),
         quad,
         assumed: None,
         span,

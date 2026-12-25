@@ -372,7 +372,10 @@ program describes as empty, which would make the page say something untrue about
 
 **The report is asked in `pdf-model`**, by
 `crates/pdf-model/src/content/text/show.rs::account_for_a_missing_mark`, only for a code that drew
-nothing and does not read back as a space. Its questions run narrowest first: was the glyph lost
+nothing and does not read back as a space. The space is excused because an empty glyph is what it
+should draw; a glyph whose description nothing could read is no such answer, so where the font has
+refused an outline `draw_code` counts the refusal whatever the code reads back as (ADR 10223). Its
+questions run narrowest first: was the glyph lost
 to a repair of the program (`glyph_lost_to_repair`, ADR 0808); did the evaluator refuse it
 (`outline_refusal`); is it a glyph the program holds and describes as blank; else the code reached
 no glyph at all. The answers are tallied per font into `Coverage`
@@ -453,7 +456,7 @@ flowchart TD
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712, 9925 and 10023.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712, 9925, 10023 and 10223.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 

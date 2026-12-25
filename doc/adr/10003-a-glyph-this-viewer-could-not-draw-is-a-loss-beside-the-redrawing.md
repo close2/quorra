@@ -1,5 +1,7 @@
 # 10003 — A glyph this viewer could not draw is a loss beside the redrawing
 
+> **Amended by ADR 10222**: a glyph made of itself states no outline, so none is lost with the program.
+
 Status: accepted, 2026-12-24; built in `crates/pdf-archive-convert/src/redrawn.rs` and
 `redrawn/written.rs`.
 Context: ADRs 2572, 4027, 9901, 9903; review 3277, finding C03.

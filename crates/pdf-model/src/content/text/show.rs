@@ -747,6 +747,17 @@ impl Interpreter<'_> {
         } else if read.is_some_and(|read| read != Readback::Whitespace) {
             self.note_unpainted_code();
             self.account_for_a_missing_mark(show, program, at);
+        } else if program.has_refused_an_outline()
+            && let Some(refusal) = program.outline_refusal(code)
+        {
+            // The program holds a description of this glyph and nothing reads it, so a mark may be
+            // missing whatever the file says the code stands for: a `ToUnicode` map that answers
+            // every code with a space is a fault real files have, and a code inside a Type 3 glyph
+            // description reads back as nothing at all (ADR 10223).
+            if read.is_some() {
+                self.note_unpainted_code();
+            }
+            coverage.refuse(refusal);
         } else {
             // Neither a mark made nor a mark missed, for one of two reasons,
             // which [`Readback`] tells apart (ADR 0311).
@@ -825,11 +836,7 @@ impl Interpreter<'_> {
             // Asked before the program's own empty answer for the same reason: the glyph has an
             // index and no contours drawn because the evaluator stopped, not because the program
             // describes it empty (ADR 2586). After the repair arm, whose reason is the narrower.
-            coverage.empty = coverage.empty.saturating_add(1);
-            coverage.refused = coverage.refused.saturating_add(1);
-            if coverage.refusal.is_none() {
-                coverage.refusal = Some(refusal);
-            }
+            coverage.refuse(refusal);
         } else if blank {
             // A glyph the program contains and describes as empty is the
             // program answering, so nothing was missed here. What a

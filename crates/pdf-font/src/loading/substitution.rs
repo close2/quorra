@@ -223,6 +223,9 @@ impl LoadedFont {
     /// one table for the whole font while the readback took both per code would let a page name
     /// a character it did not draw (ADR 1002).
     ///
+    /// Where all of them fail, the count a `/ToUnicode` range began for the code is this reader's
+    /// choice, as [`Self::text`] makes it (ADR 10218).
+    ///
     /// One character rather than a string because this is what *substitution* needs: a
     /// substitute face is addressed by character, so a code standing for a cluster has no glyph
     /// to look up.
@@ -233,6 +236,7 @@ impl LoadedFont {
         self.collection
             .as_ref()
             .and_then(|table| table.char_for(cmap.cid(code)?))
+            .or_else(|| self.to_unicode.carried_char(code))
     }
 
     /// The character whose *vertical form* this code named and the substituted face did not have.

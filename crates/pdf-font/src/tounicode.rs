@@ -224,7 +224,8 @@ impl From<crate::Code> for SourceCode {
 /// to the last code whose byte stays at or below 255 ([`Span::defined_high`]) — the treatment
 /// [`ToUnicode::take_sequence_range`] gives a sequence destination (ADR 2972), so one sentence
 /// has one answer whatever the destination holds (ADR 8799). `<00> <02> <00FE>` therefore maps
-/// codes 0 and 1 and leaves code 2 unmapped rather than giving it U+0100.
+/// codes 0 and 1 and leaves code 2 unmapped rather than giving it U+0100. The codes cut off are kept
+/// apart, as a [`Carried`].
 #[derive(Debug, Clone, Copy)]
 struct Span {
     /// The lowest code the span covers.
@@ -251,6 +252,21 @@ impl Span {
     }
 }
 
+/// The codes of one `beginbfrange` entry past the last byte 255 of its destination.
+///
+/// §9.10.3 calls the result of mapping them "undefined", so the map states nothing about them and
+/// every question about what it *states* passes them over (ADR 8799). What the producer meant is
+/// still plain: a range `<2338> <23FC> <B204>` over Hangul counts on past U+B2FF. A reader of text
+/// may take that as its own choice where nothing else names the code ([`ToUnicode::append_carried`],
+/// ADR 10218).
+#[derive(Debug, Clone)]
+struct Carried {
+    /// The codes, and the character the count reaches at the first of them.
+    span: Span,
+    /// What a destination of several characters holds before the one that is counted up.
+    before: Box<str>,
+}
+
 /// Maps character codes to the text they represent.
 #[derive(Debug, Default, Clone)]
 pub struct ToUnicode {
@@ -266,6 +282,8 @@ pub struct ToUnicode {
     /// page shows (ADR 9714). Built once, by [`Self::index_ranges`]; `ranges` stays as written for
     /// [`Self::mappings`].
     by_code: Vec<Span>,
+    /// What the ranges leave undefined, sorted and disjoint as [`Self::by_code`] is.
+    carried: Vec<Carried>,
     /// Which code lengths this map's own statements were written in: bit `n` for `n` bytes.
     ///
     /// A lookup that knows its code's length matches only statements of that length where the
@@ -324,7 +342,13 @@ impl ToUnicode {
                 .saturating_add(size_of::<Box<str>>())
                 .saturating_add(line.len())
         });
+        let carried = self.carried.iter().fold(0_usize, |total, carried| {
+            total
+                .saturating_add(size_of::<Carried>())
+                .saturating_add(carried.before.len())
+        });
         singles
+            .saturating_add(carried)
             .saturating_add(
                 self.ranges
                     .len()
@@ -461,6 +485,7 @@ impl ToUnicode {
 
         map.ranges.shrink_to_fit();
         map.index_ranges();
+        map.index_carried();
         map
     }
 
@@ -493,6 +518,65 @@ impl ToUnicode {
             }));
         }
         self.by_code.shrink_to_fit();
+    }
+
+    /// Puts [`Self::carried`] in the order a lookup bisects, the first range in the file to hold a
+    /// code answering it, as in [`Self::index_ranges`].
+    fn index_carried(&mut self) {
+        let written = std::mem::take(&mut self.carried);
+        for length in CODE_LENGTHS {
+            let of_length: Vec<&Carried> = written
+                .iter()
+                .filter(|carried| carried.span.length == length)
+                .collect();
+            let runs = first_to_hold(
+                of_length
+                    .iter()
+                    .map(|carried| (carried.span.low, carried.span.high)),
+            );
+            self.carried.extend(runs.into_iter().filter_map(|run| {
+                of_length.get(run.range).map(|carried| Carried {
+                    span: Span {
+                        low: run.low,
+                        high: run.high,
+                        first: carried
+                            .span
+                            .first
+                            .saturating_add(run.low.saturating_sub(carried.span.low)),
+                        length,
+                    },
+                    before: carried.before.clone(),
+                })
+            }));
+        }
+        self.carried.shrink_to_fit();
+    }
+
+    /// Keeps the codes of `low..=high` past `defined`, the last one §9.10.3 defines, where `first`
+    /// is the character `low` counts from and `before` what the destination holds ahead of it.
+    fn keep_carried(
+        &mut self,
+        (low, high, length): (u32, u32, u8),
+        defined: u32,
+        first: u32,
+        before: &str,
+    ) {
+        let Some(from) = defined.checked_add(1).filter(|from| *from <= high) else {
+            return;
+        };
+        if self.carried.len() >= MAX_RANGES {
+            self.cut_by(CUT_BY_RANGES);
+            return;
+        }
+        self.carried.push(Carried {
+            span: Span {
+                low: from,
+                high,
+                first: first.saturating_add(from.saturating_sub(low)),
+                length,
+            },
+            before: before.into(),
+        });
     }
 
     /// The span of this map's own that answers `value` written in `length` bytes.
@@ -640,13 +724,15 @@ impl ToUnicode {
                                 format!("{} {}: high below low", source(), hex(target))
                             });
                         } else if self.ranges.len() < MAX_RANGES {
+                            let defined = Span::defined_high(low, high, target);
                             self.lengths |= 1 << length;
                             self.ranges.push(Span {
                                 low,
-                                high: Span::defined_high(low, high, target),
+                                high: defined,
                                 first,
                                 length,
                             });
+                            self.keep_carried((low, high, length), defined, first, "");
                         } else {
                             self.cut_by(CUT_BY_RANGES);
                         }
@@ -741,14 +827,22 @@ impl ToUnicode {
     ///
     /// So `<0001> <0003> <00660061>` is `fa`, `fb`, `fc`, one entry per code (ADR 2972). The
     /// clause bounds the last byte by "255 - ( srcCode2 - srcCode1 )" and calls a range past it
-    /// undefined; the codes before the byte would pass 255 are mapped and the rest are not, so a
-    /// range states at most 256 entries however wide its source codes are.
+    /// undefined; the codes before the byte would pass 255 are mapped and the rest are not
+    /// ([`Carried`]), so a range states at most 256 entries however wide its source codes are.
     /// `source` is the entry's source codes as written, for [`Self::read_past`].
     fn take_sequence_range(&mut self, codes: (u32, u32, u8), source: &str, target: &[u8]) {
         let (low, high, length) = codes;
         let Some((&last, head)) = target.split_last() else {
             return;
         };
+        if let Some(text) = text_of(target)
+            && let Some((at, counted)) = text.char_indices().next_back()
+        {
+            let defined = Span::defined_high(low, high, target);
+            // not a repair: `at` is where the last character of `text` begins.
+            let before = text.get(..at).unwrap_or_default();
+            self.keep_carried(codes, defined, u32::from(counted), before);
+        }
         let mut destination = head.to_vec();
         destination.push(last);
         let mut code = low;
@@ -827,6 +921,63 @@ impl ToUnicode {
         self.base
             .as_ref()
             .is_some_and(|base| base.append(code, out))
+    }
+
+    /// What a `beginbfrange` entry leaves undefined for a code, and the count it began still gives.
+    ///
+    /// ISO 32000-2 §9.10.3 bounds a range by its destination's last byte:
+    ///
+    /// > This ensures that the last byte of the string shall not be incremented past 255;
+    /// > otherwise, the result of mapping is undefined.
+    ///
+    /// **So this is no statement of the map's.** [`Self::append`], [`Self::states`] and
+    /// [`Self::mappings`] pass such a code over, and nothing may write the answer down as the
+    /// file's. It is for the caller that has asked every method of §9.10.2 and may choose
+    /// (ADR 10218).
+    fn carried(&self, code: SourceCode) -> Option<(&str, char)> {
+        let exact = code
+            .length
+            .filter(|length| self.lengths & (1 << length) != 0);
+        CODE_LENGTHS
+            .filter(|&length| exact.is_none_or(|exact| exact == length))
+            .find_map(|length| {
+                let at = self.carried.partition_point(|carried| {
+                    (carried.span.length, carried.span.high) < (length, code.value)
+                });
+                self.carried.get(at).filter(|carried| {
+                    carried.span.length == length && carried.span.low <= code.value
+                })
+            })
+            .and_then(|carried| {
+                carried
+                    .span
+                    .first
+                    .checked_add(code.value.saturating_sub(carried.span.low))
+                    .and_then(char::from_u32)
+                    .map(|character| (&*carried.before, character))
+            })
+            .or_else(|| self.base.as_ref()?.carried(code))
+    }
+
+    /// Appends the text a range counts on to for a code past its destination's last byte 255,
+    /// reporting whether one does: a reader's choice, never what the map states. ISO 32000-2
+    /// §9.10.3 calls the result undefined and §9.10.2 lets a processor choose (ADR 10218).
+    pub fn append_carried(&self, code: impl Into<SourceCode>, out: &mut String) -> bool {
+        let Some((before, character)) = self.carried(code.into()) else {
+            return false;
+        };
+        out.push_str(before);
+        out.push(character);
+        true
+    }
+
+    /// The one character [`Self::append_carried`] would give, for a stand-in face, which is
+    /// addressed by a single character.
+    #[must_use]
+    pub fn carried_char(&self, code: impl Into<SourceCode>) -> Option<char> {
+        self.carried(code.into())
+            .filter(|(before, _)| before.is_empty())
+            .map(|(_, character)| character)
     }
 
     /// Whether the `CMap` states anything at all about a code, whatever it states.
@@ -1528,6 +1679,47 @@ mod code_length_tests {
                 .mappings()
                 .all(|mapping| !matches!(mapping, Mapping::Span { high, .. } if high > 1))
         );
+    }
+
+    /// What `map` counts on to for a code its ranges leave undefined.
+    fn counted(map: &ToUnicode, code: SourceCode) -> Option<String> {
+        let mut out = String::new();
+        map.append_carried(code, &mut out).then_some(out)
+    }
+
+    /// ISO 32000-2 §9.10.3 leaves the codes past the last byte 255 undefined, and the count the
+    /// range began goes on for whoever may choose: U+00FE, U+00FF, then U+0100. A code the range
+    /// defines, or never held, has no such count (ADR 10218).
+    #[test]
+    fn a_range_counts_on_past_255_for_a_reader_that_may_choose() {
+        let scalar = ToUnicode::parse(b"1 beginbfrange <00> <02> <00FE> endbfrange");
+        assert_eq!(counted(&scalar, sized(1, 1)), None);
+        assert_eq!(counted(&scalar, sized(2, 1)).as_deref(), Some("\u{100}"));
+        assert_eq!(scalar.carried_char(sized(2, 1)), Some('\u{100}'));
+        assert_eq!(counted(&scalar, sized(3, 1)), None);
+        let sequence = ToUnicode::parse(b"1 beginbfrange <00> <02> <006600FE> endbfrange");
+        assert_eq!(counted(&sequence, sized(1, 1)), None);
+        assert_eq!(counted(&sequence, sized(2, 1)).as_deref(), Some("f\u{100}"));
+        assert_eq!(sequence.carried_char(sized(2, 1)), None, "no one character");
+    }
+
+    /// Two ranges written out of order, and a map's base, are asked as the defined codes are: the
+    /// first range in the file to hold the code, by the code's own length, and then the base.
+    #[test]
+    fn a_count_past_255_is_found_as_a_defined_code_is() {
+        let map = ToUnicode::parse(
+            b"3 beginbfrange <0300> <0410> <11F0> <0100> <0210> <22F0> <0200> <0310> <33F0> \
+              endbfrange",
+        );
+        assert_eq!(map.carried_char(sized(0x400, 2)), Some('\u{12F0}'));
+        assert_eq!(map.carried_char(sized(0x200, 2)), Some('\u{23F0}'));
+        // Only the third range holds 0x211. 0x310 is in the first and in the third, and the first
+        // in the file has it.
+        assert_eq!(map.carried_char(sized(0x211, 2)), Some('\u{3401}'));
+        assert_eq!(map.carried_char(sized(0x310, 2)), Some('\u{1200}'));
+        let based = ToUnicode::parse_on(b"1 beginbfchar <0001> <0041> endbfchar", Some(map));
+        assert_eq!(based.carried_char(sized(0x400, 2)), Some('\u{12F0}'));
+        assert!(!based.states(sized(0x400, 2)));
     }
 }
 

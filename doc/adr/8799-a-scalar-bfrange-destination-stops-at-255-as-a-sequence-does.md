@@ -1,5 +1,7 @@
 # 8799 — A scalar `bfrange` destination stops at 255 as a sequence does
 
+> **Amended by ADR 10218**: a reader of text chooses the character the range counts on to; the file still states none.
+
 Session 3075. Status: **accepted, built** (`pdf-font`'s `tounicode.rs`, `Span::defined_high`).
 Audit 2331 finding N03; ADR 2972 (the sequence destination).
 

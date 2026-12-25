@@ -305,6 +305,10 @@ fn without_placeholders(
 ///
 /// `None` where the run passes through no placeholder, which the caller reads as "keep the span as
 /// the producer wrote it"; an empty list where every code of it stood for one.
+///
+/// ISO 32000-2 §9.10.3 defines no result for the codes past the last byte 255 of the destination.
+/// A piece begun after a hole has a destination of its own, which would define them, so the run is
+/// cut there first (ADR 10220).
 fn split_span(
     width: usize,
     from: u32,
@@ -314,6 +318,8 @@ fn split_span(
 ) -> Result<Option<Vec<Statement>>, &'static str> {
     // Every code of the span stands for `start` plus its distance from `from`, so a value lies in
     // the run exactly when it is no further above `start` than `to` is above `from`.
+    let [.., last_byte] = start.to_be_bytes();
+    let to = to.min(from.saturating_add(u32::from(u8::MAX.saturating_sub(last_byte))));
     let width_of_run = to.saturating_sub(from);
     let mut holes: Vec<u32> = UNUSABLE
         .iter()
@@ -423,8 +429,8 @@ fn write_sections(out: &mut Vec<u8>, section: Section, statements: &[Statement])
     }
 }
 
-/// Proves the rewrite: no placeholder stated, and every usable answer the producer's map gave
-/// given again.
+/// Proves the rewrite: no placeholder stated, every usable answer the producer's map gave given
+/// again, and none given for a code that map says nothing of.
 fn prove(before: &[u8], after: &[u8]) -> Result<(), &'static str> {
     let old = ToUnicode::parse(before);
     let new = ToUnicode::parse(after);
@@ -462,6 +468,22 @@ fn prove(before: &[u8], after: &[u8]) -> Result<(), &'static str> {
             }
             let mut now = String::new();
             if !new.append(code, &mut now) || now != was {
+                return Err(NOT_PROVED);
+            }
+        }
+    }
+    asked = 0;
+    for mapping in new.mappings() {
+        let (low, high) = match mapping {
+            Mapping::Single { code, .. } => (code, code),
+            Mapping::Span { low, high, .. } => (low, high),
+        };
+        for code in low..=high {
+            asked = asked.saturating_add(1);
+            if asked > PROOF_BUDGET {
+                return Err(PAST_THE_PROOF_BUDGET);
+            }
+            if !old.states(code) {
                 return Err(NOT_PROVED);
             }
         }
@@ -556,8 +578,8 @@ const PAST_THE_PROOF_BUDGET: &str = "this font's ToUnicode CMap states more code
 
 /// Why a rewrite the proof does not confirm is not written.
 const NOT_PROVED: &str = "this font's ToUnicode CMap, rewritten without its placeholder values, \
-     did not answer every code the producer's map answered with a usable value the same way, so \
-     it is not written";
+     did not answer every code the producer's map answered with a usable value the same way, or \
+     answered one that map says nothing of, so it is not written";
 
 #[cfg(test)]
 mod tests {
@@ -569,26 +591,54 @@ mod tests {
         map.append(code, &mut out).then_some(out)
     }
 
-    /// An identity span over two-byte codes loses exactly its three placeholder codes, and every
-    /// other code answers as it did; the codespace is carried byte for byte.
+    /// An identity span over two-byte codes loses the placeholder among the codes §9.10.3 defines,
+    /// which its destination's last byte ends at 0x00FF. The codes past it said nothing and say
+    /// nothing still, and the codespace is carried byte for byte (ADR 10220).
     #[test]
-    fn an_identity_span_is_split_around_its_three_placeholders() {
+    fn an_identity_span_is_split_around_the_placeholder_it_defines() {
         let source = b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
                        1 beginbfrange\n<0000> <FFFF> <0000>\nendbfrange\nendcmap\n";
         let restated = restate(source).expect("restated");
         assert_eq!(
             restated.unmapped.into_iter().collect::<Vec<_>>(),
-            vec![0x0000, 0xFEFF, 0xFFFE]
+            vec![0x0000]
         );
         let text = String::from_utf8(restated.data.clone()).expect("ascii");
         assert!(text.starts_with("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"));
-        assert!(text.contains("<0001> <FEFE> <0001>"), "{text}");
-        assert!(text.contains("<FF00> <FFFD> <FF00>"), "{text}");
-        assert!(text.contains("<FFFF> <FFFF> <FFFF>"), "{text}");
+        assert!(text.contains("<0001> <00FF> <0001>"), "{text}");
         let map = ToUnicode::parse(&restated.data);
         assert_eq!(answer(&map, 0x0041).as_deref(), Some("A"));
         assert_eq!(answer(&map, 0x0000), None);
         assert_eq!(answer(&map, 0xFEFF), None);
+    }
+
+    /// Spans whose placeholder lies before, at and past the last byte 255 of the destination. The
+    /// map written answers every code as the producer's does, but for the placeholder, and none
+    /// that §9.10.3 leaves undefined.
+    #[test]
+    fn a_span_split_around_a_placeholder_defines_no_code_the_clause_leaves_undefined() {
+        for (span, placeholders) in [
+            ("<0000> <01FF> <FEF0>", vec![0x000F]),
+            ("<0000> <01FF> <0000>", vec![0x0000]),
+            ("<0000> <01FF> <FFF0>", vec![0x000E]),
+            ("<0000> <0001> <FEFF>", vec![0x0000]),
+        ] {
+            let source = format!("1 beginbfrange\n{span}\nendbfrange\n");
+            let before = ToUnicode::parse(source.as_bytes());
+            let restated = restate(source.as_bytes()).expect(span);
+            let after = ToUnicode::parse(&restated.data);
+            assert_eq!(
+                restated.unmapped.iter().copied().collect::<Vec<_>>(),
+                placeholders,
+                "{span}"
+            );
+            for code in 0..=0x01FF {
+                let kept = answer(&before, code).filter(|_| !placeholders.contains(&code));
+                assert_eq!(answer(&after, code), kept, "{span} {code:04X}");
+            }
+        }
+        // Every placeholder of this one is past the bound, so there is none to take out.
+        assert!(restate(b"1 beginbfrange\n<0000> <FFFF> <0041>\nendbfrange\n").is_err());
     }
 
     /// A `bfchar` to U+0000 is taken out and its neighbours kept, in the producer's code width.

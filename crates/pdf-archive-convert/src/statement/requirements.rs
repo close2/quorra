@@ -52,6 +52,9 @@ pub(crate) struct RequirementStated<'a> {
     /// Where `Loss::PressAssumed` is among the losses: the profile its colours are read by, which
     /// the operator's configuration names or this program ships.
     pub(crate) press: Option<String>,
+    /// Where `Loss::UnknownCharacter` is among the losses: each font with a code no character was
+    /// found for, and how many (`doc/adr/10224`).
+    pub(crate) unknown: &'a [super::super::UnknownCharacters],
 }
 
 /// Appends one entry per requirement to a statement's `text`, numbered from `before`, or the
@@ -86,6 +89,20 @@ pub(crate) fn entries(
         }
         if let Some(press) = &entry.press {
             let _ = writeln!(out, "   Press assumed: {}", super::escaped(press));
+        }
+        for font in entry.unknown.iter().take(MOST_PLACES) {
+            let _ = writeln!(
+                out,
+                "   Without a character: {}",
+                super::escaped(&font.describe())
+            );
+        }
+        let fonts_unlisted = entry.unknown.len().saturating_sub(MOST_PLACES);
+        if fonts_unlisted > 0 {
+            let _ = writeln!(
+                out,
+                "   Without a character in {fonts_unlisted} more font(s)"
+            );
         }
         let listed = entry.places.len().min(MOST_PLACES);
         for finding in entry.places.iter().take(MOST_PLACES) {

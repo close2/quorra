@@ -1397,18 +1397,7 @@ pub(super) fn the_attached_files(
                 }),
         );
     }
-    if let Some(bytes) = resource.as_deref() {
-        keeps.push(super::super::attach::Keeping {
-            site: XFA_REQUIREMENT,
-            name: XFA_FILE_NAME.to_owned(),
-            description: "the XFA resource the interactive form dictionary held, as the producer \
-                          wrote it"
-                .to_owned(),
-            bytes,
-            media_type: super::super::attach::MEDIA_TYPE,
-            relationship: super::super::attach::RELATIONSHIP,
-        });
-    }
+    keeps.extend(resource.as_deref().map(xfa_keeping));
     keeps.extend(form_values.as_ref().map(form_data_keeping));
     for (site, bytes) in &functions {
         keeps.push(statement_keeping(site, bytes));
@@ -1417,7 +1406,27 @@ pub(super) fn the_attached_files(
         keeps.push(source_keeping(site, bytes));
     }
     keeps.extend(rejected.map(profile_keeping));
-    super::super::attach::attach(document, catalog, &keeps, &filings, spare)
+    super::super::attach::attach(
+        document,
+        catalog,
+        (&keeps, &filings),
+        plan.source_modified,
+        spare,
+    )
+}
+
+/// The XFA resource the removed `/XFA` entry held, whole, filed under its requirement.
+fn xfa_keeping(bytes: &[u8]) -> super::super::attach::Keeping<'_> {
+    super::super::attach::Keeping {
+        site: XFA_REQUIREMENT,
+        name: XFA_FILE_NAME.to_owned(),
+        description: "the XFA resource the interactive form dictionary held, as the producer \
+                      wrote it"
+            .to_owned(),
+        bytes,
+        media_type: super::super::attach::MEDIA_TYPE,
+        relationship: super::super::attach::RELATIONSHIP,
+    }
 }
 
 /// The destination profile the archive's intent no longer names, whole, where its replacement was

@@ -554,6 +554,14 @@ pub struct ArchivePlan {
     /// [`Clock::At`] makes the output a function of what it was handed alone, which a replay and
     /// a test need; [`Clock::System`] reads the machine's clock once per conversion (ADR 2306).
     pub clock: Clock,
+    /// When the file system says the source was last written, where the caller has the source as a
+    /// file and the file system says.
+    ///
+    /// ISO 32000-2 §14.13.2 dates an associated file by "the latest modification date of the
+    /// source file", and a file made of this document's bytes has this document for its source. The
+    /// document's own statement of that date comes first; this is asked only where it states none
+    /// (`doc/adr/10225`).
+    pub source_modified: Option<std::time::SystemTime>,
 }
 
 /// Where a conversion takes the instant its recorded actions state.
@@ -961,6 +969,7 @@ fn run_pass(
         },
         // Read off the decisions, which `decide_every_failure` takes before the page (ADR 6973).
         decided: &[],
+        unknown: &[],
         // Known once a first preparation has tried to write into the packet (ADR 9854).
         packet_takes_no_entry: false,
         departed: Some(&departed_ids),
@@ -1939,7 +1948,7 @@ fn prepared_after_the_stated_decisions(
     provenance: &Provenance<'_>,
     remedies: &Remedies,
 ) -> Prepared {
-    let prepare = |plan: &ArchivePlan, decided| {
+    let prepare = |plan: &ArchivePlan, decided, unknown| {
         Prepared::of(
             plan,
             document,
@@ -1948,12 +1957,13 @@ fn prepared_after_the_stated_decisions(
             omit_identification,
             &Provenance {
                 decided,
+                unknown,
                 ..*provenance
             },
             remedies,
         )
     };
-    let mut prepared = prepare(plan, &[]);
+    let mut prepared = prepare(plan, &[], &[]);
     // A second preparation for a second reason: an annotation of the `hidden-on-screen` shape is
     // kept on the condition that the file's history names it, and where the packet will not take
     // the entry the annotation has the answer it has with no row for the shape, which needs no
@@ -1966,7 +1976,7 @@ fn prepared_after_the_stated_decisions(
     });
     let plan = without_the_shape.as_ref().unwrap_or(plan);
     if without_the_shape.is_some() {
-        prepared = prepare(plan, &[]);
+        prepared = prepare(plan, &[], &[]);
     }
     let decided = losses_decided_per_document(
         plan,
@@ -1979,7 +1989,12 @@ fn prepared_after_the_stated_decisions(
     if decided.is_empty() {
         prepared
     } else {
-        prepare(plan, &decided)
+        // The page names the fonts of the codes without a character, which this preparation found.
+        let unknown = prepared
+            .to_unicode
+            .as_ref()
+            .map_or_else(|_| Vec::new(), |maps| maps.unknown.clone());
+        prepare(plan, &decided, &unknown)
     }
 }
 
@@ -3397,6 +3412,9 @@ fn apply_the_decisions(
         && let Ok(maps) = &prepared.to_unicode
     {
         conversion.unknown_characters.clone_from(&maps.unknown);
+        conversion
+            .restated_font_maps
+            .extend(maps.bases_left_out.iter().cloned());
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))
@@ -3619,7 +3637,9 @@ fn apply_the_decisions(
     if wanted.contains(&Rewrite::FontMapsAsRead)
         && let Ok(restated) = &prepared.owed.font_maps
     {
-        conversion.restated_font_maps.clone_from(&restated.entries);
+        conversion
+            .restated_font_maps
+            .extend(restated.entries.iter().cloned());
     }
     // section 3.9's condition on the loss: what went is named per property, because a removed
     // property leaves nothing in the output for a user to find it by.

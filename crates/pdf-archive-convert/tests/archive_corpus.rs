@@ -782,6 +782,7 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
                 clock: pdf_archive_convert::Clock::System,
+                source_modified: None,
                 envelope: None,
             },
             &[&Source::new(bytes)],
@@ -1002,6 +1003,7 @@ fn plan_under(
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         envelope: None,
     }
 }
@@ -1573,6 +1575,7 @@ fn preserve_sweep(root: &Path, part: &str, target: Target) -> Preserved {
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
                 clock: pdf_archive_convert::Clock::System,
+                source_modified: None,
                 envelope: None,
             },
             &[&Source::new(bytes)],
@@ -1711,6 +1714,7 @@ fn separation_sweep(root: &Path, part: &str, target: Target, winner: &str) -> Ag
                 tool_outputs: ToolOutputs::new(),
                 external_data: BTreeMap::new(),
                 clock: pdf_archive_convert::Clock::System,
+                source_modified: None,
                 envelope: None,
             },
             &[&Source::new(bytes)],

@@ -554,9 +554,13 @@ impl LoadedFont {
             // whose glyphs are not on the page: a choice made for a code no mark stands for is
             // text the file never stated. See [`Self::metrics_only`] and ADR 8709.
             _ if self.is_metrics_only() => false,
+            // The choices, the nearest to the file first: the name the producer wrote beside the
+            // code, the count a `/ToUnicode` range began for it (ADR 10218), the code itself.
             _ => {
                 self.text_from_an_unselected_name(answer, code, out)
-                    || (answer == Answer::Chosen && Self::text_from_the_code(code, out))
+                    || (answer == Answer::Chosen
+                        && (self.to_unicode.append_carried(code, out)
+                            || Self::text_from_the_code(code, out)))
             }
         }
     }

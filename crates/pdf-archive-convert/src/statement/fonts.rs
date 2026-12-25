@@ -10,7 +10,7 @@
 //! optional content group's `/Name`, how many structure leaves named the page), a constant of this
 //! program (the resolution, a requirement's identifier), or this file's fixed line for a loss word.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use pdf_archive::{Target, table};
@@ -118,6 +118,7 @@ impl Pages<'_> {
                 );
             }
         }
+        self.fonts_without_characters(out)?;
         let unread = self.pages.iter().filter(|page| page.text_unread).count();
         if unread > 0 {
             let _ = writeln!(
@@ -165,6 +166,20 @@ impl Pages<'_> {
             let _ = writeln!(out, "   Structure tree leaves taken out: {leaves}");
         }
         self.write_groups(out)
+    }
+
+    /// The fonts the codes without a character are shown in, each with how many of them.
+    fn fonts_without_characters(&self, out: &mut String) -> Result<(), &'static str> {
+        let mut codes: BTreeMap<&String, usize> = BTreeMap::new();
+        for (font, shown) in self.pages.iter().flat_map(|page| &page.unnamed_in) {
+            let sum = codes.entry(font).or_default();
+            *sum = sum.saturating_add(*shown);
+        }
+        let fonts: Vec<String> = codes
+            .into_iter()
+            .map(|(font, shown)| format!("{font} ({shown})"))
+            .collect();
+        named(out, "Fonts they are shown in", fonts.iter())
     }
 
     /// The pages as ranges, each with the resolution its pictures have.

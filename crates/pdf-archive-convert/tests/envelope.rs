@@ -65,6 +65,7 @@ fn convert_source(
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: Clock::System,
+        source_modified: None,
         envelope: file_name.map(|name| Envelope {
             file_name: name.to_owned(),
         }),

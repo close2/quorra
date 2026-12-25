@@ -95,6 +95,24 @@ fn restricted_greek() -> Vec<u8> {
     face
 }
 
+/// [`GLYF`] with a `name` table of a version nobody has defined, so that its names cannot be read
+/// nor made another's: it draws, and no modified copy of it may be written.
+fn unnameable() -> Vec<u8> {
+    let mut face = GLYF.to_vec();
+    let count = usize::from(u16::from_be_bytes([face[4], face[5]]));
+    let name = (0..count)
+        .map(|record| 12 + 16 * record)
+        .find(|&record| &face[record..record + 4] == b"name")
+        .map(|record| {
+            u32::from_be_bytes([0, face[record + 9], face[record + 10], face[record + 11]])
+        })
+        .map(|at| usize::try_from(at).expect("an offset"))
+        .expect("the fixture's name table");
+    // The version is the table's first field, and the OpenType specification has 0 and 1.
+    face[name..name + 2].copy_from_slice(&0x7FFF_u16.to_be_bytes());
+    face
+}
+
 /// The port's answer: one fixture face per generic family the request names.
 fn ask(request: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
     let (request, _, skip) = pdf_font::provider::decode_request(request)?;
@@ -102,6 +120,9 @@ fn ask(request: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
         return None;
     }
     let (name, face) = match request.family {
+        pdf_font::substitute::Family::SansSerif if request.italic => {
+            ("AuditGlyfUnnameable", unnameable())
+        }
         pdf_font::substitute::Family::SansSerif => ("AuditGlyf", GLYF.to_vec()),
         pdf_font::substitute::Family::Serif => ("AuditCFF", CFF.to_vec()),
         pdf_font::substitute::Family::Monospace if request.italic => {
@@ -224,6 +245,7 @@ fn a_plan(target: Target, authorised: Authorisations) -> ArchivePlan {
         tool_outputs: ToolOutputs::new(),
         external_data: std::collections::BTreeMap::new(),
         clock: pdf_archive_convert::Clock::System,
+        source_modified: None,
         envelope: None,
     }
 }
@@ -848,4 +870,28 @@ fn a_machines_face_given_a_cmap_for_a_symbolic_font_names_no_face() {
     let names = identities(&program);
     assert_ne!(names, [] as [String; 0], "the copy states its identity");
     assert!(names.iter().all(|name| name == "QuorraText"), "{names:?}");
+}
+
+/// 3330-C02, ADR 10221: a face that needs a `cmap` written for the font, whose names cannot be made
+/// another's, so that no modified copy of it is written. A profile that accepts another face is given
+/// the shipped one and told why the window's is not there; one that accepts none is refused.
+#[test]
+fn a_machines_face_whose_cmap_cannot_be_written_leaves_its_place_to_the_shipped_one() {
+    faces_from_the_fixtures();
+    // Symbolic, which owes the `cmap`, and italic, which selects the face (Table 121).
+    let source = a_page("TrueType", "AuditSans", 4 + 64, 500);
+    let (report, output) = convert(&source, TWO_B, another_face_accepted());
+    let output = written(&report, output);
+    let font = substituted(&report);
+    assert_eq!(font.authority, FaceAuthority::Shipped);
+    let left = font.machine_face_left.as_ref().expect("the face left out");
+    assert!(
+        left.face.starts_with("AuditGlyf, a face") && left.why.contains("cmap"),
+        "{left:?}"
+    );
+    let (key, _) = embedded(&output);
+    assert_eq!(key, "FontFile2");
+
+    let (report, output) = convert(&source, TWO_B, Authorisations::default());
+    assert!(output.is_none(), "{report:?}");
 }

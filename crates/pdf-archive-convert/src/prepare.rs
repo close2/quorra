@@ -705,6 +705,9 @@ pub(super) struct Provenance<'a> {
     /// whose profile asked it stated, each with its requirement: the page is composed after those
     /// decisions and lists them (ADR 6973).
     pub(super) decided: &'a [(&'static str, super::decision::Losses)],
+    /// The fonts of the codes those decisions found no character for, which the page names under
+    /// their loss (ADR 10224).
+    pub(super) unknown: &'a [super::UnknownCharacters],
     /// Whether the document's own packet is replaced because nothing can be written into it: known
     /// only once a first preparation has tried, so the decisions are then taken again with it
     /// (ADR 9854).
@@ -2576,7 +2579,10 @@ impl Prepared {
                     plan.target,
                     plan.authorised_at_any(&super::rejected_destination::ROWS),
                 ),
-                sites::inherited_copies_fit(document).is_ok(),
+                (
+                    sites::inherited_copies_fit(document).is_ok(),
+                    super::attach::is_dated(document, plan.source_modified),
+                ),
             );
         }
         let reads = Reads {
@@ -2817,7 +2823,7 @@ impl Prepared {
                 parent_tree.as_ref().ok(),
                 &stated_information,
                 &stated_raised,
-                provenance.decided,
+                (provenance.decided, provenance.unknown),
                 (spare, unplaced),
             )
         };

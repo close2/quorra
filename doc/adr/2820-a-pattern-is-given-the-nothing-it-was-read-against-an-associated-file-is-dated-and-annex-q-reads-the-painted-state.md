@@ -1,5 +1,7 @@
 # 2820 — A pattern is given the nothing it was read against, an associated file is dated, and Annex Q reads the painted state
 
+> **Amended by ADRs 9487 and 10225**: section 2's date is also read from the packet, and from the file system where the document states none.
+
 Round 2000, the audit-fix round, group TR (transform and archive).
 Status: **accepted and built** in `pdf-transform` (`archive/reader_resources.rs`: `assign`, `supply`;
 `archive/attach.rs`: `attach`, `NO_MODIFICATION_DATE`) and `pdf-archive` (`survey.rs`: `Transparency`,

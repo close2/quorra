@@ -183,7 +183,7 @@ impl Rejected {
         document: &Document,
         survey: Option<&Survey>,
         (target, authorised): (Target, Authorisations),
-        copies_fit: bool,
+        (copies_fit, dated): (bool, bool),
     ) {
         let pages = pdf_model::Pages::new(document).len();
         let granted = authorised.grants(Loss::DestinationProfileReplaced);
@@ -212,7 +212,7 @@ impl Rejected {
         self.filed = self.moved.is_none()
             && (granted || !self.moves_colours)
             && matches!(target, Target::Four(Flavour::F | Flavour::E))
-            && super::attach::modification_date(document).is_some();
+            && dated;
     }
 
     /// Whether a colour the survey found is drawn through the intent and not through a default

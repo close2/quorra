@@ -54,6 +54,7 @@ fn convert(bytes: &[u8], target: Target, winner: &str) -> Option<Vec<u8>> {
             tool_outputs: ToolOutputs::new(),
             external_data: std::collections::BTreeMap::new(),
             clock: pdf_archive_convert::Clock::System,
+            source_modified: None,
             envelope: None,
         },
         &[&Source::new(bytes.to_vec())],

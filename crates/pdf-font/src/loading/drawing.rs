@@ -35,6 +35,11 @@ pub struct OutlineRefused {
     /// draw wrong (`crate::upstream_defect`, A1264), where the program has a `.notdef` of its own
     /// to draw. A glyph the evaluator itself refused is drawn as nothing.
     pub drawn_as_notdef: bool,
+    /// Whether the program states no outline for this glyph, rather than one this evaluator does
+    /// not read: a composite that reaches itself through its components, which is no shape for any
+    /// reader ([`crate::sfnt::composite_cycle`], ADR 1411). A caller that replaces the program
+    /// loses nothing of such a glyph (ADR 10222).
+    pub states_no_outline: bool,
 }
 
 /// A glyph whose own instructions failed in the interpreter of a hint-reliant program, and which
@@ -150,6 +155,14 @@ impl LoadedFont {
         self.stood_in.load(Ordering::Relaxed)
     }
 
+    /// Whether any glyph of this font has been refused, on any page: one load, so that a page asks
+    /// [`Self::outline_refusal`], a cache lookup, of its spaces only in a font that has refused.
+    #[must_use]
+    #[inline]
+    pub fn has_refused_an_outline(&self) -> bool {
+        self.refused_one.load(Ordering::Relaxed)
+    }
+
     /// The program's own `.notdef`, which a glyph refused for an evaluator defect is drawn as.
     ///
     /// A Type 1 program names it, and this crate keeps the name's glyph; a CFF or `sfnt` program
@@ -220,6 +233,9 @@ impl LoadedFont {
             return cached.clone();
         }
         let built = self.build_outline(placed);
+        if built.is_err() {
+            self.refused_one.store(true, Ordering::Relaxed);
+        }
         let mut cache = outlines(&self.outlines);
         keep_outline(&mut cache, placed, &built, super::MAX_OUTLINE_BYTES);
         built
@@ -255,6 +271,7 @@ impl LoadedFont {
             glyph,
             reason,
             drawn_as_notdef,
+            states_no_outline: false,
         }
     }
 
@@ -296,6 +313,7 @@ impl LoadedFont {
                 glyph,
                 reason: error.to_string(),
                 drawn_as_notdef: false,
+                states_no_outline: false,
             }),
         }
     }
@@ -346,6 +364,7 @@ impl LoadedFont {
             glyph,
             reason,
             drawn_as_notdef: false,
+            states_no_outline: false,
         };
         // The evaluator's known defects, found before it runs, for the document's own program
         // (A1264, ADR 4027).
@@ -384,7 +403,7 @@ impl LoadedFont {
                     // is a glyph the program counts and does not describe readably, a composite
                     // that contains itself for one: said, as a charstring's refusal is.
                     return if holds_a_place_for(&font, glyph) {
-                        Err(refused(why_not_read(data, glyph)))
+                        Err(not_read(data, glyph))
                     } else {
                         Ok(None)
                     };
@@ -836,19 +855,25 @@ fn keep_outline(
 /// Why a TrueType glyph is not drawn whose description the program holds and nothing reads.
 const GLYF_NOT_READ: &str = "the glyph's description in the glyf table could not be read";
 
-/// The reason of a glyph [`GLYF_NOT_READ`] is said of, narrower where the program states one: a
+/// The refusal of a glyph [`GLYF_NOT_READ`] is said of, narrower where the program states one: a
 /// composite that includes itself describes no outline under Table 124's TrueType Reference Manual
 /// (ADR 1411).
-fn why_not_read(data: &[u8], glyph: u16) -> String {
-    crate::sfnt::composite_cycle(data, glyph).map_or_else(
-        || GLYF_NOT_READ.to_owned(),
-        |closing| {
-            format!(
-                "glyph {closing} is a composite glyph whose components include itself, which \
-                 describes no outline (Table 124)"
-            )
-        },
-    )
+fn not_read(data: &[u8], glyph: u16) -> OutlineRefused {
+    let closing = crate::sfnt::composite_cycle(data, glyph);
+    OutlineRefused {
+        glyph,
+        reason: closing.map_or_else(
+            || GLYF_NOT_READ.to_owned(),
+            |closing| {
+                format!(
+                    "glyph {closing} is a composite glyph whose components include itself, which \
+                     describes no outline (Table 124)"
+                )
+            },
+        ),
+        drawn_as_notdef: false,
+        states_no_outline: closing.is_some(),
+    }
 }
 
 /// Whether `font` holds TrueType outlines and counts `glyph` among its glyphs.

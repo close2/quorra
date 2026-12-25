@@ -598,7 +598,9 @@ impl Type3Font {
             out.push_str(&text);
             return true;
         }
-        Self::text_from_the_code(code, out)
+        // The clause's methods have failed, and what follows is this reader's choice: the count a
+        // `/ToUnicode` range began for the code (ADR 10218), then the code itself.
+        self.to_unicode.append_carried(code, out) || Self::text_from_the_code(code, out)
     }
 
     /// Appends the characters the *file* states for a character code, reporting whether it states
