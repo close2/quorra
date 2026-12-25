@@ -379,6 +379,10 @@ pub struct Choice {
 ///
 /// A widget its `/OC` hides under the view's optional content configuration is not in the list:
 /// §8.11.3.3 makes it invisible, and a host's control over it would show it again (ADR 3966).
+/// Nor is one Table 167's `Hidden` or `NoView` withholds from the person, as the file states the
+/// flag or §12.6.4.11's hide action set it: "do not render the annotation or allow it to interact
+/// with the user". One whose `NoView` the pointer toggles is there to be reached, and is in the
+/// list whether or not the pointer is over it (ADR 10083).
 ///
 /// An empty list for a document with no `/AcroForm`, for a page with no widget on it, and for a
 /// form whose `/Fields` array is not an array. §12.7.3 makes that entry required, and a form
@@ -404,11 +408,11 @@ pub fn fields(document: &Document, page: &Page, view: &ViewState) -> Vec<FormFie
     let mut order: Vec<usize> = Vec::new();
     let mut grouped: BTreeMap<usize, Vec<(ObjectId, usize)>> = BTreeMap::new();
     for widget in on_page {
-        // §8.11.3.3: a widget its `/OC` hides under the view's configuration is not on the page
-        // for a person, so no host lays a control over it (ADR 3966).
+        // A widget its `/OC`, its flags or a hide action keeps from the person is on no page for
+        // them, so no host lays a control over it (ADRs 3966, 10083).
         let object = document.get(widget);
         if object.as_dict().is_some_and(|dict| {
-            crate::annotation::hidden_by_optional_content(document, dict, view.optional_content())
+            crate::annotation::withheld(document, dict, view.annotation(widget))
         }) {
             continue;
         }
@@ -467,11 +471,7 @@ pub fn delegated_widgets(document: &Document, page: &Page, view: &ViewState) -> 
 
 /// Every widget annotation the page lists, in `/Annots` order.
 ///
-/// Unfiltered by §12.5.3's flags, and deliberately: a `Hidden` widget draws nothing, and a host
-/// that placed no control over it would agree — but `NoView` is about *this* device and
-/// `ToggleNoView` changes with the pointer, so a list that dropped them would be a list that
-/// changed while a person moved the mouse. The flags a host needs are the field's, and Table 227's
-/// `ReadOnly` is the one that says a control may not be typed into.
+/// Unfiltered: which of them a person can reach is [`fields`]'s question.
 fn widgets_on(document: &Document, page: &Page) -> Vec<ObjectId> {
     let annotations = crate::annotation::page_annots(document, &page.dict);
     let Some(annotations) = annotations.as_array() else {

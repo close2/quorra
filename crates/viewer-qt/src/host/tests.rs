@@ -627,12 +627,13 @@ fn a_real_form_becomes_the_same_controls_the_other_host_places() {
     };
     let host = opened(&path);
     let controls = host.controls();
-    // 76 widgets over this form's 67 fields, less the 10 whose field `ControlKind::is_placed`
-    // leaves to the page's own appearance (ADR 1357).
+    // 76 widgets, less the 10 whose field `ControlKind::is_placed` leaves to the page's own
+    // appearance (ADR 1357) and the 7 whose `/F` is 6: Table 167's `Hidden`, which lets no
+    // annotation "interact with the user" (ADR 10083).
     assert_eq!(
         controls.len(),
-        66,
-        "the same 66 controls `viewer-gtk` places over this form's 67 fields"
+        59,
+        "the same 59 controls `viewer-gtk` places over this form"
     );
     // Every one of them names the field an edit is addressed by and the widget that
     // distinguishes it from the field's other widgets.

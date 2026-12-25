@@ -960,7 +960,7 @@ pub(crate) fn construct(
 /// The document's interactive form dictionary (§12.7.3), if the catalog names one.
 ///
 /// An `/AcroForm` of another type is read as none, and logged as `FIELD_ENTRY_UNUSABLE`.
-fn interactive_form(document: &Document) -> Option<Dictionary> {
+pub(crate) fn interactive_form(document: &Document) -> Option<Dictionary> {
     // not a repair: a catalog that cannot be read is fatal to the document
     // (`SyntaxError::TrailerMissing`), and nothing is read in its place.
     let catalog = document.catalog().ok()?;
@@ -5692,6 +5692,7 @@ pub(crate) fn accepted_run(
     let fonts = LayoutFonts::new(document);
     let after = value.get(run.end..)?;
     let fits = |at: usize| {
+        // not a repair: a length of what is being typed, never of a value the file states.
         let mut text = value.get(..at).unwrap_or(value).to_owned();
         text.push_str(after);
         let entered = Object::String(pdf_syntax::text_string::encode_text_string(&text).into());

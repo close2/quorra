@@ -400,7 +400,7 @@ impl Read {
         match self.document.xref().location(number) {
             Some(Location::Offset(at)) => u64::try_from(at).ok(),
             Some(Location::InStream { stream, .. }) => self.offset(u64::from(stream)),
-            None => None,
+            Some(Location::Supplied) | None => None,
         }
     }
 

@@ -376,7 +376,7 @@ struct Kept {
     /// The bytes of the document these keys name objects in, held rather than remembered.
     ///
     /// `None` before the first font of the first document. See [`Kept::bind`].
-    document: Option<pdf_syntax::FileBytes>,
+    document: Option<pdf_syntax::DocumentIdentity>,
     /// The fonts, by the object each one's dictionary is.
     fonts: BTreeMap<FontKey, Entry>,
     /// How many bytes of font program that is, counted as it changes.
@@ -626,8 +626,9 @@ impl Kept {
     ///
     /// **This is what makes an [`ObjectId`] a sound key.** Object number 12 is a different font
     /// in every file, so an entry may be answered only while the cache is bound to the file it
-    /// came out of. The binding is the identity of the document's own bytes, and the cache
-    /// *holds* that allocation — an address is only a name for as long as something keeps it
+    /// came out of. The binding is the document's [`pdf_syntax::DocumentIdentity`] — its bytes,
+    /// and the objects it stands with beside them (ADR 10082) — and the cache *holds* both
+    /// allocations — an address is only a name for as long as something keeps it
     /// from being handed to somebody else, which is `doc/todo/41`'s lesson at 4 KB and ADR
     /// 0317's liveness invariant one crate down.
     ///
@@ -636,14 +637,13 @@ impl Kept {
     /// it holds a cache per open document, so this never fires there. It fires under a corpus
     /// walk, where it is the whole of what keeps the walk honest.
     fn bind(&mut self, document: &Document) {
-        let bytes = document.bytes();
-        if self.document.as_ref().is_some_and(|held| held.same(bytes)) {
+        if self.document.as_ref().is_some_and(|held| held.is(document)) {
             return;
         }
         if self.document.is_some() {
             self.rebound = self.rebound.saturating_add(1);
         }
-        self.document = Some(bytes.clone());
+        self.document = Some(document.identity());
         self.fonts.clear();
         self.bytes = 0;
     }

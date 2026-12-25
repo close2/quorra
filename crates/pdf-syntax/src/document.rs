@@ -39,6 +39,7 @@ mod parsing;
 mod repair;
 mod reports;
 mod sources;
+mod supplement;
 
 pub use cache::DecodedStreamCache;
 use cache::DecodedStreams;
@@ -50,6 +51,8 @@ pub(crate) use encryption::is_signature_dictionary;
 use objects::Reading;
 use reports::LostToDamage;
 pub use reports::{CompressedRecovery, ObjectsLost};
+use supplement::Standing;
+pub use supplement::{DocumentIdentity, Supplement};
 
 /// The most indirect references that will be followed in a chain.
 ///
@@ -275,6 +278,9 @@ pub struct Document {
     /// (ADR 3477). Beside the caches and for their reason: it records how the bytes were read,
     /// not anything the bytes say. See [`Document::record_repair`].
     repairs: RwLock<RepairLog>,
+    /// The objects read beside the file's, for a document [`Document::supplemented`] made; none
+    /// for every document as it is opened, which pays the one word (ADR 10082).
+    standing: Option<Box<Standing>>,
 }
 
 impl std::fmt::Debug for Document {
@@ -507,6 +513,7 @@ impl Document {
             embedded_files: EmbeddedFileStreams::default(),
             derived: RwLock::new(HashMap::new()),
             repairs: RwLock::new(repairs),
+            standing: None,
         }
     }
 

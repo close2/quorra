@@ -29,6 +29,7 @@ use crate::destination::Destination;
 use crate::forms_data::Import;
 
 mod actions;
+mod added_pages;
 mod annotations;
 mod attachments;
 mod beside_the_log;
@@ -167,23 +168,12 @@ pub struct ViewState {
     /// in [`ViewState::import`] and [`ViewState::reset_form`], because both answer the same
     /// question about one widget and the answer is whichever was performed last.
     imported: beside_the_log::Watched<BTreeMap<ObjectId, Import>>,
-    /// Pages §12.7.8.3.3's imported templates have added, after the document's own.
+    /// The pages §12.7.8.3.3's imported templates have added after the document's own, and the
+    /// objects that came with those of a second file.
     ///
-    /// §12.7.7 says what naming a page is *for*: "\[a]n import-data action can add the named page
-    /// to the document into which FDF is being imported". Adding is the one operation in this
-    /// module that changes how many pages there are, and it belongs here for the same reason a
-    /// hidden annotation does — the file says nothing about it, and a second render of the
-    /// document without this state has the pages the file has.
-    ///
-    /// In the order the FDF file's `/Pages` array states.
-    appended: Vec<AppendedPage>,
-    /// The templates of this document each page of [`Self::appended`] is made of, one list per
-    /// page and in the same order, with the Table 252 `/Rename` each was imported under.
-    ///
-    /// What the save needs to carry a template's widgets under the names §12.7.8.3.3 decides
-    /// (ADR 6157), and nothing the display asks: empty for a page copied from a second file,
-    /// whose annotations do not cross (ADR 1239).
-    served: Vec<Vec<ServedTemplate>>,
+    /// Adding is the one operation in this module that changes how many pages there are, and it
+    /// belongs here for the same reason a hidden annotation does: the file says nothing about it.
+    pages: added_pages::AddedPages,
     /// §12.7.8's named pages whose Table 253 `/F` puts them in a **second file**, waiting for it.
     ///
     /// The entry is "\[t]he file containing the named page", and §12.7.6.4 makes a file a
@@ -1009,22 +999,15 @@ pub struct Replacement {
 
 /// A page §12.7.8.3.3's import has added to the document.
 ///
-/// Two spellings because Table 253 states two, and the entry that divides them is `/F`: without
-/// it "it shall be assumed that the page resides in the associated PDF file", so the page is an
-/// object of the document being read; with it the page is in a second file and crosses as a copy
-/// that names nothing of it (ADRs 1223, 1239).
+/// The page is an object of the document, except where several templates serve on one page and no
+/// object of any file is that page.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppendedPage {
-    /// A page this document already holds, reached through one of §12.7.7's two name trees.
+    /// A page the document holds: a template reached through one of §12.7.7's two name trees, of
+    /// which the save writes a copy, or a page of a second file (Table 253's `/F`), which came with
+    /// [`ViewState::supplement`]'s objects and is itself what the save writes (ADR 10082).
     Named(ObjectId),
-    /// A page of a second file, copied whole.
-    ///
-    /// Every entry is the other producer's own or §7.7.3.4's inheritance made explicit — its
-    /// `/Contents` are §7.8.2's concatenation of that page's own, its `/Resources` are the ones
-    /// in effect there, and its boxes and `/Rotate` are what that page states. Nothing is
-    /// composed and no mark is this program's, which is `CLAUDE.md`'s provenance test; what is
-    /// dropped is `/Parent`, because §7.7.3.4's inheritance runs up a tree that is in the other
-    /// file.
+    /// The page several templates of this document serve on, laid one over another (ADR 2816).
     Carried(Dictionary),
 }
 
@@ -1377,8 +1360,7 @@ impl ViewState {
             imported: beside_the_log::Watched::default(),
             edited: beside_the_log::Watched::default(),
             chosen: BTreeMap::new(),
-            appended: Vec::new(),
-            served: Vec::new(),
+            pages: added_pages::AddedPages::default(),
             awaiting: Vec::new(),
             supplied: 0,
             pointer: None,

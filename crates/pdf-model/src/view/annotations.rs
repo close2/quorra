@@ -251,7 +251,8 @@ impl ViewState {
 
     /// What a renaming template's `/Fields` stated for `widget` on appended page `offset`.
     fn copy_value(&self, offset: usize, widget: ObjectId) -> Option<&crate::forms_data::Import> {
-        self.served
+        self.pages
+            .served
             .get(offset)?
             .iter()
             .find_map(|template| template.values.get(&widget))

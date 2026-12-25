@@ -78,13 +78,20 @@ pub(crate) enum Reached {
 /// One document, open.
 #[derive(Debug)]
 pub(crate) struct Open {
-    /// The file. Immutable, by rule 1, for as long as it is open.
+    /// The document as it stands: the file, read with the objects an import of a second file's
+    /// pages brought where there are any ([`ViewState::supplement`], [`Self::restand`]).
+    /// Immutable, by rule 1: an import or its undo puts another document here (ADR 10082).
     ///
     /// **Shared rather than owned, so that a host may read what page one does not need on a
     /// thread of its own** — [`crate::Preparation`] holds a second handle, and `Document` is
     /// `Sync` (ADR 0260). The core itself still runs on one thread (rule 4): what crosses is a
     /// handle to an immutable file, and what comes back is a value (ADR 1543).
     pub(crate) document: Arc<Document>,
+    /// The file as it was opened: [`Self::document`] itself until a page of a second file came.
+    pub(crate) opened: Arc<Document>,
+    /// The last document that stood with a supplement, so that an undo of a later edit, which
+    /// replays the log, does not build it again.
+    pub(crate) stood: Option<Arc<Document>>,
     /// What §12.6.4's actions and §8.11's layer switches have changed since it opened.
     pub(crate) view: ViewState,
     /// §12.4.2's labelling ranges, read whole the first time a page other than the opening one
@@ -1533,7 +1540,9 @@ impl Open {
         // walked, so it costs nothing on the launch path.
         let layout = pdf_model::viewer_preferences::Opening::read(&document).layout;
         Self {
+            opened: Arc::clone(&document),
             document,
+            stood: None,
             view,
             labels: OnceLock::new(),
             opening_label,

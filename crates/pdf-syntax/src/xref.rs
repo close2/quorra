@@ -45,6 +45,9 @@ pub enum Location {
         /// Index of this object within that stream.
         index: u32,
     },
+    /// In no byte of the file: an object of the [`crate::Supplement`] the document stands with,
+    /// which the update a save writes would hold (ADR 10082).
+    Supplied,
 }
 
 /// The cross-reference table: object numbers to locations, plus the trailer.
@@ -449,6 +452,18 @@ impl XrefTable {
             }
             entered
         })
+    }
+
+    /// This table with `numbers` stated by a [`crate::Supplement`], over what the file states of
+    /// them: what a §7.5.6 update's own section would do.
+    pub(crate) fn supplied(&self, numbers: impl IntoIterator<Item = u32>) -> Self {
+        let mut table = self.clone();
+        table.with_whole_mut(|whole| {
+            for number in numbers {
+                whole.entries.insert(number, Location::Supplied);
+            }
+        });
+        table
     }
 
     /// Returns `true` if this table was rebuilt by scanning rather than read from the file.

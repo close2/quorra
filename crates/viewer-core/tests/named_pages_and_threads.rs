@@ -712,3 +712,125 @@ fn a_thread_file_whose_password_is_not_given_declines_the_link_with_the_reason()
         "the source is neither closed nor replaced: {events:?}"
     );
 }
+
+/// A second file whose template holds a text field, for a form that comes with its page.
+fn library_with_a_field() -> Vec<u8> {
+    assembled(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] \
+          /DR << /Font << /Helv 6 0 R >> >> /DA (/Helv 12 Tf 0 g) >> \
+          /Names << /Templates << /Names [(stamp) 4 0 R] >> >> >>"
+            .to_vec(),
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+        b"<< /Type /Template /MediaBox [0 0 160 30] /Annots [5 0 R] >>".to_vec(),
+        b"<< /Type /Annot /Subtype /Widget /Rect [5 5 150 25] /F 4 /P 4 0 R /FT /Tx /T (order) \
+          /V (stated) >>"
+            .to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
+    ])
+}
+
+/// What the page shown says of its fields.
+fn fields(viewer: &Viewer) -> Vec<(String, Option<String>)> {
+    let viewer_core::Answer::Fields(fields) = viewer.query(viewer_core::Query::Fields) else {
+        return Vec::new();
+    };
+    fields
+        .into_iter()
+        .map(|field| {
+            (
+                field.name.qualified.to_string(),
+                field.value.map(|shown| shown.text),
+            )
+        })
+        .collect()
+}
+
+fn pages(viewer: &Viewer) -> usize {
+    let viewer_core::Answer::Count(pages) = viewer.query(viewer_core::Query::PageCount) else {
+        return 0;
+    };
+    pages
+}
+
+/// ISO 32000-2 §12.7.8.3.3: the template of a second file is added with its field, which a person
+/// fills and saves as any other; an undo takes the page back and its field with it, and a redo
+/// brings back both, and what was typed after them (ADR 10082).
+#[test]
+fn a_page_of_a_second_file_is_filled_undone_and_saved() {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let fdf = b"%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [ << /Templates [ \
+        << /TRef << /Name (stamp) /F (library.pdf) >> >> ] >> ] >> >>\nendobj\n\
+        trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    for command in [
+        Command::Open {
+            id: DOCUMENT,
+            bytes: form().into(),
+            password: None,
+            fragment: None,
+        },
+        Command::Activate(pdf_syntax::ObjectId::new(5, 0)),
+        Command::Supply {
+            purpose: Purpose::ImportData,
+            bytes: Some(fdf.to_vec()),
+        },
+        Command::Supply {
+            purpose: Purpose::NamedPage,
+            bytes: Some(library_with_a_field()),
+        },
+        Command::GoTo(viewer_core::PageTarget::Last),
+    ] {
+        viewer.handle(command).for_each(drop);
+    }
+    let order = |value: &str| vec![("order".to_owned(), Some(value.to_owned()))];
+    assert_eq!(pages(&viewer), 2);
+    assert_eq!(fields(&viewer), order("stated"));
+    viewer
+        .handle(Command::Edit(viewer_core::Edit::SetField {
+            field: "order".into(),
+            value: viewer_core::Entered::Text("typed".to_owned()),
+        }))
+        .for_each(drop);
+    assert_eq!(fields(&viewer), order("typed"));
+
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!((pages(&viewer), fields(&viewer)), (2, order("stated")));
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(pages(&viewer), 1, "the page went");
+    assert_eq!(
+        fields(&viewer)
+            .into_iter()
+            .map(|(name, _)| name)
+            .collect::<Vec<_>>(),
+        ["press"],
+        "and the reader is on the page there is"
+    );
+    viewer.handle(Command::Redo).for_each(drop);
+    viewer.handle(Command::Redo).for_each(drop);
+    viewer
+        .handle(Command::GoTo(viewer_core::PageTarget::Last))
+        .for_each(drop);
+    assert_eq!((pages(&viewer), fields(&viewer)), (2, order("typed")));
+
+    let bytes = viewer
+        .handle(Command::Save)
+        .find_map(|event| match event {
+            Event::Saved { bytes, .. } => Some(bytes),
+            _ => None,
+        })
+        .expect("the document is saved");
+    let mut again = Viewer::new(400, 400, 1.0);
+    again
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    again
+        .handle(Command::GoTo(viewer_core::PageTarget::Last))
+        .for_each(drop);
+    assert_eq!((pages(&again), fields(&again)), (2, order("typed")));
+}

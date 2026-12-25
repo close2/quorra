@@ -4,7 +4,8 @@
 //! Three writers of values are no edit: ISO 32000-2 §12.7.6.3's reset, §12.7.6.4's import, and a
 //! script run by anything but a commit. A replay that knew nothing of them would take a script's
 //! value away and bring back what a reset had cleared, so the state says which widgets they moved
-//! ([`ViewState::take_moved_fields`]) and puts them there again ([`ViewState::move_fields`]).
+//! ([`ViewState::take_moved_fields`]) and puts them there again ([`ViewState::move_fields`]). The
+//! pages an import added go with them, because their fields do.
 //!
 //! **The widgets moved are written down by the container that holds the values**, [`Watched`],
 //! which has no way to change an entry without doing it. So no writer can be missed, and what is
@@ -15,6 +16,7 @@ use std::ops::Deref;
 
 use pdf_syntax::ObjectId;
 
+use super::added_pages::Pages;
 use super::{Entry, QualifiedName, ViewState};
 use crate::forms_data::Import;
 
@@ -131,20 +133,30 @@ pub struct MovedFields {
     typing: BTreeSet<QualifiedName>,
     /// The file-select controls that still hold a chosen file, for the same reason.
     chosen: BTreeSet<QualifiedName>,
+    /// The pages an import had added, where it added one: they are the document's own doing as
+    /// the values are, and an undo of the import takes the whole page back (ADR 10082).
+    pages: Option<Pages>,
 }
 
 impl MovedFields {
+    /// Whether the pages an import added are among what moved.
+    #[must_use]
+    pub const fn adds_pages(&self) -> bool {
+        self.pages.is_some()
+    }
+
     /// Adds what `later` moved after this.
     pub fn then(&mut self, later: Self) {
         self.widgets.extend(later.widgets);
         self.typing = later.typing;
         self.chosen = later.chosen;
+        self.pages = later.pages.or(self.pages.take());
     }
 }
 
 impl ViewState {
-    /// The fields that have moved since this was last asked, as they now stand; `None` where none
-    /// has.
+    /// The fields that have moved since this was last asked, as they now stand, and the pages an
+    /// import added since; `None` where nothing has moved.
     ///
     /// A caller that keeps an edit log asks after applying an entry and drops the answer, which the
     /// entry itself says, and asks again before the next: that answer is what something else did.
@@ -152,7 +164,8 @@ impl ViewState {
         let mut moved = std::mem::take(&mut self.edited.moved);
         moved.append(&mut self.imported.moved);
         moved.append(&mut self.reset.moved);
-        if moved.is_empty() {
+        let pages = self.pages.take_moved();
+        if moved.is_empty() && pages.is_none() {
             return None;
         }
         let widgets = moved.into_iter().map(|widget| {
@@ -167,6 +180,7 @@ impl ViewState {
             widgets: widgets.collect(),
             typing: self.uncommitted.keys().cloned().collect(),
             chosen: self.chosen.keys().cloned().collect(),
+            pages,
         })
     }
 
@@ -190,5 +204,8 @@ impl ViewState {
         self.uncommitted
             .retain(|name, _| moved.typing.contains(name));
         self.chosen.retain(|name, _| moved.chosen.contains(name));
+        if let Some(pages) = &moved.pages {
+            self.put_pages(pages);
+        }
     }
 }

@@ -1514,8 +1514,10 @@ fn placement(xref: &XrefTable, number: u32) -> Option<(usize, u32)> {
             Location::Offset(at) => Some((at, index)),
             // §7.5.7 excludes "[s]tream objects" from an object stream, and an object stream is
             // one. A file stating the nesting anyway is not followed further.
-            Location::InStream { .. } => None,
+            Location::InStream { .. } | Location::Supplied => None,
         },
+        // In no byte, so in no state of the file.
+        Location::Supplied => None,
     }
 }
 
@@ -2772,7 +2774,7 @@ fn carriers(current: &Document) -> BTreeSet<u32> {
         .object_numbers()
         .filter_map(|number| match table.location(number)? {
             Location::InStream { stream, .. } => Some(stream),
-            Location::Offset(_) => None,
+            Location::Offset(_) | Location::Supplied => None,
         })
         .collect()
 }

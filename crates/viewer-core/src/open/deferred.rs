@@ -76,8 +76,9 @@ impl Open {
     /// the sentences are a function of the file and are the same sentences every time.
     pub(crate) fn about(&self, trust: &crate::TrustPolicy) -> &crate::notes::About {
         self.about.get_or_init(|| {
+            // Of the file: what an import brought is no revision of it and is signed by nobody.
             crate::notes::about(
-                &self.document,
+                &self.opened,
                 trust,
                 &self.policy_copies,
                 &self.revocation_fetched,

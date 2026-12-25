@@ -1001,20 +1001,19 @@ fn a_template_in_another_file_is_supplied_and_added() {
     assert!(supplied.refused.is_empty(), "{:?}", supplied.refused);
     assert_eq!(view.file_awaited(), None, "nothing is left outstanding");
 
-    let [pdf_model::view::AppendedPage::Carried(page)] = view.appended_pages() else {
-        panic!("one carried page, got {:?}", view.appended_pages());
+    let [pdf_model::view::AppendedPage::Named(page)] = view.appended_pages() else {
+        panic!("one page of the document, got {:?}", view.appended_pages());
     };
-    // ADR 1223's rule is what makes a second document safe to drop here: every reference is
-    // resolved and its value copied in its place, so the page names nothing of `library`.
-    assert!(
-        !names_anything(&pdf_syntax::Object::Dictionary(page.clone())),
-        "a carried page holds no reference: {page:?}"
-    );
+    // The file has no such object, and says so still: what came is beside it (ADR 10082).
+    assert!(page.number >= document.xref().next_object_number());
+    assert!(document.get(*page).is_null());
+    let standing = standing(&document, &view);
+    assert!(standing.get(*page).as_dict().is_some());
 
     // The marks are the other producer's, drawn through the page this import added.
-    let pages = pdf_model::Pages::new(&document);
-    let built = pages.detached(page);
-    let interpretation = pdf_model::content::interpret_with(&document, &built, &view);
+    let pages = pdf_model::Pages::new(&standing);
+    let built = view.appended_page(&standing, &pages, 0).expect("the page");
+    let interpretation = pdf_model::content::interpret_with(&standing, &built, &view);
     assert!(
         interpretation.text.contains("elsewhere"),
         "{:?}",
@@ -1096,25 +1095,19 @@ fn a_template_in_another_file_that_is_not_supplied_is_named() {
     assert_eq!(view.appended_pages(), []);
 }
 
-/// Whether any part of a copied value still names an object of the file it came from.
-fn names_anything(value: &pdf_syntax::Object) -> bool {
-    match value {
-        pdf_syntax::Object::Reference(_) => true,
-        pdf_syntax::Object::Array(items) => items.iter().any(names_anything),
-        pdf_syntax::Object::Dictionary(dict) => dict.iter().any(|(_, held)| names_anything(held)),
-        pdf_syntax::Object::Stream(stream) => {
-            stream.dict.iter().any(|(_, held)| names_anything(held))
-        }
-        _ => false,
-    }
+/// `document` as it is read once `view` holds what a second file brought.
+fn standing(document: &Document, view: &ViewState) -> Document {
+    view.document_with_supplement(document)
+        .expect("a page of a second file was supplied")
 }
 
 /// The one page an import added, as the window draws it and as the saved file holds it.
 ///
 /// The two are one page, and Table 31's geometry is part of what was shown.
 fn drawn_and_saved(document: &Document, view: &ViewState) -> [pdf_model::page::Page; 2] {
+    let standing = document.supplemented(view.supplement().cloned());
     let drawn = view
-        .appended_page(document, &pdf_model::Pages::new(document), 0)
+        .appended_page(&standing, &pdf_model::Pages::new(&standing), 0)
         .expect("the page is drawn");
     let written = view.save(document).expect("the fixture can take an update");
     assert_eq!(written.unwritten_pages, 0);

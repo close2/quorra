@@ -307,8 +307,9 @@ appearance" — so the page's content stream, its inherited resources, its crop 
 its `/Rotate` as the `/Matrix` are the Table 93 form §12.5.5 places; and a reference that *does*
 name a second file is **asked of a host and applied when the file arrives**, which is a second
 question raised while the import is being applied and which Table 252's `/TRef` travels on too — the
-page becomes the button's appearance or a page of the document, copied so that it names nothing of
-the file it came from, under the reader's `--remote-documents=` level (ADRs 1235, 1239) —
+page becomes the button's appearance, or a page of the document with its annotations and their
+fields, which are filled, calculated, saved and undone as this document's own are, under the
+reader's `--remote-documents=` level (ADRs 1235, 1239, 10082) —
 XFDF's fields against ISO 19444-1, which ISO 32000-2 names and defines nowhere, and its
 **`<annots>` from the Adobe text that standard was made from**, every annotation element spelled
 into the dictionary §12.5.6's tables define and placed by the same import as an FDF file's, with

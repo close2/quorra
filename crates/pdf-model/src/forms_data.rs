@@ -234,7 +234,7 @@ const MAX_CARRIED_BYTES: usize = 16 * 1024 * 1024;
 ///
 /// The reference budget above bounds the *number* of objects; this bounds a single direct
 /// structure, which an FDF file may nest as deeply as its parser allowed.
-const MAX_CARRY_DEPTH: usize = 32;
+pub(crate) const MAX_CARRY_DEPTH: usize = 32;
 
 /// Why an FDF file could not be read at all.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]

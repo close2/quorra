@@ -73,7 +73,8 @@ impl Document {
                         self.extent_at(offset, stream, read, refers_to_nothing_read)
                     })
                 }
-                None => None,
+                // In no byte of the file, so no earlier state of it holds the object.
+                Some(Location::Supplied) | None => None,
             };
             if let Some(reached) = reached {
                 extents.of.insert(number, reached);

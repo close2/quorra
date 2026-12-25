@@ -374,7 +374,9 @@ fn examine(path: &Path) -> Finding {
                 Some(Location::InStream { .. }) => {
                     finding.in_stream = finding.in_stream.saturating_add(1);
                 }
-                None => finding.unreachable = finding.unreachable.saturating_add(1),
+                Some(Location::Supplied) | None => {
+                    finding.unreachable = finding.unreachable.saturating_add(1);
+                }
             }
             if !matches!(document.get(ObjectId::new(member, 0)), Object::Null) {
                 finding.resolvable = finding.resolvable.saturating_add(1);

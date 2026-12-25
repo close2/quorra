@@ -137,7 +137,8 @@ field may have `/Kids` — more fields, or widget annotations — and the tree i
    (ADR 4657).
 5. **A host is handed a description, not a picture.** `crates/pdf-model/src/form.rs::fields` turns
    one page's widgets into `FormField`s — the control a field is (`Control`), its flags, its value
-   and each widget's rectangle — so that a toolkit can place a real text entry there.
+   and each widget's rectangle — so that a toolkit can place a real text entry there. A widget no
+   person can reach, hidden by its flags, by an action or by its layer, is not among them (ADR 10083).
    `viewer_core::Query::Fields` answers with them (`crates/viewer-core/src/viewer/geometry.rs::form_fields`),
    and `crates/pdf-model/src/view/fields.rs::field_at_in_view` is what a click asks
    (`Query::FieldAt`, in `crates/viewer-core/src/viewer/answers.rs`), under the open view state;
@@ -165,7 +166,7 @@ flowchart LR
 `crates/pdf-model/src/view/fields.rs`, `crates/viewer-core/src/query.rs`,
 `crates/viewer-core/src/viewer/geometry.rs`, `crates/pdf-syntax/src/document.rs`,
 `crates/pdf-syntax/src/document/objects.rs`, `crates/pdf-model/src/view/field_name.rs`,
-`crates/viewer-core/src/viewer/answers.rs`, ADR 1653, ADR 2448, ADR 4458, ADR 4657 and ADR 9321. Redraw it
+`crates/viewer-core/src/viewer/answers.rs`, ADR 1653, ADR 2448, ADR 4458, ADR 4657, ADR 9321 and ADR 10083. Redraw it
 when the field table stops being kept once per document, when a host is handed something other than `FormField`, or when a field
 comes to be addressed by anything but its fully qualified name.
 
@@ -680,7 +681,8 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    fields under the names Table 252's `/Rename` decides
    (`crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 6157), the values a renaming
    template's `/Fields` stated written onto those copies with appearances built from them (ADR
-   6205): `Written::appended_without` names what each was written without, and
+   6205); such a page of another file is written as the objects the document already stands with, its
+   widgets and fields among them (ADR 10082): `Written::appended_without` names what each was written without, and
    `Written::unwritten_pages` counts a page the tree gave no place to. Where the form is a
    hybrid one, §K.2's "[t]he XFA field values shall be consistent with the corresponding V entries
    of the PDF field objects" makes the save replace the `datasets` packet's stream too, with each
@@ -740,7 +742,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527 and ADR 9568. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568 and ADR 10082. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Saved` changes.
 

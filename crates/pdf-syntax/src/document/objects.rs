@@ -468,6 +468,7 @@ impl Document {
                 };
                 self.member_of(&expanded, id).map(|object| (0, object))
             }
+            Location::Supplied => self.supplied(id.number),
         }
     }
 

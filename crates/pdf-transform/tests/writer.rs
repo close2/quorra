@@ -785,7 +785,7 @@ fn names_dictionary_indirect() -> Vec<u8> {
 fn offset_of(document: &Document, number: u32) -> Option<u64> {
     match document.xref().location(number)? {
         pdf_syntax::xref::Location::Offset(at) => u64::try_from(at).ok(),
-        pdf_syntax::xref::Location::InStream { .. } => None,
+        pdf_syntax::xref::Location::InStream { .. } | pdf_syntax::xref::Location::Supplied => None,
     }
 }
 

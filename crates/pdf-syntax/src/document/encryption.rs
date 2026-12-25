@@ -849,6 +849,7 @@ impl Document {
             Location::InStream { stream, .. } => {
                 self.expand_object_stream(stream)?.get(&number).cloned()
             }
+            Location::Supplied => self.supplied(number).map(|(_, object)| object),
         }
     }
 

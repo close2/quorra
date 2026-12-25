@@ -36,7 +36,7 @@ use crate::view::{FieldValue, ServedTemplate, ViewState};
 
 /// What carrying the annotations of every appended page adds to the interactive form.
 #[derive(Default)]
-pub(super) struct Carried {
+pub(in crate::view) struct Carried {
     /// The root-level partial names of the form's fields, the carried ones included as each is
     /// carried; a root name no other root has is §12.7.4.2's whole-name uniqueness.
     taken: BTreeSet<String>,
@@ -48,7 +48,7 @@ pub(super) struct Carried {
 
 impl Carried {
     /// The form as the file states it: every root name §12.7.4.2's table reaches.
-    pub(super) fn of(document: &Document) -> Self {
+    pub(in crate::view) fn of(document: &Document) -> Self {
         let taken = crate::view::widgets_by_field_name(document)
             .keys()
             .filter_map(|name| name.partials().first().map(|root| (*root).to_owned()))
@@ -60,15 +60,43 @@ impl Carried {
     }
 }
 
+/// The widgets of a page under each root field, each with the fields above it, nearest first.
+///
+/// By root, because every question asked of them is about one root, and a page may hold as many
+/// roots as widgets.
+#[derive(Default)]
+pub(in crate::view) struct Chains(BTreeMap<ObjectId, Vec<(ObjectId, Vec<ObjectId>)>>);
+
+impl Chains {
+    /// Files `widget` under the root of `chain`, and answers the root where it is a new one.
+    pub(in crate::view) fn file(
+        &mut self,
+        widget: ObjectId,
+        chain: Vec<ObjectId>,
+    ) -> Option<ObjectId> {
+        // not a repair: a widget with no parent is its own root (§12.7.4.1), not a value replaced.
+        let root = chain.last().copied().unwrap_or(widget);
+        let under = self.0.entry(root).or_default();
+        let new = under.is_empty();
+        under.push((widget, chain));
+        new.then_some(root)
+    }
+
+    /// The widgets under `root`.
+    pub(in crate::view) fn under(&self, root: ObjectId) -> &[(ObjectId, Vec<ObjectId>)] {
+        self.0.get(&root).map_or(&[], Vec::as_slice)
+    }
+}
+
 /// One appended page being written: its new object, its zero-based index, the templates it is
 /// made of.
-pub(super) struct Placed<'a> {
+pub(in crate::view) struct Placed<'a> {
     /// The page object the save allocated.
-    pub(super) id: ObjectId,
+    pub(in crate::view) id: ObjectId,
     /// Its zero-based index in the written page tree.
-    pub(super) index: usize,
+    pub(in crate::view) index: usize,
     /// The templates of this document it is made of.
-    pub(super) served: &'a [ServedTemplate],
+    pub(in crate::view) served: &'a [ServedTemplate],
 }
 
 /// Replaces `page`'s `/Annots` with copies of the annotations it names, and answers what was left
@@ -106,7 +134,7 @@ pub(super) fn carry_annotations(
     let mut on_page: BTreeSet<ObjectId> = BTreeSet::new();
     let mut roots: Vec<(ObjectId, Option<&ServedTemplate>)> = Vec::new();
     let owner = owners(document, placed.served);
-    let mut chains: Vec<(ObjectId, Vec<ObjectId>)> = Vec::new();
+    let mut chains = Chains::default();
     for annotation in &annotations {
         let Object::Reference(id) = annotation else {
             continue;
@@ -120,12 +148,9 @@ pub(super) fn carry_annotations(
         for node in &chain {
             copy_of.entry(*node).or_insert_with(|| update.allocate());
         }
-        // not a repair: a widget with no parent is its own root (§12.7.4.1), not a value replaced.
-        let root = chain.last().copied().unwrap_or(*id);
-        if !roots.iter().any(|(held, _)| *held == root) {
+        if let Some(root) = chains.file(*id, chain) {
             roots.push((root, owner.get(id).copied()));
         }
-        chains.push((*id, chain));
     }
     let renamed = name_roots(document, placed, &roots, &chains, form);
     for (root, _) in &roots {
@@ -268,34 +293,17 @@ fn write_copied_values(
 }
 
 /// The new partial name of each carried root that Table 252 renames, by the root's original.
-fn name_roots(
+pub(in crate::view) fn name_roots(
     document: &Document,
     placed: &Placed<'_>,
     roots: &[(ObjectId, Option<&ServedTemplate>)],
-    chains: &[(ObjectId, Vec<ObjectId>)],
+    chains: &Chains,
     form: &mut Carried,
 ) -> BTreeMap<ObjectId, String> {
     let mut renamed = BTreeMap::new();
     for (root, template) in roots {
         let partial = partial_name(document, *root);
-        // The root-level names the copy would add: the root's own, or — for a root that states
-        // none (§12.7.4.2's "simply a Widget annotation" above, or a nameless ancestor) — the
-        // nearest name below it on each of its widgets' chains.
-        let tops: BTreeSet<String> = match &partial {
-            Some(partial) => BTreeSet::from([partial.clone()]),
-            None => chains
-                .iter()
-                // not a repair: a widget with no parent is its own root (§12.7.4.1).
-                .filter(|(widget, chain)| chain.last().unwrap_or(widget) == root)
-                .filter_map(|(widget, chain)| {
-                    chain
-                        .iter()
-                        .rev()
-                        .chain(std::iter::once(widget))
-                        .find_map(|node| partial_name(document, *node))
-                })
-                .collect(),
-        };
+        let tops = root_names(document, *root, partial.as_ref(), chains);
         // A template the import did not record renames nothing: Table 252's flag is the
         // template's, and a page that has none is a page no template dictionary described.
         let rename = template.is_some_and(|template| template.rename);
@@ -321,6 +329,31 @@ fn name_roots(
     renamed
 }
 
+/// The root-level names a copy of the hierarchy under `root` would add: the root's own `partial`
+/// name, or — for a root that states none (§12.7.4.2's "simply a Widget annotation" above, or a
+/// nameless ancestor) — the nearest name below it on each of its widgets' chains.
+pub(in crate::view) fn root_names(
+    document: &Document,
+    root: ObjectId,
+    partial: Option<&String>,
+    chains: &Chains,
+) -> BTreeSet<String> {
+    if let Some(partial) = partial {
+        return BTreeSet::from([partial.clone()]);
+    }
+    chains
+        .under(root)
+        .iter()
+        .filter_map(|(widget, chain)| {
+            chain
+                .iter()
+                .rev()
+                .chain(std::iter::once(widget))
+                .find_map(|node| partial_name(document, *node))
+        })
+        .collect()
+}
+
 /// Which template each annotation of the appended page belongs to, by the template's `/Annots`.
 fn owners<'a>(
     document: &Document,
@@ -344,7 +377,7 @@ fn owners<'a>(
 
 /// The fields above `widget` by reference, nearest first; a dictionary written inside its child
 /// has no object to copy, and the walk stops there. A node met twice ends it (ADR 2448).
-fn chain_of(document: &Document, widget: ObjectId) -> Vec<ObjectId> {
+pub(in crate::view) fn chain_of(document: &Document, widget: ObjectId) -> Vec<ObjectId> {
     let mut seen = BTreeSet::from([widget]);
     let mut chain = Vec::new();
     for (id, _) in crate::inheritance::ancestors_of(document, widget).skip(1) {
@@ -361,11 +394,10 @@ fn chain_of(document: &Document, widget: ObjectId) -> Vec<ObjectId> {
 
 /// Whether the hierarchy under `root` is a field — something on a widget's chain states a `/T`
 /// or an `/FT` — rather than a widget no field owns, which Table 224's `/Fields` does not list.
-fn is_field(document: &Document, root: ObjectId, chains: &[(ObjectId, Vec<ObjectId>)]) -> bool {
+pub(in crate::view) fn is_field(document: &Document, root: ObjectId, chains: &Chains) -> bool {
     chains
+        .under(root)
         .iter()
-        // not a repair: a widget with no parent is its own root (§12.7.4.1).
-        .filter(|(widget, chain)| chain.last().copied().unwrap_or(*widget) == root)
         .flat_map(|(widget, chain)| std::iter::once(widget).chain(chain))
         .any(|node| {
             document
@@ -376,7 +408,7 @@ fn is_field(document: &Document, root: ObjectId, chains: &[(ObjectId, Vec<Object
 }
 
 /// Table 220's `/T`, where the dictionary states one.
-fn partial_name(document: &Document, id: ObjectId) -> Option<String> {
+pub(in crate::view) fn partial_name(document: &Document, id: ObjectId) -> Option<String> {
     let object = document.get(id);
     match document.get_key(object.as_dict()?, "T") {
         Object::String(bytes) => Some(pdf_syntax::text_string(&bytes)),
@@ -385,7 +417,7 @@ fn partial_name(document: &Document, id: ObjectId) -> Option<String> {
 }
 
 /// Whether `id` is a widget annotation.
-fn is_widget(document: &Document, id: ObjectId) -> bool {
+pub(in crate::view) fn is_widget(document: &Document, id: ObjectId) -> bool {
     document.get(id).as_dict().is_some_and(|dict| {
         document
             .get_key(dict, "Subtype")

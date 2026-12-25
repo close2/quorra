@@ -376,7 +376,20 @@ fn reason(restriction: Restriction) -> String {
 /// refusal rather than the save (ADR 1579).
 fn fillable_text_field(document: &Document, pages: &Pages) -> Option<(String, usize)> {
     document.catalog().ok()?.get("AcroForm")?;
-    let view = ViewState::of(document);
+    let mut view = ViewState::of(document);
+    // A hidden field is saved as any other: an import, a reset and a script set it. A host is
+    // handed the fields a person can reach (ADR 10083), so each is shown first (§12.6.4.11).
+    let every = pdf_model::view::widgets_by_field_name(document);
+    let targets = every
+        .iter()
+        .flat_map(|(_, widgets)| widgets.iter().copied())
+        .map(pdf_model::action::HideTarget::Annotation)
+        .collect();
+    let show = pdf_model::action::Hide {
+        targets,
+        hide: false,
+    };
+    view.perform(document, &pdf_model::action::Action::Hide(show));
     for index in 0..pages.len() {
         let Some(page) = pages.get(index) else {
             continue;

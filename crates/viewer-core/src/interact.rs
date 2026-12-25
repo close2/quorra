@@ -474,7 +474,7 @@ pub(crate) fn initial_document(open: &Open) -> Option<Outcome> {
                 held: Held::Initial(InitialDocument {
                     which,
                     bytes,
-                    container: Arc::clone(&open.document),
+                    container: Arc::clone(&open.opened),
                 }),
                 limits,
             }));
@@ -1536,7 +1536,7 @@ fn open_embedded(open: &mut Open, target: &EmbeddedGoTo, outcome: &mut Outcome) 
         return;
     }
     let mut source = open.parents.clone();
-    source.push(Arc::clone(&open.document));
+    source.push(Arc::clone(&open.opened));
     let lineage = match target.target_in(&source) {
         Ok(lineage) => lineage,
         Err(error) => {
@@ -2130,6 +2130,7 @@ pub(crate) fn apply_named_pages(open: &mut Open, arrived: &ArrivedPages) -> Outc
         applied.widgets, applied.pages
     ));
     if applied.pages > 0 {
+        open.restand();
         open.recount();
         outcome.notes.push(format!(
             "named page: the document now has {} page(s)",

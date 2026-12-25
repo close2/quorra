@@ -173,7 +173,7 @@ impl ViewState {
         let pages = self
             .scripting
             .pages
-            .get_or_insert_with(|| crate::page::Pages::new(document).indices())
+            .get_or_insert_with(|| self.pages.indices(document))
             .clone();
         let mut told_names = self
             .scripting

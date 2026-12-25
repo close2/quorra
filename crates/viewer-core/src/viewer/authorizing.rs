@@ -200,6 +200,9 @@ impl Viewer {
             return;
         }
         open.document = Arc::new(document);
+        open.opened = Arc::clone(&open.document);
+        open.stood = None;
+        open.restand();
         // What was read of the document before the credential is read again from the one it
         // opened: the threads' strings may be under the key that was withheld.
         open.articles = std::sync::OnceLock::new();

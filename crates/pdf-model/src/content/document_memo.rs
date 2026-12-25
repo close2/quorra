@@ -121,7 +121,7 @@ pub struct DocumentMemoReport {
 /// it stands, because the entry holds the `Arc` it was taken from.
 #[derive(Debug, Default)]
 struct Held {
-    document: Option<pdf_syntax::FileBytes>,
+    document: Option<pdf_syntax::DocumentIdentity>,
     rasters: HashMap<usize, Vec<Raster>>,
     profiles: Vec<Profiled>,
     reported: HashMap<usize, Vec<Reported>>,
@@ -494,11 +494,10 @@ impl DocumentMemo {
 impl Held {
     /// Binds the memo to `document`, emptying it where it held another document's answers.
     fn bind(&mut self, document: &Document) {
-        let bytes = document.bytes();
-        if self.document.as_ref().is_some_and(|held| held.same(bytes)) {
+        if self.document.as_ref().is_some_and(|held| held.is(document)) {
             return;
         }
-        self.document = Some(bytes.clone());
+        self.document = Some(document.identity());
         self.rasters.clear();
         self.profiles.clear();
         self.reported.clear();

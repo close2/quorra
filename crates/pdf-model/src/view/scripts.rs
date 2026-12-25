@@ -399,6 +399,13 @@ pub(super) struct Scripting {
     pub(super) requests: Vec<super::ScriptRequest>,
 }
 
+impl Scripting {
+    /// Forgets which page each index is, for a document whose pages have moved.
+    pub(super) fn forget_pages(&mut self) {
+        self.pages = None;
+    }
+}
+
 /// Most console requests a view state holds for a host: a script that clears the console in a
 /// loop has asked for its last clear.
 const MAX_CONSOLE_REQUESTS: usize = 16;

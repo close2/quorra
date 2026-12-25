@@ -196,7 +196,7 @@ fn note(document: &Document, id: ObjectId, into: &mut Touched) {
             }
             _ => into.unplaced = into.unplaced.saturating_add(1),
         },
-        None => into.unplaced = into.unplaced.saturating_add(1),
+        Some(Location::Supplied) | None => into.unplaced = into.unplaced.saturating_add(1),
     }
 }
 

@@ -100,6 +100,7 @@ fn shown(bytes: Vec<u8>) -> (Viewer, Vec<Event>) {
     let open = viewer.documents.get_mut(&DOCUMENT).expect("it opened");
     open.allowance = Allowance::of(&document);
     open.document = std::sync::Arc::new(document);
+    open.opened = std::sync::Arc::clone(&open.document);
     let events = [
         Command::ShowsVideoHere(true),
         Command::Resize {

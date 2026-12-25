@@ -209,6 +209,8 @@ impl Open {
         self.view.clear_all_free_text();
         self.view.clear_all_attachments();
         self.view.clear_all_rearrangements();
+        self.view.clear_added_pages();
+        self.restand();
         self.move_beside(0);
         for (at, edit) in log.iter().take(self.cursor).enumerate() {
             self.apply(edit);
@@ -217,6 +219,9 @@ impl Open {
         self.log = log;
         // Everything the replay moved is what the log and `beside` say already.
         let _ = self.view.take_moved_fields();
+        // An undo may have taken an added page away, the one being read among them.
+        self.recount();
+        self.page_index = self.page_index.min(self.page_count.saturating_sub(1));
         // The page's ink depends on the values, so the display list and every readback are stale.
         self.stale();
     }
@@ -226,6 +231,7 @@ impl Open {
     fn move_beside(&mut self, after: usize) {
         if let Some(moved) = self.beside.moved.get(&after) {
             self.view.move_fields(moved);
+            self.restand();
         }
     }
 
@@ -249,16 +255,28 @@ impl Open {
     ///
     /// A button that resets the form is one gesture and undoes as one. What a commit's own scripts
     /// or the next field's `/Fo` do in the same command goes with the commit, and what a page
-    /// turned or a timer sets off is no step, since nobody did it.
+    /// turned or a timer sets off is no step, since nobody did it. **A page added always is one**:
+    /// its objects take numbers, which an edit undone before it and redone after it would find
+    /// taken (ADR 10082).
     pub(crate) fn keep_what_the_document_did(&mut self, persons_act: bool) {
         let logged = std::mem::take(&mut self.beside.logged);
-        if !persons_act || logged {
+        if logged {
             self.keep_beside();
             return;
         }
-        if let Some(moved) = self.view.take_moved_fields() {
+        let Some(moved) = self.view.take_moved_fields() else {
+            return;
+        };
+        if persons_act || moved.adds_pages() {
             self.log_applied(Done::Acted);
             self.beside.moved.insert(self.cursor, moved);
+            self.beside.logged = false;
+        } else {
+            self.beside
+                .moved
+                .entry(self.cursor)
+                .or_default()
+                .then(moved);
         }
     }
 

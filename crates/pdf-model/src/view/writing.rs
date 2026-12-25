@@ -19,7 +19,7 @@ use super::{
 use crate::inheritance::Ancestors;
 
 mod shipped_faces;
-mod template_widgets;
+pub(super) mod template_widgets;
 
 impl ViewState {
     /// §7.5.6's incremental update for everything a person changed.
@@ -107,6 +107,8 @@ impl ViewState {
     /// document is no longer among them: §7.6.2's ciphers run on the way out, so the `/V` this
     /// writes reaches the file in the form the document's own key expects.
     pub fn save(&self, document: &Document) -> Result<Written, pdf_syntax::write::UpdateError> {
+        let standing = self.document_with_supplement(document);
+        let document = standing.as_ref().unwrap_or(document);
         self.write_edits(document, |replacements, freed| {
             pdf_syntax::write::incremental_update_freeing(document, replacements, freed)
                 .map(|bytes| (bytes, None))
@@ -128,6 +130,8 @@ impl ViewState {
     ///
     /// [`SaveError`]: the update's refusals, or the copy's.
     pub fn save_with(&self, document: &Document, saving: Saving<'_>) -> Result<Written, SaveError> {
+        let standing = self.document_with_supplement(document);
+        let document = standing.as_ref().unwrap_or(document);
         match saving {
             Saving::Incremental => self.save(document).map_err(SaveError::Update),
             Saving::FreshCopy {
@@ -296,7 +300,7 @@ impl ViewState {
             unappeared,
             unconstructed,
             still_reached,
-            unwritten_pages: self.appended.len().saturating_sub(pages_written),
+            unwritten_pages: self.pages.appended.len().saturating_sub(pages_written),
             appended_without,
             xfa_unkept,
             xfa_invalid,
@@ -1045,8 +1049,7 @@ impl ViewState {
     /// **What the page is made of is the producer's**, which is `CLAUDE.md`'s provenance test: a
     /// page of this document is the named page's own dictionary with §7.7.3.4's inherited entries
     /// made explicit, since its new `/Parent` is not its old one, and its `/Contents` the same
-    /// streams; a page of another file is the copy the import carried, its direct streams given
-    /// numbers here as §7.3.8.1 requires. **The template's annotations are copied** onto the new
+    /// streams; a page of another file is the object the import supplied. **The template's annotations are copied** onto the new
     /// page, because an annotation's Table 166 `/P` names one page, and its widgets' fields with
     /// them, under the names Table 252's `/Rename` decides (`template_widgets`, ADR 6157).
     /// **Left out, and named**: its `/StructParents` and `/B`, which index structures that
@@ -1062,32 +1065,34 @@ impl ViewState {
         withheld: &mut Vec<String>,
     ) -> (usize, Vec<String>) {
         let mut left_out = Vec::new();
-        if self.appended.is_empty() {
+        if self.pages.appended.is_empty() {
             return (0, left_out);
         }
         let pages = crate::page::Pages::new(document);
-        let Some((last, anchor)) = pages
-            .len()
-            .checked_sub(1)
-            .and_then(|last| Some((last, pages.get(last)?.id?)))
+        let Some(TreeEnd {
+            last,
+            anchor,
+            chain,
+            parent,
+        }) = TreeEnd::of(document, &pages)
         else {
             return (0, left_out);
         };
-        let chain = crate::page_tree_edit::ancestry(document, anchor);
-        let root = document
-            .catalog()
-            .ok()
-            .and_then(|catalog| catalog.get("Pages").and_then(Object::as_reference));
-        let (Some(&parent), true) = (chain.first(), chain.last().copied() == root) else {
-            return (0, left_out);
-        };
-        let mut placed = Vec::with_capacity(self.appended.len());
-        let mut entries = Vec::with_capacity(self.appended.len());
+        let mut placed = Vec::with_capacity(self.pages.appended.len());
+        let mut entries = Vec::with_capacity(self.pages.appended.len());
         let mut form = template_widgets::Carried::of(document);
-        for (offset, appended) in self.appended.iter().enumerate() {
+        for (offset, appended) in self.pages.appended.iter().enumerate() {
             let index = pages.len().saturating_add(offset);
             let number = index.saturating_add(1);
             let mut dict = match appended {
+                // A page of a second file is an object of this document already, with its
+                // annotations and fields: joining the tree is all it wants (ADR 10082).
+                super::AppendedPage::Named(id) if self.is_supplied(*id) => {
+                    let Some(dict) = update.current(document, *id) else {
+                        continue;
+                    };
+                    dict
+                }
                 super::AppendedPage::Named(id) => {
                     let Some(dict) = document.get(*id).as_dict().cloned() else {
                         continue;
@@ -1115,7 +1120,14 @@ impl ViewState {
             }
             crate::page_tree_edit::state_defaults(document, parent, &inherits.unstated, &mut dict);
             dict.insert(Name::new(&b"Parent"[..]), Object::Reference(parent));
-            let id = update.allocate();
+            let id = match appended {
+                super::AppendedPage::Named(id) if self.is_supplied(*id) => {
+                    placed.push(*id);
+                    update.put(*id, Object::Dictionary(dict));
+                    continue;
+                }
+                _ => update.allocate(),
+            };
             placed.push(id);
             entries.push((id, index, offset, dict));
         }
@@ -1136,7 +1148,7 @@ impl ViewState {
         // After the splice, which can still refuse, so that a page not written leaves no copy of
         // its annotations behind it.
         for (id, index, offset, mut dict) in entries {
-            let served = self.served.get(offset).map_or(&[][..], Vec::as_slice);
+            let served = self.pages.served.get(offset).map_or(&[][..], Vec::as_slice);
             let carried = template_widgets::Placed { id, index, served };
             left_out.extend(template_widgets::carry_annotations(
                 document,
@@ -2524,6 +2536,66 @@ fn promote_resource_streams(update: &mut Update, resources: Dictionary) -> Dicti
         // harmless answer to a case that cannot arise.
         _ => Dictionary::new(),
     }
+}
+
+/// Where a page added to a document goes in its tree: after the last one.
+struct TreeEnd {
+    /// The last page's index.
+    last: usize,
+    /// The last page.
+    anchor: ObjectId,
+    /// The nodes above it, nearest first, up to the catalog's `/Pages`.
+    chain: Vec<ObjectId>,
+    /// The nearest of them.
+    parent: ObjectId,
+}
+
+impl TreeEnd {
+    /// `None` where the last page names no node under the catalog's `/Pages`.
+    fn of(document: &Document, pages: &crate::page::Pages<'_>) -> Option<Self> {
+        let last = pages.len().checked_sub(1)?;
+        let anchor = pages.get(last)?.id?;
+        let chain = crate::page_tree_edit::ancestry(document, anchor);
+        let root = document
+            .catalog()
+            .ok()
+            .and_then(|catalog| catalog.get("Pages").and_then(Object::as_reference));
+        let parent = *chain.first()?;
+        (chain.last().copied() == root).then_some(Self {
+            last,
+            anchor,
+            chain,
+            parent,
+        })
+    }
+}
+
+/// Whether [`ViewState::write_appended_pages`] will find a place in the tree for a page added.
+///
+/// Asked before a page of a second file is supplied, whose fields join the form: a file saved with
+/// the fields and without the page would hold a form nobody can see.
+pub(super) fn takes_a_page(document: &Document, pages: &crate::page::Pages<'_>) -> bool {
+    // The form that lists its fields is the catalog's, which is written under its own number.
+    let catalog = document
+        .trailer()
+        .get("Root")
+        .and_then(Object::as_reference);
+    catalog.is_some()
+        && TreeEnd::of(document, pages).is_some_and(|end| {
+            let splice = crate::page_tree_edit::Splice {
+                anchor: end.anchor,
+                index: end.last,
+                before: false,
+                placed: &[],
+            };
+            crate::page_tree_edit::splice_into_tree(
+                document,
+                &end.chain,
+                splice,
+                &mut BTreeMap::new(),
+            )
+            .is_ok()
+        })
 }
 
 /// A page of this document as [`ViewState::write_appended_pages`] writes it again: its own

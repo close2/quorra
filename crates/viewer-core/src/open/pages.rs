@@ -3,8 +3,11 @@
 //! Counting §12.7.8.3.3's imported template pages after the document's own, and the one question
 //! that places a point of the screen on a byte of a page's readback.
 
+use std::sync::Arc;
+
 use pdf_model::{Page, Pages};
 use pdf_render::Size;
+use pdf_syntax::Document;
 
 use super::Open;
 
@@ -82,6 +85,33 @@ impl Open {
     /// Any page the arrangement shows, without walking the tree for it again.
     pub(crate) fn placed_page(&self, page: usize) -> Option<&Page> {
         self.on(page).map(|on_screen| &on_screen.object)
+    }
+
+    /// Makes [`Self::document`] the one the view's pages and fields are objects of.
+    ///
+    /// Asked where the pages an import added may have moved: after a second file was supplied, and
+    /// at each step of a replay. It costs a comparison where they have not.
+    pub(crate) fn restand(&mut self) {
+        let Some(wanted) = self.view.supplement() else {
+            if self.document.supplement().is_some() {
+                self.document = Arc::clone(&self.opened);
+            }
+            return;
+        };
+        let stands_with_it = |document: &Document| {
+            document
+                .supplement()
+                .is_some_and(|supplement| Arc::ptr_eq(supplement, wanted))
+        };
+        if stands_with_it(&self.document) {
+            return;
+        }
+        let document = match self.stood.take() {
+            Some(stood) if stands_with_it(&stood) => stood,
+            _ => Arc::new(self.opened.supplemented(Some(Arc::clone(wanted)))),
+        };
+        self.stood = Some(Arc::clone(&document));
+        self.document = document;
     }
 
     /// How many pages there are now, which §12.7.8.3.3's imported templates may have changed.

@@ -69,6 +69,7 @@ mod signature_field_value;
 mod signature_fields_spec_audit;
 mod signed_field_lock_shapes;
 mod submission;
+mod supplied_form;
 mod text_choice_fields_spec_audit;
 mod tm_coordinate_name_spec_audit;
 mod tm_html_export_spec_audit;

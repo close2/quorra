@@ -22,7 +22,7 @@
 //! field a format changes repaints as a `NeedAppearances` rewrite does. The cost to
 //! time-to-first-page is nothing, by construction.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId, tree};
@@ -440,7 +440,12 @@ impl ViewState {
         });
         let interleaved = actions.is_some() && places.len() == slots.len();
         let table = super::widgets_by_field_name(document);
-        let page = page_of(document, annotation, &dictionary);
+        let page = page_of(
+            document,
+            self.page_indices(document),
+            annotation,
+            &dictionary,
+        );
         let mut requests = Vec::new();
         let mut ran = if let (true, Some(actions)) = (interleaved, actions) {
             let mut ran = Ran::default();
@@ -980,18 +985,21 @@ fn is_script_rendition(action: &crate::action::Action) -> bool {
 /// A `/P` that is no reference to a page of the tree is read as absent, and logged as
 /// `ANNOTATION_ENTRY_UNUSABLE`: Table 166 makes it "\[a]n indirect reference to the page object
 /// with which this annotation is associated".
-fn page_of(document: &Document, id: ObjectId, annotation: &Dictionary) -> usize {
-    let pages = crate::page::Pages::new(document);
+fn page_of(
+    document: &Document,
+    indices: &BTreeMap<ObjectId, usize>,
+    id: ObjectId,
+    annotation: &Dictionary,
+) -> usize {
     if let Some(stated) = annotation.get("P") {
-        match stated.as_reference().and_then(|page| pages.index_of(page)) {
-            Some(index) => return index,
+        match stated.as_reference().and_then(|page| indices.get(&page)) {
+            Some(index) => return *index,
             None => crate::annotation::annotation_entry_unusable(document),
         }
     }
-    let mut ordered: Vec<(usize, ObjectId)> = pages
-        .indices()
-        .into_iter()
-        .map(|(page, index)| (index, page))
+    let mut ordered: Vec<(usize, ObjectId)> = indices
+        .iter()
+        .map(|(page, index)| (*index, *page))
         .collect();
     ordered.sort_unstable();
     ordered

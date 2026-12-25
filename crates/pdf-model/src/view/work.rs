@@ -11,8 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::ObjectId;
 
+use super::added_pages::Pages;
 use super::script_model::Property;
-use super::{Added, AppendedPage, Entry, Filed, Placement, ServedTemplate, ViewState};
+use super::{Added, Entry, Filed, Placement, ViewState};
 use crate::forms_data::Import;
 
 /// The parts of a [`ViewState`] a save writes, copied at one moment ([`ViewState::work`]).
@@ -26,10 +27,9 @@ pub struct Work {
     imported: BTreeMap<ObjectId, Import>,
     /// The widgets §12.7.6.3's reset reached.
     reset: BTreeSet<ObjectId>,
-    /// The pages an import appended.
-    appended: Vec<AppendedPage>,
-    /// The templates each appended page is made of, with the values stated for its copies.
-    served: Vec<Vec<ServedTemplate>>,
+    /// The pages an import appended, the templates each is made of and the objects of a second
+    /// file they rest on.
+    pages: Pages,
     /// The annotations added.
     added: Vec<Added>,
     /// The file's own notes retyped.
@@ -59,8 +59,11 @@ static NONE: Work = Work {
     edited: BTreeMap::new(),
     imported: BTreeMap::new(),
     reset: BTreeSet::new(),
-    appended: Vec::new(),
-    served: Vec::new(),
+    pages: Pages {
+        appended: Vec::new(),
+        served: Vec::new(),
+        supplement: None,
+    },
     added: Vec::new(),
     retyped: BTreeMap::new(),
     removed: BTreeMap::new(),
@@ -86,8 +89,7 @@ impl ViewState {
             edited,
             imported,
             reset,
-            appended,
-            served,
+            pages,
             added,
             retyped,
             removed,
@@ -138,8 +140,7 @@ impl ViewState {
             edited: (**edited).clone(),
             imported: (**imported).clone(),
             reset: (**reset).clone(),
-            appended: appended.clone(),
-            served: served.clone(),
+            pages: (**pages).clone(),
             added: added.clone(),
             retyped: retyped.clone(),
             removed: removed.clone(),
@@ -180,8 +181,7 @@ impl ViewState {
             edited,
             imported,
             reset,
-            appended,
-            served,
+            pages,
             added,
             retyped,
             removed,
@@ -197,8 +197,7 @@ impl ViewState {
         *edited != *self.edited
             || !self.imports_are_written_as(imported)
             || *reset != *self.reset
-            || *appended != self.appended
-            || *served != self.served
+            || *pages != *self.pages
             || *added != self.added
             || *retyped != self.retyped
             || *removed != self.removed

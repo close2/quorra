@@ -147,10 +147,7 @@ impl ViewState {
             return None;
         }
         let pages = crate::Pages::new(document);
-        let crop_box = pages
-            .index_of(page)
-            .and_then(|index| pages.get(index))?
-            .crop_box;
+        let crop_box = self.page_named(document, &pages, page)?.crop_box;
         let size = crate::annotation::ICON_SIZE;
         let [x, y] = at;
         let rect = [x, y - size, x + size, y];
@@ -295,7 +292,9 @@ impl ViewState {
             .ok_or(ReplyRefusal::NotOnAPage)?;
         let page = match self.added.iter().find(|added| added.id == to) {
             Some(added) => added.page,
-            None => page_holding(document, to).ok_or(ReplyRefusal::NotOnAPage)?,
+            None => self
+                .page_holding(document, to)
+                .ok_or(ReplyRefusal::NotOnAPage)?,
         };
         if !crate::submission::is_markup(document, &answered) {
             return Err(ReplyRefusal::NotMarkup);
@@ -303,6 +302,28 @@ impl ViewState {
         let rect = crate::annotation::rectangle(document, &answered, "Rect")
             .ok_or(ReplyRefusal::NotMarkup)?;
         Ok((page, rect))
+    }
+
+    /// The page whose `/Annots` holds a reference to `annotation`, by a walk of the page tree and
+    /// of the pages a second file brought.
+    ///
+    /// Table 166's `/P` is optional and a file's own may be wrong, so the array that *displays* the
+    /// annotation is what decides its page. A walk, which a person's reply can afford and the
+    /// launch path never pays.
+    fn page_holding(&self, document: &Document, annotation: ObjectId) -> Option<ObjectId> {
+        let pages = crate::Pages::new(document);
+        let added = self.appended_pages().len();
+        (0..pages.len().saturating_add(added)).find_map(|index| {
+            let page = pages.get(index).or_else(|| {
+                self.appended_page(document, &pages, index.checked_sub(pages.len())?)
+            })?;
+            let annots = crate::annotation::page_annots(document, &page.dict);
+            annots
+                .as_array()?
+                .iter()
+                .any(|entry| entry.as_reference() == Some(annotation))
+                .then_some(page.id?)
+        })
     }
 
     /// The end of `author`'s chain of state changes under `model` that starts at `to`, or `to`
@@ -316,7 +337,7 @@ impl ViewState {
         model: &str,
     ) -> ObjectId {
         let pages = crate::Pages::new(document);
-        let Some(page) = pages.index_of(page).and_then(|index| pages.get(index)) else {
+        let Some(page) = self.page_named(document, &pages, page) else {
             return to;
         };
         let seen = self.seen_on(document, &page);
@@ -388,24 +409,6 @@ fn icon_at(rect: [f32; 4]) -> [f32; 4] {
     let top = rect[1].max(rect[3]);
     let size = crate::annotation::ICON_SIZE;
     [left, top - size, left + size, top]
-}
-
-/// The page whose `/Annots` holds a reference to `annotation`, by a walk of the page tree.
-///
-/// Table 166's `/P` is optional and a file's own may be wrong, so the array that *displays* the
-/// annotation is what decides its page. A walk, which a person's reply can afford and the launch
-/// path never pays.
-fn page_holding(document: &Document, annotation: ObjectId) -> Option<ObjectId> {
-    let pages = crate::Pages::new(document);
-    (0..pages.len()).find_map(|index| {
-        let page = pages.get(index)?;
-        let annots = crate::annotation::page_annots(document, &page.dict);
-        annots
-            .as_array()?
-            .iter()
-            .any(|entry| entry.as_reference() == Some(annotation))
-            .then_some(page.id)?
-    })
 }
 
 /// §7.9.2's text string, as Table 175's `/State` and `/StateModel` and Table 172's `/T` are.
@@ -708,9 +711,7 @@ impl ViewState {
     /// The annotations of the page `page` names, as this session shows them.
     fn seen_on_page(&self, document: &Document, page: ObjectId) -> Vec<(ObjectId, Dictionary)> {
         let pages = crate::Pages::new(document);
-        pages
-            .index_of(page)
-            .and_then(|index| pages.get(index))
+        self.page_named(document, &pages, page)
             .map_or_default(|page| self.seen_on(document, &page))
     }
 
@@ -947,7 +948,9 @@ impl ViewState {
         if self.removed.contains_key(&annotation) {
             return Err(RearrangeRefusal::NotOnAPage);
         }
-        let page = page_holding(document, annotation).ok_or(RearrangeRefusal::NotOnAPage)?;
+        let page = self
+            .page_holding(document, annotation)
+            .ok_or(RearrangeRefusal::NotOnAPage)?;
         let dict = document
             .get(annotation)
             .as_dict()

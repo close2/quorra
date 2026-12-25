@@ -364,6 +364,12 @@ pub fn real_number_f32(value: f32) -> Result<String, NonFinite> {
 /// otherwise decrypt them. Both are built below rather than passed through the encryptor, so
 /// neither is a rule this function has to remember.
 ///
+/// # A document that stands with a supplement
+///
+/// The objects of [`crate::Document::supplement`] are an update not yet written, so they are written
+/// here with `replacements` over them: a caller is not asked to remember them, and one freed is
+/// written by nobody (ADR 10082).
+///
 /// # Errors
 ///
 /// [`UpdateError`], which names the updates this refuses: of a file whose table was rebuilt by
@@ -464,6 +470,8 @@ pub fn incremental_update_extending(
     // §7.5.4: a section's `xref` line is followed by "one or more cross-reference subsections",
     // so an update of nothing is no section at all and the file is returned as it is (ADR 4021).
     // After the refusals above, which are about the file and hold whatever the update holds.
+    let supplied = with_supplement(document, replacements, freed);
+    let replacements = supplied.as_ref().unwrap_or(replacements);
     if replacements.is_empty() && freed.is_empty() && additions.is_empty() {
         return Ok(original.to_vec());
     }
@@ -799,6 +807,25 @@ pub fn fresh_copy(
         written,
         unsigning,
     })
+}
+
+/// `replacements` over the objects `document` stands with beside its file, less those `freed`;
+/// `None` where it stands with none, and `replacements` are the whole of the update.
+fn with_supplement(
+    document: &crate::Document,
+    replacements: &BTreeMap<ObjectId, Object>,
+    freed: &[ObjectId],
+) -> Option<BTreeMap<ObjectId, Object>> {
+    let mut objects = document.supplement()?.objects().clone();
+    for id in freed {
+        objects.remove(id);
+    }
+    objects.extend(
+        replacements
+            .iter()
+            .map(|(id, object)| (*id, object.clone())),
+    );
+    Some(objects)
 }
 
 /// §14.3.2's document-level metadata stream as the updated file names it: the `/Metadata` of

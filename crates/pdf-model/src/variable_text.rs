@@ -4131,6 +4131,62 @@ impl DefaultAppearance {
     }
 }
 
+/// A `/DA` string with each resource it names called what `called` answers for its category in
+/// Table 34 and its name; the string as it stands where every name is kept.
+///
+/// For a default appearance that moves to a form whose `/DR` files the resource under another
+/// name. The operators that name one are Table 103's `Tf`, Table 56's `gs`, and Table 73's `CS`
+/// and `cs`, by their first operand, and `SCN` and `scn` by a last one that is a name.
+pub(crate) fn with_resources_renamed(
+    stated: &[u8],
+    mut called: impl FnMut(&'static str, &pdf_syntax::Name) -> pdf_syntax::Name,
+) -> Vec<u8> {
+    let mut out = String::new();
+    let mut operands: Vec<Token<'_>> = Vec::new();
+    let mut changed = false;
+    let mut lexer = Lexer::new(stated);
+    while let Some(token) = lexer.next_token() {
+        let Token::Keyword(word) = &token else {
+            operands.push(token);
+            continue;
+        };
+        let operator: &[u8] = word;
+        let named = match operator {
+            b"Tf" => Some(("Font", 0)),
+            b"gs" => Some(("ExtGState", 0)),
+            b"CS" | b"cs" => Some(("ColorSpace", 0)),
+            b"SCN" | b"scn" => Some(("Pattern", operands.len().saturating_sub(1))),
+            _ => None,
+        };
+        for (index, operand) in operands.drain(..).enumerate() {
+            if let (Some((category, at)), Token::Name(bytes)) = (named, &operand)
+                && at == index
+                // §8.6.3's families that take no parameters are no resource's names.
+                && !(category == "ColorSpace"
+                    && matches!(
+                        bytes.as_slice(),
+                        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" | b"Pattern"
+                    ))
+            {
+                let name = pdf_syntax::Name::new(bytes.as_slice());
+                let here = called(category, &name);
+                changed |= here != name;
+                let _ = write!(out, "/{} ", here.escaped());
+            } else {
+                write(&mut out, &operand);
+            }
+        }
+        out.push_str(&String::from_utf8_lossy(operator));
+        out.push(' ');
+    }
+    if changed {
+        out.truncate(out.trim_end().len());
+        out.into_bytes()
+    } else {
+        stated.to_vec()
+    }
+}
+
 /// Writes one operand back out in the syntax it came in.
 fn write(out: &mut String, token: &Token<'_>) {
     match token {

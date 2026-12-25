@@ -137,7 +137,7 @@ impl ViewState {
     ) -> &BTreeMap<ObjectId, usize> {
         self.scripting
             .pages
-            .get_or_insert_with(|| crate::page::Pages::new(document).indices())
+            .get_or_insert_with(|| self.pages.indices(document))
     }
 
     /// The zero-based page Table 166's `/P` names for a field's first widget: the page a person is
@@ -157,7 +157,7 @@ impl ViewState {
             .and_then(Object::as_reference)?;
         self.scripting
             .pages
-            .get_or_insert_with(|| crate::page::Pages::new(document).indices())
+            .get_or_insert_with(|| self.pages.indices(document))
             .get(&page)
             .copied()
     }

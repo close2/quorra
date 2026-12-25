@@ -244,6 +244,44 @@ fn what_a_hide_action_hides_answers_no_pointer_until_it_is_shown_again() {
     }
 }
 
+/// The fields a host is handed for its keyboard and its assistive technology are the ones a person
+/// can reach: Table 167's `Hidden` does not "allow it to interact with the user", whether the file
+/// set it or §12.6.4.11's action did; a widget whose `NoView` the pointer toggles is one of them.
+#[test]
+fn a_hidden_widget_is_no_field_of_the_page_until_it_is_shown_again() {
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [7 0 R 8 0 R 9 0 R] >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R \
+         /Annots [7 0 R 8 0 R 9 0 R] >>",
+        &stream("0 0 10 10 re f"),
+        "<< /S /Hide /T (shown) >>",
+        "<< /S /Hide /T [(shown) (stated)] /H false >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (shown) /Rect [0 0 20 20] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (stated) /F 2 /Rect [20 0 40 20] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (toggled) /F 288 /Rect [40 0 60 20] >>",
+    ]);
+    let page = pdf_model::Pages::new(&doc).get(0).expect("page one");
+    let mut state = ViewState::of(&doc);
+    let names = |state: &ViewState| {
+        pdf_model::form::fields(&doc, &page, state)
+            .iter()
+            .map(|field| field.name.qualified.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(names(&state), ["shown", "toggled"]);
+    for (action, expected) in [
+        (id(5), vec!["toggled"]),
+        (id(6), vec!["shown", "stated", "toggled"]),
+    ] {
+        state.perform_all(
+            &doc,
+            &pdf_model::action::read(&doc, &Object::Reference(action)),
+        );
+        assert_eq!(names(&state), expected);
+    }
+}
+
 /// `interpret` and `interpret_with` at the opening state are the same interpretation.
 ///
 /// The one property that keeps every existing caller — both gates, every other test, the
