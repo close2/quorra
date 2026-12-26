@@ -80,6 +80,9 @@ pub(super) fn rooted(view: &ViewState, document: &Document) -> Option<Rooted> {
     root.insert(name("Kids"), Object::Array(kids.into()));
     objects.insert(node, Object::Dictionary(root));
 
+    // not a repair: this catalog is written for the copy and stands in no answer about the file;
+    // where the file states none that can be read, the copy gets its own (ISO 32000-2 §7.7.2), and
+    // the person is told that the copy holds what was found by searching (ADR 10241).
     let stated = document
         .trailer()
         .get("Root")
