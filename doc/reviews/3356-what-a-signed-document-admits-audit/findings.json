@@ -1,0 +1,74 @@
+[
+ {
+  "id": "3356-C01",
+  "kind": "a change admitted as a date",
+  "severity": "high",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257 (\"other changes shall invalidate the signature\"); A2770 (\"where nothing else of either reads otherwise\"); ADR 10342 decision 5",
+  "summary": "An update can erase the document's metadata stream, or its information dictionary, and the comparison calls it a new date, permitted at levels 2 and 3. `Ways::properties` is one flag for two uses: the trailer's /Info and the catalog's /Metadata. `is_written_for_this` therefore takes an object that was one of them for a free place to write the other. (a) The update writes the information dictionary with a new /ModDate over the metadata stream's object and points /Info there. The catalog is not touched and still names that object as /Metadata, which is now no stream. (b) The reverse: the packet is written over the information dictionary's object and the catalog names it, while the trailer still names it as /Info. In (a) the title, the authors and every XMP property the signer had are gone, and /DisplayDocTitle has no title to show. In (b) title, author and subject of the dictionary are gone. The person reads that every change is one /P 2 permits and that some objects only say when the document was last changed.",
+  "code": "crates/pdf-signature/src/revision/dates.rs:51-66 (is_written_for_this), :72-101 (information; its guard at :75 sees only a catalog an update wrote), :110-141 (metadata; no guard for the trailer's /Info); crates/pdf-signature/src/revision/reach.rs:49-51, :85-87 (only_the_properties), :467-478 (Walk::properties); crates/pdf-signature/src/revision.rs:1892-1894 (named.properties is filled from changed catalogs only), :2120-2130 (the trailer)",
+  "source": "Read at the lines given. Refutation tried: the catalog's use of the object (`Named` reads changed objects only, and the catalog did not change; `ways` answers `properties` alone); `metadata()` (it returns None at the let-else and refuses nothing, since `information()` has put the number into `Dates::objects` already); the test that names the page as /Info (another way of being reached). None stops it. What is then shown: pdf-model metadata.rs `Information::read` and xmp.rs `Xmp::read`, whose `as_stream` answers nothing. Not run.",
+  "failing_test": "revision/tests/what_a_save_says_besides.rs, two cases for `says_more`: (a) `then(signed(), &[(9, information(\"D:2027\", \"\"))], 9)`; (b) `then(signed(), &[(1, catalog(\"\").replace(\"/Metadata 9 0 R\", \"/Metadata 7 0 R\")), (7, stream(&packet(&dated(\"2027\")), \"\"))], 7)`. Both are WithinWhatIsPermitted at levels 2 and 3 today.",
+  "change": "Keep the two ways apart, or ask the current state: what `information` admits may not be the object the current catalog names as /Metadata, changed or not, nor what `metadata` admits the object the current trailer names as /Info.",
+  "fix_group": "G1-the-save (crates/pdf-signature/src/revision.rs, revision/dates.rs, revision/reach.rs, revision/packet.rs, revision/tests/what_a_save_says_besides.rs, revision/tests/what_a_change_costs.rs, revision/tests/what_a_change_was.rs)"
+ },
+ {
+  "id": "3356-C02",
+  "kind": "a change not reported",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.5.6 (\"The added trailer shall contain all the entries except the Prev entry (if present) from the previous trailer, whether modified or not.\"); ADR 9701 decision 4",
+  "summary": "An added trailer that leaves out /Info or /Encrypt (or /Root) is not seen. `trailer_moved` compares two merged trailers, and the merge takes a missing entry from the older one. So an update of nothing but such a trailer is told to the person as 'nothing in this document changed after that signature'. This program shows the signed dictionary, so nobody is misled here. A reader that takes the last trailer at its word finds no title and no author, and for an encrypted file no encryption. The omission is said once as a repair of the file, without a word that it came after the signature. It is older than this commit; the commit made the trailer's /Info a thing the comparison answers for, and its record notes the silence.",
+  "code": "crates/pdf-signature/src/revision.rs:1645-1652 (trailer_moved), :1568 (catalog_moved); crates/pdf-syntax/src/xref.rs:665-702 (merge_trailer, merge_older_trailer); crates/viewer-core/src/notes.rs:2765-2770",
+  "source": "Read at the lines given. Refutation tried: `cross_reference_chain_was_cut` and `was_recovered` are not set by an inherited entry (xref.rs:699 records TRAILER_ENTRY_INHERITED and nothing else). Not run. How many signed files of honest programs leave the entry out was not counted.",
+  "failing_test": "revision/tests/what_a_change_was.rs, beside a_trailer_that_names_another_information_dictionary_is_a_change: `with(\"/ID [<AA> <BB>]\")`, whose signed trailer states /Info 6 0 R, must not be Judgement::NoChangeToRank. It is today.",
+  "change": "Beside the merged trailers, compare the entries each section after the boundary states itself (`xref::sections` holds them) with those of the trailer before it. What the answer is, Q2855 asks; the recommendation is 'not ranked', with a sentence that names the entry.",
+  "fix_group": "G1-the-save (after A2855)"
+ },
+ {
+  "id": "3356-C03",
+  "kind": "an honest file refused",
+  "severity": "medium",
+  "principle": "A2772; ADR 10343 decision 5 (\"The declaration is judged by the update that wrote it.\")",
+  "summary": "A store and its declared extension, followed by any later update that writes the catalog again, is refused at every level. `validates` asks for validation material in the update that last wrote the catalog, and not in the one that wrote the declaration. The ordinary order is: a form is certified, its validation data are added with /Extensions, and a second person signs. The second signature adds its field to a form written in the catalog, so the catalog is the third update's. The kind is Signing, the update adds no store, and the catalog becomes a change nobody can name: not permitted at levels 2 and 3. The same file without /Extensions is permitted. The new tests hold only the other order, a signature and then the store.",
+  "code": "crates/pdf-signature/src/revision.rs:3575-3595 (extend_containers), :3599-3608 (validates), :3881-3909 (is_set_apart)",
+  "source": "Read at the lines given. Followed for a store in update 1 and a signature in update 2: changed keys of the catalog against the signed one are DSS, Extensions and AcroForm; `kind` is Signing through the gained field; `is_set_apart` is false, since that field came with the same update; `registers_that_alone` is false and the loop goes on without an answer. Not run.",
+  "failing_test": "revision/tests/what_a_save_says_besides.rs, in a_store_after_what_is_permitted_leaves_it_permitted: the store under its extension first, then `signed_again` with the catalog keeping /DSS and /Extensions; `only_dates` must hold. It is NotPermitted at 2 and 3 today.",
+  "change": "Judge the declaration in the state of the update that first wrote it: the catalog as of each update after the boundary, or, simpler, a declaration that stood already in the state before the catalog's own update and came with a store there. The case 'an update after the store' of a_declaration_without_a_store_is_a_change has to stay reported.",
+  "fix_group": "G1-the-save"
+ },
+ {
+  "id": "3356-C04",
+  "kind": "work the file chooses",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (\"Explicit memory and time budgets\")",
+  "summary": "Reading one packet can cost two thousand million comparisons. For each namespace declaration of an element the reader walks the list of those before it. One element may hold 65 000 declarations of the form xmlns:abc=\"a:\" within the 1 MiB and the 65 536 entries that are allowed: 972 192 bytes, which deflate to 144 053. That is 2 112 467 500 comparisons of strings that lie apart in memory. The packet is read again for each signature of the file, so a hundred signatures repeat it a hundred times.",
+  "code": "crates/pdf-signature/src/revision/packet.rs:230-240 (`element.declared.iter().any(..)`), :26-29 (the bounds)",
+  "source": "Read at the lines given. The size and the count were computed by a script that writes such an element; the time was not measured. Refutation tried: `xmlparser` 0.13.6 does not refuse or bound the attributes of an element; `declaration_is_admitted` takes `a:` as absolute.",
+  "failing_test": "revision/tests/what_a_change_costs.rs: a metadata stream whose packet has one element with 20 000 declarations, a step counted for each comparison (`steps::step()` inside the search); the steps must stay within a small multiple of 20 000. They are 199 990 000 today.",
+  "change": "Keep the declared prefixes of an open element in a set, as its attributes are.",
+  "fix_group": "G1-the-save"
+ },
+ {
+  "id": "3356-C05",
+  "kind": "something shown before and now hidden",
+  "severity": "medium",
+  "principle": "ADR 10345 (\"Where the key is not at hand the list is still reported\"); RFC 5280 section 6.3.3 (g); review 2315's E06, that a search which failed is said",
+  "summary": "A revocation list whose signature could not be checked is dropped from the applicability report without a word. `listed_by_an_issuer` makes one 'no' of two answers: the arithmetic said no, and this program does not compute the algorithm or stopped before its arithmetic. Before the change the report gave the list's time and the time the certificate was revoked, as statements of the list. Now a real list under an algorithm this program does not compute leaves nothing, and the reader of the report cannot tell that from a document without a list. The validation path does keep the two apart (`AlgorithmNotVerifiable`, `NotUnderIssuersKey`).",
+  "code": "crates/pdf-signature/src/revocation.rs:2614-2630 (`.is_ok_and(|signed| signed)`), beside :2228-2238; crates/pdf-signature/src/verdict/applicability.rs:964-971",
+  "source": "Read at the lines given; `certificate_signature::verify` answers `Err(Unverified)` for a pair it does not compute (certificate_signature.rs:104-122). No verdict moves by it. Not run.",
+  "failing_test": "verdict/applicability/tests.rs, beside a_list_its_issuer_did_not_sign_states_no_time: `leaf-compromised.crl` with the last octet of its signature algorithm's identifier changed in both places it stands, so that it names no algorithm this program computes; with the issuer known, `times` must not be empty. It is today.",
+  "change": "Three answers: signed, not signed, could not be asked. The third keeps the list's times and says why they are not vouched for, as RevocationNotSearched does for entries.",
+  "fix_group": "G2-the-lists (crates/pdf-signature/src/revocation.rs, verdict/applicability.rs, verdict/applicability/tests.rs)"
+ },
+ {
+  "id": "3356-C06",
+  "kind": "something shown before and now hidden",
+  "severity": "low",
+  "principle": "ADR 10345 (\"Where the report holds the key of the certificate's issuer\")",
+  "summary": "Whether the issuer's key is at hand is decided by a name. `issuers_of` takes every certificate the signature carries under the issuer's name, and nobody asks whether that key signed the signer's certificate. Those certificates stand in the signature value, which no digest covers. A certificate of anybody's making under that name, added there where the real issuer is not carried and is no anchor, makes the key seem to be at hand, and the real list, with its revocation, leaves the report. Low, because whoever can do this can also write a store without the list.",
+  "code": "crates/pdf-signature/src/verdict/applicability.rs:964-971, :1048-1090 (issuers_of), :511-519",
+  "source": "Read at the lines given. Where the real issuer is carried as well, `any` finds it and nothing is lost. The responses have had the same gate since ADR 9706.",
+  "failing_test": "verdict/applicability/tests.rs: `issuers_of(&leaf, no anchors, [a certificate with ca.der's subject and another key])`, then `stated(own, &issuers)` must be 2, as with no issuer. It is 0 today.",
+  "change": "Count as the issuer's key only one under which the certificate's own signature verifies.",
+  "fix_group": "G2-the-lists"
+ }
+]
