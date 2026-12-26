@@ -217,11 +217,15 @@ fn a_locked_field_whose_script_changed_is_changed() {
     let (first, second) = (script("a", "/Next 12 0 R"), script("b", ""));
     let was = [first.as_str(), second.as_str()];
     let other = script("paid", "");
-    for field in ["/AA << /C 11 0 R >>", "/A 11 0 R"] {
+    // `/D` of an action is where it goes to, and of `/AA` what the mouse button does (Table 197).
+    for field in ["/AA << /C 11 0 R >>", "/A 11 0 R", "/AA << /D 11 0 R >>"] {
         assert!(is_broken(&judged(field, was, &[(11, &other)])), "{field}");
         assert!(is_broken(&judged(field, was, &[(12, &other)])), "{field}");
     }
     assert!(stands(&judged("", was, &[(11, &other)])));
+    // The triggers may be an object of their own.
+    let triggers = ["<< /D 12 0 R >>", second.as_str()];
+    assert!(is_broken(&judged("/AA 11 0 R", triggers, &[(12, &other)])));
     let filled = OTHER.replace("free", "filled in");
     for target in ["/Fields [6 0 R]", "/T 6 0 R", "/D [6 0 R /Fit]"] {
         let action = format!("/A << /S /Hide {target} >>");

@@ -4356,6 +4356,9 @@ pub fn permissions(document: &Document) -> Permissions {
 pub struct EarlierSignatures {
     /// Each once, the oldest revision's first, as the first revision that names it states it.
     pub signatures: Vec<Signature>,
+    /// The usage rights signatures of the revisions that nothing leads back to, which
+    /// [`usage_rights_signatures`] does not reach.
+    pub usage_rights: Vec<Signature>,
     /// Whether a revision was left unread, so that one more may be there.
     pub cut: bool,
 }
@@ -4375,16 +4378,22 @@ const A_SIGNATURE_READ: usize = 16;
 /// it: §12.8.2.2.2 compares the document "as signed" with what it is now, and a certification that is
 /// not listed is compared with nothing. [`usage_rights_signatures`] is the same for `/UR3`.
 ///
-/// **What it costs**: one walk of the cross-reference chain (`Document::each_revision`) and the form
-/// of each revision, up to a bound over all of them ([`EarlierSignatures::cut`]). Nothing on the
-/// launch path asks.
+/// The revisions are those the cross-reference chain leads through and those it does not
+/// ([`unlinked`]): an update whose trailer leaves out `/Prev`, or names an older section than the last,
+/// hides a revision from the chain and not from the file (ADR 10439).
+///
+/// **What it costs**: one look through the file for end-of-file markers, one walk of the
+/// cross-reference chain (`Document::each_revision`) and the form of each revision, up to a bound over
+/// all of them ([`EarlierSignatures::cut`]). Nothing on the launch path asks.
 #[must_use]
 pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
     let mut named = signatures(document);
     named.extend(permissions(document).doc_mdp_signature);
     let mut found = EarlierSignatures::default();
     let (mut walked, mut octets) = (0_usize, 0_usize);
-    document.each_revision(|revision| {
+    let hidden = unlinked(document);
+    found.cut = hidden.cut;
+    let mut look = |revision: &Document, found: &mut EarlierSignatures| {
         if walked > MAX_EARLIER_FIELDS || octets > MAX_SIGNATURE_OCTETS {
             found.cut = true;
             return;
@@ -4409,8 +4418,194 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
             }
             found.signatures.push(signature);
         }
-    });
+    };
+    for revision in hidden
+        .ends
+        .into_iter()
+        .filter_map(|end| opened(document, end))
+    {
+        revision.each_revision(|revision| {
+            look(revision, &mut found);
+            if let Some(rights) = stated_usage_rights_signature(revision)
+                && !found
+                    .usage_rights
+                    .iter()
+                    .any(|kept| kept.is_the_same_signature_as(&rights))
+            {
+                found.usage_rights.push(rights);
+            }
+        });
+    }
+    document.each_revision(|revision| look(revision, &mut found));
     found
+}
+
+/// The revisions of a file that its cross-reference chain does not lead through.
+#[derive(Debug, Default)]
+struct Unlinked {
+    /// Where each ends, the oldest first.
+    ends: Vec<usize>,
+    /// Whether there are more end-of-file markers than were followed.
+    cut: bool,
+}
+
+/// How many end-of-file markers [`unlinked`] keeps to ask, the last of the file.
+const MAX_MARKERS: usize = 4096;
+
+/// How many revisions outside the chain are opened. Each may be as long as the file.
+const MAX_UNLINKED: usize = 64;
+
+/// Finds the end of each revision of `document`'s file that the chain of `/Prev` entries from its last
+/// section passes by.
+///
+/// ISO 32000-2 §7.5.6 has every added trailer be "terminated by its own end-of-file (%%EOF)
+/// marker", and an update leaves the bytes before it "intact". So a revision that a later one does not
+/// lead back to still ends where it ended, its marker after the offset of its section (§7.5.5), and
+/// what a signature there covers is as its signer left it.
+///
+/// Not every marker ends a revision. A linearised file has one after its first page's section, whose
+/// `startxref` says 0 (§F.3.4), and a PDF file embedded without a filter holds its own; neither
+/// states an offset at which this file has a section. A revision whose own section is unreadable is not
+/// among these: a signature over it covers a file nobody could open but by a scan, and is compared
+/// with nothing ([`crate::revision::NotComparable::RecoveredByScan`]).
+fn unlinked(document: &Document) -> Unlinked {
+    let (file, limits) = (document.bytes(), document.limits());
+    let sections = pdf_syntax::xref::sections(file, limits);
+    let newest = sections.first().map(|section| section.offset);
+    let mut known: std::collections::BTreeSet<usize> =
+        sections.iter().map(|section| section.offset).collect();
+    let markers = Markers::of(file);
+    // §7.5.5 counts an offset "from the beginning of the PDF file", which is the header's where bytes
+    // stand before it.
+    let origin = newest
+        .zip(markers.last.back())
+        .and_then(|(newest, last)| newest.checked_sub(last.section))
+        .unwrap_or(0);
+    let mut found = Unlinked {
+        ends: Vec::new(),
+        cut: markers.cut,
+    };
+    let mut asked = 0_usize;
+    for marker in markers.last.iter().rev() {
+        let section = marker.section.saturating_add(origin);
+        if known.contains(&section) || !is_a_section(file, section) {
+            continue;
+        }
+        if asked >= MAX_UNLINKED {
+            found.cut = true;
+            break;
+        }
+        asked = asked.saturating_add(1);
+        let Ok(prefix) = file.prefix(marker.end) else {
+            found.cut = true;
+            continue;
+        };
+        let sections = pdf_syntax::xref::sections(&prefix, limits);
+        if sections.first().is_none_or(|own| own.offset != section) {
+            continue;
+        }
+        known.extend(sections.iter().map(|section| section.offset));
+        found.ends.push(marker.end);
+    }
+    found.ends.reverse();
+    found
+}
+
+/// The first `end` bytes of `document`'s file as a document, where they are one as they stand.
+fn opened(document: &Document, end: usize) -> Option<Document> {
+    let revision = document
+        .open_revision(document.bytes().prefix(end).ok()?)
+        .ok()?;
+    (!revision.was_recovered()).then_some(revision)
+}
+
+/// Whether the file has something at `offset` that may be a cross-reference section: the keyword of a
+/// table or the number of a stream's object (§7.5.4, §7.5.8).
+fn is_a_section(file: &FileBytes, offset: usize) -> bool {
+    let here = file.read(offset..offset.saturating_add(16));
+    let here = here.trim_ascii_start();
+    here.starts_with(b"xref") || here.first().is_some_and(u8::is_ascii_digit)
+}
+
+/// An end-of-file marker after a `startxref` and its offset (§7.5.5).
+#[derive(Debug, Clone, Copy)]
+struct Marker {
+    /// Where the revision it ends stops, its end-of-line marker included.
+    end: usize,
+    /// The offset stated.
+    section: usize,
+}
+
+/// The markers of a file.
+#[derive(Debug, Default)]
+struct Markers {
+    /// The last [`MAX_MARKERS`], in the file's order.
+    last: std::collections::VecDeque<Marker>,
+    /// Whether there were more.
+    cut: bool,
+}
+
+impl Markers {
+    /// Reads `file` once, a window at a time, so that one held on disk is never held whole.
+    fn of(file: &FileBytes) -> Self {
+        /// The window read at a time.
+        const WINDOW: usize = 1 << 18;
+        /// How far before a marker its `startxref` may begin, and how far after it its line ends.
+        const BEFORE: usize = 64;
+        const MARKER: &[u8] = b"%%EOF";
+        let mut found = Self::default();
+        let mut from = 0_usize;
+        while from < file.len() {
+            let start = from.saturating_sub(BEFORE);
+            // A marker belongs to the window it begins in, and is read to the end of its line.
+            let until = from.saturating_add(WINDOW);
+            let window = file.read(start..until.saturating_add(MARKER.len()).saturating_add(2));
+            let mut at = from.saturating_sub(start);
+            while let Some(next) = window
+                .get(at..)
+                .and_then(|rest| rest.iter().position(|&byte| byte == b'%'))
+            {
+                let here = at.saturating_add(next);
+                at = here.saturating_add(1);
+                let is_a_marker = window
+                    .get(here..)
+                    .is_some_and(|rest| rest.starts_with(MARKER));
+                if !is_a_marker || start.saturating_add(here) >= until {
+                    continue;
+                }
+                let before = &window[here.saturating_sub(BEFORE)..here];
+                let Some(section) = stated_before(before).filter(|&section| section > 0) else {
+                    continue;
+                };
+                let after = here.saturating_add(MARKER.len());
+                let line = match window.get(after..).unwrap_or_default() {
+                    [b'\r', b'\n', ..] => 2,
+                    [b'\r' | b'\n', ..] => 1,
+                    _ => 0,
+                };
+                if found.last.len() >= MAX_MARKERS {
+                    found.last.pop_front();
+                    found.cut = true;
+                }
+                found.last.push_back(Marker {
+                    end: start.saturating_add(after).saturating_add(line),
+                    section,
+                });
+            }
+            from = until;
+        }
+        found
+    }
+}
+
+/// The offset that a `startxref` ending `text` states, with nothing but white space around it.
+fn stated_before(text: &[u8]) -> Option<usize> {
+    const KEYWORD: &[u8] = b"startxref";
+    let at = text
+        .windows(KEYWORD.len())
+        .rposition(|word| word == KEYWORD)?;
+    let digits = text.get(at.saturating_add(KEYWORD.len())..)?.trim_ascii();
+    std::str::from_utf8(digits).ok()?.parse().ok()
 }
 
 /// Every `/UR3` usage rights signature a revision of `document` names in its permissions

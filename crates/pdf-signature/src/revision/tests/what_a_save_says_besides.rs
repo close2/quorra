@@ -5,7 +5,7 @@
 
 use super::super::Kind;
 use super::what_a_change_was::{
-    LEVELS, SECOND_VALUE, TIMESTAMP, compared, permitted, refused, refused_or_not_ranked,
+    LEVELS, SECOND_VALUE, TIMESTAMP, after, compared, permitted, refused, refused_or_not_ranked,
 };
 use super::what_reads_otherwise::under_a_table_stream;
 use super::*;
@@ -842,4 +842,80 @@ fn with_the_last_root(bytes: &[u8], root: &str) -> Vec<u8> {
         &bytes[at.saturating_add(ROOT.len())..],
     ]
     .concat()
+}
+
+/// **The form's flags say that signatures are there, and follow one that was applied.** ISO 32000-2
+/// Table 225's second bit warns that "signatures that may be invalidated if the PDF file is saved
+/// (written) in a way that alters its previous contents": an update that signs may set both bits, and
+/// one that takes them away or signed nothing changed the form.
+#[test]
+fn the_forms_flags_move_with_a_signature_and_lose_none() {
+    let form = |fields: &str, flags: &str| format!("<< /Fields [5 0 R {fields}] {flags} >>");
+    let waiting = |more: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Second) /F 4 /Rect [0 0 0 0] /P 3 0 R \
+             {more} >>"
+        )
+    };
+    let judged = |was: &str, now: &str, value: Option<&str>| {
+        let signed = signed_objects(
+            &[
+                &catalog(""),
+                "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [5 0 R 6 0 R] >>",
+                SIGNATURE,
+                "<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
+                &waiting(""),
+                "null",
+                &form("6 0 R", was),
+                &stream(&packet(&dated("2026-01-01T00:00:00Z")), ""),
+            ],
+            "",
+        );
+        let mut objects = vec![(8, form("6 0 R", now))];
+        if let Some(value) = value {
+            objects.push((6, waiting("/V 10 0 R")));
+            objects.push((10, value.to_owned()));
+        }
+        let objects: Vec<(u32, &str)> = objects
+            .iter()
+            .map(|(number, body)| (*number, body.as_str()))
+            .collect();
+        after(signed, &objects)
+    };
+    for (was, now) in [
+        ("/SigFlags 1", "/SigFlags 3"),
+        ("", "/SigFlags 3"),
+        ("/SigFlags 0", "/SigFlags 1"),
+    ] {
+        let signed = judged(was, now, Some(SECOND_VALUE));
+        refused(&signed, Modification::None);
+        permitted(&signed, Modification::FormFilling);
+        permitted(
+            &judged(was, now, Some(TIMESTAMP)),
+            Modification::FormFilling,
+        );
+        refused(
+            &judged(was, now, None),
+            Modification::FormFillingAndAnnotation,
+        );
+    }
+    for (was, now) in [
+        ("/SigFlags 3", "/SigFlags 0"),
+        ("/SigFlags 3", ""),
+        ("/SigFlags 3", "/SigFlags 1"),
+        ("/SigFlags 3", "/SigFlags 7"),
+        ("/SigFlags 3", "/SigFlags /None"),
+    ] {
+        for value in [None, Some(SECOND_VALUE), Some(TIMESTAMP)] {
+            for level in LEVELS {
+                // An update that holds a time-stamp and a change beside it is ranked by no level.
+                if value == Some(TIMESTAMP) {
+                    refused_or_not_ranked(&judged(was, now, value), level);
+                } else {
+                    refused(&judged(was, now, value), level);
+                }
+            }
+        }
+    }
 }

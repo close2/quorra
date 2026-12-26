@@ -106,6 +106,18 @@ pub(super) fn validates(evidence: &Evidence<'_>, update: usize, claims: &Claims)
     material_of(evidence, update, claims).next().is_some()
 }
 
+/// What the search for the updates that declared an extension came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Sought {
+    /// Each came with validation material.
+    Found,
+    /// One did not, or was not what it is called.
+    Nowhere,
+    /// The search met [`STATES`] or [`SECTIONS`], or a state that does not open as the file states it,
+    /// before it had an answer.
+    NotFollowed,
+}
+
 /// Whether every extension the current catalog declares and the signed one did not came in an update
 /// that adds validation material of its own, and stood from then on (ADR 10357).
 ///
@@ -118,10 +130,10 @@ pub(super) fn validates(evidence: &Evidence<'_>, update: usize, claims: &Claims)
 /// What an earlier update's store was made of may since have been replaced by a later one's, so it
 /// is asked of the state that update left. A store the update wrote again as it stood is nothing it
 /// added.
-pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: bool) -> bool {
+pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: bool) -> Sought {
     let at_first = stated(evidence.signed);
     if same_value(at_first.as_ref(), stated(evidence.current).as_ref()) {
-        return true;
+        return Sought::Found;
     }
     let signed = evidence.signed;
     let before_signing = xref::sections(signed.bytes(), signed.limits()).len();
@@ -132,11 +144,11 @@ pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: boo
         let state = earlier.as_ref().unwrap_or(evidence.current);
         let now = stated(state);
         if same_value(at_first.as_ref(), now.as_ref()) {
-            return true;
+            return Sought::Found;
         }
         let root = state.trailer().get("Root").and_then(Object::as_reference);
         let Some(own) = root.and_then(|root| update_of(state, root.number, evidence.tables)) else {
-            return false;
+            return Sought::Nowhere;
         };
         let before = match evidence.tables.range(..own).next_back() {
             None => None,
@@ -144,7 +156,7 @@ pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: boo
                 let sections = evidence.tables.range(..=section).count();
                 read = read.saturating_add(before_signing.saturating_add(sections));
                 if read > SECTIONS {
-                    return false;
+                    return Sought::NotFollowed;
                 }
                 steps::open();
                 let opened = revision_end(evidence.current.bytes(), section)
@@ -153,7 +165,7 @@ pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: boo
                         !state.was_recovered() && !state.cross_reference_chain_was_cut()
                     });
                 if opened.is_none() {
-                    return false;
+                    return Sought::NotFollowed;
                 }
                 opened
             }
@@ -172,13 +184,13 @@ pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: boo
             let adds_material = material_of(evidence, own, claims).any(|number| is_added(&number))
                 || validation_material(state).iter().any(is_added);
             if !only_gains(then.as_ref(), now.as_ref()) || !adds_material || is_the_last && !alone {
-                return false;
+                return Sought::Nowhere;
             }
         }
         if before.is_none() {
-            return true;
+            return Sought::Found;
         }
         earlier = before;
     }
-    false
+    Sought::NotFollowed
 }

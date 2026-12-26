@@ -68,7 +68,7 @@ pub(super) fn under_a_table_stream(
 }
 
 /// The body of an object stream holding `members`.
-fn packed(members: &[(u32, &str)], entries: &str) -> String {
+pub(super) fn packed(members: &[(u32, &str)], entries: &str) -> String {
     let (mut heads, mut bodies) = (String::new(), String::new());
     for (number, body) in members {
         let _ = write!(heads, "{number} {} ", bodies.len());

@@ -1545,11 +1545,38 @@ fn one_signature_shown_by_two_widgets_is_not_one_signature_applied() {
         )
     };
     permitted(&below(132, nowhere), Modification::FormFilling);
-    // Hidden and NoView, of which the clause has a processor treat the signature as not visible.
+    // Hidden, which shows nowhere (Table 167, bit 2), and NoView (bit 6) where nothing else shows it.
     permitted(&below(134, seen), Modification::FormFilling);
-    permitted(&below(164, seen), Modification::FormFilling);
-    for level in LEVELS {
-        refused(&below(132, seen), level);
+    permitted(&below(160, seen), Modification::FormFilling);
+    // Beside NoView, Print shows it on paper and ToggleNoView under the pointer.
+    for flags in [132, 164, 288, 416] {
+        for level in LEVELS {
+            refused(&below(flags, seen), level);
+        }
+    }
+    // One that leaves out what an annotation is required to state is drawn all the same.
+    let ordinary = widget("/Parent 6 0 R", 132, seen);
+    for second in [
+        "<< /Parent 6 0 R /P 3 0 R /F 132 /Rect [0 0 5 5] /AP << /N 7 0 R >> >>",
+        "<< /Parent 6 0 R /Subtype /Widget /P 3 0 R /F 132 /AP << /N 7 0 R >> >>",
+        "<< /Parent 6 0 R /P 3 0 R /F 132 /AP << /N 7 0 R >> >>",
+        "<< /Parent 6 0 R /P 3 0 R /F 132 /Rect [0 0 5 5] /MK << /BG [1 0 0] >> >>",
+    ] {
+        let comparison = after(
+            signed_file(&[]),
+            &[
+                (1, &catalog("6 0 R")),
+                (3, page),
+                (6, field),
+                (7, APPEARANCE),
+                (8, SECOND_VALUE),
+                (9, &ordinary),
+                (10, second),
+            ],
+        );
+        for level in LEVELS {
+            refused(&comparison, level);
+        }
     }
     // The same by two fields of one value, and by two that write one signature each.
     let own = |value: &str| widget(&format!("/FT /Sig /T (a) /V {value}"), 132, seen);

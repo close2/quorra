@@ -1,0 +1,13 @@
+[
+ {
+  "id": "3378-N01",
+  "kind": "a change permitted without being compared",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257 (level 2, \"filling in forms\"); §12.7.4.3, §12.5.5",
+  "summary": "What is left of 3363-N01. A text field or a choice field drawn again, or filled in, may show other words than its value. The report says that it is not asked of these fields; it does not ask. Check boxes and radio buttons are compared (ADR 10441).",
+  "code": "crates/viewer-core/src/notes.rs, `admitted_besides`; crates/pdf-signature/src/revision/filling.rs, `shows_another_state`",
+  "source": "Read. pdf-signature reads no fonts and pdf-model offers no text reading of one appearance stream: `content::interpret` reads a page.",
+  "failing_test": "A certified form whose text field holds 100, then an update naming a new appearance stream that draws 900 with /V as it was: the notes say that the page shows another text than the field holds. The control: the same update drawing 100.",
+  "design": "1. pdf-model gains `appearance::text_shown(document, widget) -> Option<String>`: the text of the widget's /N stream (its own /Resources, then the form's /DR), interpreted as a form XObject over a page of the widget's /Rect, in reading order; None where a code has no character or a budget is met. 2. pdf-signature's Comparison answers the widgets it placed as FieldFilledIn or FieldDrawnAgain, by object number, bounded. 3. viewer-core compares each, white space aside, with /V, or for a choice with the option's shown string; a comb field and /MaxLen draw the same letters; a password field (Table 231 bit 14) is never compared; a field with /AA /F (a format script) may differ honestly, and the sentence says so. 4. Three sentences: shows its value, shows another text (both quoted, cut to a length), could not be read. No level moves."
+ }
+]

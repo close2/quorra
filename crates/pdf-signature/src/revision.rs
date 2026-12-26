@@ -54,8 +54,10 @@ mod claim;
 mod dates;
 mod declared;
 mod defaults;
+mod filling;
 mod form;
 mod packet;
+mod part;
 mod reach;
 mod reading;
 mod signing;
@@ -71,8 +73,10 @@ use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
 use allowance::Allowance;
 use claim::{Claim, Claims, Stands, Subject};
 use dates::Dates;
+use declared::Sought;
 use defaults::{Defaults, Effect};
 use form::Form;
+use part::{Part, is_a_form, is_an_appearance};
 use reach::{Reached, Ways};
 use signing::{Identity, Signatures, State};
 
@@ -128,6 +132,8 @@ pub struct Comparison {
     material: BTreeSet<u32>,
     /// Whether the catalog was admitted declaring a developer extension it did not declare.
     declares: bool,
+    /// What is said beside every level.
+    beside: Beside,
     /// The entries of the form itself that moved, and the fields that rest on them.
     defaults: Defaults,
     /// The signature, as the revision it signed states it.
@@ -406,7 +412,8 @@ pub enum Kind {
     ///
     /// Programs that fill in one field draw the others again, and Table 257 ranks it as
     /// [`Self::FieldFilledIn`]. It is said apart because no value came with it: whether what the
-    /// field now shows is what it holds is not something this comparison answers (ADR 10385).
+    /// field now shows is what it holds is answered of a check box and a radio button alone
+    /// ([`Comparison::shows_another_state`]; ADRs 10385 and 10441).
     FieldDrawnAgain,
     /// A signature applied — Table 257's "signing".
     ///
@@ -479,6 +486,14 @@ pub enum Kind {
     /// reader shows it. The owner admits it where it gains entries and loses none
     /// (`doc/questions/A2772`), and in no other update (ADR 10343).
     ExtensionDeclared,
+    /// The catalog, declaring a developer extension more, where the search for the update that declared
+    /// it stopped before it had an answer.
+    ///
+    /// The extension is admitted beside validation material the same update added
+    /// ([`Self::ExtensionDeclared`]), and which update that was is looked for back through a bounded
+    /// number of states (ADRs 10357 and 10382). Past the bound nothing was found against the
+    /// declaration and nothing for it, so it is ranked by no level (ADR 10438).
+    DeclarationNotFollowed,
     /// The date the document was last changed, in the information dictionary (§14.3.3) or in the
     /// document's metadata stream (§14.3.2), and nothing else they say.
     ///
@@ -537,14 +552,15 @@ const STAMP_ENTRIES: [&str; 20] = [
 ];
 
 /// The entries a signature field or its widget may state beside [`STAMP_ENTRIES`] when an update adds
-/// it with a signature in it: the seal, what a signer's program is told or shows of the field, and
-/// what a later signature is to lock.
+/// it with a signature in it: the seal, and what a signer's program is told or shows of the field.
+/// `/Lock` and `/SV`, which say what a later signature is to lock and to be, are asked by what they
+/// hold ([`Part::Lock`], [`Part::Seed`]).
 ///
 /// Stated as what is let through, for [`STAMP_ENTRIES`]' reason. `/A` and `/AA` act on whoever opens
 /// the page, and a layer (`/OC`) shows the seal or does not, so none of them is signing (ADR
 /// 10379). `/AR.SigFieldData` is an entry a widespread signing program writes; no clause names it,
 /// and it holds a string.
-const SEAL_ENTRIES: [&str; 12] = [
+const SEAL_ENTRIES: [&str; 10] = [
     "AP",
     "AS",
     "MK",
@@ -554,8 +570,6 @@ const SEAL_ENTRIES: [&str; 12] = [
     "TU",
     "TM",
     "DV",
-    "SV",
-    "Lock",
     "AR.SigFieldData",
 ];
 
@@ -1176,6 +1190,7 @@ impl Comparison {
             defaults,
             material: classified.material,
             declares: classified.declares,
+            beside: classified.beside,
             signed,
             end,
             updates_after,
@@ -1317,6 +1332,30 @@ impl Comparison {
     #[must_use]
     pub fn declares_an_extension(&self) -> bool {
         self.declares
+    }
+
+    /// Whether an annotation the updates created or modified gained an action: an `/A` or an `/AA` it
+    /// did not state, or states otherwise.
+    ///
+    /// Table 257's level 3 permits the annotation and its tables give it the action, so the change is
+    /// ranked as the annotation is, and what it does when a person uses it, or opens its page (Table
+    /// 197's `/PO`), is said beside that (ADR 10434).
+    #[must_use]
+    pub fn brings_an_action(&self) -> bool {
+        self.beside.acts
+    }
+
+    /// Whether a check box or a radio button that an update filled in or drew again now shows
+    /// another state than its field's value names, and did not in the signed revision.
+    ///
+    /// ISO 32000-2 §12.7.5.2.3 and §12.7.5.2.4: "The value of the V key shall also be the value of
+    /// the AS key." Where they differ the page shows the second, so a person reads one answer and a
+    /// program that reads the form takes another. Table 257 ranks the writing and not what it says,
+    /// so this is said beside the level and moves none. What the appearance of any other field shows
+    /// is in the encoding of its fonts, which this crate does not read (ADR 10441).
+    #[must_use]
+    pub fn shows_another_state(&self) -> bool {
+        self.beside.shows_another_state
     }
 
     /// §12.8.2.3's second step: which changes the rights a `UR` signature grants do not permit.
@@ -1752,6 +1791,15 @@ enum Bucket {
     Unplaceable,
 }
 
+/// What the updates hold that no level ranks and the report says beside each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Beside {
+    /// [`brings_an_action`].
+    acts: bool,
+    /// [`filling::shows_another_state`].
+    shows_another_state: bool,
+}
+
 /// What [`classify`] came to for one comparison.
 struct Classified {
     /// Every changed object by [`Kind`] and by its update's [`Disposition`].
@@ -1764,6 +1812,8 @@ struct Classified {
     material: BTreeSet<u32>,
     /// Whether the catalog declares a developer extension more, and was admitted with it.
     declares: bool,
+    /// What is said beside every level.
+    beside: Beside,
     /// [`Reached::of_the_form`].
     of_the_form: BTreeSet<u32>,
     /// [`Reached::written_in_a_page`].
@@ -2140,6 +2190,21 @@ impl<'a> Evidence<'a> {
         self.signed.generation_of(number) != self.current.generation_of(number)
     }
 
+    /// Whether object `number` is one the updates added under a number the signed revision named
+    /// nowhere.
+    fn is_new_to_the_document(&self, number: u32) -> bool {
+        self.buckets.get(&number) == Some(&Bucket::Added) && self.ways(number).is_none()
+    }
+
+    /// Whether the entry `value` holds `part`, by its number or in its own words (§7.3.10), or null,
+    /// which is no entry (§7.3.7).
+    fn states(&self, part: Part, value: &Object) -> bool {
+        match self.current.resolve(value) {
+            Object::Null => true,
+            object => part.is(&object),
+        }
+    }
+
     /// Object `number` as the signed revision states it.
     fn before(&self, number: u32) -> Object {
         self.signed.get(self.signed.defined_id(number))
@@ -2202,6 +2267,7 @@ fn classify(
                 }
                 Kind::Annotation => {
                     of_an_annotation.show(number, exercise, bucket, &dict);
+                    of_an_annotation.show_icons(exercise, &dict);
                 }
                 // The page's content is the template's, and §12.7.7 does not say whether an
                 // implementation shares the stream object or copies it. Where it copied, the copy
@@ -2226,6 +2292,7 @@ fn classify(
         [of_a_field, of_an_annotation, of_a_template, of_a_timestamp],
         &mut claims,
     );
+    part::place_the_parts(&evidence, &mut claims);
     extend_instantiations(&evidence, &mut claims);
     let Containers {
         set_apart,
@@ -2268,9 +2335,36 @@ fn classify(
             matches!(kind, Kind::ValidationMaterial | Kind::ExtensionDeclared)
         }),
         declares,
+        beside: Beside {
+            acts: brings_an_action(&evidence, &claims),
+            shows_another_state: filling::shows_another_state(&evidence, &claims),
+        },
         written_in_a_page: evidence.reached.written_in_a_page,
         is_doubtful: evidence.reached.is_doubtful,
         of_the_form: evidence.reached.of_the_form,
+    })
+}
+
+/// [`Comparison::brings_an_action`].
+fn brings_an_action(evidence: &Evidence<'_>, claims: &Claims) -> bool {
+    claims.of_kind(Kind::Annotation).into_iter().any(|number| {
+        let Object::Dictionary(now) = evidence.after(number) else {
+            return false;
+        };
+        let was = match evidence.before(number) {
+            Object::Dictionary(was)
+                if evidence.buckets.get(&number) == Some(&Bucket::Redefined) =>
+            {
+                was
+            }
+            _ => Dictionary::default(),
+        };
+        // A movie annotation's `/A` may be a flag (Table 189).
+        is_annotation(&now)
+            && ["A", "AA"].iter().any(|key| {
+                matches!(evidence.current.get_key(&now, key), Object::Dictionary(_))
+                    && !same_value(was.get(key), now.get(key))
+            })
     })
 }
 
@@ -2406,10 +2500,8 @@ fn raise_what_was_claimed(evidence: &Evidence<'_>, claimed: [Claimed; 4], claims
 /// > reason, signature fields shall never refer to more than one annotation.
 ///
 /// So two seals of one signature are no signature applied: one of them stands where the signer put
-/// none. A widget nobody sees is no location, and is let stand beside a seal: one whose rectangle
-/// encloses nothing, and one whose flags have the Hidden or the `NoView` bit, both of which the clause
-/// has a processor "treat such signatures as not visible" for. Two fields of one value are asked as one, and
-/// so are two values that are one signature.
+/// none. A widget that shows nowhere is no location, and is let stand beside a seal ([`is_seen`]).
+/// Two fields of one value are asked as one, and so are two values that are one signature.
 fn one_annotation_for_each_signature(evidence: &Evidence<'_>, claims: &mut Claims) {
     let mut taken_back = BTreeSet::new();
     let mut seals: BTreeMap<Identity, Vec<u32>> = BTreeMap::new();
@@ -2468,13 +2560,33 @@ fn one_annotation_for_each_signature(evidence: &Evidence<'_>, claims: &mut Claim
     }
 }
 
-/// Whether the dictionary of a signature field is an annotation that shows something, by its
-/// rectangle and its flags (§12.7.5.5, Table 167).
+/// Whether the dictionary of a signature field or widget may show something anywhere, on the screen,
+/// on paper or under the pointer (ADR 10436).
+///
+/// By its rectangle: §12.7.5.5 gives a field "not intended to be visible" one "that has zero height
+/// and width". By its flags: Table 167's Hidden, bit 2, has it neither rendered nor printed, while
+/// `NoView`, bit 6, keeps it from the screen alone. "The annotation may be printed (depending on the
+/// setting of the Print flag)", and `ToggleNoView`, bit 9, shows it "when the mouse pointer hovers over
+/// the annotation". The clause's sentence that a processor treats a signature with `NoView` as not
+/// visible is about one signature, and the page printed has the seal on it all the same.
+///
+/// Anything an annotation shows by makes it one here, whether or not the dictionary states what
+/// Table 166 requires: readers draw an appearance that states no `/Subtype`, and place one with no
+/// `/Rect` by its own box.
 fn is_seen(document: &Document, dict: &Dictionary) -> bool {
-    /// Table 167's Hidden, bit 2, and `NoView`, bit 6.
-    const UNSEEN: i64 = 1 << 1 | 1 << 5;
+    const HIDDEN: i64 = 1 << 1;
+    const PRINT: i64 = 1 << 2;
+    const NO_VIEW: i64 = 1 << 5;
+    const TOGGLE_NO_VIEW: i64 = 1 << 8;
+    let is_a_widget = name(dict, "Type").as_deref() == Some("Annot")
+        || ["Subtype", "Rect", "AP", "MK"]
+            .iter()
+            .any(|key| dict.get(key).is_some());
     let flags = document.get_key(dict, "F").as_integer().unwrap_or(0);
-    is_annotation(dict) && flags & UNSEEN == 0 && !covers_nothing(document, dict)
+    let shows_nowhere = flags & HIDDEN != 0
+        || flags & NO_VIEW != 0 && flags & (PRINT | TOGGLE_NO_VIEW) == 0
+        || covers_nothing(document, dict);
+    is_a_widget && !shows_nowhere
 }
 
 /// The objects one kind of change claims as part of itself.
@@ -2488,6 +2600,8 @@ struct Claimed {
     /// The dictionaries whose appearances are still to be claimed: what the owner was seen to do,
     /// whether it is read from the signed revision, and its `/AP`.
     shows: Vec<(Exercise, bool, Object)>,
+    /// The icons claimed likewise, each a reference to one stream.
+    icons: Vec<(Exercise, ObjectId)>,
 }
 
 impl Claimed {
@@ -2508,12 +2622,28 @@ impl Claimed {
         }
     }
 
+    /// Records that a widget claims the icons its characteristics name, each of which Table 192 makes
+    /// a form `XObject` named by reference: the appearance is made of them, and the entry names them
+    /// beside it.
+    fn show_icons(&mut self, exercise: Exercise, dict: &Dictionary) {
+        let Some(Object::Dictionary(look)) = dict.get("MK") else {
+            return;
+        };
+        for icon in ["I", "RI", "IX"] {
+            if let Some(&Object::Reference(shown)) = look.get(icon) {
+                self.icons.push((exercise, shown));
+            }
+        }
+    }
+
     /// Claims the appearances recorded, reading once each dictionary that several owners name.
     ///
     /// An appearance several owners show takes what the last of them did, so the last is read
-    /// first and the others add only what it did not name.
+    /// first and the others add only what it did not name. What an entry names is claimed where it is
+    /// now what the entry shows, and nothing else is one's appearance by being named there
+    /// ([`is_an_appearance`], ADR 10440).
     fn read_what_is_shown(&mut self, signed: &Document, current: &Document) {
-        let mut read = [BTreeSet::new(), BTreeSet::new()];
+        let mut read = [BTreeMap::new(), BTreeMap::new()];
         let [read_signed, read_current] = &mut read;
         for (exercise, removed, shown) in std::mem::take(&mut self.shows).into_iter().rev() {
             let named = if removed {
@@ -2522,7 +2652,20 @@ impl Claimed {
                 appearances(current, shown, read_current)
             };
             for number in named {
-                self.objects.entry(number).or_insert(Some(exercise));
+                // What a deleted annotation showed may be freed, or be another's appearance now.
+                let is_one = !removed || {
+                    let now = current.get(current.defined_id(number));
+                    is_an_appearance(&now, 0) || is_a_form(&now)
+                };
+                if is_one {
+                    self.objects.entry(number).or_insert(Some(exercise));
+                }
+            }
+        }
+        for (exercise, icon) in std::mem::take(&mut self.icons).into_iter().rev() {
+            let now = current.get(current.defined_id(icon.number));
+            if matches!(now, Object::Null) || is_a_form(&now) {
+                self.objects.entry(icon.number).or_insert(Some(exercise));
             }
         }
     }
@@ -2753,9 +2896,10 @@ impl Evidence<'_> {
             (Some("Sig"), _)
                 if !is_another_annotation(dict) && self.signatures.gains_one(number, dict) =>
             {
-                if dict.iter().all(|(key, _)| {
-                    named_in(&STAMP_ENTRIES, key.as_bytes())
-                        || named_in(&SEAL_ENTRIES, key.as_bytes())
+                if dict.iter().all(|(key, value)| match key.as_bytes() {
+                    b"Lock" => self.states(Part::Lock, value),
+                    b"SV" => self.states(Part::Seed, value),
+                    key => named_in(&STAMP_ENTRIES, key) || named_in(&SEAL_ENTRIES, key),
                 }) {
                     Kind::Signing
                 } else {
@@ -2806,6 +2950,24 @@ impl Evidence<'_> {
         )
     }
 
+    /// The claim of a field filled in and changed no other way, `was` before and `now` since.
+    fn filled_in(&self, was: &Dictionary, now: &Dictionary) -> Claim {
+        let value = inherited_value(self.current, now);
+        if !can_be_a_value(self.current, &value) {
+            return Claim::NOT_PLACED;
+        }
+        let kind = if same_value(Some(&inherited_value(self.signed, was)), Some(&value)) {
+            Kind::FieldDrawnAgain
+        } else {
+            Kind::FieldFilledIn
+        };
+        Claim::standing(
+            kind,
+            Exercise::Did(Operation::FormFilledIn),
+            Stands::InAList,
+        )
+    }
+
     /// [`Self::classify_one`] for an object both states hold, `object` with the dictionary `dict`
     /// being the current one's.
     ///
@@ -2850,7 +3012,12 @@ impl Evidence<'_> {
             return Claim::NOT_PLACED;
         }
         let field = field_type(self.signed, was);
-        let filling = moved.iter().all(|key| named_in(&FILLING_WRITES, key));
+        let filling = filling::is_filling(
+            self.current,
+            field.as_deref().unwrap_or_default(),
+            dict,
+            moved.iter().map(Vec::as_slice),
+        );
         if field.is_some()
             && field == field_type(self.current, dict)
             && !is_another_annotation(was)
@@ -2884,20 +3051,7 @@ impl Evidence<'_> {
             } else if filling {
                 // Table 258's `/Form` `FillIn`, whose own words are what a fill is: it "[p]ermits
                 // the user to save a document on which form fill-in has been done".
-                let now = inherited_value(self.current, dict);
-                if !can_be_a_value(self.current, &now) {
-                    return Claim::NOT_PLACED;
-                }
-                let kind = if same_value(Some(&inherited_value(self.signed, was)), Some(&now)) {
-                    Kind::FieldDrawnAgain
-                } else {
-                    Kind::FieldFilledIn
-                };
-                return Claim::standing(
-                    kind,
-                    Exercise::Did(Operation::FormFilledIn),
-                    Stands::InAList,
-                );
+                return self.filled_in(was, dict);
             }
         }
         // What a field holds is no entry of its widget's, so a value is judged above or not at all.
@@ -2910,7 +3064,9 @@ impl Evidence<'_> {
         let is_the_widgets =
             |key: &Vec<u8>| named_in(&FILLING_WRITES, key) || named_in(&WIDGET_ENTRIES, key);
         if (field.is_some() || field_type(self.current, dict).is_some())
-            && !moved.iter().all(is_the_widgets)
+            && (!moved.iter().all(is_the_widgets)
+                || moved.iter().any(|key| key == b"RV")
+                    && filling::says_another_text(self.current, dict))
         {
             return Claim::NOT_PLACED;
         }
@@ -3756,22 +3912,37 @@ fn content_streams(document: &Document, page: &Dictionary) -> Vec<u32> {
 /// So two levels reach every stream an annotation has and no more. Either dictionary may be an
 /// object of its own, and its number is one of these too.
 ///
-/// `shown` is the `/AP` entry. `read` holds the dictionaries read so far, each with the level it
-/// was read at; what one of them names is found the first time and not again.
-fn appearances(document: &Document, shown: Object, read: &mut BTreeSet<(u32, u8)>) -> Vec<u32> {
+/// `shown` is the `/AP` entry. `read` holds the objects read so far, each with the level it was read
+/// at and whether it is an appearance there; what one of them names is found the first time and not again. An entry that is not what
+/// the clause has at its level ([`is_an_appearance`]) shows nothing, and is not among them.
+fn appearances(
+    document: &Document,
+    shown: Object,
+    read: &mut BTreeMap<(u32, u8), bool>,
+) -> Vec<u32> {
     let mut found = Vec::new();
     let mut level = vec![shown];
     for depth in 0..3_u8 {
         let mut beneath = Vec::new();
         for entry in level {
             steps::step();
-            if let Object::Reference(id) = entry {
-                found.push(id.number);
-                if !read.insert((id.number, depth)) {
-                    continue;
-                }
+            let number = entry.as_reference().map(|id| id.number);
+            if let Some(number) = number
+                && let Some(&is_one) = read.get(&(number, depth))
+            {
+                found.extend(is_one.then_some(number));
+                continue;
             }
-            if let Object::Dictionary(entries) = document.resolve(&entry) {
+            let shown = document.resolve(&entry);
+            let is_one = is_an_appearance(&shown, depth);
+            if let Some(number) = number {
+                read.insert((number, depth), is_one);
+                found.extend(is_one.then_some(number));
+            }
+            if !is_one {
+                continue;
+            }
+            if let Object::Dictionary(entries) = shown {
                 beneath.extend(entries.iter().map(|(_, value)| value.clone()));
             }
         }
@@ -3810,6 +3981,13 @@ fn every_appearance(
         asked.insert(place, answer);
     }
     answer
+}
+
+/// Whether object `number` says it is a page, which no appearance draws with and which a reader that
+/// finds none in the tree looks for by what it says (ADR 9957).
+fn is_a_page(document: &Document, number: u32) -> bool {
+    matches!(document.get(document.defined_id(number)), Object::Dictionary(dict)
+        if name(&dict, "Type").as_deref() == Some("Page"))
 }
 
 /// How many objects [`drawn_with`] follows from the appearance streams it starts at.
@@ -3851,7 +4029,12 @@ fn drawn_with(current: &Document, roots: &BTreeSet<u32>, added: &BTreeSet<u32>) 
         let mut named = Vec::new();
         references(&current.get(current.defined_id(number)), &mut named);
         for next in named {
-            if added.contains(&next) && !roots.contains(&next) && found.insert(next) {
+            if added.contains(&next)
+                && !roots.contains(&next)
+                && !found.contains(&next)
+                && !is_a_page(current, next)
+            {
+                found.insert(next);
                 queue.push(next);
             }
         }
@@ -3892,8 +4075,15 @@ fn extend_containers(evidence: &Evidence<'_>, claims: &mut Claims) -> Containers
             let is_set_apart = registered.is_set_apart(evidence, number, claims);
             if registered.declares {
                 let registers_that_alone = kind == Kind::ValidationMaterial || is_set_apart;
-                if !declared::with_material(evidence, claims, registers_that_alone) {
-                    continue;
+                match declared::with_material(evidence, claims, registers_that_alone) {
+                    Sought::Found => {}
+                    Sought::Nowhere => continue,
+                    Sought::NotFollowed => {
+                        let not_followed =
+                            Claim::judged(Kind::DeclarationNotFollowed, Exercise::Unrecognised);
+                        raised.push((number, not_followed));
+                        continue;
+                    }
                 }
                 let own = update_of(evidence.current, number, evidence.tables);
                 if registers_that_alone
@@ -3939,8 +4129,9 @@ struct Registered {
     fields: Members,
     /// Whether the catalog gained its document security store, or names another.
     store: bool,
-    /// Whether the form's `/SigFlags` moved.
-    flags: bool,
+    /// Whether the form's `/SigFlags` moved, and whether they only gained what a signature gives them
+    /// ([`gains_a_signatures_flags`]).
+    flags: Option<bool>,
     /// The metadata stream the catalog now names, where that is another than it named and says a
     /// new date and nothing else.
     dated: Option<u32>,
@@ -4072,7 +4263,9 @@ fn registered(evidence: &Evidence<'_>, number: u32) -> Option<Registered> {
                 let (was, now) = fields(was, now)?;
                 found.fields.between(&was, &now)?;
             }
-            b"SigFlags" if is_the_form => found.flags = true,
+            b"SigFlags" if is_the_form => {
+                found.flags = Some(gains_a_signatures_flags((signed, was), (current, now)));
+            }
             b"DSS" if is_the_catalog && now.get("DSS").is_some() => found.store = true,
             b"Metadata" if is_the_catalog && evidence.dates.metadata.is_some() => {
                 found.dated = evidence.dates.metadata;
@@ -4097,7 +4290,10 @@ fn registered(evidence: &Evidence<'_>, number: u32) -> Option<Registered> {
                             let (was, now) = fields(was, now)?;
                             found.fields.between(&was, &now)?;
                         }
-                        b"SigFlags" => found.flags = true,
+                        b"SigFlags" => {
+                            found.flags =
+                                Some(gains_a_signatures_flags((signed, was), (current, now)));
+                        }
                         _ => return None,
                     }
                 }
@@ -4108,6 +4304,24 @@ fn registered(evidence: &Evidence<'_>, number: u32) -> Option<Registered> {
     Some(found)
 }
 
+/// Whether the form's `/SigFlags` gained Table 225's `SignaturesExist` or `AppendOnly`, bits 1 and 2,
+/// and lost nothing and gained nothing else.
+///
+/// An update that signs sets them. One that clears the second takes away the warning that the
+/// document "contains signatures that may be invalidated if the PDF file is saved (written) in a way
+/// that alters its previous contents", which no signature asks for (ADR 10437).
+fn gains_a_signatures_flags(was: (&Document, &Dictionary), now: (&Document, &Dictionary)) -> bool {
+    const OF_A_SIGNATURE: i64 = 1 | 1 << 1;
+    let flags =
+        |(document, form): (&Document, &Dictionary)| match document.get_key(form, "SigFlags") {
+            Object::Null => Some(0),
+            flags => flags.as_integer(),
+        };
+    flags(was)
+        .zip(flags(now))
+        .is_some_and(|(was, now)| was & now == was && (was ^ now) & !OF_A_SIGNATURE == 0)
+}
+
 impl Registered {
     /// The operation that covers all of it: [`Kind::ValidationMaterial`] where every member gained
     /// is a timestamp's field, [`Kind::Signing`] where each of the others signs, and
@@ -4116,15 +4330,24 @@ impl Registered {
         if !self.fields.lost.is_empty() {
             return None;
         }
+        // The flags describe the signature fields, and move with a signature or a timestamp.
+        let signs = claims
+            .objects()
+            .any(|(_, claim)| claim.kind == Kind::Signing && claim.stands == Stands::InAList);
+        if let Some(only_gained) = self.flags
+            && !(only_gained && (signs || !evidence.timestamps.fields.is_empty()))
+        {
+            return None;
+        }
         let gains = || self.annotations.gained.iter().chain(&self.fields.gained);
         if gains().next().is_none() && self.annotations.lost.is_empty() {
-            // The flags describe the signature fields, and move with a signature.
-            return if self.flags && !self.store {
+            return if self.flags.is_some() && signs && !self.store {
                 Some(Kind::Signing)
             } else if self.dated.is_some() {
                 Some(Kind::ModificationDate)
             } else {
-                (self.store || self.declares).then_some(Kind::ValidationMaterial)
+                (self.store || self.declares || self.flags.is_some())
+                    .then_some(Kind::ValidationMaterial)
             };
         }
         let stamps = |member: &ObjectId| evidence.timestamps.fields.contains(&member.number);
@@ -4197,7 +4420,7 @@ impl Registered {
     /// What a page did in Table 258's words where its `/Annots` alone moved: what each member it
     /// gained or lost did, if they all did one thing. Creating an annotation places it on a page.
     fn exercise(&self, claims: &Claims) -> Option<Exercise> {
-        if self.store || self.flags || !self.fields.gained.is_empty() {
+        if self.store || self.flags.is_some() || !self.fields.gained.is_empty() {
             return None;
         }
         let all = |members: &BTreeSet<ObjectId>, did: Exercise| {
@@ -4263,21 +4486,9 @@ pub(crate) fn field_type(document: &Document, dict: &Dictionary) -> Option<Strin
     None
 }
 
-/// Table 226's `/V`, followed up the `/Parent` chain because the entry is inheritable; null where
-/// the field holds none.
+/// The value of a field: Table 226's inheritable `/V`, null where it holds none.
 fn inherited_value(document: &Document, dict: &Dictionary) -> Object {
-    let mut here = dict.clone();
-    for _ in 0..MAX_FIELD_ANCESTRY {
-        let value = document.get_key(&here, "V");
-        if !matches!(value, Object::Null) {
-            return value;
-        }
-        let Object::Dictionary(parent) = document.get_key(&here, "Parent") else {
-            break;
-        };
-        here = parent;
-    }
-    Object::Null
+    defaults::inherited(document, dict, "V")
 }
 
 /// Whether `value` may be the value of a field other than a signature field: a name (§12.7.5.2), a
@@ -4461,7 +4672,9 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
     if disposition == Disposition::Disregarded {
         return Verdict::Disregarded;
     }
-    if kind == Kind::Unplaceable || disposition == Disposition::Mixed {
+    if matches!(kind, Kind::Unplaceable | Kind::DeclarationNotFollowed)
+        || disposition == Disposition::Mixed
+    {
         return Verdict::Unrankable;
     }
     if matches!(
@@ -4535,6 +4748,8 @@ mod tests {
     mod what_a_lock_covers;
     #[path = "what_a_save_says_besides.rs"]
     mod what_a_save_says_besides;
+    #[path = "what_an_added_object_needs.rs"]
+    mod what_an_added_object_needs;
     #[path = "what_an_added_page_is.rs"]
     mod what_an_added_page_is;
     #[path = "what_an_update_adds.rs"]
