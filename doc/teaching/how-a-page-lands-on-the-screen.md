@@ -213,7 +213,7 @@ is bounded in depth and in nodes visited, and a node met again beneath itself st
 (ADR 1496). What a walk stepped over on its way is noted beside the document, so the next lookup
 does not read those siblings again (`crates/pdf-model/src/page/passed.rs`, ADR 9985). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
 answers with the *n*-th recovered page instead, in ascending object number — a documented choice,
-because a file whose tree is gone has stated no order. A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
+because a file whose tree is gone has stated no order. A page an import added to what a person has open (§12.7.8.3.3) is in no tree: it stands after the tree's own pages (`Pages::with_added`), and whoever asks the open document for its pages gets both (ADR 10227). A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
 stream or an array of them, §7.7.3.3's Table 31 — is what stage 3 reads. The interpreter never
 assembles those parts into one buffer: `crates/pdf-model/src/content/reader.rs::ContentReader`
 (`for_page`) decodes them a window at a time and chains one part into the next.

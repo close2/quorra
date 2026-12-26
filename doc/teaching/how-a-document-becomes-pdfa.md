@@ -429,10 +429,10 @@ rebuilt document to decide over (ADR 9135).
    answer names: a rewrite that `crates/pdf-archive-convert/src/prepare/named_rewrites.rs::NAMED_HERE` lists, and whose
    `xmpMM:History` entry this document's packet will not take, is `Refused` with that reason however
    the row reached it, because several rows route on a preparation of their own rather than through
-   `Prepared::obstacle` (ADR 9278). Five rewrites stand without the entry, named in the report as
+   `Prepared::obstacle` (ADR 9278). Six rewrites stand without the entry, named in the report as
    absent from it, because the refusal would cost the document's holder more than the entry does:
    a language tag kept, a damaged program no page shows, a destination profile, a transfer function
-   kept as a file, and an annotation hidden only under the pointer (`Prepared::absent_from_the_history`,
+   kept as a file, an annotation hidden only under the pointer, and a font's map written again that leaves a character out (`Prepared::absent_from_the_history`,
    ADR 9818). Before a document is refused for that want, `with_a_packet_that_takes_the_history` asks
    for a packet that can take the entry: a history that says nothing is replaced by a sequence, and
    otherwise every decision is taken again with a fresh packet in the producer's place, which stands
@@ -630,7 +630,7 @@ The remedies come in five shapes, and they differ by what happens to the documen
    window's drawing code by code, because the file's own encoding and flags now choose the glyphs
    in a program they were never written for; where that route reaches another glyph in a
    `TrueType` font, the face, shipped or the machine's, is written only beside the restated `cmap` that
-   sends each code back (ADRs 6685 and 10175), and in a `Type1` font stating no `/Encoding` over a face with none of its own, only
+   sends each code back (ADRs 6685 and 10175; a machine's face that cannot be given one gives way to the shipped face, ADR 10221), and in a `Type1` font stating no `/Encoding` over a face with none of its own, only
    beside an `/Encoding` naming the glyph the window drew each shown code from (ADR 6773). A
    producer's appearance can move the same way: a check box's single normal appearance stream
    becomes the one entry of the subdictionary ISO 19005 asks of a button, under the state the
@@ -781,12 +781,14 @@ packet that says so is composed in stage 2: `Prepared::of` calls
 faces substituted, the images unsmoothed, the default colour spaces written, the pages preserved,
 the facts supplied — at the instant the plan's `Clock` gives (ADR 2306). Where the packet will not
 take the entry, `unless_recorded` turns the remedy back into a refusal: the permission and its
-condition are one thing. ADR 9818 excepts five rewrites, which are made and named in the report as
-absent from the history. The font restatements are among them, prepared before the packet so
+condition are one thing. ADR 9818's rule excepts six rewrites, which are made and named in the report as absent from the history. The font restatements are among them, prepared before the packet so
 that their entries are in it: an absent `/CIDToGIDMap` written `Identity`, whose entry says whether
 the value is ISO 32000-1's default or this reader's reading of Table 115's silence (ADRs 2246, 7157
 and 7197) and names the value of each one stating a name the window refused (ADR 7382), and a font's maps written as this reader read them (ADRs 3570 and 7197), one map holding every map of a chain that was read
-(ADRs 10099 and 10174). The rewrites that alter
+(ADRs 10099 and 10174). A map written again keeps the count a range of the producer's goes on
+with past the last code the clause defines (ADR 10278). Where it cannot, PDF/A-4, which asks no
+character of a code, leaves the character out, under the loss `unknown-character`, and the history
+names it (ADR 10279). The rewrites that alter
 what a page shows, a press prints or a signature asserts, and whose own module writes no entry —
 an annotation's flags, a halftone replaced or moved to its origin, an `/OPI` or `/Alternates`
 entry taken out, a blend mode or a rendering intent
@@ -854,7 +856,7 @@ ADR 6685, ADR 6686, ADR 6773, ADR 6797, ADR 6821, ADR 6973, ADR 7093, ADR 7157, 
 `crates/pdf-archive-convert/src/halftones.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
 `crates/pdf-archive-convert/src/rejected_destination.rs`, ADR 1270, ADR 10225. Redraw it when a page stating a loss may carry text that
 is neither a fact computed from the file nor the fixed vocabulary, when a remedy other than
-ADR 9818's five is carried out without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
+the six that rule excepts is carried out without an `xmpMM:History` entry, or when `rewrite.rs` starts deciding.
 
 ## Stage 4 — the output held to the target, and settled (`pdf-archive-convert`, `pdf-archive`)
 
@@ -998,8 +1000,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   archive no longer points a press at (`PRESERVED_HALFTONE_NAME`, ADR 9447), and the threshold
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
-  Each font holding codes the file names no character for is counted with them (`unknown_characters`, ADR
-  10021) and named in the statement page's entry with the pages it is shown on (ADR 10224), a page kept as a picture names the fonts of such codes and says whether some of its text was not read
+  Each font holding codes the file names no character for is counted with them (`unknown_characters`, ADR 10021), with whether the map written leaves them out, as at PDF/A-4, or holds U+FFFD (ADR 10279), and named in the statement page's entry with the pages it is shown on (ADR 10224), a page kept as a picture names the fonts of such codes and says whether some of its text was not read
   (`PhotographedPage`, ADR 10173), and an envelope says first that the document was not converted and needs a person (ADR 10022).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
   ADR 9813), each step a site tried before the one that answered it is a line *tried first* with why

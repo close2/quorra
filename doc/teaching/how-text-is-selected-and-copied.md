@@ -403,6 +403,9 @@ in ISO 32000-2, so everything here is a choice, built on two things that are not
 §9.4.4's placement of each glyph and Table 120's height of its line, which is what stage 1's text
 layer holds.
 
+A page shown as an older state of the document had it, while it is read again, answers no question
+about its text (ADR 10181).
+
 **A host sends the pointer and nothing else.** `quorra` sends `Command::Pointer` with
 `PointerAction::Pressed` from `crates/viewer-ui/src/bin/quorra/window.rs::click_page` and, while the
 button is down, `PointerAction::Dragged` from

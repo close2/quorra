@@ -213,6 +213,12 @@ There are two shapes of window, and the difference is who draws the field.
   `decide`'s question about the focused field is asked of a viewer, and that window's viewer is in the worker
   (ADR 9326).
 
+**What waits is done before a value is made.** While a page is read on a thread of its own, some
+commands wait for it, and until then the viewer answers as it stood before them. A key or a click
+that would be made into a command out of such an answer has what waits carried out first, and is
+dropped with a sentence where what it was meant for is gone, by one rule in every window
+(`crates/viewer-host/src/in_order.rs`, ADR 10192).
+
 **In every window a keystroke sends the whole value, not the key.** The six characters " today"
 are six `Edit::SetField` commands, each carrying everything the field now says
 (`typing.rs::spliced` in `quorra`; each toolkit's changed signal in the others), because the core
