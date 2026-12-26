@@ -372,6 +372,11 @@ fn target_word(target: Target) -> String {
 /// What a window says where the chooser was closed without a choice.
 pub const NOT_CHOSEN: &str = "nothing was converted: no target and profile were chosen";
 
+/// Said where the chooser is answered after another file took the front: the choice stands for the next
+/// conversion, and the file the person was looking at is not the one shown (ADR 10348).
+pub const CHOSEN_FOR_ANOTHER: &str = "nothing was converted: the target was chosen for a document \
+                                      that is no longer in front";
+
 /// Where a converted file is written: beside the document, its target in the name.
 ///
 /// `drive.pdf` converted to PDF/A-2b is `drive.pdfa-2b.pdf`, for `.edited.pdf`'s reason —

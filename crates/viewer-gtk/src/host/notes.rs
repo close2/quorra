@@ -4,6 +4,8 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, Edit, Query};
 
+use viewer_host::OpenedOver;
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::trace::Topic;
 
 use super::rich_text::{rich_note, run_face, run_tag};
@@ -93,6 +95,12 @@ impl Host {
             return;
         }
         self.end_note();
+        // The windows on the screen are the other document's until the tab that was chosen is read.
+        if self.state.waits_for_its_document() {
+            self.say(viewer_host::in_order::NOT_THERE_ANY_MORE);
+            return;
+        }
+        let over = OpenedOver::now(self, |_| note);
         let Some(window) = self
             .popups_shown
             .iter()
@@ -103,10 +111,12 @@ impl Host {
         let me = self.me.clone();
         let typed = move |text: String| {
             with(&me, |host| {
-                host.dispatch(Command::Edit(Edit::SetNoteText {
-                    annotation: note,
-                    text,
-                }));
+                let over = over.clone();
+                if let Some(annotation) =
+                    over.take(host, viewer_host::annotating::TYPED_FOR_ANOTHER)
+                {
+                    host.dispatch(Command::Edit(Edit::SetNoteText { annotation, text }));
+                }
             });
         };
         let me = self.me.clone();

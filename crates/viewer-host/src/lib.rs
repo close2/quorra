@@ -133,6 +133,8 @@
 //!   open deferred (ADR 1920).
 //! - [`annotating`] — the press that draws §12.5.6.6's free text rectangle or places §12.5.6.15's
 //!   file, and the press that goes back into a free text annotation to retype it (ADR 4148).
+//! - [`opened_for`] — an editor, a chooser or a menu that acts later than it was opened, held with the
+//!   file it was opened over, so that it acts on that file or on none (ADR 10348).
 //! - [`attaching`] — §7.11.4's files put into a document and taken out of it from a window's menu:
 //!   the chosen file read and named, and the names a removal is chosen from (ADR 4147).
 //! - [`dropping`] — a dropped file turned into the path [`open_chosen`] opens, and a dropped
@@ -179,6 +181,7 @@ pub mod menu;
 pub mod modification;
 pub mod native_window;
 pub mod open_file;
+pub mod opened_for;
 pub mod oversize;
 pub mod panel;
 pub mod password;
@@ -221,7 +224,7 @@ pub mod wheel;
 #[path = "../../../tools/conformance/test-support/worker_programs.rs"]
 mod worker_programs;
 
-pub use annotating::{Annotating, Placed};
+pub use annotating::{Annotating, Placed, Pointed};
 pub use arrangement::next_layout;
 pub use attaching::Files;
 pub use clock::{Clock, face, face_target};
@@ -246,6 +249,7 @@ pub use keys::{
 };
 pub use loading::{Ahead, Loading};
 pub use measuring::Measuring;
+pub use opened_for::OpenedOver;
 pub use panel::{
     Held, ItemStyle, KEPT_MINIATURES, ListedFile, Miniatures, PageEntry, PanelRow, RowAction, Tab,
     article_rows, attachment_rows, collection_rows, external_rows, file_rows, layer_rows,

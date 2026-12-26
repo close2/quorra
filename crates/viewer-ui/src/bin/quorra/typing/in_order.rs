@@ -47,6 +47,23 @@ impl App {
         false
     }
 
+    /// Whether a command that waited is still to be carried out, behind a read or in the hands of a pump
+    /// (`viewer_host::native_window::WindowState::still_waits`).
+    pub(crate) fn still_waits(&self) -> bool {
+        !self.behind_the_turn.is_empty() || self.order.holds_some()
+    }
+
+    /// Whether the tab that was chosen has still to be brought to the viewer's front, so that every
+    /// answer is about the document that was left
+    /// (`viewer_host::native_window::WindowState::waits_for_its_document`).
+    pub(crate) fn waits_for_its_document(&self) -> bool {
+        self.still_waits()
+            && self
+                .viewer
+                .in_front()
+                .is_some_and(|front| front.document() != self.documents.focused())
+    }
+
     /// Whether a press at a point puts the keyboard in a field or an annotation there.
     fn takes_typing(&self, at: (f32, f32)) -> bool {
         matches!(

@@ -1,7 +1,7 @@
 # 10262 — What waits behind a read carries the document, the page and the field it was meant for
 
 Status: accepted. Session 3338. Review 3337's C01, C02, C03 and C08. Builds on ADRs 9993, 10181 and 10192, and
-answers the third line of ADR 10192's *What it costs*.
+answers the third line of ADR 10192's *What it costs*. Amended by ADR 10349.
 
 Code: `crates/viewer-host/src/in_order.rs` (`Given`, `Behind`, `next_due`), `loading.rs`
 (`documents_with_an_edit`, `field_changed_by`), `native_window.rs` (`next_command`, `waits_for_its_document`,

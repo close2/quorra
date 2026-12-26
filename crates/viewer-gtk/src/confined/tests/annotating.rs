@@ -277,3 +277,35 @@ fn an_attached_file_is_removed_through_the_worker_as_in_process() {
     });
     assert!(!window.borrow().arranging.typing.removal_owed);
 }
+
+/// **The editor's text goes to the document it was put up over** (ADR 10348): where another stands here
+/// by the time it is accepted, it is said and not sent; and a rectangle armed over the one before is
+/// not drawn on this one.
+#[gtk4::test]
+fn a_free_text_accepted_over_another_document_is_not_sent() {
+    let path = written("annotating-another", &a_page_with_a_note());
+    let (window, viewer) = both_sides(&path);
+    press_key(&window, gtk4::gdk::Key::t);
+    let from = on_page_one(&viewer, (180.0, 280.0));
+    let to = on_page_one(&viewer, (280.0, 200.0));
+    pointer(&window, from, PointerAction::Pressed);
+    pointer(&window, to, PointerAction::Released);
+    let editor = dialogue(&window, EDITOR);
+    press_key(&window, gtk4::gdk::Key::t);
+    assert!(window.borrow().arranging.annotating.is_armed(), "control");
+
+    let before = window.borrow().kept.standing();
+    let _ = window
+        .borrow_mut()
+        .kept
+        .opened(viewer_host::kept_edits::Shown::Another);
+    assert_ne!(window.borrow().kept.standing(), before, "control");
+    type_and_accept(&editor, "written for the one before");
+    assert_eq!(
+        window.borrow().said.as_deref(),
+        Some(viewer_host::annotating::TYPED_FOR_ANOTHER)
+    );
+    pointer(&window, from, PointerAction::Pressed);
+    assert!(!window.borrow().arranging.annotating.is_armed());
+    let _ = std::fs::remove_file(&path);
+}

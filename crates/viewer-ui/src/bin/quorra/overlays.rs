@@ -287,6 +287,10 @@ impl App {
         width: u32,
         height: u32,
     ) -> Option<pdf_render::DisplayList> {
+        // The number held would be looked up in the document that was left.
+        if self.waits_for_its_document() {
+            return None;
+        }
         let mut quad = self.arranging.outline(&self.viewer)?;
         for x in quad.iter_mut().step_by(2) {
             *x += edge;

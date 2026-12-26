@@ -21,7 +21,7 @@ use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::NativeWindow;
-use viewer_host::{Placed, Topic, annotating};
+use viewer_host::{OpenedOver, Pointed, Topic, annotating};
 
 use super::questions::closes_on_escape;
 use super::{Host, with};
@@ -35,11 +35,11 @@ impl Host {
                 self.choose_a_file_to_attach(files == Files::AttachToPage);
             }
             Files::Detach => {
-                let names = attaching::detachable(&self.state.viewer);
-                if names.is_empty() {
+                let names = OpenedOver::now(self, |host| attaching::detachable(&host.state.viewer));
+                if names.what().is_empty() {
                     self.say(attaching::NOTHING_TO_DETACH);
                 } else {
-                    self.choose_a_file_to_remove(&names);
+                    self.choose_a_file_to_remove(names);
                 }
             }
         }
@@ -81,30 +81,19 @@ impl Host {
         }
     }
 
-    /// Delete: the held annotation's `Edit::Delete`, or the sentence that nothing is held.
-    pub(super) fn delete_held(&mut self) {
-        match self
-            .state
-            .showing
-            .annotating
-            .delete_held(&self.state.viewer)
-        {
-            Some(command) => self.dispatch(command),
-            None => self.say(annotating::NOTHING_HELD),
-        }
-    }
-
     /// [`choose_a_file_to_remove`] over `names`; the choice is `Edit::Detach`, in the file whose
     /// names they are and in no other that took the front while the list was up (ADR 9743).
-    fn choose_a_file_to_remove(&self, names: &[String]) {
+    fn choose_a_file_to_remove(&self, names: OpenedOver<Vec<String>>) {
         let me = self.me.clone();
-        let sitting = self.state.showing.sitting();
-        choose_a_file_to_remove(self.ui.window.upcast_ref(), names, move |name| {
+        let offered = names.what().clone();
+        choose_a_file_to_remove(self.ui.window.upcast_ref(), &offered, move |name| {
             with(&me, |host| {
-                if host.state.showing.sitting() == sitting {
+                if names
+                    .clone()
+                    .take(host, attaching::OFFERED_BY_ANOTHER)
+                    .is_some()
+                {
                     host.dispatch(attaching::detach(&name));
-                } else {
-                    host.say(attaching::OFFERED_BY_ANOTHER);
                 }
             });
         });
@@ -113,78 +102,37 @@ impl Host {
     /// One pointer event at `at`, in device pixels, offered to the gesture first: answers whether
     /// the gesture took it.
     pub(super) fn annotating_pointer(&mut self, at: (f32, f32), action: PointerAction) -> bool {
-        match self
-            .state
-            .showing
-            .annotating
-            .pointer(&self.state.viewer, at, action)
-        {
-            Placed::Page => false,
-            Placed::Taken => true,
-            Placed::FreeTextDrawn { command, middle } => {
-                self.dispatch(command);
-                match annotating::free_text_at(&self.state.viewer, middle) {
-                    Some((annotation, text)) => self.edit_free_text(annotation, &text),
-                    None => self.say(annotating::NO_FREE_TEXT),
-                }
-                true
-            }
-            Placed::Attached(command) => {
-                self.dispatch(command);
-                true
-            }
-            Placed::Retype { annotation, text } => {
-                self.edit_free_text(annotation, &text);
-                true
-            }
-            Placed::Arranged(command) => {
-                if let Some(command) = command {
-                    self.dispatch(command);
-                }
-                self.refresh_chrome();
-                true
-            }
+        match annotating::pointed(self, at, action) {
+            Pointed::Page => return false,
+            Pointed::Taken => {}
+            Pointed::Arranged => self.refresh_chrome(),
+            Pointed::Type(annotation, text) => self.edit_free_text(annotation, &text),
         }
+        true
     }
 
     /// [`free_text_editor`] on what `annotation` says now; its text, accepted, is what it says
-    /// next.
-    fn edit_free_text(&mut self, annotation: ObjectId, text: &str) {
+    /// next, in the file the editor was put up over: an arrival can open and take the front while
+    /// it is up, and then the text goes into neither and the window says so.
+    fn edit_free_text(&mut self, annotation: OpenedOver<ObjectId>, text: &str) {
+        let named = annotation.what();
         self.state.trace.say(
             Topic::Events,
             format_args!(
                 "typing into the free text annotation {} {}",
-                annotation.number, annotation.generation
+                named.number, named.generation
             ),
         );
         let me = self.me.clone();
-        let document = self.state.documents.focused();
         free_text_editor(self.ui.window.upcast_ref(), text, move |typed| {
             with(&me, |host| {
-                host.free_text_typed(document, annotation, &typed);
+                if let Some(annotation) =
+                    annotation.clone().take(host, annotating::TYPED_FOR_ANOTHER)
+                {
+                    host.dispatch(annotating::set_free_text(annotation, &typed));
+                }
             });
         });
-    }
-
-    /// The editor's text, accepted, for `annotation` of `document` — the document in front when
-    /// the editor was put up. An arrival can open and take the front while the editor is up, and
-    /// `Edit::SetFreeText` edits whichever document is in front, so the text goes in only while
-    /// `document` still is; otherwise it is refused by name, and the other document's log is not
-    /// touched (review 2473's W02).
-    pub(super) fn free_text_typed(
-        &mut self,
-        document: viewer_core::DocumentId,
-        annotation: ObjectId,
-        typed: &str,
-    ) {
-        if self.state.documents.focused() == document {
-            self.dispatch(annotating::set_free_text(annotation, typed));
-        } else {
-            let label = self.state.documents.label_of(document);
-            self.say(&format!(
-                "the text was not set: it was typed for {label}, which is no longer in front"
-            ));
-        }
     }
 
     /// A drop of `uri` on the window: a file on this machine opens beside the document in front,

@@ -3,6 +3,7 @@
 //! and `/Contents`' bytes (ADRs 1466, 1722, 1782; filed here by ADR 1908).
 
 use viewer_core::{Command, Edit};
+use viewer_host::OpenedOver;
 
 use crate::bridge::ffi::{QtNoteSpan, QtPopup, QtRichParagraph, QtRichRun, QtTab};
 
@@ -10,13 +11,29 @@ use super::{Host, level, packed};
 
 impl Host {
     /// §12.5.6.4: the note's text as a person typed it into its window, sent whole as a field's
-    /// value is (ADR 1726). The note is the one `QtPopup` named; `viewer-core` refuses and says any
-    /// other.
+    /// value is (ADR 1726). The note is the one whose window was opened for typing
+    /// ([`Self::note_editing`]), in the file it was opened over: with another in front by now the text
+    /// goes into no note, which is said (ADR 10348).
     pub(crate) fn set_note(&mut self, number: u32, generation: u16, text: &str) {
-        self.dispatch(Command::Edit(Edit::SetNoteText {
-            annotation: pdf_syntax::ObjectId::new(number, generation),
-            text: text.to_owned(),
-        }));
+        let annotation = pdf_syntax::ObjectId::new(number, generation);
+        let open = self.note_open.clone();
+        if open.is_some_and(|open| *open.what() == annotation && open.still_shown(self)) {
+            self.dispatch(Command::Edit(Edit::SetNoteText {
+                annotation,
+                text: text.to_owned(),
+            }));
+        } else {
+            self.say(viewer_host::annotating::TYPED_FOR_ANOTHER);
+        }
+    }
+
+    /// Whether the note being typed into is the one of this name in the file that is shown, so that
+    /// its editor stays up: a copy of the file has a note of the same name (ADR 10348).
+    pub(crate) fn note_stands(&self, number: u32, generation: u16) -> bool {
+        let note = pdf_syntax::ObjectId::new(number, generation);
+        self.note_open
+            .as_ref()
+            .is_some_and(|open| *open.what() == note && open.is_over(&self.state))
     }
 
     /// Where a press on a note's rich window puts the caret in its `/Contents`: `position` is the
@@ -93,8 +110,13 @@ impl Host {
         editing: bool,
         position: i32,
     ) {
+        self.note_open = None;
         if editing {
             let note = pdf_syntax::ObjectId::new(number, generation);
+            // The window pressed is one of the file the popups were placed for.
+            if self.popups_in == Some(self.state.showing.sitting()) {
+                self.note_open = Some(OpenedOver::now(self, |_| note));
+            }
             let contents = self
                 .popups_shown
                 .iter()

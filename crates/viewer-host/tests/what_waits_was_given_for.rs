@@ -16,7 +16,8 @@ use std::fmt::Write as _;
 use pdf_model::view::{CommentState, Markup, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    AttachHome, Command, DocumentId, Edit, Entered, PageTarget, PointerAction, Viewer, Zoom,
+    AttachHome, Command, DocumentId, Edit, Entered, PageTarget, PointerAction, Printing,
+    RestrictionOverride, RestrictionScope, Sheet, Viewer, Zoom,
 };
 use viewer_host::in_order::{Behind, Given, next_due};
 use viewer_host::loading::{documents_with_an_edit, field_changed_by, fields_changed_behind};
@@ -252,9 +253,13 @@ fn carried_out(command: Command, tab: DocumentId, first: impl FnOnce(&mut Viewer
     let mut viewer = two_copies();
     let mut due = VecDeque::from([Behind::new(command, &viewer, tab)]);
     first(&mut viewer);
-    let (command, gone) = next_due(&mut due, &viewer);
-    assert_eq!(command.is_none(), gone, "what is not carried out is said");
-    !gone
+    let due = next_due(&mut due, &viewer, None);
+    assert_eq!(
+        due.command.is_none(),
+        due.gone,
+        "what is not carried out is said"
+    );
+    !due.gone
 }
 
 /// The second tab brought to the front of the viewer.
@@ -341,8 +346,27 @@ fn a_press_and_what_names_an_object_reach_their_document() {
     ] {
         assert!(!carried_out(command, SECOND, another_document));
     }
-    // An undo and a save are the tab's, and a view moved is nobody's.
-    for command in [|| Command::Undo, || Command::Redo, || Command::Save] {
+    // What was selected was selected in the document that was in front.
+    assert!(!carried_out(Command::Copy, SECOND, another_document));
+    // An undo and a save are the tab's, and so are the work on the document as a whole and the levels
+    // it is read under; a view moved is nobody's.
+    for command in [
+        || Command::Undo,
+        || Command::Redo,
+        || Command::Save,
+        || {
+            Command::Print(Printing::Start(Sheet {
+                media: None,
+                scale: 1.0,
+                page_scale: 1.0,
+            }))
+        },
+        || {
+            let choosing = viewer_host::archiving::Choosing::starting_on(None);
+            Command::Archive(choosing.chosen())
+        },
+        || Command::Restrict(RestrictionScope::Document(RestrictionOverride::NONE)),
+    ] {
         assert!(carried_out(command(), SECOND, another_document));
         assert!(!carried_out(command(), FIRST, another_document));
     }
@@ -351,6 +375,117 @@ fn a_press_and_what_names_an_object_reach_their_document() {
         FIRST,
         another_document
     ));
+}
+
+/// The commands of `due` as they are carried out, none of them moving anything, and whether the button
+/// of a press that was passed over is still down.
+fn in_turn(due: &mut VecDeque<Behind>, viewer: &Viewer) -> (Vec<Command>, bool) {
+    let mut done = Vec::new();
+    let mut down = false;
+    loop {
+        let next = next_due(due, viewer, None);
+        down |= next.button_down;
+        let Some(command) = next.command else {
+            return (done, down);
+        };
+        done.push(command);
+    }
+}
+
+/// **A press that is passed over takes its gesture with it**: the pointer's way to the release would move
+/// the end of the selection that stands from before, and what was then marked or copied would be that
+/// one. The release is told, and the next press is a gesture of its own.
+#[test]
+fn a_press_that_is_passed_over_takes_its_drag_with_it() {
+    let mut viewer = two_copies();
+    let pointer = |action| Command::Pointer {
+        at: ON_THE_BOX,
+        action,
+    };
+    let pressed_on = |viewer: &Viewer| Behind::new(pointer(PointerAction::Pressed), viewer, FIRST);
+    // Three presses on the first page, and all that follows on the second, where they are carried out.
+    let mut presses = [(); 3].map(|()| pressed_on(&viewer)).into_iter();
+    another_page(&mut viewer);
+    let mut due_after = |rest: Vec<Command>| {
+        let mut due: VecDeque<Behind> = presses.by_ref().take(1).collect();
+        due.extend(
+            rest.into_iter()
+                .map(|command| Behind::new(command, &viewer, FIRST)),
+        );
+        in_turn(&mut due, &viewer)
+    };
+    let marked = || {
+        Command::Edit(Edit::Markup {
+            kind: Markup::Highlight,
+            colour: [0.0; 3],
+        })
+    };
+
+    let (done, down) = due_after(vec![
+        pointer(PointerAction::Dragged),
+        pointer(PointerAction::Released),
+        marked(),
+        Command::Separations(true),
+    ]);
+    assert!(
+        matches!(
+            done.as_slice(),
+            [
+                Command::Pointer {
+                    action: PointerAction::Released,
+                    ..
+                },
+                Command::Separations(true)
+            ]
+        ),
+        "{done:?}"
+    );
+    assert!(!down, "the button came up");
+
+    let (done, down) = due_after(vec![pointer(PointerAction::Dragged), Command::Copy]);
+    assert!(done.is_empty(), "{done:?}");
+    assert!(down, "the rest of the drag is still to come");
+
+    let (done, down) = due_after(vec![
+        pointer(PointerAction::Released),
+        pointer(PointerAction::Pressed),
+        pointer(PointerAction::Dragged),
+        marked(),
+    ]);
+    assert_eq!(done.len(), 4, "the second press selects: {done:?}");
+    assert!(!down);
+}
+
+/// **What waits again waits as what it was**: a command that has to wait for a second read keeps its
+/// place and what it was first given for, and what comes after it is not asked about before it — the
+/// save of the tab that was chosen, behind the `Command::Focus` that brings it to the front.
+#[test]
+fn what_waits_for_a_second_read_is_not_asked_about_before_its_turn() {
+    let mut viewer = two_copies();
+    let mut due = VecDeque::from([
+        Behind::new(Command::GoTo(PageTarget::Last), &viewer, FIRST),
+        Behind::new(Command::Focus(SECOND), &viewer, SECOND),
+        Behind::new(Command::Save, &viewer, SECOND),
+    ]);
+    let mut behind = VecDeque::new();
+    let next = next_due(&mut due, &viewer, Some(&mut behind));
+    assert!(next.command.is_none() && !next.gone, "{next:?}");
+    assert_eq!(
+        behind.len(),
+        3,
+        "the turn waits for the read, and they for it"
+    );
+    assert!(matches!(
+        behind.pop_front().as_ref().map(Behind::command),
+        Some(Command::GoTo(_))
+    ));
+    does(&mut viewer, Command::Focus(SECOND));
+    assert!(matches!(
+        behind.pop_front().as_ref().map(Behind::command),
+        Some(Command::Focus(_))
+    ));
+    let next = next_due(&mut behind, &viewer, None);
+    assert!(matches!(next.command, Some(Command::Save)), "{next:?}");
 }
 
 /// The same place on the same page of a copy is another document's all the same, for a click and for a

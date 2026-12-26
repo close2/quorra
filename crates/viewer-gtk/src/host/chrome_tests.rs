@@ -390,6 +390,49 @@ fn a_free_text_accepted_after_the_focus_moved_is_refused_and_edits_neither() {
     );
 }
 
+/// The same where a script or a link put another file in the document's place, in the same tab: the
+/// tab is in front as it was, and the file the editor was put up over is not (ADR 10348).
+#[gtk4::test]
+fn a_free_text_accepted_after_the_file_was_replaced_is_refused() {
+    let path = std::env::temp_dir().join(format!("viewer-gtk-replaced-{}.pdf", std::process::id()));
+    let page = super::print_losses_tests::written(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] >>",
+    ]);
+    std::fs::write(&path, page).expect("the temporary directory takes a document");
+    let host = a_window_on(&path);
+    let free_text = viewer_host::menu::ENTRIES
+        .iter()
+        .position(|entry| entry.label == "Free text annotation")
+        .expect("a free text entry");
+    host.borrow_mut().choose_command(free_text);
+    for (x, y, action) in [
+        (120.0, 120.0, viewer_core::PointerAction::Pressed),
+        (260.0, 200.0, viewer_core::PointerAction::Released),
+    ] {
+        host.borrow_mut().pointer(x, y, action);
+    }
+    let dialog = dialogue(&host, "Free text annotation");
+    host.borrow_mut().state.showing.replaced_in_place();
+    let view = descendant::<gtk4::TextView>(dialog.upcast_ref(), &|_| true).expect("an editor");
+    view.buffer().set_text("what the reader wrote");
+    click(&dialog, "OK");
+    let host = host.borrow();
+    assert_eq!(
+        host.ui.status.text(),
+        viewer_host::annotating::TYPED_FOR_ANOTHER
+    );
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a test's window scale, far inside f32's range"
+    )]
+    let at = ((190.0 * host.scale) as f32, (160.0 * host.scale) as f32);
+    let said = viewer_host::annotating::free_text_at(&host.state.viewer, at);
+    assert_eq!(said.map(|(_, text)| text).as_deref(), Some(""));
+    let _ = std::fs::remove_file(&path);
+}
+
 /// A form of one page with a password field and a file-select field.
 fn two_field_form() -> Vec<u8> {
     let objects = [

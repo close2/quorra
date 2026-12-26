@@ -12,12 +12,17 @@
 //! field, a press a point, and whatever is in front when they are carried out has fields and points too.
 //! So what waits is kept beside what it was given for ([`Behind`]), and is not carried out where that has
 //! gone ([`next_due`], ADR 10262).
+//!
+//! A command stays one that waits until it is carried out, wherever it is kept meanwhile: the drain that
+//! carries out what waited holds the rest of it ([`Order`]), and one of those commands may put a read
+//! out again, behind which the rest wait as what they were (ADR 10349).
 
 use std::collections::VecDeque;
 
 use pdf_syntax::ObjectId;
 use viewer_core::{
-    Answer, Command, DocumentId, Edit, InFront, PageGeometry, PointerAction, Query, Viewer,
+    Answer, Command, DocumentId, Edit, InFront, PageGeometry, PointerAction, Printing, Query,
+    RestrictionScope, Viewer,
 };
 
 use crate::{Key, Modifiers};
@@ -106,34 +111,9 @@ impl Given {
     /// setting, an answer that names its own question.
     #[must_use]
     pub fn to(command: &Command, viewer: &Viewer, chosen: DocumentId) -> Option<Self> {
-        let shown = |on| {
-            Some(Self {
-                document: Front::Shown(viewer.in_front()),
-                on,
-            })
-        };
+        let shown = |on| Some(Self::of_the_shown(viewer, on));
         match command.bare() {
-            Command::Edit(edit) => match edit {
-                Edit::Turn { widget, at, .. } => shown(Some(On::Control(
-                    *widget,
-                    at.map(|at| Box::new(On::place(viewer, at))),
-                ))),
-                Edit::FreeText { from: at, .. }
-                | Edit::Note { at, .. }
-                | Edit::Move { from: at, .. }
-                | Edit::Resize { from: at, .. } => shown(Some(On::place(viewer, *at))),
-                // The file was chosen for the tab in front, and nothing of the page goes into it.
-                Edit::Attach { .. } => Some(Self::of_the_tab(chosen)),
-                Edit::SetField { .. }
-                | Edit::ChooseFile { .. }
-                | Edit::Markup { .. }
-                | Edit::SetFreeText { .. }
-                | Edit::SetNoteText { .. }
-                | Edit::Detach { .. }
-                | Edit::Reply { .. }
-                | Edit::State { .. }
-                | Edit::Delete { .. } => shown(None),
-            },
+            Command::Edit(edit) => Some(Self::to_an_edit(edit, viewer, chosen)),
             // The release of a button is not one: it does nothing without its press, and the viewer has
             // to be told that the button is up.
             Command::Pointer {
@@ -152,30 +132,130 @@ impl Given {
             | Command::SetGroup { .. }
             | Command::Extract { .. }
             | Command::OpenSignedRevision { .. }
-            | Command::Select(_) => shown(None),
-            Command::Undo | Command::Redo | Command::Save | Command::SaveRevocation => {
-                Some(Self::of_the_tab(chosen))
+            | Command::Select(_)
+            | Command::Copy
+            // Names no document of its own, unlike `Command::SupplyFor`.
+            | Command::Supply { .. } => shown(None),
+            Command::Undo
+            | Command::Redo
+            | Command::Save
+            | Command::SaveRevocation
+            | Command::Archive(_)
+            | Command::Print(Printing::Start(_))
+            | Command::Restrict(RestrictionScope::Document(_)) => Some(Self::of_the_tab(chosen)),
+            // Each of the rest names its document or its question, is a setting of the window, moves
+            // the view of whatever is in front, or is a clock's. A command added to the vocabulary
+            // has to be placed here or above before this compiles.
+            Command::Pointer { .. }
+            | Command::Open { .. }
+            | Command::Reopened { .. }
+            | Command::Close(_)
+            | Command::Focus(_)
+            | Command::Beside(_)
+            | Command::Present(_)
+            | Command::Presented
+            | Command::Tick { .. }
+            | Command::Resize { .. }
+            | Command::GoTo(_)
+            | Command::Zoom { .. }
+            | Command::Scroll { .. }
+            | Command::View(_)
+            | Command::History(_)
+            | Command::Layout(_)
+            | Command::Find(_)
+            | Command::Focused(_)
+            | Command::Report
+            | Command::Restrict(RestrictionScope::Window(_))
+            | Command::Print(_)
+            | Command::Trust(_)
+            | Command::Recipient(_)
+            | Command::References(_)
+            | Command::Audience(_)
+            | Command::Clock(_)
+            | Command::Author(_)
+            | Command::TypingLanguage(_)
+            | Command::Separations(_)
+            | Command::Guidelines(_)
+            | Command::NullFontSubstitute(_)
+            | Command::PlaysHere(_)
+            | Command::ShowsVideoHere(_)
+            | Command::OpensMediaWindows(_)
+            | Command::PlayingIn { .. }
+            | Command::InHand { .. }
+            | Command::Oversize(_)
+            | Command::Scripts(_)
+            | Command::SequenceBudget(_)
+            | Command::MemoBudget(_)
+            | Command::Keys(_)
+            | Command::Delegate(_)
+            | Command::InAnswerTo { .. }
+            | Command::Answer { .. }
+            | Command::AnswerScripts { .. }
+            | Command::AnswerScript { .. }
+            | Command::SupplyFor { .. }
+            | Command::Respond { .. }
+            | Command::Unanswered { .. }
+            | Command::PolicyCopy { .. }
+            | Command::RevocationMaterial { .. }
+            | Command::SaveFreshCopy { .. }
+            | Command::Written { .. }
+            | Command::OnDisk { .. }
+            | Command::RenderReady { .. }
+            | Command::Declined { .. } => None,
+        }
+    }
+
+    /// What `edit` is given for: the document whose page or whose panels it was made out of.
+    fn to_an_edit(edit: &Edit, viewer: &Viewer, chosen: DocumentId) -> Self {
+        match edit {
+            Edit::Turn { widget, at, .. } => Self::of_the_shown(
+                viewer,
+                Some(On::Control(
+                    *widget,
+                    at.map(|at| Box::new(On::place(viewer, at))),
+                )),
+            ),
+            Edit::FreeText { from: at, .. }
+            | Edit::Note { at, .. }
+            | Edit::Move { from: at, .. }
+            | Edit::Resize { from: at, .. } => {
+                Self::of_the_shown(viewer, Some(On::place(viewer, *at)))
             }
-            _ => None,
+            // The file was chosen for the tab in front, and nothing of the page goes into it.
+            Edit::Attach { .. } => Self::of_the_tab(chosen),
+            Edit::SetField { .. }
+            | Edit::ChooseFile { .. }
+            | Edit::Markup { .. }
+            | Edit::SetFreeText { .. }
+            | Edit::SetNoteText { .. }
+            | Edit::Detach { .. }
+            | Edit::Reply { .. }
+            | Edit::State { .. }
+            | Edit::Delete { .. } => Self::of_the_shown(viewer, None),
+        }
+    }
+
+    /// What is meant for `on` in the document whose answers it was made out of.
+    fn of_the_shown(viewer: &Viewer, on: Option<On>) -> Self {
+        Self {
+            document: Front::Shown(viewer.in_front()),
+            on,
         }
     }
 
     /// A click at a point of the viewport, which is made into a command out of what stands there.
     #[must_use]
     pub fn to_a_click(viewer: &Viewer, at: (f32, f32)) -> Self {
-        Self {
-            document: Front::Shown(viewer.in_front()),
-            on: Some(On::place(viewer, at)),
-        }
+        Self::of_the_shown(viewer, Some(On::place(viewer, at)))
     }
 
     /// A key pressed on the page.
     #[must_use]
     pub fn to_a_key(viewer: &Viewer, key: Key, held: Modifiers) -> Self {
-        Self {
-            document: Front::Shown(viewer.in_front()),
-            on: Some(On::Key(key, held, operates(viewer, key, held))),
-        }
+        Self::of_the_shown(
+            viewer,
+            Some(On::Key(key, held, operates(viewer, key, held))),
+        )
     }
 
     /// What is meant for the tab the window has in front.
@@ -228,22 +308,155 @@ impl Behind {
     }
 }
 
-/// The next of the commands that waited, `due`, whose turn it is, or nothing; and whether one before it
-/// was passed over because what it was given for has gone, which the window then says
-/// ([`NOT_THERE_ANY_MORE`]) once for all that stood together.
+/// What [`next_due`] comes to.
+#[derive(Debug)]
+pub struct Due {
+    /// The command whose turn it is, or nothing.
+    pub command: Option<Command>,
+    /// Whether one before it was passed over because what it was given for has gone, which the window
+    /// then says ([`NOT_THERE_ANY_MORE`]) once for all that stood together.
+    pub gone: bool,
+    /// Whether one passed over was a press whose button is still down: what the pointer does until the
+    /// release is the rest of a gesture that never began.
+    pub button_down: bool,
+}
+
+/// The next of the commands that waited, `due`, whose turn it is.
 ///
 /// Asked for as each is carried out and not once for all, because one of them may be what takes away
 /// what the next was given for.
+///
+/// `behind` is what waits behind the read that is out, where one is: a command of `due` may have put it
+/// out. What has to wait for that read ([`crate::loading::waits`]) goes there as it is, with what it was
+/// first given for, and is asked about when its turn comes again — a save of the tab that was left is
+/// not taken for one of the tab chosen since.
 #[must_use]
-pub fn next_due(due: &mut VecDeque<Behind>, viewer: &Viewer) -> (Option<Command>, bool) {
-    let mut gone = false;
-    while let Some(Behind { command, given }) = due.pop_front() {
+pub fn next_due(
+    due: &mut VecDeque<Behind>,
+    viewer: &Viewer,
+    mut behind: Option<&mut VecDeque<Behind>>,
+) -> Due {
+    let (mut gone, mut button_down) = (false, false);
+    while let Some(next) = due.pop_front() {
+        if let Some(behind) = behind.as_deref_mut()
+            && crate::loading::waits(&next.command, viewer, behind)
+        {
+            behind.push_back(next);
+            continue;
+        }
+        let Behind { command, given } = next;
         if given.is_none_or(|given| given.stands(viewer)) {
-            return (Some(command), gone);
+            return Due {
+                command: Some(command),
+                gone,
+                button_down,
+            };
         }
         gone = true;
+        if let Command::Pointer { .. } = command.bare() {
+            button_down = drop_the_rest_of_the_gesture(due);
+        }
     }
-    (None, gone)
+    Due {
+        command: None,
+        gone,
+        button_down,
+    }
+}
+
+/// Takes out of `due` what a press that was passed over began, and answers whether its button is still
+/// down: the pointer's way to the release, which would move the end of the selection that stands from
+/// before, and what was then to be done with the text selected so — marked, copied — which would be done
+/// to that older selection. The release itself is told to the viewer, as every release is.
+fn drop_the_rest_of_the_gesture(due: &mut VecDeque<Behind>) -> bool {
+    let (mut button_down, mut selects) = (true, true);
+    due.retain(|waiting| match waiting.command().bare() {
+        Command::Pointer { action, .. } => match action {
+            PointerAction::Dragged => !button_down,
+            PointerAction::Released => {
+                button_down = false;
+                true
+            }
+            PointerAction::Pressed => {
+                (button_down, selects) = (false, false);
+                true
+            }
+            PointerAction::Moved => true,
+        },
+        Command::Select(_) => {
+            selects = false;
+            true
+        }
+        Command::Copy | Command::Edit(Edit::Markup { .. }) => !selects,
+        _ => true,
+    });
+    button_down
+}
+
+/// What a window's drains hold of the commands that waited, and the gesture one of them began in vain.
+///
+/// A drain takes the commands that waited into its own hands and carries them out one by one, and an
+/// event of one may start a drain inside it. Until the last is carried out the window still waits for
+/// them — a `Command::Focus` among them has still to bring the window's document to the viewer's front —
+/// and the window cannot see that in its own queues, which are empty by then (ADR 10349).
+#[derive(Debug, Default)]
+pub struct Order {
+    /// How many commands that waited the drains now running hold between them.
+    in_hand: usize,
+    /// A press was passed over whose button is still down.
+    button_down: bool,
+}
+
+impl Order {
+    /// Whether a drain holds a command that waited and is not carried out yet.
+    #[must_use]
+    pub const fn holds_some(&self) -> bool {
+        self.in_hand > 0
+    }
+
+    /// The next command a drain carries out — one off its own `queue`, and where that is empty the one
+    /// of `due`, which the drain holds, whose turn it is — and whether [`NOT_THERE_ANY_MORE`] is to be
+    /// said. `arrived` is what has come to its turn since and goes to the end of `due`; `behind` is as
+    /// [`next_due`]'s.
+    ///
+    /// The drag of a press that was passed over is dropped here to its release, where it comes after.
+    pub fn next(
+        &mut self,
+        queue: &mut VecDeque<Command>,
+        due: &mut VecDeque<Behind>,
+        arrived: &mut VecDeque<Behind>,
+        viewer: &Viewer,
+        behind: Option<&mut VecDeque<Behind>>,
+    ) -> (Option<Command>, bool) {
+        let held = due.len();
+        due.append(arrived);
+        let mut gone = false;
+        let mut command = None;
+        while let Some(next) = queue.pop_front() {
+            if !self.goes_nowhere(&next) {
+                command = Some(next);
+                break;
+            }
+        }
+        if command.is_none() {
+            let next = next_due(due, viewer, behind);
+            self.button_down |= next.button_down;
+            (command, gone) = (next.command, next.gone);
+        }
+        self.in_hand = self.in_hand.saturating_sub(held).saturating_add(due.len());
+        (command, gone)
+    }
+
+    /// Whether `command` is the drag of a press that was passed over; its release ends that.
+    fn goes_nowhere(&mut self, command: &Command) -> bool {
+        let Command::Pointer { action, .. } = command.bare() else {
+            return false;
+        };
+        if matches!(action, PointerAction::Pressed | PointerAction::Released) {
+            self.button_down = false;
+        }
+        self.button_down && *action == PointerAction::Dragged
+    }
 }
 
 /// Whether what waits, `behind`, is done before `key` is decided ([`crate::decide`]): the key operates

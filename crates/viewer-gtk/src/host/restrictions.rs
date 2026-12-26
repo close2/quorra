@@ -5,6 +5,7 @@ use std::rc::Weak;
 
 use gtk4::prelude::*;
 use gtk4::{gio, glib};
+use viewer_host::native_window::NativeWindow as _;
 
 use super::{Host, with};
 
@@ -16,6 +17,7 @@ impl Host {
     /// model built once would show the policy the program launched with. What it costs is one
     /// walk over the current entries when a person opens a menu, which is on no path a page takes.
     fn fill_the_restrictions_menu(&mut self) {
+        self.levels_offered();
         let (model, actions) = restrictions_menu(&self.me, self.state.restrictions);
         self.ui
             .window
@@ -32,13 +34,6 @@ impl Host {
             self.dispatch(command);
         }
         self.say(&viewer_host::act_chosen(level));
-    }
-
-    /// A level a person picked out of the menu, sent to the viewer and kept for the next opening.
-    fn chose_restriction(&mut self, chose: viewer_host::Chose) {
-        let command = self.state.restrictions.chose(chose);
-        self.dispatch(command);
-        self.say(&viewer_host::restriction::chosen(chose));
     }
 }
 
@@ -95,7 +90,7 @@ pub(super) fn restrictions_menu(
                 };
                 action.set_state(&target.to_variant());
                 let chose = *chose;
-                with(&listener, |host| host.chose_restriction(chose));
+                with(&listener, |host| host.level_chosen(chose));
             });
             actions.add_action(&action);
             let per_operation = gio::Menu::new();

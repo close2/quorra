@@ -30,6 +30,17 @@ impl App {
     /// One pointer event of `e`'s mode at `at`, through `viewer_host::Annotating`: the edit it
     /// ends with sent, and the outline redrawn (ADR 8389).
     pub(crate) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
+        // A press comes here with what waits done; the release of a drag is of the page the drag began
+        // on, or of none.
+        if action == PointerAction::Released
+            && viewer_host::loading::holds_an_edit_up(&self.behind_the_turn)
+            && let Some(began) = self.arranging.takes(&self.viewer, at, action)
+            && !self.ready_for_the_press(began)
+        {
+            self.arranging.pass_over(action);
+            self.redraw();
+            return;
+        }
         if let viewer_host::Placed::Arranged(Some(command)) =
             self.arranging.pointer(&self.viewer, at, action)
         {
@@ -48,15 +59,34 @@ impl App {
     /// `e`, and Delete: the mode toggled, or the held annotation deleted.
     fn arranging_act(&mut self, act: viewer_host::WindowAct) {
         if matches!(act, viewer_host::WindowAct::DeleteHeld) {
-            match self.arranging.delete_held(&self.viewer) {
-                Some(command) => self.dispatch(command),
-                None => println!("note: {}", viewer_host::annotating::NOTHING_HELD),
-            }
+            self.delete_the_held();
         } else {
             println!("note: {}", self.arranging.toggle_arranging());
             self.drawing = None;
         }
         self.redraw();
+    }
+
+    /// Delete: `viewer_host::annotating::delete_the_held` in a window that is no such window. What is
+    /// held in a tab that still waits for a page's read is not outlined, and is not deleted.
+    fn delete_the_held(&mut self) {
+        if self.arranging.held().is_none() {
+            println!("note: {}", viewer_host::annotating::NOTHING_HELD);
+            return;
+        }
+        let file = self.viewer.in_front();
+        let shown = !self.waits_for_its_document();
+        if shown {
+            self.catch_up();
+        }
+        if !shown || self.viewer.in_front() != file {
+            println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
+            return;
+        }
+        match self.arranging.delete_held(&self.viewer) {
+            Some(command) => self.dispatch(command),
+            None => println!("note: {}", viewer_host::annotating::NOTHING_HELD),
+        }
     }
 
     /// Escape while `e`'s mode is on: it lets go, and the selection stays. Whether it was on.

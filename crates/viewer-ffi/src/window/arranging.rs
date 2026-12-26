@@ -9,8 +9,6 @@
 //! reads on a repaint whose marks changed, `quorra_window_held_annotation`, with its handles in
 //! the platform's own colours.
 
-use viewer_core::PointerAction;
-use viewer_host::Placed;
 use viewer_host::native_window::NativeWindow as _;
 
 use super::Window;
@@ -26,15 +24,7 @@ impl Window {
 
     /// Delete: the held annotation's `Edit::Delete`, or the sentence that nothing is held.
     pub(super) fn delete_held(&mut self) {
-        match self
-            .state
-            .showing
-            .annotating
-            .delete_held(&self.state.viewer)
-        {
-            Some(command) => self.dispatch(command),
-            None => self.say(viewer_host::annotating::NOTHING_HELD),
-        }
+        viewer_host::annotating::delete_the_held(self);
         self.repaint();
     }
 
@@ -49,30 +39,17 @@ impl Window {
         true
     }
 
-    /// One pointer event in `e`'s mode, `at` in device pixels of the viewport: the gesture's, and
-    /// never the page's, since a press here holds rather than follows a link or selects text.
-    pub(super) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
-        if let Placed::Arranged(Some(command)) =
-            self.state
-                .showing
-                .annotating
-                .pointer(&self.state.viewer, at, action)
-        {
-            self.dispatch(command);
-        }
-        self.repaint();
-    }
-
     /// The annotation a person holds in `e`'s mode, and its outline in device pixels of the
     /// viewport — where it is, or while a drag lasts, where the drag would put it — for the caller
     /// to draw with a square of side twice `GRIP` at each corner.
     ///
     /// # Errors
     ///
-    /// [`Status::NoAnswer`] where nothing is held, or what is held is on no page now placed.
+    /// [`Status::NoAnswer`] where nothing is held, or what is held is on no page now placed — nor is
+    /// it while the tab that was chosen waits for a page's read, the page shown being another's.
     pub fn held_annotation(&self) -> Result<((u32, u16), [f32; 8]), Status> {
-        let annotating = &self.state.showing.annotating;
-        match (annotating.held(), annotating.outline(&self.state.viewer)) {
+        let held = self.state.showing.annotating.held();
+        match (held, viewer_host::annotating::held_outline(&self.state)) {
             (Some(object), Some(quad)) => Ok(((object.number, object.generation), quad)),
             _ => Err(Status::NoAnswer),
         }

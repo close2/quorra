@@ -217,6 +217,8 @@ pub struct Host {
     /// whether the C++ side has to rebuild the widgets, and `popups` then hands over what the
     /// comparison was made on. `viewer_core::PopupWindow` is `PartialEq`, which is the whole test.
     popups_shown: Vec<viewer_core::PopupWindow>,
+    /// The file those are of: a copy's are equal to them, and are other notes (ADR 10348).
+    popups_in: Option<viewer_host::native_window::Sitting>,
     /// What the pointer was last over: §12.5.6.5's activation region, the page's text, or neither.
     ///
     /// Kept so that the cursor is changed when the answer changes rather than on every motion
@@ -295,15 +297,15 @@ pub struct Host {
     clipboard: String,
     /// The document the file dialogue that is up was opened over: the one whose attachments the
     /// removal lists (ADR 9743), or the one a file is chosen for (ADR 9993).
-    files_of: Option<viewer_host::native_window::Sitting>,
+    /// With the names a removal is chosen from, and none for a file to attach.
+    files_of: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// §12.5.6.6's annotation the free text editor is up on, and what it said when the editor
     /// opened, which the editor starts from (ADR 4148), with the file it is an object of: the
     /// editor's text goes to no other file's annotation of the same number (ADR 9603).
-    free_text: Option<(
-        viewer_host::native_window::Sitting,
-        pdf_syntax::ObjectId,
-        String,
-    )>,
+    free_text: Option<(viewer_host::OpenedOver<pdf_syntax::ObjectId>, String)>,
+    /// §12.5.6.4's note whose window is being typed into, held over the file it is an object of: a
+    /// letter typed after another file took the front goes into no note there (ADR 10348).
+    note_open: Option<viewer_host::OpenedOver<pdf_syntax::ObjectId>>,
 }
 
 impl std::fmt::Debug for Host {
@@ -473,6 +475,7 @@ impl Host {
             remade: Vec::new(),
             placed_in: None,
             popups_shown: Vec::new(),
+            popups_in: None,
             under: viewer_host::Under::Nothing,
             pointer_at: None,
             on_a_box: false,
@@ -497,6 +500,7 @@ impl Host {
             clipboard: String::new(),
             files_of: None,
             free_text: None,
+            note_open: None,
         })
     }
 }

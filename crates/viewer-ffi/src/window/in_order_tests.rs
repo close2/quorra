@@ -72,7 +72,7 @@ fn window(name: &str) -> Window {
 
 /// The view moved by `dy` until a page's read is out, and something that may change the document
 /// behind it.
-fn something_waits(window: &mut Window, dy: f32) {
+pub(super) fn something_waits(window: &mut Window, dy: f32) {
     window.holding = true;
     for _ in 0..40 {
         if window.state.turning.is_some() {
@@ -298,4 +298,84 @@ fn a_search_has_its_step_between_two_reads() {
     let step = window.state.search_step().expect("a step is due");
     window.dispatch(step);
     assert!(window.state.turning.is_some(), "the read goes out after it");
+}
+
+/// Two tabs on copies of the form, the first in front with a read out and something waiting behind it.
+fn two_tabs(name: &str) -> Window {
+    let mut window = window(name);
+    let copy = std::env::temp_dir().join(format!("quorra-{name}-copy-{}.pdf", std::process::id()));
+    document(&copy);
+    window.open_beside(&copy);
+    std::fs::remove_file(copy).expect("the copy is removed");
+    window
+        .choose_document(0)
+        .expect("the first is brought back");
+    let _ = window.take_owed();
+    something_waits(&mut window, 20.0);
+    window
+}
+
+/// **What a drain has in hand still waits** (ADR 10349): while the command before it is carried out, the
+/// tab that was chosen is not in the viewer's front yet, and a drain begun inside that one builds no
+/// panel out of the other document's answers.
+#[test]
+fn a_command_in_the_hands_of_a_drain_still_waits() {
+    let mut window = two_tabs("in-hand");
+    window.choose_document(1).expect("the copy is chosen");
+    let state = &mut window.state;
+    state.turning = None;
+    state.due.append(&mut state.behind_the_turn);
+    let mut held = std::collections::VecDeque::new();
+    let first = window.next_command(&mut std::collections::VecDeque::new(), &mut held);
+    assert!(matches!(first, Some(Command::Activate(_))), "{first:?}");
+    assert!(!held.is_empty(), "the control: the drain holds the rest");
+    assert!(window.state.waits_for_its_document());
+    assert!(window.state.take_the_panels_owed().is_empty());
+    let mut focused = false;
+    while let Some(command) = window.next_command(&mut std::collections::VecDeque::new(), &mut held)
+    {
+        focused |= matches!(command, Command::Focus(_));
+        window.dispatch(command);
+    }
+    assert!(focused, "the change of tab was among them");
+    assert!(!window.state.waits_for_its_document());
+}
+
+/// **What waits twice keeps what it was given for** (ADR 10349). A file is attached to the first tab,
+/// the second is chosen, and another is attached there. The turn before them puts a second read out,
+/// behind which all three wait again: each file is still for the tab that was in front when it was given.
+#[test]
+fn files_that_wait_for_a_second_read_go_to_the_tabs_they_were_given_for() {
+    let mut window = two_tabs("second-read");
+    window.dispatch(Command::GoTo(PageTarget::Last));
+    window.dispatch(Command::Activate(ObjectId::new(5, 0)));
+    let filed = std::env::temp_dir().join(format!("quorra-second-{}.txt", std::process::id()));
+    std::fs::write(&filed, b"for each tab\n").expect("the test's file writes");
+    window.attach_chosen(&filed, false);
+    window.choose_document(1).expect("the copy is chosen");
+    window.attach_chosen(&filed, false);
+    std::fs::remove_file(filed).expect("the test's file is removed");
+    let attached = |window: &Window| viewer_host::attaching::detachable(&window.state.viewer).len();
+
+    let mut queue = std::collections::VecDeque::new();
+    window.land_the_turn(&mut queue);
+    window.drain(queue);
+    assert!(
+        window.state.turning.is_some() && window.state.behind_the_turn.len() > 1,
+        "the control: the turn put a second read out, and the rest waits again"
+    );
+    assert_eq!(
+        attached(&window),
+        0,
+        "the control: the files are among them"
+    );
+
+    window.catch_up();
+    assert!(!is_said(&window), "{}", window.status());
+    assert_eq!(attached(&window), 1, "the copy has its own");
+    window
+        .choose_document(0)
+        .expect("the first is brought back");
+    window.catch_up();
+    assert_eq!(attached(&window), 1, "and the first its own");
 }
