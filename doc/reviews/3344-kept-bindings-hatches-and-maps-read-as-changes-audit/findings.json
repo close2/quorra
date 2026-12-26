@@ -1,0 +1,62 @@
+[
+ {
+  "id": "3344-C01",
+  "kind": "text nobody wrote",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §9.10.2: \"A PDF processor can use these methods, in the priority given, to map a character code to a Unicode value\"; the second is \"If the font is a simple font and the glyph selection algorithm (see 9.6.5, \"Character encoding\") uses a glyph name, that name can be looked up in the Adobe Glyph List\"; ADR 10272: \"the encoding alone\" costs \"text nobody wrote, which reads as the producer's\"; ADR 10279",
+  "summary": "At PDF/A-4 one font can need two rewrites: its /ToUnicode written again without a placeholder, and WinAnsiEncoding or MacRomanEncoding given to it because it is a nonsymbolic TrueType font that states neither. The map leaves out each shown code the file names no character for, as part 4 allows, and keeps the producer's count for codes past a range's bound. The encoding then names those same codes. By the clause's order a glyph name answers before any choice of the reader's, so the archive states a character for each code the map left out on purpose, and a kept count is never reached. Nothing says so: `left_without` compares the two maps and not the font they end up in, and finds the count kept. Round 3339 mends the encoding alone, but passes over every font in `mapped` because the rows for /ToUnicode \"read the same sources\". At part 2 that holds, since each unnamed code gets U+FFFD there. At part 4 they write no U+FFFD, so the hole stays open.",
+  "code": "crates/pdf-archive-convert/src/sites.rs:2705-2749 (standard_truetype_encodings); crates/pdf-archive-convert/src/to_unicode/unknown.rs (map_of_every_code, `placeholder` only at Part::Two; left_without); crates/pdf-font/src/loading/codes.rs:231-306 (text_by) and :557-564 (the count comes last); in round 3339's tree sites.rs, `if !mapped.contains(&id)`",
+  "source": "Read; not run. Refutation tried: both rewrites are put into one font dictionary (rewrite.rs, `owed_rewrites` and the /ToUnicode entry after it); `unicode_fonts` takes the failing rows of part 4 as well; the source's own reading of a code StandardEncoding names is already that name, as this reader's guess, so for such a code the window reads alike and only the archive's statement is new, while for a code StandardEncoding does not name the reading changes too. No corpus file was converted to count how often.",
+  "failing_test": "tests/archive/characters_of_a_given_encoding.rs, target 4: a nonsymbolic TrueType subset with no /Encoding, its program naming no glyph, the map `<21> <0041>` and `<23> <0000>`, showing <21 22 23>. Expect 0x22 and 0x23 to be stated by nothing or as U+FFFD; the archive states a quotation mark and a number sign. Second case, `<01> <0000>` and the range <70> <8F> <00F0>, showing <80>: the source reads U+0100; the archive reads the encoding's name for 0x80 and the report has no loss.",
+  "change": "At part 4 ask `map_beside` of a font in `mapped` too, over the map the rows write, and let its answer be the map written. The rule for each code is in the review under The seam.",
+  "fix_group": "F1-the-map-beside-an-encoding (owns crates/pdf-archive-convert/src/to_unicode/beside_encoding.rs and sites.rs, with its caller in prepare.rs; tests in tests/archive/characters_of_a_given_encoding.rs). Round 3339 has these files: it is that round's join, or the first round after it"
+ },
+ {
+  "id": "3344-C02",
+  "kind": "a loss unsaid",
+  "severity": "medium",
+  "principle": "converter-principles: no loss unsaid, and the mitigation that keeps more is preferred; ADRs 10218, 10278, 10279; ISO 32000-2 §9.10.2: \"in which case a PDF processor may choose a character code of their choosing\"",
+  "summary": "Not in the train yet: this is what the join with round 3339 would do. `map_beside` writes U+FFFD for every shown code without a stated character, at every part. A code past a range's bound is one of these, and this reader has a character for it in the source, so the archive loses it. The report's line counts it among codes that \"read as unknown\" and no loss is asked, so refuse-any-loss converts. ADR 10272 says \"It is no loss. The source had no character for the code\", which is not so of these codes. Writing the entries of `counts_for`, as round 3341's note asks, mends only a code the new encoding does not name. For a code it does name the glyph name answers before the count.",
+  "code": "round 3339's tree: crates/pdf-archive-convert/src/to_unicode/beside_encoding.rs (map_beside, `or_insert_with(|| UNKNOWN.to_owned())` and `cmap_stream(&mapping)`); its caller in sites.rs. Here: crates/pdf-archive-convert/src/to_unicode/by_code.rs (counts_for, to_unicode_text); crates/pdf-font/src/loading/codes.rs:557-564",
+  "source": "Read; not run. Refutation tried: for a code StandardEncoding names, this reader's guess comes before the count in the source too, so no counted character is lost there. What remains is the codes StandardEncoding leaves empty, 0x00 to 0x1F and most of 0x7F to 0xA0 among them, which a subsetter numbering from 1 uses first.",
+  "failing_test": "tests/archive/characters_of_a_given_encoding.rs, targets 2b and 4: a nonsymbolic TrueType subset with no /Encoding and no names in its program, the range <01> <1F> <00F0>, showing <11 21>. Expect 0x11 to read U+0100 as the source does and 0x21 to be U+FFFD; both are U+FFFD. Second case, the range <70> <8F> <00F0> showing <21 80>: 0x80 is named by the encoding, so U+FFFD stands and the loss unknown-character is asked, with the font and a count of 1.",
+  "change": "The rule for each code is in the review under The seam.",
+  "fix_group": "F1-the-map-beside-an-encoding (owns crates/pdf-archive-convert/src/to_unicode/beside_encoding.rs and sites.rs, with its caller in prepare.rs; tests in tests/archive/characters_of_a_given_encoding.rs). Round 3339 has these files: it is that round's join, or the first round after it"
+ },
+ {
+  "id": "3344-C03",
+  "kind": "a loss unsaid",
+  "severity": "medium",
+  "principle": "converter-principles: no loss unsaid; ADR 10279; the contract of `counts_for`: \"A code left without is for the caller to say\"",
+  "summary": "A font redrawn from its outlines can lose the characters this reader counted on to, and nothing says so. `counts_for` leaves out a count it cannot begin, one at U+FEFF or one of C04's, and names its caller as the one to say it. The redrawn font's caller, `map_of`, says nothing. `stands` compares stated text only, so it proves the font. The second file is then the source of the conversion, so the part 4 row compares the new map with itself and finds no loss. The report line gives the glyphs and how many state a character, which is the same line as for a font whose source had no character there. At Levels U and A the code becomes U+FFFD and is said, but as one \"for which the file states no character\", without the count.",
+  "code": "crates/pdf-archive-convert/src/redrawn/written.rs:272-293 (map_of), :616-631 (same_code); crates/pdf-archive-convert/src/redrawn.rs:511-528 (draw_each), :170-175 (sentence); crates/pdf-archive-convert/src/to_unicode/by_code.rs (counts_for)",
+  "source": "Read; not run. Refutation tried: `readings_of` is worked out before the font is written and knows nothing of the map; `every_character` is only for Levels U and A without the loss; the losses of the first conversion are not carried to the second.",
+  "failing_test": "tests/archive/redrawn.rs, target 4: the fixture of round 3341's redrawn test with the map <0000> <01FF> <FEF0>, showing a code past 0x000F. Expect the redrawn font to name unknown-character with the count, and refuse-any-loss's kind of answer to decline it; today it is redrawn and the line names no such loss.",
+  "change": "`map_of` hands back how many shown codes had a counted character and have none in the map it wrote. Where there are any, `draw_each` adds `Loss::UnknownCharacter` to the font's readings, asked through `withheld` as an undrawn glyph's loss is, and `sentence` gives the number.",
+  "fix_group": "F2-counts-gathered-again (owns crates/pdf-archive-convert/src/to_unicode/by_code.rs, redrawn.rs, redrawn/written.rs; tests in tests/archive/maps_written_again.rs and tests/archive/redrawn.rs)"
+ },
+ {
+  "id": "3344-C04",
+  "kind": "a mitigation not taken",
+  "severity": "low",
+  "principle": "converter-principles: the mitigation that keeps more is preferred; ADR 10278, which names a count that would begin at U+FEFF as the one that is lost",
+  "summary": "`counts_for` drops a whole count where the producer's map gives the count's first code another value than the range does. The usual way to that is a bfchar over the last code §9.10.3 defines of the range: <0000> <FFFF> <0000> with <00FF> <0041>. Every shown code from 0x0100 up then loses its character, though a map can hold both: single codes answer before ranges in this reader, so the range can begin at 0x00FF with the bfchar for 0x00FF beside it. At part 4 the loss is said and stops the profiles that promise the text; in a redrawn font it is C03. The producer's map written again without its placeholders keeps such a count, so only a map gathered from every source has this.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/by_code.rs (counts_for: `stated != count.text` and `continue`); the order in crates/pdf-font/src/tounicode.rs (own: singles before spans)",
+  "source": "Read; not run. Refutation tried: the guard is right that the range alone would state a value the producer replaced, shown or not. Stating the producer's own value for that one code beside it removes the reason.",
+  "failing_test": "tests/archive/redrawn.rs, target 4: the map <0000> <FFFF> <0000> and <00FF> <0041>, showing <0101>. Expect the archive to read U+0101 as the source does, and 0x00FF to be A; it reads no counted character.",
+  "change": "Where the first code is stated otherwise and usably, keep the count and hand back the producer's text for that code, to be written as a bfchar.",
+  "fix_group": "F2-counts-gathered-again (owns crates/pdf-archive-convert/src/to_unicode/by_code.rs, redrawn.rs, redrawn/written.rs; tests in tests/archive/maps_written_again.rs and tests/archive/redrawn.rs)"
+ },
+ {
+  "id": "3344-C05",
+  "kind": "work without a bound",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 3: \"Explicit memory and time budgets guard against decompression bombs, xref cycles, and pathological content\"",
+  "summary": "`counts_for` asks every counted code of every count. A map may hold 16 384 ranges, and a two-byte font may show some 65 000 codes. 16 384 ranges of four codes, each with its bound after the second, give 16 384 counts and 32 768 counted codes, so 537 million steps for one font. Any number of fonts may name the one map and the one content stream, and each costs a few hundred bytes of file. The budgets beside it (the proof of a split range, the redrawn programs' bytes) do not see this work.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/by_code.rs (counts_for: `counted.iter().filter(|..| gives(..))` inside `for mut count in producer.counts()`); crates/pdf-font/src/tounicode.rs:95 (MAX_RANGES)",
+  "source": "Read; the number of steps is worked out from the bounds and no time was measured. Refutation tried: `counts` leaves out only a count another holds whole, which these are not.",
+  "failing_test": "A test beside by_code.rs that counts the calls of `gives` for the map above: expect no more than a small multiple of counts plus codes.",
+  "change": "The counted codes come sorted by length and value: find each count's codes by halving between its first and last code, and ask only those.",
+  "fix_group": "F2-counts-gathered-again (owns crates/pdf-archive-convert/src/to_unicode/by_code.rs, redrawn.rs, redrawn/written.rs; tests in tests/archive/maps_written_again.rs and tests/archive/redrawn.rs)"
+ }
+]
