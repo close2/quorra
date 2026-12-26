@@ -1,5 +1,7 @@
 # 9487 — A kept file is dated by the packet's `xmp:ModifyDate` where the dictionary states none
 
+> **Amended by ADR 10286**: a date the entry cannot hold whole is taken for what it says, and a `/ModDate` nobody can read does not hide the packet's.
+
 Status: accepted. Session 3161. Reopens ADR 2820 section 2, as ADR 2820 and ADR 9166 said it would be. Clauses:
 ISO 32000-2 §7.11.4.1 Table 45, §14.13.2, §14.3.3 Table 349, §7.9.4; ISO 16684-1's Date.
 

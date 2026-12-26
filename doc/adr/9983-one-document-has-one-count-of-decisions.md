@@ -1,5 +1,7 @@
 # 9983 — One document has one count of decisions
 
+> **Amended by ADR 10288**: a row the count leaves without its picture is refused with those words.
+
 Status: accepted, 2026-12-24; built in `decisions.rs`. Context: ADRs 9870, 9901, 9921; finding 3277-C07.
 Tests: `tests/archive/redrawn.rs`
 (`the_conversions_that_look_for_a_font_and_the_pictures_inside_them_share_one_count`), `decisions.rs`.

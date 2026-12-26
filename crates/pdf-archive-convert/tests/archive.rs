@@ -17441,12 +17441,11 @@ fn a_file_kept_from_a_document_whose_packet_alone_dates_it_carries_the_packets_d
 }
 
 #[test]
-fn a_packet_date_naming_no_instant_does_not_date_a_kept_file() {
-    // ISO 16684-1 leaves a date stating no zone unknown, so it names no instant (`doc/adr/4145`),
-    // and §7.9.4 would read the same fields as Greenwich time: writing it would state an instant
-    // the producer did not. The refusal names both places the date was looked for.
+fn a_packet_date_nobody_can_read_does_not_date_a_kept_file() {
+    // No date is made up (`doc/adr/2820`): with a text that is no date in the packet, no
+    // information dictionary and no file system asked, the refusal names the places looked in.
     let target = Target::Four(Flavour::F);
-    let source = an_origin_beside(a_packet_modified_at("2020-12-20T18:07:32"));
+    let source = an_origin_beside(a_packet_modified_at("the day before"));
     let plan = plan_from(THE_HALFTONE_ORIGINS_KEPT_AS_A_FILE, target);
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "nothing is written");
@@ -22382,6 +22381,8 @@ fn a_requirement_changed_where_the_check_looked_and_failed_where_it_did_not_is_c
 
 #[path = "archive/associated_files_date_audit.rs"]
 mod associated_files_date_audit;
+#[path = "archive/the_date_of_a_kept_file.rs"]
+mod the_date_of_a_kept_file;
 
 #[path = "archive/action_promotion_audit.rs"]
 mod action_promotion_audit;

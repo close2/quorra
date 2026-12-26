@@ -1250,3 +1250,42 @@ fn text_that_stands_for_what_was_not_drawn_is_not_said_to_be_clipped_away() {
     let named = page.text_layer_named();
     assert!(!named.contains("lies invisible under"), "{named}");
 }
+
+/// A character's place decides how it is laid and never whether the file names it (ADR 10289): text at
+/// a size of nothing leaves no mark on the page and is counted as unseen, and a replacement over a
+/// line of small type, one glyph as wide as two hundred of them are high, is laid like any other. Level
+/// U asks a character of every code shown (ISO 19005-2 section 6.2.11.7.2), and here each has one.
+#[test]
+fn a_character_of_no_size_or_of_great_width_is_a_character_the_file_names() {
+    let line = "W".repeat(250);
+    for (content, text, unseen) in [
+        (
+            "BT /F1 12 Tf 10 100 Td (Hello) Tj /F1 0 Tf (none) Tj ET".to_owned(),
+            "Hello",
+            4,
+        ),
+        (
+            format!("/Span << /ActualText (wide) >> BDC BT /F1 1 Tf 1 100 Td ({line}) Tj ET EMC"),
+            "wide",
+            0,
+        ),
+    ] {
+        let source = a_page_showing(&content);
+        for target in [TWO_B, Target::Two(Level::U)] {
+            let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
+            let output = written(&report, output);
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(read_back(&output).trim(), text, "{target} {content}");
+            let page = &conversion(&report).photographed[0];
+            assert_eq!(
+                (
+                    page.unnamed_codes,
+                    page.unknown_characters,
+                    page.unseen_characters
+                ),
+                (0, false, unseen),
+                "{target} {content}"
+            );
+        }
+    }
+}

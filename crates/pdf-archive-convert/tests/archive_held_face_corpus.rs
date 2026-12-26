@@ -581,7 +581,7 @@ fn one_advance_wrong(output: &[u8]) -> Vec<u8> {
         document
             .xref()
             .object_numbers()
-            .map(|number| pdf_syntax::ObjectId::new(number, 0))
+            .map(|number| document.defined_id(number))
             .find_map(|id| {
                 let object = document.get(id);
                 let dict = object.as_dict()?.clone();

@@ -273,3 +273,79 @@ fn a_pass_over_the_document_draws_into_the_store_of_the_whole_conversion() {
         assert_eq!(store.drawings(), 1);
     }
 }
+
+/// Two pages that `at-least-a-scan` keeps as pictures: the first for an operator no standard defines,
+/// the second for marks it blends in four components, which are asked about beside the first's.
+fn two_pages_pictured_in_turn() -> pdf_syntax::Document {
+    let page = |contents: usize, entries: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents {contents} 0 R {entries} >>"
+        )
+        .into_bytes()
+    };
+    crate::counted::file_of(&[
+        b"<< /Type /Catalog /Pages 2 0 R /OutputIntents [8 0 R] >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page(5, "/Resources << >>"),
+        page(
+            6,
+            "/Group << /S /Transparency /CS /DeviceCMYK >> /Resources << /ExtGState << /G0 7 0 R >> >>",
+        ),
+        crate::counted::stream_of("", b"0 0 50 50 re f 1 2 Frobnicate"),
+        crate::counted::stream_of("", b"/G0 gs 0 0 0 1 k 0 0 50 50 re f"),
+        b"<< /Type /ExtGState /OP true /op true /OPM 1 >>".to_vec(),
+        b"<< /Type /OutputIntent /S /GTS_PDFA1 /OutputConditionIdentifier (sRGB) \
+          /DestOutputProfile 9 0 R >>"
+            .to_vec(),
+        crate::counted::stream_of(
+            "/N 3",
+            include_bytes!("../../../../../data/icc/sRGB2014.icc"),
+        ),
+    ])
+}
+
+/// The document is decided a bounded number of times (ADR 9983). Where that ends before a row was
+/// given its picture, the refusal says so, and not that no picture answers it (ADR 10288).
+#[test]
+fn a_picture_the_count_of_decisions_leaves_unasked_is_said_to_be_unasked() {
+    let document = two_pages_pictured_in_turn();
+    let (plan, store) = (a_plan(), Pictures::default());
+    let budget = pdf_transform::Budget::default();
+    for spent_before in [false, true] {
+        let spent = Spent::default();
+        let decisions = Decisions::over(&spent);
+        while spent_before && decisions.allow(1) {
+            decisions.take();
+        }
+        let run = crate::Run {
+            plan: &plan,
+            at: 0,
+            documents: std::slice::from_ref(&document),
+            budget: &budget,
+            decisions,
+            pictures: &store,
+            redrawn: None,
+        };
+        let sinks = pdf_transform::MemorySinks::new();
+        let mut report = crate::Report::default();
+        let conversion = crate::run_every_step(run, &sinks, &mut report, crate::Pass::Source)
+            .expect("nothing refuses it");
+        assert_eq!(
+            report.outputs.is_empty(),
+            spent_before,
+            "{}",
+            conversion.render()
+        );
+        let unasked = |text: &str| text.contains("its pages were not asked for as pictures");
+        assert_eq!(
+            unasked(&conversion.render()),
+            spent_before,
+            "{}",
+            conversion.render()
+        );
+        assert_eq!(
+            report.refused.iter().any(|one| unasked(&one.detail)),
+            spent_before
+        );
+    }
+}

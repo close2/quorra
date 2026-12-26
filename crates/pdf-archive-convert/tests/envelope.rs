@@ -13,6 +13,7 @@
 )]
 
 use std::collections::BTreeMap;
+use std::time::{Duration, SystemTime};
 
 use pdf_archive::{Flavour, Level, Target};
 use pdf_archive_convert::{
@@ -42,6 +43,15 @@ fn convert_source(
     target: Target,
     file_name: Option<&str>,
 ) -> (Result<Converted, Refusal>, Option<Vec<u8>>) {
+    convert_dated(source, target, (file_name, None))
+}
+
+/// [`convert_source`] of a file whose file system says when it was last written.
+fn convert_dated(
+    source: &Source,
+    target: Target,
+    (file_name, source_modified): (Option<&str>, Option<SystemTime>),
+) -> (Result<Converted, Refusal>, Option<Vec<u8>>) {
     let plan = ArchivePlan {
         source: 0,
         names: "out.pdf".parse().expect("a pattern"),
@@ -65,7 +75,7 @@ fn convert_source(
         tool_outputs: ToolOutputs::new(),
         external_data: BTreeMap::new(),
         clock: Clock::System,
-        source_modified: None,
+        source_modified,
         envelope: file_name.map(|name| Envelope {
             file_name: name.to_owned(),
         }),
@@ -277,6 +287,44 @@ fn each_of_the_three_kinds_is_given_one_page_of_facts_with_the_file_inside() {
                 .replace(' ', "")
                 .contains("\"needs_a_person\":true"),
         );
+    }
+}
+
+/// ISO 32000-2 Table 45 requires a `/ModDate` of an associated file's stream, "the latest modification
+/// date of the source file" by §14.13.2. The file inside is the source file whole, and its file
+/// system is who says when it was last written (ADR 10287).
+///
+/// The page keeps to what is computed from the bytes and their name (`doc/scope-ratifications.md`), and
+/// no date is made up where nobody states one.
+#[test]
+fn the_file_inside_is_dated_by_the_file_system_it_came_from() {
+    let written = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+    for bytes in [under_a_password(), NO_PDF.to_vec(), a_document(0)] {
+        for (known, date, said) in [
+            (
+                Some(written),
+                pdf_syntax::Date::parse("D:20231114221320Z"),
+                "last written 2023-11-14T22:13:20Z by its file system",
+            ),
+            (None, None, "when it was last written not known"),
+        ] {
+            let source = Source::new(bytes.clone());
+            let (converted, output) = convert_dated(&source, FOUR_F, (Some("a.pdf"), known));
+            let converted = converted.expect("an envelope");
+            let output = output.expect("the envelope is written");
+            let held = Document::open_with_limits(output.clone(), Limits::DEFAULT);
+            let held = held.expect("it opens");
+            let catalog = held.catalog().expect("a catalog");
+            let files = pdf_model::attachment::associated(&held, &catalog);
+            let [file] = files.as_slice() else {
+                panic!("one associated file: {files:?}");
+            };
+            let stated = file.modified.as_deref().and_then(pdf_syntax::Date::parse);
+            assert_eq!(stated, date);
+            let report = converted.conversion.render();
+            assert!(report.contains(said), "{said}: {report}");
+            assert!(!page_text(&output).contains("2023"));
+        }
     }
 }
 

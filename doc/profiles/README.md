@@ -101,8 +101,10 @@ bytes that are not a PDF.
 | `picture:page` | the page is kept as a picture of itself, where no step before it worked. In `try` only, and last; at the four rows of a forbidden annotation one step may follow, for marks no picture holds |
 
 An attached file needs a date, and it is the document's own: its `/ModDate`, or its packet's
-`xmp:ModifyDate`. Where the document states neither, the file system's word for when it was last written is
-taken, and the archive's history says so ([ADR 10225](../adr/10225-a-kept-file-is-dated-by-the-file-system-where-the-document-states-no-date.md)). No
+`xmp:ModifyDate`. A date the entry cannot hold whole (a fraction of a second, no time zone) is taken for what it says, and the
+history says what was left behind ([ADR 10286](../adr/10286-a-date-a-document-states-is-kept-for-what-it-says.md)). Where the document states no date
+that can be read, the file system's word for when it was last written is taken, and the archive's history says so and why
+([ADR 10225](../adr/10225-a-kept-file-is-dated-by-the-file-system-where-the-document-states-no-date.md)). No
 profile has a key for it, because it costs the document nothing.
 
 `on-failure` names a second step for an object the first cannot answer. `try` names the steps in order instead, and the first

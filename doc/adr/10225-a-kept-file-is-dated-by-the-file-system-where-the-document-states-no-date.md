@@ -1,5 +1,7 @@
 # 10225 — A kept file is dated by the file system where the document states no date
 
+> **Amended by ADR 10286**: the document's own date is taken wherever it can be read, and "states no modification date" is said of a document that states none.
+
 Status: accepted, 2026-12-25. Context: ISO 32000-2 §7.11.4.1 (Table 45) and §14.13.2; ADRs 2820, 9166, 9431, 9447, 9471, 9487; finding 3233-S02. Amends
 ADR 2820. Code: `crates/pdf-archive-convert/src/attach.rs`, `crates/pdf-transform/src/confined.rs`. Tests:
 `tests/archive/a_destination_profile_drawn_through.rs`, `crates/pdf-transform/src/confined.rs`.

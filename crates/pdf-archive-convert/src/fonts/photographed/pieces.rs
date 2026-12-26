@@ -160,11 +160,7 @@ pub(super) fn of_page<'a>(read: &'a Interpretation, ledger: &'a Ledger) -> Piece
     let characters = |spans: &mut dyn Iterator<Item = Span>| {
         spans
             .filter_map(|(start, end)| read.text.get(start..end))
-            .map(|text| {
-                text.chars()
-                    .filter(|c| !c.is_whitespace() && is_usable(*c))
-                    .count()
-            })
+            .map(characters)
             .fold(0, usize::saturating_add)
     };
     Pieces {
@@ -177,6 +173,13 @@ pub(super) fn of_page<'a>(read: &'a Interpretation, ledger: &'a Ledger) -> Piece
         ),
         unplaced: characters(&mut unplaced.into_iter()),
     }
+}
+
+/// How many characters `text` has that a page can show.
+pub(super) fn characters(text: &str) -> usize {
+    text.chars()
+        .filter(|c| !c.is_whitespace() && is_usable(*c))
+        .count()
 }
 
 /// The pieces the page's glyphs make, and what became of the glyphs of each span of its text.

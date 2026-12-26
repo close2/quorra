@@ -758,11 +758,12 @@ The remedies come in five shapes, and they differ by what happens to the documen
    unchanged (ADR 9166). The permissions row's `attach-source` files the same source where its row
    failed, under its own site, and one file serves both rows where both ask (ADR 9167). Every file
    that machinery files is associated with the catalog, so its stream carries Table 45's `/ModDate`,
-   the source's own: its document information dictionary's, or where that states none its packet's
-   `xmp:ModifyDate` naming an instant, which Table 349's NOTE 8 names as the same date; for a source
-   stating neither, the time the file system keeps for the file it was read from, which its caller
-   hands over in `ArchivePlan::source_modified` and the file's history says was used. With none of
-   the three nothing is attached, and the row is refused (ADRs 2820, 9487, 10225).
+   the source's own: its document information dictionary's, or where that has none that can be read
+   its packet's `xmp:ModifyDate`, which Table 349's NOTE 8 names as the same date, each as far as the
+   entry holds it; for a source stating neither, the time the file system keeps for the file it was
+   read from, which its caller hands over in `ArchivePlan::source_modified`. The file's history says
+   what a date leaves behind, and whose it is where it is not the source's. With none of
+   the three nothing is attached, and the row is refused (ADRs 2820, 9487, 10225, 10286).
    The statement page is bounded in objects, bytes and pages,
    and where it cannot be composed the row's objects pass to the next step; the report names it as
    `Conversion.statement` (ADRs 2562, 2600).

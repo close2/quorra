@@ -3804,6 +3804,14 @@ fn names_the_same_instant(kept: pdf_syntax::Date, packet: &str) -> bool {
 /// An XMP Date (ISO 16684-1, the W3C note's forms) in §7.9.4's fields, or `None` for text that is
 /// not one or that names a fraction of a second.
 pub(crate) fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
+    xmp_date_to_the_second(text)
+        .filter(|(_, fraction)| !fraction)
+        .map(|(date, _)| date)
+}
+
+/// An XMP Date in §7.9.4's fields, and whether it names a fraction of a second those fields have no
+/// room for; `None` for text that is not one.
+pub(crate) fn xmp_date_to_the_second(text: &str) -> Option<(pdf_syntax::Date, bool)> {
     /// `width` ASCII digits at the front of `text`, and what follows them.
     fn digits(text: &str, width: usize) -> Option<(u32, &str)> {
         let (head, rest) = (text.get(..width)?, text.get(width..)?);
@@ -3831,6 +3839,7 @@ pub(crate) fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
         (None, rest)
     };
     let (mut hour, mut minute, mut second, mut offset) = (None, None, None, None);
+    let mut has_fraction = false;
     let mut rest = rest;
     if let Some(time) = rest.strip_prefix('T') {
         day?;
@@ -3843,9 +3852,10 @@ pub(crate) fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
                     .find(|c: char| !c.is_ascii_digit())
                     .unwrap_or(fraction.len());
                 let (places, after) = fraction.split_at(end);
-                if places.is_empty() || places.bytes().any(|byte| byte != b'0') || s.is_none() {
+                if places.is_empty() || s.is_none() {
                     return None;
                 }
+                has_fraction = places.bytes().any(|byte| byte != b'0');
                 after
             }
             None => after,
@@ -3890,7 +3900,7 @@ pub(crate) fn xmp_date(text: &str) -> Option<pdf_syntax::Date> {
         && date.hour < 24
         && date.minute < 60
         && date.second < 60;
-    valid.then_some(date)
+    valid.then_some((date, has_fraction))
 }
 
 /// One metadata stream, with the two entries §14.3.2's Table 347 requires of it.

@@ -336,7 +336,7 @@ fn every_stated_width(document: &Document, only: Option<&BTreeSet<u32>>) -> Vec<
         if only.is_some_and(|only| !only.contains(&number)) {
             continue;
         }
-        let object = document.get(pdf_syntax::ObjectId::new(number, 0));
+        let object = document.get(document.defined_id(number));
         let Some(dict) = object.as_dict() else {
             continue;
         };
@@ -437,7 +437,7 @@ fn written_for(held: &Document, redrawn: &[RedrawnFont]) -> BTreeSet<u32> {
     held.xref()
         .object_numbers()
         .filter(|&number| {
-            let object = held.get(pdf_syntax::ObjectId::new(number, 0));
+            let object = held.get(held.defined_id(number));
             object.as_dict().is_some_and(|dict| {
                 ["BaseFont", "FontName"].iter().any(|key| {
                     held.get_key(dict, key)
@@ -455,7 +455,7 @@ fn under_a_picture(held: &Document) -> BTreeSet<u32> {
     held.xref()
         .object_numbers()
         .filter(|&number| {
-            let object = held.get(pdf_syntax::ObjectId::new(number, 0));
+            let object = held.get(held.defined_id(number));
             object.as_dict().is_some_and(|dict| {
                 held.get_key(dict, "FontDescriptor")
                     .as_dict()
@@ -853,6 +853,23 @@ fn sweep(root: &Path, part: &str, target: Target, authorised: Authorisations) ->
     tally
 }
 
+/// An object is defined at the generation its `obj` line states (ISO 32000-2 section 7.3.10), which is
+/// not always 0, and a width stated there is compared like any other.
+#[test]
+fn a_width_stated_at_a_later_generation_is_compared() {
+    let document = Document::open(
+        b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n\
+          3 2 obj\n<< /Type /FontDescriptor /MissingWidth 250 >>\nendobj\n\
+          trailer\n<< /Root 1 0 R >>\n%%EOF\n"
+            .to_vec(),
+    )
+    .expect("the file opens");
+    assert_eq!(
+        every_stated_width(&document, None),
+        ["MissingWidth=Integer(250)"]
+    );
+}
+
 #[test]
 #[ignore = "needs doc/veraPDF-corpus, which is 239 MB and not part of a checkout"]
 fn a_conforming_document_stays_conforming_and_nothing_errors() {
@@ -1143,7 +1160,7 @@ fn sweep_under(
 /// The one composite font a witness's page shows, loaded as this reader loads it.
 fn the_composite_font(document: &Document) -> pdf_font::LoadedFont {
     let mut fonts = document.xref().object_numbers().filter_map(|number| {
-        let object = document.get(pdf_syntax::ObjectId::new(number, 0));
+        let object = document.get(document.defined_id(number));
         let dict = object.as_dict()?.clone();
         let subtype = document.get_key(&dict, "Subtype");
         (subtype.as_name()?.as_bytes() == b"Type0").then_some(dict)
@@ -1160,7 +1177,7 @@ fn the_composite_font(document: &Document) -> pdf_font::LoadedFont {
 /// states.
 fn the_true_type_program(document: &Document) -> Option<(Vec<u8>, String)> {
     document.xref().object_numbers().find_map(|number| {
-        let object = document.get(pdf_syntax::ObjectId::new(number, 0));
+        let object = document.get(document.defined_id(number));
         let descriptor = object.as_dict()?;
         let Object::Stream(program) = document.get_key(descriptor, "FontFile2") else {
             return None;

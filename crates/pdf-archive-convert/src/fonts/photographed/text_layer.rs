@@ -42,8 +42,10 @@ const EM: f32 = 1000.0;
 /// type puts it.
 pub(super) const RAISED: f32 = 0.25;
 
-/// The widest glyph written, in the em: an advance past it is a tabulation, not a glyph.
-const WIDEST: f32 = 100_000.0;
+/// The widest glyph written, in thousandths of the em, which is as far as `f32` counts whole numbers.
+/// A replacement is one glyph over all it stands for, so a line of small type makes it as wide as a
+/// page is; what is wider still is laid this wide.
+const WIDEST: f32 = 16_777_216.0;
 
 /// The most glyphs one `TJ` shows, so that no line of the content stream is a page long.
 const MOST_IN_ONE_ARRAY: usize = 500;
@@ -149,6 +151,11 @@ impl Fonts {
         };
         let mut laid = Vec::new();
         for piece in &pieces.shown {
+            // Text at a size of nothing leaves no mark, whatever its codes name.
+            if box_of(piece.quad, into_user).is_none() {
+                layer.unseen = layer.unseen.saturating_add(pieces::characters(&piece.text));
+                continue;
+            }
             // A character this reader chose for itself is not the file's to state (ADR 10001).
             let named = piece.text.chars().all(pieces::is_usable) && piece.assumed.is_none();
             if !named {
@@ -167,8 +174,8 @@ impl Fonts {
                 vec![(to_unicode::unknown::UNKNOWN, piece.quad)]
             };
             for (text, quad) in parts {
+                // Each part has the em of the whole, which has one.
                 let Some((width, across, up, origin)) = box_of(quad, into_user) else {
-                    layer.unnamed = layer.unnamed.saturating_add(usize::from(named));
                     continue;
                 };
                 laid.push(Laid {
@@ -328,7 +335,7 @@ fn resource(font: usize) -> String {
 }
 
 /// A glyph's width in the em, the em's two directions and its origin, from the box its glyph has on
-/// the page (`pdf_model::content::Placed::quad`), or `None` where the box is no area a glyph has.
+/// the page (`pdf_model::content::Placed::quad`), or `None` where the box has no height.
 fn box_of(quad: [f32; 8], into_user: Transform) -> Option<(u32, Point, Point, Point)> {
     let corner = |x: usize, y: usize| into_user.apply(Point::new(quad[x], quad[y]));
     let (low, ahead, high) = (corner(0, 1), corner(2, 3), corner(6, 7));
@@ -337,8 +344,8 @@ fn box_of(quad: [f32; 8], into_user: Transform) -> Option<(u32, Point, Point, Po
     let em = up.x.hypot(up.y);
     let length = advance.x.hypot(advance.y);
     let origin = Point::new(low.x + up.x * RAISED, low.y + up.y * RAISED);
-    let width = (length / em * EM).round();
-    if !(em > 0.0 && origin.x.is_finite() && origin.y.is_finite() && width <= WIDEST) {
+    let width = (length / em * EM).round().min(WIDEST);
+    if !(em > 0.0 && origin.x.is_finite() && origin.y.is_finite() && length.is_finite()) {
         return None;
     }
     // A mark that combines with the one before it advances by nothing, and is laid along the

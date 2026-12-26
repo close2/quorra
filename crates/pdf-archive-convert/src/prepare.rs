@@ -94,6 +94,7 @@ pub(super) use metadata::{
     HEADER_ACTION, Headers, Metadata, MovedEntry, OmittedCharacter, RemovedInformation,
     RemovedPacket, ReplacedPacket, Respelled, SUBSTITUTED_FONTS_ACTION, SchemasDescribed,
     field_key, metadata_stream, names_a_field, undescribed_fields_in, xmp_date,
+    xmp_date_to_the_second,
 };
 use metadata::{
     Edited, Framing, Gained, Information, NotCarried, Recording, document_packet,

@@ -178,7 +178,7 @@ pub struct PhotographedPage {
     /// Whether the page shows a string none of whose codes this reader read, so that what it says is
     /// not known and is not under the picture.
     pub text_unread: bool,
-    /// How many characters of the page's text lie off the page or are clipped away, so that neither
+    /// How many characters of the page's text lie off the page, are clipped away or have no size, so that neither
     /// the picture shows them nor the text under it holds them.
     pub unseen_characters: usize,
     /// How many characters of the page's text stand for content this reader could not draw, where
@@ -376,7 +376,7 @@ impl PhotographedPage {
         for (count, because) in [
             (
                 self.unseen_characters,
-                "the page does not show them: they lie off it or are clipped away",
+                "the page does not show them: they lie off it, are clipped away or have no size",
             ),
             (
                 self.unplaced_characters,

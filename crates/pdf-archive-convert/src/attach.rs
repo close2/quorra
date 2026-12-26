@@ -60,6 +60,10 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use super::decision::Because;
 use super::prepare::Spare;
 
+mod dated;
+
+pub(super) use dated::file_system_date;
+
 /// The media type every file this module attaches states.
 ///
 /// §14.13.2's own value for the case this module is always in:
@@ -144,15 +148,9 @@ pub(super) fn attached_history(rows: &[AttachedFile]) -> Option<String> {
         }
         let _ = write!(out, "{}, filed as {}", row.description, row.name);
     }
-    if let Some(date) = rows
-        .iter()
-        .find_map(|row| row.dated_by_the_file_system.as_ref())
-    {
-        let _ = write!(
-            out,
-            "; dated {date}, when the file system says the source was last written, because the \
-             source states no modification date"
-        );
+    // One date for all of them: each is made of the same source.
+    if let Some(note) = rows.iter().find_map(|row| row.date_note.as_ref()) {
+        let _ = write!(out, "; {note}");
     }
     Some(out)
 }
@@ -166,9 +164,9 @@ pub(super) const NO_MODIFICATION_DATE: &str = "ISO 32000-2 §7.11.4.1's Table 45
      embedded file stream's /Params /ModDate \"( Optional, required in the case of an embedded \
      file stream used as an associated file )\", and §14.13.2 makes it \"the latest modification \
      date of the source file\"; the source of these bytes is this document, whose document \
-     information dictionary states no ModDate in §7.9.4's grammar and whose metadata stream states \
-     no xmp:ModifyDate naming an instant, which Table 349's NOTE 8 makes the other place the date \
-     is written, no file system was asked when it last wrote the source, and a date this converter \
+     information dictionary states no ModDate that can be read as a date and whose metadata stream \
+     states no such xmp:ModifyDate, which Table 349's NOTE 8 makes the other place the date is \
+     written, no file system was asked when it last wrote the source, and a date this converter \
      chose would be one nobody stated";
 
 /// Why a catalog this conversion cannot read stops an attachment.
@@ -281,6 +279,10 @@ pub struct AttachedFile {
     /// The date its stream states, where that is the file system's word for when the source was
     /// last written, the source itself stating none ([`super::ArchivePlan::source_modified`]).
     pub dated_by_the_file_system: Option<String>,
+    /// What is said of that date: whose word it is where it is the file system's, and what the date
+    /// the document states says beyond it where the entry does not hold it whole. `None` for the
+    /// document's own date as it stands.
+    pub date_note: Option<String>,
 }
 
 impl AttachedFile {
@@ -319,6 +321,14 @@ impl AttachedFile {
                         pdf_transform::json::Value::text(date.clone())
                     }),
             ),
+            (
+                "date_note".to_owned(),
+                self.date_note
+                    .as_ref()
+                    .map_or(pdf_transform::json::Value::Null, |note| {
+                        pdf_transform::json::Value::text(note.clone())
+                    }),
+            ),
         ])
     }
 }
@@ -350,6 +360,22 @@ pub(super) struct Attached {
     pub(super) kept: Vec<KeptAttachment>,
 }
 
+/// What the report says of `keep`, whose stream carries `dated`.
+fn reported(keep: &Keeping<'_>, dated: Option<&dated::Dated>) -> AttachedFile {
+    AttachedFile {
+        site: keep.site,
+        name: keep.name.clone(),
+        description: keep.description.clone(),
+        size: keep.bytes.len(),
+        media_type: keep.media_type,
+        relationship: keep.relationship,
+        dated_by_the_file_system: dated
+            .filter(|dated| dated.by_the_file_system)
+            .map(|dated| dated.date.to_string()),
+        date_note: dated.and_then(|dated| dated.note.clone()),
+    }
+}
+
 /// Files each of `keeps` as an embedded file, or the reason none can be.
 ///
 /// **Nothing is attached for a document that asks for none**: the caller reaches here only where
@@ -374,9 +400,11 @@ pub(super) fn attach(
         document.record_cut(cut);
         return Err(Because::NotBuiltYet(TREE_PAST_BOUND));
     }
-    let (modified, by_the_file_system) = dated(document, source_modified);
     // Every kept file is associated with the catalog, so each one's stream needs the date.
-    if !keeps.is_empty() && modified.is_none() {
+    let dated = (!keeps.is_empty())
+        .then(|| dated::of(document, source_modified))
+        .flatten();
+    if dated.is_none() && !keeps.is_empty() {
         return Err(Because::NotBuiltYet(NO_MODIFICATION_DATE));
     }
     let mut entries = existing.entries.clone();
@@ -410,7 +438,12 @@ pub(super) fn attach(
         // a packet it happened to hold came into being.
         written.push((
             stream,
-            filing::embedded_file_stream_dated(keep.bytes, Some(keep.media_type), None, modified),
+            filing::embedded_file_stream_dated(
+                keep.bytes,
+                Some(keep.media_type),
+                None,
+                dated.as_ref().map(|dated| dated.date),
+            ),
         ));
         let Object::Dictionary(mut dict) =
             filing::file_specification(&key, stream, Some(&keep.description))
@@ -428,15 +461,7 @@ pub(super) fn attach(
         written.push((specification, Object::Dictionary(dict)));
         entries.push((key, Object::Reference(specification)));
         associated.push(specification);
-        rows.push(AttachedFile {
-            site: keep.site,
-            name: keep.name.clone(),
-            description: keep.description.clone(),
-            size: keep.bytes.len(),
-            media_type: keep.media_type,
-            relationship: keep.relationship,
-            dated_by_the_file_system: by_the_file_system.clone(),
-        });
+        rows.push(reported(keep, dated.as_ref()));
     }
     // A file the document already holds keeps its own name where no key is filed under it yet;
     // where one is, the object number of the specification's annotation makes it unique, the
@@ -487,64 +512,9 @@ pub(super) fn attach(
     })
 }
 
-/// The document's own latest modification date, where it states one.
-///
-/// What §14.13.2 asks an associated file's `/ModDate` to carry is "the latest modification date
-/// of the source file", and for bytes taken out of this document the source file is this
-/// document. Table 349's `/ModDate` is where it says so, in §7.9.4's grammar, which is the
-/// grammar Table 45's entry is written in too — so nothing is converted and nothing is guessed.
-///
-/// Where the dictionary has no `/ModDate` entry, the document-level packet's `xmp:ModifyDate` is
-/// read: ISO 32000-2 §14.3.3's Table 349 names it as the other place the same date is written —
-///
-/// > NOTE 8 The xmp:ModifyDate entry in the document's metadata stream can be used to represent
-/// > the date and time the document was most recently modified.
-///
-/// — and it is the producer's statement as much as the dictionary's is (`doc/adr/9487`). It is
-/// taken only where it names an instant, its zone stated: ISO 16684-1 leaves a date with no zone
-/// unknown, while §7.9.4 reads the same fields as Greenwich time, so writing it would state an
-/// instant the producer did not (`doc/adr/4145`). A dictionary entry that is present and not a
-/// date is not passed over for the packet: the producer wrote a date there and it cannot be read.
-///
-/// `None` where neither states one. Table 45 makes the entry "( Optional, required in the case
-/// of an embedded file stream used as an associated file )", so [`attach`] then attaches nothing
-/// rather than write a stream without it (`doc/adr/2820`). The dictionary's date is read as the
-/// text string §7.9.4 makes it, in whichever of §7.9.2.2's encodings it is written
-/// (`doc/adr/2358`).
-fn modification_date(document: &Document) -> Option<pdf_syntax::Date> {
-    let info = document.get_key(document.trailer(), "Info");
-    if let Some(stated) = info.as_dict().and_then(|info| info.get("ModDate")) {
-        let text = document.resolve(stated);
-        return pdf_syntax::Date::parse(&pdf_syntax::text_string::text_string(text.as_string()?));
-    }
-    // not a repair: a packet this reader cannot parse states no date it can read, and the
-    // caller refuses by name (NO_MODIFICATION_DATE); nothing is read in its place.
-    let packet = pdf_model::xmp::Xmp::document(document)?.ok()?;
-    crate::prepare::xmp_date(packet.modified()?).filter(|date| date.offset.is_some())
-}
-
-/// The date of a file made of this document's bytes, and the same date in words where it is the
-/// file system's: the document's own where it states one, and else when the file system says the
-/// source was last written (`doc/adr/10225`).
-fn dated(
-    document: &Document,
-    source_modified: Option<SystemTime>,
-) -> (Option<pdf_syntax::Date>, Option<String>) {
-    if let Some(stated) = modification_date(document) {
-        return (Some(stated), None);
-    }
-    let kept = source_modified.and_then(file_system_date);
-    (kept, kept.map(|date| date.to_string()))
-}
-
 /// Whether a file made of this document's bytes can be dated.
 pub(super) fn is_dated(document: &Document, source_modified: Option<SystemTime>) -> bool {
-    dated(document, source_modified).0.is_some()
-}
-
-/// The date `modified` is in §7.9.4's grammar, in Greenwich time.
-fn file_system_date(modified: SystemTime) -> Option<pdf_syntax::Date> {
-    crate::prepare::xmp_date(&pdf_model::xmp::instant(modified)?)
+    dated::of(document, source_modified).is_some()
 }
 
 /// The name one attachment is filed under: what it is, the object it came from, and an extension.

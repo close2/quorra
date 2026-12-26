@@ -391,11 +391,9 @@ impl Conversion {
         );
         list(out, attached, "file(s) attached by this conversion", |it| {
             let dated = it
-                .dated_by_the_file_system
+                .date_note
                 .as_ref()
-                .map_or_else(String::new, |date| {
-                    format!(", dated {date} by the file system, the source stating no date")
-                });
+                .map_or_else(String::new, |note| format!(", {note}"));
             format!(
                 "{}: {}, {} byte(s) of {}, relationship {}, answering {}{dated}",
                 it.name, it.description, it.size, it.media_type, it.relationship, it.site
@@ -628,7 +626,8 @@ mod tests {
                         size: 4321,
                         media_type: "application/pdf",
                         relationship: "Source",
-                        dated_by_the_file_system: Some("D:20260102030405Z".to_owned()),
+                        dated_by_the_file_system: Some("2026-01-02T03:04:05Z".to_owned()),
+                        date_note: Some("dated 2026-01-02T03:04:05Z, so and so".to_owned()),
                     });
                 }),
                 vec![
@@ -636,7 +635,7 @@ mod tests {
                     "the signed original",
                     "4321",
                     "Source",
-                    "D:20260102030405Z",
+                    "dated 2026-01-02T03:04:05Z, so and so",
                 ],
             ),
             (

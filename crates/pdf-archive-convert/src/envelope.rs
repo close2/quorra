@@ -28,13 +28,13 @@ use pdf_archive::{Flavour, Target};
 use pdf_model::attachment::filing;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::{Assembly, AssemblyError, Form, Options, serialize};
-use pdf_syntax::{Document, Limits};
+use pdf_syntax::{Date, Document, Limits};
 use pdf_transform::json::Value;
 use pdf_transform::pattern::sanitise;
 use pdf_transform::{Budget, Declined, Policy, Refusal, Sinks, Source, Unopened};
 use sha2::{Digest as _, Sha256};
 
-use super::attach::{MEDIA_TYPE, RELATIONSHIP, SIGNED_ORIGINAL_MEDIA_TYPE};
+use super::attach::{MEDIA_TYPE, RELATIONSHIP, SIGNED_ORIGINAL_MEDIA_TYPE, file_system_date};
 use super::decision::Because;
 use super::prepare::Spare;
 use super::preserve::{self, Keep, Kept};
@@ -166,6 +166,9 @@ pub struct Enveloped {
     pub bytes: usize,
     /// The SHA-256 of its bytes, in lower-case hexadecimal.
     pub sha256: String,
+    /// When the file system says it was last written, where the caller had it from one: the
+    /// `/ModDate` of the file inside.
+    pub modified: Option<String>,
 }
 
 impl Enveloped {
@@ -175,12 +178,16 @@ impl Enveloped {
         format!(
             "NOT CONVERTED, AND IT NEEDS A PERSON: the document could not be opened ({why}). The \
              file written is an envelope: one page saying so, and the document inside as it \
-             arrived\n  \"{name}\"{cut}, {bytes} bytes, SHA-256 {sha256}\n",
+             arrived\n  \"{name}\"{cut}, {bytes} bytes, SHA-256 {sha256}, {modified}\n",
             why = self.why.word(),
             name = escaped(&self.file_name),
             cut = self.name_was_cut().unwrap_or_default(),
             bytes = self.bytes,
             sha256 = self.sha256,
+            modified = self.modified.as_ref().map_or_else(
+                || "when it was last written not known".to_owned(),
+                |date| format!("last written {date} by its file system"),
+            ),
         )
     }
 
@@ -200,6 +207,10 @@ impl Enveloped {
                 Value::Integer(i64::try_from(self.bytes).unwrap_or(i64::MAX)),
             ),
             ("sha256".to_owned(), Value::text(&self.sha256)),
+            (
+                "modified".to_owned(),
+                self.modified.as_ref().map_or(Value::Null, Value::text),
+            ),
         ])
     }
 
@@ -287,14 +298,16 @@ pub(super) fn instead_of(
         Ok(bytes) => bytes,
         Err(error) => return Err(without(refusal, error.to_string())),
     };
+    let modified = plan.source_modified.and_then(file_system_date);
     let enveloped = Enveloped {
         why,
         file_name: name,
         file_name_cut_from: cut_from,
         bytes: bytes.len(),
         sha256: hex(&Sha256::digest(bytes)),
+        modified: modified.map(|date| date.to_string()),
     };
-    let laid_out = match written(&enveloped, bytes) {
+    let laid_out = match written(&enveloped, bytes, modified) {
         Ok(laid_out) => laid_out,
         Err(because) => return Err(without(refusal, because.sentence().to_owned())),
     };
@@ -388,7 +401,19 @@ fn of_the_envelope(plan: &ArchivePlan) -> ArchivePlan {
 }
 
 /// The one page and the file under it, as a PDF file.
-fn written(enveloped: &Enveloped, bytes: &[u8]) -> Result<Vec<u8>, Because> {
+///
+/// `modified` is the `/ModDate` ISO 32000-2 Table 45 requires of an associated file's stream. The
+/// bytes are the source file whole, so the file system's word for when it was last written is what
+/// §14.13.2 asks. Nobody else says one: what the file states of itself is not read here, since most
+/// of these files state nothing this program can read (ADR 10287). Without one the entry is left
+/// out and the report says that the date is not known, because no date may be made up and the file
+/// has no other way into an archive. The page does not say the date: it holds what is computed from
+/// the bytes and their name, and nothing else (`doc/scope-ratifications.md`).
+fn written(
+    enveloped: &Enveloped,
+    bytes: &[u8],
+    modified: Option<Date>,
+) -> Result<Vec<u8>, Because> {
     let refused = |error: AssemblyError| Because::not_built_yet_from(NOT_WRITTEN, error);
     let blank = Document::open_with_limits(BLANK.to_vec(), Limits::DEFAULT)
         .map_err(|error| Because::not_built_yet_from(NOT_WRITTEN, error))?;
@@ -411,10 +436,9 @@ fn written(enveloped: &Enveloped, bytes: &[u8]) -> Result<Vec<u8>, Because> {
             .ok_or(Because::NotBuiltYet(preserve::NO_SPARE_OBJECT))
     };
     let (stream, specification) = (take()?, take()?);
-    // No date: the one thing nobody here knows of the file is when it was last changed.
     objects.push((
         stream,
-        filing::embedded_file_stream(bytes, Some(enveloped.why.media_type()), None),
+        filing::embedded_file_stream_dated(bytes, Some(enveloped.why.media_type()), None, modified),
     ));
     let key = pdf_syntax::text_string::encode_text_string(&enveloped.file_name);
     let Object::Dictionary(mut held) = filing::file_specification(&key, stream, Some(DESCRIPTION))

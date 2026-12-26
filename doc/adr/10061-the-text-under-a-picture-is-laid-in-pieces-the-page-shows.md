@@ -1,5 +1,7 @@
 # 10061 — The text under a picture is laid in pieces the page shows
 
+> **Amended by ADR 10289**: a character is laid whatever the width of its box, and one of no size counts as unseen.
+
 Status: accepted, 2026-12-24; built in `fonts/photographed/pieces.rs`, `text_layer.rs`, and in `pdf-model`
 `content/ledger.rs` (`Replaced`, `clipped_away`), `content/marked.rs`, `content/text/show.rs`. Amends ADR 9981.
 Context: review 3290, findings C03, C04, C07 and C08. Tests: `tests/archive/the_picture_is_always_had.rs`,

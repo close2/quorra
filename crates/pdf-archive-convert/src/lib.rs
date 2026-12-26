@@ -1551,6 +1551,18 @@ fn blended_beside_pictures(
         .into_iter()
 }
 
+/// The `DeviceCMYK` row where the decisions ended before its pages were asked for as pictures
+/// beside the other rows', so that its refusal says so (ADR 10288).
+fn blended_and_unasked(
+    plan: &ArchivePlan,
+    conversion: &Conversion,
+    pictured: &[&'static str],
+) -> Vec<&'static str> {
+    blended_beside_pictures(plan, conversion)
+        .filter(|row| !pictured.contains(row))
+        .collect()
+}
+
 /// The decisions with the pages of `pictured` kept as pictures, and of every row those pictures
 /// leave unanswered in their turn, until none is added or [`MOST_TURNS`] is met.
 fn pictured_until_answered(
@@ -1841,8 +1853,9 @@ fn with_the_pictures_last(
         if answers_more(&last, before) {
             let mut last =
                 with_the_fewest_pictures(decisions, &decide, &provenance, last, &mut pictured);
-            let unanswered = rows_to_picture(plan, &last.0);
-            let refused = why_no_picture(&last, unanswered);
+            let mut unanswered = rows_to_picture(plan, &last.0);
+            unanswered.extend(blended_and_unasked(plan, &last.0, &pictured));
+            let refused = why_no_picture(&last, unanswered, &pictured);
             last.0.tried.extend(refused);
             return with_what_came_before(last, &first.0, &pictured);
         }
@@ -1851,18 +1864,33 @@ fn with_the_pictures_last(
         return first;
     };
     if unanswered.is_empty() {
-        let last = with_the_fewest_pictures(decisions, &decide, provenance, last, &mut pictured);
+        let mut last =
+            with_the_fewest_pictures(decisions, &decide, provenance, last, &mut pictured);
+        let unasked = blended_and_unasked(plan, &last.0, &pictured);
+        let refused = why_no_picture(&last, unasked, &pictured);
+        last.0.tried.extend(refused);
         return with_what_came_before(last, &first.0, &pictured);
     }
-    first.0.tried.extend(why_no_picture(&last, unanswered));
+    first
+        .0
+        .tried
+        .extend(why_no_picture(&last, unanswered, &pictured));
     first
 }
 
+/// Why a row's own picture was not taken where the document's count of decisions ended first.
+const PICTURE_NOT_ASKED: &str = "its pages were not asked for as pictures, because one conversion \
+     decides a document a bounded number of times and the requirements and embedded files before \
+     this one took them all, so this says nothing of whether the picture would answer it";
+
 /// For each row of `unanswered`, whose site names the picture and which `last`'s pictures did not
-/// answer, why they did not.
+/// answer, why they did not. A row that is not among `pictured` was never given its picture, because
+/// the document was decided as often as it may be first ([`MOST_TURNS`], [`Decisions`]), and nothing
+/// else is said of it (ADR 10288).
 fn why_no_picture(
     last: &(Conversion, Option<Version>, Prepared),
     unanswered: Vec<&'static str>,
+    pictured: &[&'static str],
 ) -> Vec<Tried> {
     let because = last
         .2
@@ -1882,6 +1910,7 @@ fn why_no_picture(
                 site,
                 step: Some(config::PICTURE_PAGE),
                 because: match (because, unauthorised) {
+                    _ if !pictured.contains(&site) => PICTURE_NOT_ASKED.to_owned(),
                     // No picture was made, so what the row's own remedy costs is not why.
                     (Some(because), _) => because.to_owned(),
                     (None, Some(row)) => describe_decision(row, false),
