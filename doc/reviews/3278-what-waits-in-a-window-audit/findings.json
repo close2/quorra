@@ -18,7 +18,7 @@
   "change": "Key both maps by the annotation and the page.",
   "fix_group": "F1-the-converter (crates/pdf-archive-convert/src/{lib,fenced,prepare}.rs, prepare/appended_pages.rs)",
   "round": "3267",
-  "status": "open"
+  "status": "fixed (ADR 10274; archive::marks_kept_as_shown::marks_two_pages_list_are_drawn_into_the_picture_of_each)"
  },
  {
   "id": "3278-L02",

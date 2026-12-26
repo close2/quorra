@@ -528,11 +528,10 @@ impl Rewriter<'_> {
             changed = true;
         }
         if self.wants(Rewrite::StandardTrueTypeEncoding)
-            && let Some(value) = self
+            && self
                 .standard_encodings
-                .and_then(|encodings| encodings.at.get(&id))
+                .is_some_and(|encodings| encodings.write_into(id, out))
         {
-            out.insert(Name::new(&b"Encoding"[..]), value.clone());
             count(applied, Rewrite::StandardTrueTypeEncoding);
             changed = true;
         }

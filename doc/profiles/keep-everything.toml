@@ -27,6 +27,12 @@ default = "stop"
 # person); or refuse. No shipped profile takes the envelope, and this one refuses: the
 # file itself, kept as it arrived, is everything there is to keep (doc/questions/A2750, doc/adr/10022).
 
+# An encoding this conversion gives a TrueType font would also name a character for each code it shows.
+# Where the file states other characters, or none, a ToUnicode map goes beside the encoding and says what
+# the file says, with U+FFFD for a code it names nothing for. The report counts them. Nothing is lost,
+# so every profile does it (doc/adr/10272). Not taken: the encoding alone, which would state text nobody
+# wrote; and the font redrawn, the page as a picture, or a stop, which each cost more.
+
 # A code the pages show of which neither the file nor the program it embeds states a character, such
 # as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every
 # code shown, at Levels U and A only. Every character read from the file is written in either case.

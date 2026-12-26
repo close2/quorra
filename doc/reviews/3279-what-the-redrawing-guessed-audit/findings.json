@@ -13,7 +13,8 @@
   "change": "Ask LoadedFont::stated_text of each shown code, and take the encoding only where what it names is what the file states, at the levels that ask for the character.",
   "fix_group": "crates/pdf-archive-convert/src/sites.rs",
   "execution": "Not executed: read from the code.",
-  "remaining": "The row that asks for one of the two encodings (ISO 19005-2 section 6.2.11.6) fails without it, so at 2b the encoding stays the answer; which loss names the guess there is a choice."
+  "remaining": "The row that asks for one of the two encodings (ISO 19005-2 section 6.2.11.6) fails without it, so at 2b the encoding stays the answer; which loss names the guess there is a choice.",
+  "status": "fixed (ADR 10272; archive::characters_of_a_given_encoding)"
  },
  {
   "id": "3279-L03",
@@ -29,7 +30,8 @@
   "change": "Where get answers None for a glyph number below maxp's numGlyphs, answer a refusal.",
   "fix_group": "crates/pdf-font/src/loading/drawing.rs",
   "execution": "Run once, as said.",
-  "remaining": "It changes no drawing and adds lines to page reports, so the walks that count reported pages have to be run with it."
+  "remaining": "It changes no drawing and adds lines to page reports, so the walks that count reported pages have to be run with it.",
+  "status": "fixed (ADR 10023)"
  },
  {
   "id": "3279-L02",
@@ -49,6 +51,7 @@
   "change": "Ask both in one question on the survey, once the documents it would newly refuse are counted.",
   "fix_group": "crates/pdf-archive/src/survey.rs and the callers above",
   "execution": "Not executed: read from the code.",
-  "remaining": "How many real documents have such a cut is not known, which is why the question was not widened here."
+  "remaining": "How many real documents have such a cut is not known, which is why the question was not widened here.",
+  "status": "fixed (ADR 10273; survey::tests::a_content_readers_bound_stops_the_walk_short)"
  }
 ]

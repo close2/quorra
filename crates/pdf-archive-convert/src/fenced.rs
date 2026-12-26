@@ -281,9 +281,9 @@ pub(super) struct TakenAlong {
     /// does not show; the one it does draws nothing.
     pub(super) staying: BTreeMap<ObjectId, staying::Unshown>,
     /// Those of [`Self::shown`] whose marks were to go onto an appended page none could be written
-    /// as, each with its page and the row that asked for it. An annotation the picture leaves out is
+    /// as, each with each page it is on, and the row that asked for it. An annotation the picture leaves out is
     /// not here: a page kept as a picture for it would lose its text and its marks both (ADR 9946).
-    pub(super) unplaced: BTreeMap<ObjectId, (usize, &'static str)>,
+    pub(super) unplaced: BTreeMap<(ObjectId, usize), &'static str>,
     /// The failed rows whose own site keeps no page as a picture, and which these annotations'
     /// site answers where the fault is in nothing but their marks ([`stands_in_marks_alone`]).
     pub(super) of_the_marks: Vec<&'static str>,
@@ -496,8 +496,8 @@ pub(super) fn pages(
     }
     let unplaced = along
         .unplaced
-        .values()
-        .map(|&(page, row)| (page, BTreeSet::from([row])));
+        .iter()
+        .map(|(&(_, page), &row)| (page, BTreeSet::from([row])));
     for (page, rows) in with.pages.into_iter().chain(unplaced) {
         // A page every row was taken from above holds nothing a site asked a picture for, and an
         // entry here is a page kept as one.

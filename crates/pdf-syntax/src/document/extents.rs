@@ -194,8 +194,11 @@ mod tests {
     /// and an object it did not come to is not said to be read within anything.
     #[test]
     fn objects_that_run_to_one_end_cost_the_file_once() {
-        const HEADERS: usize = 20_000;
+        // The interpreter takes minutes over each shape at the full count. What is judged is how
+        // often the file is read, and the pass ends early at either count (ADR 10270).
+        const HEADERS: usize = if cfg!(miri) { 60 } else { 20_000 };
         const CLOSE: &str = "\nendobj\n";
+        let last = u32::try_from(HEADERS + 9).expect("a number of the file");
         let closed = ")".repeat(HEADERS);
         for (head, end_of_all, is_open) in [
             ("<<>>stream\n", "\nendstream", false),
@@ -230,7 +233,7 @@ mod tests {
                 "{head}"
             );
             assert!(
-                !document.is_read_within(29_999, usize::MAX),
+                !document.is_read_within(last, usize::MAX),
                 "{head}: not come to"
             );
             let read = document.extents.get().expect("asked for").read;

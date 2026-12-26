@@ -651,7 +651,7 @@ pub(super) fn the_preserved_pages(
             reason: declined,
         } in plan.fallback
         {
-            unplaced.marks.insert(at, (page, site));
+            unplaced.marks.insert((at, page), site);
             keeps.push(preserve::Keep {
                 site,
                 subject,
@@ -1948,8 +1948,8 @@ pub(super) fn marks_may_go(plan: &ArchivePlan, failed: &BTreeSet<&'static str>) 
 /// The marks an appended page was to carry and none could be written for.
 #[derive(Debug, Default)]
 pub(in super::super) struct Unplaced {
-    /// Each such annotation, with the zero-based page it was on and the row that asked.
-    pub(in super::super) marks: BTreeMap<ObjectId, (usize, &'static str)>,
+    /// Each such annotation with each zero-based page it was on, and the row that asked.
+    pub(in super::super) marks: BTreeMap<(ObjectId, usize), &'static str>,
     /// Why no appended page could be written, where the row's last step now takes the marks.
     pub(super) because: Option<&'static str>,
 }

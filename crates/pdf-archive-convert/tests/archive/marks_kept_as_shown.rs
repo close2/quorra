@@ -175,9 +175,14 @@ fn a_sound_drawn_by(target: Target, marks: &str, catalog: &str, contents: &str) 
 /// The colour in the middle of the Sound's rectangle and in the middle of the content's square, on
 /// the page as this viewer draws it whatever operators it passes over.
 fn middles(pdf: &[u8]) -> [Vec<u8>; 2] {
+    middles_of(pdf, 0)
+}
+
+/// [`middles`] of the page `index`, counted from zero.
+fn middles_of(pdf: &[u8], index: usize) -> [Vec<u8>; 2] {
     use pdf_render::Rasterizer as _;
     let document = Document::open_with_limits(pdf.to_vec(), Limits::DEFAULT).expect("it opens");
-    let page = pdf_model::Pages::new(&document).get(0).expect("a page");
+    let page = pdf_model::Pages::new(&document).get(index).expect("a page");
     let list = pdf_model::interpret(&document, &page).display_list;
     let size = pdf_render::TargetSpec::for_page(&list, 1.0, 16 << 20).expect("a small page");
     let drawn = render_cpu::CpuRasterizer::new()
@@ -258,6 +263,62 @@ fn marks_no_page_can_be_appended_for_are_drawn_into_the_picture_of_their_page() 
             BLUE_SQUARE,
         );
         assert_the_marks_are_in_the_picture(&source, target, &PROFILES[..2]);
+    }
+}
+
+/// ISO 32000-2 §12.5.2 gives an annotation one page. A file may list one on two all the same, and
+/// the window draws it on both. Where no page can be appended for its marks, each of the two is
+/// kept as the picture that holds them.
+#[test]
+fn marks_two_pages_list_are_drawn_into_the_picture_of_each() {
+    for target in TARGETS {
+        let base = match target {
+            Target::Two(_) => Conforming::part_two(),
+            Target::Four(_) => Conforming::default(),
+        };
+        let content = |colour: &str| {
+            let marks = format!("{colour} rg 70 70 9 9 re f");
+            stream(&format!("/Length {}", marks.len()), marks.as_bytes())
+        };
+        let source = Conforming {
+            catalog: "/PageLabels << /Nums 7 >> /MarkInfo << /Marked true >> /StructTreeRoot << \
+                      /Type /StructTreeRoot >>"
+                .to_owned(),
+            page: "/Annots [7 0 R]".to_owned(),
+            objects: vec![
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents \
+                 9 0 R /Annots [7 0 R] >>"
+                    .to_owned(),
+                "<< /Type /Annot /Subtype /Sound /Rect [20 30 60 70] /F 4 /AP << /N 8 0 R >> >>"
+                    .to_owned(),
+            ],
+            more_pages: vec![6],
+            binary_objects: vec![filled("1 0 0"), content("0 0 1")],
+            contents: Some((String::new(), BLUE_SQUARE.as_bytes().to_vec())),
+            ..base
+        }
+        .build();
+        for profile in &PROFILES[..2] {
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let conversion = conversion(&report);
+            let text = conversion.render();
+            let output = output.unwrap_or_else(|| panic!("{profile} {target}: {text}"));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            for page in 0..2 {
+                assert_eq!(
+                    middles_of(&output, page),
+                    middles_of(&source, page),
+                    "{profile} {target} page {page}: {text}"
+                );
+            }
+            assert!(
+                conversion
+                    .removed_annotations
+                    .iter()
+                    .all(|removed| removed.marks_not_kept.is_none()),
+                "{profile} {target}: {text}"
+            );
+        }
     }
 }
 

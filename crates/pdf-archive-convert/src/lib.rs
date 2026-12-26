@@ -1246,7 +1246,7 @@ fn fonts_are_stated(plan: &ArchivePlan) -> bool {
 ///
 /// # Errors
 ///
-/// [`Refusal::Reconstructed`] with that sentence (exit 4).
+/// [`Refusal::HoldsNoPage`] with that sentence (exit 4).
 fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<(), Refusal> {
     match pdf_archive::NoPageHeld::of(document) {
         Some(none_held) => Err(Refusal::HoldsNoPage {
@@ -1626,8 +1626,7 @@ fn with_the_fewest_pictures(
     let kept = |row: &&'static str| {
         provenance.pictured.contains(row)
             || provenance.along.is_some_and(|along| {
-                along.of_the_marks.contains(row)
-                    || along.unplaced.values().any(|(_, site)| site == row)
+                along.of_the_marks.contains(row) || along.unplaced.values().any(|site| site == row)
             })
     };
     let stated = pages(&last);
@@ -1744,7 +1743,7 @@ fn marks_to_take_along(
     let unplaced: BTreeMap<_, _> = prepared
         .unplaced_marks
         .iter()
-        .filter(|&(at, (page, _))| shown.get(page).is_some_and(|held| held.contains(at)))
+        .filter(|&((at, page), _)| shown.get(page).is_some_and(|held| held.contains(at)))
         .map(|(&at, &asked)| (at, asked))
         .collect();
     if shown.is_empty() || (rows_answered && unplaced.is_empty()) {
@@ -1832,13 +1831,7 @@ fn with_the_pictures_last(
     let before = kept_alone.as_ref().unwrap_or(&first);
     if let Some(along) = marks_to_take_along((plan, document, input), before) {
         let mut pictured = pictured.clone();
-        pictured.extend(
-            along
-                .unplaced
-                .values()
-                .map(|(_, row)| *row)
-                .collect::<BTreeSet<_>>(),
-        );
+        pictured.extend(along.unplaced.values().copied().collect::<BTreeSet<_>>());
         pictured.extend(&along.of_the_marks);
         let provenance = Provenance {
             along: Some(&along),
@@ -3425,6 +3418,13 @@ fn apply_the_decisions(
         conversion
             .restated_font_maps
             .extend(maps.bases_left_out.iter().cloned());
+    }
+    if wanted.contains(&Rewrite::StandardTrueTypeEncoding)
+        && let Ok(encodings) = &prepared.owed.standard_encodings
+    {
+        conversion
+            .restated_font_maps
+            .extend(encodings.said.values().cloned());
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))

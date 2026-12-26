@@ -21775,6 +21775,8 @@ mod statement;
 mod assumed_inks_default;
 #[path = "archive/carried_information.rs"]
 mod carried_information;
+#[path = "archive/characters_of_a_given_encoding.rs"]
+mod characters_of_a_given_encoding;
 #[path = "archive/constructed_appearance_fonts.rs"]
 mod constructed_appearance_fonts;
 #[path = "archive/named_rewrites.rs"]

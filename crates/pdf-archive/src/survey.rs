@@ -1264,14 +1264,15 @@ impl Survey {
     }
 
     /// Whether a bound — the token budget, the form depth, the count of streams or of
-    /// observations — stopped the walk before it had read everything.
+    /// observations, or a content reader's own on one stream ([`Self::content_unread`]) — stopped
+    /// the walk before it had read everything.
     ///
     /// The walk under-reports when that happens. Each such bound is recorded on the document as a
     /// cut, which is how a report says so; this is the same answer for a caller that reads an
     /// empty list as an absence.
     #[must_use]
     pub const fn stopped_short(&self) -> bool {
-        self.stopped_short
+        self.stopped_short || self.content_unread
     }
 
     /// Whether a bound left content of the document unread: one of the walk's own on tokens,
@@ -4209,6 +4210,18 @@ mod tests {
         }
         let more: Vec<&str> = objects.iter().map(String::as_str).collect();
         page_with("BT /F1 9 Tf (a) Tj ET /X Do", &resources(6), &more)
+    }
+
+    /// A bound of the content reader's own, here on the elements of one array, stops the walk short as
+    /// one of the walk's does: what lies past it is in no list (ADR 10273).
+    #[test]
+    fn a_content_readers_bound_stops_the_walk_short() {
+        for (elements, whole) in [(3, true), (70_000, false)] {
+            let content = format!("/Span << /X [{}] >> BDC EMC", "1 ".repeat(elements));
+            let survey = Survey::of(&page_with(&content, "", &[]));
+            assert_eq!(survey.content_unread(), !whole, "{elements}");
+            assert_eq!(survey.stopped_short(), !whole, "{elements}");
+        }
     }
 
     /// A stream past the nesting bound is not read, so what it shows in a font is in no list, and

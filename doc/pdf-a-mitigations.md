@@ -2313,6 +2313,10 @@ ISO 19005-4 6.2.10.5 · PDF/A-4, 4f, 4e · **built in session 2045**, `discard` 
 #### `fonts/symbolic-truetype-states-no-encoding`
 ISO 19005-2 6.2.11.6, ISO 19005-4 6.2.10.6 · all six · **built in session 962**
 
+- **The characters the encoding names** — an encoding written here names a character for every code, and equal glyphs do not make
+  the names the file's. Where they are not, a `/ToUnicode` beside it says what the file says, U+FFFD where it says nothing, under every
+  profile and at no loss. The encoding alone states text nobody wrote; making the font symbolic, redrawing it, a picture and a refusal
+  each cost more (ADR 10272).
 - **Mitigation** — the failing entry is in the font dictionary rather than the program, so no fence
   stands in the way: write `WinAnsiEncoding` or `MacRomanEncoding`, or take the symbolic font's
   `/Encoding` away. What made it unbuilt rather than easy is that §9.6.5.4 makes the encoding

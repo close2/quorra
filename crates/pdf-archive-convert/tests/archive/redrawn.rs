@@ -173,9 +173,16 @@ fn drawn_by<R: Rasterizer>(rasterizer: &mut R, bytes: &[u8]) -> Raster {
         .expect("the page draws")
 }
 
-/// Holds the archive's page to the source's: by the processor, by the graphics library on a
-/// software adapter where this machine has one, and by the text read off it.
+/// Holds the archive's page to the source's by its marks ([`the_same_marks`]) and by the text read
+/// off it.
 fn the_same_page(source: &[u8], output: &[u8]) {
+    the_same_marks(source, output);
+    assert_eq!(interpreted(source).1, interpreted(output).1, "the text");
+}
+
+/// Holds what the archive's page draws to what the source's does: by the processor, and by the
+/// graphics library on a software adapter where this machine has one.
+pub(super) fn the_same_marks(source: &[u8], output: &[u8]) {
     let alike = |before: &Raster, after: &Raster, by: &str| {
         assert!(
             before.data.iter().any(|byte| *byte != 0xFF),
@@ -203,7 +210,6 @@ fn the_same_page(source: &[u8], output: &[u8]) {
         ),
         Err(error) => println!("skipped: no software adapter on this machine: {error}"),
     }
-    assert_eq!(interpreted(source).1, interpreted(output).1, "the text");
 }
 
 /// The finding: two codes of a TrueType `CIDFont` reach one glyph, and `/W` gives them two widths.
@@ -1020,34 +1026,77 @@ fn a_row_answered_stop_keeps_its_refusal() {
 }
 
 /// What the simple `TrueType` fixture's descriptor and dictionary state, and what its program is.
-struct Subset<'a> {
+pub(super) struct Subset<'a> {
     /// The descriptor's `/Flags`.
-    flags: i64,
+    pub(super) flags: i64,
     /// The font dictionary's `/Encoding` entry, or nothing.
-    encoding: &'a str,
+    pub(super) encoding: &'a str,
     /// Whether the font states a `/ToUnicode`.
-    carries_map: bool,
+    pub(super) carries_map: bool,
     /// The blocks of mappings that `/ToUnicode` states, or nothing.
-    mapped: &'a str,
+    pub(super) mapped: &'a str,
 }
 
-/// A page showing codes 0x21 and 0x22 in a subset a producer numbered from 0x21: a (3, 0) `cmap`
-/// sends them to `A` and `B`, a `post` table of format 3 names nothing, and the program breaks its
-/// format where no repair is known ([`a_program_broken_in_its_format_is_redrawn`]).
+/// [`a_whole_subset_numbered_from_0x21`] whose program breaks its format where no repair is known
+/// ([`a_program_broken_in_its_format_is_redrawn`]).
 fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
+    let source = a_whole_subset_numbered_from_0x21(target, subset, 3, None);
+    replacing(&source, &[0x5F, 0x0F, 0x3C, 0xF5], &[0; 4])
+}
+
+/// A page showing codes 0x21 and 0x22 in a subset a producer numbered from 0x21: the one `cmap`
+/// subtable, of `platform` 3 or 1 and encoding 0, sends them to `A` and `B`. The `post` table gives
+/// those two glyphs the names `named`, or, of format 3, names nothing.
+pub(super) fn a_whole_subset_numbered_from_0x21(
+    target: Target,
+    subset: &Subset<'_>,
+    platform: u16,
+    named: Option<[&str; 2]>,
+) -> Vec<u8> {
     let mut cmap = Vec::new();
-    // The header and one record: platform 3, encoding 0, at offset 12.
-    for word in [0_u16, 1, 3, 0, 0, 12] {
+    // The header and one record: the platform, encoding 0, at offset 12.
+    for word in [0_u16, 1, platform, 0, 0, 12] {
         cmap.extend_from_slice(&word.to_be_bytes());
     }
-    // Format 4, two segments: 0xF021 and 0xF022 to glyphs 36 and 37, and the closing one.
+    // Format 4, two segments: the two codes to glyphs 36 and 37, and the closing one. A symbol
+    // subtable holds them from 0xF000.
+    let first = if platform == 3 { 0xF021 } else { 0x21 };
+    let step = 36_u16.wrapping_sub(first);
     for word in [
-        4_u16, 32, 0, 4, 4, 1, 0, 0xF022, 0xFFFF, 0, 0xF021, 0xFFFF, 0x1003, 1, 0, 0,
+        4_u16,
+        32,
+        0,
+        4,
+        4,
+        1,
+        0,
+        first.saturating_add(1),
+        0xFFFF,
+        0,
+        first,
+        0xFFFF,
+        step,
+        1,
+        0,
+        0,
     ] {
         cmap.extend_from_slice(&word.to_be_bytes());
     }
-    let mut post = vec![0, 3, 0, 0];
+    let mut post = vec![0, if named.is_some() { 2 } else { 3 }, 0, 0];
     post.resize(32, 0);
+    if let Some(named) = named {
+        // Format 2: an index for each glyph, those past 257 into the names that follow.
+        let glyphs = 2620_u16;
+        post.extend(glyphs.to_be_bytes());
+        for glyph in 0..glyphs {
+            let index = glyph.checked_sub(36).filter(|at| *at < 2);
+            post.extend(index.map_or(0, |at| at.saturating_add(258)).to_be_bytes());
+        }
+        for name in named {
+            post.push(u8::try_from(name.len()).expect("a short name"));
+            post.extend(name.as_bytes());
+        }
+    }
     let program =
         pdf_font::embedding::with_tables(LIBERATION_SANS, &[(*b"cmap", cmap), (*b"post", post)])
             .expect("Liberation Sans is an sfnt");
@@ -1062,7 +1111,7 @@ fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
     } else {
         ""
     };
-    let source = Conforming {
+    Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                     [0.9505 1.0 1.089] >>] >>"
             .to_owned(),
@@ -1089,18 +1138,23 @@ fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
                 &program,
             ),
             stream(&format!("/Length {}", map.len()), map.as_bytes()),
+            b"<< /Type /StructTreeRoot >>".to_vec(),
         ],
+        catalog: if target == Target::Two(Level::A) {
+            "/MarkInfo << /Marked true >> /StructTreeRoot 10 0 R /Lang (en-GB)".to_owned()
+        } else {
+            String::new()
+        },
         ..match target {
             Target::Two(_) => Conforming::part_two(),
             Target::Four(_) => Conforming::default(),
         }
     }
-    .build();
-    replacing(&source, &[0x5F, 0x0F, 0x3C, 0xF5], &[0; 4])
+    .build()
 }
 
 /// The characters the archive's one font states for codes 0x21 and 0x22 (§9.10.3).
-fn stated_by_the_archive(output: &[u8]) -> [Option<char>; 2] {
+pub(super) fn stated_by_the_archive(output: &[u8]) -> [Option<char>; 2] {
     let held = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
     let map = pdf_font::to_unicode(&held, &font_resource(&held));
     [0x21_u32, 0x22].map(|code| map.char_for(code))

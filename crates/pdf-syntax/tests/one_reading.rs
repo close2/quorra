@@ -219,6 +219,128 @@ fn a_stream_whose_parameters_another_holds_reads_with_them() {
     assert!(!document.has_circular_object_streams());
 }
 
+/// Every order of `numbers`.
+fn orders(numbers: &[u32]) -> Vec<Vec<u32>> {
+    let Some((&first, rest)) = numbers.split_first() else {
+        return vec![Vec::new()];
+    };
+    orders(rest)
+        .into_iter()
+        .flat_map(|order| {
+            (0..=order.len()).map(move |at| {
+                let mut order = order.clone();
+                order.insert(at, first);
+                order
+            })
+        })
+        .collect()
+}
+
+/// **Every way three object streams can take their parameters from one another**, or from an object
+/// outside them all, read in every order of what they hold (ADR 10271). A stream reads with its
+/// parameters unless it needs itself, or one that does.
+#[test]
+fn three_streams_read_one_way_in_every_order() {
+    const OUTSIDE: u32 = 40;
+    let held = [30, 60, 31, 61, 32, 62];
+    let orders = orders(&held);
+    assert_eq!(orders.len(), 720);
+    let sources = [30, 31, 32, OUTSIDE];
+    for named in (0..64_usize).map(|at| [at % 4, at / 4 % 4, at / 16]) {
+        let mut objects = vec![(OUTSIDE, PARAMETERS.to_owned())];
+        for (stream, &source) in (0..).zip(&named) {
+            objects.push((
+                50 + stream,
+                two_ways(30 + stream, 60 + stream, sources[source]),
+            ));
+        }
+        let bytes = file(
+            &objects,
+            &[(50, 30), (50, 60), (51, 31), (51, 61), (52, 32), (52, 62)],
+        );
+        // Followed from each stream, three steps come to the object outside or run in a circle.
+        let shown = |stream: usize| {
+            let mut at = stream;
+            for _ in 0..3 {
+                at = named.get(at).copied().unwrap_or(at);
+            }
+            to(if at == 3 { 6 } else { 16 })
+        };
+        for order in &orders {
+            let document = Document::open(bytes.clone()).expect("the table is exact");
+            for &number in order {
+                let answer = read(&document, number);
+                if let Some(stream) = number.checked_sub(60) {
+                    let stream = usize::try_from(stream).expect("one of three");
+                    assert_eq!(answer, shown(stream), "{number} of {named:?} in {order:?}");
+                } else {
+                    assert!(
+                        answer.as_dict().is_some(),
+                        "{number} of {named:?} in {order:?}: {answer:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// **The one bound that leaves an answer to the order of asking, and the document says so.** Past
+/// its allowance for refused decodes a document refuses every stream it has not decoded yet
+/// (`doc/questions/A1870`), object streams among them. So an object is what it is alone, or it is
+/// null in a document that [`Document::refuses_to_decode`] and has recorded the cut; it is never
+/// another value, and never null without that (ADR 10271).
+#[test]
+fn an_answer_a_spent_allowance_withheld_is_never_silent() {
+    const BOUND: usize = 4096;
+    // Forty runs of 128 bytes (§7.4.5) come to more than the bound.
+    let data = "8141".repeat(40);
+    let bomb = format!(
+        "<< /Type /ObjStm /N 1 /First 4 /Filter [/ASCIIHexDecode /RunLengthDecode] /Length {} >>\n\
+         stream\n{data}>\nendstream",
+        data.len() + 1
+    );
+    let mut objects: Vec<(u32, String)> = (10..16).map(|number| (number, bomb.clone())).collect();
+    // `60 0 (a) `, through a filter: a stream with none is not decoded, and nothing refuses it.
+    objects.push((
+        50,
+        "<< /Type /ObjStm /N 1 /First 5 /Filter /ASCIIHexDecode /Length 19 >>\nstream\n\
+         363020302028612920>\nendstream"
+            .to_owned(),
+    ));
+    let compressed: Vec<(u32, u32)> = (10..16)
+        .map(|stream| (stream, 20 + stream))
+        .chain([(50, 60)])
+        .collect();
+    let bytes = file(&objects, &compressed);
+    let limits = Limits {
+        max_stream_len: BOUND,
+        ..Limits::default()
+    };
+    let mut withheld = 0;
+    for before in 0..=6 {
+        let document =
+            Document::open_with_limits(bytes.clone(), limits).expect("the table is exact");
+        for number in 30..30 + before {
+            assert_eq!(read(&document, number), Object::Null, "{number}");
+        }
+        let answer = read(&document, 60);
+        if document.refuses_to_decode() {
+            assert_eq!(answer, Object::Null, "after {before}");
+            assert!(
+                document
+                    .cuts()
+                    .iter()
+                    .any(|cut| cut.bound.name == "syntax/refused-decode-bytes"),
+                "after {before}"
+            );
+            withheld += 1;
+        } else {
+            assert_eq!(answer, Object::String(b"a"[..].into()), "after {before}");
+        }
+    }
+    assert!(withheld > 0, "the premise: the allowance is spent");
+}
+
 /// Reads object `number` for what the reading records.
 fn read_and_drop(document: &Document, number: u32) {
     let _ = read(document, number);

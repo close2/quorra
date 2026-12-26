@@ -41,6 +41,7 @@ use super::fonts::DirectFonts;
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::signatures::Site;
+use super::to_unicode::beside_encoding::map_beside;
 
 /// The objects one rewrite touches.
 ///
@@ -2694,6 +2695,36 @@ const STANDARD_TRUETYPE_ENCODINGS: [&[u8]; 2] = [b"WinAnsiEncoding", b"MacRomanE
 pub(super) struct StandardEncodings {
     /// The value to write, per font object, in the source's numbering.
     pub(super) at: BTreeMap<ObjectId, Object>,
+    /// The `/ToUnicode` written beside that value, per font object, and the object it is written
+    /// as: where the encoding would name characters the file does not state (ADR 10272).
+    pub(super) to_unicode: BTreeMap<ObjectId, (ObjectId, Object)>,
+    /// The report's line for each of those maps.
+    pub(super) said: BTreeMap<ObjectId, String>,
+}
+
+impl StandardEncodings {
+    /// Without the maps of the fonts `is_removed` names, whose encoding another rewrite takes out.
+    pub(super) fn beside_no_encoding_removed(
+        mut self,
+        is_removed: impl Fn(ObjectId) -> bool,
+    ) -> Self {
+        self.to_unicode.retain(|&id, _| !is_removed(id));
+        self.said.retain(|&id, _| !is_removed(id));
+        self
+    }
+
+    /// Gives the font `id`, whose dictionary is `out`, its `/Encoding` and the map that goes beside
+    /// it; `false` where it is not one of these.
+    pub(super) fn write_into(&self, id: ObjectId, out: &mut Dictionary) -> bool {
+        let Some(value) = self.at.get(&id) else {
+            return false;
+        };
+        out.insert(Name::new(&b"Encoding"[..]), value.clone());
+        if let Some((at, _)) = self.to_unicode.get(&id) {
+            out.insert(Name::new(&b"ToUnicode"[..]), Object::Reference(*at));
+        }
+        true
+    }
 }
 
 /// Every non-symbolic TrueType font that is to be given one of §9.6.5.1's two admitted names.
@@ -2702,10 +2733,16 @@ pub(super) struct StandardEncodings {
 /// producer's own dictionary where they wrote one**: §9.6.5.1 lets `/Encoding` be a name or a
 /// dictionary whose `/BaseEncoding` names one, and this requirement is about which name — so a
 /// `/Differences` array beside it is left exactly as it was.
+///
+/// **An encoding names characters as well as glyphs**, and equal glyphs do not make the names the
+/// file's: a map goes beside it where they are not ([`map_beside`]). A font in `mapped` is given its
+/// map by the rows that ask for one, which read the same sources.
 pub(super) fn standard_truetype_encodings(
     document: &Document,
     input: &pdf_archive::Report,
     survey: &Survey,
+    (target, mapped): (Target, &[ObjectId]),
+    spare: &mut Spare,
 ) -> Result<StandardEncodings, Because> {
     let (named, elsewhere) = objects_named(
         input,
@@ -2732,7 +2769,7 @@ pub(super) fn standard_truetype_encodings(
         }
         let before = loaded_as_stated(document, dict)
             .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
-        let written = STANDARD_TRUETYPE_ENCODINGS
+        let (written, after) = STANDARD_TRUETYPE_ENCODINGS
             .into_iter()
             .find_map(|name| {
                 let value = standard_encoding_value(document, dict, name);
@@ -2740,9 +2777,28 @@ pub(super) fn standard_truetype_encodings(
                 candidate.insert(Name::new(&b"Encoding"[..]), value.clone());
                 let after = LoadedFont::load(document, &candidate, "").ok()?;
                 (selects_the_same_glyphs(&shown, complete, &before, &after) == Some(true))
-                    .then_some(value)
+                    .then_some((value, after))
             })
             .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
+        if !mapped.contains(&id)
+            && let Some(map) = map_beside((document, target), dict, (&before, &after), &shown)
+        {
+            let stream_at = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
+            let line = format!(
+                "font object {} {} ({}): a ToUnicode map beside the encoding written, which names \
+                 characters the file does not state; of the {} codes shown, {} read as unknown \
+                 (U+FFFD) and the others as the file states them",
+                id.number,
+                id.generation,
+                super::to_unicode::unknown::font_name(document, dict, "no BaseFont"),
+                map.shown,
+                map.unknown,
+            );
+            found.said.insert(id, line);
+            found.to_unicode.insert(id, (stream_at, map.stream));
+        }
         found.at.insert(id, written);
     }
     Ok(found)

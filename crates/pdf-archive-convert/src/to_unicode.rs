@@ -84,6 +84,7 @@ use super::COMPRESSION_LEVEL;
 use super::decision::Because;
 use super::prepare::Spare;
 
+pub(super) mod beside_encoding;
 pub(super) mod by_code;
 mod placeholders;
 pub(super) mod unknown;

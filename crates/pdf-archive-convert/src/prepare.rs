@@ -626,8 +626,9 @@ pub(super) struct Prepared {
     /// document that asked for none.
     pub(super) preserved: Result<Composed, Because>,
     /// The forbidden annotations whose marks an appended page was to carry and none could be written
-    /// for, each with its zero-based page and the row that asked (ADRs 9871, 9946).
-    pub(super) unplaced_marks: BTreeMap<ObjectId, (usize, &'static str)>,
+    /// for, each with the zero-based page it is on, and the row that asked (ADRs 9871, 9946). Two
+    /// pages that list one annotation hold its marks each.
+    pub(super) unplaced_marks: BTreeMap<(ObjectId, usize), &'static str>,
     /// The parent tree's rebuilt keys and entries, or why none can be (`doc/adr/2674`).
     pub(super) parent_tree: Result<super::parent_tree::Rebuilt, Because>,
     /// What became of each embedded file the embedded-file requirements failed at, one entry per
@@ -3106,7 +3107,15 @@ impl Prepared {
                 });
             let standard_encodings = asked(wanted(Rewrite::StandardTrueTypeEncoding), || {
                 let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-                sites::standard_truetype_encodings(document, input, survey)
+                // A list cut short is refused by the rows that read it.
+                let mapped = unicode_fonts(input).unwrap_or_default();
+                sites::standard_truetype_encodings(
+                    document,
+                    input,
+                    survey,
+                    (plan.target, &mapped),
+                    &mut spare,
+                )
             });
             let standard_route = asked(wanted(Rewrite::StandardRouteNames), || {
                 let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
@@ -3154,6 +3163,18 @@ impl Prepared {
                     survey,
                     substitutes.as_ref().ok(),
                 )
+            });
+            // A font whose `cmap` is restated is written without the encoding, so nothing goes beside
+            // it.
+            let standard_encodings = standard_encodings.map(|encodings| {
+                let restated = cmap_restated.as_ref().ok();
+                encodings.beside_no_encoding_removed(|id| {
+                    restated.is_some_and(|restated| {
+                        restated.descriptors.contains_key(&id)
+                            && (wanted(Rewrite::TrueTypeCmapRestated)
+                                || restated.notdef_given.contains(&id))
+                    })
+                })
             });
             TrueTypeRoutes {
                 symbolic_encodings,
@@ -4040,6 +4061,11 @@ impl Prepared {
         // The maps a symbolic font's removed encoding is restated as (`doc/adr/4917`).
         if let Ok(sites) = &self.owed.symbolic_encodings {
             for (id, object) in sites.to_unicode.values() {
+                out.insert(*id, object.clone());
+            }
+        }
+        if let Ok(encodings) = &self.owed.standard_encodings {
+            for (id, object) in encodings.to_unicode.values() {
                 out.insert(*id, object.clone());
             }
         }
