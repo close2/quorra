@@ -1,0 +1,74 @@
+[
+ {
+  "id": "3387-C01",
+  "kind": "a certification taken out without a word",
+  "severity": "medium",
+  "principle": "ISO 32000-2 Table 263 (/DocMDP is \"An indirect reference to a signature dictionary\"); §7.3.10 (\"Any object in a PDF file may be labelled as an indirect object\"); §7.5.6; ADR 10466, Decision 1",
+  "summary": "The signs rest on the sentence \"An update that takes a certification out writes a catalog\", which is not so. The catalog names the signature by reference, so an update without /Prev that writes only the signature's object and the field's (or /Perms and /AcroForm where they are objects of their own) takes the certification out and leaves the catalog where it stood. Nothing is before that catalog but the header. If the update also holds 2 KiB or more after its first object, which the change to the page itself may be, the end of the signed revision is outside all three windows. The file is then taken for one of a single revision, its report is made at once and names no certification. No padding and no late catalog is needed, so this is not the case that the ADR's Consequences concede. Before the patch the report named this certification, where the update had its %%EOF.",
+  "code": "crates/pdf-signature/src/signature.rs:4489-4491 (the sentence), :4493-4521 (the three windows), :4397-4401 (no look without a sign)",
+  "source": "Read. sections is [U], so leads_to_an_earlier_revision is false; chain_cut and recovered_by_scan are false, since the trailer names no /Prev and the table is whole. permissions() finds no signature behind /DocMDP and signatures() none in the field, so is_signed is false too. Tried to refute by the current catalog: it still names /Perms /DocMDP and may have /SigFlags 3, and nothing asks either.",
+  "failing_test": "notes.rs, beside a_certification_behind_an_update_that_leads_back_to_nothing_is_reported: the signed document of that test; the update has no /Prev, its table lists objects 1 and 2 at their old offsets, and it writes 3 (the page, with 5 000 octets of text), then 4 (<< >>) and 5 (the field without /V). The report has to say \"a later revision took that signature out of the document\". By the code read it says nothing.",
+  "change": "Ask the catalog too, which costs no read of the file: a /Perms with /DocMDP or /UR3 that leads to no signature, or /SigFlags with bit 2 (Table 225's AppendOnly) in a document that names no signature, is a sign. Take a window before the objects that /Perms, /DocMDP, /AcroForm and the signature fields are, as for the catalog. Correct the sentence in the code and in ADR 10466.",
+  "fix_group": "G1-the-signs (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/pdf-signature/src/revision/declared.rs, doc/adr/10466, doc/adr/10467)"
+ },
+ {
+  "id": "3387-C02",
+  "kind": "work without a bound",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (\"Explicit memory and time budgets\"); ISO 32000-2 §7.3.10; ADR 10468",
+  "summary": "Products that the file chooses are left, though the ADR says that what fields share is asked once. (a) Each field filled in has every member of its /V array resolved by can_be_a_value, and its value compared whole with the signed one by same_value; both are outside filling.rs, keep nothing, and count no step. Fields that name one /V of 300 000 empty strings (under 1 MB) make 20 000 fields ask 6 000 million members. (b) A text is kept by its object's number alone. An option or a value written as a string inside a shared array has none, so where /I or /V stands in the field, each field that chooses option 0 of a shared /Opt decodes and digests that string again: 10 000 fields and one option of 1 MB are 10 GB, from a file of about 2 MB. (c) shown_otherwise decodes a button's /V again for each field that names it, and counts no step. The new tests count steps, so a_value_many_fields_share_is_read_once is green over (a), which its own file performs.",
+  "code": "crates/pdf-signature/src/revision.rs:2959-2968, :4503-4514, :4597-4623; crates/pdf-signature/src/revision/filling.rs:130 (text), :186-195 (kept only where /I and /V are both objects), :213, :375",
+  "source": "Read; the counts are arithmetic and nothing was timed. The comparison's allowance covers none of these. The report is made beside the window, and the confined worker's next exchange waits for it. (b) and (c) stood at the base in another form; (a) stood as it is.",
+  "failing_test": "what_a_change_costs.rs: (a) steps::step() in can_be_a_value for each member and in same_value for each entry; then the existing test turns red as it stands. (b) n fields with /Opt 6 0 R, /V (x) and /I [0] of their own, where object 6 is [[(x) (n times 4 096 octets)]]: the steps for 2n are at most 2.5 times those for n; today about 4 times. (c) n check boxes that name one /V string of n times 4 096 octets, with a steps() where it is decoded.",
+  "change": "Keep the answer of can_be_a_value and a digest of the value by the number of the object /V names, for each state. Keep a text by the shared array's number and the index where it has no number of its own. Keep a button's value as plain is kept.",
+  "fix_group": "G2-filling-in (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_a_change_costs.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, doc/adr/10468)"
+ },
+ {
+  "id": "3387-C03",
+  "kind": "a look not made where it costs nothing new",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.8.2.2.2; ADR 10466, Not chosen and Consequences",
+  "summary": "A signed document is looked through only where it shows a sign, like any other. The ADR's two reasons do not hold for it. Its report is always made beside the window, and its digests read every signed octet, so the look adds little. And where an honest signature stands in the file, the same hand could not \"write the document anew and leave no trace\", because that signature would no longer hold. With a certification by one person and an approval by another, the update of C01 is said as a change after the approval, but the certification and its level are named nowhere.",
+  "code": "crates/pdf-signature/src/signature.rs:4397 (passes_a_revision_by asked of every document); crates/viewer-core/src/viewer/navigation.rs:128 (a signed one is already beside)",
+  "source": "Read. The comparison with the approval's own revision still reports that a signature was undone, which is why this is low.",
+  "failing_test": "notes.rs: a certified document, an approval signature added with /Prev, then an update without /Prev that lists the old objects, keeps the approval, and writes the page (5 000 octets), then the certification's object and field empty. The report names the certification as taken out.",
+  "change": "Make the look, with its bound, for every document that names a signature; keep the signs for those that name none. Say so in ADR 10466.",
+  "fix_group": "G1-the-signs (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/pdf-signature/src/revision/declared.rs, doc/adr/10466, doc/adr/10467)"
+ },
+ {
+  "id": "3387-C04",
+  "kind": "a title that says what is not known",
+  "severity": "low",
+  "principle": "ADR 10466, Decision 3 (\"nothing says that the document was signed\"); CLAUDE.md principle 1",
+  "summary": "quorra's title says \"signatures not checked yet\" while the report of an unsigned document with any update is made. Such a document may be an ordinary file saved twice, and nobody signed it. The title is the window's name to an assistive technology. The same patch keeps the sentence in the report back because nothing says the document was signed; GTK, Qt, the C window and the confined windows say nothing either. The ADR states the title as a consequence and gives no reason for it.",
+  "code": "crates/viewer-ui/src/bin/quorra/app.rs:1898-1901; crates/viewer-core/src/viewer/anticipation.rs:65-68 (report_waits answers for both kinds of wait)",
+  "source": "Read. The confined windows take the wait from the sentence (viewer_host::status::still_checking), which is not said here. How long it shows depends on the file: a walk of the chain for a sound one, up to 256 MiB for a damaged one.",
+  "failing_test": "window/headless/signature_report.rs: an unsigned file with one update; after report::owed() the title does not contain CHECKING_SIGNATURES, and report_waits() is still true.",
+  "change": "Give the viewer a second question that is true for Report::Waiting alone and ask it for the title; report_waits stays for the hosts that answer in turns.",
+  "fix_group": "G3-the-title (crates/viewer-core/src/viewer/anticipation.rs, crates/viewer-ui/src/bin/quorra/app.rs, crates/viewer-ui/src/bin/quorra/window/headless/signature_report.rs)"
+ },
+ {
+  "id": "3387-C05",
+  "kind": "two readings of where a revision ends",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.5.5, §7.5.6; ADR 10467, Decision 1",
+  "summary": "ADR 10467 asks the marker of no revision, but revision_end still ends one at the first %%EOF after its startxref. For a revision of the chain without its own marker that is the end of the next one, so the prefix opened is the later state. usage_rights_signatures then misses a /UR3 that only the revision without a marker names, and the search for who declared an extension opens the state it came from again and ends as not followed.",
+  "code": "crates/pdf-signature/src/signature.rs:4815-4847, asked at :4767; crates/pdf-signature/src/revision/declared.rs:162",
+  "source": "Read; the same at the base. Every other place that asks for %%EOF asks it of a signed range, where §12.8.1 itself names the marker, or judges the file's conformity.",
+  "failing_test": "signature.rs: a file whose first revision names /UR3 and ends after its startxref line without %%EOF, and an update with /Prev whose catalog has no /Perms: usage_rights_signatures returns that signature. By the code read it returns none.",
+  "change": "End it by RevisionEnd::at after the section: the first startxref past it, its offset, and the marker where one follows before the next startxref.",
+  "fix_group": "G1-the-signs (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/pdf-signature/src/revision/declared.rs, doc/adr/10466, doc/adr/10467)"
+ },
+ {
+  "id": "3387-C06",
+  "kind": "a change no longer said",
+  "severity": "low",
+  "principle": "ISO 32000-2 Table 226 (/V is \"Optional; inheritable\"; a non-terminal field's /Kids are fields); ADR 10441",
+  "summary": "shown_otherwise asks only the kids without a /T. A check box that is a field of its own, and takes its /V from the field above, was asked before the patch when that value changed, as every kid was. Now it is passed over: the value above goes from Off to Yes, the box stays Off on the page, and nothing is said.",
+  "code": "crates/pdf-signature/src/revision/filling.rs:334-346 (widgets keeps no kid with a /T, and answers with the field itself, which has no /AS)",
+  "source": "Read against the function the patch replaces, which asked each kid with its inherited value. The field above is a field filled in: Table 226 lets it state /FT and /V.",
+  "failing_test": "what_an_added_object_needs.rs, beside the cases of shows_another_state: a field << /FT /Btn /T (a) /V /Off /Kids [k] >>, k with /T (b), /Parent, /AS /Off and an /AP /N with Yes and Off; an update writes the parent with /V /Yes. shows_another_state() is true. By the code read it is false.",
+  "change": "Take the kids with a /T that state no /V as well, each by its own number and once.",
+  "fix_group": "G2-filling-in (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_a_change_costs.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, doc/adr/10468)"
+ }
+]
