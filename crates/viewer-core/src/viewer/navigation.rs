@@ -115,14 +115,23 @@ impl Viewer {
     ///
     /// **A signed document's is not made here where the host makes it beside the document**
     /// ([`Self::reports_beside`]): until it lands, what is said is that the signatures are being
-    /// checked, once (ADR 10232).
+    /// checked, once (ADR 10232). Nor is that of one whose file holds an earlier revision, which may
+    /// name a signature that the document does not: it waits without a word, since nothing says that
+    /// it was signed (ADR 10466). Any other document's report reads nothing that grows with its file.
     pub(super) fn report_the_document(&mut self, events: &mut Vec<Event>) {
         let beside = self.reports_beside;
         let (Some(id), Some(open)) = (self.focused, self.focused_mut()) else {
             return;
         };
-        if beside && open.about.get().is_none() && open.is_signed() {
-            if std::mem::replace(&mut open.report, Report::Waiting) != Report::Waiting {
+        let waits = match () {
+            () if !beside || open.about.get().is_some() => None,
+            () if open.is_signed() => Some(Report::Waiting),
+            () if open.states_an_earlier_revision() => Some(Report::WaitingUntold),
+            () => None,
+        };
+        if let Some(waits) = waits {
+            let before = std::mem::replace(&mut open.report, waits);
+            if waits == Report::Waiting && before != Report::Waiting {
                 events.push(Event::Reported {
                     document: id,
                     page: None,
@@ -139,7 +148,7 @@ impl Viewer {
     /// window shows what is said as being about that one.
     pub(super) fn say_the_report_that_waited(&mut self, events: &mut Vec<Event>) {
         if let Some(open) = self.focused_mut()
-            && open.report == Report::Waiting
+            && open.report.waits()
             && open.about.get().is_some()
         {
             open.report = Report::Said;

@@ -33,6 +33,11 @@ impl Open {
         is_signed(&self.opened)
     }
 
+    /// Whether the document's report reads earlier revisions of its file, or looks for them.
+    pub(crate) fn states_an_earlier_revision(&self) -> bool {
+        pdf_signature::signature::states_an_earlier_revision(&self.opened)
+    }
+
     /// Whether the document holds a `PAdES` signature, §12.8.3.4.5's `ETSI.CAdES.detached`.
     ///
     /// The clause's steps are owed "when the user opens a signed document or requests
@@ -96,6 +101,7 @@ impl Open {
             // Of the file: what an import brought is no revision of it and is signed by nobody.
             crate::notes::about(
                 &self.opened,
+                &self.earlier,
                 trust,
                 &self.policy_copies,
                 &self.revocation_fetched,
@@ -122,9 +128,7 @@ impl Open {
 
     /// Whether the person waits for the report and nothing is making it.
     pub(crate) fn wants_its_report_made(&self) -> bool {
-        self.report == super::Report::Waiting
-            && self.about.get().is_none()
-            && !self.a_report_is_coming()
+        self.report.waits() && self.about.get().is_none() && !self.a_report_is_coming()
     }
 
     /// §12.4.2's label of page `index`, where the document states one.
@@ -161,6 +165,7 @@ impl Open {
             document: Arc::clone(&self.document),
             judging: (!unread).then(|| super::Judging {
                 opened: Arc::clone(&self.opened),
+                earlier: Arc::clone(&self.earlier),
                 trust: Arc::clone(trust),
                 copies: self.policy_copies.clone(),
                 fetched: self.revocation_fetched.clone(),

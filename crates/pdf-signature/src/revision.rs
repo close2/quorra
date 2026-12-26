@@ -1890,6 +1890,9 @@ struct Evidence<'a> {
     on_a_page: OnceCell<Option<BTreeSet<u32>>>,
     /// What is left to read of the arrays and contents the changed objects share.
     allowance: Allowance,
+    /// The fields of the signed revision, and those of the current one.
+    fields_before: filling::Fields<'a>,
+    fields_after: filling::Fields<'a>,
 }
 
 impl<'a> Evidence<'a> {
@@ -1932,6 +1935,8 @@ impl<'a> Evidence<'a> {
             templates: templates(signed, current),
             on_a_page: OnceCell::new(),
             allowance: Allowance::default(),
+            fields_before: filling::Fields::of(signed),
+            fields_after: filling::Fields::of(current),
         };
         if !touched.is_empty() {
             evidence.of_the_document = reach::still_reached(
@@ -3013,7 +3018,7 @@ impl Evidence<'_> {
         }
         let field = field_type(self.signed, was);
         let filling = filling::is_filling(
-            self.current,
+            self,
             field.as_deref().unwrap_or_default(),
             dict,
             moved.iter().map(Vec::as_slice),
@@ -3066,7 +3071,7 @@ impl Evidence<'_> {
         if (field.is_some() || field_type(self.current, dict).is_some())
             && (!moved.iter().all(is_the_widgets)
                 || moved.iter().any(|key| key == b"RV")
-                    && filling::says_another_text(self.current, dict))
+                    && self.fields_after.says_another_text(dict))
         {
             return Claim::NOT_PLACED;
         }

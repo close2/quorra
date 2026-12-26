@@ -11,8 +11,11 @@
 //!
 //! Nothing here is an error and nothing here stops a document opening.
 
+use std::sync::OnceLock;
+
 use pdf_signature::signature::{
-    PadesDeparture, PadesProfile, ReferenceDigest, SigningCertificateBinding,
+    EarlierSignatures, PadesDeparture, PadesProfile, ReferenceDigest, SigningCertificateBinding,
+    earlier_signatures,
 };
 use pdf_signature::verdict::{BestSignatureTime, Proof};
 use pdf_syntax::Document;
@@ -212,10 +215,50 @@ fn unbound_permissions_note(document: &Document) -> Option<String> {
     ))
 }
 
+/// That the file was read by scanning it, and how much of what its object streams hold that found.
+fn recovered_note(document: &Document) -> Option<String> {
+    if !document.was_recovered() {
+        return None;
+    }
+    // Worth saying: the file's own cross-reference table was unusable and the document was
+    // reconstructed by scanning. It may still be missing content.
+    //
+    // And where the file packs its objects into §7.5.7's streams, the rebuild has a second
+    // half whose result is not all-or-nothing: it enters what each stream's own header names
+    // and reports the streams it could not read. **A rebuild that recovered some of a file
+    // must not read like one that recovered all of it**, so the sentence carries both counts
+    // rather than stopping at the good news.
+    let recovered = document.compressed_objects_recovered();
+    let compressed = if recovered.is_empty() {
+        String::new()
+    } else if recovered.is_whole() {
+        format!(
+            ", including {} object(s) stored inside {} object stream(s) (§7.5.7)",
+            recovered.objects, recovered.read
+        )
+    } else {
+        format!(
+            ", including {} object(s) stored inside {} of its {} object streams (§7.5.7) — \
+             the other {} could not be read, so what they hold is missing from what you see",
+            recovered.objects,
+            recovered.read,
+            recovered.streams,
+            recovered
+                .unreadable
+                .saturating_add(recovered.beyond_the_budget),
+        )
+    };
+    Some(format!(
+        "this file's cross-reference table was broken and was rebuilt by scanning{compressed}"
+    ))
+}
+
 /// Everything worth saying about a document the moment it opens, with the copies of its
-/// signatures' policy documents a host has fetched so far.
+/// signatures' policy documents a host has fetched so far. `earlier` is asked of the file where
+/// nothing has asked it yet.
 pub(crate) fn about(
     document: &Document,
+    earlier: &OnceLock<EarlierSignatures>,
     trust: &crate::TrustPolicy,
     copies: &[FetchedCopy],
     fetched: &[FetchedRevocation],
@@ -223,40 +266,7 @@ pub(crate) fn about(
     let mut notes = Vec::new();
     let mut fetchable = Fetchable::default();
 
-    if document.was_recovered() {
-        // Worth saying: the file's own cross-reference table was unusable and the document was
-        // reconstructed by scanning. It may still be missing content.
-        //
-        // And where the file packs its objects into §7.5.7's streams, the rebuild has a second
-        // half whose result is not all-or-nothing: it enters what each stream's own header names
-        // and reports the streams it could not read. **A rebuild that recovered some of a file
-        // must not read like one that recovered all of it**, so the sentence carries both counts
-        // rather than stopping at the good news.
-        let recovered = document.compressed_objects_recovered();
-        let compressed = if recovered.is_empty() {
-            String::new()
-        } else if recovered.is_whole() {
-            format!(
-                ", including {} object(s) stored inside {} object stream(s) (§7.5.7)",
-                recovered.objects, recovered.read
-            )
-        } else {
-            format!(
-                ", including {} object(s) stored inside {} of its {} object streams (§7.5.7) — \
-                 the other {} could not be read, so what they hold is missing from what you see",
-                recovered.objects,
-                recovered.read,
-                recovered.streams,
-                recovered
-                    .unreadable
-                    .saturating_add(recovered.beyond_the_budget),
-            )
-        };
-        notes.push(format!(
-            "this file's cross-reference table was broken and was rebuilt by scanning{compressed}"
-        ));
-    }
-
+    notes.extend(recovered_note(document));
     notes.extend(cut_chain_note(document));
     notes.extend(unbound_permissions_note(document));
 
@@ -388,7 +398,15 @@ pub(crate) fn about(
     external_associated_files(document, &mut notes);
     xfa_form(document, &mut notes);
     tagged_structure(document, &mut notes);
-    signatures(document, trust, copies, fetched, &mut notes, &mut fetchable);
+    signatures(
+        document,
+        earlier,
+        trust,
+        copies,
+        fetched,
+        &mut notes,
+        &mut fetchable,
+    );
     fetchable.beside(notes)
 }
 
@@ -947,6 +965,32 @@ pub(crate) fn restricted(
         .collect()
 }
 
+/// Said where the search for signatures that later revisions took out ended at one of its bounds.
+const EARLIER_REVISIONS_NOT_WALKED: &str = "this file is longer, or holds more earlier \
+    revisions (§7.5.6) or more fields and signatures in them, than this program walks, so a \
+    signature a later revision took out may be missing from this report";
+
+/// What a later revision did to the signature's own dictionary: wrote it again with other words, or
+/// left the document without it.
+fn done_to_the_signature(is_rewritten: bool, is_taken_out: bool, notes: &mut Vec<String>) {
+    if is_rewritten {
+        notes.push(
+            "a later revision rewrote that signature's dictionary: what is said of it here — \
+             its signer, reason, time and transforms — is what the revision it signed states \
+             (§12.8.1), and the later copy is covered by no signature of its own"
+                .to_owned(),
+        );
+    }
+    if is_taken_out {
+        notes.push(
+            "a later revision took that signature out of the document: no field of the form \
+             names it now, and no entry of the permissions dictionary. The revision it signed \
+             is still in this file (§7.5.6), and it is compared with that"
+                .to_owned(),
+        );
+    }
+}
+
 /// §12.8's signatures: what this program can honestly say about one, given what a host supplied.
 ///
 /// **A signature asks three questions** (§12.8.1, ADR 0215). This program says who signed, why,
@@ -966,6 +1010,7 @@ pub(crate) fn restricted(
 /// the host that read the certificates can say.
 fn signatures(
     document: &Document,
+    earlier: &OnceLock<EarlierSignatures>,
     trust: &crate::TrustPolicy,
     copies: &[FetchedCopy],
     fetched: &[FetchedRevocation],
@@ -979,19 +1024,12 @@ fn signatures(
     let permissions = pdf_signature::signature::permissions(document);
     // Every revision's `/UR3`, read once: a usage rights signature an update dropped from `/Perms`
     // is still the signer's (ADR 4063).
-    let earlier = pdf_signature::signature::earlier_signatures(document);
-    let usage_rights = every_usage_rights_signature(&earlier, document);
-    let signatures = signatures_with(&permissions, &usage_rights, &earlier, document);
+    let earlier = earlier.get_or_init(|| earlier_signatures(document));
+    let usage_rights = every_usage_rights_signature(earlier, document);
+    let signatures = signatures_with(&permissions, &usage_rights, earlier, document);
     // Those of an earlier revision alone stand last.
     let named = signatures.len().saturating_sub(earlier.signatures.len());
-    if earlier.cut {
-        notes.push(
-            "this file holds more earlier revisions (§7.5.6), or more fields and signatures in them, \
-             than this program walks, so a signature a later revision took out may be missing from \
-             this report"
-                .to_owned(),
-        );
-    }
+    notes.extend(earlier.cut.then(|| EARLIER_REVISIONS_NOT_WALKED.to_owned()));
     if signatures.is_empty() {
         return;
     }
@@ -1074,22 +1112,7 @@ fn signatures(
         // again with another name, reason or time, and that copy nobody signed (ADR 9701).
         let stated = compared.stated.as_ref().unwrap_or(signature);
         about_one(stated, document, length, &asked, notes, fetchable);
-        if stated != signature {
-            notes.push(
-                "a later revision rewrote that signature's dictionary: what is said of it here — \
-                 its signer, reason, time and transforms — is what the revision it signed states \
-                 (§12.8.1), and the later copy is covered by no signature of its own"
-                    .to_owned(),
-            );
-        }
-        if index >= named {
-            notes.push(
-                "a later revision took that signature out of the document: no field of the form \
-                 names it now, and no entry of the permissions dictionary. The revision it signed \
-                 is still in this file (§7.5.6), and it is compared with that"
-                    .to_owned(),
-            );
-        }
+        done_to_the_signature(stated != signature, index >= named, notes);
         modifications(&compared, notes);
         merge_wanted(
             &mut fetchable.revocation,
@@ -1676,17 +1699,18 @@ fn authority_words(through: &pdf_signature::timestamp::Authority) -> String {
 /// file names nowhere stand last (ADR 10384).
 pub(crate) fn every_signature(
     permissions: &pdf_signature::signature::Permissions,
+    earlier: &OnceLock<EarlierSignatures>,
     document: &Document,
 ) -> Vec<pdf_signature::signature::Signature> {
-    let earlier = pdf_signature::signature::earlier_signatures(document);
-    let usage_rights = every_usage_rights_signature(&earlier, document);
-    signatures_with(permissions, &usage_rights, &earlier, document)
+    let earlier = earlier.get_or_init(|| earlier_signatures(document));
+    let usage_rights = every_usage_rights_signature(earlier, document);
+    signatures_with(permissions, &usage_rights, earlier, document)
 }
 
 /// Every revision's `/UR3` signature: those the cross-reference chain leads to, then those of `earlier`
 /// revisions it does not.
 fn every_usage_rights_signature(
-    earlier: &pdf_signature::signature::EarlierSignatures,
+    earlier: &EarlierSignatures,
     document: &Document,
 ) -> Vec<pdf_signature::signature::Signature> {
     let mut found = pdf_signature::signature::usage_rights_signatures(document);
@@ -1705,7 +1729,7 @@ fn every_usage_rights_signature(
 fn signatures_with(
     permissions: &pdf_signature::signature::Permissions,
     usage_rights: &[pdf_signature::signature::Signature],
-    earlier: &pdf_signature::signature::EarlierSignatures,
+    earlier: &EarlierSignatures,
     document: &Document,
 ) -> Vec<pdf_signature::signature::Signature> {
     let mut signatures = pdf_signature::signature::signatures(document);
@@ -3353,17 +3377,17 @@ fn ranked_by_level(
 fn admitted_besides(comparison: &pdf_signature::revision::Comparison) -> String {
     use pdf_signature::revision::Kind;
 
-    let mut said = comparison
+    let dates = comparison
         .kinds()
-        .iter()
-        .find(|(kind, _)| *kind == Kind::ModificationDate)
-        .map_or_else(String::new, |(_, objects)| {
-            format!(
-                ". {} of them only say when the document was last changed, which the table does not \
-                 name and this program admits, as a program that saves a permitted change writes it",
-                objects.count()
-            )
-        });
+        .into_iter()
+        .find(|(kind, _)| *kind == Kind::ModificationDate);
+    let mut said = dates.map_or_else(String::new, |(_, objects)| {
+        format!(
+            ". {} of them only say when the document was last changed, which the table does not \
+             name and this program admits, as a program that saves a permitted change writes it",
+            objects.count()
+        )
+    });
     if comparison.declares_an_extension() {
         said.push_str(
             ". The catalog also declares a developer extension beside the validation material, \
@@ -5241,8 +5265,10 @@ mod tests {
     /// [`super::about`] with no fetched policy copy, which is what every test but the ones about
     /// fetched copies asks.
     fn about(document: &Document, trust: &crate::TrustPolicy) -> super::About {
-        super::about(document, trust, &[], &[])
+        super::about(document, &OnceLock::new(), trust, &[], &[])
     }
+
+    use std::sync::OnceLock;
 
     use pdf_syntax::Document;
 
@@ -5698,33 +5724,10 @@ mod tests {
             "{said}"
         );
         let permissions = pdf_signature::signature::permissions(&document);
-        assert_eq!(super::every_signature(&permissions, &document).len(), 1);
-
-        // An update that states every object itself and leads back to nothing (§7.5.6 asks its
-        // trailer for `/Prev`): the signed revision is in the file all the same.
-        let unlinked = |last: &str| {
-            let mut bytes = signed_document(catalog, signature);
-            append_whole(
-                &mut bytes,
-                &[
-                    "<< /Type /Catalog /Pages 2 0 R >>",
-                    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
-                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>",
-                ],
-                last,
-            );
-            let document = Document::open(bytes).expect("a file read without its first revision");
-            about(&document, &crate::TrustPolicy::default())
-                .notes
-                .join("\n")
-        };
-        for last in ["", "/Prev 9999999"] {
-            let said = unlinked(last);
-            assert!(
-                said.contains("a later revision took that signature out of the document"),
-                "{last}: {said}"
-            );
-        }
+        assert_eq!(
+            super::every_signature(&permissions, &OnceLock::new(), &document).len(),
+            1
+        );
 
         // One the current file names is said once and not as taken out.
         let said = about(&certified, &crate::TrustPolicy::default())
@@ -5732,7 +5735,71 @@ mod tests {
             .join("\n");
         assert!(!said.contains("took that signature out"), "{said}");
         let permissions = pdf_signature::signature::permissions(&certified);
-        assert_eq!(super::every_signature(&permissions, &certified).len(), 1);
+        assert_eq!(
+            super::every_signature(&permissions, &OnceLock::new(), &certified).len(),
+            1
+        );
+    }
+
+    /// **An update that leads back to nothing hides a certification from the chain and not from the
+    /// report** (review 3382 C02, ADR 10467). §7.5.6 asks its trailer for `/Prev`; the signed revision
+    /// is in the file whatever it says, and whatever the update leaves out at its own end.
+    #[test]
+    fn a_certification_behind_an_update_that_leads_back_to_nothing_is_reported() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 1 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                       /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>";
+        let long = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Name ({}) >>",
+            " ".repeat(5000)
+        );
+        let short = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>";
+        // `more` in the trailer, `page` for the third object, `end` where the last line stood, and
+        // `before` in front of the header, from which every offset counts (§7.5.2).
+        let said = |more: &str, page: &str, end: &str, before: &str| {
+            let mut bytes = before.as_bytes().to_vec();
+            let mut file = signed_document(catalog, signature);
+            append_whole(
+                &mut file,
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                    page,
+                ],
+                more,
+            );
+            file.truncate(file.len().saturating_sub("\n%%EOF\n".len()));
+            bytes.append(&mut file);
+            bytes.extend_from_slice(end.as_bytes());
+            let document = Document::open(bytes).expect("a file read without its first revision");
+            assert!(!document.was_recovered(), "read by its own table");
+            assert!(pdf_signature::signature::states_an_earlier_revision(
+                &document
+            ));
+            about(&document, &crate::TrustPolicy::default())
+                .notes
+                .join("\n")
+        };
+        for (more, page, end, before) in [
+            ("", short, "\n%%EOF\n", ""),
+            ("/Prev 9999999", short, "\n%%EOF\n", ""),
+            ("", long.as_str(), "\n%%EOF\n", ""),
+            ("", short, "\n", ""),
+            ("", long.as_str(), "", ""),
+            ("", short, " % x\n%%EOF\n", ""),
+            ("", short, "\n%%EOF\n", "ten bytes\n"),
+            ("", short, "\n", "ten bytes\n"),
+        ] {
+            let said = said(more, page, end, before);
+            assert!(
+                said.contains("a later revision took that signature out of the document"),
+                "{more:?} {end:?} {before:?}: {said}"
+            );
+        }
     }
 
     /// **A listed signer's revocation is said with the route it was asked by** (ADR 4160): through
@@ -7058,7 +7125,7 @@ mod tests {
             octets: policy.clone().into_bytes(),
         }];
         let trust_sentence = |lists: Vec<(String, Vec<u8>)>| {
-            super::about(&document, &policy_of(lists), &copies, &[])
+            super::about(&document, &OnceLock::new(), &policy_of(lists), &copies, &[])
                 .notes
                 .into_iter()
                 .find(|note| note.contains("signing certificate trust condition"))

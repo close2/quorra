@@ -201,6 +201,7 @@ impl Viewer {
         }
         open.document = Arc::new(document);
         open.opened = Arc::clone(&open.document);
+        open.earlier = Arc::default();
         open.stood = None;
         open.restand();
         // What was read of the document before the credential is read again from the one it

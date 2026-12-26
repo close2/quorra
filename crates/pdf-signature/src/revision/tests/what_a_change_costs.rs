@@ -609,3 +609,110 @@ fn the_states_a_declaration_is_looked_for_in_are_bounded_by_their_sections() {
         "{kinds:?}"
     );
 }
+
+/// A list whose every item an update chose, its value in the opposite order.
+#[test]
+fn the_items_of_a_list_are_looked_for_once_each() {
+    grows_with_the_file("items chosen in a list", |count| {
+        let texts = |order: &mut dyn Iterator<Item = u32>| {
+            order.fold(String::new(), |mut out, index| {
+                let _ = write!(out, "(item {index}) ");
+                out
+            })
+        };
+        let list = format!(
+            "/FT /Ch /Ff 2097152 /T (a) /Rect [0 0 5 5] /Opt [{}]",
+            texts(&mut (0..count))
+        );
+        let indices = (0..count).fold(String::new(), |mut out, index| {
+            let _ = write!(out, "{index} ");
+            out
+        });
+        let now = format!(
+            "<< {list} /V [{}] /I [{indices}] >>",
+            texts(&mut (0..count).rev())
+        );
+        let catalog = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        let bytes = updated(
+            signed(&catalog, page, &[format!("<< {list} >>")]),
+            &[(6, now)],
+        );
+        let judgement = counted(bytes.clone()).1.against(Modification::FormFilling);
+        assert!(
+            matches!(judgement, Judgement::WithinWhatIsPermitted { .. }),
+            "{judgement:?}"
+        );
+        bytes
+    });
+}
+
+/// Fields that all name one value, one list of the items chosen and one of the options; and rich text
+/// fields that all name one value and one rich text of as many paragraphs.
+#[test]
+fn a_value_many_fields_share_is_read_once() {
+    for rich in [false, true] {
+        grows_with_the_file("fields sharing what they hold", |count| {
+            let field = if rich {
+                "/FT /Tx /Ff 33554432 /T (a) /Rect [0 0 5 5]"
+            } else {
+                "/FT /Ch /Ff 2097152 /T (a) /Rect [0 0 5 5] /Opt 6 0 R"
+            };
+            let items = |each: &dyn Fn(u32) -> String| (0..count).map(each).collect::<String>();
+            let options = format!("[{}]", items(&|index| format!("(item {index}) ")));
+            let catalog = CATALOG.replace("[5 0 R]", &format!("[5 0 R {}]", references(7, count)));
+            let mut extra = vec![options.clone()];
+            extra.extend((0..count).map(|_| format!("<< {field} >>")));
+            let (value, said) = if rich {
+                let words = items(&|index| format!("<p>{index}</p>"));
+                (
+                    format!("({})", items(&|index| index.to_string())),
+                    format!("(<body>{words}</body>)"),
+                )
+            } else {
+                (
+                    options,
+                    format!("[{}]", items(&|index| format!("{index} "))),
+                )
+            };
+            let (value_at, said_at) = (7 + count, 8 + count);
+            let mut objects = vec![(value_at, value), (said_at, said)];
+            let key = if rich { "RV" } else { "I" };
+            objects.extend((7..7 + count).map(|number| {
+                let filled = format!("<< {field} /V {value_at} 0 R /{key} {said_at} 0 R >>");
+                (number, filled)
+            }));
+            let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+            let bytes = updated(signed(&catalog, page, &extra), &objects);
+            let judgement = counted(bytes.clone()).1.against(Modification::FormFilling);
+            assert!(
+                matches!(judgement, Judgement::WithinWhatIsPermitted { .. }),
+                "{judgement:?}"
+            );
+            bytes
+        });
+    }
+}
+
+/// Check boxes an update filled in, all naming one `/Kids` array of as many widgets.
+#[test]
+fn a_kids_array_many_filled_buttons_share_is_read_once() {
+    grows_with_the_file("check boxes sharing their kids", |count| {
+        let field = "/FT /Btn /T (a) /Kids 6 0 R";
+        let catalog = CATALOG.replace(
+            "[5 0 R]",
+            &format!("[5 0 R {}]", references(7 + count, count)),
+        );
+        let mut extra = vec![format!("[{}]", references(7, count))];
+        extra.extend((0..count).map(|index| {
+            let parent = 7 + count + index;
+            format!("<< /Subtype /Widget /Rect [0 0 5 5] /AS /Off /Parent {parent} 0 R >>")
+        }));
+        extra.extend((0..count).map(|_| format!("<< {field} >>")));
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        let objects: Vec<(u32, String)> = (7 + count..7 + 2 * count)
+            .map(|number| (number, format!("<< {field} /V /Off >>")))
+            .collect();
+        updated(signed(&catalog, page, &extra), &objects)
+    });
+}

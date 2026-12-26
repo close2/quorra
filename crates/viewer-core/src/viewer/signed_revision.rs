@@ -23,10 +23,11 @@ use crate::{DocumentId, Event};
 
 /// The open document's signatures, in the order [`crate::Command::OpenSignedRevision`] counts
 /// them: the form's signature fields first, then a usage rights or certification signature
-/// §12.8.1 keeps only in the permissions dictionary — the list the signature notes are said from.
+/// §12.8.1 keeps only in the permissions dictionary — the list the signature notes are said from, and
+/// so of the file as it was opened.
 fn signatures(open: &Open) -> Vec<pdf_signature::signature::Signature> {
-    let permissions = pdf_signature::signature::permissions(&open.document);
-    crate::notes::every_signature(&permissions, &open.document)
+    let permissions = pdf_signature::signature::permissions(&open.opened);
+    crate::notes::every_signature(&permissions, &open.earlier, &open.opened)
 }
 
 /// One sentence naming signature `index` (counted from zero): its place, and `/Name` and `/M`
