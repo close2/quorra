@@ -419,9 +419,9 @@ document unless `--document-memo <MiB>` says otherwise; `--document-memo 0` keep
 host short of memory, and draws the same pages more slowly (`doc/questions/A1283`, ADR 4171). Every
 window reads the word, and the C ABI states it with `QUORRA_READER_DOCUMENT_MEMO` or
 `quorra_document_memo`. The same figure bounds the two pages a document keeps read off the screen —
-the page just left, so that a turn back finds it read, and the next page, which `quorra` reads on a
-thread of its own once the page in front is up and the window is idle, and drops at the next key
-or pointer (`doc/questions/A1203`, ADRs 4227 and 4228); `0` turns those off too.
+the page just left, so that a turn back finds it read, and the next page, read on a thread of its own
+once the page in front is up and the window is idle or being scrolled, and dropped at an edit or a jump
+elsewhere (`doc/questions/A1203` and `A2806`, ADRs 4227, 4228 and 10246); `0` turns those off too.
 
 **A document's scripts run at the reader's level**, `--scripts off|ask|warn|on`, read by the same
 `ReaderWords` and set again from the third group of every window's restrictions menu (ADR 1616):

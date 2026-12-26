@@ -265,7 +265,6 @@ pub fn serve() -> Result<(), std::io::Error> {
     let mut marks = protocol::Marks::default();
     let mut preparing = Preparing::default();
     let mut turning = Turning::default();
-    let mut reading_ahead = ReadingAhead::default();
 
     while let Some(incoming) = read_frame(&mut input, limits.message_budget)? {
         // Header and payload in two calls rather than one concatenated buffer: a raster is 4.1 MB
@@ -285,7 +284,7 @@ pub fn serve() -> Result<(), std::io::Error> {
                 } => {
                     // A read ahead that has ended is taken in before the frame is answered, so the
                     // turn that comes next finds its page read (ADR 4244).
-                    reading_ahead.look(&mut viewer);
+                    turning.reading.look(&mut viewer);
                     if kind != protocol::FRAME_ANTICIPATE {
                         preparing.not_anticipated(&viewer);
                     }
@@ -293,19 +292,29 @@ pub fn serve() -> Result<(), std::io::Error> {
                         protocol::FRAME_ANTICIPATE => {
                             progress.watch(|| events_frame(&preparing.anticipate(&mut viewer)))
                         }
-                        protocol::FRAME_READ_AHEAD => reading_ahead.start(&mut viewer),
+                        protocol::FRAME_READ_AHEAD => {
+                            let stands = turning.reading.rested(&mut viewer);
+                            (
+                                protocol::FRAME_READ_AHEAD,
+                                protocol::encode_ahead_state(stands),
+                            )
+                        }
                         protocol::FRAME_CANCEL_READ_AHEAD => {
                             viewer.cancel_read_ahead();
                             events_frame(&[])
                         }
-                        _ => progress.watch(|| {
-                            answer(
-                                &mut viewer,
-                                &mut rasterizer,
-                                (&mut marks, &mut preparing, &mut turning),
-                                (kind, payload, descriptors),
-                            )
-                        }),
+                        _ => {
+                            let answered = progress.watch(|| {
+                                answer(
+                                    &mut viewer,
+                                    &mut rasterizer,
+                                    (&mut marks, &mut preparing, &mut turning),
+                                    (kind, payload, descriptors),
+                                )
+                            });
+                            turning.reading.scrolled(&mut viewer);
+                            answered
+                        }
                     }
                 }
                 Incoming::NoRoom { length } => refuse(&unaffordable(length, &limits)),
@@ -536,6 +545,8 @@ fn perform(
         // handled whole, as it always was.
         let events: Vec<Event> = if matches!(command, Command::GoTo(_)) {
             turning.turn(viewer, rasterizer, command)
+        } else if turning.reading.thread.is_some() {
+            turning.beside_a_read(viewer, rasterizer, command)
         } else {
             viewer.handle(command).collect()
         };
@@ -738,6 +749,8 @@ struct Turning {
     places_windows: bool,
     /// The page drawn while it was read, with the hand-over that names the list it was drawn from.
     drawn: Option<(pdf_model::progress::Parts, render_cpu::Underway)>,
+    /// The page read ahead of the reader, which a turn or a scroll may come to before it is read.
+    reading: ReadingAhead,
 }
 
 impl Turning {
@@ -791,6 +804,10 @@ impl Turning {
             return viewer.handle(command).collect();
         };
         let mut events: Vec<Event> = viewer.handle_unread(command).collect();
+        if self.arrived(viewer, rasterizer, (viewport, scale), &mut events) {
+            events.extend(viewer.read_the_rest());
+            return events;
+        }
         let read_and_drawn = viewer.anticipating().map(|anticipating| {
             let parts = pdf_model::progress::Parts::new();
             // A page past the bound is not drawn here at all, while it is read or after: its marks
@@ -799,24 +816,8 @@ impl Turning {
                 .foresee(viewport, scale)
                 .map(|foreseen| foreseen.target)
                 .filter(|target| !past_the_bound(*target));
-            let (read, drawn) = std::thread::scope(|scope| {
-                let handing = &parts;
-                // The pool's own stack: the drawer draws what a strip draws. Unnamed, because
-                // naming a thread is a `prctl` the filter kills this process for, which
-                // `tests/confined.rs`'s page turn found. A spawn this process is refused is a
-                // turn drawn whole, as it was before there was a drawer.
-                let drawer = target.and_then(|target| {
-                    std::thread::Builder::new()
-                        .stack_size(RASTERISING_STACK)
-                        .spawn_scoped(scope, move || draw_beside(rasterizer, target, handing))
-                        .ok()
-                });
-                let read = anticipating.reader().read(&parts);
-                let drawn = drawer.and_then(|drawer| match drawer.join() {
-                    Ok(drawn) => drawn,
-                    Err(panic) => std::panic::resume_unwind(panic),
-                });
-                (read, drawn)
+            let (read, drawn) = drawn_beside(rasterizer, target, &parts, || {
+                anticipating.reader().read(&parts)
             });
             (read, parts, drawn)
         });
@@ -831,6 +832,60 @@ impl Turning {
         events
     }
 
+    /// Handles a command that is no page turn while a page is read ahead, answering what
+    /// [`Viewer::handle`] would have: where a scroll comes to that page first, its read is waited for
+    /// rather than begun again (`doc/questions/A2806`, ADR 10247).
+    fn beside_a_read(
+        &mut self,
+        viewer: &mut Viewer,
+        rasterizer: &CpuRasterizer,
+        command: Command,
+    ) -> Vec<Event> {
+        let Some(window) = self
+            .viewport
+            .filter(|&((width, height), _)| width > 0 && height > 0)
+        else {
+            return viewer.handle(command).collect();
+        };
+        let mut events: Vec<Event> = viewer.handle_unread(command).collect();
+        self.arrived(viewer, rasterizer, window, &mut events);
+        events.extend(viewer.read_the_rest());
+        events
+    }
+
+    /// Takes in the read ahead whose page is on the screen now, waiting for its end with the page
+    /// drawn beside it as [`Self::turn`] draws one, and says whether there was one.
+    fn arrived(
+        &mut self,
+        viewer: &mut Viewer,
+        rasterizer: &CpuRasterizer,
+        (viewport, scale): ((u32, u32), f32),
+        events: &mut Vec<Event>,
+    ) -> bool {
+        // Asked first: with no thread to wait for, the core keeps the page for the read made here.
+        if self.reading.thread.is_none() {
+            return false;
+        }
+        let Some(arrived) = viewer.read_ahead_arrived(viewport, scale) else {
+            return false;
+        };
+        let Some(thread) = self.reading.thread.take() else {
+            return false;
+        };
+        let parts = arrived.parts;
+        let target = arrived
+            .foreseen
+            .map(|foreseen| foreseen.target)
+            .filter(|target| !past_the_bound(*target));
+        let (read, drawn) = drawn_beside(rasterizer, target, &parts, || thread.join());
+        match read {
+            Ok(read) => events.extend(viewer.anticipated(read.arrived(), Some(&parts))),
+            Err(panic) => std::panic::resume_unwind(panic),
+        }
+        self.drawn = drawn.map(|underway| (parts, underway));
+        true
+    }
+
     /// The page drawn while it was read, for the request that asks for its list at the target it
     /// was drawn at — and nothing for any other, after which a request for that list at another
     /// target has made the drawing a picture of nothing anybody will ask for.
@@ -843,6 +898,34 @@ impl Turning {
         let (_, underway) = self.drawn.take()?;
         matches.then_some(underway)
     }
+}
+
+/// What `read` answers, run on this thread, and the page drawn from `parts` on a thread beside it —
+/// `None` where there is no `target` to draw at.
+fn drawn_beside<T>(
+    rasterizer: &CpuRasterizer,
+    target: Option<pdf_render::TargetSpec>,
+    parts: &pdf_model::progress::Parts,
+    read: impl FnOnce() -> T,
+) -> (T, Option<render_cpu::Underway>) {
+    std::thread::scope(|scope| {
+        // The pool's own stack: the drawer draws what a strip draws. Unnamed, because naming a
+        // thread is a `prctl` the filter kills this process for, which `tests/confined.rs`'s page
+        // turn found. A spawn this process is refused is a turn drawn whole, as it was before there
+        // was a drawer.
+        let drawer = target.and_then(|target| {
+            std::thread::Builder::new()
+                .stack_size(RASTERISING_STACK)
+                .spawn_scoped(scope, move || draw_beside(rasterizer, target, parts))
+                .ok()
+        });
+        let read = read();
+        let drawn = drawer.and_then(|drawer| match drawer.join() {
+            Ok(drawn) => drawn,
+            Err(panic) => std::panic::resume_unwind(panic),
+        });
+        (read, drawn)
+    })
 }
 
 /// The drawer's side of [`Turning::turn`]: every part the read hands over, drawn into one target as
@@ -1096,13 +1179,17 @@ fn events_frame(events: &[Event]) -> (u8, Vec<u8>) {
     }
 }
 
-/// The page after the screen's, read on a thread of this process while the host's loop rests
-/// (`doc/questions/A1203`, ADRs 4227 and 4244).
+/// The page the reader comes to next, read on a thread of this process while the host's loop rests
+/// and while it scrolls (`doc/questions/A1203` and `A2806`, ADRs 4227, 4244 and 10246).
 ///
 /// **The worker is the host of this core**, so the read ahead is its to run, on a thread as
 /// `quorra` runs it: the host says when it rests ([`protocol::FRAME_READ_AHEAD`]), and the read is
-/// taken in at the next frame of any kind that finds it ended. A command that comes first cancels
-/// it in [`Viewer::handle`], and its result is dropped when it is taken in. The thread reads
+/// taken in at the next frame of any kind that finds it ended. **While a scroll goes on the host
+/// never rests**, so this process begins the next read itself once a scroll has been answered, from
+/// the first time the host said it rested: a host that never says so is read nothing ahead. A
+/// command that no longer wants the page cancels it in [`Viewer::handle`], and its result is dropped
+/// when it is taken in; one that comes to the page first waits for it ([`Turning::arrived`]). The
+/// thread reads
 /// under no [`pdf_model::progress::Progress`]: a reading relayed from it would arrive inside
 /// whatever exchange the host is in, as a figure for a page nobody asked for.
 ///
@@ -1114,6 +1201,8 @@ fn events_frame(events: &[Event]) -> (u8, Vec<u8>) {
 struct ReadingAhead {
     /// The thread reading, until a frame finds it ended.
     thread: Option<std::thread::JoinHandle<viewer_core::AheadRead>>,
+    /// Whether the host has said that its loop rests, which it does once its first frame is up.
+    has_rested: bool,
 }
 
 impl ReadingAhead {
@@ -1127,10 +1216,23 @@ impl ReadingAhead {
         }
     }
 
-    /// Starts the next read where nothing is out and the core hands one out; answers the frame
-    /// with where the read ahead stands.
-    fn start(&mut self, viewer: &mut Viewer) -> (u8, Vec<u8>) {
-        let ahead = if self.thread.is_some() {
+    /// The host's loop rests: answers with where the read ahead stands.
+    fn rested(&mut self, viewer: &mut Viewer) -> crate::Ahead {
+        self.has_rested = true;
+        self.start(viewer)
+    }
+
+    /// A command was answered: where it left the view scrolling, the next read begins beside the
+    /// scroll.
+    fn scrolled(&mut self, viewer: &mut Viewer) {
+        if self.has_rested && viewer.is_scrolling() {
+            self.start(viewer);
+        }
+    }
+
+    /// Starts the next read where nothing is out and the core hands one out.
+    fn start(&mut self, viewer: &mut Viewer) -> crate::Ahead {
+        if self.thread.is_some() {
             crate::Ahead::Reading
         } else if let Some(ahead) = viewer.read_ahead() {
             // Unnamed: naming a thread is a `prctl` the confinement forbids, and the worker dies
@@ -1143,17 +1245,13 @@ impl ReadingAhead {
                     self.thread = Some(thread);
                     crate::Ahead::Started
                 }
-                // No thread for it: the read handed out stays out until the next command
-                // cancels it, and the turn reads its page as a turn always did.
+                // No thread for it: the read handed out stays out until the core no longer wants
+                // it, and the turn reads its page as a turn always did.
                 Err(_) => crate::Ahead::Nothing,
             }
         } else {
             crate::Ahead::Nothing
-        };
-        (
-            protocol::FRAME_READ_AHEAD,
-            protocol::encode_ahead_state(ahead),
-        )
+        }
     }
 }
 
@@ -1622,8 +1720,22 @@ mod tests {
     /// drawing is held for the one request it can become (ADR 1871).
     #[test]
     fn a_turn_drawn_while_it_is_read_is_the_page_drawn_whole() {
+        a_turn_to_page_two(false);
+    }
+
+    /// The same where page two is being read ahead when the turn comes: the turn waits for that
+    /// read, draws the page beside what is left of it, and answers with the same page
+    /// (`doc/questions/A2806`, ADR 10247). The read is held back until the turn waits.
+    #[test]
+    fn a_turn_onto_the_page_being_read_ahead_is_the_page_drawn_whole() {
+        a_turn_to_page_two(true);
+    }
+
+    /// Turns to page two, read ahead or not, and judges what comes of it against the page read and
+    /// drawn whole.
+    fn a_turn_to_page_two(read_ahead: bool) {
         use pdf_render::Rasterizer as _;
-        use viewer_core::{Command, DocumentId, Event, PageTarget, Viewer};
+        use viewer_core::{Command, DocumentId, Event, PageTarget, Rendered, Viewer};
 
         let mut viewer = Viewer::new(0, 0, 1.0);
         let mut turning = super::Turning::default();
@@ -1641,10 +1753,27 @@ mod tests {
             },
         ] {
             turning.told(&command);
-            viewer.handle(command).for_each(drop);
+            let mut owed: Vec<Event> = viewer.handle(command).collect();
+            while let Some(event) = owed.pop() {
+                if let Event::NeedsRender(request) = event {
+                    owed.extend(viewer.handle(Command::RenderReady {
+                        token: request.token,
+                        rendered: Rendered::Presented,
+                    }));
+                }
+            }
+        }
+        if read_ahead {
+            let ahead = viewer.read_ahead().expect("page two");
+            turning.reading.thread = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                assert!(!ahead.cancelled(), "the turn begins the page again");
+                ahead.read()
+            }));
         }
         let mut rasterizer = render_cpu::CpuRasterizer::new();
         let events = turning.turn(&mut viewer, &rasterizer, Command::GoTo(PageTarget::Next));
+        assert!(turning.reading.thread.is_none(), "no read is left out");
         let requests: Vec<_> = events
             .into_iter()
             .filter_map(|event| match event {

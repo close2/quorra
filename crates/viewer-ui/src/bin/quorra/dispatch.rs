@@ -61,6 +61,29 @@ impl App {
             events.extend(self.viewer.read_the_rest());
             return events;
         }
+        // The page this came to may be the one being read ahead: its read goes on, as the read the
+        // screen waits for (ADR 10247).
+        if self.reading_ahead.is_some()
+            && let Some(arrived) = self
+                .viewer
+                .read_ahead_arrived(window.viewport(), window.scale)
+            && let Some(reading) = self.reading_ahead.take()
+        {
+            self.trace.say(
+                Topic::Frames,
+                format_args!(
+                    "page {} reached {:?} into its read ahead",
+                    arrived.page.saturating_add(1),
+                    reading.since()
+                ),
+            );
+            let ahead = crate::drawing_ahead();
+            ahead.window_is(window);
+            let wake = self.when_a_read_ends();
+            self.turning = Some(ahead.take_over(reading, arrived, wake));
+            self.moved_beside_the_read = uncovering || !turned;
+            return events;
+        }
         let read_out = self.viewer.read_out(window.viewport(), window.scale);
         if read_out.is_none() && !turned {
             events.extend(self.viewer.read_the_rest());
@@ -96,12 +119,19 @@ impl App {
     /// Runs `read_out` on a thread of its own, the page drawn beside it in `ahead`, whose end wakes
     /// the loop.
     fn hand_out(&mut self, ahead: viewer_host::Ahead, read_out: viewer_core::ReadOut) {
+        let wake = self.when_a_read_ends();
+        self.turning = Some(ahead.read_out(read_out, wake));
+    }
+
+    /// What a reading thread does when its read ends: wakes this loop, where it still runs.
+    fn when_a_read_ends(&self) -> impl FnOnce() + Send + 'static {
         let waker = self.waker.clone();
-        self.turning = Some(ahead.read_out(read_out, move || {
+        move || {
             if let Some(waker) = waker {
+                // A loop that has already exited has no read left to take in.
                 let _ = waker.send_event(());
             }
-        }));
+        }
     }
 
     /// Takes in a turn's read once it has ended — [`Self::turn`]'s second half — answers what it
@@ -236,73 +266,57 @@ impl App {
                 ))
     }
 
-    /// Reads the page after this one on a thread of its own while the window rests, and takes in
-    /// what an earlier read read (`doc/questions/A1203`, ADR 4227).
+    /// Reads the page the reader comes to next on a thread of its own, and takes in what an earlier
+    /// read read (`doc/questions/A1203` and `A2806`, ADRs 4227 and 10246).
     ///
-    /// Called where the loop is about to wait with nothing owed. The core hands a read out only
-    /// once every page on the screen has gone up ([`viewer_core::Viewer::read_ahead`]), and this
-    /// asks once per frame presented, so a read a command cancelled — any command cancels it — is
-    /// not started again until the next frame is up; a read kept lets the next one start, which
-    /// under a two-page arrangement is the next spread's second page. The thread wakes the loop when it ends, and
-    /// the next rest takes the read in; a read cancelled meanwhile is dropped by the core.
-    pub(crate) fn read_ahead_while_idle(&mut self) {
-        if let Some((page, reading)) = self
-            .reading_ahead
-            .take_if(|(_, reading)| reading.is_finished())
-        {
-            if let Ok(read) = reading.join() {
-                let kept = self.viewer.read_ahead_done(read);
-                // A page kept leaves the frame's one read spent on something, so the next
-                // spread's second page may follow it at once (ADR 4245).
-                if kept {
-                    self.read_ahead_at = None;
-                }
-                self.trace.say(
-                    Topic::Frames,
-                    format_args!(
-                        "page {} read ahead, {}",
-                        page.saturating_add(1),
-                        if kept { "kept" } else { "dropped" }
-                    ),
-                );
-            } else {
-                // Said in the terminal this program prints to, as the other hosts' windows say it
-                // (review 2470-V13, ADR 8634); only an unwinding build reaches this arm.
-                self.trace.say(
-                    Topic::Frames,
-                    format_args!("the read ahead's thread panicked; nothing is kept of it"),
-                );
-                println!("note: {}", viewer_host::loading::read_ahead_stopped(page));
-            }
-        }
-        if self.reading_ahead.is_some()
-            || self.turning.is_some()
-            || self.read_ahead_at == Some(self.presents)
-        {
+    /// Called where the loop is about to wait with nothing owed, and after each turn of the loop
+    /// while a scroll moves the view. The core hands a read out only once every page on the screen
+    /// has gone up, and one it cancelled or kept lets the next start at once
+    /// ([`viewer_core::Viewer::read_ahead`]); this window starts it once the thread before it has
+    /// ended, so that there is one. The thread wakes the loop when it ends.
+    pub(crate) fn read_ahead(&mut self) {
+        self.take_the_read_ahead();
+        if self.reading_ahead.is_some() || self.turning.is_some() {
             return;
         }
-        let Some(read_ahead) = self.viewer.read_ahead() else {
+        let Some(ahead) = self.viewer.read_ahead() else {
             return;
         };
-        self.read_ahead_at = Some(self.presents);
-        let waker = self.waker.clone();
-        let page = read_ahead.page();
-        let spawned = std::thread::Builder::new()
-            .name("read-ahead".to_owned())
-            .spawn(move || {
-                let read = read_ahead.read();
-                if let Some(waker) = waker {
-                    // A loop that has already exited has no read left to take in.
-                    let _ = waker.send_event(());
-                }
-                read
-            });
-        match spawned {
-            Ok(reading) => self.reading_ahead = Some((page, reading)),
+        match viewer_host::loading::ReadingAhead::spawn(ahead, self.when_a_read_ends()) {
+            Ok(reading) => self.reading_ahead = Some(reading),
             Err(error) => self.trace.say(
                 Topic::Frames,
                 format_args!("no thread to read the next page ahead on: {error}"),
             ),
+        }
+    }
+
+    /// Takes in the read ahead where it has ended; one cancelled meanwhile is dropped by the core.
+    fn take_the_read_ahead(&mut self) {
+        let Some(reading) = self
+            .reading_ahead
+            .take_if(|reading| viewer_host::loading::ReadingAhead::ended(reading))
+        else {
+            return;
+        };
+        let (page, read) = (reading.page(), reading.since());
+        let kept = reading.land(&mut self.viewer);
+        self.trace.say(
+            Topic::Frames,
+            format_args!(
+                "page {} read ahead in {read:?}, {}",
+                page.saturating_add(1),
+                match kept {
+                    Some(true) => "kept",
+                    Some(false) => "dropped",
+                    None => "its thread panicked; nothing is kept of it",
+                }
+            ),
+        );
+        if kept.is_none() {
+            // Said in the terminal this program prints to, as the other hosts' windows say it
+            // (review 2470-V13, ADR 8634); only an unwinding build reaches this arm.
+            println!("note: {}", viewer_host::loading::read_ahead_stopped(page));
         }
     }
 
@@ -480,6 +494,9 @@ impl App {
                 command.bare(),
                 Command::Supply { .. } | Command::SupplyFor { .. }
             );
+            // A read ahead that has ended is taken in first, so that a command that comes to its page
+            // finds it read (ADR 10247).
+            self.take_the_read_ahead();
             // While a read is out no second one is handed out, so what comes past the test above
             // is handled whole and what it uncovers waits for `Self::take_the_turn`.
             self.moved_beside_the_read |= out && viewer_host::loading::uncovers(&command);

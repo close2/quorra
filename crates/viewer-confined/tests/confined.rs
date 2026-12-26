@@ -3664,6 +3664,61 @@ fn the_worker_reads_the_next_page_ahead_and_keeps_it() {
     confined.cancel_read_ahead().expect("a cancel crosses");
 }
 
+/// **While a scroll goes on the worker begins the next read itself**, because its host is never at
+/// rest then (`doc/questions/A2806`, ADR 10246): once a scroll has uncovered page two, page three is
+/// being read, or is kept, when the host next asks. Before the host has said once that it rests,
+/// nothing is: it says so when its first frame is up. The scroll comes to page two whether or not
+/// its read has ended, and shows it either way (ADR 10247).
+#[test]
+fn the_worker_reads_ahead_of_a_scroll_whose_host_never_rests() {
+    use viewer_confined::Ahead;
+
+    let scrolled_onto_page_two = |confined: &mut Confined| {
+        let mut turned = false;
+        for _ in 0..40 {
+            let events = confined
+                .handle(&Command::Scroll { dx: 0.0, dy: 60.0 })
+                .expect("a scroll crosses");
+            turned |= events
+                .iter()
+                .any(|event| matches!(event, Event::PageChanged { index: 1, .. }));
+            if turned {
+                break;
+            }
+        }
+        assert!(turned, "the scroll came to page two");
+    };
+    let column = || {
+        let (mut confined, _events) = opened();
+        confined
+            .handle(&Command::Layout(
+                pdf_model::viewer_preferences::PageLayout::OneColumn,
+            ))
+            .expect("a layout crosses");
+        confined
+    };
+
+    let mut untold = column();
+    scrolled_onto_page_two(&mut untold);
+    assert_eq!(
+        untold.read_ahead().expect("a read ahead crosses"),
+        Ahead::Started,
+        "a host that never said it rested is read something ahead"
+    );
+
+    let mut confined = column();
+    assert_eq!(
+        confined.read_ahead().expect("a read ahead crosses"),
+        Ahead::Started
+    );
+    scrolled_onto_page_two(&mut confined);
+    assert_ne!(
+        confined.read_ahead().expect("a read ahead crosses"),
+        Ahead::Started,
+        "nothing was read beside the scroll"
+    );
+}
+
 /// Two pages, the second showing text in a face it does not embed and page one does not name, so
 /// that reading page two ahead wants a face from the host.
 fn a_second_page_wanting_a_face() -> Vec<u8> {

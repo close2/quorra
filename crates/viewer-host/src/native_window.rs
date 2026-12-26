@@ -414,15 +414,9 @@ pub struct WindowState {
     /// What waited behind a read that has been taken in, to be carried out by the next
     /// [`NativeWindow::drain`], each once its turn comes ([`NativeWindow::next_command`]).
     pub due: VecDeque<Behind>,
-    /// The page after the screen's, read on a thread of its own while the window rests, until the
-    /// window takes it in (`doc/questions/A1203`, ADR 4243).
+    /// The page the reader comes to next, read on a thread of its own while the window rests or
+    /// scrolls, until the window takes it in (`doc/questions/A1203`, ADRs 4243 and 10246).
     pub reading_ahead: Option<crate::loading::ReadingAhead>,
-    /// How many frames the window has answered the viewer for: the count a read ahead is asked
-    /// once per value of, so that a read input cancelled is not started again before the next
-    /// frame goes up (ADR 4243).
-    pub frames_answered: u64,
-    /// [`Self::frames_answered`] when a read ahead was last handed out.
-    pub read_ahead_at: Option<u64>,
     /// The latest viewport the window was given while the document was still opening, which the
     /// join tells the core rather than the first one.
     pub awaiting: Option<Command>,
@@ -626,8 +620,6 @@ impl WindowState {
             behind_the_turn: VecDeque::new(),
             due: VecDeque::new(),
             reading_ahead: None,
-            frames_answered: 0,
-            read_ahead_at: None,
             awaiting: None,
             sized: false,
             presented: false,
@@ -2050,8 +2042,6 @@ pub trait NativeWindow {
                 token: finished.request.token,
                 rendered,
             });
-            let state = self.state_mut();
-            state.frames_answered = state.frames_answered.wrapping_add(1);
             self.answered(&finished.request, queue);
         }
         self.take_the_windows(queue);
@@ -2853,6 +2843,9 @@ pub trait NativeWindow {
         if matches!(command, Command::Zoom { .. }) {
             self.hold_the_pictures();
         }
+        // A read ahead that has ended is taken in first, so that a command that comes to its page
+        // finds it read (ADR 10247).
+        self.land_the_read_ahead();
         // While a read is out no second one is handed out, so what comes past the test above is
         // handled whole and what it uncovers waits for `Self::take_the_turn`.
         let events = if !out && crate::loading::may_turn(&command) {
@@ -2898,7 +2891,27 @@ pub trait NativeWindow {
             return events;
         }
         let (viewport, scale) = (window.viewport(), window.scale);
-        let read_out = self.state_mut().viewer.read_out(viewport, scale);
+        // The page this came to may be the one being read ahead: its read goes on, as the read the
+        // screen waits for (ADR 10247).
+        let state = self.state_mut();
+        if state.reading_ahead.is_some()
+            && let Some(arrived) = state.viewer.read_ahead_arrived(viewport, scale)
+            && let Some(reading) = state.reading_ahead.take()
+        {
+            state.trace.say(
+                Topic::Frames,
+                format_args!(
+                    "page {} reached {:?} into its read ahead",
+                    arrived.page.saturating_add(1),
+                    reading.since()
+                ),
+            );
+            let ahead = crate::Ahead::page_sized();
+            ahead.window_is(window);
+            state.turning = Some(ahead.take_over(reading, arrived, || ()));
+            return events;
+        }
+        let read_out = state.viewer.read_out(viewport, scale);
         if read_out.is_none() && !turned {
             events.extend(self.state_mut().viewer.read_the_rest());
             return events;
@@ -2924,26 +2937,22 @@ pub trait NativeWindow {
         events
     }
 
-    /// Reads the page after the screen's on a thread of its own while the window rests, the way
-    /// `quorra`'s loop does where it is about to wait with nothing owed (`doc/questions/A1203`,
-    /// ADRs 4227 and 4243).
+    /// Reads the page the reader comes to next on a thread of its own, the way `quorra`'s loop does
+    /// (`doc/questions/A1203` and `A2806`, ADRs 4227, 4243 and 10246).
     ///
     /// **Called by the toolkit once its pump has run dry and the window is repainted** — GTK's
     /// `pump` and Qt's `drain` after their refresh, and the C ABI's caller through
     /// `quorra_window_idle` from its own idle notice — so the frames in front are up before the
-    /// read starts. The core hands a read out only once every page on the screen has been
-    /// presented ([`Viewer::read_ahead`]), and this asks once per frame answered, so a read that a
-    /// command cancelled — any command cancels it — is not started again until the next frame;
-    /// a read kept lets the next start at once, which under a two-page arrangement is the next
-    /// spread's second page (ADR 4245). Nothing is started while a turn's read is out, while a
-    /// search is still reading pages, or while a command waits behind a turn.
+    /// read starts, and each tick of a scroll asks. The core hands a read out only once every page on
+    /// the screen has been presented, and one it cancelled or kept lets the next start at once
+    /// ([`Viewer::read_ahead`]). Nothing is started while a turn's read is out, while a search is
+    /// still reading pages, or while a command waits behind a turn.
     fn read_ahead_at_rest(&mut self) {
         let state = self.state();
         if state.reading_ahead.is_some()
             || state.turning.is_some()
             || !state.behind_the_turn.is_empty()
             || state.showing.search.runs()
-            || state.read_ahead_at == Some(state.frames_answered)
         {
             return;
         }
@@ -2952,7 +2961,6 @@ pub trait NativeWindow {
         };
         let page = ahead.page();
         let state = self.state_mut();
-        state.read_ahead_at = Some(state.frames_answered);
         // The toolkit windows look for the read's end on their drawing poll, which runs at
         // `READ_AHEAD_POLL` while it is out, so nothing needs waking.
         match crate::loading::ReadingAhead::spawn(ahead, || ()) {
@@ -2971,21 +2979,24 @@ pub trait NativeWindow {
     }
 
     /// Takes in a read ahead once it has ended, on the look the drawing already gets, and starts
-    /// the next where it was kept ([`Self::read_ahead_at_rest`]).
+    /// the next where there is one ([`Self::read_ahead_at_rest`]).
     fn take_the_read_ahead(&mut self) {
-        if !self
-            .state()
-            .reading_ahead
-            .as_ref()
-            .is_some_and(crate::loading::ReadingAhead::ended)
-        {
-            return;
+        if self.land_the_read_ahead() {
+            self.read_ahead_at_rest();
         }
-        let Some(reading) = self.state_mut().reading_ahead.take() else {
-            return;
+    }
+
+    /// Takes in a read ahead that has ended, and says whether its thread is free for the next:
+    /// not after a panic, which the person is told.
+    fn land_the_read_ahead(&mut self) -> bool {
+        let state = self.state_mut();
+        let Some(reading) = state
+            .reading_ahead
+            .take_if(|reading| crate::loading::ReadingAhead::ended(reading))
+        else {
+            return false;
         };
         let (page, read) = (reading.page(), reading.since());
-        let state = self.state_mut();
         let kept = reading.land(&mut state.viewer);
         state.trace.say(
             Topic::Frames,
@@ -2999,14 +3010,10 @@ pub trait NativeWindow {
                 }
             ),
         );
-        match kept {
-            Some(true) => {
-                state.read_ahead_at = None;
-                self.read_ahead_at_rest();
-            }
-            Some(false) => {}
-            None => self.say(&crate::loading::read_ahead_stopped(page)),
+        if kept.is_none() {
+            self.say(&crate::loading::read_ahead_stopped(page));
         }
+        kept.is_some()
     }
 
     /// Takes in a turn's read once it has ended — [`Self::turn`]'s second half, on the look the

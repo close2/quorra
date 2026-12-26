@@ -573,6 +573,11 @@ impl App {
         // It cannot spin — every frame that is not a reprojection clears the flag, including a
         // frame that drew nothing at all, and `Cadence::presented` moves the tick on.
         let owes_frame = self.stale.showing_approximation() || self.cadence.owes();
+        // A scroll is one frame owed after another, so the page it moves toward is read beside them
+        // rather than when the loop rests (`doc/questions/A2806`, ADR 10246).
+        if owes_frame && self.viewer.is_scrolling() && !self.search.runs() {
+            self.read_ahead();
+        }
         if owes_frame {
             let now = std::time::Instant::now();
             if self.cadence.due(now) {
@@ -606,7 +611,7 @@ impl App {
             let Some(effect) = self.effect.as_mut() else {
                 // Nothing owed and nothing moving: the window is idle, which is when the next
                 // page is read (ADR 4227).
-                self.read_ahead_while_idle();
+                self.read_ahead();
                 let wake = match (self.script_wait, script_timer) {
                     (Some(question), Some(timer)) => Some(question.min(timer)),
                     (question, timer) => question.or(timer),

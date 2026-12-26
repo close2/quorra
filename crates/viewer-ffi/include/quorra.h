@@ -2590,11 +2590,12 @@ int32_t quorra_window_refresh(quorra_window *window, uint32_t millihertz);
 int32_t quorra_window_tick(quorra_window *window);
 /* Milliseconds until the window wants quorra_window_tick, or -1 while nothing runs beside it. */
 int32_t quorra_window_interval(const quorra_window *window);
-/* The caller's loop has nothing left to do: the page after the screen's is read on a thread of its
- * own, and quorra_window_tick takes it in when quorra_window_interval says. Nothing is read before
- * the pages on the screen are drawn, and the next call that hands the core a command (a key, a
- * pointer event, a search's next page) cancels the read: quorra_window_tick takes it in and
- * quorra_window_interval only asks. */
+/* The caller's loop has nothing left to do: the page the person comes to next is read on a thread of
+ * its own, and quorra_window_tick takes it in when quorra_window_interval says. Nothing is read before
+ * the pages on the screen are drawn. A call that leaves the page wanted (a pointer moved, a scroll
+ * toward it, a selection) lets the read run, and one that does not (an edit, a jump elsewhere, a
+ * search) cancels it. While the person scrolls the window begins the next read itself, so a loop that
+ * is never idle during a scroll owes nothing. */
 int32_t quorra_window_idle(quorra_window *window);
 /* The window was hidden (`shown` false) or shown again: a presentation parks while it is hidden,
  * and the time it was hidden is not time its page was displayed (ISO 32000-2 12.4.4.1). */

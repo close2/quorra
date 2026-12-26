@@ -1239,7 +1239,10 @@ impl Confined {
     /// Says the host's loop rests, so the worker reads the page after the screen's on a thread of
     /// its own (`doc/questions/A1203`, ADR 4244), and answers where that read stands. A read that
     /// has ended is taken in by the worker at the next frame of any kind, so the turn after it
-    /// finds its page read; any command cancels a read still running.
+    /// finds its page read; a command that no longer wants the page cancels a read still running, and
+    /// one that comes to it first waits for the rest of it (ADR 10247). From the first call on, the
+    /// worker begins the next read itself while a scroll goes on, when this host does not rest
+    /// (ADR 10246).
     ///
     /// A host calls it where `quorra` asks [`viewer_core::Viewer::read_ahead`]: once its frames are
     /// up and nothing is owed. It answers at once — the read runs beside the worker's loop.

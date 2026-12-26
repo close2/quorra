@@ -154,3 +154,35 @@ fn an_idle_window_reads_the_next_page_ahead_and_the_turn_finds_it() {
     assert_eq!(framed(&window), [1], "page two's frame landed");
     std::fs::remove_file(&path).ok();
 }
+
+/// While a column is scrolled the window reads the page the scroll moves toward without its caller's
+/// loop being idle, so the ticks that uncover a page find it read (`doc/questions/A2806`, ADR 10246).
+/// Each tick comes once the read before it has ended, which is a scroll slower than a page is read.
+#[test]
+fn a_scroll_reads_the_page_it_moves_toward_without_an_idle_loop() {
+    let path = std::env::temp_dir().join(format!("quorra-scrolled-{}.pdf", std::process::id()));
+    document(&path);
+    let mut window =
+        Window::open(&path, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(40, 40, 1.0).expect("resize");
+    window.dispatch(Command::Layout(
+        pdf_model::viewer_preferences::PageLayout::OneColumn,
+    ));
+    rest(&mut window);
+    window.idle();
+    rest(&mut window);
+    let mut shown = Vec::new();
+    for tick in 0..12 {
+        window.scroll(0.0, 10.0);
+        assert!(
+            window.state.turning.is_none(),
+            "tick {tick} uncovered a page nobody had read"
+        );
+        rest(&mut window);
+        shown.extend(framed(&window));
+    }
+    shown.sort_unstable();
+    shown.dedup();
+    assert_eq!(shown, [0, 1, 2], "the scroll came to every page");
+    std::fs::remove_file(&path).ok();
+}

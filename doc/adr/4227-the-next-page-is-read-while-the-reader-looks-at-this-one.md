@@ -1,6 +1,7 @@
 # 4227 — The next page is read while the reader looks at this one
 
-Session 2448. Status: **implemented** in `viewer-core` and the `quorra` window. Context:
+Session 2448. Status: **implemented** in `viewer-core` and the `quorra` window. **Amended by ADR 10246** (the owner's
+`doc/questions/A2806`): a command that leaves the page wanted lets its read run, and a scroll begins the next one. Context:
 `doc/questions/A1203` (the owner's Option 1 of Q1203, its first half built by ADR 3999); ADR 3999's
 last section, which priced this; CLAUDE.md principle 2 ("latency usually matters more than
 throughput", "Nothing eager"); ADRs 1855, 2344 (a page read on a thread of the host's); ADR 4228

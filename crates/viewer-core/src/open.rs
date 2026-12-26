@@ -222,6 +222,9 @@ pub(crate) struct Open {
     /// Positive means the content has moved up and left — the top-left of the raster is off the
     /// top-left of the viewport — which is what scrolling down and right does.
     pub(crate) scroll: (f32, f32),
+    /// Which way a scroll last moved the view, where nothing has moved it since: the way the page to
+    /// be read ahead lies (`doc/questions/A2806`, ADR 10246). A turn, a zoom or a jump leaves none.
+    pub(crate) travel: Option<Travel>,
     /// The page point a zoom about the pointer was pointed at, held while the steps go on about
     /// the same point and nothing else moves the page (ADR 2275).
     pub(crate) pointed: Option<magnification::Pointed>,
@@ -563,6 +566,15 @@ pub(crate) struct Open {
     pub(crate) revocation_stored: bool,
     /// The pages kept off the screen: the one just left and the one read ahead (ADRs 4227, 4228).
     pub(crate) kept: kept::Kept,
+}
+
+/// Which way a scroll moves the view over a continuous arrangement ([`Open::travel`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Travel {
+    /// Toward the document's first page.
+    Up,
+    /// Toward its last.
+    Down,
 }
 
 /// One end of a selection: a page, and a byte offset into that page's readback.
@@ -1644,6 +1656,7 @@ impl Open {
             posters_raised: std::collections::BTreeSet::new(),
             history: crate::history::History::default(),
             scroll: (0.0, 0.0),
+            travel: None,
             pointed: None,
             on_screen: Vec::new(),
             files_of: None,

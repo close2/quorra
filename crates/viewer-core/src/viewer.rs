@@ -58,7 +58,7 @@ use self::layout::damage;
 pub(crate) use self::layout::px;
 pub(crate) use self::media::FormClock;
 pub use self::navigation::SIGNATURES_BEING_CHECKED;
-pub use self::read_ahead::{AheadRead, ReadAhead};
+pub use self::read_ahead::{AheadRead, Arrived, ReadAhead};
 
 /// Pixel budget for one rendered page.
 ///
@@ -209,7 +209,7 @@ pub struct Viewer {
     /// The next [`Self::out`]'s serial, which only ever increases.
     next_out: u64,
     /// The page a host is reading ahead of the reader ([`Self::read_ahead`], ADR 4227), which
-    /// the next command cancels.
+    /// a command that no longer wants it cancels (ADR 10246).
     ahead: Option<read_ahead::AheadOut>,
     /// Whether the host says §12.4.4's presentation is running.
     ///
@@ -543,14 +543,14 @@ impl Viewer {
     /// nothing — an empty iterator is a normal answer and not a failure.
     pub fn handle(&mut self, command: Command) -> impl Iterator<Item = Event> + use<> {
         let mut events = Vec::new();
-        // A read ahead runs only while nothing is asked: any command ends it (ADR 4227).
-        if let Some(ahead) = self.ahead.take() {
-            ahead.cancel();
-        }
+        // A read ahead ends here where the command may make its page another one, and below, once the
+        // command is carried out, where the view no longer comes to the page (ADR 10246).
+        self.mind_the_read_ahead_before(&command);
         let Some(command) = self.held_by_the_print(command, &mut events) else {
             return events.into_iter();
         };
         let doing = doing(&command);
+        let moves = read_ahead::Moves::by(&command, self.focused());
         self.act(command, &mut events);
         self.keep_what_the_documents_did(doing);
         self.release_what_the_print_held(&mut events);
@@ -572,6 +572,7 @@ impl Viewer {
         self.say_whether_the_files_moved(&mut events);
         self.say_whether_the_layers_moved(&mut events);
         self.say_the_report_that_waited(&mut events);
+        self.mind_the_read_ahead(moves);
         for open in self.documents.values_mut() {
             open.allowance.renew();
         }
