@@ -1126,13 +1126,7 @@ fn ask_the_dialog(
         }
     };
     record.say(format!("printer: {} (the dialog)", choice.printer));
-    // The queue read before the dialog says whether its driver takes XPS; a queue the reader
-    // chose in the dialog instead was not read, and is taken to keep the package.
-    let v3 = destination
-        .queue
-        .as_ref()
-        .filter(|_| destination.printer == choice.printer)
-        .and_then(v3_dpi);
+    let v3 = chosen_v3_dpi(destination, &choice, system, record);
     record.say(queue_line("the dialog's DEVMODE", choice.fields, None));
     let stated = choice.fields.settings();
     Ok(Plan {
@@ -1170,6 +1164,46 @@ fn ask_the_dialog(
         devmode: Some(choice.devmode),
         v3_dpi: v3,
     })
+}
+
+/// Whether the queue chosen in the dialog is a v3 GDI driver, and the resolution it renders at:
+/// the dialog's own `DEVMODE` resolution when valid, else the queue's default, else `DPI`.
+fn chosen_v3_dpi(
+    destination: &Destination,
+    choice: &crate::dialog::Choice,
+    system: &mut dyn PrintSystem,
+    record: &mut Record,
+) -> Option<f32> {
+    let chosen_queue = if destination.printer == choice.printer {
+        destination.queue.clone()
+    } else {
+        match system.queue_defaults(&choice.printer) {
+            Ok(queue) => {
+                record.say(queue_line(
+                    "the chosen queue's DEVMODE",
+                    queue.devmode,
+                    queue.xps_driver,
+                ));
+                Some(queue)
+            }
+            Err(error) => {
+                record.say(format!("the chosen queue's DEVMODE was not read: {error}"));
+                None
+            }
+        }
+    };
+    chosen_queue
+        .as_ref()
+        .filter(|queue| queue.xps_driver == Some(false))
+        .map(|queue| {
+            choice
+                .fields
+                .resolution()
+                .and_then(|(x, y)| u16::try_from(x.max(y)).ok())
+                .map(f32::from)
+                .or_else(|| v3_dpi(queue))
+                .unwrap_or(DPI)
+        })
 }
 
 /// Where `queue`'s driver is known not to take XPS — a v3 GDI driver, whose queue converts the
@@ -2699,5 +2733,98 @@ mod tests {
         )
         .expect_err("explicit --pages outside document is still a usage error");
         assert_eq!(refused.status, Status::Usage);
+    }
+
+    #[test]
+    fn switching_to_a_v3_queue_in_the_dialog_uses_its_driver_and_dialog_dpi() {
+        struct Switching;
+        impl PrintSystem for Switching {
+            fn printers(&mut self) -> Result<Vec<String>, crate::Error> {
+                Ok(vec!["V4".to_owned(), "V3".to_owned()])
+            }
+            fn default_printer(&mut self) -> Result<Option<String>, crate::Error> {
+                Ok(Some("V4".to_owned()))
+            }
+            fn queue_defaults(
+                &mut self,
+                printer: &str,
+            ) -> Result<crate::QueueDefaults, crate::Error> {
+                let is_v3 = printer == "V3";
+                Ok(crate::QueueDefaults {
+                    devmode: Devmode {
+                        fields: crate::devmode::DM_PRINTQUALITY,
+                        print_quality: 300,
+                        ..Devmode::default()
+                    },
+                    resolutions: vec![(300, 300), (600, 600)],
+                    xps_driver: Some(!is_v3),
+                })
+            }
+            fn input_bins(&mut self, _printer: &str) -> Result<Vec<InputBin>, crate::Error> {
+                Ok(Vec::new())
+            }
+            fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, crate::Error> {
+                Ok(false)
+            }
+            fn device_papers(
+                &mut self,
+                _printer: &str,
+                _ticket: JobTicket<'_>,
+                _papers: &[Option<crate::SheetPaper>],
+            ) -> Result<Vec<crate::DevicePaper>, crate::Error> {
+                Ok(Vec::new())
+            }
+            fn choose(
+                &mut self,
+                _request: &crate::dialog::Request,
+            ) -> Result<DialogAnswer, crate::Error> {
+                Ok(DialogAnswer::Print(crate::dialog::Choice {
+                    printer: "V3".to_owned(),
+                    devmode: vec![0_u8; 220],
+                    fields: Devmode {
+                        fields: crate::devmode::DM_PRINTQUALITY,
+                        print_quality: 600,
+                        ..Devmode::default()
+                    },
+                    ranges: None,
+                    resolutions: vec![(600, 600)],
+                }))
+            }
+            fn ask(
+                &mut self,
+                _title: &str,
+                _question: &str,
+                _detail: &str,
+            ) -> Result<bool, crate::Error> {
+                Ok(true)
+            }
+            fn spool(&mut self, _job: &crate::Job<'_>) -> Result<Spooled, crate::Error> {
+                Err(crate::Error::NotWindows)
+            }
+            fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, crate::Error> {
+                Err(crate::Error::NotWindows)
+            }
+        }
+        let destination = Destination {
+            printer: "V4".to_owned(),
+            queue: Some(crate::QueueDefaults {
+                devmode: Devmode::default(),
+                resolutions: Vec::new(),
+                xps_driver: Some(true),
+            }),
+        };
+        let mut record = Record::new();
+        let plan = ask_the_dialog(
+            &Settings::default(),
+            &pdf_model::viewer_preferences::ViewerPreferences::default(),
+            1,
+            &destination,
+            None,
+            &mut Switching,
+            &mut record,
+        )
+        .expect("dialog succeeds");
+        assert_eq!(plan.printer.as_deref(), Some("V3"));
+        assert_eq!(plan.v3_dpi, Some(600.0));
     }
 }

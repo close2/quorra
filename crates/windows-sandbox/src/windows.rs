@@ -112,7 +112,9 @@ use windows::Win32::System::JobObjects::{
     QueryInformationJobObject, SetInformationJobObject,
 };
 use windows::Win32::System::LibraryLoader::{
-    GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+    GetModuleFileNameW, GetModuleHandleExW, GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    LoadLibraryExW,
 };
 use windows::Win32::System::SystemServices::{
     ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY,
@@ -1284,6 +1286,50 @@ fn refused(call: &'static str, message: impl Into<String>) -> Error {
         call,
         code: 0,
         message: message.into(),
+    }
+}
+
+/// Full path of the executable or DLL containing this crate's code.
+///
+/// # Errors
+///
+/// [`Error`] where `GetModuleHandleExW` or `GetModuleFileNameW` fails, or the path exceeds 64 KiB.
+pub fn module_path() -> Result<std::path::PathBuf, Error> {
+    // SAFETY: `this_module_path` passes a code address inside this module with
+    // `GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT` and grows the output buffer until
+    // `GetModuleFileNameW` terminates inside it.
+    unsafe { this_module_path() }
+}
+
+/// `GetModuleHandleExW` and a growing `GetModuleFileNameW` buffer for this module.
+unsafe fn this_module_path() -> Result<std::path::PathBuf, Error> {
+    use std::os::windows::ffi::OsStringExt as _;
+
+    let mut module = HMODULE::default();
+    let address: *const () = this_module_path as *const ();
+    GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        PCWSTR(address.cast()),
+        &raw mut module,
+    )
+    .map_err(failed("GetModuleHandleExW"))?;
+    let mut capacity = 260_usize;
+    loop {
+        let mut buffer = vec![0_u16; capacity];
+        let written =
+            usize::try_from(GetModuleFileNameW(Some(module), &mut buffer)).unwrap_or(buffer.len());
+        if written == 0 {
+            return Err(last_error("GetModuleFileNameW"));
+        }
+        if written < buffer.len() {
+            return Ok(std::path::PathBuf::from(std::ffi::OsString::from_wide(
+                &buffer[..written],
+            )));
+        }
+        capacity = capacity
+            .checked_mul(2)
+            .filter(|&size| size <= 65_536)
+            .ok_or_else(|| refused("GetModuleFileNameW", "the module path is past 64 KiB"))?;
     }
 }
 

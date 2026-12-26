@@ -25,9 +25,9 @@
 //! route: "`print-job` writes the whole package as bytes, on any system, and `print-windows` loads
 //! those bytes into the object model and hands its pages to the package writer."
 //!
-//! **COM**: [`spool`] enters the multithreaded apartment for the job and leaves it after every
-//! object of the job is released; a caller that already holds a different apartment on this thread
-//! is answered with `CoInitializeEx`'s own error rather than with a job in the wrong apartment.
+//! **COM**: [`spool`] and [`print_capabilities`] each enter the multithreaded apartment on a
+//! scoped thread of their own and leave it after every object of the call is released, so an STA
+//! caller (such as a GUI host loading `viewer-ffi`) is never refused with `RPC_E_CHANGED_MODE`.
 
 // See the module documentation. The lift is deliberate, narrow to this file, and the position it
 // gives up is replaced by a test that reads the sources back.
@@ -363,24 +363,47 @@ unsafe fn xps_driver(handle: PRINTER_HANDLE) -> Option<bool> {
     Some(driver.dwPrinterDriverAttributes & PRINTER_DRIVER_XPS != 0)
 }
 
-/// [`spool_in_apartment`]'s safe face.
+/// [`spool_in_apartment`]'s safe face. Runs on a scoped thread in the multithreaded apartment so
+/// an STA caller is never refused with `RPC_E_CHANGED_MODE`.
 pub(crate) fn spool(job: &Job<'_>) -> Result<Spooled, Error> {
-    // SAFETY: `spool_in_apartment` leaves the apartment only when its own `CoInitializeEx`
-    // succeeded, and only after `spool_package` has returned, so every COM object of the job —
-    // the status sink's connection included — is released inside the apartment it was made in;
-    // the streams it hands Windows are filled from slices that outlive the calls that read them,
-    // and a `DEVMODE` is copied into a buffer aligned for one before it is converted.
-    unsafe { spool_in_apartment(job) }
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                // SAFETY: `spool_in_apartment` leaves the apartment only when its own
+                // `CoInitializeEx` succeeded, and only after `spool_package` has returned, so
+                // every COM object of the job — the status sink's connection included — is
+                // released inside the apartment it was made in; the streams it hands Windows are
+                // filled from slices that outlive the calls that read them, and a `DEVMODE` is
+                // copied into a buffer aligned for one before it is converted.
+                unsafe { spool_in_apartment(job) }
+            })
+            .join()
+            .unwrap_or_else(|_| Err(refused("StartXpsPrintJob1", "the spooling thread panicked")))
+    })
 }
 
 /// The queue's `PrintCapabilities` document, as the print ticket provider writes it for the
-/// queue's default ticket (ADR 4949).
+/// queue's default ticket (ADR 4949). Runs on a scoped thread in the multithreaded apartment so
+/// an STA caller is never refused with `RPC_E_CHANGED_MODE`.
 pub(crate) fn print_capabilities(printer: &str) -> Result<String, Error> {
-    // SAFETY: `capabilities_in_apartment` leaves the apartment only when its own `CoInitializeEx`
-    // succeeded and after the provider is closed and the stream read, so the stream is released
-    // inside the apartment it was made in; the provider handle is closed on every path that opened
-    // it, and the stream is read into a buffer whose length is the count `Read` is given.
-    unsafe { capabilities_in_apartment(printer) }
+    std::thread::scope(|scope| {
+        scope
+            .spawn(|| {
+                // SAFETY: `capabilities_in_apartment` leaves the apartment only when its own
+                // `CoInitializeEx` succeeded and after the provider is closed and the stream read,
+                // so the stream is released inside the apartment it was made in; the provider
+                // handle is closed on every path that opened it, and the stream is read into a
+                // buffer whose length is the count `Read` is given.
+                unsafe { capabilities_in_apartment(printer) }
+            })
+            .join()
+            .unwrap_or_else(|_| {
+                Err(refused(
+                    "PTGetPrintCapabilities",
+                    "the capabilities thread panicked",
+                ))
+            })
+    })
 }
 
 /// `CoInitializeEx` for the multithreaded apartment, the capabilities, then `CoUninitialize`.

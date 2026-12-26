@@ -49,6 +49,12 @@ pub(crate) fn enables_privilege(privilege: u32) -> Result<(), Error> {
     windows_sandbox::enables_privilege(privilege).map_err(Error::from)
 }
 
+/// Full path of the executable or DLL holding this code.
+#[cfg(windows)]
+pub(crate) fn module_path() -> Result<std::path::PathBuf, Error> {
+    windows_sandbox::module_path().map_err(Error::from)
+}
+
 /// Whether this process may open a device context on `printer`.
 pub(crate) fn opens_device_context(printer: &str) -> Result<(), Error> {
     windows_sandbox::opens_device_context("WINSPOOL", Some(printer)).map_err(Error::from)

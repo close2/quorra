@@ -49,8 +49,8 @@ mod windows;
 pub use windows::{
     Job, Layers, NotStarted, SharedSection, SharedView, Started, container_may_run,
     enables_privilege, exit, exited, in_app_container, job_admits_no_other_process,
-    job_memory_ceiling, opens_device_context, peak, process_id, start, token_is_elevated,
-    token_is_restricted, win32k_refused,
+    job_memory_ceiling, module_path, opens_device_context, peak, process_id, start,
+    token_is_elevated, token_is_restricted, win32k_refused,
 };
 
 /// Starts `command`'s program, at a moment when it can inherit nothing of a worker's.

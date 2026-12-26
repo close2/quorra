@@ -47,6 +47,34 @@ pub fn beside_this_program(name: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("this program's own path is not known: {error}"))
 }
 
+/// The program named `name` beside the loaded module (DLL or executable) containing this code,
+/// falling back to [`beside_this_program`] when no sibling sits beside the module.
+///
+/// # Errors
+///
+/// Why, where neither module nor executable path is known.
+pub fn beside_this_module(name: &str) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let module = crate::abi::confine::module_path()
+            .map(|own| own.with_file_name(&file))
+            .map_err(|error| format!("this module's own path is not known: {error}"));
+        match module {
+            Ok(path) if path.exists() => Ok(path),
+            Ok(path) => match beside_this_program(name) {
+                Ok(exe_sibling) if exe_sibling.exists() => Ok(exe_sibling),
+                _ => Ok(path),
+            },
+            Err(module_error) => beside_this_program(name).map_err(|_| module_error),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        beside_this_program(name)
+    }
+}
+
 /// ADR 5197's check, before anything is created: the container may run `worker`, or the reason it
 /// may not, naming the grant and the two ways on. `quorra-print-worker` decodes images in-process
 /// (ADR 5289), so no separate decoder executable is checked.

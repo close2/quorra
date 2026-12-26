@@ -323,3 +323,68 @@ fn a_type3_line_keeps_its_profile_and_a_pattern_line_sends_none() {
         );
     }
 }
+
+#[test]
+fn trays_queries_the_jobs_configured_print_system() {
+    use print_job::capabilities::{BinFeature, InputBin};
+    use print_windows::system::{BandJob, PrintSystem};
+    use print_windows::{
+        DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog,
+    };
+
+    struct TraySystem;
+    impl PrintSystem for TraySystem {
+        fn printers(&mut self) -> Result<Vec<String>, Error> {
+            Ok(vec!["Lab".to_owned()])
+        }
+        fn default_printer(&mut self) -> Result<Option<String>, Error> {
+            Ok(Some("Lab".to_owned()))
+        }
+        fn queue_defaults(&mut self, _printer: &str) -> Result<QueueDefaults, Error> {
+            Err(Error::NotWindows)
+        }
+        fn input_bins(&mut self, printer: &str) -> Result<Vec<InputBin>, Error> {
+            assert_eq!(printer, "Lab");
+            Ok(vec![InputBin {
+                feature: BinFeature::Job,
+                namespace: "http://example.com/bins".to_owned(),
+                name: "Upper".to_owned(),
+                written: "ns0:Upper".to_owned(),
+                display_name: Some("Upper Tray".to_owned()),
+            }])
+        }
+        fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
+            Err(Error::NotWindows)
+        }
+        fn device_papers(
+            &mut self,
+            _printer: &str,
+            _ticket: JobTicket<'_>,
+            _papers: &[Option<SheetPaper>],
+        ) -> Result<Vec<DevicePaper>, Error> {
+            Err(Error::NotWindows)
+        }
+        fn choose(&mut self, _request: &dialog::Request) -> Result<dialog::Answer, Error> {
+            Err(Error::NotWindows)
+        }
+        fn ask(&mut self, _title: &str, _question: &str, _detail: &str) -> Result<bool, Error> {
+            Err(Error::NotWindows)
+        }
+        fn spool(&mut self, _job: &Job<'_>) -> Result<Spooled, Error> {
+            Err(Error::NotWindows)
+        }
+        fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, Error> {
+            Err(Error::NotWindows)
+        }
+    }
+
+    let job = PrintJob::open_with(
+        "fixture.pdf",
+        fixtures::vector_page(),
+        None,
+        Box::new(TraySystem),
+    );
+    let bins = job.trays().expect("reads trays from custom PrintSystem");
+    assert_eq!(bins.len(), 1);
+    assert_eq!(bins[0].name, "Upper");
+}
