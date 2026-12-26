@@ -4,12 +4,13 @@
 
 use std::time::Instant;
 
-use viewer_core::{Command, Zoom};
+use viewer_confined::{Confined, ConfinedError, Reply};
+use viewer_core::{Command, Query, Zoom};
 use viewer_host::{Meaning, Mode, Supplied, Waiting, WheelTravel, WindowAct};
 use winit::event::{ElementState, KeyEvent, MouseScrollDelta};
 use winit::keyboard::{Key, NamedKey};
 
-use crate::exchange::Held;
+use crate::exchange::{Answer, Held, commanded};
 use crate::{DOCUMENT, Host, typing};
 
 impl Host {
@@ -95,27 +96,126 @@ impl Host {
         });
     }
 
-    /// A press or a release on the page, as `Command::Pointer` (ADR 1987).
+    /// The left button, given to the one thing it is for: the page, the card over it or the measuring.
+    pub(crate) fn left_button(&mut self, state: ElementState) {
+        // The release of a press the page had is the page's, whatever card that press or the worker
+        // has put up meanwhile (ADR 10147).
+        if state == ElementState::Released && self.pressing {
+            self.click(state);
+            return;
+        }
+        let asked = self.password.shown || self.question.shown;
+        if self.permissions.shown {
+            if state == ElementState::Pressed && !asked {
+                self.permissions_pointer();
+            }
+        } else if self.measuring.is_on() {
+            match state {
+                ElementState::Released => {}
+                ElementState::Pressed if self.must_hold() => self.hold(Held::Point {
+                    cursor: self.cursor,
+                    at: Instant::now(),
+                }),
+                ElementState::Pressed => self.measure_at(),
+            }
+        } else if !asked {
+            // §12.5.1's activation: both ends of the press go to the worker, whose viewer finds the
+            // annotation under them and performs its actions — a link, a field, §12.6.4.14's
+            // rendition — and answers in the events every other command's arrive in (ADR 1987).
+            self.click(state);
+        }
+    }
+
+    /// A press or a release on the page, as `Command::Pointer` (ADR 1987), or the one edit that turns
+    /// a check box or a radio button (ADR 10319).
     ///
     /// Held behind a busy worker as any command is, so the two ends arrive in order. **After the
     /// release the keyboard follows the focus**, as after a Tab: a press inside a text field is
     /// how a person says "type here", and the worker's viewer has moved §12.6.3's focus there.
     pub(crate) fn click(&mut self, state: ElementState) {
-        let action = match state {
-            ElementState::Pressed => viewer_core::PointerAction::Pressed,
-            ElementState::Released => viewer_core::PointerAction::Released,
-        };
-        self.dispatch(Command::Pointer {
-            at: self.cursor,
-            action,
-        });
-        if action == viewer_core::PointerAction::Released {
+        if self.stopped.is_some() {
+            return;
+        }
+        self.astray = false;
+        self.pressing = state == ElementState::Pressed;
+        if self.must_hold() {
+            self.hold(Held::Click {
+                cursor: self.cursor,
+                state,
+                at: Instant::now(),
+            });
+        } else {
+            self.click_at(self.cursor, state);
+        }
+        if state == ElementState::Released {
             if self.must_hold() {
                 self.hold(Held::Focus);
             } else {
                 self.ask_the_focus();
             }
         }
+    }
+
+    /// One end of a click, sent on the errand's thread (`exchange`) once the worker has said what
+    /// stands under it.
+    ///
+    /// **A box is turned as the button comes up over it, by the one edit that is the whole click**, as
+    /// a toolkit's control placed over it is (ADR 10147): this window learns what is under a point
+    /// only from the worker, and the worker's viewer gives no value for a press by itself. Everything
+    /// else is told as the press and the release it was.
+    pub(crate) fn click_at(&mut self, at: (f32, f32), state: ElementState) {
+        let released_on = self.on_button.take();
+        if self.confined.is_none() {
+            return;
+        }
+        let sent = Instant::now();
+        self.sent = Some(sent);
+        self.start(move |confined| {
+            let pressed = state == ElementState::Pressed;
+            let under = if pressed || released_on.is_some() {
+                match under(confined, at) {
+                    Ok(under) => under,
+                    Err(problem) => return Answer::Unread(problem),
+                }
+            } else {
+                viewer_host::Clicked::Page
+            };
+            let button = match &under {
+                viewer_host::Clicked::Toggles { annotation, .. } => Some(*annotation),
+                _ => None,
+            };
+            if pressed && let Some(button) = button {
+                return Answer::OnAButton(button);
+            }
+            if released_on.is_some() {
+                let viewer_host::Clicked::Toggles {
+                    name,
+                    entered,
+                    annotation,
+                    ..
+                } = under
+                else {
+                    return Answer::Unchanged;
+                };
+                if released_on != Some(annotation) {
+                    // Let go of beside the box, a press the person changed their mind about.
+                    return Answer::Unchanged;
+                }
+                let turned =
+                    viewer_host::form::turned(annotation, name.qualified, entered, Some(at));
+                return Answer::Sent {
+                    commanded: commanded(confined, &turned, sent),
+                    command: turned,
+                    said: None,
+                };
+            }
+            let command = crate::worker::pointer(at, state);
+            Answer::Sent {
+                commanded: commanded(confined, &command, sent),
+                command,
+                said: under.note(),
+            }
+        });
     }
 
     /// One key, one meaning; anything else is nothing.
@@ -168,7 +268,11 @@ impl Host {
                 return;
             }
             Key::Named(NamedKey::Escape) if !held.shift => {
-                self.abort();
+                if self.would_only_lose_work() {
+                    eprintln!("note: {NOTHING_TO_END}");
+                } else {
+                    self.abort();
+                }
                 return;
             }
             _ => {}
@@ -179,6 +283,16 @@ impl Host {
             Some(Meaning::Window(act)) => self.window_act(act),
             None => {}
         }
+    }
+
+    /// Whether the abort would end nothing a person waits for and lose what they have not saved: no
+    /// wait is said to be long, no page is being drawn, and the worker, which holds every change, has one
+    /// no save has written (ADR 10318).
+    fn would_only_lose_work(&self) -> bool {
+        self.edits.unsaved()
+            && self.waiting.is_none()
+            && self.loading.is_none()
+            && self.drawing.interval().is_none()
     }
 
     /// What the shared table says a press means in this window (review 2394, U08).
@@ -298,7 +412,53 @@ impl Host {
     }
 }
 
+/// What Escape says where it would end a worker nobody waits for, and the unsaved changes with it.
+const NOTHING_TO_END: &str = "Escape ended nothing: no page is slow to draw, and the confined viewer it \
+                              ends holds changes that are not saved";
+
 /// What this window says of a key the shared table binds to chrome it does not have.
 const NOT_IN_THIS_WINDOW: &str = "that key opens something this confined window does not show — \
                                   it draws the page and the cards it puts over it, and the other \
                                   windows carry the rest of the chrome";
+
+/// What a click at a point of the page reaches, by the one rule every window has for it
+/// ([`viewer_host::clicked`]), asked of the worker.
+fn under(confined: &mut Confined, at: (f32, f32)) -> Result<viewer_host::Clicked, ConfinedError> {
+    let Reply::Field {
+        qualified,
+        alternative,
+        ..
+    } = confined.query(Query::FieldAt(at))?
+    else {
+        return Ok(viewer_host::Clicked::Page);
+    };
+    let Reply::Fields(fields) = confined.query(Query::Fields)? else {
+        return Ok(viewer_host::Clicked::Page);
+    };
+    let name = pdf_model::view::FieldName {
+        qualified,
+        alternative,
+    };
+    Ok(viewer_host::clicked(&Under { name, fields }, at))
+}
+
+/// The worker's two answers about a point, for the shared rule to read.
+struct Under {
+    /// The field the point is in.
+    name: pdf_model::view::FieldName,
+    /// The fields on the pages shown.
+    fields: Vec<viewer_core::FormField>,
+}
+
+impl viewer_host::answering::Answering for Under {
+    fn query(&self, query: Query<'_>) -> viewer_core::Answer<'_> {
+        match query {
+            Query::FieldAt(_) => viewer_core::Answer::Field {
+                name: self.name.clone(),
+                value: None,
+            },
+            Query::Fields => viewer_core::Answer::Fields(self.fields.clone()),
+            _ => viewer_core::Answer::None,
+        }
+    }
+}

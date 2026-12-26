@@ -208,7 +208,8 @@ There are two shapes of window, and the difference is who draws the field.
   (`crates/viewer-ui/src/bin/quorra-confined/typing.rs`, ADR 0713), reading the field's value back
   from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086). It keeps
   each edit it sent, since the log they are in goes with the worker, and sends them once to the worker
-  that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821). A
+  that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821). A letter for a field that no
+  page on the screen shows, or that the focus has left, is not sent and is no key of the page (ADR 10318). A
   key that reaches its page goes to `crates/viewer-host/src/keys.rs::meaning` directly, because
   `decide`'s question about the focused field is asked of a viewer, and that window's viewer is in the worker
   (ADR 9326).
@@ -228,7 +229,9 @@ password field answers with bullets (Table 231 bit 14), so `quorra` holds the ch
 that field has the keyboard, as the toolkits' password controls do
 (`crates/viewer-ui/src/bin/quorra/typing/obscured.rs::Obscured`, ADR 9520).
 A check box or a radio button is not typed into: a toolkit's control sends the click and the value it
-brings as one `Edit::Turn`, so that one undo takes both back (ADR 10147).
+brings as one `Edit::Turn`, so that one undo takes both back (ADR 10147). Drawn on the page, it is the same
+edit in `quorra-confined`, and in `quorra` a value, a press and a release, which the core counts as one step
+(ADR 10319).
 A file-select field's pathname is ordinary text while it is typed, and
 `crates/viewer-host/src/form.rs::commit_of` reads the file it names once, at the commit (ADRs 1216,
 3041) — in `quorra` at Enter and at the Tab, the press elsewhere or the page turn that takes the
@@ -347,7 +350,7 @@ finds nothing left to release says so rather than doing nothing (ADR 9199). Neit
    and is kept beside the entry it followed, so the replay puts it back where it stood
    (`crates/pdf-model/src/view/beside_the_log.rs`, ADR 10051). What a person's answer lets a script do
    goes with the act that asked while that is the last one, and is a step of its own after it
-   (ADRs 10106, 10146). An undo stops only where `crates/viewer-core/src/open/edits.rs::steps_at`
+   (ADRs 10106, 10146), and a press in the command after a button's value goes with that value (ADR 10319). An undo stops only where `crates/viewer-core/src/open/edits.rs::steps_at`
    allows: a field's typing and the commit that ended it are one step, so no undo leaves a field typed
    and uncommitted after the focus has left it (ADR 7933).
 3. **The view state takes the value.** `crates/pdf-model/src/view/fields.rs::set_field` first asks

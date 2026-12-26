@@ -11,6 +11,7 @@ use viewer_ui::software::SoftwareSurface;
 use winit::window::Window;
 
 use crate::device::Device;
+use crate::exchange::Held;
 use crate::{Host, Presentation};
 
 impl Host {
@@ -166,7 +167,15 @@ impl Host {
     /// document end with the window, so what was typed and not saved is lost, and the reader is
     /// told so rather than left to find out (review 2394, U09).
     pub(crate) fn closing_said(&self) -> Option<&'static str> {
-        self.edits.closed(viewer_host::unsaved::Closing::Window)
+        let waits = self.changing
+            || self.kept.a_change_is_out()
+            || self.held.iter().any(|held| match held {
+                Held::Command { command, .. } => viewer_host::kept_edits::is_a_change(command),
+                Held::Key { .. } => self.typing.is_some(),
+                _ => false,
+            });
+        self.edits
+            .closed(viewer_host::unsaved::Closing::Window, waits)
     }
 
     /// The file's own name, for the title.

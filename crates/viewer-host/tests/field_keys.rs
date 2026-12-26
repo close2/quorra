@@ -586,6 +586,68 @@ fn the_level_holds_for_the_action(clicked: impl Fn(&mut Viewer)) {
     assert!(hides(&viewer, 6));
 }
 
+/// **A click on the page's own box is one step to undo**, though a window sends it as three commands: the
+/// value, the press and the release. So is a value with the activation behind it. One undo takes the box
+/// and what turning it did, here a §12.7.6.3 reset of a field filled in before, and one redo gives both
+/// back (ADR 10319).
+///
+/// A click some time after the value is another act, and its undo leaves the box.
+#[test]
+fn a_box_s_value_and_the_click_behind_it_are_one_step() {
+    let filled = |actions: &str| {
+        let mut viewer = certified(actions, RestrictionLevel::Off);
+        for (field, value) in [("other", "kept"), ("box", "Yes")] {
+            let value = Command::Edit(Edit::SetField {
+                field: field.into(),
+                value: viewer_core::Entered::Text(value.to_owned()),
+            });
+            viewer.handle(value).for_each(drop);
+        }
+        viewer
+    };
+    let stands = |viewer: &Viewer| {
+        let Answer::Fields(fields) = viewer.query(Query::Fields) else {
+            panic!("an open document answers the question");
+        };
+        let other = fields
+            .iter()
+            .find(|field| field.name.qualified == "other")
+            .and_then(|field| field.value.as_ref())
+            .map_or_else(String::new, |value| value.text.clone());
+        (!on(viewer, "box").is_empty(), other)
+    };
+    let (done, before) = ((true, String::new()), (false, "kept".to_owned()));
+    let activate = |viewer: &mut Viewer| viewer.handle(Command::Activate(BOX)).for_each(drop);
+    let ways: [&dyn Fn(&mut Viewer); 2] = [&click_the_box, &activate];
+    for clicked in ways {
+        for actions in [
+            "/A << /S /ResetForm /Fields [(other)] >>",
+            "/AA << /D << /S /ResetForm /Fields [(other)] >> >>",
+            "/AA << /U << /S /ResetForm /Fields [(other)] >> >>",
+        ] {
+            let mut viewer = filled(actions);
+            clicked(&mut viewer);
+            assert_eq!(stands(&viewer), done, "{actions}");
+            viewer.handle(Command::Undo).for_each(drop);
+            assert_eq!(stands(&viewer), before, "{actions}");
+            viewer.handle(Command::Redo).for_each(drop);
+            assert_eq!(stands(&viewer), done, "{actions}");
+        }
+    }
+
+    // Something in between, and the click is no part of the turn.
+    let mut viewer = filled("/A << /S /ResetForm /Fields [(other)] >>");
+    viewer
+        .handle(Command::Pointer {
+            at: (0.0, 0.0),
+            action: PointerAction::Moved,
+        })
+        .for_each(drop);
+    click_the_box(&mut viewer);
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(stands(&viewer), (true, "kept".to_owned()));
+}
+
 /// Table 197 has an action for the pointer's way in, one for the press, one for the release and
 /// one for the way out. A key that activates a box stands for the whole click, so each is performed
 /// that the click would have performed (ADR 10108).

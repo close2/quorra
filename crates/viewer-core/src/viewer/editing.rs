@@ -497,8 +497,8 @@ impl Viewer {
             Standing::Proceed | Standing::Warn(_) => {
                 if let Some((widget, at)) = turned {
                     self.operate(id, widget, Some(done), at, events);
-                } else {
-                    commit(id, open, done, events);
+                } else if commit(id, open, done, events) {
+                    open.value_given = Some(open.act());
                 }
                 if let Standing::Warn(notes) = standing {
                     events.push(Event::Warned {

@@ -420,6 +420,12 @@ pub(crate) struct Open {
     /// The button field whose last value the reader's level refused, so that the click it was part
     /// of performs nothing (ADR 10147).
     pub(crate) refused_turn: Option<pdf_model::view::QualifiedName>,
+    /// The act that gave a field its value last, apart from any click: a window that turns a page's own
+    /// box sends its value first and the press behind it, and the press is then that act's.
+    pub(crate) value_given: Option<u64>,
+    /// The act the mouse button went down in, where the press was the second half of one that turned
+    /// the box: its release is the third (ADR 10319).
+    pub(crate) turned_by_the_press: Option<u64>,
     /// What the host has been told of the unsaved mark, and is still to say of the last save.
     pub(crate) mark: UnsavedMark,
     /// What is selected: two [`Spot`]s, each a page and an offset into that page's readback.
@@ -1669,6 +1675,8 @@ impl Open {
             cursor: 0,
             beside: edits::Beside::default(),
             refused_turn: None,
+            value_given: None,
+            turned_by_the_press: None,
             mark: UnsavedMark::default(),
             selection: None,
             pending_selection: None,

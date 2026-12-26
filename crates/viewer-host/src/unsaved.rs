@@ -145,10 +145,12 @@ impl Edits {
         }
     }
 
-    /// What is said as `closing` closes over the document.
+    /// What is said as `closing` closes over the document, `waits` being whether a change to it is still
+    /// out with the worker or held behind it: the worker has raised no mark for one it has not answered,
+    /// and it is lost as any other is (ADR 10320).
     #[must_use]
-    pub fn closed(self, closing: Closing) -> Option<&'static str> {
-        self.unsaved().then(|| closing.unsaved())
+    pub fn closed(self, closing: Closing, waits: bool) -> Option<&'static str> {
+        (waits || self.unsaved()).then(|| closing.unsaved())
     }
 }
 
@@ -174,10 +176,18 @@ mod tests {
         assert_eq!(edits.told(true), Some(UNSAVED));
         assert_eq!(edits.told(true), None);
         assert_eq!(edits.mark(), MARK);
-        assert_eq!(edits.closed(Closing::Tab), Some(Closing::Tab.unsaved()));
+        assert_eq!(
+            edits.closed(Closing::Tab, false),
+            Some(Closing::Tab.unsaved())
+        );
         assert_eq!(edits.told(false), None);
         assert_eq!(edits.mark(), "");
-        assert_eq!(edits.closed(Closing::Window), None);
+        assert_eq!(edits.closed(Closing::Window, false), None);
+        assert_eq!(
+            edits.closed(Closing::Window, true),
+            Some(Closing::Window.unsaved()),
+            "a change nobody has answered"
+        );
     }
 
     /// A worker's death over unsaved work clears the mark and leaves the loss on the title until
@@ -191,7 +201,11 @@ mod tests {
         assert_eq!(edits.worker_gone(), Some(LOST));
         assert_eq!((edits.mark(), edits.note()), ("", Some(LOST)));
         assert_eq!(edits.worker_gone(), None, "said once");
-        assert_eq!(edits.closed(Closing::Window), None, "it was lost already");
+        assert_eq!(
+            edits.closed(Closing::Window, false),
+            None,
+            "it was lost already"
+        );
         assert_eq!(edits.told(true), Some(UNSAVED));
         assert_eq!((edits.mark(), edits.note()), (MARK, None));
     }

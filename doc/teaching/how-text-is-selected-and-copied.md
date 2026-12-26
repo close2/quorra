@@ -417,7 +417,7 @@ with `quorra_pointer`, and a host of a whole window, as the Windows host of
 GTK's confined window (`crates/viewer-gtk/src/confined.rs`) sends the drag as
 its other window does; `quorra-confined`'s
 (`crates/viewer-ui/src/bin/quorra-confined/input.rs::click`) sends a press and a release and no
-drag. No host computes a character. Two gestures take the press before the selection does, both
+drag, and for a check box or a radio button the edit that turns it (ADR 10319). No host computes a character. Two gestures take the press before the selection does, both
 kept by `viewer_host::Annotating`. With `e`'s arranging mode on, a press and its drag are an
 annotation held, moved or resized (`Query::Annotation`, ADR 8389). With `t`'s rectangle armed or a
 chosen file carried, the press and its drag are §12.5.6.6's free text drawn or §12.5.6.15's icon

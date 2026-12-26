@@ -1,5 +1,7 @@
 # ADR 0729 — The wait three windows could not tell anybody about
 
+**Amended by ADR 10318**: Escape ends no idle worker that holds unsaved changes.
+
 Status: accepted, 2026-08-28. Session 795. Takes `doc/todo/15`'s longest-standing remainder: the
 owner's *"warn the user and allow the user to abort, however don't block"* reaching the three
 established windows through `viewer_host::keys`. Cites no clause of its own — this is

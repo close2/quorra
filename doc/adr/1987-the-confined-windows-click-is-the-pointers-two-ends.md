@@ -1,6 +1,7 @@
 # 1987 — The confined window's click is the pointer's two ends, and the pins stay
 
 Session 1575, slot 5 of batch ninety-one. Status: **accepted** and **built** in `quorra-confined`.
+**Amended by ADR 10319**: a click on a check box or a radio button is sent as `Edit::Turn`, for a pointer alone never toggled it.
 Context: ADRs 0713, 1155, 1190, 1227, 1592, 1827, 1960, 1961; `doc/todo/30`'s list of what each
 future feature brings to this window. Code: `Host::click` and the `MouseInput` arm in
 `quorra-confined.rs`. Drive: step `89-rendition-click`. Cites no clause and moves no ledger row.
