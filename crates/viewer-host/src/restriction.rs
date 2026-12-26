@@ -168,6 +168,11 @@ pub const NOT_THE_DOCUMENTS_TO_HIDE: &str = "this document asks to hide the menu
      levels stays, which a document does not get to take away (CLAUDE.md: it shall always be \
      possible to turn them off). /HideToolbar and /HideWindowUI are obeyed";
 
+/// Said where a level of the document's own is picked after another file took the front: the menu showed
+/// the levels of the one before (ADR 10348).
+pub const OF_ANOTHER: &str = "the level was not set: the menu was of a document that is no longer in \
+                              front";
+
 /// The heading a window puts over what a document may ask this machine to do.
 pub const MACHINE: &str = "What a document may ask this machine to do";
 

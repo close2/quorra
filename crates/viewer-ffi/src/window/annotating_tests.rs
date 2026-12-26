@@ -4,10 +4,16 @@
 //! `/Contents`), §12.5.6.15's annotation is put on the page at the press, and none of the presses
 //! reaches the page.
 
-use viewer_core::{Answer, Holding, PointerAction, Query};
+use std::fmt::Write as _;
+
+use pdf_model::viewer_preferences::PageLayout;
+use pdf_syntax::ObjectId;
+use viewer_core::{Answer, Command, Holding, PointerAction, Query, Zoom};
+use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{Key, Modifiers};
 
 use super::arranging_tests::{agree, bounds, document};
+use super::in_order_tests::something_waits;
 use super::{ActKind, OwedKind, Window};
 use crate::Status;
 
@@ -298,4 +304,231 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
     let _ = window.take_owed();
     assert_eq!(window.offer_detach(), 0);
     assert!(said(&mut window).contains(viewer_host::attaching::NOTHING_TO_DETACH));
+}
+
+/// The free text annotation of [`pages`], and a point of page one inside it.
+const WRITTEN: ObjectId = ObjectId::new(3, 0);
+const INSIDE: (f32, f32) = (150.0, 130.0);
+
+/// Six pages of 400 by 400, a free text annotation that says `the file's` on the first.
+fn pages(path: &std::path::Path) {
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /Count 6 >>".to_owned(),
+        "<< /Type /Annot /Subtype /FreeText /Rect [100 100 200 160] /F 4 \
+         /DA (/Helv 12 Tf 0 g) /Contents (the file's) >>"
+            .to_owned(),
+        "<< /Length 0 >>\nstream\n\nendstream".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [3 0 R] >>".to_owned(),
+    ];
+    for _ in 0..5 {
+        objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>".to_owned());
+    }
+    let mut pdf = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (number, object) in (1..).zip(&objects) {
+        offsets.push(pdf.len());
+        writeln!(pdf, "{number} 0 obj\n{object}\nendobj").expect("write");
+    }
+    let start = pdf.len();
+    pdf.push_str("xref\n0 11\n0000000000 65535 f \n");
+    for offset in offsets {
+        writeln!(pdf, "{offset:010} 00000 n ").expect("write");
+    }
+    write!(
+        pdf,
+        "trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+    )
+    .expect("write");
+    std::fs::write(path, pdf).expect("fixture");
+}
+
+/// A window on [`pages`] in one column, and a copy of it in the tab behind.
+fn two_copies(name: &str) -> Window {
+    let path = |which| {
+        std::env::temp_dir().join(format!("quorra-{name}-{which}-{}.pdf", std::process::id()))
+    };
+    let (first, second) = (path("first"), path("second"));
+    pages(&first);
+    pages(&second);
+    let mut window =
+        Window::open(&first, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(400, 400, 1.0).expect("resize");
+    window.open_beside(&second);
+    window
+        .choose_document(0)
+        .expect("the first is brought back");
+    for path in [first, second] {
+        std::fs::remove_file(path).expect("the copies are removed");
+    }
+    window.dispatch(Command::Layout(PageLayout::OneColumn));
+    window.dispatch(Command::Zoom {
+        zoom: Zoom::Scale(1.0),
+        at: None,
+    });
+    let _ = window.take_owed();
+    window
+}
+
+/// What the annotation of the document in the viewer's front says, wherever its page stands.
+fn says(window: &Window) -> Option<String> {
+    let Answer::Annotation { quad, .. } = window
+        .state
+        .viewer
+        .query(Query::Annotation(Holding::Object(WRITTEN)))
+    else {
+        return None;
+    };
+    let (left, top, right, bottom) = bounds(quad);
+    let at = (f32::midpoint(left, right), f32::midpoint(top, bottom));
+    viewer_host::annotating::free_text_at(&window.state.viewer, at).map(|(_, text)| text)
+}
+
+/// [`says`] in each tab.
+fn both_say(window: &mut Window) -> [Option<String>; 2] {
+    [0, 1].map(|tab| {
+        window.choose_document(tab).expect("a tab");
+        window.catch_up();
+        says(window)
+    })
+}
+
+/// **A press on the document that is left opens no editor on the one that was chosen**: the tab chosen
+/// waits for a page's read, the picture and every answer are the other document's until then, and what
+/// is typed goes into neither.
+#[test]
+fn a_press_while_the_chosen_tab_waits_opens_no_editor_on_it() {
+    let mut window = two_copies("press-waits");
+    something_waits(&mut window, 20.0);
+    let at = on_page(&window, INSIDE);
+    window.choose_document(1).expect("the copy is chosen");
+    assert!(window.state.waits_for_its_document());
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(at, PointerAction::Released);
+    window.catch_up();
+    let editor = window.free_text_typed(Some("typed over the first"));
+    let expected = Some("the file's".to_owned());
+    assert_eq!(both_say(&mut window), [expected.clone(), expected]);
+    assert_eq!(editor, Err(Status::NoAnswer), "no editor was owed");
+}
+
+/// The same for `e`'s mode: a press takes hold of nothing in the document that was chosen, so Delete
+/// takes nothing out of it, and neither does Delete while it waits.
+#[test]
+fn a_press_while_the_chosen_tab_waits_holds_nothing_in_it() {
+    let mut window = two_copies("hold-waits");
+    window.choose_document(1).expect("the copy");
+    window.press(Key::E, Modifiers::NONE);
+    window.choose_document(0).expect("the first again");
+    something_waits(&mut window, 20.0);
+    let at = on_page(&window, INSIDE);
+    window.choose_document(1).expect("the copy is chosen");
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(at, PointerAction::Released);
+    assert!(
+        window.state.showing.annotating.is_arranging(),
+        "the mode stays"
+    );
+    window.catch_up();
+    window.press(Key::Delete, Modifiers::NONE);
+    let expected = Some("the file's".to_owned());
+    assert_eq!(both_say(&mut window), [expected.clone(), expected]);
+}
+
+/// What is held in the tab that was chosen is not outlined on the other document's page, and Delete
+/// there deletes nothing that is not shown.
+#[test]
+fn what_is_held_in_a_tab_that_waits_is_neither_shown_nor_deleted() {
+    let mut window = two_copies("held-waits");
+    window.choose_document(1).expect("the copy");
+    window.press(Key::E, Modifiers::NONE);
+    let at = on_page(&window, INSIDE);
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(at, PointerAction::Released);
+    assert!(window.held_annotation().is_ok(), "control: it is held");
+    window.choose_document(0).expect("the first again");
+    something_waits(&mut window, 20.0);
+    window.choose_document(1).expect("the copy is chosen");
+    assert_eq!(window.held_annotation(), Err(Status::NoAnswer));
+    window.press(Key::Delete, Modifiers::NONE);
+    window.catch_up();
+    assert!(window.held_annotation().is_ok(), "held as it was");
+    let expected = Some("the file's".to_owned());
+    assert_eq!(both_say(&mut window), [expected.clone(), expected]);
+}
+
+/// A rectangle drawn while something waits is made, once that is done, and its editor owed: before,
+/// the window said that a restriction or an empty rectangle had kept it from being made.
+#[test]
+fn a_rectangle_drawn_while_something_waits_is_typed_into() {
+    let mut window = two_copies("drawn-waits");
+    something_waits(&mut window, 20.0);
+    window.press(Key::T, Modifiers::NONE);
+    let (from, to) = (
+        on_page(&window, (220.0, 300.0)),
+        on_page(&window, (320.0, 220.0)),
+    );
+    window.pointer(from, PointerAction::Pressed);
+    window.pointer(to, PointerAction::Dragged);
+    window.pointer(to, PointerAction::Released);
+    assert_ne!(window.status(), viewer_host::annotating::NO_FREE_TEXT);
+    assert_eq!(editor_owed(&mut window).as_deref(), Some(""));
+    window
+        .free_text_typed(Some("typed"))
+        .expect("the editor was owed");
+    let middle = (f32::midpoint(from.0, to.0), f32::midpoint(from.1, to.1));
+    assert_eq!(
+        viewer_host::annotating::free_text_at(&window.state.viewer, middle).map(|(_, text)| text),
+        Some("typed".to_owned())
+    );
+}
+
+/// **A drag ends with its tab**: its release goes to the tab that was chosen meanwhile, so back in the
+/// first the pointer moves nothing.
+#[test]
+fn a_drag_left_in_another_tab_is_over() {
+    let mut window = two_copies("drag-left");
+    window.press(Key::E, Modifiers::NONE);
+    let at = on_page(&window, INSIDE);
+    let to = (at.0 + 40.0, at.1 + 30.0);
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(at, PointerAction::Released);
+    let (_, held) = window.held_annotation().expect("held");
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(to, PointerAction::Dragged);
+    window.choose_document(1).expect("the copy");
+    window.pointer(to, PointerAction::Released);
+    window.choose_document(0).expect("the first again");
+    window.pointer(to, PointerAction::Dragged);
+    assert_eq!(window.held_annotation().map(|(_, quad)| quad), Ok(held));
+    window.pointer(to, PointerAction::Released);
+    assert_eq!(window.held_annotation().map(|(_, quad)| quad), Ok(held));
+}
+
+/// §12.9's path is traced on the page that is shown: a point put down while the tab that was chosen
+/// waits is a point of the other document's page, and joins neither path.
+#[test]
+fn a_point_put_down_while_the_chosen_tab_waits_joins_no_path() {
+    let mut window = two_copies("point-waits");
+    window.choose_document(1).expect("the copy");
+    window.state.showing.measuring.toggle();
+    window.choose_document(0).expect("the first again");
+    something_waits(&mut window, 20.0);
+    window.choose_document(1).expect("the copy is chosen");
+    window.pointer((30.0, 30.0), PointerAction::Pressed);
+    assert!(window.state.showing.measuring.points().is_empty());
+}
+
+/// The names a removal offers are the attachments of the tab that was chosen, not of the document that
+/// is still in the viewer's front.
+#[test]
+fn a_removal_offered_while_the_chosen_tab_waits_lists_its_own_files() {
+    let mut window = two_copies("offer-waits");
+    let filed = std::env::temp_dir().join(format!("quorra-listed-{}.txt", std::process::id()));
+    std::fs::write(&filed, b"attached to the first\n").expect("the test's file writes");
+    window.attach_chosen(&filed, false);
+    std::fs::remove_file(&filed).expect("the test's file is removed");
+    something_waits(&mut window, 20.0);
+    window.choose_document(1).expect("the copy is chosen");
+    assert_eq!(window.offer_detach(), 0, "the copy holds none");
 }

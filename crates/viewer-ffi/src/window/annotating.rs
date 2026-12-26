@@ -18,10 +18,9 @@
 
 use std::path::Path;
 
-use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
 use viewer_host::native_window::NativeWindow as _;
-use viewer_host::{Placed, annotating, attaching};
+use viewer_host::{OpenedOver, Pointed, annotating, attaching};
 
 use super::Window;
 use super::owed::Owed;
@@ -36,40 +35,20 @@ impl Window {
         self.repaint();
     }
 
-    /// One pointer event outside `e`'s mode, `at` in device pixels of the viewport, offered to the
-    /// gesture first: `true` where the gesture took it, so the page never sees it.
+    /// One pointer event, `at` in device pixels of the viewport, offered to the gesture first: `true`
+    /// where the gesture took it, so the page never sees it. In `e`'s mode it takes every one, since a
+    /// press there holds rather than follows a link or selects text (ADR 8398).
     pub(super) fn annotate(&mut self, at: (f32, f32), action: PointerAction) -> bool {
-        match self
-            .state
-            .showing
-            .annotating
-            .pointer(&self.state.viewer, at, action)
-        {
-            Placed::Page => false,
-            Placed::Taken | Placed::Arranged(_) => true,
-            Placed::FreeTextDrawn { command, middle } => {
-                self.dispatch(command);
-                match annotating::free_text_at(&self.state.viewer, middle) {
-                    Some((annotation, text)) => self.owe_the_editor(annotation, text),
-                    None => self.say(annotating::NO_FREE_TEXT),
-                }
-                true
-            }
-            Placed::Attached(command) => {
-                self.dispatch(command);
-                true
-            }
-            Placed::Retype { annotation, text } => {
-                self.owe_the_editor(annotation, text);
-                true
+        match annotating::pointed(self, at, action) {
+            Pointed::Page => return false,
+            Pointed::Taken => {}
+            Pointed::Arranged => self.repaint(),
+            Pointed::Type(annotation, text) => {
+                self.shown.typing_into = Some(annotation);
+                self.owing.owe(Owed::FreeText(text));
             }
         }
-    }
-
-    /// The editor owed on `annotation`, which says `text` now.
-    fn owe_the_editor(&mut self, annotation: ObjectId, text: String) {
-        self.shown.typing_into = Some((self.state.showing.sitting(), annotation));
-        self.owing.owe(Owed::FreeText(text));
+        true
     }
 
     /// The answer to the editor: what the annotation says next as `Edit::SetFreeText`, or with
@@ -79,13 +58,11 @@ impl Window {
     ///
     /// [`Status::NoAnswer`] where no editor is owed or up.
     pub fn free_text_typed(&mut self, text: Option<&str>) -> Result<(), Status> {
-        let (sitting, annotation) = self.shown.typing_into.take().ok_or(Status::NoAnswer)?;
-        match text {
-            Some(text) if sitting == self.state.showing.sitting() => {
-                self.dispatch(annotating::set_free_text(annotation, text));
-            }
-            Some(_) => self.say(annotating::TYPED_FOR_ANOTHER),
-            None => {}
+        let typing = self.shown.typing_into.take().ok_or(Status::NoAnswer)?;
+        if let Some(text) = text
+            && let Some(annotation) = typing.take(self, annotating::TYPED_FOR_ANOTHER)
+        {
+            self.dispatch(annotating::set_free_text(annotation, text));
         }
         self.settle();
         Ok(())
@@ -130,9 +107,9 @@ impl Window {
     /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
     /// sentence, said, and a count of zero (ADR 8494).
     pub fn offer_detach(&mut self) -> usize {
-        let names = attaching::detachable(&self.state.viewer);
-        let count = names.len();
-        self.shown.offered_removal = (count > 0).then(|| (self.state.showing.sitting(), names));
+        let names = OpenedOver::now(self, |window| attaching::detachable(&window.state.viewer));
+        let count = names.what().len();
+        self.shown.offered_removal = (count > 0).then_some(names);
         if count == 0 {
             self.say(attaching::NOTHING_TO_DETACH);
             self.settle();
@@ -149,7 +126,7 @@ impl Window {
         self.shown
             .offered_removal
             .as_ref()
-            .and_then(|(_, names)| names.get(index))
+            .and_then(|names| names.what().get(index))
             .map(String::as_str)
             .ok_or(Status::OutOfRange)
     }
@@ -162,18 +139,14 @@ impl Window {
     ///
     /// [`Status::NoAnswer`] where nothing is offered, [`Status::OutOfRange`] past the names.
     pub fn detach_offered(&mut self, index: usize) -> Result<(), Status> {
-        let (sitting, names) = self
-            .shown
-            .offered_removal
-            .as_ref()
-            .ok_or(Status::NoAnswer)?;
-        let sitting = *sitting;
-        let name = names.get(index).ok_or(Status::OutOfRange)?.to_owned();
-        self.shown.offered_removal = None;
-        if sitting == self.state.showing.sitting() {
-            self.dispatch(attaching::detach(&name));
-        } else {
-            self.say(attaching::OFFERED_BY_ANOTHER);
+        let offered = self.shown.offered_removal.take().ok_or(Status::NoAnswer)?;
+        if index >= offered.what().len() {
+            self.shown.offered_removal = Some(offered);
+            return Err(Status::OutOfRange);
+        }
+        let names = offered.take(self, attaching::OFFERED_BY_ANOTHER);
+        if let Some(name) = names.as_ref().and_then(|names| names.get(index)) {
+            self.dispatch(attaching::detach(name));
         }
         self.settle();
         Ok(())

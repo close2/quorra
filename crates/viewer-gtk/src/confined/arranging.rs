@@ -26,6 +26,10 @@ use super::courier::Hold;
 /// `e`'s mode as the confined window keeps it.
 #[derive(Debug, Default)]
 pub(super) struct Arranging {
+    /// Which of the documents that have stood here all of this is about
+    /// (`viewer_host::kept_edits::KeptEdits::standing`): an object held, a point asked about and a
+    /// file carried to the page mean something else in the next one.
+    of: u64,
     /// The annotation held, in the state the in-process windows keep it in, asked of the
     /// window's `Heard`.
     pub(super) annotating: viewer_host::Annotating,
@@ -41,6 +45,7 @@ impl ConfinedWindow {
     /// `e`: start taking hold of annotations, or stop; the worker is asked about the pointer's
     /// point at once, so that the first press finds its answer waiting.
     pub(super) fn toggle_arranging(&mut self) {
+        self.gestures_of_this_document();
         let said = self.arranging.annotating.toggle_arranging();
         self.arranging.press_waiting = None;
         self.say(said);
@@ -50,6 +55,7 @@ impl ConfinedWindow {
 
     /// Delete: the held annotation's `Edit::Delete`, or the sentence that nothing is held.
     pub(super) fn delete_held(&mut self) {
+        self.gestures_of_this_document();
         match self.arranging.annotating.delete_held(&self.heard) {
             Some(command) => self.dispatch(command),
             None => self.say(viewer_host::annotating::NOTHING_HELD),
@@ -66,6 +72,19 @@ impl ConfinedWindow {
             self.mark();
         }
         arranging
+    }
+
+    /// Puts down whatever was held, armed, carried or waited for in a document that no longer stands
+    /// here, before anything is made of it in this one (ADR 10348).
+    pub(super) fn gestures_of_this_document(&mut self) {
+        let of = self.kept.standing();
+        if self.arranging.of != of {
+            self.arranging = Arranging {
+                of,
+                ..Arranging::default()
+            };
+            self.mark();
+        }
     }
 
     /// What each batch asks about holding: nothing outside the mode, and in it, the annotation
@@ -96,6 +115,7 @@ impl ConfinedWindow {
 
     /// One pointer event in `e`'s mode, at `at` in device pixels of the viewport.
     pub(super) fn arrange(&mut self, at: (f32, f32), action: PointerAction) {
+        self.gestures_of_this_document();
         if let Some((_, released)) = &mut self.arranging.press_waiting {
             // The press is still waiting for its answer: its release is kept for it, and the
             // drag between is not news, since the press has not yet taken anything to drag.
@@ -122,6 +142,7 @@ impl ConfinedWindow {
     /// The press that was waiting, played to the gesture once an exchange answered about its
     /// point, with its release where that came while it waited.
     pub(super) fn play_the_waiting_press(&mut self) {
+        self.gestures_of_this_document();
         let Some((at, released)) = self.arranging.press_waiting else {
             return;
         };

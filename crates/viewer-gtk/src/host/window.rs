@@ -40,7 +40,7 @@ impl Host {
             chrome.highlights = highlights;
             chrome.focus = focus;
             chrome.measuring = self.state.showing.measuring.points().to_vec();
-            chrome.held = self.state.showing.annotating.outline(&self.state.viewer);
+            chrome.held = viewer_host::annotating::held_outline(&self.state);
             chrome.scale = self.scale;
         }
         self.ui.chrome.queue_draw();

@@ -15,7 +15,7 @@
 
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::NativeWindow;
-use viewer_host::{Placed, Topic, annotating};
+use viewer_host::{OpenedOver, Pointed, Topic, annotating};
 
 use super::Host;
 
@@ -32,11 +32,15 @@ impl Host {
     /// A file command chosen from the Edit menu or on its chord: its dialogue, or the sentence that there is
     /// nothing for one to offer.
     pub(super) fn ask_for_files(&mut self, files: Files) {
-        if files == Files::Detach && attaching::detachable(&self.state.viewer).is_empty() {
+        let names = OpenedOver::now(self, |host| match files {
+            Files::Detach => attaching::detachable(&host.state.viewer),
+            Files::AttachToDocument | Files::AttachToPage => Vec::new(),
+        });
+        if files == Files::Detach && names.what().is_empty() {
             self.say(attaching::NOTHING_TO_DETACH);
             return;
         }
-        self.files_of = Some(self.state.showing.sitting());
+        self.files_of = Some(names);
         self.update.files = files_code(files);
     }
 
@@ -60,7 +64,7 @@ impl Host {
         if path.is_empty() {
             return;
         }
-        if asked_of != Some(self.state.showing.sitting()) {
+        if !asked_of.is_some_and(|asked_of| asked_of.still_shown(self)) {
             self.say(attaching::ASKED_OF_ANOTHER);
             return;
         }
@@ -76,9 +80,12 @@ impl Host {
         }
     }
 
-    /// The names the removal dialogue offers, in the files panel's order.
+    /// The names the removal dialogue offers, in the files panel's order: those read as it was asked
+    /// for.
     pub(crate) fn detach_names(&self) -> Vec<String> {
-        attaching::detachable(&self.state.viewer)
+        self.files_of
+            .as_ref()
+            .map_or_default(|names| names.what().clone())
     }
 
     /// The name a person chose in the removal dialogue, taken out of the file the dialogue was
@@ -89,7 +96,7 @@ impl Host {
         if name.is_empty() {
             return;
         }
-        if asked_of == Some(self.state.showing.sitting()) {
+        if asked_of.is_some_and(|asked_of| asked_of.still_shown(self)) {
             self.dispatch(attaching::detach(name));
         } else {
             self.say(attaching::OFFERED_BY_ANOTHER);
@@ -102,62 +109,35 @@ impl Host {
         at: (f32, f32),
         action: viewer_core::PointerAction,
     ) -> bool {
-        match self
-            .state
-            .showing
-            .annotating
-            .pointer(&self.state.viewer, at, action)
-        {
-            Placed::Page => false,
-            Placed::Taken => true,
-            Placed::FreeTextDrawn { command, middle } => {
-                self.dispatch(command);
-                match annotating::free_text_at(&self.state.viewer, middle) {
-                    Some((annotation, text)) => self.edit_free_text(annotation, text),
-                    None => self.say(annotating::NO_FREE_TEXT),
-                }
-                true
-            }
-            Placed::Attached(command) => {
-                self.dispatch(command);
-                true
-            }
-            Placed::Retype { annotation, text } => {
-                self.edit_free_text(annotation, text);
-                true
-            }
-            Placed::Arranged(command) => {
-                if let Some(command) = command {
-                    self.dispatch(command);
-                }
-                self.update.chrome = true;
-                true
-            }
+        match annotating::pointed(self, at, action) {
+            Pointed::Page => return false,
+            Pointed::Taken => {}
+            Pointed::Arranged => self.update.chrome = true,
+            Pointed::Type(annotation, text) => self.edit_free_text(annotation, text),
         }
+        true
     }
 
     /// The annotation a person holds, outlined where it is or where the drag in progress would
     /// put it: one quadrilateral, or none. Its handles are the overlay's to draw (ADR 8389).
     pub(crate) fn held(&self) -> Vec<crate::bridge::ffi::QtQuad> {
-        self.state
-            .showing
-            .annotating
-            .outline(&self.state.viewer)
+        annotating::held_outline(&self.state)
             .map(super::quad)
             .into_iter()
             .collect()
     }
 
     /// Puts the free text editor up on `annotation`, holding what it says now.
-    fn edit_free_text(&mut self, annotation: pdf_syntax::ObjectId, text: String) {
+    fn edit_free_text(&mut self, annotation: OpenedOver<pdf_syntax::ObjectId>, text: String) {
+        let named = annotation.what();
         self.state.trace.say(
             Topic::Events,
             format_args!(
                 "typing into the free text annotation {} {}",
-                annotation.number, annotation.generation
+                named.number, named.generation
             ),
         );
-        self.free_text = Some((self.state.showing.sitting(), annotation, text));
+        self.free_text = Some((annotation, text));
         self.update.free_text = true;
     }
 
@@ -165,17 +145,15 @@ impl Host {
     pub(crate) fn free_text(&self) -> String {
         self.free_text
             .as_ref()
-            .map_or_default(|(_, _, text)| text.clone())
+            .map_or_default(|(_, text)| text.clone())
     }
 
     /// The editor was accepted: the annotation says `text` (§12.5.6.6, Table 166's `/Contents`).
     pub(crate) fn set_free_text(&mut self, text: &str) {
-        match self.free_text.take() {
-            Some((sitting, annotation, _)) if sitting == self.state.showing.sitting() => {
-                self.dispatch(annotating::set_free_text(annotation, text));
-            }
-            Some(_) => self.say(annotating::TYPED_FOR_ANOTHER),
-            None => {}
+        if let Some((annotation, _)) = self.free_text.take()
+            && let Some(annotation) = annotation.take(self, annotating::TYPED_FOR_ANOTHER)
+        {
+            self.dispatch(annotating::set_free_text(annotation, text));
         }
     }
 

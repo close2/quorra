@@ -11,6 +11,7 @@ mod language_question;
 mod launch_refusals;
 mod made_again;
 mod menus_and_keys;
+mod note_of_the_shown_file;
 mod opening_panel;
 mod played_here;
 mod print_defaults_spec_audit;
@@ -86,6 +87,7 @@ fn a_note_typed_into_the_qt_editor_separates_its_paragraphs_with_carriage_return
     )
     .expect("write the document");
     let mut host = opened_under(&path, viewer_core::RestrictionLevel::Off);
+    host.note_editing(4, 0, true, -1);
     host.set_note(4, 0, "one\ntwo");
     let shown = match host.state.viewer.query(viewer_core::Query::Popups) {
         viewer_core::Answer::Popups(windows) => windows

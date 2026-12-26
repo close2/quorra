@@ -603,14 +603,9 @@ impl Window {
         if matches!(action, viewer_core::PointerAction::Pressed) && self.press_the_bar(at) {
             return false;
         }
-        // `e`'s mode takes the pointer whole, and nothing under it is a link to follow (ADR 8398).
-        if self.state.showing.annotating.is_arranging() {
-            self.arrange(at, action);
-            self.settle();
-            return false;
-        }
         // §12.5.6.6's rectangle and §12.5.6.15's file take the press while one is armed, and a
-        // press on a free text annotation this session added goes back into it (ADRs 4148, 8430).
+        // press on a free text annotation goes back into it (ADRs 4148, 8430); `e`'s mode takes the
+        // pointer whole, and nothing under it is a link to follow (ADR 8398).
         if self.annotate(at, action) {
             self.settle();
             return false;

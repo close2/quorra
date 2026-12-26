@@ -26,6 +26,10 @@
 //! window, whose viewer is across a pipe, keeps the same state with the answers its worker sent:
 //! one gesture, whichever side of the boundary the document is on.
 
+mod in_a_window;
+
+pub use in_a_window::{Pointed, delete_the_held, held_outline, pointed};
+
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, AttachHome, Command, Edit, Holding, PointerAction, Query};
 
@@ -261,6 +265,50 @@ impl Annotating {
         )
     }
 
+    /// The place of the page that an event at `at` is about to be made into something of, where the
+    /// gesture would do that: what stands there has to be what the person sees. A drag's release is
+    /// about where the drag began.
+    #[must_use]
+    pub fn takes(
+        &self,
+        viewer: &dyn Answering,
+        at: (f32, f32),
+        action: PointerAction,
+    ) -> Option<(f32, f32)> {
+        match (&self.state, action) {
+            (State::Idle | State::Swallowing, PointerAction::Pressed) => {
+                free_text_at(viewer, at).map(|_| at)
+            }
+            (_, PointerAction::Pressed) => Some(at),
+            (State::FreeTextFrom(from), PointerAction::Released) => Some(*from),
+            (State::Dragging(drag), PointerAction::Released) => Some(drag.pressed),
+            _ => None,
+        }
+    }
+
+    /// An event that [`Self::takes`] a place was not carried out, because the place has gone. A press
+    /// on a free text annotation is swallowed to its release; a drag is over, and what it held is held
+    /// where it was; whatever else is armed stays armed for the next press.
+    pub fn pass_over(&mut self, action: PointerAction) {
+        match self.state {
+            State::Idle if action == PointerAction::Pressed => self.state = State::Swallowing,
+            State::FreeTextFrom(_) => self.state = State::Idle,
+            _ => self.end_the_drag(),
+        }
+    }
+
+    /// The button's release will not come here: the tab was left while it was down, or another press
+    /// came first. What the drag was for stays on — the rectangle to be drawn, the annotation held —
+    /// and nothing follows the pointer any more.
+    pub fn end_the_drag(&mut self) {
+        match self.state {
+            State::FreeTextFrom(_) => self.state = State::FreeTextArmed,
+            State::Dragging(drag) => self.state = State::Arranging(Some(drag.annotation)),
+            State::Swallowing => self.state = State::Idle,
+            _ => {}
+        }
+    }
+
     /// One pointer event at `at`, in device pixels of the viewport, before the page sees it.
     pub fn pointer(
         &mut self,
@@ -270,6 +318,9 @@ impl Annotating {
     ) -> Placed {
         let pressed = matches!(action, PointerAction::Pressed);
         let released = matches!(action, PointerAction::Released);
+        if pressed {
+            self.end_the_drag();
+        }
         match std::mem::take(&mut self.state) {
             State::Idle if pressed => match free_text_at(viewer, at) {
                 Some((annotation, text)) => {

@@ -441,7 +441,7 @@ impl Host {
                 self.refresh_chrome();
             }
             viewer_host::WindowAct::DeleteHeld => {
-                self.delete_held();
+                viewer_host::annotating::delete_the_held(self);
                 self.refresh_chrome();
             }
             viewer_host::WindowAct::Print => self.ask_to_print(),

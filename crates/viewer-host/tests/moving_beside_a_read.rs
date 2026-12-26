@@ -375,7 +375,7 @@ impl Desk {
         self.read_here = self.read_here.saturating_add(progress.read().operators);
         self.take(events);
         let mut due = std::mem::take(&mut self.behind);
-        while let (Some(command), _) = next_due(&mut due, &self.viewer) {
+        while let Some(command) = next_due(&mut due, &self.viewer, None).command {
             self.dispatch(command);
         }
     }

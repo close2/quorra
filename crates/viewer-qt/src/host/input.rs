@@ -287,15 +287,7 @@ impl Host {
                 self.update.chrome = true;
             }
             viewer_host::WindowAct::DeleteHeld => {
-                match self
-                    .state
-                    .showing
-                    .annotating
-                    .delete_held(&self.state.viewer)
-                {
-                    Some(command) => self.dispatch(command),
-                    None => self.say(viewer_host::annotating::NOTHING_HELD),
-                }
+                viewer_host::annotating::delete_the_held(self);
                 self.update.chrome = true;
             }
             // §7.6.4.2's bit 3, and then RFC 0004 §6's preview — which is what this host has

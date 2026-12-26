@@ -398,23 +398,29 @@ impl App {
     /// waited behind a read — `viewer_host::native_window::NativeWindow::next_command` in a window that
     /// is no such window. One whose document or page has gone is said and not carried out (ADR 10262).
     fn next_command(
-        &self,
+        &mut self,
         queue: &mut VecDeque<Command>,
         due: &mut VecDeque<Behind>,
+        arrived: &mut VecDeque<Behind>,
     ) -> Option<Command> {
-        if let Some(command) = queue.pop_front() {
-            return Some(command);
-        }
-        let (command, gone) = viewer_host::in_order::next_due(due, &self.viewer);
+        let read_out = self.turning.is_some();
+        let (command, gone) = self.order.next(
+            queue,
+            due,
+            arrived,
+            &self.viewer,
+            read_out.then_some(&mut self.behind_the_turn),
+        );
         if gone {
             println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
         }
         command
     }
 
-    /// [`Self::pump`], with the commands that waited behind a read just taken in, `due`.
-    fn pump_what_waited(&mut self, mut queue: VecDeque<Command>, mut due: VecDeque<Behind>) {
-        while let Some(command) = self.next_command(&mut queue, &mut due) {
+    /// [`Self::pump`], with the commands that waited behind a read just taken in, `arrived`.
+    fn pump_what_waited(&mut self, mut queue: VecDeque<Command>, mut arrived: VecDeque<Behind>) {
+        let mut due = VecDeque::new();
+        while let Some(command) = self.next_command(&mut queue, &mut due, &mut arrived) {
             // **A second turn waits for the first turn's read, and every command after it**, in
             // order (ADR 2344), and a scroll, zoom or resize does not (ADR 10139), nor an edit behind
             // a view that waits (ADR 10181):
@@ -528,10 +534,11 @@ impl App {
                 self.arrivals.supplied();
             }
         }
-        // A command still waiting behind a turn's read may be the one that brings this window's
-        // document to the front of the core, and both questions below are about the one there:
-        // they are asked by the pump the read's end starts (ADR 9767).
-        if !self.behind_the_turn.is_empty() {
+        // A command still waiting behind a turn's read, or in the hands of the pump this one was
+        // started inside, may be the one that brings this window's document to the front of the
+        // core, and both questions below are about the one there: they are asked by the pump the
+        // read's end starts, or by the outer one (ADRs 9767, 10349).
+        if self.still_waits() {
             return;
         }
         // A tab brought to the front has had its `Command::Focus` taken by now, so the lists asked

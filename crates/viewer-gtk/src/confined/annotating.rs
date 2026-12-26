@@ -65,6 +65,7 @@ type Waiting = ((f32, f32), (f64, f64), bool);
 impl ConfinedWindow {
     /// `t`: arm the free text rectangle, or put down whatever is armed, said.
     pub(super) fn toggle_free_text(&mut self) {
+        self.gestures_of_this_document();
         let said = self.arranging.annotating.toggle_free_text();
         // `t` from `e`'s mode leaves it: nothing is held, and no press waits for a holding answer.
         self.arranging.press_waiting = None;
@@ -100,6 +101,7 @@ impl ConfinedWindow {
         logical: (f64, f64),
         action: PointerAction,
     ) -> bool {
+        self.gestures_of_this_document();
         if let Some((_, _, released)) = &mut self.arranging.typing.press_waiting {
             *released |= action == PointerAction::Released;
             return true;
@@ -143,6 +145,7 @@ impl ConfinedWindow {
     /// What an exchange answered that the gesture waited for: the editor owed on a rectangle just
     /// drawn, and a press that waited for its point's answer.
     pub(super) fn after_the_answers(&mut self) {
+        self.gestures_of_this_document();
         if self.arranging.typing.removal_owed
             && let Some(names) = self.heard.detachable()
         {
@@ -175,14 +178,19 @@ impl ConfinedWindow {
     }
 
     /// The shared editor on what `annotation` says now; accepted, its text is
-    /// `Edit::SetFreeText`.
+    /// `Edit::SetFreeText`, in the document the editor was put up over and in no other.
     fn edit_free_text(&mut self, annotation: ObjectId, text: &str) {
         let me = self.me.clone();
+        let standing = self.kept.standing();
         crate::host::annotating::free_text_editor(self.window.upcast_ref(), text, move |typed| {
             if let Some(this) = me.upgrade()
                 && let Ok(mut this) = this.try_borrow_mut()
             {
-                this.dispatch(annotating::set_free_text(annotation, &typed));
+                if this.kept.standing() == standing {
+                    this.dispatch(annotating::set_free_text(annotation, &typed));
+                } else {
+                    this.say(annotating::TYPED_FOR_ANOTHER);
+                }
             }
         });
     }
@@ -225,6 +233,7 @@ impl ConfinedWindow {
     /// "Remove an attached file…": the worker's list is asked for with the next exchange, which
     /// [`Self::after_the_answers`] puts up.
     pub(super) fn ask_for_removal(&mut self) {
+        self.gestures_of_this_document();
         self.arranging.typing.removal_owed = true;
         self.reask = true;
         self.send_held();
@@ -262,6 +271,7 @@ impl ConfinedWindow {
         match attaching::read_to_attach(path) {
             Err(refused) => self.say(&refused),
             Ok(chosen) if to_page => {
+                self.gestures_of_this_document();
                 let said = self.arranging.annotating.carry(chosen);
                 self.arranging.press_waiting = None;
                 self.say(&said);

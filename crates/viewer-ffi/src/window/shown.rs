@@ -34,11 +34,11 @@ use crate::{Matches, Reads, Status};
 pub(super) struct Shown {
     /// The free text annotation whose editor the window owes or the caller has up, which
     /// `quorra_window_set_free_text` names back (ADR 8430), with the file it is an object of.
-    pub(super) typing_into: Option<(viewer_host::native_window::Sitting, ObjectId)>,
+    pub(super) typing_into: Option<viewer_host::OpenedOver<ObjectId>>,
     /// The names `quorra_window_offer_detach` offered, which `quorra_window_detach` chooses from by
     /// position (ADR 8494), with the file whose they are: a name alone is another file's
     /// attachment as soon as that file is in front (ADR 9743).
-    pub(super) offered_removal: Option<(viewer_host::native_window::Sitting, Vec<String>)>,
+    pub(super) offered_removal: Option<viewer_host::OpenedOver<Vec<String>>>,
     /// What each control placed over the page was made from (ADR 9750).
     pub(super) controls: Vec<Built>,
     /// §12.5.6.14's open windows as the viewer last answered them.

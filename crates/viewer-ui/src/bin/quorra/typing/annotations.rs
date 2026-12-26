@@ -63,9 +63,18 @@ impl App {
     pub(crate) fn draw_free_text(&mut self, drawing: Drawing, element: ElementState) {
         let at = self.on_page(self.cursor);
         match (drawing, element) {
-            (Drawing::Armed, ElementState::Pressed) => self.drawing = Some(Drawing::From(at)),
+            (Drawing::Armed, ElementState::Pressed) => {
+                if self.ready_for_the_press(at) {
+                    self.drawing = Some(Drawing::From(at));
+                }
+            }
             (Drawing::From(from), ElementState::Released) => {
                 self.drawing = None;
+                // The annotation is asked for as soon as it is made, so what waits is done before.
+                if !self.ready_for_the_press(from) {
+                    self.redraw();
+                    return;
+                }
                 // The colour of the *text*, which Table 177's `/DA` carries — Table 166's `/C` is
                 // an icon's background, a popup's title bar and a link's border, none of which
                 // this subtype has. A dark red is this host's choice and no clause's, the same

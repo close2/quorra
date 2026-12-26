@@ -37,6 +37,7 @@ use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, Viewer};
 
 use crate::in_order::{Behind, Given};
+use crate::opened_for::OpenedOver;
 use crate::trace::{Topic, Trace};
 
 mod closing;
@@ -248,6 +249,9 @@ impl Showing {
     pub fn replaced_in_place(&mut self) {
         self.sitting = Sitting::next();
         self.typed_paths = crate::TypedPaths::default();
+        // What is held names an object of the file that has gone, and a file carried to a page was
+        // chosen for it.
+        self.annotating = crate::Annotating::default();
     }
 
     /// A document this window has just been handed, before anything has been read from it.
@@ -317,6 +321,13 @@ pub struct WindowState {
     /// Whether [`Asked::Close`] is up or waiting, so that a second press of the same key or button
     /// asks no second question (ADR 10054).
     pub close_asked: bool,
+    /// What the running drains hold of the commands that waited ([`Self::still_waits`]).
+    pub order: crate::in_order::Order,
+    /// The file the archive chooser that is up was put up over ([`NativeWindow::archive_chosen`]).
+    pub archive_over: Option<OpenedOver<()>>,
+    /// The file whose levels the restrictions menu was last built from
+    /// ([`NativeWindow::level_chosen`]).
+    pub levels_over: Option<OpenedOver<()>>,
     /// The document the last [`viewer_core::Event::FreshCopyOffered`] named, which the reader's
     /// answer copies whichever document is in front by then: the question may be one the window
     /// does not hold still (review 2470's V05, ADR 8417).
@@ -556,7 +567,10 @@ impl WindowState {
     }
 
     /// Saves the active document's current state before its `Showing` is parked or replaced.
+    ///
+    /// A drag of an annotation ends here too: its release goes to whatever is in front by then.
     pub fn park_presentation(&mut self) {
+        self.showing.annotating.end_the_drag();
         if self.showing.parked_presentation.is_some() {
             self.showing.parked_presentation = Some(self.presenting);
         }
@@ -592,6 +606,9 @@ impl WindowState {
             printing: None,
             answered_during_the_print: VecDeque::new(),
             close_asked: false,
+            order: crate::in_order::Order::default(),
+            archive_over: None,
+            levels_over: None,
             fresh_copy_for: None,
             save_held_for: None,
             // No thread yet, and none until a page needs one: `CLAUDE.md` section 2's rule that
@@ -713,10 +730,10 @@ impl WindowState {
     /// window's document to the front of the core as well, and the panels are the core's answers
     /// (ADR 9767).
     pub fn take_the_panels_owed(&mut self) -> Vec<crate::panel::Tab> {
-        if self.behind_the_turn.is_empty() {
-            self.panels.take()
-        } else {
+        if self.still_waits() {
             Vec::new()
+        } else {
+            self.panels.take()
         }
     }
 
@@ -724,7 +741,14 @@ impl WindowState {
     /// now, which it then has been: not while a command waits behind a turn's read, for the reason
     /// [`Self::take_the_panels_owed`] gives — `Query::Opening` would answer for the other document.
     pub fn take_the_catalog_owed(&mut self) -> bool {
-        self.behind_the_turn.is_empty() && std::mem::take(&mut self.showing.catalog_due)
+        !self.still_waits() && std::mem::take(&mut self.showing.catalog_due)
+    }
+
+    /// Whether a command that waited is still to be carried out: behind a read, come to its turn, or in
+    /// the hands of a drain that is carrying out the one before it (ADR 10349).
+    #[must_use]
+    pub fn still_waits(&self) -> bool {
+        !self.behind_the_turn.is_empty() || !self.due.is_empty() || self.order.holds_some()
     }
 
     /// Whether the document in the window's front is still to be brought to the viewer's by a command
@@ -733,7 +757,7 @@ impl WindowState {
     /// where it is a copy of the other they would be left standing once it is there (ADR 10262).
     #[must_use]
     pub fn waits_for_its_document(&self) -> bool {
-        !self.behind_the_turn.is_empty()
+        self.still_waits()
             && self
                 .viewer
                 .in_front()
@@ -753,7 +777,7 @@ impl WindowState {
     /// would run them all in one turn of its loop (ADR 9765).
     #[must_use]
     pub fn search_step(&self) -> Option<Command> {
-        (self.showing.search.runs() && self.turning.is_none() && self.behind_the_turn.is_empty())
+        (self.showing.search.runs() && self.turning.is_none() && !self.still_waits())
             .then_some(Command::Find(viewer_core::Find::Continue))
     }
 
@@ -3168,11 +3192,15 @@ pub trait NativeWindow {
         queue: &mut VecDeque<Command>,
         due: &mut VecDeque<Behind>,
     ) -> Option<Command> {
-        due.append(&mut self.state_mut().due);
-        if let Some(command) = queue.pop_front() {
-            return Some(command);
-        }
-        let (command, gone) = crate::in_order::next_due(due, &self.state().viewer);
+        let state = self.state_mut();
+        let read_out = state.turning.is_some();
+        let (command, gone) = state.order.next(
+            queue,
+            due,
+            &mut state.due,
+            &state.viewer,
+            read_out.then_some(&mut state.behind_the_turn),
+        );
         if gone {
             self.say(crate::in_order::NOT_THERE_ANY_MORE);
         }
@@ -3229,7 +3257,13 @@ pub trait NativeWindow {
     /// The points are this window's — a rubber band is chrome — and the arithmetic is the
     /// document's, which is the split `viewer_core::Query::Measure` exists for: Table 267's
     /// conversions and §12.9.2's formatting are a reading of the file, and no host holds either.
+    ///
+    /// What waits is done first, and the point is said and joins nothing where the page under it has
+    /// gone: it was put down on the page the person saw.
     fn measure(&mut self, at: (f32, f32)) {
+        if !self.ready_for_the_click(at) {
+            return;
+        }
         if !self.state_mut().showing.measuring.point(at) {
             return;
         }
@@ -3433,7 +3467,7 @@ pub trait NativeWindow {
     fn ask_to_archive(&mut self) {
         match crate::archiving::pressed(self.state().archive.as_ref()) {
             crate::archiving::Pressed::Convert(command) => self.dispatch(command),
-            crate::archiving::Pressed::Choose(choosing) => self.offer_to_archive(choosing),
+            crate::archiving::Pressed::Choose(choosing) => self.offer_the_archive(choosing),
         }
     }
 
@@ -3442,6 +3476,12 @@ pub trait NativeWindow {
     /// the window held (ADR 1985).
     fn choose_the_archive_again(&mut self) {
         let choosing = crate::archiving::Choosing::starting_on(self.state().archive.as_ref());
+        self.offer_the_archive(choosing);
+    }
+
+    /// [`Self::offer_to_archive`], over the file shown now.
+    fn offer_the_archive(&mut self, choosing: crate::archiving::Choosing) {
+        self.state_mut().archive_over = Some(OpenedOver::now(self, |_| ()));
         self.offer_to_archive(choosing);
     }
 
@@ -3620,11 +3660,39 @@ pub trait NativeWindow {
     }
 
     /// The person chose a target and a profile: the window keeps the choice for its life, says
-    /// so, and asks for the conversion (ADR 1966).
+    /// so, and asks for the conversion (ADR 1966) — of the file the chooser was put up over, and of
+    /// none where another is shown by now (ADR 10348).
     fn archive_chosen(&mut self, asked: viewer_core::Archiving) {
         self.say(&crate::archiving::remembered(&asked));
         self.state_mut().archive = Some(asked.clone());
+        let over = self.state_mut().archive_over.take();
+        if over.is_some_and(|over| {
+            over.take(self, crate::archiving::CHOSEN_FOR_ANOTHER)
+                .is_none()
+        }) {
+            return;
+        }
         self.dispatch(Command::Archive(asked));
+    }
+
+    /// The restrictions menu is built from the levels that stand for the file shown now.
+    fn levels_offered(&mut self) {
+        self.state_mut().levels_over = Some(OpenedOver::now(self, |_| ()));
+    }
+
+    /// The person picked a level out of the restrictions menu: sent to the viewer, and kept for the
+    /// next opening of the menu. One of the document's own is that of the file whose levels the menu
+    /// showed, and is given to no other (ADR 10348).
+    fn level_chosen(&mut self, chose: crate::Chose) {
+        let over = self.state().levels_over.clone();
+        if chose.scope == crate::Scope::Document
+            && over.is_some_and(|over| over.take(self, crate::restriction::OF_ANOTHER).is_none())
+        {
+            return;
+        }
+        let command = self.state_mut().restrictions.chose(chose);
+        self.dispatch(command);
+        self.say(&crate::restriction::chosen(chose));
     }
 
     /// `Event::Archiving`, the grant: the conversion starts in `quorra-transform-worker`, looked

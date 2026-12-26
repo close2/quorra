@@ -415,12 +415,20 @@ impl ConfinedWindow {
         };
         let scale = self.viewport.map_or(1.0, |viewport| f64::from(viewport.2));
         let me = self.me.clone();
+        let standing = self.kept.standing();
         let typed = move |text: String| {
             let edit = Command::Edit(Edit::SetNoteText {
                 annotation: note,
                 text,
             });
-            later(&me, move |window| window.dispatch(edit));
+            // Another document may have come in this one's place by the time the letter is sent.
+            later(&me, move |window| {
+                if window.kept.standing() == standing {
+                    window.dispatch(edit);
+                } else {
+                    window.say(viewer_host::annotating::TYPED_FOR_ANOTHER);
+                }
+            });
         };
         let me = self.me.clone();
         let escaped = move || {

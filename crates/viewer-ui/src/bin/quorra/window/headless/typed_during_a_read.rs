@@ -7,12 +7,13 @@
 
 use viewer_core::{Answer, Command, Edit, Entered, PageTarget, PointerAction, Query, Zoom};
 use viewer_host::unsaved::Closing;
+use winit::event::ElementState;
 use winit::keyboard::{Key, NamedKey};
 
 use super::typing_and_its_field::{TEXT, form, press, type_in};
 use super::{open_beside, temporary, value_of};
 use crate::app::App;
-use crate::typing::Keyboard;
+use crate::typing::{Drawing, Keyboard};
 
 /// The window on a column of five pages at a scale of one, typing into the field at the foot of the
 /// first, with the read of the fourth out.
@@ -285,7 +286,12 @@ fn a_press_beside_a_read_stops_nothing() {
 /// Two tabs on copies of one form, a check box at the same place in both, the first in front with a
 /// read out and something waiting behind it; and the second's name.
 fn two_tabs(name: &str) -> (App, viewer_core::DocumentId) {
-    let mut app = column(name, BOX);
+    two_tabs_of(name, BOX)
+}
+
+/// [`two_tabs`], `annotation` in the place of the check box.
+fn two_tabs_of(name: &str, annotation: &str) -> (App, viewer_core::DocumentId) {
+    let mut app = column(name, annotation);
     let copy = temporary(&format!("copy-{name}"));
     let bytes = app
         .viewer
@@ -351,4 +357,56 @@ fn a_close_asks_about_the_document_whose_edit_waits() {
         "the tab in front holds no work"
     );
     assert!(!app.may_close(Closing::Window), "the one behind does");
+}
+
+/// §12.5.6.6's rectangle drawn while something waits is made once that is done, and typed into: made
+/// behind it, there was nothing there yet to type into, and the window said that none was made.
+#[test]
+fn a_rectangle_drawn_while_something_waits_is_typed_into() {
+    let (mut app, _) = two_tabs("drawn-waits.pdf");
+    app.drawing = Some(Drawing::Armed);
+    for (cursor, element) in [
+        ((100.0, 20.0), ElementState::Pressed),
+        ((220.0, 60.0), ElementState::Released),
+    ] {
+        app.cursor = cursor;
+        let drawing = app.drawing.expect("the rectangle is being drawn");
+        app.draw_free_text(drawing, element);
+    }
+    assert!(app.behind_the_turn.is_empty(), "what waited is done");
+    assert!(app.typing.is_some(), "and the rectangle has the keyboard");
+}
+
+/// What a person holds in the tab that was chosen is outlined and deleted once its page is the one on
+/// the screen, and not while the first document's still is.
+#[test]
+fn what_is_held_in_a_tab_that_waits_is_neither_outlined_nor_let_go() {
+    let square = "<< /Type /Annot /Subtype /Square /Rect [20 20 120 120] /C [1 0 0] /F 4 >>";
+    let (mut app, second) = two_tabs_of("held-waits.pdf", square);
+    rest(&mut app);
+    app.show_document(second);
+    app.pressed(&Key::Character("e"));
+    press(&mut app, 70.0, 70.0);
+    let held = app.arranging.held();
+    assert!(held.is_some(), "the control: it is held");
+    assert!(app.held_list(0.0, 800, 1000).is_some(), "and outlined");
+    app.show_document(crate::DOCUMENT);
+    app.dispatch(Command::GoTo(PageTarget::First));
+    app.dispatch(Command::GoTo(PageTarget::Next));
+    app.viewer
+        .handle_unread(Command::GoTo(PageTarget::Last))
+        .for_each(drop);
+    let read = app
+        .viewer
+        .read_out((800, 1000), 1.0)
+        .expect("the last page is unread");
+    app.turning = Some(crate::drawing_ahead().read_out(read, || ()));
+    a_click_waits(&mut app);
+    app.show_document(second);
+    assert!(app.held_list(0.0, 800, 1000).is_none());
+    app.pressed(&Key::Named(NamedKey::Delete));
+    assert_eq!(app.arranging.held(), held);
+    rest(&mut app);
+    assert_eq!(app.arranging.held(), held);
+    assert!(app.held_list(0.0, 800, 1000).is_some());
 }

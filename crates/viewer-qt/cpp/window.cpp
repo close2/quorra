@@ -4616,12 +4616,15 @@ void MainWindow::rebuildPopups()
     const qreal scale = page_->devicePixelRatioF() > 0.0 ? page_->devicePixelRatioF() : 1.0;
     const rust::Vec<QtPopup> wanted = host_->popups(static_cast<float>(page_->font().pointSizeF()));
     bool editorPlaced = false;
+    // A copy of the file has a note of the same number: the editor stays up over its own file only.
+    const bool stands
+        = noteEditor_ != nullptr && host_->note_stands(noteNumber_, noteGeneration_);
     for (const QtPopup& window : wanted) {
         const QRect place(qRound(window.x / scale), qRound(window.y / scale),
                           qRound(window.width / scale), qRound(window.height / scale));
         // The note being typed into keeps its editor where its window is, so that a keystroke that
         // changes the window's text does not take the keyboard away from it.
-        if (noteEditor_ != nullptr && window.retypes && window.note_number == noteNumber_
+        if (stands && window.retypes && window.note_number == noteNumber_
             && window.note_generation == noteGeneration_) {
             noteFrame_->setGeometry(place);
             styleNote(window);

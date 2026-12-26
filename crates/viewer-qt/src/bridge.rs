@@ -928,6 +928,9 @@ pub mod ffi {
         /// §12.5.6.4: a note's text was typed into in its popup window — the note a `QtPopup`
         /// named, and the whole of what it says now (ADR 1726).
         fn set_note(self: &mut Host, number: u32, generation: u16, text: &str);
+        /// Whether the note whose editor is up is still one of the file that is shown; where it is not,
+        /// the editor is taken down (ADR 10348).
+        fn note_stands(self: &Host, number: u32, generation: u16) -> bool;
         /// The note's window took the keyboard, its editor's caret at `position` of its plain text
         /// document, or gave it back to the page: said to the person.
         fn note_editing(
@@ -1045,7 +1048,7 @@ pub mod ffi {
         /// their order are fixed — two scopes, every operation a policy holds a level for, four
         /// levels and one way back — so an index into this list names the same choice whatever
         /// the policy is, which is what makes `chose_restriction` safe to call with one.
-        fn restriction_menu(self: &Host) -> Vec<QtMenuEntry>;
+        fn restriction_menu(self: &mut Host) -> Vec<QtMenuEntry>;
         /// A person picked one of `restriction_menu`'s entries, by its index in that list.
         fn chose_restriction(self: &mut Host, entry: usize);
         /// The headings of the window's command menus, `viewer_host::menu::Heading::ALL`'s titles.

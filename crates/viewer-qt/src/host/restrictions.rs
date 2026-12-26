@@ -2,6 +2,8 @@
 //! and the choice applied to the window or to the document in front (ADR 1145; filed here by ADR
 //! 1908).
 
+use viewer_host::native_window::NativeWindow as _;
+
 use super::Host;
 
 impl Host {
@@ -20,7 +22,8 @@ impl Host {
     ///
     /// Built when the menu is opened and never held, which is `CLAUDE.md` section 2's rule: what
     /// it holds is a function of two policies that change while the window is up.
-    pub(crate) fn restriction_menu(&self) -> Vec<crate::bridge::ffi::QtMenuEntry> {
+    pub(crate) fn restriction_menu(&mut self) -> Vec<crate::bridge::ffi::QtMenuEntry> {
+        self.levels_offered();
         self.state
             .restrictions
             .rows()
@@ -81,8 +84,6 @@ impl Host {
             }
             _ => return,
         };
-        let command = self.state.restrictions.chose(picked.chose);
-        self.dispatch(command);
-        self.say(&viewer_host::chosen(picked.chose));
+        self.level_chosen(picked.chose);
     }
 }

@@ -345,6 +345,8 @@ pub(crate) struct App {
     /// pump, and not while a command waits behind a turn's read (ADR 9767). Until then the lists
     /// and the properties are those of the document left, and no row of them is acted on.
     pub(crate) lists_due: bool,
+    /// What the running pumps hold of the commands that waited (`viewer_host::in_order::Order`).
+    pub(crate) order: viewer_host::in_order::Order,
     /// Whether the first frame has reached the window, which is when the command line's later
     /// documents may start.
     pub(crate) launched: bool,
@@ -1071,6 +1073,7 @@ impl App {
             opener: FindBar::default(),
             filing: crate::filing::Filing::default(),
             lists_due: false,
+            order: viewer_host::in_order::Order::default(),
             launched: false,
             strip: viewer_ui::chrome::DocumentStrip::default(),
             leaving: false,
@@ -1315,6 +1318,11 @@ impl App {
     /// The pair with [`Self::unpark`]: this constructs [`Showing`] and that destructures it, so a
     /// field added to it fails to compile in both and cannot be left behind.
     fn park(&mut self) -> Showing {
+        // The button's release goes to whatever is in front by then.
+        self.arranging.end_the_drag();
+        if matches!(self.drawing, Some(Drawing::From(_))) {
+            self.drawing = Some(Drawing::Armed);
+        }
         Showing {
             title: std::mem::take(&mut self.title),
             path: std::mem::take(&mut self.path),
@@ -1421,6 +1429,12 @@ impl App {
         self.choosing = None;
         self.filing = crate::filing::Filing::default();
         self.find.note.clear();
+        // The two cards over the page are answered for the document they were opened over, and one that
+        // took the front under them was not asked about (ADR 10348).
+        self.menu.hide();
+        if self.archive_card.take().is_some() {
+            println!("note: {}", viewer_host::archiving::NOT_CHOSEN);
+        }
     }
 
     /// Lets go of what a person held of the page, of how far its signed revisions were gone through

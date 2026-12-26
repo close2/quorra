@@ -280,7 +280,8 @@ impl Host {
             Answer::Popups(windows) => windows,
             _ => Vec::new(),
         };
-        if popups != self.popups_shown {
+        if popups != self.popups_shown || sitting != self.popups_in {
+            self.popups_in = sitting;
             self.update.popups = true;
             if !popups.is_empty() || !self.popups_shown.is_empty() {
                 self.state.trace.say(
