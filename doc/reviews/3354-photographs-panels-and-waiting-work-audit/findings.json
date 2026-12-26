@@ -1,0 +1,86 @@
+[
+ {
+  "id": "3354-C01",
+  "kind": "another document's lists shown as this one's",
+  "severity": "medium",
+  "principle": "ADR 9767: the panels are built once the core has the window's document in front; ADR 10262",
+  "summary": "A drain takes what waited into a variable of its own, and every question about what waits asks the window's queue only. A command carried out inside a drain runs a drain of its own; that one finds the queue empty, takes the window for settled and builds what is owed from the document still in front of the viewer. Sequence: a page's read is out; the person clicks an outline item (waits), saves (waits behind it), chooses tab B (the window's front moves at once, every panel is owed, `Focus(B)` waits). On landing the save's answer is written and `Command::Written` is dispatched from inside the outer drain. Its drain ends with an empty queue, so the outline, files and layers of A are built and recorded as B's. `Focus(B)` follows and nothing owes the panels again. B shows A's outline until the next change of tab, and `a_row_may_act` lets its rows act: a row activates A's object number in B, or extracts B's file of A's name. The catalog's `/PageMode` can be taken from A for B in the same way. In quorra the clock pumped before a save does it: the lists are taken from A, `lists_due` is cleared and B's tab is given A's title.",
+  "code": "crates/viewer-host/src/native_window.rs:3159-3174 (next_command), :723-737 (take_the_panels_owed, take_the_catalog_owed), :743-749 (waits_for_its_document), :2602-2607 (written); crates/viewer-host/src/native_window/closing.rs:69; crates/viewer-gtk/src/host/react.rs:67; crates/viewer-ffi/src/window.rs:1768; crates/viewer-ui/src/bin/quorra/dispatch.rs:402-451 (pump_what_waited) and :522, app.rs:1476 and :2041, sidebar.rs:377",
+  "source": "Read at the lines given. Refutation tried: a panel owed again by the later `Focus` (it owes none: `owe_every` is called where the tab is chosen); a guard at the row (it compares the sitting recorded, which is B's); `Written` carried without a drain (it goes through `dispatch`). The local variable is older than round 3338, whose documentation of `next_command` states it as wanted; that round added a second queue, `state.due`, which the questions do not ask either.",
+  "failing_test": "viewer-ffi in_order_tests.rs, two copies of one form with different outlines, the first edited: a read held out, `Command::Activate` of an outline item, `Command::Save`, tab B chosen, the read let in. Assert that `Owed::Panels` comes only after the viewer has B in front and that the outline read then is B's. The same in quorra's headless typed_during_a_read.rs with `two_tabs`: assert the outline and the tab's label.",
+  "change": "Keep what is due in the window's state while it is drained, and let one function answer whether anything still waits, in the queue or due. A nested drain then leaves it alone and builds nothing.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/in_order.rs, loading.rs, native_window.rs, native_window/closing.rs, tests/what_waits_was_given_for.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/dispatch.rs, app.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3354-C02",
+  "kind": "a waiting command given anew",
+  "severity": "low",
+  "principle": "ADR 10262: a command carries the document it was given for",
+  "summary": "A command that waits a second time is given to the tab chosen since. `next_due` answers the bare command and drops what it was given for; where the command must wait again, it is wrapped as if given now, to the document now in the window's front. Sequence: a read is out; two outline items are clicked, the document is saved, tab B is chosen. The first item turns the page and puts a read out. The second waits again, and so does the save behind it, now as B's. `Focus(B)` waits last. At the second landing the viewer still has A in front, so the save is passed over with the sentence that what it was meant for is no longer there, though it is. Undo, redo and a file attached go the same way. Nothing is ever done to the wrong document, and the unsaved mark stays.",
+  "code": "crates/viewer-host/src/in_order.rs:238-248 (next_due); crates/viewer-host/src/native_window.rs:2847-2851; crates/viewer-ui/src/bin/quorra/dispatch.rs:426-429",
+  "source": "Read at the lines given. Refutation tried with page turns in place of the clicks: a save passes what only moves the view (`waits`), so it is made at once and the finding needs a click or an activation still waiting. A press is judged at the first landing against its own page, so it is not affected.",
+  "failing_test": "viewer-ffi in_order_tests.rs: a read held out, `Activate` of two outline items on different unread pages, `Save` of an edited document, tab B chosen; both reads let in one after the other. Assert that the save was written to A's file. It is not, and the note is said.",
+  "change": "`next_due` hands back the `Behind`, and a command that waits again goes back with what it was first given for.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/in_order.rs, loading.rs, native_window.rs, native_window/closing.rs, tests/what_waits_was_given_for.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/dispatch.rs, app.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3354-C03",
+  "kind": "a command for the document in front given for none",
+  "severity": "low",
+  "principle": "ADR 10262: every other command is given for the document the viewer was showing; CLAUDE.md principle 3, a document's restrictions are the reader's to set",
+  "summary": "`Given::to` ends in a catch-all that gives a command for nothing. Its comment allows that for a view moved, a setting, or an answer that names its own question. Four commands about the document in front fall into it: `Print(Printing::Start)`, `Copy`, `Archive` and `Restrict(RestrictionScope::Document)`. An outline item that opens another file, or a link to one clicked behind a turn, waits, and then opens that file in the same tab. A print, a copy or a conversion asked for behind it is carried out on the file that arrived, and nothing is said. The level the person set for the first file's restrictions is laid on the second.",
+  "code": "crates/viewer-host/src/in_order.rs:159; crates/viewer-core/src/viewer.rs:759-766 (a document's restrictions go to whichever document is focused)",
+  "source": "Read at the lines given. Refutation tried: the test `every_edit_reaches_the_document_and_the_page_it_was_given_for` holds `Edit` complete by a match with no catch-all, and no test holds `Command` so. A tab change is no witness for the restriction, since `Focus` waits behind it in order; the file replaced in place is.",
+  "failing_test": "what_waits_was_given_for.rs: `!carried_out(command, FIRST, another_file)` for each of the four. All four are carried out today. `Print(Printing::Finish)`, `Command::Paper` and the window's own restriction levels are carried out before and after the fix.",
+  "change": "Name the commands given for nothing and let the compiler ask about a new one.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/in_order.rs, loading.rs, native_window.rs, native_window/closing.rs, tests/what_waits_was_given_for.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/dispatch.rs, app.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3354-C04",
+  "kind": "a drag without its press",
+  "severity": "low",
+  "principle": "ADR 10262: what a command was given for has gone, so nothing is done",
+  "summary": "A press that is passed over leaves its drag. Only `PointerAction::Pressed` is given for a place; `Dragged` is given for nothing, and the viewer answers it by moving the end of the selection that stands. Sequence in GTK, Qt and the C interface: text is selected; a read is out and a second page turn waits; new text is swept and highlighted. The press is passed over because its page has moved. The drag then stretches the old selection to the pointer, and the highlight, given for the document alone, is put on text nobody chose. After a change of tab it is the other tab's old selection, and there the highlight is passed over and the selection is not.",
+  "code": "crates/viewer-host/src/in_order.rs:138-145 and :159; :129 (`Edit::Markup` given without a place); crates/viewer-core/src/viewer/pointer.rs:285-300",
+  "source": "Read at the lines given. The release is always let through, which is right. quorra is safe: a press there does first what waits and clears `dragging` where its place has gone (window.rs:115-118).",
+  "failing_test": "what_waits_was_given_for.rs: a two-page column with a selection on page one; due are a `GoTo` that scrolls, then `Pressed`, `Dragged` and `Released` on page two and `Edit::Markup`. Assert that the selection is what it was and that the log holds no markup.",
+  "change": "Pass over the drags and the markup that follow a press that was passed over, up to its release.",
+  "fix_group": "G1-what-waits-behind-a-read (owns crates/viewer-host/src/in_order.rs, loading.rs, native_window.rs, native_window/closing.rs, tests/what_waits_was_given_for.rs; crates/viewer-gtk/src/host/forms.rs; crates/viewer-qt/src/host/forms.rs; crates/viewer-ffi/src/window/shown.rs and window/in_order_tests.rs; crates/viewer-ui/src/bin/quorra/dispatch.rs, app.rs and window/headless/typed_during_a_read.rs)"
+ },
+ {
+  "id": "3354-C05",
+  "kind": "an annotation of one document edited in another",
+  "severity": "medium",
+  "principle": "ADR 9603: what a person typed stays with the document it was typed in; ADR 10262",
+  "summary": "In GTK, Qt and the C interface a press on an annotation asks the viewer what is there and records the answer as the window's document's. While a chosen tab waits for a read these are two documents. A press on A's free text puts up an editor holding A's text and marked as B's. Accepted after the read has come in, it passes the check meant for this case, and `Edit::SetFreeText` goes to the annotation of that number in B. In a copy or another version of the file that is a real annotation, and its text is replaced. With `e`'s mode on in B, the press takes hold of A's annotation in B's state, and Delete removes B's annotation of that number.",
+  "code": "crates/viewer-host/src/annotating.rs:265-321 (pointer) and :190 (delete); crates/viewer-gtk/src/host/annotating.rs:115-169, input.rs:571; crates/viewer-qt/src/host/annotating.rs:100-160, input.rs:470; crates/viewer-ffi/src/window/annotating.rs:44-79, window/arranging.rs:54-64",
+  "source": "Read at the lines given. Refutation tried: `Given` protects the edit only where it is sent while the tab still waits, when it is passed over and said; sent later it is given for B and stands. The viewer refuses an object that is no free text, so two unrelated files are safe. A note in GTK is safe: its editor ends when the sitting changes (notes.rs:27-31). quorra is safe: it does first what waits. The page and the controls are guarded by `waits_for_its_document`; these entries are not.",
+  "failing_test": "viewer-ffi annotating_tests.rs, two copies of a file with one free text: a read held out, an outline item activated, tab B chosen, a press on the free text, the read let in, then `free_text_typed(Some(\"x\"))` where an editor is owed. Assert that B's annotation says what it said. The same with `e`'s mode and Delete.",
+  "change": "Ask the gesture nothing while `waits_for_its_document`; the press then goes the way of any press on the page, which is passed over and said.",
+  "fix_group": "G2-an-annotation-pressed-while-a-command-waits (owns crates/viewer-host/src/annotating.rs; crates/viewer-gtk/src/host/annotating.rs; crates/viewer-qt/src/host/annotating.rs; crates/viewer-ffi/src/window/annotating.rs, window/arranging.rs and window/annotating_tests.rs; crates/viewer-ui/src/bin/quorra/typing/annotations.rs)"
+ },
+ {
+  "id": "3354-C06",
+  "kind": "a note of one document typed into another",
+  "severity": "medium",
+  "principle": "ADR 9603, decision 3: a window keeps a file's `Sitting` beside what it built and rebuilds where another is in front",
+  "summary": "Qt's note editor outlives a change of tab. The window keeps the editor wherever the new page has a popup whose note has the same object number, and does not ask which file it is of. With a copy or another version of the file in the second tab, the editor stays up over it with the first file's text. The next letter sends that whole text as `Edit::SetNoteText`, and the second file's note is overwritten. No read has to be out. GTK ends the editor when the sitting changes.",
+  "code": "crates/viewer-qt/cpp/window.cpp:4609-4641 (rebuildPopups, the test at 4624) and :4696-4715 (editNote, textChanged); crates/viewer-qt/src/host/notes.rs:16-21 (set_note); crates/viewer-qt/src/host/tabs.rs:112; GTK's rule crates/viewer-gtk/src/host/notes.rs:27-31",
+  "source": "Read at the lines given. Refutation tried: the tab's change moves the page area and takes the keyboard from the editor, but `endNote` is reached only by Escape and by a page without that note; `set_note` has no check of its own. Older than the two commits. The free text editor beside it holds the sitting, so the case was seen for one of the two. No open entry in the queue names it.",
+  "failing_test": "viewer-qt's drive: two copies of a file with one open text note; press the note in the first and type `a`, choose the second tab, type `b` in the editor if one is up. Assert that the second document's note says what the file says. In the host alone: `set_note` after `show_document` of the copy leaves the copy's log empty.",
+  "change": "Hold the sitting beside the note being typed into, end the editor where it changes, and refuse in `set_note` as `set_free_text` does.",
+  "fix_group": "G3-the-qt-note-editor (owns crates/viewer-qt/cpp/window.cpp, crates/viewer-qt/src/host/notes.rs)"
+ },
+ {
+  "id": "3354-C07",
+  "kind": "a refusal said of what is then done",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1: no error is said that did not happen; ADR 10262",
+  "summary": "A free text box drawn while a command waits is said to have failed and is then made. Every window sends `Edit::FreeText` and at once asks for the annotation at the middle of the box, to put the editor up. Where the edit waits behind an outline item's activation or a click there is none yet, so the window says that no annotation was made, with the reasons a rectangle can be refused for. The read comes in, the box is placed and stays empty with no editor.",
+  "code": "crates/viewer-gtk/src/host/annotating.rs:124-131; crates/viewer-qt/src/host/annotating.rs:113-120; crates/viewer-ffi/src/window/annotating.rs:52-59; crates/viewer-ui/src/bin/quorra/typing/annotations.rs:63-90",
+  "source": "Read at the lines given. With nothing waiting, or only a turn, the edit is carried out at once and the finding does not arise (`waits`). quorra reaches it too, because a press in this mode goes to `draw_free_text` and not through `ready_for_the_press`.",
+  "failing_test": "viewer-ffi annotating_tests.rs: a read held out, an activation that leaves the page, `t`, a drag, the read let in. Assert that `NO_FREE_TEXT` was not said and that `Owed::FreeText` is owed once the box is there.",
+  "change": "Do first what waits, as a click on a box does (`ready_for`), before the edit is sent.",
+  "fix_group": "G2-an-annotation-pressed-while-a-command-waits (owns crates/viewer-host/src/annotating.rs; crates/viewer-gtk/src/host/annotating.rs; crates/viewer-qt/src/host/annotating.rs; crates/viewer-ffi/src/window/annotating.rs, window/arranging.rs and window/annotating_tests.rs; crates/viewer-ui/src/bin/quorra/typing/annotations.rs)"
+ }
+]
