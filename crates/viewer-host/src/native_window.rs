@@ -206,6 +206,18 @@ pub struct Showing {
     sitting: Sitting,
 }
 
+/// Where the front goes back to after a document that opened behind ([`WindowState::gives_back`]).
+///
+/// The two are the same document unless a tab was chosen whose `Command::Focus` still waits. That one is
+/// carried out in its turn, after what was given before it for the document the viewer shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GivesBack {
+    /// The tab of the window.
+    pub tab: DocumentId,
+    /// The document of the viewer.
+    pub viewed: DocumentId,
+}
+
 /// What a window says of a row pressed while its panels are still those of the document that was in
 /// front ([`NativeWindow::a_row_may_act`]).
 pub const PANELS_BEHIND: &str = "the panels still show the document that was in front; they show this \
@@ -252,6 +264,10 @@ impl Showing {
         // What is held names an object of the file that has gone, and a file carried to a page was
         // chosen for it.
         self.annotating = crate::Annotating::default();
+        // And what was counted and noted was that file's.
+        self.signed_shown = 0;
+        self.uncentred = false;
+        self.declined.clear();
     }
 
     /// A document this window has just been handed, before anything has been read from it.
@@ -568,12 +584,82 @@ impl WindowState {
 
     /// Saves the active document's current state before its `Showing` is parked or replaced.
     ///
-    /// A drag of an annotation ends here too: its release goes to whatever is in front by then.
-    pub fn park_presentation(&mut self) {
-        self.showing.annotating.end_the_drag();
+    /// A drag of an annotation ends here too, its release going to whatever is in front by then — but not
+    /// where the front is left only for a moment (`temporary`), for a document opened behind that gives it
+    /// back in the same turn: the button is still down over the same page (ADR 10373).
+    pub fn park_presentation(&mut self, temporary: bool) {
+        if !temporary {
+            self.showing.annotating.end_the_drag();
+        }
         if self.showing.parked_presentation.is_some() {
             self.showing.parked_presentation = Some(self.presenting);
         }
+    }
+
+    /// Where the front goes back to once a document opened behind has its tab, asked before that tab
+    /// takes the window's.
+    #[must_use]
+    pub fn gives_back(&self) -> GivesBack {
+        let tab = self.documents.focused();
+        GivesBack {
+            tab,
+            viewed: self.viewer.opened_over().unwrap_or(tab),
+        }
+    }
+
+    /// Takes in a file that opened in a tab behind the window's front, and answers what the tab is
+    /// called; `None` for every other document, which the window takes in itself.
+    ///
+    /// The tab was left while what opened the file waited: an outline's item to an embedded file, a
+    /// prompt answered. **The tab's own state is renewed and nothing of the front's is touched** (ADR
+    /// 10372): not its panels, its layout, its presentation or the levels its menu ticks. What the new
+    /// file asks of a window is asked as its tab comes to the front, as of a document opened behind.
+    pub fn opened_in_a_tab_behind(&mut self, id: DocumentId) -> Option<Result<String, String>> {
+        if id == self.documents.focused() || self.documents.index_of(id).is_none() {
+            return None;
+        }
+        let arrived = match self.arrivals.settle(id) {
+            None => None,
+            Some(arriving) => match arriving.bytes() {
+                Ok(bytes) => Some((arriving.named.path.clone(), bytes)),
+                Err(error) => {
+                    return Some(Err(format!(
+                        "cannot keep {} open for a second attempt: {error}",
+                        arriving.named.path.display()
+                    )));
+                }
+            },
+        };
+        let layout = match self.viewer.query(Query::Opening) {
+            Answer::Opening(opening)
+                if self
+                    .viewer
+                    .in_front()
+                    .is_some_and(|front| front.document() == id) =>
+            {
+                Some(opening.layout)
+            }
+            _ => None,
+        };
+        if let Some((path, _)) = &arrived {
+            self.documents.relabel(id, crate::documents::label(path));
+        }
+        let parked = self.documents.parked_mut(id)?;
+        match arrived {
+            Some((path, bytes)) => *parked = Showing::new(path, bytes, None),
+            None => parked.replaced_in_place(),
+        }
+        parked.asking.opened();
+        parked.report_due.opened();
+        // The core opens a document at the window's levels (ADR 1145).
+        parked.departures = viewer_core::RestrictionOverride::NONE;
+        parked.parked_presentation = None;
+        parked.titled = None;
+        parked.catalog_due = true;
+        if let Some(layout) = layout {
+            parked.layout = layout;
+        }
+        Some(Ok(crate::documents::label(&parked.path)))
     }
 
     /// Restores the newly focused document's state without replaying its catalog or panel commands.
@@ -751,17 +837,15 @@ impl WindowState {
         !self.behind_the_turn.is_empty() || !self.due.is_empty() || self.order.holds_some()
     }
 
-    /// Whether the document in the window's front is still to be brought to the viewer's by a command
-    /// that waits, so that every answer of the viewer is about the other one. A window places no field's
+    /// Whether the document in the window's front is still to be brought to the viewer's, by a command
+    /// that waits or by the end of the drain ([`crate::in_order::Order`]), so that every answer of the viewer is about the other one. A window places no field's
     /// control and no popup meanwhile: placed then, they would stand for the document in front, and
     /// where it is a copy of the other they would be left standing once it is there (ADR 10262).
     #[must_use]
     pub fn waits_for_its_document(&self) -> bool {
-        self.still_waits()
-            && self
-                .viewer
-                .in_front()
-                .is_some_and(|front| front.document() != self.documents.focused())
+        self.viewer
+            .in_front()
+            .is_some_and(|front| front.document() != self.documents.focused())
     }
 
     /// Every panel has been built from the core's answers for the document in front.
@@ -1431,6 +1515,11 @@ pub trait NativeWindow {
                 // `of` answers a grant for every `Event::Printing`, which is what this arm holds.
                 if let Some(grant) = crate::print_submission::PrintGrant::of(&printing) {
                     self.state_mut().printing = Some(document);
+                    // A print that waited may find another tab chosen since. The job shows its own
+                    // document, and that tab comes to the front after it (ADR 10375).
+                    if self.state().documents.focused() != document {
+                        self.bring_to_front(document, queue);
+                    }
                     self.print(pages, grant, scaling_held);
                 }
             }
@@ -3194,17 +3283,24 @@ pub trait NativeWindow {
     ) -> Option<Command> {
         let state = self.state_mut();
         let read_out = state.turning.is_some();
-        let (command, gone) = state.order.next(
+        let turn = state.order.next(
             queue,
             due,
             &mut state.due,
             &state.viewer,
             read_out.then_some(&mut state.behind_the_turn),
+            crate::in_order::Window {
+                front: state.documents.focused(),
+                printing: state.printing.is_some(),
+            },
         );
-        if gone {
+        if turn.gone {
             self.say(crate::in_order::NOT_THERE_ANY_MORE);
         }
-        command
+        if let Some(chosen) = turn.front {
+            self.bring_to_front(chosen, queue);
+        }
+        turn.command
     }
 
     /// A step of `document`'s search reported. Says what it found, and how much is left to read.

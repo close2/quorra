@@ -530,6 +530,7 @@ impl Host {
         }
         match self.asking.required() {
             Ask::Prompt { attempt, of } => {
+                self.cards.put_up();
                 self.password.ask(viewer_host::password::prompt(
                     self.file.prompted_for(),
                     attempt,

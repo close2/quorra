@@ -63,7 +63,7 @@ impl Host {
     /// Tab is always the walk's, whatever has the keyboard; the rest are a field's only while one
     /// is being typed into, which is what keeps `q` a character there and a quit on the page.
     pub(crate) fn field_key(&mut self, key: &Key<&str>) -> Typed {
-        if self.astray {
+        if self.astray && self.stopped.is_none() {
             // A letter is said and does nothing until a press, Escape, or a key that types nothing shows
             // that the person has seen where the keyboard is (ADR 10318). Escape is spent on that: it
             // was meant for the field, and the page's own ends the worker.
@@ -91,6 +91,7 @@ impl Host {
             } else {
                 FocusMove::Next
             };
+            self.settling = true;
             self.dispatch(Command::Focused(direction));
             // A move still out with the worker has moved nothing yet, so the question of where
             // the keyboard is waits behind it (ADR 1827).
@@ -232,6 +233,7 @@ impl Host {
         fields: Option<Vec<FormField>>,
     ) {
         self.typing = self.focused_text_field(focus, fields);
+        self.settling = false;
         self.typing_goes_on = false;
         if let Some(field) = &self.typing {
             eprintln!("note: typing into the field {field}");

@@ -178,6 +178,7 @@ pub(crate) fn fresh_copy_chooser(
         });
     }
     closes_on_escape(&dialog);
+    super::pressed_at::guard(&dialog, parent);
     dialog.present();
     carried.grab_focus();
 }

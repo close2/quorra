@@ -85,6 +85,7 @@ impl Strip {
         let window = gtk4::ApplicationWindow::new(app);
         window.set_default_size(800, 1000);
         window.set_child(Some(&notebook));
+        crate::host::pressed_at::watch(&window);
         let strip = Rc::new(Self {
             window,
             notebook,

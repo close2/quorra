@@ -586,10 +586,10 @@ pub struct Arriving {
     pub id: DocumentId,
     /// The file and its fragment.
     pub named: Named,
-    /// The document that goes back in front once this one has opened, where it was named *behind*
-    /// the one showing — a second path on a command line, whose first path is the one the launch
-    /// was for.
-    pub behind: Option<DocumentId>,
+    /// Whether the front is given back once this one has opened, where it was named *behind* the one
+    /// showing — a second path on a command line, whose first path is the one the launch was for. To
+    /// which is asked as it opens: a person may have chosen another tab meanwhile (ADR 10372).
+    pub behind: bool,
     /// §7.6.4.1's prompts, counted for this document.
     pub asking: crate::Asking,
     /// The bytes, where the document is held in memory rather than named on disk — an embedded
@@ -798,7 +798,7 @@ impl Arrivals {
         self.now = Some(Arriving {
             id,
             named: offered.named,
-            behind: None,
+            behind: false,
             asking: crate::Asking::new(),
             held: Some(offered.bytes),
             supplied_for: Some((offered.from, offered.purpose)),
@@ -886,7 +886,7 @@ impl Arrivals {
     /// again with §7.6.4.1's password: a person went on typing while the prompt stood.
     #[must_use]
     pub fn current_takes_the_front(&self) -> bool {
-        self.now.as_ref().is_some_and(|now| now.behind.is_none())
+        self.now.as_ref().is_some_and(|now| !now.behind)
     }
 
     /// The next document to open, where nothing is being opened and something is waiting.
@@ -901,7 +901,7 @@ impl Arrivals {
         let arriving = Arriving {
             id: documents.reserve(),
             named,
-            behind: behind.then(|| documents.focused()),
+            behind,
             asking: crate::Asking::new(),
             held,
             supplied_for: None,
@@ -963,7 +963,7 @@ impl Arrivals {
         Some(Arriving {
             id,
             named: offered.named,
-            behind: None,
+            behind: false,
             asking: crate::Asking::new(),
             held: Some(offered.bytes),
             supplied_for: None,
@@ -1325,7 +1325,7 @@ mod tests {
         arrivals.wait(Named::file("c.pdf".into()), false);
 
         let first = arrivals.start(&mut documents).map(|a| (a.id, a.behind));
-        assert_eq!(first, Some((DocumentId(2), Some(DocumentId(1)))));
+        assert_eq!(first, Some((DocumentId(2), true)));
         assert!(
             arrivals.start(&mut documents).is_none(),
             "a second does not start while the first is on its way"
@@ -1337,7 +1337,7 @@ mod tests {
         let second = arrivals.start(&mut documents).map(|a| (a.id, a.behind));
         assert_eq!(
             second,
-            Some((DocumentId(3), None)),
+            Some((DocumentId(3), false)),
             "a chosen file is not put behind: the person asked to read it"
         );
     }
@@ -1384,7 +1384,7 @@ mod tests {
             panic!("the held document starts");
         };
         assert_eq!(arriving.id, DocumentId(2));
-        assert_eq!(arriving.behind, None, "it comes to the front");
+        assert!(!arriving.behind, "it comes to the front");
         assert_eq!(arriving.named.fragment.as_deref(), Some("page=3"));
         for attempt in ["first", "second"] {
             let Ok(bytes) = arriving.bytes() else {

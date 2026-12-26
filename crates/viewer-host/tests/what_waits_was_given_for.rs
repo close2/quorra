@@ -297,11 +297,8 @@ fn every_edit_reaches_the_document_and_the_page_it_was_given_for() {
             of_the_tab,
             "{edit:?}"
         );
-        assert_eq!(
-            carried_out(given(), FIRST, another_file),
-            of_the_tab,
-            "{edit:?}"
-        );
+        // A file attached is meant for the file that stood in the tab, too (ADR 10374).
+        assert!(!carried_out(given(), FIRST, another_file), "{edit:?}");
         assert_eq!(
             carried_out(given(), FIRST, another_page),
             needs != Needs::Page,
@@ -369,12 +366,40 @@ fn a_press_and_what_names_an_object_reach_their_document() {
     ] {
         assert!(carried_out(command(), SECOND, another_document));
         assert!(!carried_out(command(), FIRST, another_document));
+        // And of the file that stood in the tab: a tab keeps its name when another opens in it.
+        assert!(!carried_out(command(), FIRST, another_file));
     }
     assert!(carried_out(
         Command::GoTo(PageTarget::Last),
         FIRST,
         another_document
     ));
+}
+
+/// **What names its document names the file it was about** (ADR 10374): a server's answer to a form, and the
+/// word that a save is on the disk, reach it in front or behind, and not the file that opened in its tab
+/// since. Of the two the person is told of the answer, which was to something they did.
+#[test]
+fn what_names_a_document_reaches_the_file_it_was_about() {
+    let answered = || Command::Unanswered { document: FIRST };
+    let written = || Command::OnDisk { document: FIRST };
+    for command in [answered, written] {
+        assert!(carried_out(command(), SECOND, another_document));
+        let mut viewer = two_copies();
+        let mut due = VecDeque::from([Behind::new(command(), &viewer, FIRST)]);
+        another_file(&mut viewer);
+        let next = next_due(&mut due, &viewer, None);
+        assert!(next.command.is_none() && !next.gone, "{next:?}");
+    }
+    let fresh = Command::SaveFreshCopy {
+        document: FIRST,
+        protection: viewer_core::CopyProtection::Carried,
+    };
+    let mut viewer = two_copies();
+    let mut due = VecDeque::from([Behind::new(fresh, &viewer, FIRST)]);
+    another_file(&mut viewer);
+    let next = next_due(&mut due, &viewer, None);
+    assert!(next.command.is_none() && next.gone, "it is said: {next:?}");
 }
 
 /// The commands of `due` as they are carried out, none of them moving anything, and whether the button

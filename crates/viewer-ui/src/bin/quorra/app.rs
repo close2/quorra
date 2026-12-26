@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use pdf_render::TargetSpec;
 use viewer_core::{Answer, Command, Query, Viewer};
+use viewer_host::native_window::GivesBack;
 use viewer_ui::chrome::{About, Chrome, FindBar, Sidebar};
 
 use crate::arguments::Backend;
@@ -308,6 +309,39 @@ pub(crate) struct Showing {
     pub(crate) search: viewer_host::finding::Search,
     /// Where the person left this document's lists in the panel (ADR 9768).
     pub(crate) places: viewer_ui::chrome::Places,
+}
+impl Showing {
+    /// What this window holds of a document it has just been handed, before anything is read from it.
+    fn fresh(path: PathBuf, fragment: Option<String>) -> Self {
+        Self {
+            title: path.to_string_lossy().into_owned(),
+            directory: path.parent().map(std::path::Path::to_path_buf),
+            path,
+            fragment,
+            caption: String::new(),
+            measuring: viewer_host::Measuring::default(),
+            measured: String::new(),
+            dirty: false,
+            asking: viewer_host::Asking::new(),
+            report_due: viewer_host::report::Due::default(),
+            catalog_due: false,
+            presenting: viewer_host::Presenting::default(),
+            uncentred: false,
+            layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
+            departures: viewer_core::RestrictionOverride::NONE,
+            requests: Vec::new(),
+            typing: None,
+            obscured: None,
+            choosing: None,
+            list_asked: None,
+            arranging: viewer_host::Annotating::default(),
+            drawing: None,
+            filing: crate::filing::Filing::default(),
+            signed_shown: 0,
+            search: viewer_host::finding::Search::default(),
+            places: viewer_ui::chrome::Places::default(),
+        }
+    }
 }
 
 #[expect(
@@ -653,6 +687,9 @@ pub(crate) struct App {
     /// The conversion `--archive` chose, or the person chose on [`Self::archive_card`], which
     /// the archive key asks for (ADRs 1954, 1966).
     pub(crate) archive: Option<viewer_core::Archiving>,
+    /// Which card each key was pressed at, so that none answers a card it was pressed before (ADR
+    /// 10370).
+    pub(crate) cards: viewer_host::card_keys::CardKeys,
     /// The card the archive key puts up where nothing was chosen yet (ADR 1966).
     pub(crate) archive_card: viewer_ui::chrome::ArchiveCard,
     /// The password each open document was opened with, which a conversion opens the file again
@@ -1142,6 +1179,7 @@ impl App {
             submitter: viewer_host::submit::Submitter::new(),
             files: viewer_host::asker::Files::default(),
             archive,
+            cards: viewer_host::card_keys::CardKeys::default(),
             archive_card: viewer_ui::chrome::ArchiveCard::default(),
             kept: viewer_host::password::Kept::new(),
             converter: viewer_host::archiving::Converter::new(),
@@ -1317,9 +1355,14 @@ impl App {
     ///
     /// The pair with [`Self::unpark`]: this constructs [`Showing`] and that destructures it, so a
     /// field added to it fails to compile in both and cannot be left behind.
-    fn park(&mut self) -> Showing {
-        // The button's release goes to whatever is in front by then.
-        self.arranging.end_the_drag();
+    ///
+    /// The button's release goes to whatever is in front by then, so a drag ends here — but not where the
+    /// front is left only for a moment (`temporary`), for a document opened behind that gives it back in
+    /// the same turn (ADR 10373).
+    fn park(&mut self, temporary: bool) -> Showing {
+        if !temporary {
+            self.arranging.end_the_drag();
+        }
         if matches!(self.drawing, Some(Drawing::From(_))) {
             self.drawing = Some(Drawing::Armed);
         }
@@ -1423,7 +1466,7 @@ impl App {
     /// [`Self::list_asked`] is not among them: it is no control on the page but a question the
     /// core still holds, whose grant brings the document back and shows the list, so it is parked
     /// with its document and ends where the file is replaced (ADR 9930).
-    fn put_the_keyboard_away(&mut self) {
+    pub(crate) fn put_the_keyboard_away(&mut self) {
         self.typing = None;
         self.obscured = None;
         self.choosing = None;
@@ -1469,7 +1512,7 @@ impl App {
             self.leave_field(None);
             self.put_the_keyboard_away();
         }
-        let mut parked = self.park();
+        let mut parked = self.park(false);
         if !self.documents.focus(id, &mut parked) {
             self.unpark(parked);
             return;
@@ -1568,64 +1611,29 @@ impl App {
     ///
     /// A document a *reader* named arrives here too, under the name `viewer_host::Arrivals` reserved
     /// for it; what comes back is the tab to put in front again, for one named behind the first.
-    pub(crate) fn opened_beside(
-        &mut self,
-        id: viewer_core::DocumentId,
-    ) -> Option<viewer_core::DocumentId> {
+    pub(crate) fn opened_beside(&mut self, id: viewer_core::DocumentId) -> Option<GivesBack> {
         let arriving = self.arrivals.settle(id)?;
         let (path, fragment, behind) = (
             arriving.named.path,
             arriving.named.fragment,
-            arriving.behind,
+            arriving.behind.then(|| self.gives_back()),
         );
         let label = viewer_host::documents::label(&path);
         // §12.6.4.3's `/NewWindow false`, reached after §7.6.4.1's prompt: the document it was
         // reached from is replaced in its own tab, so the tab and this window's fields become the
         // new file's rather than a second tab being added (ADR 1332).
-        if self.documents.index_of(id).is_some() {
+        if id == self.documents.focused() {
             self.documents.relabel(id, label);
-            if id == self.documents.focused() {
-                self.title = path.to_string_lossy().into_owned();
-                self.directory = path.parent().map(std::path::Path::to_path_buf);
-                self.path = path;
-                self.fragment = None;
-                self.put_the_keyboard_away();
-            } else if let Some(showing) = self.documents.parked_mut(id) {
-                showing.list_asked = None;
-            }
+            self.title = path.to_string_lossy().into_owned();
+            self.directory = path.parent().map(std::path::Path::to_path_buf);
+            self.path = path;
+            self.fragment = None;
             self.restrip();
             self.retitle();
             self.redraw();
             return None;
         }
-        let fresh = Showing {
-            title: path.to_string_lossy().into_owned(),
-            directory: path.parent().map(std::path::Path::to_path_buf),
-            path,
-            fragment,
-            caption: String::new(),
-            measuring: viewer_host::Measuring::default(),
-            measured: String::new(),
-            dirty: false,
-            asking: viewer_host::Asking::new(),
-            report_due: viewer_host::report::Due::default(),
-            catalog_due: false,
-            presenting: viewer_host::Presenting::default(),
-            uncentred: false,
-            layout: pdf_model::viewer_preferences::PageLayout::SinglePage,
-            departures: viewer_core::RestrictionOverride::NONE,
-            requests: Vec::new(),
-            typing: None,
-            obscured: None,
-            choosing: None,
-            list_asked: None,
-            arranging: viewer_host::Annotating::default(),
-            drawing: None,
-            filing: crate::filing::Filing::default(),
-            signed_shown: 0,
-            search: viewer_host::finding::Search::default(),
-            places: viewer_ui::chrome::Places::default(),
-        };
+        let fresh = Showing::fresh(path, fragment);
         // One opened behind gives the front back in this same turn, and a person typing in the
         // front one goes on typing.
         if behind.is_none() {
@@ -1634,7 +1642,7 @@ impl App {
         // Added parked and then focused, which is the one order that keeps `Documents`' invariant:
         // the state of the document in front lives in this window's fields and nowhere else.
         self.documents.add(id, label.clone(), fresh);
-        let mut current = self.park();
+        let mut current = self.park(behind.is_some());
         self.documents.focus(id, &mut current);
         self.unpark(current);
         self.restrip();
@@ -1647,22 +1655,82 @@ impl App {
         behind
     }
 
+    /// Where the front goes back to once a document opened behind has its tab
+    /// (`viewer_host::native_window::WindowState::gives_back`).
+    fn gives_back(&self) -> GivesBack {
+        let tab = self.documents.focused();
+        GivesBack {
+            tab,
+            viewed: self.viewer.opened_over().unwrap_or(tab),
+        }
+    }
+
     /// Takes the front back for a document, inside the pump that is settling the command which
     /// opened another: this window's swap here, and the core's focus on the pump's own queue.
     pub(crate) fn give_back_the_front(
         &mut self,
-        id: viewer_core::DocumentId,
+        front: GivesBack,
         queue: &mut std::collections::VecDeque<Command>,
     ) {
-        let mut parked = self.park();
-        let moved = self.documents.focus(id, &mut parked);
+        let mut parked = self.park(true);
+        let moved = self.documents.focus(front.tab, &mut parked);
         self.unpark(parked);
         if moved {
             self.restrip();
-            queue.push_back(Command::Focus(id));
+            queue.push_back(Command::Focus(front.viewed));
             self.lists_due = true;
             self.redraw();
         }
+    }
+
+    /// Brings `document`'s tab to the front inside a pump, for a command that is about it: a tab chosen
+    /// while a read was out, or a print granted for the document left since. The core has the document in
+    /// front already, or has it there by the command the pump carries out next, so what is asked of it
+    /// goes behind that one (ADRs 10372, 10375).
+    pub(crate) fn bring_to_front(
+        &mut self,
+        document: viewer_core::DocumentId,
+        queue: &mut std::collections::VecDeque<Command>,
+    ) {
+        if self.documents.index_of(document).is_none() {
+            return;
+        }
+        self.put_the_keyboard_away();
+        let mut parked = self.park(false);
+        self.documents.focus(document, &mut parked);
+        self.unpark(parked);
+        self.restrip();
+        self.lists_due = true;
+        queue.push_back(self.the_presentation_in_front());
+        self.apply_chrome();
+        self.redraw();
+    }
+
+    /// Takes in a file that opened in a tab behind this window's front, and answers whether `document` is
+    /// one: `viewer_host::native_window::WindowState::opened_in_a_tab_behind` in a window that is no such
+    /// window. The tab's own state is renewed and nothing of the front's is touched (ADR 10372).
+    pub(crate) fn opened_in_a_tab_behind(&mut self, document: viewer_core::DocumentId) -> bool {
+        if document == self.documents.focused() || self.documents.index_of(document).is_none() {
+            return false;
+        }
+        let arrived = self
+            .arrivals
+            .settle(document)
+            .map(|arriving| arriving.named.path);
+        if let Some(path) = &arrived {
+            self.documents
+                .relabel(document, viewer_host::documents::label(path));
+        }
+        if let Some(showing) = self.documents.parked_mut(document) {
+            let path = arrived.unwrap_or_else(|| std::mem::take(&mut showing.path));
+            *showing = Showing::fresh(path, None);
+            showing.asking.opened();
+            showing.report_due.opened();
+            showing.catalog_due = true;
+        }
+        self.restrip();
+        self.redraw();
+        true
     }
 
     /// Closes the document in front, once the person has said what becomes of work in no file.
@@ -1741,8 +1809,8 @@ impl App {
             viewer_host::unsaved::Closing::Tab if self.documents.index_of(document).is_none() => {}
             viewer_host::unsaved::Closing::Tab => {
                 if self.documents.focused() != document {
-                    let mut queue = std::collections::VecDeque::new();
-                    self.give_back_the_front(document, &mut queue);
+                    let mut queue = std::collections::VecDeque::from([Command::Focus(document)]);
+                    self.bring_to_front(document, &mut queue);
                     self.pump(queue);
                 }
                 self.close_the_front();
@@ -1757,7 +1825,7 @@ impl App {
     /// being told to exit (ADR 1264).
     fn close_the_front(&mut self) {
         let closing = self.documents.focused();
-        let mut parked = self.park();
+        let mut parked = self.park(false);
         match self.documents.close(closing, &mut parked) {
             viewer_host::Close::Last => {
                 self.unpark(parked);

@@ -65,8 +65,13 @@ struct Linked {
 
 impl Linked {
     fn to(stem: &str, linked: &[u8]) -> Self {
+        Self::between(stem, a_form_linking_to, linked)
+    }
+
+    /// The first file as `linking` makes it, of the second's name.
+    fn between(stem: &str, linking: fn(&str) -> Vec<u8>, linked: &[u8]) -> Self {
         let target = written(&format!("{stem}-target"), linked);
-        let from = written(stem, &a_form_linking_to(&name_of(&target)));
+        let from = written(stem, &linking(&name_of(&target)));
         let (measured, viewer) = both_sides(&from);
         measured.borrow().window.close();
         let window = a_window_confined(
@@ -328,4 +333,143 @@ fn a_save_after_a_link_is_written_beside_the_linked_file() {
     });
     let _ = std::fs::remove_file(&beside);
     assert!(update.starts_with(&a_form()));
+}
+
+/// One page of 300 by 200 points with a link to `target` over [20 20 120 50] and a note that says `text`,
+/// whose window is open over [160 40 280 130] (ISO 32000-2 §12.5.6.14's `/Open`).
+fn a_note_saying(text: &str, target: &str) -> Vec<u8> {
+    a_document(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R 5 0 R 6 0 R] >>"
+                .to_owned(),
+            format!(
+                "<< /Type /Annot /Subtype /Link /Rect [20 20 120 50] /Border [0 0 0] /A << /S \
+                 /GoToR /F ({target}) /D [0 /Fit] >> >>"
+            ),
+            format!(
+                "<< /Type /Annot /Subtype /Text /Rect [20 150 44 174] /Contents ({text}) /T (Ada) \
+                 /Popup 6 0 R /P 3 0 R >>"
+            ),
+            "<< /Type /Annot /Subtype /Popup /Rect [160 40 280 130] /Parent 5 0 R /Open true >>"
+                .to_owned(),
+        ],
+        None,
+    )
+}
+
+/// One page and an attached file, `theirs.txt` (ISO 32000-2 §7.11.4).
+fn a_file_with_an_attachment() -> Vec<u8> {
+    a_document(
+        &[
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(theirs.txt) 4 0 R] >> \
+             >> >>"
+                .to_owned(),
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] >>".to_owned(),
+            "<< /Type /Filespec /F (theirs.txt) /UF (theirs.txt) /EF << /F 5 0 R >> >>".to_owned(),
+            "<< /Type /EmbeddedFile /Length 6 >>\nstream\ntheirs\nendstream".to_owned(),
+        ],
+        None,
+    )
+}
+
+/// **What waited for the worker's answers does not take another file's** (review 3359's C07). The link is
+/// pressed; its release goes out and asks for the file; the list of attached files is asked for while it is
+/// out, and goes beside the file, so the one exchange that opens it answers the list too. That list is the new
+/// file's, and nobody asked for it: it is not put up.
+#[gtk4::test]
+fn a_list_asked_for_in_one_file_is_not_put_up_over_the_next() {
+    let linked = Linked::to("linked-list", &a_file_with_an_attachment());
+    for action in [PointerAction::Moved, PointerAction::Pressed] {
+        linked.window.borrow_mut().dispatch(Command::Pointer {
+            at: linked.at,
+            action,
+        });
+        settled(&linked.window);
+    }
+    let detach = viewer_host::attaching::Files::Detach;
+    {
+        let mut window = linked.window.borrow_mut();
+        window.dispatch(Command::Pointer {
+            at: linked.at,
+            action: PointerAction::Released,
+        });
+        assert!(window.held.is_empty(), "the control: the release is out");
+        window.ask_for_files(detach);
+    }
+    turn_until(&linked.window, "opened the linked file", |window| {
+        window.file.path() == linked.target
+    });
+    settled(&linked.window);
+    let window = linked.window.borrow();
+    assert!(!window.arranging.typing.removal_owed);
+    let list_is_up = gtk4::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+        .any(|shown| shown.title().as_deref() == Some(detach.title()));
+    assert!(
+        !list_is_up,
+        "the new file's list was taken for the old one's"
+    );
+}
+
+/// **The pointer may arrive over the page while the window is at work**: a note's editor taken down with its
+/// file leaves the pointer over the page, and GTK raises the arrival inside the call that takes it down. The
+/// window was borrowed there, and the program ended.
+#[gtk4::test]
+fn a_pointer_that_arrives_while_the_window_is_at_work_ends_nothing() {
+    let linked = Linked::to("linked-arrival", &a_file_with_an_attachment());
+    let area = linked.window.borrow().area.clone();
+    let motion = area
+        .observe_controllers()
+        .into_iter()
+        .find_map(|controller| {
+            controller
+                .ok()?
+                .downcast::<gtk4::EventControllerMotion>()
+                .ok()
+        })
+        .expect("the page area listens to the pointer");
+    let at_work = linked.window.borrow_mut();
+    motion.emit_by_name::<()>("enter", &[&1.0_f64, &1.0_f64]);
+    drop(at_work);
+}
+
+/// **A note's editor goes with its file** (review 3359's C08, ADR 9603): a note is being typed into and a
+/// link opens another version of the document in this tab, whose note has the same object number and is
+/// open too. The editor held the old note's text over the new note.
+#[gtk4::test]
+fn a_note_s_editor_is_not_left_up_over_another_file() {
+    let linked = Linked::between(
+        "linked-note",
+        |target| a_note_saying("the first version", target),
+        &a_note_saying("the second version", "none.pdf"),
+    );
+    turn_until(&linked.window, "showed the note's window", |window| {
+        super::filling::popups_placed(window) == 1
+    });
+    settled(&linked.window);
+    let opened = viewer_host::popup::open(&linked.window.borrow().heard);
+    let (x, y, width, height) = viewer_host::bounds(opened[0].quad);
+    let middle = (x + width / 2.0, y + height / 2.0);
+    for action in [PointerAction::Pressed, PointerAction::Released] {
+        super::arranging::pointer(&linked.window, middle, action);
+    }
+    assert!(linked.window.borrow().note_editor.is_some(), "the control");
+    linked.follow();
+    turn_until(&linked.window, "opened the linked file", |window| {
+        window.file.path() == linked.target
+    });
+    settled(&linked.window);
+    assert!(linked.window.borrow().note_editor.is_none());
+    assert_eq!(
+        viewer_host::popup::open(&linked.window.borrow().heard)
+            .first()
+            .and_then(|open| open.text.clone())
+            .as_deref(),
+        Some("the second version"),
+        "the control: the new note is open under the old one's number"
+    );
 }

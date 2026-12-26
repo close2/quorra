@@ -249,3 +249,34 @@ fn an_update_that_does_not_extend_the_document_is_not_written() {
         window.borrow().said
     );
 }
+
+/// **A target chosen for one file converts no other** (review 3359's C06): Shift+A puts the chooser up, a
+/// link's file takes this tab, and Convert is pressed. The choice is kept, since it is the window's; the
+/// file shown now was not what it was made for.
+#[gtk4::test]
+fn a_target_chosen_over_another_document_converts_nothing() {
+    let document = the_application_note("archive-another");
+    let window = a_window(&document);
+    super::filling::settled(&window);
+    let strip = Rc::clone(&window.borrow().strip);
+    assert!(strip.pressed(Key::A, ModifierType::SHIFT_MASK));
+    let dialogue = put_up(CHOOSING_TITLE);
+    let _ = window
+        .borrow_mut()
+        .kept
+        .opened(viewer_host::kept_edits::Shown::Another);
+    button(&dialogue, "Convert").emit_clicked();
+    turn_until(&window, "said for which file it was chosen", |window| {
+        said_starting(window, viewer_host::archiving::CHOSEN_FOR_ANOTHER)
+    });
+    assert!(
+        !window
+            .borrow()
+            .held
+            .iter()
+            .any(|command| matches!(command, Command::Archive(_))),
+        "nothing waits to be sent either"
+    );
+    assert!(strip.archive.borrow().is_some(), "the choice is kept");
+    let _ = std::fs::remove_file(&document);
+}

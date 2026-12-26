@@ -20,6 +20,24 @@ use crate::trace::Topic;
 const AS_DRAWN: [crate::stale::Part; 1] = [crate::stale::Part::whole(Transform::IDENTITY)];
 
 impl App {
+    /// Keeps what the sticky half of `lane_for` reads next tick: the lane this view was (or already had
+    /// been) asked in — and, for the revisit rule, which magnifications the atlas has drawn (a short ring;
+    /// older entries age out as the atlas's own tiles do, by being forgotten).
+    fn remember_the_lane(&mut self, lane: raster_gpu::Coverage, pages: &[crate::stale::Placed]) {
+        self.lane = Some(lane);
+        if lane == raster_gpu::Coverage::Cpu
+            && let Some(first) = pages.first()
+        {
+            let bits = linear_bits_of(first.target.transform);
+            if !self.atlas_saw.contains(&bits) {
+                if self.atlas_saw.len() >= 8 {
+                    self.atlas_saw.remove(0);
+                }
+                self.atlas_saw.push(bits);
+            }
+        }
+    }
+
     /// Everything a tick does with a window that has a graphics device: adopt, ask, place.
     ///
     /// **Three steps in this order, and the order is the design** (ADR 0391).
@@ -98,6 +116,7 @@ impl App {
             // way for is sent by the tick that collects it. And not a view the person stopped
             // drawing, for `Window::declined`'s reason.
             let mut superseded = false;
+            stages.chrome_as_it_stands = of_this_view && was_out.is_none();
             if !of_this_view && !window.declined(pages) {
                 superseded = window.superseded(pages);
                 window.ask(pages.to_vec(), overlays, coverage, now);
@@ -107,22 +126,7 @@ impl App {
         if drawing.2 {
             self.said_taken_back();
         }
-        // What the sticky half of `lane_for` reads next tick: the lane this view was
-        // (or already had been) asked in — and, for the revisit rule, which
-        // magnifications the atlas has drawn (a short ring; older entries age out as
-        // the atlas's own tiles do, by being forgotten).
-        self.lane = Some(drawing.1);
-        if drawing.1 == raster_gpu::Coverage::Cpu
-            && let Some(first) = pages.first()
-        {
-            let bits = linear_bits_of(first.target.transform);
-            if !self.atlas_saw.contains(&bits) {
-                if self.atlas_saw.len() >= 8 {
-                    self.atlas_saw.remove(0);
-                }
-                self.atlas_saw.push(bits);
-            }
-        }
+        self.remember_the_lane(drawing.1, pages);
         if self.as_built(pages, stand_in, now) {
             return None;
         }
@@ -516,6 +520,7 @@ impl App {
                 // being no page: a frame of exactly these overlays over nothing needs no successor.
                 let of_this_view = window.shown().is_some_and(|shown| shown.pages.is_empty())
                     && window.chrome_asked() == owned;
+                stages.chrome_as_it_stands = of_this_view && window.out_for().is_none();
                 if of_this_view {
                     false
                 } else {
@@ -539,6 +544,7 @@ impl App {
             return Some(Rendered::Failed(problem));
         }
         let overlays = chrome.lists();
+        stages.chrome_as_it_stands = true;
         let outcome = self.composer()?.put_up_without_a_page(extent, &overlays);
         stages.present = began.elapsed();
         match outcome {

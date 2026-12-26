@@ -210,6 +210,8 @@ pub(crate) enum Held {
         key: Key,
         /// Shift and Control as they were: Shift turns §12.5.1's Tab round.
         modifiers: ModifiersState,
+        /// The card it was pressed at, which alone it may answer (ADR 10370).
+        card: Option<viewer_host::card_keys::Standing>,
         /// When the window took it.
         at: Instant,
     },
@@ -373,13 +375,13 @@ impl Host {
     /// three that are about the wait itself.
     ///
     /// Escape is the abort and `q` the quit only on the page — the card's Escape declines the
-    /// prompt, and a field's Escape and `q` are the field's — so with either up they are held
-    /// like any other key. **`q` waits as well while it is not known whether a field has the keyboard**:
+    /// prompt, and a field's Escape and `q` are the field's — so a key pressed at a card is not asked
+    /// about here, and one for a field is held like any other. **`q` waits as well while it is not known whether a field has the keyboard**:
     /// somebody who clicks in a field and types a word beginning with it has not asked to leave, and
     /// leaving loses what is not saved (ADR 10318). Escape does not wait there. A click may have led to
     /// a page that takes for ever, and Escape is how a person ends that.
     pub(crate) fn acts_at_once(&self, key: &Key) -> bool {
-        if self.password.shown || self.question.shown || self.typing.is_some() {
+        if self.typing.is_some() {
             return false;
         }
         match key {
@@ -391,8 +393,11 @@ impl Host {
 
     /// Whether a letter pressed now may be meant for a field: which one has the keyboard is still to be
     /// asked or answered, or the one that had it went.
-    fn may_be_a_fields(&self) -> bool {
-        self.astray || self.asking_focus || self.held.iter().any(|held| matches!(held, Held::Focus))
+    pub(crate) fn may_be_a_fields(&self) -> bool {
+        self.astray
+            || self.settling
+            || self.asking_focus
+            || self.held.iter().any(|held| matches!(held, Held::Focus))
     }
 
     /// Sends one command to the worker on a thread of its own, with the frame and view it leaves
@@ -618,10 +623,15 @@ impl Host {
                     self.held_for = Some(at.elapsed());
                     self.send(command);
                 }
-                Held::Key { key, modifiers, at } => {
+                Held::Key {
+                    key,
+                    modifiers,
+                    card,
+                    at,
+                } => {
                     self.held_for = Some(at.elapsed());
                     let live = std::mem::replace(&mut self.modifiers, modifiers);
-                    self.press(&key);
+                    self.press_at(&key, card, true);
                     self.modifiers = live;
                 }
                 Held::Click { cursor, state, at } => {
@@ -1136,6 +1146,7 @@ pub(crate) mod tests {
             host.hold(Held::Key {
                 key: Key::Character("e".into()),
                 modifiers: ModifiersState::empty(),
+                card: None,
                 at: Instant::now(),
             });
         };

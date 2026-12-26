@@ -635,7 +635,7 @@ impl Viewer {
         // rule and not a second decision: a person who followed a link asking for a new window asked
         // to be reading the destination. A host that wants the source back in front says so with
         // `Command::Focus`, and it knows which document arrived from the name on the event below.
-        self.focused = Some(target);
+        self.opened_over = self.focused.replace(target);
         events.push(Event::Opened {
             document: target,
             pages,

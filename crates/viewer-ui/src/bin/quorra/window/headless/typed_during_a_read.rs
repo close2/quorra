@@ -410,3 +410,132 @@ fn what_is_held_in_a_tab_that_waits_is_neither_outlined_nor_let_go() {
     assert_eq!(app.arranging.held(), held);
     assert!(app.held_list(0.0, 800, 1000).is_some());
 }
+
+/// The document whose tab is in front, and the one the viewer answers about.
+fn fronts(app: &App) -> [Option<viewer_core::DocumentId>; 2] {
+    [
+        Some(app.documents.focused()),
+        app.viewer.in_front().map(|front| front.document()),
+    ]
+}
+
+/// A third copy of the form, named to be opened in front or `behind`, whose `Command::Open` waits.
+fn a_third_waits(app: &mut App, name: &str, behind: bool) -> std::path::PathBuf {
+    let third = temporary(&format!("third-{behind}-{name}"));
+    let bytes = app
+        .viewer
+        .file_of(crate::DOCUMENT)
+        .expect("the first is open");
+    std::fs::write(&third, bytes.whole().expect("it is read")).expect("a copy is written");
+    app.arrivals
+        .wait(viewer_host::Named::file(third.clone()), behind);
+    app.open_the_next();
+    assert_eq!(app.documents.len(), 2, "the control: the open waits");
+    third
+}
+
+/// **The tab that is selected is the document that is shown** (ADR 10372; review 3359's C01). A third file
+/// is opened while a read is out and then the second tab is chosen; and the other order.
+#[test]
+fn a_tab_and_an_open_that_wait_leave_one_document_in_front() {
+    for behind in [false, true] {
+        let (mut app, second) = two_tabs(&format!("open-choose-{behind}.pdf"));
+        let path = a_third_waits(&mut app, "after.pdf", behind);
+        app.show_document(second);
+        rest(&mut app);
+        std::fs::remove_file(path).expect("the third is removed");
+        assert_eq!(app.documents.len(), 3, "the control: it opened");
+        assert_eq!(fronts(&app), [Some(second); 2], "chosen last, {behind}");
+
+        let (mut app, second) = two_tabs(&format!("choose-open-{behind}.pdf"));
+        app.show_document(second);
+        let path = a_third_waits(&mut app, "before.pdf", behind);
+        rest(&mut app);
+        std::fs::remove_file(path).expect("the third is removed");
+        assert_eq!(app.documents.len(), 3, "the control: it opened");
+        let expected = if behind {
+            Some(second)
+        } else {
+            app.documents.id_at(2)
+        };
+        assert_eq!(fronts(&app), [expected; 2], "opened last, {behind}");
+    }
+}
+
+/// **A file that opens in the tab behind is not taken in as the front tab's** (review 3359's C02): another
+/// file waits to open in the first tab, the second is chosen, and what is held there is held still.
+#[test]
+fn a_file_opened_in_the_tab_behind_changes_nothing_of_the_front() {
+    let (mut app, second) = two_tabs("replaced-behind.pdf");
+    let bytes = app.viewer.file_of(crate::DOCUMENT).expect("it is open");
+    app.dispatch(Command::Open {
+        id: crate::DOCUMENT,
+        bytes,
+        password: None,
+        fragment: None,
+    });
+    app.show_document(second);
+    app.signed_shown = 7;
+    app.measured = "the second's own".to_owned();
+    rest(&mut app);
+    assert_eq!(fronts(&app), [Some(second); 2]);
+    assert_eq!(
+        (app.signed_shown, app.measured.as_str()),
+        (7, "the second's own")
+    );
+    assert!(
+        app.documents
+            .parked_mut(crate::DOCUMENT)
+            .expect("the first is behind")
+            .catalog_due
+    );
+}
+
+/// **An embedded file that takes the tab takes what was put to the document before it** (review 3359's
+/// C09): it comes under the tab's own name and none of its own, and the archive card, the field being
+/// typed into and the menu stayed up over it.
+#[test]
+fn a_file_under_no_name_of_its_own_puts_the_cards_down() {
+    let mut app = column(
+        "embedded-takes.pdf",
+        &format!("<< {TEXT} /T (a) /Rect [20 20 220 50] >>"),
+    );
+    app.dispatch(Command::GoTo(PageTarget::First));
+    press(&mut app, 120.0, 35.0);
+    app.pressed(&Key::Character("a"));
+    assert!(app.typing.is_some(), "the control");
+    app.archive_card
+        .show(viewer_host::archiving::Choosing::starting_on(None));
+    let bytes = app.viewer.file_of(crate::DOCUMENT).expect("it is open");
+    app.dispatch(Command::Open {
+        id: crate::DOCUMENT,
+        bytes,
+        password: None,
+        fragment: None,
+    });
+    assert!(!app.archive_card.shown());
+    assert!(app.typing.is_none());
+}
+
+/// **A question is answered only by a key pressed after it was on the screen** (ADR 10370; review 3367's
+/// C01). The keys are queued by the display while the question is put up: `y` and Return typed at the page
+/// answer nothing, and the same keys pressed after a frame that holds the card do.
+#[test]
+fn a_key_pressed_before_a_question_was_on_the_screen_does_not_answer_it() {
+    let (mut app, _) = two_tabs("asked-late.pdf");
+    app.cards.has_a_screen();
+    app.dispatch(Command::Edit(Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("b"),
+        value: Entered::Text("Yes".to_owned()),
+    }));
+    let before = app.cards.pressed(app.card_up(), false);
+    assert!(!app.may_close(Closing::Window), "the control: it asks");
+    assert!(app.question.shown);
+    app.pressed_at(&Key::Named(NamedKey::Enter), before);
+    app.pressed(&Key::Named(NamedKey::Enter));
+    assert!(app.question.shown, "neither was pressed at the card");
+    assert!(!app.leaving);
+    app.cards.shown(app.cards.standing(app.card_up()));
+    app.pressed(&Key::Named(NamedKey::Escape));
+    assert!(!app.question.shown, "the control: this one was");
+}

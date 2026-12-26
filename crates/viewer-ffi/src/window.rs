@@ -115,7 +115,8 @@ use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Query};
 use viewer_host::PresentationPump as _;
 use viewer_host::native_window::{
-    Asked, DOCUMENT, FirstSize, Launch, NativeWindow, Refusals, Showing, Sizing, WindowState,
+    Asked, DOCUMENT, FirstSize, GivesBack, Launch, NativeWindow, Refusals, Showing, Sizing,
+    WindowState,
 };
 use viewer_host::trace::{Topic, Trace};
 
@@ -744,7 +745,7 @@ impl Window {
     /// [`Self::close_document`]'s act, whatever is unsaved.
     fn close_the_front(&mut self) -> bool {
         let closing = self.state.documents.focused();
-        self.state.park_presentation();
+        self.state.park_presentation(false);
         self.state.showing.departures = self.state.restrictions.document();
         match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {
@@ -1255,7 +1256,7 @@ impl Window {
 
     /// A document that arrived under a name this window was holding out gets a tab of its own,
     /// and answers the document it gives the front back to where it was opened behind.
-    fn opened_beside(&mut self, id: DocumentId) -> Option<DocumentId> {
+    fn opened_beside(&mut self, id: DocumentId) -> Option<GivesBack> {
         let Some(arriving) = self.state.arrivals.settle(id) else {
             // The first document, or one the core put in the place of the one in front.
             if id == self.state.documents.focused() {
@@ -1265,7 +1266,7 @@ impl Window {
         };
         let (path, behind, bytes) = (
             arriving.named.path.clone(),
-            arriving.behind,
+            arriving.behind.then(|| self.state.gives_back()),
             arriving.bytes(),
         );
         let bytes = match bytes {
@@ -1305,7 +1306,7 @@ impl Window {
     /// Brings a document's tab to the front, its departures from the window's levels with it
     /// (ADR 1145); `false` where it is already there or is not one of this window's.
     fn take_the_front(&mut self, id: DocumentId, temporary: bool) -> bool {
-        self.state.park_presentation();
+        self.state.park_presentation(temporary);
         self.state.showing.departures = self.state.restrictions.document();
         if !self.state.documents.focus(id, &mut self.state.showing) {
             return false;
@@ -1480,6 +1481,14 @@ impl NativeWindow for Window {
     }
 
     fn opened(&mut self, document: DocumentId, pages: usize, queue: &mut VecDeque<Command>) {
+        if let Some(renewed) = self.state.opened_in_a_tab_behind(document) {
+            if let Err(said) = renewed {
+                self.say(&said);
+            }
+            self.owing.owe(Owed::Strip);
+            self.later_open_the_next();
+            return;
+        }
         let presentation_was_due = self.state.pump.synchronizing();
         let behind = self.opened_beside(document);
         if pages == 0 {
@@ -1493,9 +1502,9 @@ impl NativeWindow for Window {
         self.state.showing.catalog_due = behind.is_some();
         self.state.panels.owe_every();
         if let Some(front) = behind
-            && self.take_the_front(front, true)
+            && self.take_the_front(front.tab, true)
         {
-            queue.push_back(Command::Focus(front));
+            queue.push_back(Command::Focus(front.viewed));
             // A temporary background-open swap did not change the active presentation.
             if !presentation_was_due {
                 self.state.pump.take_synchronizing();

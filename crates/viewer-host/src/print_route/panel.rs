@@ -213,6 +213,19 @@ pub enum Escape {
     StopJob,
 }
 
+/// What the card asks of the person now, which decides what Enter and Escape would answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stage {
+    /// Nothing but whether to close it: the queues or a queue's answer are waited for, or there are none.
+    Waiting,
+    /// Which queue to print to.
+    Choosing,
+    /// Whether to print without the marks the job leaves out.
+    Asking,
+    /// Whether to stop the job.
+    Printing,
+}
+
 /// The state the card shows.
 #[derive(Debug)]
 enum Phase {
@@ -406,6 +419,17 @@ impl Panel {
     #[must_use]
     pub fn printing(&self) -> bool {
         matches!(self.phase, Phase::Printing { .. })
+    }
+
+    /// What the card asks now.
+    #[must_use]
+    pub fn stage(&self) -> Stage {
+        match self.phase {
+            Phase::Listing(_) | Phase::Asking(_) | Phase::Routed | Phase::Nothing => Stage::Waiting,
+            Phase::Choosing => Stage::Choosing,
+            Phase::Holding { .. } => Stage::Asking,
+            Phase::Printing { .. } => Stage::Printing,
+        }
     }
 
     /// Takes an answer that has arrived, without waiting for one that has not.

@@ -182,6 +182,12 @@ pub struct Viewer {
     /// a move with the button down shows no rollover whatever it was pressed on (ADR 1370's
     /// press state, completed).
     button_down: bool,
+    /// The document that button went down in, until it comes up. A drag moves the end of a selection in
+    /// that one alone: the pointer's way to the release goes on after another document has come to the
+    /// front, whose own selection is no part of it (ADR 10373).
+    pressed_in: Option<InFront>,
+    /// The document that was in front as the last one to open took its place.
+    opened_over: Option<DocumentId>,
     /// The viewport in device pixels.
     viewport: (u32, u32),
     /// Device pixels per logical pixel.
@@ -491,6 +497,8 @@ impl Viewer {
             documents: BTreeMap::new(),
             focused: None,
             button_down: false,
+            pressed_in: None,
+            opened_over: None,
             viewport: (width, height),
             scale: if scale.is_finite() && scale > 0.0 {
                 scale
@@ -1187,10 +1195,24 @@ impl Viewer {
     /// given for ([`InFront`]).
     #[must_use]
     pub fn in_front(&self) -> Option<InFront> {
+        self.stands_in(self.focused?)
+    }
+
+    /// `document` and the file that stands under its name now, where one is open, in front or behind.
+    #[must_use]
+    pub fn stands_in(&self, document: DocumentId) -> Option<InFront> {
         Some(InFront {
-            document: self.focused?,
-            file: Arc::clone(&self.focused()?.opened),
+            document,
+            file: Arc::clone(&self.documents.get(&document)?.opened),
         })
+    }
+
+    /// The document that was in front as the last one to open took its place: what a host that opened
+    /// one behind gives the front back to. It is this viewer's front and not the host's, whose
+    /// [`Command::Focus`] for another tab may still wait (ADR 10372).
+    #[must_use]
+    pub const fn opened_over(&self) -> Option<DocumentId> {
+        self.opened_over
     }
 
     /// The focused document, where one is focused and open.

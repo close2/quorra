@@ -286,7 +286,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
         .expect("the offered file is removed");
     for name in &expected {
         let _ = in_process
-            .handle(viewer_core::Command::Edit(viewer_core::Edit::Detach {
+            .handle(Command::Edit(viewer_core::Edit::Detach {
                 name: name.clone(),
             }))
             .count();
@@ -505,6 +505,36 @@ fn a_drag_left_in_another_tab_is_over() {
     assert_eq!(window.held_annotation().map(|(_, quad)| quad), Ok(held));
 }
 
+/// **And only then** (ADR 10373; review 3359's C04): a file named behind opens during the drag and gives the
+/// front back in the same turn. The button is still down over the same page, so the drag goes on and its
+/// release moves the annotation.
+#[test]
+fn a_drag_outlives_a_document_opened_behind() {
+    let mut window = two_copies("drag-behind");
+    window.press(Key::E, Modifiers::NONE);
+    let at = on_page(&window, INSIDE);
+    let to = (at.0 + 40.0, at.1 + 30.0);
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(at, PointerAction::Released);
+    let (_, held) = window.held_annotation().expect("held");
+    window.pointer(at, PointerAction::Pressed);
+    window.pointer(to, PointerAction::Dragged);
+    let third = std::env::temp_dir().join(format!("quorra-behind-{}.pdf", std::process::id()));
+    pages(&third);
+    window
+        .state
+        .arrivals
+        .wait(viewer_host::Named::file(third.clone()), true);
+    window.later_open_the_next();
+    window.tick();
+    window.catch_up();
+    std::fs::remove_file(third).expect("the third is removed");
+    assert_eq!(window.state.documents.len(), 3, "the control: it opened");
+    window.pointer(to, PointerAction::Released);
+    window.catch_up();
+    assert_ne!(window.held_annotation().map(|(_, quad)| quad), Ok(held));
+}
+
 /// §12.9's path is traced on the page that is shown: a point put down while the tab that was chosen
 /// waits is a point of the other document's page, and joins neither path.
 #[test]
@@ -516,7 +546,7 @@ fn a_point_put_down_while_the_chosen_tab_waits_joins_no_path() {
     something_waits(&mut window, 20.0);
     window.choose_document(1).expect("the copy is chosen");
     window.pointer((30.0, 30.0), PointerAction::Pressed);
-    assert!(window.state.showing.measuring.points().is_empty());
+    assert_eq!(window.state.showing.measuring.points(), [[0.0_f32; 2]; 0]);
 }
 
 /// The names a removal offers are the attachments of the tab that was chosen, not of the document that

@@ -330,7 +330,7 @@ fn a_command_in_the_hands_of_a_drain_still_waits() {
     assert!(matches!(first, Some(Command::Activate(_))), "{first:?}");
     assert!(!held.is_empty(), "the control: the drain holds the rest");
     assert!(window.state.waits_for_its_document());
-    assert!(window.state.take_the_panels_owed().is_empty());
+    assert_eq!(window.state.take_the_panels_owed(), []);
     let mut focused = false;
     while let Some(command) = window.next_command(&mut std::collections::VecDeque::new(), &mut held)
     {
@@ -378,4 +378,124 @@ fn files_that_wait_for_a_second_read_go_to_the_tabs_they_were_given_for() {
         .expect("the first is brought back");
     window.catch_up();
     assert_eq!(attached(&window), 1, "and the first its own");
+}
+
+/// The document whose tab is in front, and the one the viewer answers about.
+fn fronts(window: &Window) -> [Option<viewer_core::DocumentId>; 2] {
+    [
+        Some(window.state.documents.focused()),
+        window.state.viewer.in_front().map(|front| front.document()),
+    ]
+}
+
+/// **The tab that is selected is the document that is shown** (ADR 10372; review 3359's C01). While a read
+/// is out in the first tab a third file is opened, in front or behind, and then the second tab is
+/// chosen: its `Command::Focus` waits after the open. The open brought the window to the third, or back to
+/// the first, and the change of tab the viewer to the second.
+#[test]
+fn a_tab_chosen_after_an_open_that_waits_is_the_one_in_front() {
+    for behind in [false, true] {
+        let mut window = two_tabs(&format!("open-choose-{behind}"));
+        let second = window.state.documents.id_at(1);
+        let third =
+            std::env::temp_dir().join(format!("quorra-third-{behind}-{}.pdf", std::process::id()));
+        document(&third);
+        window
+            .state
+            .arrivals
+            .wait(viewer_host::Named::file(third.clone()), behind);
+        window.later_open_the_next();
+        window.tick();
+        window.choose_document(1).expect("the second is chosen");
+        window.catch_up();
+        std::fs::remove_file(third).expect("the third is removed");
+        assert_eq!(window.state.documents.len(), 3, "the control: it opened");
+        assert_eq!(fronts(&window), [second, second], "behind: {behind}");
+        assert!(!window.state.waits_for_its_document());
+    }
+}
+
+/// The other order: the second tab is chosen, and then the third is opened. The last thing asked for is
+/// what is read; and one opened behind gives the front back to the tab chosen and not to the document the
+/// viewer had in front as it opened.
+#[test]
+fn an_open_after_a_tab_chosen_that_waits_leaves_one_front() {
+    for behind in [false, true] {
+        let mut window = two_tabs(&format!("choose-open-{behind}"));
+        let second = window.state.documents.id_at(1);
+        window.choose_document(1).expect("the second is chosen");
+        let third =
+            std::env::temp_dir().join(format!("quorra-last-{behind}-{}.pdf", std::process::id()));
+        document(&third);
+        window
+            .state
+            .arrivals
+            .wait(viewer_host::Named::file(third.clone()), behind);
+        window.later_open_the_next();
+        window.tick();
+        window.catch_up();
+        std::fs::remove_file(third).expect("the third is removed");
+        assert_eq!(window.state.documents.len(), 3, "the control: it opened");
+        let expected = if behind {
+            second
+        } else {
+            window.state.documents.id_at(2)
+        };
+        assert_eq!(fronts(&window), [expected, expected], "behind: {behind}");
+    }
+}
+
+/// **A file that opens in the tab behind is not taken in as the front tab's** (review 3359's C02). Another
+/// file is asked for in the first tab, which waits behind the read, and the second is chosen. The layout,
+/// the levels and what is held there stay the second's, and the first is shown as opened behind.
+#[test]
+fn a_file_opened_in_the_tab_behind_changes_nothing_of_the_front() {
+    let mut window = two_tabs("replaced-behind");
+    let first = window.state.documents.focused();
+    let second = window.state.documents.id_at(1);
+    let other = std::env::temp_dir().join(format!("quorra-other-{}.pdf", std::process::id()));
+    document(&other);
+    window.dispatch(Command::Open {
+        id: first,
+        bytes: std::fs::read(&other).expect("written").into(),
+        password: None,
+        fragment: None,
+    });
+    std::fs::remove_file(other).expect("the other is removed");
+    window.choose_document(1).expect("the second is chosen");
+    window.state.showing.layout = PageLayout::TwoColumnLeft;
+    window.state.showing.signed_shown = 7;
+    let departures = viewer_core::RestrictionOverride::NONE.with(
+        pdf_model::restriction::Operation::Print,
+        Some(viewer_core::RestrictionLevel::Warn),
+    );
+    window.state.restrictions.depart(departures);
+    window.catch_up();
+    assert_eq!(fronts(&window), [second, second]);
+    let showing = &window.state.showing;
+    assert_eq!(showing.layout, PageLayout::TwoColumnLeft);
+    assert_eq!(showing.signed_shown, 7);
+    assert_eq!(window.state.restrictions.document(), departures);
+    let behind = window.state.documents.parked_mut(first).expect("the first");
+    assert_eq!(behind.signed_shown, 0);
+    assert!(behind.catalog_due, "it is taken in as its tab is chosen");
+}
+
+/// **A print that waited prints its own document, and the tab chosen since comes after it** (ADR 10375;
+/// review 3359's C03). Control+P waits behind the read, then the second tab is chosen. The job is the first
+/// document's, whose tab is in front while it stands; the second is in front once it is over.
+#[test]
+fn a_tab_chosen_after_a_print_that_waits_comes_to_the_front_after_the_job() {
+    let mut window = two_tabs("print-choose");
+    let first = Some(window.state.documents.focused());
+    let second = window.state.documents.id_at(1);
+    let _ = window.press(Key::P, Modifiers::CTRL);
+    assert_eq!(window.state.printing, None, "the control: it waits");
+    window.choose_document(1).expect("the second is chosen");
+    window.catch_up();
+    assert_eq!(window.state.printing, first);
+    assert_eq!(fronts(&window), [first, first]);
+    window.print_finish().expect("the job is over");
+    window.catch_up();
+    assert_eq!(fronts(&window), [second, second]);
 }

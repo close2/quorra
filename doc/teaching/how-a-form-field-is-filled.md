@@ -198,8 +198,8 @@ There are two shapes of window, and the difference is who draws the field.
   the field (`crates/viewer-ui/src/bin/quorra/typing/aiming.rs::aim_at_field`, through `Query::FieldAt`),
   and the caret and the selection are asked of the core (`Query::Caret`, `Query::FieldSelection`)
   so that they sit on the glyphs stage 5 lays out. `crates/viewer-ui/src/bin/quorra/window.rs`'s
-  `pressed` offers every key to a script's question while one is up, then to the print panel while
-  it is up (ADR 8998), then to the field being typed into, and, past the window's own surfaces, to
+  `pressed_at` offers every key to the card it was pressed at — a question, a script's among them, or
+  the print panel (ADR 8998) — then to the field being typed into, and, past the window's own surfaces, to
   `crates/viewer-host/src/keys.rs::decide`, which asks the field the focus is on — a button pressed, a
   check box or radio set moved, a choice walked or its list opened (ADR 10053) — and then the key table
   for all four hosts (ADR 2092). Which `winit` key is which of the table's is
@@ -209,10 +209,17 @@ There are two shapes of window, and the difference is who draws the field.
   from its worker and sending the whole of it as one errand on a thread of its own (ADR 9086). It keeps
   each edit it sent, since the log they are in goes with the worker, and sends them once to the worker
   that replaces a dead one (`crates/viewer-host/src/kept_edits.rs`, ADR 9821). A letter for a field that no
-  page on the screen shows, or that the focus has left, is not sent and is no key of the page (ADR 10318). A
+  page on the screen shows, or that the focus has left, is not sent and is no key of the page (ADR 10318),
+  and one typed behind a click waits until the worker has said which field the click reached (ADR 10371). A
   key that reaches its page goes to `crates/viewer-host/src/keys.rs::meaning` directly, because
   `decide`'s question about the focused field is asked of a viewer, and that window's viewer is in the worker
   (ADR 9326).
+
+**A question takes only a key pressed after it was on the screen** (ADR 10370). The document's answer may
+put a card up while a person types, and the keys already on their way were meant for the field: they go
+there, and Enter among them sends nothing. Which card a key was pressed at is one rule for both `winit`
+windows (`crates/viewer-host/src/card_keys.rs`), and the toolkit windows' dialogues drop what comes before
+their first paint.
 
 **What waits is done before a value is made.** While a page is read on a thread of its own, some
 commands wait for it, and until then the viewer answers as it stood before them. A key or a click
@@ -262,9 +269,9 @@ file (`crates/viewer-host/src/native_window.rs::Showing`'s `typed_paths`). A per
 document to the front has left those fields, so each is committed first, while its document is still
 the one in front (`crates/viewer-host/src/form.rs::commit_all`, ADR 9752). A page that leaves the window under
 the person's typing is left the same way, whatever turned it (`commit_gone` beside it, ADR 9986). What a person does
-while a page is read may wait for it, and then carries the document, the page and the control it was meant for: where
+while a page is read may wait for it, and then carries the file, the page and the control it was meant for: where
 one of those has gone when its turn comes, nothing is done and the window says so
-(`crates/viewer-host/src/in_order.rs::Behind`, ADR 10262). A native
+(`crates/viewer-host/src/in_order.rs::Behind`, ADRs 10262 and 10374). A native
 window's placed controls carry the `Sitting` they were built for, and controls of another sitting
 are built again rather than updated, even where every name and object matches (ADR 9603). Within one
 sitting a control stays, so that the keyboard stays in it, until a script changes what it was made
@@ -304,7 +311,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053 and ADR 10262, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053, ADR 10262, ADR 10370, ADR 10371 and ADR 10374, `crates/viewer-host/src/card_keys.rs`, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of
@@ -728,7 +735,8 @@ would leave out something the person did is refused whole and nothing is written
    save the person asked for is owed, and only after the file it was handed
    (`saving.rs::Owed`, ADR 9568; `saved_update` for a whole file). Only then does the window send `Command::Written`, and only that takes the
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
-   reader's work marked unsaved (ADR 8415). What the mark is then measured against is the work those
+   reader's work marked unsaved (ADR 8415). The word goes to the file the bytes were made of, and not to
+   one that has opened in its tab since (ADR 10374). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
 5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
    an identifier it does not state would open for nobody after an update, and one whose page tree
@@ -780,7 +788,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241 and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241, ADR 10374 and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

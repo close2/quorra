@@ -120,6 +120,7 @@ pub(crate) fn archive_choice(
         glib::Propagation::Proceed
     });
     dialog.add_controller(keys);
+    super::pressed_at::guard(&dialog, parent);
     dialog.present();
     if let Some(row) = list.selected_row() {
         row.grab_focus();

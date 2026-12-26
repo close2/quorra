@@ -57,11 +57,9 @@ impl App {
     /// answer is about the document that was left
     /// (`viewer_host::native_window::WindowState::waits_for_its_document`).
     pub(crate) fn waits_for_its_document(&self) -> bool {
-        self.still_waits()
-            && self
-                .viewer
-                .in_front()
-                .is_some_and(|front| front.document() != self.documents.focused())
+        self.viewer
+            .in_front()
+            .is_some_and(|front| front.document() != self.documents.focused())
     }
 
     /// Whether a press at a point puts the keyboard in a field or an annotation there.

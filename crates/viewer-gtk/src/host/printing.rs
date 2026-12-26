@@ -335,6 +335,7 @@ pub(crate) fn run_the_print_dialogue(
         // §8.11.4.5: the `Print` event's changes "persist only for the duration of the print
         // operation; then all groups shall revert to their prior states". `run` returns when the
         // job is over, however it ended, which is the duration the clause names.
+        super::pressed_at::guard_the_print_dialogue(window.upcast_ref());
         let outcome = operation.run(gtk4::PrintOperationAction::PrintDialog, Some(&window));
         if let Some(chosen) = pressed.take() {
             side.press(chosen);

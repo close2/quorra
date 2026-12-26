@@ -343,6 +343,11 @@ struct Host {
     astray: bool,
     /// Whether the question which field the keyboard is in is out with the worker.
     asking_focus: bool,
+    /// Whether a press or a Tab has gone to the worker and where it has put the keyboard is not yet
+    /// answered. A worker that ends meanwhile takes the answer with it (ADR 10371).
+    settling: bool,
+    /// Which card each key was pressed at (ADR 10370).
+    cards: viewer_host::card_keys::CardKeys,
     /// Whether a keystroke is out with the worker whose value it has not answered.
     changing: bool,
     /// Whether a press on the page was sent whose release has not come.
@@ -480,6 +485,8 @@ impl Host {
             typing_goes_on: false,
             astray: false,
             asking_focus: false,
+            settling: false,
+            cards: viewer_host::card_keys::CardKeys::default(),
             changing: false,
             pressing: false,
             on_button: None,
@@ -520,6 +527,7 @@ impl ApplicationHandler<Woken> for Host {
             self.screen = Screen::new();
         }
         self.window = Some(window);
+        self.cards.has_a_screen();
 
         // The worker and the document, from the thread `anticipate` started before the window:
         // the worker starts when there is a document for it, which is at launch (ADR 1539). Waited

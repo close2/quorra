@@ -248,6 +248,7 @@ pub(crate) fn script_window(
         glib::Propagation::Proceed
     });
     closes_on_escape(&dialog);
+    super::pressed_at::guard(&dialog, parent);
     dialog.present();
     if let Some(entry) = entered {
         entry.grab_focus();
@@ -394,6 +395,7 @@ pub(crate) fn question_window(
         glib::Propagation::Proceed
     });
     dialog.add_controller(keys);
+    super::pressed_at::guard(&dialog, parent);
     dialog.present();
 }
 
@@ -492,6 +494,7 @@ pub(crate) fn password_window(
         glib::Propagation::Proceed
     });
     dialog.add_controller(keys);
+    super::pressed_at::guard(&dialog, parent);
     dialog.present();
     dialog
 }

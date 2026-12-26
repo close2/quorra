@@ -5,7 +5,7 @@
 //! module that owns the answer.
 //!
 //! **The key *table* is no longer here, and that is the point of ADR 0526.** What this module
-//! holds is the half a toolkit genuinely owns besides the translation — [`App::pressed`], which
+//! holds is the half a toolkit genuinely owns besides the translation — [`App::pressed_at`], which
 //! decides in what order this window's chrome claims a press before the page ever sees it. The
 //! translation of a `winit::keyboard::Key` into the key [`viewer_host::keys`] states a meaning for
 //! is [`viewer_ui::winit_input::stated`], shared with `quorra-confined` (ADR 9326). What a press
@@ -25,6 +25,7 @@ use crate::surface::State;
 use crate::trace::{Topic, describe_window_event};
 use crate::typing::Drawing;
 use viewer_host::Clock;
+use viewer_host::card_keys::{Card, Goes};
 
 impl App {
     /// One pointer event of `e`'s mode at `at`, through `viewer_host::Annotating`: the edit it
@@ -358,6 +359,7 @@ impl ApplicationHandler for App {
             std::process::exit(1);
         };
 
+        self.cards.has_a_screen();
         self.state = Some(State {
             window,
             surface,
@@ -411,15 +413,7 @@ impl ApplicationHandler for App {
         match event {
             WindowEvent::CloseRequested => self.close_asked(),
 
-            WindowEvent::KeyboardInput {
-                event:
-                    KeyEvent {
-                        state: ElementState::Pressed,
-                        logical_key,
-                        ..
-                    },
-                ..
-            } => self.pressed(&logical_key.as_ref()),
+            WindowEvent::KeyboardInput { event, .. } => self.key_event(&event),
 
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = (position.x, position.y);
@@ -463,6 +457,10 @@ impl ApplicationHandler for App {
                     return;
                 }
                 if self.archive_card.shown() {
+                    // Pressed at the page, before the list was on the screen.
+                    if !self.cards.on_the_screen(self.card_up()) {
+                        return;
+                    }
                     return self.pressed_the_archive_card(at, element);
                 }
                 // A press on a clip's controller bar is the bar's, and so is its release (ADR 3610).
@@ -733,24 +731,38 @@ impl App {
         }
     }
 
+    /// The window system's word of a key: a press goes to what was on the screen as it was made, and a
+    /// release means nothing here.
+    fn key_event(&mut self, event: &KeyEvent) {
+        if event.state == ElementState::Pressed {
+            let at = self.cards.pressed(self.card_up(), event.repeat);
+            self.pressed_at(&event.logical_key.as_ref(), at);
+        }
+    }
+
     /// A key press that reached the window, in the order the chrome over the page claims it.
     ///
     /// **The ordering is this host's and the meaning is not** (ADR 0526). Which widget has the
     /// keyboard is a fact about a window that no shared value can know, so the three claims below
     /// are decided here; what a press means once it has got past them is
     /// [`viewer_host::keys::meaning`], which the other two hosts ask the same question of.
-    fn pressed(&mut self, key: &Key<&str>) {
-        // The key trace a turn's timeline is read from: the key's arrival, against the command
-        // it becomes under `events` (ADR 2344).
-        if self.trace.on(Topic::Events) {
-            let named = match key {
-                Key::Named(named) => format!("{named:?}"),
-                Key::Character(character) => (*character).to_owned(),
-                other => format!("{other:?}"),
-            };
-            self.trace
-                .say(Topic::Events, format_args!("key {named} arrives"));
-        }
+    ///
+    /// **A card takes only what was pressed at it** (`at`, ADR 10370): a key pressed before a frame of the
+    /// card was on the screen goes on to the field or the page it was pressed for, and one pressed at a
+    /// card that has gone does nothing.
+    fn pressed_at(&mut self, key: &Key<&str>, at: Option<viewer_host::card_keys::Standing>) {
+        self.trace_the_arrival_of(key);
+        let card = match self.cards.goes(at, self.card_up()) {
+            Goes::ToTheCard => self.card_up(),
+            Goes::WhereItWasMeant => None,
+            Goes::Nowhere => {
+                self.trace.say(
+                    Topic::Events,
+                    format_args!("it was pressed at a card that has gone, and does nothing"),
+                );
+                return;
+            }
+        };
         // **`CLAUDE.md`'s question takes every key while it is up, a field being typed into
         // included.** The core is *holding* something until it is answered, so a key that turned a
         // page while the question stood would leave a person reading somewhere else with an
@@ -759,8 +771,16 @@ impl App {
         // runs as the focus moves on to the next field. The typing resumes once the card is
         // answered (ADR 1616).
         // And so does the print panel, for the archive card's reason (ADR 8998).
-        if self.question_or_print_key(key) {
-            return;
+        match card {
+            Some(Card::Question) => {
+                self.question_key(key);
+                return;
+            }
+            Some(Card::Print(_)) => {
+                self.print_key(key);
+                return;
+            }
+            _ => {}
         }
         // **A field being typed into takes every key, Escape included** (ADR 0201), so it is
         // asked here, before the sound, the cards and the key table that give Escape, `o`, `/`
@@ -831,7 +851,7 @@ impl App {
         // bar and before the page: the document behind it is not open, so there is nothing for any
         // other key to be about. It is checked after the field above only because the two are never
         // up together — a document nobody has authenticated has no §12.7 field to type into.
-        if self.password.shown {
+        if card == Some(Card::Password) {
             self.password_key(key);
             return;
         }
@@ -842,7 +862,7 @@ impl App {
             return;
         }
         // And the archive card, for the menu's reason (ADR 1966).
-        if self.archive_card.shown() {
+        if card == Some(Card::Archive) {
             self.archive_key(key);
             return;
         }
@@ -874,6 +894,43 @@ impl App {
         if let Some(stated) = stated {
             self.key_on_the_page(stated);
         }
+    }
+
+    /// The key trace a turn's timeline is read from: the key's arrival, against the command it becomes
+    /// under `events` (ADR 2344).
+    fn trace_the_arrival_of(&self, key: &Key<&str>) {
+        if self.trace.on(Topic::Events) {
+            let named = match key {
+                Key::Named(named) => format!("{named:?}"),
+                Key::Character(character) => (*character).to_owned(),
+                other => format!("{other:?}"),
+            };
+            self.trace
+                .say(Topic::Events, format_args!("key {named} arrives"));
+        }
+    }
+
+    /// The card that is up and takes the keys.
+    ///
+    /// The question first, because the core holds something until it is answered (ADR 1145); the print
+    /// panel before a field being typed into, because the grant that opened it came after the typing.
+    pub(crate) fn card_up(&self) -> Option<Card> {
+        if self.question.shown {
+            Some(Card::Question)
+        } else if let Some(panel) = self.print_panel.as_ref() {
+            Some(Card::Print(panel.stage()))
+        } else if self.password.shown {
+            Some(Card::Password)
+        } else {
+            self.archive_card.shown().then_some(Card::Archive)
+        }
+    }
+
+    /// A key pressed now, at the card on the screen.
+    #[cfg(test)]
+    pub(crate) fn pressed(&mut self, key: &Key<&str>) {
+        let at = self.cards.pressed(self.card_up(), false);
+        self.pressed_at(key, at);
     }
 
     /// Carries out what a key means once no chrome over the page has claimed it.
@@ -952,7 +1009,7 @@ impl App {
             // dialogue (ADR 8887).
             viewer_host::WindowAct::Files(files) => self.ask_for_files(files),
             // Only ever *opens*. While the bar is shown it has the keyboard, so neither `f` nor
-            // `/` reaches the table at all (see [`App::pressed`]), and Escape inside the bar is
+            // `/` reaches the table at all (see [`App::pressed_at`]), and Escape inside the bar is
             // what closes it and sends `Find::Stop`.
             viewer_host::WindowAct::Find => {
                 if !self.find.shown {
@@ -1070,6 +1127,7 @@ impl App {
 
     /// ISO 19005's card over the page, with the choice as it begins (ADR 1966).
     fn show_the_archive_card(&mut self, choosing: viewer_host::archiving::Choosing) {
+        self.cards.put_up();
         self.archive_card.show(choosing);
         println!(
             "note: {}: {}",

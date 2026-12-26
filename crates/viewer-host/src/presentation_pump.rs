@@ -393,8 +393,7 @@ pub(crate) fn follow_the_files<W: NativeWindow + ?Sized>(
     }
     if matches!(event, viewer_core::Event::Opened { .. }) {
         // What waited behind a page's read was given for the file that stood here (ADR 9993).
-        let front = state.documents.focused();
-        let waited = crate::kept_edits::take_what_waits_for_the_last_file(queue, document, front);
+        let waited = crate::kept_edits::take_what_waits_for_the_last_file(queue, document);
         if let Some(said) = crate::kept_edits::not_done(&waited, crate::kept_edits::ANOTHER_OPENED)
         {
             window.say(&said);

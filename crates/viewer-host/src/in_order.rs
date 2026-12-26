@@ -62,8 +62,36 @@ enum Front {
     /// object's number, a point of its page.
     Shown(Option<InFront>),
     /// The one the window had in front, which a waiting `Command::Focus` may still have to bring there:
-    /// a save or an undo is made out of no answer and is meant for the tab that was chosen.
-    Chosen(DocumentId),
+    /// a save or an undo is made out of no answer and is meant for the tab that was chosen, and for the
+    /// file that stood in it (ADR 10374).
+    Chosen(Tab),
+    /// One the command names itself, in front or behind: what a server answered to a form of its file, or
+    /// that its save is on the disk.
+    Named(Tab),
+}
+
+/// A tab, and the file that stood in it: a tab keeps its name when another file opens in it.
+#[derive(Debug, Clone, PartialEq)]
+struct Tab {
+    /// The name.
+    document: DocumentId,
+    /// The file, or nothing where none had opened yet.
+    file: Option<InFront>,
+}
+
+impl Tab {
+    /// `document` as it stands.
+    fn of(viewer: &Viewer, document: DocumentId) -> Self {
+        Self {
+            document,
+            file: viewer.stands_in(document),
+        }
+    }
+
+    /// Whether the file is still the one in it.
+    fn stands(&self, viewer: &Viewer) -> bool {
+        self.file.is_none() || self.file == viewer.stands_in(self.document)
+    }
 }
 
 /// What on the page a command was given for.
@@ -142,7 +170,17 @@ impl Given {
             | Command::SaveRevocation
             | Command::Archive(_)
             | Command::Print(Printing::Start(_))
-            | Command::Restrict(RestrictionScope::Document(_)) => Some(Self::of_the_tab(chosen)),
+            | Command::Restrict(RestrictionScope::Document(_)) => Some(Self::of_the_tab(viewer, chosen)),
+            Command::Respond { document, .. }
+            | Command::Unanswered { document }
+            | Command::PolicyCopy { document, .. }
+            | Command::RevocationMaterial { document, .. }
+            | Command::SaveFreshCopy { document, .. }
+            | Command::Written { document }
+            | Command::OnDisk { document } => Some(Self {
+                document: Front::Named(Tab::of(viewer, *document)),
+                on: None,
+            }),
             // Each of the rest names its document or its question, is a setting of the window, moves
             // the view of whatever is in front, or is a clock's. A command added to the vocabulary
             // has to be placed here or above before this compiles.
@@ -193,13 +231,6 @@ impl Given {
             | Command::AnswerScripts { .. }
             | Command::AnswerScript { .. }
             | Command::SupplyFor { .. }
-            | Command::Respond { .. }
-            | Command::Unanswered { .. }
-            | Command::PolicyCopy { .. }
-            | Command::RevocationMaterial { .. }
-            | Command::SaveFreshCopy { .. }
-            | Command::Written { .. }
-            | Command::OnDisk { .. }
             | Command::RenderReady { .. }
             | Command::Declined { .. } => None,
         }
@@ -222,7 +253,7 @@ impl Given {
                 Self::of_the_shown(viewer, Some(On::place(viewer, *at)))
             }
             // The file was chosen for the tab in front, and nothing of the page goes into it.
-            Edit::Attach { .. } => Self::of_the_tab(chosen),
+            Edit::Attach { .. } => Self::of_the_tab(viewer, chosen),
             Edit::SetField { .. }
             | Edit::ChooseFile { .. }
             | Edit::Markup { .. }
@@ -259,9 +290,9 @@ impl Given {
     }
 
     /// What is meant for the tab the window has in front.
-    const fn of_the_tab(chosen: DocumentId) -> Self {
+    fn of_the_tab(viewer: &Viewer, chosen: DocumentId) -> Self {
         Self {
-            document: Front::Chosen(chosen),
+            document: Front::Chosen(Tab::of(viewer, chosen)),
             on: None,
         }
     }
@@ -273,7 +304,10 @@ impl Given {
         let front = viewer.in_front();
         let same = match &self.document {
             Front::Shown(was) => *was == front,
-            Front::Chosen(was) => front.is_some_and(|front| front.document() == *was),
+            Front::Chosen(was) => {
+                was.stands(viewer) && front.is_some_and(|front| front.document() == was.document)
+            }
+            Front::Named(was) => was.stands(viewer),
         };
         match &self.on {
             Some(key @ On::Key(..)) => key.stands(viewer, same),
@@ -352,7 +386,7 @@ pub fn next_due(
                 button_down,
             };
         }
-        gone = true;
+        gone |= !says_itself(&command);
         if let Command::Pointer { .. } = command.bare() {
             button_down = drop_the_rest_of_the_gesture(due);
         }
@@ -362,6 +396,19 @@ pub fn next_due(
         gone,
         button_down,
     }
+}
+
+/// Whether `command` is this program's own word to the viewer and no act a person would miss: what it told
+/// of went with the file it told it of.
+fn says_itself(command: &Command) -> bool {
+    matches!(
+        command.bare(),
+        Command::Unanswered { .. }
+            | Command::Written { .. }
+            | Command::OnDisk { .. }
+            | Command::PolicyCopy { .. }
+            | Command::RevocationMaterial { .. }
+    )
 }
 
 /// Takes out of `due` what a press that was passed over began, and answers whether its button is still
@@ -399,24 +446,53 @@ fn drop_the_rest_of_the_gesture(due: &mut VecDeque<Behind>) -> bool {
 /// event of one may start a drain inside it. Until the last is carried out the window still waits for
 /// them — a `Command::Focus` among them has still to bring the window's document to the viewer's front —
 /// and the window cannot see that in its own queues, which are empty by then (ADR 10349).
+///
+/// **It owns which document is in front** (ADR 10372). A window's tab moves as it is chosen and the viewer's
+/// front when the `Command::Focus` is carried out, and other work of the same drain moves either. The
+/// person's acts are carried out in the order they were given, and the last of them wins: a
+/// `Command::Focus` that waited brings the window's tab with it, and a drain that ends with the two apart
+/// brings the viewer to the window's.
 #[derive(Debug, Default)]
 pub struct Order {
     /// How many commands that waited the drains now running hold between them.
     in_hand: usize,
     /// A press was passed over whose button is still down.
     button_down: bool,
+    /// What waited as a print job was granted, which is the document in front's: none of it is carried
+    /// out while the job stands (ADR 10375).
+    after_the_print: VecDeque<Behind>,
+}
+
+/// What a window holds of the front as it asks for its next command ([`Order::next`]).
+#[derive(Debug, Clone, Copy)]
+pub struct Window {
+    /// The document whose tab is in front.
+    pub front: DocumentId,
+    /// Whether a print job stands.
+    pub printing: bool,
+}
+
+/// What [`Order::next`] comes to.
+#[derive(Debug)]
+pub struct Turn {
+    /// The command to carry out, or nothing.
+    pub command: Option<Command>,
+    /// Whether [`NOT_THERE_ANY_MORE`] is to be said.
+    pub gone: bool,
+    /// The document whose tab the window brings to its front before it carries the command out.
+    pub front: Option<DocumentId>,
 }
 
 impl Order {
     /// Whether a drain holds a command that waited and is not carried out yet.
     #[must_use]
-    pub const fn holds_some(&self) -> bool {
-        self.in_hand > 0
+    pub fn holds_some(&self) -> bool {
+        self.in_hand > 0 || !self.after_the_print.is_empty()
     }
 
     /// The next command a drain carries out — one off its own `queue`, and where that is empty the one
-    /// of `due`, which the drain holds, whose turn it is — and whether [`NOT_THERE_ANY_MORE`] is to be
-    /// said. `arrived` is what has come to its turn since and goes to the end of `due`; `behind` is as
+    /// of `due`, which the drain holds, whose turn it is — for a window that stands as `window` says.
+    /// `arrived` is what has come to its turn since and goes to the end of `due`; `behind` is as
     /// [`next_due`]'s.
     ///
     /// The drag of a press that was passed over is dropped here to its release, where it comes after.
@@ -426,10 +502,19 @@ impl Order {
         due: &mut VecDeque<Behind>,
         arrived: &mut VecDeque<Behind>,
         viewer: &Viewer,
-        behind: Option<&mut VecDeque<Behind>>,
-    ) -> (Option<Command>, bool) {
+        mut behind: Option<&mut VecDeque<Behind>>,
+        window: Window,
+    ) -> Turn {
         let held = due.len();
         due.append(arrived);
+        if window.printing {
+            self.after_the_print.append(due);
+        } else if !self.after_the_print.is_empty() {
+            let mut first = std::mem::take(&mut self.after_the_print);
+            first.append(due);
+            *due = first;
+        }
+        let mut front = None;
         let mut gone = false;
         let mut command = None;
         while let Some(next) = queue.pop_front() {
@@ -439,12 +524,35 @@ impl Order {
             }
         }
         if command.is_none() {
-            let next = next_due(due, viewer, behind);
+            let next = next_due(due, viewer, behind.as_deref_mut());
             self.button_down |= next.button_down;
             (command, gone) = (next.command, next.gone);
+            if let Some(Command::Focus(chosen)) = &command {
+                // One chosen after it has the window already, and its own turn is still to come.
+                let another = due
+                    .iter()
+                    .chain(behind.as_deref().into_iter().flatten())
+                    .any(|waiting| matches!(waiting.command(), Command::Focus(_)));
+                front = (!another && *chosen != window.front).then_some(*chosen);
+            }
         }
         self.in_hand = self.in_hand.saturating_sub(held).saturating_add(due.len());
-        (command, gone)
+        // Nothing waits and the two are apart: an arrival that was to give the front back never opened.
+        if command.is_none()
+            && behind.is_none()
+            && !self.holds_some()
+            && viewer.stands_in(window.front).is_some()
+            && viewer
+                .in_front()
+                .is_none_or(|front| front.document() != window.front)
+        {
+            command = Some(Command::Focus(window.front));
+        }
+        Turn {
+            command,
+            gone,
+            front,
+        }
     }
 
     /// Whether `command` is the drag of a press that was passed over; its release ends that.

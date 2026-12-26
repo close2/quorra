@@ -1749,19 +1749,16 @@ impl KeptEdits {
 
 /// Takes out of `queue` what waits there for the file that stood in `document`'s tab, another having
 /// opened in its place: a command names the document in front or its own by a tab, and neither says
-/// which file was meant (ADR 9993). `front` is the document the window has in front.
+/// which file was meant (ADR 9993).
 ///
-/// A tab brought to the front waits in the queue as well, and what is ahead of it was given for the
-/// document the viewer has in front, which is the one whose file has just been replaced.
+/// What is ahead of a tab brought to the front was given for the document the viewer has in front, which is
+/// the one whose file has just been replaced. What waits behind a read keeps its file itself
+/// ([`crate::in_order::Behind`]).
 pub fn take_what_waits_for_the_last_file(
     queue: &mut std::collections::VecDeque<Command>,
     document: DocumentId,
-    front: DocumentId,
 ) -> Vec<Command> {
-    let turns = queue
-        .iter()
-        .any(|command| matches!(command, Command::Focus(_)));
-    let mut front = if turns { document } else { front };
+    let mut front = document;
     let mut gone = Vec::new();
     for command in std::mem::take(queue) {
         if let Command::Focus(next) = &command {
@@ -2806,7 +2803,7 @@ mod tests {
             filled("b", "2"),
             Command::Unanswered { document: DOCUMENT },
         ]);
-        let gone = take_what_waits_for_the_last_file(&mut queue, DOCUMENT, other);
+        let gone = take_what_waits_for_the_last_file(&mut queue, DOCUMENT);
         assert_eq!(
             texts(&gone),
             texts(&[filled("a", "1"), Command::Unanswered { document: DOCUMENT }])
@@ -2814,9 +2811,8 @@ mod tests {
         assert_eq!(queue.len(), 4, "{queue:?}");
 
         let mut queue = std::collections::VecDeque::from([filled("a", "1")]);
-        assert!(take_what_waits_for_the_last_file(&mut queue, DOCUMENT, other).is_empty());
         assert_eq!(
-            take_what_waits_for_the_last_file(&mut queue, DOCUMENT, DOCUMENT).len(),
+            take_what_waits_for_the_last_file(&mut queue, DOCUMENT).len(),
             1
         );
     }

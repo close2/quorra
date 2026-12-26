@@ -15,6 +15,8 @@ use crate::exchange::tests::{document, opened_on, turns};
 const NAME: (f32, f32) = (110.0, 375.0);
 /// The middle of `box`.
 const BOX: (f32, f32) = (20.0, 330.0);
+/// The middle of `extra`.
+const EXTRA: (f32, f32) = (110.0, 285.0);
 /// Bare page.
 const BARE: (f32, f32) = (250.0, 100.0);
 
@@ -73,6 +75,19 @@ fn state(host: &mut Host) -> (Option<String>, bool, bool) {
     )
 }
 
+/// What the text field `name` holds, once nothing is out or owed.
+fn text_of(host: &mut Host, name: &str) -> Option<String> {
+    turns(host, |_| false);
+    let confined = host.confined.as_mut().expect("a worker");
+    let Ok(Reply::Fields(fields)) = confined.query(Query::Fields) else {
+        panic!("the fields");
+    };
+    let field = fields
+        .into_iter()
+        .find(|field| field.name.qualified == name)?;
+    Some(field.value?.text)
+}
+
 /// Every picture the worker's answers asked for, taken in as `about_to_wait` takes them.
 fn drawn(host: &mut Host) {
     let began = std::time::Instant::now();
@@ -109,6 +124,155 @@ fn a_q_typed_behind_a_click_in_a_field_is_no_quit() {
     type_(&mut host, "q");
     assert_eq!(state(&mut host).0.as_deref(), Some("Adaqq"));
     assert!(!host.leaving);
+}
+
+/// [`a_form`] whose field `name` does `action` as the focus comes to it (Table 197's `/Fo`).
+fn a_form_that_asks(action: &str) -> Vec<u8> {
+    let text = String::from_utf8(a_form()).expect("the form is text");
+    let marked = format!("/T (name) /AA << /Fo << {action} >> >>");
+    // The table's offsets are made again by the writer that made the file.
+    let objects: Vec<String> = text
+        .split(" 0 obj\n")
+        .skip(1)
+        .map(|object| {
+            let end = object.find("\nendobj").expect("an object ends");
+            object[..end].replace("/T (name)", &marked)
+        })
+        .collect();
+    document(&objects.iter().map(String::as_str).collect::<Vec<_>>())
+}
+
+/// **A key typed before the question was there does not answer it** (review 3367's C01, ADR 10370).
+/// A click in `name`, "Bo" and Enter, all before the worker has answered the press; its answer has the
+/// `/Fo` action's address or form, and the card goes up. The letters are the field's, the Enter commits
+/// it, and the question stands. Handed to the card, that Enter opened the link or sent the form. An
+/// Enter pressed at the card answers it.
+#[test]
+fn an_enter_typed_before_the_question_was_there_does_not_answer_it() {
+    for action in [
+        "/S /URI /URI (https://example.org/asked)",
+        "/S /SubmitForm /F (http://127.0.0.1:9/) /Flags 4",
+    ] {
+        let mut host = opened_on(a_form_that_asks(action));
+        click(&mut host, NAME);
+        type_(&mut host, "Bo");
+        host.press(&Key::Named(NamedKey::Enter));
+        turns(&mut host, |_| false);
+        assert!(
+            host.question.shown && host.asked.is_some(),
+            "{action}: the question was answered by a key typed before it"
+        );
+        assert_eq!(state(&mut host).0.as_deref(), Some("AdaBo"), "{action}");
+        // Declined rather than accepted, so that the test sends nothing.
+        host.press(&Key::Named(NamedKey::Escape));
+        assert!(!host.question.shown && host.asked.is_none(), "{action}");
+    }
+}
+
+/// **A question is pressed at once it is on the screen.** Put up and not drawn: Enter is the page's.
+/// Drawn: Enter's repeat is still that Enter, and a second press is the answer.
+#[test]
+fn a_question_not_yet_drawn_is_answered_by_no_key() {
+    let mut host = opened_on(a_form_that_asks("/S /URI /URI (https://example.org/asked)"));
+    host.cards.has_a_screen();
+    click(&mut host, NAME);
+    turns(&mut host, |host| host.question.shown);
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.question.shown, "answered before it was seen");
+    turns(&mut host, |_| false);
+    let up = host.cards.standing(host.card_up());
+    host.cards.shown(up);
+    let repeated = host.cards.pressed(host.card_up(), true);
+    host.press_at(&Key::Named(NamedKey::Escape), repeated, false);
+    assert!(host.question.shown, "answered by the press before it");
+    host.press(&Key::Named(NamedKey::Escape));
+    turns(&mut host, |_| false);
+    assert!(!host.question.shown);
+}
+
+/// **An `r` typed behind a click is the field's** (review 3367's C03, ADR 10371). Taken at once, it put
+/// the restrictions card up over the form. The same behind a Tab, and with the field gone under the
+/// typing, where it is refused as any letter is.
+#[test]
+fn an_r_typed_behind_a_click_or_a_tab_opens_no_card() {
+    let mut host = opened_on(a_form());
+    click(&mut host, NAME);
+    type_(&mut host, "rx");
+    assert_eq!(state(&mut host).0.as_deref(), Some("Adarx"));
+    assert!(!host.permissions.shown);
+
+    let mut host = opened_on(a_form());
+    host.press(&Key::Named(NamedKey::Tab));
+    type_(&mut host, "rr");
+    assert_eq!(state(&mut host).0.as_deref(), Some("Adarr"));
+    assert!(!host.permissions.shown);
+    host.dispatch(Command::GoTo(PageTarget::Next));
+    type_(&mut host, "yr");
+    turns(&mut host, |_| false);
+    assert!(host.astray && !host.permissions.shown);
+
+    // On the page it is the card's, at once, and behind a click that reached no field.
+    let mut host = opened_on(a_form());
+    type_(&mut host, "r");
+    assert!(host.permissions.shown);
+    type_(&mut host, "r");
+    click(&mut host, BARE);
+    type_(&mut host, "r");
+    turns(&mut host, |_| false);
+    assert!(host.permissions.shown);
+}
+
+/// **A letter from before a click does not refuse the letters after it** (review 3367's C02, ADR 10371).
+/// "x" in `name`; the page turns; "y", whose field is gone; back to the first page and a click in
+/// `extra`; "zoe". Everything but the first is given before the worker answers. The y is said and typed
+/// nowhere, and "zoe" is the field's that was clicked.
+#[test]
+fn a_letter_from_before_a_click_refuses_none_after_it() {
+    let mut host = opened_on(a_form());
+    click(&mut host, NAME);
+    type_(&mut host, "x");
+    host.dispatch(Command::GoTo(PageTarget::Next));
+    type_(&mut host, "y");
+    host.dispatch(Command::GoTo(PageTarget::First));
+    click(&mut host, EXTRA);
+    type_(&mut host, "zoe");
+    turns(&mut host, |_| false);
+    assert!(!host.astray);
+    assert_eq!(text_of(&mut host, "extra").as_deref(), Some("morezoe"));
+    assert_eq!(text_of(&mut host, "name").as_deref(), Some("Adax"));
+}
+
+/// **A `q` typed behind a click whose worker ends is not the page's** (review 3367's C07, ADR 10371). An
+/// edit; a click in `name` and "q"; the worker ends with the press. The next one is sent the edit and
+/// not the press, so nobody knows what field the q was for: it is said, and the window stays open over
+/// the unsaved edit. Escape gives the page its keys back.
+#[test]
+fn a_q_behind_a_click_the_worker_ended_at_closes_nothing() {
+    let path = std::env::temp_dir().join(format!("quorra-ended-at-{}.pdf", std::process::id()));
+    std::fs::write(&path, a_form()).expect("the form is written");
+    let mut host = opened_on(a_form());
+    // The next worker is handed the document from its file.
+    host.file = viewer_host::open_file::OpenFile::at(path.clone(), None);
+    host.file.for_a_new_worker().expect("it opens");
+    let _ = host.file.opened();
+    click(&mut host, NAME);
+    type_(&mut host, "x");
+    host.press(&Key::Named(NamedKey::Enter));
+    turns(&mut host, |_| false);
+    click(&mut host, NAME);
+    type_(&mut host, "q");
+    // The errand out is the press; its worker ends under it.
+    drop(host.exchanging.take());
+    host.died(&viewer_confined::ConfinedError::WorkerDied {
+        detail: "a test's".to_owned(),
+    });
+    turns(&mut host, |_| false);
+    assert!(!host.leaving, "the window was closed over the edit");
+    assert_eq!(text_of(&mut host, "name").as_deref(), Some("Adax"));
+    host.press(&Key::Named(NamedKey::Escape));
+    type_(&mut host, "q");
+    assert!(host.leaving);
+    std::fs::remove_file(path).expect("the form is removed");
 }
 
 /// A click that reached no field gives `q` back to the page, in the order it was pressed.

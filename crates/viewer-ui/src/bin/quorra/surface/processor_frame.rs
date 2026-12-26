@@ -30,6 +30,8 @@ impl App {
         chrome: &Overlays,
         stages: &mut Stages,
     ) -> Option<Rendered> {
+        // Every picture this surface puts up is composed on this thread, under the chrome as it stands.
+        stages.chrome_as_it_stands = true;
         let now = std::time::Instant::now();
         // A page that would not draw is reported before anything is asked for again, so that a
         // document this program cannot rasterise refuses once per redraw rather than spinning.

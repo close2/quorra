@@ -102,6 +102,7 @@ impl Host {
             pages,
             &self.name(),
         );
+        self.cards.put_up();
         self.print.panel = Some(Panel::open(grant, job, self.print_waker()));
         self.card_changed();
     }
