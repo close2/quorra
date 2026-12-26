@@ -1,0 +1,290 @@
+# What reading a document through the confined worker costs a window, gesture by gesture, and the
+# bands it is held to.
+#
+# `CLAUDE.md` principle 2 has a perf gate run at every merge and principle 3 confines the interpreter.
+# `launch-path.toml` and `turn-path.toml` hold the window that reads in its own process. This file holds
+# the one that asks a worker (`doc/questions/A1128`, ADRs 10426 to 10429). The one command, after the
+# worker and the program that counts it are built:
+#
+#   cargo build --release -p viewer-confined --bins --example confined_count
+#   cargo test --release -p viewer-ui --test confined_path -- --ignored --nocapture
+#
+# `crates/viewer-ui/tests/confined_path.rs` is the harness, and its header says what each figure and each
+# gesture is. **No figure is a clock**, so every one is judged on any machine at any load.
+#
+# **Beside `launch-path.toml`**: the documents are its own, and `frame_host_kinstructions` and
+# `frame_worker_kinstructions` are counted from the open on, at its window, as its `frame_kinstructions`
+# is. What the host executes is the price of the boundary; what the worker executes is what the window
+# would have, and the encoding of its answers.
+#
+# **A round trip is one number**: the host waited for the worker that often. Kibibytes are whole frames.
+# Thousands of instructions are of each program's own object. Mebibytes are both processes' together.
+#
+# **The bands are the first**: from three equal runs on 2026-12-26 on the server VM (an AMD EPYC 7301's
+# processors, a one-minute load of 60 to 230, which no count moved with). The comment before each gesture
+# gives what the three runs read. Bytes are the observed range widened by one per cent on each side and
+# rounded outwards. Instructions are widened by one per cent or by one thousand, whichever is more: the
+# host's smallest counts are a few thousand, where a compiler's next release is more than a hundredth.
+# Memory is widened by five per cent below and eight above. Six runs more, two of them with a plant that
+# keeps nothing, stayed inside that, and a second copy of a page of pixels does not.
+#
+# **A round that moves a figure on purpose moves its band here and says why.** A round trip taken away is
+# a win to write down: a figure below its band fails too, so that the next change cannot give it back.
+# A figure with no line fails as well; `none` is a line that says it is not judged.
+
+profile = "release"
+
+[[document]]
+path = "doc/PDF20_AN001-BPC.pdf"
+pages = 5
+# open: sent 0.073, received 0.146, host 4.556, worker 1723.943.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.144 .. 0.148
+open_host_kinstructions = 3.5 .. 5.6
+open_worker_kinstructions = 1706 .. 1742
+# frame: sent 0.180, received 67.099, host 767.557 to 767.877, worker 10159.474 to 10159.968, anon 3.391.
+frame_round_trips = 10
+frame_sent_kib = 0.178 .. 0.182
+frame_received_kib = 66.4 .. 67.8
+frame_host_kinstructions = 759.8 .. 775.6
+frame_worker_kinstructions = 10057 .. 10262
+frame_anon_mib = 3.2 .. 3.7
+# turn: sent 0.087, received 149.927, host 1412.304 to 1412.810, worker 23079.254 to 23081.720.
+turn_round_trips = 8
+turn_sent_kib = 0.086 .. 0.088
+turn_received_kib = 148.4 .. 151.5
+turn_host_kinstructions = 1398 .. 1427
+turn_worker_kinstructions = 22848 .. 23313
+# back: sent 0.087, received 35.146, host 19.831 to 19.847, worker 417.054 to 417.526.
+back_round_trips = 8
+back_sent_kib = 0.086 .. 0.088
+back_received_kib = 34.7 .. 35.5
+back_host_kinstructions = 18.8 .. 20.9
+back_worker_kinstructions = 412.8 .. 421.8
+# ahead: sent 0.087, received 148.886, host 1803.889 to 1804.335, worker 2450.632 to 2451.951.
+ahead_round_trips = 8
+ahead_sent_kib = 0.086 .. 0.088
+ahead_received_kib = 147.3 .. 150.4
+ahead_host_kinstructions = 1785 .. 1823
+ahead_worker_kinstructions = 2426 .. 2477
+# beside: worker 12156.119 to 12156.158.
+beside_worker_kinstructions = 12034 .. 12278
+# pointer: bytes 0.434.
+pointer_round_trips = 11
+pointer_kib = 0.429 .. 0.439
+# find: bytes 1.133.
+find_round_trips = 9
+find_kib = 1.121 .. 1.145
+# peak: anon 7.160 to 7.168.
+peak_anon_mib = 6.8 .. 7.8
+
+[[document]]
+path = "doc/Well-Tagged-PDF-WTPDF-1.0.pdf"
+pages = 57
+# open: sent 0.073, received 0.146, host 4.606, worker 8163.730.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.144 .. 0.148
+open_host_kinstructions = 3.6 .. 5.7
+open_worker_kinstructions = 8082 .. 8246
+# frame: sent 0.180, received 525.465, host 537.088 to 537.217, worker 31595.028 to 31595.540, anon 6.383 to 6.391.
+frame_round_trips = 10
+frame_sent_kib = 0.178 .. 0.182
+frame_received_kib = 520.2 .. 530.8
+frame_host_kinstructions = 531.7 .. 542.6
+frame_worker_kinstructions = 31279 .. 31912
+frame_anon_mib = 6.0 .. 7.0
+# turn: sent 0.087, received 65.061, host 598.281 to 598.348, worker 7706.246 to 7706.266.
+turn_round_trips = 8
+turn_sent_kib = 0.086 .. 0.088
+turn_received_kib = 64.4 .. 65.8
+turn_host_kinstructions = 592.2 .. 604.4
+turn_worker_kinstructions = 7629 .. 7784
+# back: sent 0.087, received 525.278, host 16.670 to 16.734, worker 531.002 to 531.526.
+back_round_trips = 8
+back_sent_kib = 0.086 .. 0.088
+back_received_kib = 520.0 .. 530.6
+back_host_kinstructions = 15.6 .. 17.8
+back_worker_kinstructions = 525.6 .. 536.9
+# ahead: sent 0.087, received 115.141, host 1233.439 to 1233.713, worker 1244.661 to 1245.479.
+ahead_round_trips = 8
+ahead_sent_kib = 0.086 .. 0.088
+ahead_received_kib = 113.9 .. 116.3
+ahead_host_kinstructions = 1221 .. 1247
+ahead_worker_kinstructions = 1232 .. 1258
+# beside: worker 23066.253 to 23066.796.
+beside_worker_kinstructions = 22835 .. 23298
+# pointer: bytes 0.385.
+pointer_round_trips = 11
+pointer_kib = 0.381 .. 0.389
+# find: bytes 0.545.
+find_round_trips = 9
+find_kib = 0.539 .. 0.551
+# peak: anon 7.484 to 7.676.
+peak_anon_mib = 7.1 .. 8.3
+
+[[document]]
+path = "doc/ISO_32000-2_sponsored_EC3.pdf"
+pages = 1023
+# open: sent 0.073, received 0.147, host 4.616, worker 17999.814 to 17999.853.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.145 .. 0.149
+open_host_kinstructions = 3.6 .. 5.7
+open_worker_kinstructions = 17819 .. 18180
+# frame: sent 0.180, received 2015.487, host 1946.980 to 1947.338, worker 84947.264 to 84947.830, anon 20.996 to 21.930.
+frame_round_trips = 10
+frame_sent_kib = 0.178 .. 0.182
+frame_received_kib = 1995.3 .. 2035.7
+frame_host_kinstructions = 1927 .. 1967
+frame_worker_kinstructions = 84097 .. 85798
+frame_anon_mib = 19.9 .. 23.7
+# turn: sent 0.087, received 94.528, host 860.399 to 860.818, worker 40229.342 to 40229.675.
+turn_round_trips = 8
+turn_sent_kib = 0.086 .. 0.088
+turn_received_kib = 93.5 .. 95.5
+turn_host_kinstructions = 851.7 .. 869.5
+turn_worker_kinstructions = 39827 .. 40632
+# back: sent 0.087, received 988.223, host 19.330, worker 711.351 to 711.632.
+back_round_trips = 8
+back_sent_kib = 0.086 .. 0.088
+back_received_kib = 978.3 .. 998.2
+back_host_kinstructions = 18.3 .. 20.4
+back_worker_kinstructions = 704.2 .. 718.8
+# ahead: sent 0.087, received 129.257, host 1171.755 to 1171.859, worker 828.415 to 829.384.
+ahead_round_trips = 8
+ahead_sent_kib = 0.086 .. 0.088
+ahead_received_kib = 127.9 .. 130.6
+ahead_host_kinstructions = 1160 .. 1184
+ahead_worker_kinstructions = 820.1 .. 837.7
+# beside: worker 67898.226 to 67898.374.
+beside_worker_kinstructions = 67219 .. 68578
+# pointer: bytes 0.438.
+pointer_round_trips = 11
+pointer_kib = 0.433 .. 0.443
+# find: bytes 0.559.
+find_round_trips = 9
+find_kib = 0.553 .. 0.565
+# peak: anon 22.906 to 23.406.
+peak_anon_mib = 21.7 .. 25.3
+
+[[document]]
+path = "doc/pdf.js/test/pdfs/bug1815476.pdf"
+pages = 1
+# open: sent 0.073, received 0.133, host 4.333, worker 1384.020.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.131 .. 0.135
+open_host_kinstructions = 3.3 .. 5.4
+open_worker_kinstructions = 1370 .. 1398
+# frame: sent 0.188, received 2766.808, host 69.889, worker 441668.852 to 441674.540, anon 30.129 to 30.719.
+frame_round_trips = 11
+frame_sent_kib = 0.186 .. 0.190
+frame_received_kib = 2739.1 .. 2794.5
+frame_host_kinstructions = 68.8 .. 70.9
+frame_worker_kinstructions = 437252 .. 446092
+frame_anon_mib = 28.6 .. 33.2
+# beside: worker 129463.092 to 129467.242.
+beside_worker_kinstructions = 128168 .. 130762
+# pointer: bytes 5.029.
+pointer_round_trips = 11
+pointer_kib = 4.978 .. 5.080
+# find: bytes 5.014.
+find_round_trips = 9
+find_kib = 4.963 .. 5.065
+# key: bytes 2766.871.
+key_round_trips = 9
+key_kib = 2739.2 .. 2794.6
+# save: bytes 1.795.
+save_round_trips = 1
+save_kib = 1.777 .. 1.813
+# peak: anon 30.129 to 30.719.
+peak_anon_mib = 28.6 .. 33.2
+
+[[document]]
+path = "doc/pdf.js/test/pdfs/xfa_filled_imm1344e.pdf"
+pages = 1
+# open: sent 0.073, received 0.133, host 4.378, worker 134.751.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.131 .. 0.135
+open_host_kinstructions = 3.3 .. 5.4
+open_worker_kinstructions = 133.4 .. 136.1
+# frame: sent 0.180, received 42.903, host 417.411 to 417.528, worker 5720.919 to 5721.029, anon 2.879 to 2.883.
+frame_round_trips = 10
+frame_sent_kib = 0.178 .. 0.182
+frame_received_kib = 42.4 .. 43.4
+frame_host_kinstructions = 413.2 .. 421.8
+frame_worker_kinstructions = 5663 .. 5779
+frame_anon_mib = 2.7 .. 3.2
+# beside: worker 381.049.
+beside_worker_kinstructions = 377.2 .. 384.9
+# pointer: bytes 0.516.
+pointer_round_trips = 11
+pointer_kib = 0.510 .. 0.522
+# find: bytes 1.027.
+find_round_trips = 9
+find_kib = 1.016 .. 1.038
+# peak: anon 2.879 to 2.883.
+peak_anon_mib = 2.7 .. 3.2
+
+[[document]]
+path = "doc/pdf.js/test/pdfs/opt_demo.pdf"
+pages = 1
+# open: sent 0.073, received 0.133, host 4.388, worker 257.400.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.131 .. 0.135
+open_host_kinstructions = 3.3 .. 5.4
+open_worker_kinstructions = 254.8 .. 260.0
+# frame: sent 0.180, received 53.137, host 529.142 to 529.217, worker 3383.614 to 3383.826, anon 2.949 to 2.953.
+frame_round_trips = 10
+frame_sent_kib = 0.178 .. 0.182
+frame_received_kib = 52.6 .. 53.7
+frame_host_kinstructions = 523.8 .. 534.6
+frame_worker_kinstructions = 3349 .. 3418
+frame_anon_mib = 2.8 .. 3.2
+# beside: worker 10.473.
+beside_worker_kinstructions = 9.4 .. 11.5
+# pointer: bytes 1.213.
+pointer_round_trips = 11
+pointer_kib = 1.200 .. 1.226
+# find: bytes 1.412.
+find_round_trips = 9
+find_kib = 1.397 .. 1.427
+# peak: anon 2.949 to 2.953.
+peak_anon_mib = 2.8 .. 3.2
+
+[[document]]
+path = "made/a-form-in-a-large-file.pdf"
+pages = 1
+# open: sent 0.073, received 0.133, host 4.358, worker 84.199.
+open_round_trips = 1
+open_sent_kib = 0.072 .. 0.074
+open_received_kib = 0.131 .. 0.135
+open_host_kinstructions = 3.3 .. 5.4
+open_worker_kinstructions = 83.1 .. 85.2
+# frame: sent 0.180, received 5.502, host 60.083, worker 814.501 to 814.530, anon 2.340 to 2.344.
+frame_round_trips = 10
+frame_sent_kib = 0.178 .. 0.182
+frame_received_kib = 5.446 .. 5.558
+frame_host_kinstructions = 59.0 .. 61.1
+frame_worker_kinstructions = 806.3 .. 822.7
+frame_anon_mib = 2.2 .. 2.6
+# beside: worker 10.393.
+beside_worker_kinstructions = 9.3 .. 11.4
+# pointer: bytes 0.502.
+pointer_round_trips = 11
+pointer_kib = 0.496 .. 0.508
+# find: bytes 0.623.
+find_round_trips = 9
+find_kib = 0.616 .. 0.630
+# key: bytes 5.750.
+key_round_trips = 9
+key_kib = 5.692 .. 5.808
+# save: bytes 0.664.
+save_round_trips = 1
+save_kib = 0.657 .. 0.671
+# peak: anon 2.340 to 2.344.
+peak_anon_mib = 2.2 .. 2.6

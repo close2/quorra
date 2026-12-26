@@ -579,6 +579,11 @@ gates() {
     run build-launch-heap    cargo build --release -p viewer-ui --example launch_heap
     run t2-launch_path    env "${launch_clocks[@]}" \
         cargo test --release -p viewer-ui --test launch_path -- --ignored --nocapture
+    # What the confined boundary costs a window, counted: round trips, bytes and instructions, with no
+    # clock among them, so it is no clock gate and brings up no device (ADRs 10426 to 10429). Ahead of
+    # it the worker it asks and the program that counts that worker.
+    run build-launch-confined cargo build --release -p viewer-confined --bins --example confined_count
+    run t2-confined_path  cargo test --release -p viewer-ui --test confined_path -- --ignored --nocapture
     # The windows' own launches, which are clocks and nothing else: `--clocks` runs them, and the
     # day's run (`tools/daily-clocks.sh`) judges them on `main` (ADR 9782).
     #

@@ -1447,16 +1447,21 @@ fn every_instruction_a_person_reads_builds_the_worker_inside_the_walks_hold() {
 /// package's own programs are not here, because Cargo builds those for its integration tests. The
 /// script stage's worker is the launch gate's second, asked for by name where the gate looks for it
 /// beside itself (ADRs 1620, 1851).
-const SPAWNED_PROGRAMS: [(&str, &str); 3] = [
+const SPAWNED_PROGRAMS: [(&str, &str); 4] = [
     ("require_the_sandbox(", "pdf-sandbox"),
     ("Reference::Hayro", "hayro-compare"),
     ("pdf_script_worker::WORKER_PROGRAM", "pdf-script-worker"),
+    ("Confined::start(", "viewer-confined"),
 ];
 
 /// The examples a gate's test spawns, which Cargo does not build for an integration test even in
 /// the test's own package, so each is owed a build whichever package the gate is: what the test
-/// file says that names it, and its package. The launch gate's live-heap child is one (ADR 4533).
-const SPAWNED_EXAMPLES: [(&str, &str); 1] = [("\"launch_heap\"", "viewer-ui")];
+/// file says that names it, and its package. The launch gate's live-heap child is one (ADR 4533), and the counted worker of the
+/// confined path another (ADR 10427).
+const SPAWNED_EXAMPLES: [(&str, &str); 2] = [
+    ("\"launch_heap\"", "viewer-ui"),
+    ("\"confined_count\"", "viewer-confined"),
+];
 
 /// The cargo subcommand a gate's command runs and the words of that command up to its own `--`:
 /// a command under `tools/bounded.sh` is read after the wrapper's `--`.
