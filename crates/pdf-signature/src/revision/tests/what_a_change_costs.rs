@@ -554,3 +554,38 @@ fn the_declarations_of_one_element_are_each_looked_up_once() {
     let (_, is_read) = read(&declaring(20_000, " xmlns:p7=\"b:\""));
     assert!(!is_read, "one declared twice is not followed");
 }
+
+/// **The states a declaration is looked for in are bounded by what opening them reads** (review 3362
+/// C12). Each state's cross-reference chain is as long as the updates before it, and every signature
+/// of the file is compared by itself. A declaration made with its store long ago is found through
+/// sixty updates of the catalog, and in a file of hundreds the search ends at the bound and the
+/// declaration is a change.
+#[test]
+fn the_states_a_declaration_is_looked_for_in_are_bounded_by_their_sections() {
+    let after = |updates: usize| {
+        let declared = "/DSS 30 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >> \
+                        /AcroForm";
+        let catalog = CATALOG.replace("/AcroForm", declared);
+        let first = signed(
+            CATALOG,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
+            &[],
+        );
+        let store = [
+            (1, catalog.clone()),
+            (30, "<< /Type /DSS /Certs [31 0 R] >>".to_owned()),
+            (31, "<< /Length 4 >>\nstream\nDER.\nendstream".to_owned()),
+        ];
+        let mut bytes = updated(first, &store);
+        for _ in 0..updates {
+            bytes = updated(bytes, &[(1, catalog.clone())]);
+        }
+        steps::opened();
+        let (_, comparison) = counted(bytes);
+        (steps::opened(), comparison.declares_an_extension())
+    };
+    assert_eq!(after(60), (60, true));
+    let (opened, is_found) = after(400);
+    assert!(opened < 12, "{opened} states of some four hundred sections");
+    assert!(!is_found);
+}

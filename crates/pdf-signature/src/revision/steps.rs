@@ -37,7 +37,8 @@ pub(super) fn taken() -> u64 {
     READ.with(|read| read.replace(0))
 }
 
-/// Counts one pair of readers opened, for the test that holds what they keep to a bound.
+/// Counts one pair of readers opened, or one state between two others, for the tests that hold what
+/// they cost to a bound.
 #[inline]
 pub(super) fn open() {
     #[cfg(test)]

@@ -58,5 +58,5 @@ What an emptied store and a trailer that drops `/Info` mean waits for the owner 
 own objects, the second one on `Subject::Trailer("Info")`; neither is answered here.
 
 Tests: `revision::tests::what_a_save_says_besides::a_catalog_written_in_the_trailer_is_not_hidden_by_the_date_beside_it`,
-`what_an_added_page_is::a_page_written_in_the_node_itself_is_not_an_instantiated_one` and
-`what_a_change_was::a_signature_the_form_does_not_hold_is_not_signing`.
+`what_an_added_page_is::a_page_written_in_the_node_itself_is_not_an_instantiated_one`,
+`what_a_change_was::a_signature_the_form_does_not_hold_is_not_signing`, and `every_change_is_permitted_or_reported`.

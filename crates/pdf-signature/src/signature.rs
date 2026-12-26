@@ -4173,6 +4173,17 @@ impl Value {
         })
     }
 
+    /// The octets it covers and the octets it is, which are what [`Self::is`] compares.
+    pub(crate) fn identity(&self) -> (&[(u64, u64)], &std::sync::Arc<[u8]>) {
+        (&self.covered, &self.contents)
+    }
+
+    /// Whether it names the bytes it is over, which Table 255 requires of every signature that is a
+    /// field's value.
+    pub(crate) fn covers_something(&self) -> bool {
+        !self.covered.is_empty()
+    }
+
     /// Whether `other` is this signature.
     pub(crate) fn is(&self, other: &Self) -> bool {
         self.covered == other.covered
@@ -4338,6 +4349,68 @@ pub fn permissions(document: &Document) -> Permissions {
         usage_rights_signature: ur3.as_dict().and_then(|dict| read(document, dict)),
         doc_mdp_signature: doc_mdp.as_dict().and_then(|dict| read(document, dict)),
     }
+}
+
+/// The signatures earlier revisions of a file name and its current one does not.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct EarlierSignatures {
+    /// Each once, the oldest revision's first, as the first revision that names it states it.
+    pub signatures: Vec<Signature>,
+    /// Whether a revision was left unread, so that one more may be there.
+    pub cut: bool,
+}
+
+/// How many fields and signatures [`earlier_signatures`] walks over all of a file's revisions, one
+/// signature counted as [`A_SIGNATURE_READ`] fields.
+const MAX_EARLIER_FIELDS: usize = 1 << 18;
+
+/// What reading one signature and looking for it among those found counts as, in fields walked.
+const A_SIGNATURE_READ: usize = 16;
+
+/// Every signature the form or the `/DocMDP` of an earlier revision of `document` names, and neither
+/// its current form nor its current `/Perms` does.
+///
+/// §7.5.6 leaves the bytes of every revision in the file, so an update that writes the catalog
+/// without `/AcroForm` and `/Perms`, or a field with another `/V`, takes nobody's signature out of
+/// it: §12.8.2.2.2 compares the document "as signed" with what it is now, and a certification that is
+/// not listed is compared with nothing. [`usage_rights_signatures`] is the same for `/UR3`.
+///
+/// **What it costs**: one walk of the cross-reference chain (`Document::each_revision`) and the form
+/// of each revision, up to a bound over all of them ([`EarlierSignatures::cut`]). Nothing on the
+/// launch path asks.
+#[must_use]
+pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
+    let mut named = signatures(document);
+    named.extend(permissions(document).doc_mdp_signature);
+    let mut found = EarlierSignatures::default();
+    let (mut walked, mut octets) = (0_usize, 0_usize);
+    document.each_revision(|revision| {
+        if walked > MAX_EARLIER_FIELDS || octets > MAX_SIGNATURE_OCTETS {
+            found.cut = true;
+            return;
+        }
+        let held = collected(revision);
+        found.cut |= held.cut;
+        let read = held.signatures.len().saturating_mul(A_SIGNATURE_READ);
+        walked = walked.saturating_add(held.seen.len()).saturating_add(read);
+        octets = octets.saturating_add(held.octets);
+        let certified = permissions(revision).doc_mdp_signature;
+        for signature in held.signatures.into_iter().chain(certified) {
+            let is_known = named
+                .iter()
+                .chain(&found.signatures)
+                .any(|known| known.is_the_same_signature_as(&signature));
+            if is_known {
+                continue;
+            }
+            if found.signatures.len() >= MAX_SIGNATURES {
+                found.cut = true;
+                return;
+            }
+            found.signatures.push(signature);
+        }
+    });
+    found
 }
 
 /// Every `/UR3` usage rights signature a revision of `document` names in its permissions

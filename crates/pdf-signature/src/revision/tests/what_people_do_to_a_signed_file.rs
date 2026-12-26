@@ -4,7 +4,7 @@
 //! wrong as one that misses a forgery.
 
 use super::what_a_change_was::{
-    LEVELS, SECOND_VALUE, TIMESTAMP, compared, permitted, refused, signed_with_page,
+    LEVELS, SECOND_VALUE, TIMESTAMP, after, compared, permitted, refused, signed_with_page,
 };
 use super::*;
 
@@ -183,4 +183,55 @@ fn what_programs_append_every_day_is_told_apart_at_every_level() {
 fn the_document_s_own_packet_written_again_is_permitted_at_no_level() {
     let dated = then(signed(), &[(9, metadata("2026-02-02"))]);
     is("dated", &dated, [false; 3], (true, true));
+}
+
+/// **What signing programs write beside the seal is signing.** A field that waited for its signature
+/// gets Table 167's Locked with it, and a field that is added may name in its `/DR` the form its
+/// appearance draws (Table 228). A field that was hidden and is shown is more than signed.
+#[test]
+fn a_field_signed_is_locked_and_may_name_what_its_seal_draws() {
+    let waiting = |flags: &str, more: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Second) {flags} /P 3 0 R \
+             /Rect [0 0 9 9] {more} >>"
+        )
+    };
+    let form = "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 0 >>\nstream\n\nendstream";
+    let seal = "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Length 0 \
+                /Resources << /XObject << /FRM 10 0 R >> >> >>\nstream\n\nendstream";
+    let level = Modification::FormFilling;
+    let signs = "/V 8 0 R /AP << /N 9 0 R >>";
+    let locked = |was: &str, now: &str| {
+        let catalog = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+        let bytes = signed_with_page(&catalog, &page("6 0 R"), &[&waiting(was, "")]);
+        after(
+            bytes,
+            &[
+                (6, waiting(now, signs).as_str()),
+                (8, SECOND_VALUE),
+                (9, seal),
+                (10, form),
+            ],
+        )
+    };
+    permitted(&locked("/F 4", "/F 132"), level);
+    permitted(&locked("", "/F 644"), level);
+    refused(&locked("/F 2", "/F 132"), level);
+    refused(&locked("/F 4", "/F 192"), level);
+
+    let named = "/DR << /XObject << /FRM 10 0 R >> >>";
+    let (listed, shown) = (CATALOG.replace("[5 0 R]", "[5 0 R 7 0 R]"), page("7 0 R"));
+    let field = waiting("/F 132", &format!("{signs} {named}"));
+    let added = after(
+        signed_with_page(CATALOG, &page(""), &[]),
+        &[
+            (1, listed.as_str()),
+            (3, shown.as_str()),
+            (7, field.as_str()),
+            (8, SECOND_VALUE),
+            (9, seal),
+            (10, form),
+        ],
+    );
+    permitted(&added, level);
 }

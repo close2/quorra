@@ -68,13 +68,13 @@ use crate::revocation::{
     self, CertStatus, Evidence, Material, MaterialRefusal, RevocationReason, Vouched,
 };
 use crate::saml::{self, Saml, SignatureCheck};
-use crate::signature::{Authenticity, Family, Signature};
+use crate::signature::{Authenticity, Family, Signature, StoredCertificates};
 use crate::timestamp::{self, Accuracy, AskedAt, Chain, Time};
 use crate::trust::names::{self, Name, NamedAttribute, Unreadable};
 use crate::trust::{CertifiedKey, Responder, TrustAnchors};
 use crate::trusted_list::TrustedList;
 use crate::trusted_list::time_stamp::{self, ListedAuthority};
-use crate::x509::{self, Instant};
+use crate::x509::{self, Instant, KeyUsage};
 use ts_119_312::KeyRole;
 
 /// X.520's `id-at-pseudonym`, `2.5.4.65` — the attribute ETSI EN 319 412-2 clause 4.2.4 has a
@@ -248,9 +248,13 @@ pub enum Assurance {
     },
     /// A statement by the issuer of revocation information.
     StatedBy(Evidence),
-    /// A statement of revocation information under the issuer's name whose signature was not checked,
-    /// as this program does not compute it or stopped before its arithmetic. The validation path
-    /// takes no answer from it, and whether the issuer made it is not known (ADR 10359).
+    /// A statement of revocation information under the issuer's name signed by the key of a
+    /// certificate of that name which did not sign the signer's: the authority's other key or that of
+    /// somebody who took the name, which nothing here decides (ADR 10381).
+    StatedUnderTheName(Evidence),
+    /// A statement of revocation information under the issuer's name whose signature was not checked:
+    /// the issuer's key is not at hand, or this program does not compute the algorithm or stopped
+    /// before its arithmetic. Whether the issuer made it is not known (ADRs 10359, 10381).
     StatedUnchecked(Evidence),
     /// The best signature time and what fixed it.
     Best(Proof),
@@ -452,6 +456,9 @@ pub struct Asked<'a, 'm> {
     pub index: usize,
     /// §12.8.4's material.
     pub material: &'a Material<'m>,
+    /// The certificates the document's security store holds and what a host fetched beside them,
+    /// where the key of the signer's issuer is looked for after the signature's own.
+    pub stored: &'a StoredCertificates<'a>,
     /// The anchors a token's authority is established against.
     pub anchors: &'a TrustAnchors<'a>,
     /// The instant the host supplied, at which a token's authority is asked about — the instant
@@ -520,7 +527,8 @@ impl Report {
                 .flat_map(|cms| &cms.certificates)
                 .filter_map(|held| x509::read(*held).ok())
                 .collect();
-            let issuers = issuers_of(certificate, asked.anchors, &carried);
+            let stored = asked.stored.certificates();
+            let issuers = issuers_of(certificate, asked.anchors, &carried, stored);
             revocation_times(certificate, &issuers, asked.material, &mut times);
         }
         times.push(Timing {
@@ -931,7 +939,7 @@ fn token(
 /// d) ii) 4) and 5): what the document's material states about the signer's certificate.
 fn revocation_times<'i>(
     certificate: &x509::Certificate<'i>,
-    issuers: &[revocation::Subject<'i>],
+    issuers: &Issuers<'i>,
     material: &Material<'_>,
     times: &mut Vec<Timing>,
 ) {
@@ -949,14 +957,15 @@ fn revocation_times<'i>(
 /// the certificate out speaks for others. Its entries are searched under section 5.3.3's
 /// attribution with every name of the certificate's issuer, the distinguished name and
 /// section 4.2.1.7's `issuerAltName` (ADR 4248), as the validation path searches them.
-/// Where `issuers` holds the key of the certificate's issuer, a list under that issuer's name is
-/// asked for its signature first, and one the key did not sign states no time (ADR 10345). One
-/// whose signature could not be checked is reported as that ([`Assurance::StatedUnchecked`],
-/// ADR 10359). An indirect list's signer is another authority, whose key this report does not look
-/// for.
+/// A list under that issuer's name is asked for its signature first. Where `issuers` holds the
+/// issuer's key and nobody under the name signed the list, it states no time (ADR 10345); one signed
+/// by another key under the name is reported as that ([`Assurance::StatedUnderTheName`]), and one
+/// whose signature could not be checked, the issuer's key not being at hand among the reasons, as
+/// that ([`Assurance::StatedUnchecked`], ADRs 10359 and 10381). An indirect list's signer is
+/// another authority, whose key this report does not look for, so its list is unchecked too.
 fn listed_times<'i>(
     certificate: &x509::Certificate<'i>,
-    issuers: &[revocation::Subject<'i>],
+    issuers: &Issuers<'i>,
     material: &Material<'_>,
     times: &mut Vec<Timing>,
 ) {
@@ -976,15 +985,13 @@ fn listed_times<'i>(
         if !about {
             continue;
         }
-        let evidence = Evidence::CertificateRevocationList;
-        let assurance = if list.issuer == certificate.issuer && !issuers.is_empty() {
-            match revocation::listed_by_an_issuer(issuers, list) {
-                Vouched::ByTheIssuer => Assurance::StatedBy(evidence),
-                Vouched::NotChecked => Assurance::StatedUnchecked(evidence),
-                Vouched::ByNobodyKnown => continue,
+        let assurance = if list.issuer == certificate.issuer {
+            match issuers.of_a_list(list) {
+                Some(assurance) => assurance,
+                None => continue,
             }
         } else {
-            Assurance::StatedBy(evidence)
+            Assurance::StatedUnchecked(Evidence::CertificateRevocationList)
         };
         times.push(Timing {
             kind: if list.is_delta() {
@@ -1034,42 +1041,39 @@ fn listed_times<'i>(
 /// authorities may each have issued that number. The issuer's name is the certificate's own word
 /// and is always compared. Its key is known where `issuers` holds the issuer, and then the
 /// response is one the validation path would take — the key's hash and an authorised responder's
-/// signature too (ADR 9706) — or one whose signature could not be checked, reported as that.
+/// signature too (ADR 9706) — or one whose signature could not be checked, reported as that, as is
+/// every one where the issuer's key is not at hand (ADR 10381).
 fn answered_times<'i>(
     certificate: &x509::Certificate<'i>,
-    issuers: &[revocation::Subject<'i>],
+    issuers: &Issuers<'i>,
     material: &Material<'_>,
     times: &mut Vec<Timing>,
 ) {
     let serial = certificate.serial_number;
     let issuer_name = sequence(certificate.issuer);
     for response in &material.responses {
-        let answered = revocation::answered_about(issuers, response, material);
+        let answered = revocation::answered_about(&issuers.signed, response, material);
         let evidence = Evidence::OcspResponse;
         for single in response
             .responses
             .iter()
             .filter(|single| same_serial(single.serial_number, serial))
         {
-            let assurance = if issuers.is_empty() {
-                if !revocation::names_issuer(single, &issuer_name) {
-                    continue;
-                }
+            let mut signed = answered
+                .iter()
+                .filter(|(subject, _)| revocation::names(single, subject))
+                .map(|&(_, signed)| signed)
+                .peekable();
+            let was_not_asked = signed.peek().is_none();
+            let assurance = if signed.any(|signed| signed == Vouched::ByTheIssuer) {
                 Assurance::StatedBy(evidence)
+            } else if !was_not_asked
+                || (issuers.signed.is_empty() || issuers.cut)
+                    && revocation::names_issuer(single, &issuer_name)
+            {
+                Assurance::StatedUnchecked(evidence)
             } else {
-                let mut signed = answered
-                    .iter()
-                    .filter(|(subject, _)| revocation::names(single, subject))
-                    .map(|&(_, signed)| signed)
-                    .peekable();
-                if signed.peek().is_none() {
-                    continue;
-                }
-                if signed.any(|signed| signed == Vouched::ByTheIssuer) {
-                    Assurance::StatedBy(evidence)
-                } else {
-                    Assurance::StatedUnchecked(evidence)
-                }
+                continue;
             };
             times.push(Timing {
                 kind: TimeKind::ResponseProduced {
@@ -1091,18 +1095,59 @@ fn answered_times<'i>(
     }
 }
 
-/// `certificate` as the subject of a status question, once for each key among the anchors and the
-/// certificates the signature carries that is under the name it states as its issuer and signed it.
+/// How many keys under the issuer's name a list or a response is asked of, those that signed the
+/// certificate and the others counted apart. An authority has one or two; the certificates of a
+/// signature stand under no digest, and each key more is one more signature checked for every list.
+const MAX_ISSUER_KEYS: usize = 8;
+
+/// The keys at hand under the name a certificate states as its issuer, each once however many
+/// certificates carry it.
+struct Issuers<'i> {
+    /// The certificate as the subject of a status question, once for each key that signed it.
+    signed: Vec<revocation::Subject<'i>>,
+    /// The same for each key that is under the name and did not: another key of the same authority,
+    /// or anybody's.
+    namesakes: Vec<revocation::Subject<'i>>,
+    /// Whether a key was left out, so that a list none of these signed may still be the issuer's.
+    cut: bool,
+}
+
+impl Issuers<'_> {
+    /// Who stands behind `list`, which is under the issuer's name; `None` where the issuer's keys
+    /// are at hand and nobody under its name signed it.
+    fn of_a_list(&self, list: &revocation::CertificateList<'_>) -> Option<Assurance> {
+        let evidence = Evidence::CertificateRevocationList;
+        let by_the_issuer = revocation::listed_by_an_issuer(&self.signed, list);
+        if by_the_issuer == Vouched::ByTheIssuer {
+            return Some(Assurance::StatedBy(evidence));
+        }
+        let by_another = revocation::listed_by_an_issuer(&self.namesakes, list);
+        if by_another == Vouched::ByTheIssuer {
+            return Some(Assurance::StatedUnderTheName(evidence));
+        }
+        let was_asked = !self.signed.is_empty()
+            && !self.cut
+            && by_the_issuer == Vouched::ByNobodyKnown
+            && by_another == Vouched::ByNobodyKnown;
+        (!was_asked).then_some(Assurance::StatedUnchecked(evidence))
+    }
+}
+
+/// The keys at hand under the name `certificate` states as its issuer: the anchors', and those of
+/// the certificates the signature `carried` and the document `stored`.
 ///
-/// The certificates stand in the signature value, which no digest covers, and a name is anybody's to
-/// write. RFC 5280 section 6.1.3 (a)(1) has the issuer be the one whose key verifies the
-/// certificate, so one that does not is no issuer, and what it did not sign is not held against
-/// a list or a response (ADR 10360).
+/// Those certificates stand under no digest, and a name is anybody's to write. RFC 5280 section
+/// 6.1.3 (a)(1) has the issuer be the one whose key verifies the certificate, so one that does not
+/// is not held against a list or a response as its issuer (ADR 10360), and what it did sign is
+/// reported as signed under the name alone (ADR 10381). A key is asked once however many
+/// certificates repeat it, and a certificate whose name is not DER is none RFC 5280 section 4.1
+/// describes.
 fn issuers_of<'i>(
     certificate: &x509::Certificate<'i>,
     anchors: &TrustAnchors<'i>,
     carried: &[x509::Certificate<'i>],
-) -> Vec<revocation::Subject<'i>> {
+    stored: &[x509::Certificate<'i>],
+) -> Issuers<'i> {
     let subject = |name, key_bits, key, key_usage| revocation::Subject {
         issuer: certificate.issuer,
         serial_number: certificate.serial_number,
@@ -1113,6 +1158,7 @@ fn issuers_of<'i>(
         position: 0,
         scope: revocation::Scope::of(certificate),
     };
+    let encoded = sequence(certificate.issuer);
     let anchored = anchors
         .anchors()
         .iter()
@@ -1127,7 +1173,8 @@ fn issuers_of<'i>(
         });
     let held = carried
         .iter()
-        .filter(|held| held.subject == certificate.issuer)
+        .chain(stored)
+        .filter(|held| held.subject_encoding == encoded)
         .map(|held| {
             subject(
                 held.subject_encoding,
@@ -1136,19 +1183,39 @@ fn issuers_of<'i>(
                 held.extensions.key_usage,
             )
         });
-    anchored
-        .chain(held)
-        .filter(|subject| {
-            crate::certificate_signature::verify(
-                certificate.tbs,
-                certificate.signature_algorithm,
-                certificate.signature_parameters,
-                certificate.signature,
-                subject.issuer_key,
-            )
-            .is_ok_and(|signed| signed)
-        })
-        .collect()
+    let mut found = Issuers {
+        signed: Vec::new(),
+        namesakes: Vec::new(),
+        cut: false,
+    };
+    let mut asked = std::collections::HashSet::new();
+    for subject in anchored.chain(held) {
+        // One key under two certificates, of which one forbids it to sign lists, is asked as each.
+        let signs_lists = subject.issuer_key_usage.is_none_or(KeyUsage::crl_sign);
+        if !asked.insert((subject.issuer_key_bits, signs_lists)) {
+            continue;
+        }
+        if found.signed.len() >= MAX_ISSUER_KEYS {
+            found.cut = true;
+            break;
+        }
+        let signed_it = crate::certificate_signature::verify(
+            certificate.tbs,
+            certificate.signature_algorithm,
+            certificate.signature_parameters,
+            certificate.signature,
+            subject.issuer_key,
+        )
+        .is_ok_and(|signed| signed);
+        if signed_it {
+            found.signed.push(subject);
+        } else if found.namesakes.len() < MAX_ISSUER_KEYS {
+            found.namesakes.push(subject);
+        } else {
+            found.cut = true;
+        }
+    }
+    found
 }
 
 /// `contents` under a DER `SEQUENCE` header (ITU-T X.690 clauses 8.1.3 and 10.1): a `Name` as the

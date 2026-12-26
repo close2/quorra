@@ -300,7 +300,8 @@ fn of_an_entry(
         Stands::InAList => match key {
             b"V" => Place::Value,
             b"Kids" => Place::FieldList,
-            b"AP" => Place::Shown,
+            // What a field's appearance is drawn with (Table 228), beside the appearance.
+            b"AP" | b"DR" => Place::Shown,
             b"Parent" | b"P" | b"A" | b"AA" | b"PA" | b"Dest" => Place::Beside,
             key if names_an_annotation(dict, key) => Place::Beside,
             _ => Place::Elsewhere,

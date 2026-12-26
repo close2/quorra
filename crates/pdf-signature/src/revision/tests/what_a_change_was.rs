@@ -462,7 +462,12 @@ fn a_trailer_that_names_another_information_dictionary_is_a_change() {
 
 /// The `FieldMDP` ranking of `bytes` after one update, for a transform including `Total`.
 pub(super) fn total_locked(bytes: Vec<u8>, objects: &[(u32, &str)]) -> FieldJudgement {
-    after(bytes, objects)
+    locked_total(&after(bytes, objects))
+}
+
+/// What a transform including `Total` says of `comparison`.
+pub(super) fn locked_total(comparison: &Comparison) -> FieldJudgement {
+    comparison
         .against_transform(&transform(FieldSelection::Include(vec![
             "Total".to_owned(),
         ])))
@@ -870,21 +875,23 @@ fn an_annotation_or_field_the_signed_arrays_were_left_waiting_for_is_what_it_is(
 #[test]
 fn a_page_with_what_its_template_lacks_is_not_that_template() {
     let square = "<< /Type /Annot /Subtype /Square /Rect [0 0 5 5] >>";
-    let with = |template: &str, page: &str| {
+    let copying = |template: &str, page: &str, copy: &str| {
         let template = TEMPLATE.replace("/Contents", &format!("{template} /Contents"));
         let added =
             format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 7 0 R {page} >>");
         after(
             signed_file_under(
                 CATALOG_WITH_A_TEMPLATE,
-                &[&template, TEMPLATE_CONTENT, square],
+                &[&template, TEMPLATE_CONTENT, square, "null", square],
             ),
             &[
-                (2, "<< /Type /Pages /Count 2 /Kids [3 0 R 9 0 R] >>"),
-                (9, &added),
+                (2, "<< /Type /Pages /Count 2 /Kids [3 0 R 11 0 R] >>"),
+                (11, &added),
+                (12, copy),
             ],
         )
     };
+    let with = |template: &str, page: &str| copying(template, page, square);
     let direct = "/Annots [<< /Type /Annot /Subtype /FreeText /Rect [0 0 9 9] /DA (/F0 9 Tf) \
                   /Contents (Paid) >>]";
     let actions = "/AA << /O << /S /URI /URI (http://example.com) >> >>";
@@ -895,6 +902,19 @@ fn a_page_with_what_its_template_lacks_is_not_that_template() {
         permitted(&with(carried, carried), Modification::FormFilling);
     }
     refused(&with(group, ""), Modification::FormFilling);
+    refused(&with(signed_one, ""), Modification::FormFilling);
+    // Another order draws another page (§12.5.2), and one annotation twice is another as well.
+    let both = "/Annots [8 0 R 10 0 R]";
+    permitted(&with(both, both), Modification::FormFilling);
+    for other in ["/Annots [10 0 R 8 0 R]", "/Annots [8 0 R 10 0 R 8 0 R]"] {
+        refused(&with(both, other), Modification::FormFilling);
+    }
+    // The template's annotation as an object of the new page's, and another in its place.
+    let copy = square.replace("/Rect", "/P 11 0 R /Rect");
+    let level = Modification::FormFillingAndAnnotation;
+    permitted(&copying(signed_one, "/Annots [12 0 R]", &copy), level);
+    let another = copy.replace("0 0 5 5", "0 0 0 0");
+    refused(&copying(signed_one, "/Annots [12 0 R]", &another), level);
     permitted(
         &with("", "/LastModified (D:20260101000000Z)"),
         Modification::FormFilling,
@@ -1412,4 +1432,283 @@ fn a_signature_the_form_does_not_hold_is_not_signing() {
         listed.push((1, form));
         permitted(&after(signed_file(&[]), &listed), Modification::FormFilling);
     }
+}
+
+/// **A field of the signed page is not a part of the page added** (§12.7.7): its widget may be filled
+/// in where it stands, and another page that lists it shows it where nobody put it.
+#[test]
+fn a_field_filled_in_is_not_placed_on_an_added_page_as_well() {
+    let catalog = CATALOG_WITH_A_TEMPLATE.replace("[5 0 R]", "[5 0 R 8 0 R]");
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [8 0 R] >>";
+    let field = |value: &str| {
+        format!("<< /FT /Tx /T (Total) {value} /Type /Annot /Subtype /Widget /Rect [0 0 9 9] >>")
+    };
+    let with = |annotations: &str| {
+        let added = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 7 0 R {annotations} >>"
+        );
+        after(
+            signed_with_page(&catalog, page, &[TEMPLATE, TEMPLATE_CONTENT, &field("")]),
+            &[
+                (2, "<< /Type /Pages /Count 2 /Kids [3 0 R 9 0 R] >>"),
+                (8, &field("/V (100)")),
+                (9, &added),
+            ],
+        )
+    };
+    permitted(&with(""), Modification::FormFilling);
+    let twice = with("/Annots [8 0 R]");
+    refused(&twice, Modification::FormFilling);
+    refused(&twice, Modification::FormFillingAndAnnotation);
+}
+
+/// **A signature field added does nothing but show its signature**, and says nothing this comparison
+/// does not know: an action runs when its page is opened, whoever signed.
+#[test]
+fn an_added_signature_field_states_nothing_that_acts() {
+    let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                   /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>";
+    let with = |more: &str| {
+        let field = format!(
+            "<< /FT /Sig /T (Approval) /V 8 0 R /Type /Annot /Subtype /Widget /F 132 /P 3 0 R \
+             /Rect [0 0 5 5] /AP << /N 7 0 R >> {more} >>"
+        );
+        after(
+            signed_file(&[]),
+            &[
+                (1, catalog),
+                (3, page),
+                (6, &field),
+                (7, APPEARANCE),
+                (8, SECOND_VALUE),
+            ],
+        )
+    };
+    // What the signing programs write beside the seal.
+    for more in [
+        "",
+        "/MK << /BG [1 1 1] >> /DA (/Helv 0 Tf) /DR << >> /TU (Sign here) /M (D:2026)",
+        "/Lock << /Type /SigFieldLock /Action /All >> /C [0 0 1] /Border [0 0 0]",
+    ] {
+        permitted(&with(more), Modification::FormFilling);
+    }
+    for more in [
+        "/AA << /PO << /S /URI /URI (https://example.com) >> >>",
+        "/A << /S /URI /URI (https://example.com) >>",
+        "/OC << /Type /OCG /Name (a layer) >>",
+        "/Paid (yes)",
+    ] {
+        let comparison = with(more);
+        refused(&comparison, Modification::FormFilling);
+        refused(&comparison, Modification::FormFillingAndAnnotation);
+    }
+}
+
+/// **One signature is shown in one place.** ISO 32000-2 §12.7.5.5: "The location of a signature
+/// within a document can have a bearing on its legal meaning. For this reason, signature fields shall
+/// never refer to more than one annotation." Two seals of one signature may stand beside two texts,
+/// and one of them was never signed.
+#[test]
+fn one_signature_shown_by_two_widgets_is_not_one_signature_applied() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [9 0 R 10 0 R] >>";
+    let catalog = |fields: &str| {
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+             /AcroForm << /Fields [5 0 R {fields}] /SigFlags 3 >> >>"
+        )
+    };
+    let widget = |own: &str, flags: u32, rect: &str| {
+        format!(
+            "<< {own} /Type /Annot /Subtype /Widget /P 3 0 R /F {flags} /Rect {rect} \
+             /AP << /N 7 0 R >> >>"
+        )
+    };
+    let field = "<< /FT /Sig /T (Approval) /V 8 0 R /Kids [9 0 R 10 0 R] >>";
+    let (seen, nowhere) = ("[0 0 5 5]", "[0 0 0 0]");
+    let below = |flags: u32, rect: &str| {
+        let (first, second) = (
+            widget("/Parent 6 0 R", 132, seen),
+            widget("/Parent 6 0 R", flags, rect),
+        );
+        after(
+            signed_file(&[]),
+            &[
+                (1, &catalog("6 0 R")),
+                (3, page),
+                (6, field),
+                (7, APPEARANCE),
+                (8, SECOND_VALUE),
+                (9, &first),
+                (10, &second),
+            ],
+        )
+    };
+    permitted(&below(132, nowhere), Modification::FormFilling);
+    // Hidden and NoView, of which the clause has a processor treat the signature as not visible.
+    permitted(&below(134, seen), Modification::FormFilling);
+    permitted(&below(164, seen), Modification::FormFilling);
+    for level in LEVELS {
+        refused(&below(132, seen), level);
+    }
+    // The same by two fields of one value, and by two that write one signature each.
+    let own = |value: &str| widget(&format!("/FT /Sig /T (a) /V {value}"), 132, seen);
+    for second in ["8 0 R", "11 0 R", SECOND_VALUE] {
+        let comparison = after(
+            signed_file(&[]),
+            &[
+                (1, &catalog("9 0 R 10 0 R")),
+                (3, page),
+                (7, APPEARANCE),
+                (8, SECOND_VALUE),
+                (9, &own("8 0 R")),
+                (10, &own(second)),
+                (11, SECOND_VALUE),
+            ],
+        );
+        refused(&comparison, Modification::FormFilling);
+    }
+}
+
+/// **What a kid written in the array itself is, no number says**, so a field that holds one is not
+/// only a signature's; and neither is one whose kid the signed revision held as something else.
+#[test]
+fn an_added_signature_field_has_no_kid_but_its_own_widget() {
+    let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                   /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>";
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [9 0 R] >>";
+    let with = |kids: &str| {
+        let field = format!("<< /FT /Sig /T (Approval) /V 8 0 R /Kids [{kids}] >>");
+        after(
+            signed_file(&[]),
+            &[
+                (1, catalog),
+                (3, page),
+                (6, &field),
+                (8, SECOND_VALUE),
+                (
+                    9,
+                    "<< /Parent 6 0 R /Type /Annot /Subtype /Widget /P 3 0 R /F 132 /Rect [0 0 5 5] >>",
+                ),
+            ],
+        )
+    };
+    permitted(&with("9 0 R"), Modification::FormFilling);
+    for more in [
+        "<< /FT /Tx /T (Total) /V (100) /Subtype /Widget /Rect [0 0 5 5] >>",
+        "5 0 R",
+        "null",
+    ] {
+        refused(&with(&format!("9 0 R {more}")), Modification::FormFilling);
+    }
+}
+
+/// **What a field's value means is not its annotation's.** Level 3 adds "annotation creation,
+/// deletion, and modification", so an entry of Table 166 or 191 may move in a widget; the text an
+/// exported value stands for (Table 234's `/Opt`), the lock a signer was to apply and the field's
+/// length are the form's.
+#[test]
+fn an_entry_of_the_field_is_no_modification_of_its_annotation() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [7 0 R] >>";
+    let with = |field: &str, more: [&str; 2]| {
+        let stating = |more: &str| format!("<< {field} /Type /Annot /Subtype /Widget {more} >>");
+        after(
+            signed_with_page(FORM, page, &[CONTENT, &stating(more[0])]),
+            &[(7, &stating(more[1]))],
+        )
+    };
+    let choice = "/FT /Ch /T (Answer) /V (1)";
+    let rect = "/Rect [0 0 5 5]";
+    for (field, was, now) in [
+        (
+            choice,
+            "/Rect [0 0 5 5] /Opt [[(1) (Yes)]]",
+            "/Rect [0 0 5 5] /Opt [[(1) (No)]]",
+        ),
+        (choice, "/Rect [0 0 5 5] /Opt [[(1) (Yes)]]", rect),
+        (
+            "/FT /Sig /T (Approval)",
+            "/Rect [0 0 5 5] /Lock << /Type /SigFieldLock /Action /All >>",
+            rect,
+        ),
+        ("/FT /Tx /T (Name)", "/Rect [0 0 5 5] /MaxLen 3", rect),
+        ("/FT /Tx /T (Name)", rect, "/Rect [0 0 5 5] /Paid (yes)"),
+    ] {
+        for level in LEVELS {
+            refused(&with(field, [was, now]), level);
+        }
+    }
+    for now in [
+        "/Rect [0 0 7 7]",
+        "/Rect [0 0 5 5] /MK << /BG [1 1 1] >> /F 4",
+    ] {
+        let moved = with(choice, [rect, now]);
+        refused(&moved, Modification::FormFilling);
+        permitted(&moved, Modification::FormFillingAndAnnotation);
+    }
+}
+
+/// **A field taken off its page is not an annotation deleted**, whatever else the update changed in
+/// its widget: a filled field disappears from what the signer certified.
+#[test]
+fn a_field_taken_off_its_page_is_no_annotation_deleted() {
+    let page = |annotations: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [5 0 R {annotations}] >>"
+        )
+    };
+    let field = |rect: &str| {
+        format!("<< /FT /Tx /T (Total) /V (100) /Type /Annot /Subtype /Widget /Rect {rect} >>")
+    };
+    let signed = || signed_with_page(FORM, &page("7 0 R"), &[CONTENT, &field("[0 0 5 5]")]);
+    let moved = field("[0 0 4 4]");
+    let still_there = after(signed(), &[(7, &moved)]);
+    permitted(&still_there, Modification::FormFillingAndAnnotation);
+    for objects in [vec![(3, page("")), (7, moved.clone())], vec![(3, page(""))]] {
+        let objects: Vec<(u32, &str)> = objects
+            .iter()
+            .map(|(number, body)| (*number, body.as_str()))
+            .collect();
+        for level in LEVELS {
+            refused(&after(signed(), &objects), level);
+        }
+    }
+}
+
+/// **An empty signature field is signed where it stands.** Listed by a second page as well, its seal
+/// is shown on a page its author gave no place for it (§12.5.2: "A given annotation dictionary shall
+/// be referenced from the Annots array of only one page").
+#[test]
+fn a_field_signed_is_not_placed_on_a_second_page() {
+    let page = |annotations: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [{annotations}] >>")
+    };
+    let field = |more: &str| {
+        format!(
+            "<< /FT /Sig /T (Approval) /Type /Annot /Subtype /Widget /P 3 0 R /F 4 \
+             /Rect [0 0 5 5] {more} >>"
+        )
+    };
+    let with = |first: &str, objects: &[(u32, &str)]| {
+        let signed = signed_file_over(
+            FORM,
+            "<< /Type /Pages /Count 2 /Kids [3 0 R 6 0 R] >>",
+            SIGNATURE,
+            &[&page(first), &field("")],
+        );
+        let mut all = vec![(8, SECOND_VALUE)];
+        all.extend_from_slice(objects);
+        after(signed, &all)
+    };
+    let applied = field("/V 8 0 R");
+    permitted(&with("7 0 R", &[(7, &applied)]), Modification::FormFilling);
+    let placed = page("7 0 R");
+    permitted(
+        &with("", &[(7, &applied), (3, &placed)]),
+        Modification::FormFilling,
+    );
+    refused(
+        &with("7 0 R", &[(7, &applied), (3, &placed)]),
+        Modification::FormFilling,
+    );
 }

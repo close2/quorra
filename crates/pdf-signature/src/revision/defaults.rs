@@ -102,7 +102,7 @@ impl Defaults {
         };
         let (appearance, quadding) = (moved("DA"), moved("Q"));
         let builds = (was.builds(), now.builds());
-        let layers = Layers::of(signed, current);
+        let layers = Layers::of(signed, current, changed);
         let drawn: BTreeMap<usize, Drawn> = fields
             .iter()
             .enumerate()

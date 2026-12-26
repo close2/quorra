@@ -88,6 +88,7 @@
 //! A search that hits a bound reports [`Undetermined`] rather than what it managed, for the reason
 //! the module's first section gives.
 
+use crate::certificate_signature::is_of_another_family;
 use crate::cms::{ADBE_REVOCATION_INFO_ARCHIVAL, Digest, SignedData};
 use crate::der::{self, DerError, INTEGER, NotCanonical, OCTET_STRING, Reader, SEQUENCE, Value};
 use crate::x509::{self, Certificate, Instant, KeyUsage, PublicKey, ReasonFlags};
@@ -2616,7 +2617,8 @@ pub fn stated_retention(
 pub(crate) enum Vouched {
     /// It did.
     ByTheIssuer,
-    /// It did not.
+    /// None of those asked did: the arithmetic said no, or there is no signature of theirs to put to
+    /// it, the value being none or the algorithm another family's.
     ByNobodyKnown,
     /// The arithmetic was not done: the algorithm is none this program computes under that key, or
     /// the scheme stopped before it.
@@ -2638,6 +2640,9 @@ pub(crate) fn listed_by_an_issuer(subjects: &[Subject<'_>], list: &CertificateLi
         ) {
             Ok(true) => return Vouched::ByTheIssuer,
             Ok(false) => {}
+            Err(why)
+                if why.is_no_signature_value()
+                    || is_of_another_family(list.signature_algorithm, subject.issuer_key) => {}
             Err(_) => found = Vouched::NotChecked,
         }
     }
@@ -2664,7 +2669,9 @@ pub(crate) fn answered_about<'s, 'a>(
         })
         .filter_map(|subject| match authorised(subject, response, material) {
             Ok(_) => Some((subject, Vouched::ByTheIssuer)),
-            Err(Undetermined::AlgorithmNotVerifiable(_)) => Some((subject, Vouched::NotChecked)),
+            Err(Undetermined::AlgorithmNotVerifiable(why)) if !why.is_no_signature_value() => {
+                Some((subject, Vouched::NotChecked))
+            }
             Err(_) => None,
         })
         .collect()
@@ -2744,7 +2751,8 @@ fn authorised<'m>(
     // delegate has a signature the CA's key cannot even be shaped against, so the arithmetic
     // refuses it by *name* rather than by returning false — and a `?` there would report "this
     // program does not verify 1.2.840.113549.1.1.11", which is untrue twice over. Criterion 3 is
-    // below and has to be reached.
+    // below and has to be reached, and where no delegate is found either, an algorithm of a family
+    // the CA's key is not of leaves the answer that nobody authorised signed.
     let mut refusal = Undetermined::ResponderNotAuthorised;
     match crate::certificate_signature::verify(
         response.tbs,
@@ -2755,6 +2763,7 @@ fn authorised<'m>(
     ) {
         Ok(true) => return Ok(None),
         Ok(false) => {}
+        Err(_) if is_of_another_family(response.signature_algorithm, subject.issuer_key) => {}
         Err(unverified) => refusal = Undetermined::AlgorithmNotVerifiable(unverified),
     }
     // Criterion 3: a delegation. The responder's certificate is one the response carried, or one
@@ -2789,6 +2798,9 @@ fn authorised<'m>(
             // Not this CA's delegate, or a delegation this program cannot check: either way the
             // next candidate gets its turn, for the reason criterion 2 above carries.
             Ok(false) => continue,
+            Err(_) if is_of_another_family(responder.signature_algorithm, subject.issuer_key) => {
+                continue;
+            }
             Err(unverified) => {
                 refusal = Undetermined::AlgorithmNotVerifiable(unverified);
                 continue;
@@ -2813,6 +2825,9 @@ fn authorised<'m>(
             }
             Ok(true) => return Ok(Some(responder)),
             Ok(false) => refusal = Undetermined::NotUnderIssuersKey,
+            Err(_) if is_of_another_family(response.signature_algorithm, responder.public_key) => {
+                refusal = Undetermined::NotUnderIssuersKey;
+            }
             Err(unverified) => refusal = Undetermined::AlgorithmNotVerifiable(unverified),
         }
     }

@@ -33,6 +33,15 @@ const PSEUDONYMOUS: &str = "\
         ee545ee722645f3e512a9a5e5813fa3a12942e40b8cd614087e6c27002200d73\
         a6d0cc5515b61e7cc4b4475c77797d4ec39c781c51f49d74463e628b8c4e";
 
+/// The keys of a certificate's issuer where none is at hand.
+fn unknown() -> Issuers<'static> {
+    Issuers {
+        signed: Vec::new(),
+        namesakes: Vec::new(),
+        cut: false,
+    }
+}
+
 /// b): every subject attribute in the certificate's order, and every `subjectAltName` name.
 /// c): the `pseudonym` attribute's value is the indication.
 #[test]
@@ -223,7 +232,11 @@ fn revocation_times_are_what_the_material_states_about_the_signers_certificate()
     let material = Material::read(&[&crl], &[&ocsp]);
     assert!(material.refused.is_empty(), "{:?}", material.refused);
     let mut times = Vec::new();
-    revocation_times(&leaf, &[], &material, &mut times);
+    let ca = hex(revocation_fixtures::CA);
+    let ca = x509::parse(&ca).expect("their authority parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
+    let known = issuers_of(&leaf, &anchors, &[], &[]);
+    revocation_times(&leaf, &known, &material, &mut times);
     let at = Instant::from_unix_seconds;
     let list = Assurance::StatedBy(Evidence::CertificateRevocationList);
     let response = Assurance::StatedBy(Evidence::OcspResponse);
@@ -268,7 +281,7 @@ fn material_about_another_certificate_states_no_time() {
     let ocsp = hex(revocation_fixtures::OCSP_REVOKED_BY_CA);
     let material = Material::read(&[&crl], &[&ocsp]);
     let mut times = Vec::new();
-    revocation_times(&other, &[], &material, &mut times);
+    revocation_times(&other, &unknown(), &material, &mut times);
     assert!(times.is_empty(), "{times:?}");
 }
 
@@ -288,6 +301,7 @@ fn the_report_over_a_signature_holds_each_item_in_the_clauses_order() {
         chain: &Chain::default(),
         index: 0,
         material: &Material::none(),
+        stored: &StoredCertificates::none(),
         anchors: &anchors,
         now: AT,
         signatures: &[],
@@ -416,6 +430,7 @@ fn the_authorities_keys_are_asked_by_clause_9_5_in_the_report() {
         chain: &Chain::default(),
         index: 0,
         material: &Material::none(),
+        stored: &StoredCertificates::none(),
         anchors: &anchors,
         now: AT,
         signatures: &[],
@@ -498,6 +513,7 @@ fn an_end_entity_anchors_issuer_key_is_asked_by_clause_9_5_in_the_report() {
             chain: &Chain::default(),
             index: 0,
             material: &Material::none(),
+            stored: &StoredCertificates::none(),
             anchors: &anchors,
             now: AT,
             signatures: &[],
@@ -678,6 +694,7 @@ fn every_tokens_imprint_hash_is_asked_of_table_1_in_the_report() {
         chain: &chain,
         index: 0,
         material: &Material::none(),
+        stored: &StoredCertificates::none(),
         anchors: &anchors,
         now: AT,
         signatures: &found,
@@ -806,6 +823,7 @@ fn the_report_asks_the_unit_of_each_token_it_takes_as_a_time() {
             chain: &chain,
             index: 0,
             material: &Material::none(),
+            stored: &StoredCertificates::none(),
             anchors: &anchors,
             now: AT,
             signatures: &found,
@@ -1069,6 +1087,7 @@ fn report_on_token_path(
         chain: &chain,
         index: 0,
         material,
+        stored: &StoredCertificates::none(),
         anchors,
         now: at,
         signatures: &found,
@@ -1274,6 +1293,7 @@ fn stamped_report(
         chain: &Chain::default(),
         index: 0,
         material,
+        stored: &StoredCertificates::none(),
         anchors,
         now: at,
         signatures: &found,
@@ -1381,7 +1401,7 @@ fn a_list_too_long_to_search_is_a_revocation_not_searched() {
     let material = Material::read(&[&crl], &[]);
     assert!(material.refused.is_empty(), "{:?}", material.refused);
     let mut times = Vec::new();
-    revocation_times(&leaf, &[], &material, &mut times);
+    revocation_times(&leaf, &unknown(), &material, &mut times);
     assert_eq!(
         times,
         [
@@ -1390,14 +1410,14 @@ fn a_list_too_long_to_search_is_a_revocation_not_searched() {
                     next_update: Some(Instant::from_unix_seconds(2_095_891_200)),
                 },
                 at: Instant::from_unix_seconds(1_780_272_000),
-                assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
+                assurance: Assurance::StatedUnchecked(Evidence::CertificateRevocationList),
             },
             Timing {
                 kind: TimeKind::RevocationNotSearched {
                     why: Unsearched::TooManyEntries,
                 },
                 at: Instant::from_unix_seconds(1_780_272_000),
-                assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
+                assurance: Assurance::StatedUnchecked(Evidence::CertificateRevocationList),
             },
         ]
     );
@@ -1409,13 +1429,13 @@ fn times_about(leaf: &[u8], lists: &[&[u8]]) -> Vec<(TimeKind, i64)> {
     let material = Material::read(lists, &[]);
     assert!(material.refused.is_empty(), "{:?}", material.refused);
     let mut times = Vec::new();
-    revocation_times(&leaf, &[], &material, &mut times);
+    revocation_times(&leaf, &unknown(), &material, &mut times);
     times
         .into_iter()
         .map(|time| {
             assert_eq!(
                 time.assurance,
-                Assurance::StatedBy(Evidence::CertificateRevocationList)
+                Assurance::StatedUnchecked(Evidence::CertificateRevocationList)
             );
             (time.kind, time.at.unix_seconds())
         })
@@ -1538,9 +1558,10 @@ fn another_authoritys_answer_for_the_same_serial_states_no_time() {
     ))
     .expect("its authority parses");
     let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
-    let known = issuers_of(&leaf, &anchors, &[]);
-    assert_eq!(known.len(), 1);
-    let stated = |response: &[u8], issuers: &[revocation::Subject<'_>]| {
+    let known = issuers_of(&leaf, &anchors, &[], &[]);
+    assert_eq!(known.signed.len(), 1);
+    let nobody = unknown();
+    let stated = |response: &[u8], issuers: &Issuers<'_>| {
         let material = Material::read(&[], &[response]);
         assert!(material.refused.is_empty(), "{:?}", material.refused);
         let mut times = Vec::new();
@@ -1550,9 +1571,9 @@ fn another_authoritys_answer_for_the_same_serial_states_no_time() {
     let other = include_bytes!("../../../tests/fixtures/path_answers/other.ocsp");
     let own = include_bytes!("../../../tests/fixtures/path_answers/current.ocsp");
     let late = include_bytes!("../../../tests/fixtures/path_answers/late.ocsp");
-    assert_eq!(stated(other, &[]), 0);
+    assert_eq!(stated(other, &nobody), 0);
     assert_eq!(stated(other, &known), 0);
-    assert_eq!(stated(own, &[]), 1);
+    assert_eq!(stated(own, &nobody), 1);
     assert_eq!(stated(own, &known), 1);
     // Its delegate's certificate had ended, so the validation path takes no answer from it.
     assert_eq!(stated(late, &known), 0);
@@ -1561,7 +1582,7 @@ fn another_authoritys_answer_for_the_same_serial_states_no_time() {
 /// RFC 5280 section 6.3.3 (g) has the signature on a list validated before anything it states is
 /// taken. Where the issuer's key is at hand, a list under its name whose signature is not that
 /// key's states no time and no revocation; without the key nobody can ask, and it is reported as
-/// what a list states.
+/// one whose signature was not checked.
 #[test]
 fn a_list_its_issuer_did_not_sign_states_no_time() {
     let leaf = x509::parse(include_bytes!(
@@ -1573,9 +1594,10 @@ fn a_list_its_issuer_did_not_sign_states_no_time() {
     ))
     .expect("its authority parses");
     let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
-    let known = issuers_of(&leaf, &anchors, &[]);
-    assert_eq!(known.len(), 1);
-    let stated = |list: &[u8], issuers: &[revocation::Subject<'_>]| {
+    let known = issuers_of(&leaf, &anchors, &[], &[]);
+    assert_eq!(known.signed.len(), 1);
+    let nobody = unknown();
+    let stated = |list: &[u8], issuers: &Issuers<'_>| {
         let material = Material::read(&[list], &[]);
         assert!(material.refused.is_empty(), "{:?}", material.refused);
         let mut times = Vec::new();
@@ -1588,7 +1610,7 @@ fn a_list_its_issuer_did_not_sign_states_no_time() {
     // When the list was issued, and when the certificate was revoked.
     assert_eq!(stated(own, &known), 2);
     assert_eq!(stated(&forged, &known), 0);
-    assert_eq!(stated(&forged, &[]), 2);
+    assert_eq!(stated(&forged, &nobody), 2);
 }
 
 /// `octets` with the last octet of every `ecdsa-with-SHA256` (RFC 5758 section 3.2) changed, so that
@@ -1624,7 +1646,7 @@ fn a_statement_whose_signature_is_not_computed_is_reported_as_that() {
     ))
     .expect("its authority parses");
     let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
-    let known = issuers_of(&leaf, &anchors, &[]);
+    let known = issuers_of(&leaf, &anchors, &[], &[]);
     let stated = |lists: &[&[u8]], responses: &[&[u8]]| {
         let material = Material::read(lists, responses);
         assert!(material.refused.is_empty(), "{:?}", material.refused);
@@ -1681,11 +1703,17 @@ fn a_planted_certificate_under_the_issuers_name_hides_no_list() {
         (&as_an_anchor, &[], 0),
         (&as_an_anchor, the_issuers, 1),
     ] {
-        let issuers = issuers_of(&leaf, anchors, carried);
-        assert_eq!(issuers.len(), keys);
+        let issuers = issuers_of(&leaf, anchors, carried, &[]);
+        assert_eq!(issuers.signed.len(), keys);
         let mut times = Vec::new();
         revocation_times(&leaf, &issuers, &material, &mut times);
-        assert_eq!(times.len(), 2, "{times:?}");
+        let assurance = if keys == 0 {
+            Assurance::StatedUnchecked(Evidence::CertificateRevocationList)
+        } else {
+            Assurance::StatedBy(Evidence::CertificateRevocationList)
+        };
+        let said: Vec<_> = times.into_iter().map(|time| time.assurance).collect();
+        assert_eq!(said, vec![assurance; 2]);
     }
 }
 
@@ -1702,7 +1730,7 @@ fn who_signed_a_response_is_asked_once_for_all_its_statuses() {
     ))
     .expect("its authority parses");
     let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
-    let known = issuers_of(&leaf, &anchors, &[]);
+    let known = issuers_of(&leaf, &anchors, &[], &[]);
     let own: &[u8] = include_bytes!("../../../tests/fixtures/path_answers/current.ocsp");
     let mut material = Material::read(&[], &[own]);
     let response = material.responses.first_mut().expect("the response reads");
@@ -1714,4 +1742,135 @@ fn who_signed_a_response_is_asked_once_for_all_its_statuses() {
     revocation_times(&leaf, &known, &material, &mut times);
     assert_eq!(times.len(), revocation::MAX_SINGLE_RESPONSES);
     assert_eq!(revocation::AUTHORISED.with(std::cell::Cell::get), 1);
+}
+
+/// **A signature value that is none is a no, and not a check that could not be made** (review 3362
+/// C08). A list whose `r` no ECDSA signature can hold, and a response stated under RSA where the
+/// issuer's key is on a curve and nobody else was named to answer, are nobody's this report knows.
+#[test]
+fn a_statement_no_key_at_hand_can_have_signed_states_no_time() {
+    const SHA256_WITH_RSA: &[u8] = &[0x2A, 0x86, 0x48, 0x86, 0xF7, 0x0D, 0x01, 0x01, 0x0B];
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
+    let known = issuers_of(&leaf, &anchors, &[], &[]);
+    let own = include_bytes!("../../../tests/fixtures/path_answers/leaf-compromised.crl");
+    let genuine = Material::read(&[own], &[]);
+    // `ECDSA-Sig-Value` (RFC 3279 section 2.2.3) ends the list: a header of two octets, then `r`'s.
+    let value = own.len() - genuine.lists.first().expect("a list").signature.len();
+    let width = usize::from(own[value + 3]);
+    let mut forged = own.to_vec();
+    forged[value + 4..value + 4 + width].fill(0xFF);
+    let material = Material::read(&[&forged], &[]);
+    assert!(material.refused.is_empty(), "{:?}", material.refused);
+    let mut times = Vec::new();
+    revocation_times(&leaf, &known, &material, &mut times);
+    assert_eq!(times, []);
+
+    let answer: &[u8] = include_bytes!("../../../tests/fixtures/path_answers/current.ocsp");
+    let mut material = Material::read(&[], &[answer]);
+    let response = material.responses.first_mut().expect("the response reads");
+    response.signature_algorithm = SHA256_WITH_RSA;
+    response.certificates = Vec::new();
+    revocation_times(&leaf, &known, &material, &mut times);
+    assert_eq!(times, []);
+}
+
+/// **A list signed by another key under the issuer's name is reported as that** (review 3362 C09).
+/// The certificate of that key is carried or stored beside the issuer's, and nothing here decides
+/// whether it is the authority's second key or somebody's who took the name.
+#[test]
+fn a_list_by_another_key_of_the_issuers_name_is_reported_as_signed_under_the_name() {
+    macro_rules! fixture {
+        ($name:literal) => {
+            include_bytes!(concat!(
+                "../../../tests/fixtures/two_keys_of_one_name/",
+                $name
+            ))
+            .as_slice()
+        };
+    }
+    let parsed = |octets| x509::parse(octets).expect("a fixture certificate parses");
+    let leaf = parsed(fixture!("leaf.der"));
+    let (first, second) = (
+        parsed(fixture!("first.der")),
+        parsed(fixture!("second.der")),
+    );
+    let nobody = TrustAnchors::of(&[]);
+    let material = Material::read(&[fixture!("by-the-second.crl")], &[]);
+    let list = Evidence::CertificateRevocationList;
+    let said = |carried: &[x509::Certificate<'_>], stored: &[x509::Certificate<'_>]| {
+        let issuers = issuers_of(&leaf, &nobody, carried, stored);
+        let mut times = Vec::new();
+        revocation_times(&leaf, &issuers, &material, &mut times);
+        times
+            .into_iter()
+            .map(|time| time.assurance)
+            .collect::<Vec<_>>()
+    };
+    let under_the_name = vec![Assurance::StatedUnderTheName(list); 2];
+    assert_eq!(said(&[first, second], &[]), under_the_name);
+    assert_eq!(said(&[first], &[second]), under_the_name);
+    // The issuer's key alone: it did not sign the list, and nobody else is named.
+    assert_eq!(said(&[first], &[]), []);
+    // No key that signed the signer's certificate, so the list's own is not known to be another's.
+    assert_eq!(said(&[], &[]), vec![Assurance::StatedUnchecked(list); 2]);
+}
+
+/// **A copy of the issuer's certificate is no further issuer** (review 3362 C10): each list is asked
+/// of each key once, however many certificates of the signature repeat it, so what is checked grows
+/// with the certificates and the lists and not with their product. Keys without end under the name
+/// are cut, and then a list none of those asked signed is not known to be nobody's.
+#[test]
+fn copies_of_the_issuers_certificate_multiply_no_signature_check() {
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let nobody = TrustAnchors::of(&[]);
+    let list: &[u8] = include_bytes!("../../../tests/fixtures/path_answers/leaf-compromised.crl");
+    let checked = |copies: usize| {
+        let material = Material::read(&vec![list; copies], &[]);
+        let lists = material.lists.len();
+        crate::certificate_signature::CHECKED.with(|count| count.set(0));
+        let issuers = issuers_of(&leaf, &nobody, &vec![ca; copies], &[]);
+        assert_eq!(issuers.signed.len(), 1);
+        let mut times = Vec::new();
+        revocation_times(&leaf, &issuers, &material, &mut times);
+        assert_eq!(times.len(), 2 * lists);
+        (
+            crate::certificate_signature::CHECKED.with(std::cell::Cell::get),
+            lists,
+        )
+    };
+    for copies in [1, 40] {
+        let (asked, lists) = checked(copies);
+        assert_eq!(asked, 1 + lists);
+    }
+
+    // Fifty keys under the name, none of which signed anything.
+    let keys: Vec<[u8; 65]> = (0..50).map(|n| [n; 65]).collect();
+    let planted: Vec<_> = keys
+        .iter()
+        .map(|key| {
+            let mut planted = ca;
+            planted.public_key_bits = key;
+            planted.public_key = x509::PublicKey::Unverifiable { algorithm: key };
+            planted
+        })
+        .collect();
+    let issuers = issuers_of(&leaf, &nobody, &planted, &[]);
+    assert_eq!(issuers.signed.len(), 0);
+    assert_eq!(issuers.namesakes.len(), MAX_ISSUER_KEYS);
+    assert!(issuers.cut);
 }
