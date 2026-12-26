@@ -582,10 +582,30 @@ fn the_states_a_declaration_is_looked_for_in_are_bounded_by_their_sections() {
         }
         steps::opened();
         let (_, comparison) = counted(bytes);
-        (steps::opened(), comparison.declares_an_extension())
+        (steps::opened(), comparison)
     };
-    assert_eq!(after(60), (60, true));
-    let (opened, is_found) = after(400);
+    let (opened, found) = after(60);
+    assert_eq!((opened, found.declares_an_extension()), (60, true));
+    let (opened, sought) = after(400);
     assert!(opened < 12, "{opened} states of some four hundred sections");
-    assert!(!is_found);
+    assert!(!sought.declares_an_extension());
+    // It stopped looking and found nothing against the declaration, so no level says that the
+    // signature is invalidated.
+    for level in [
+        Modification::FormFilling,
+        Modification::FormFillingAndAnnotation,
+    ] {
+        let judgement = sought.against(level);
+        assert!(
+            matches!(judgement, Judgement::NotClassified { .. }),
+            "{level:?}: {judgement:?}"
+        );
+    }
+    let kinds = sought.kinds();
+    assert!(
+        kinds
+            .iter()
+            .any(|(kind, _)| *kind == super::super::Kind::DeclarationNotFollowed),
+        "{kinds:?}"
+    );
 }

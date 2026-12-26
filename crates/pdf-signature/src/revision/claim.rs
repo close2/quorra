@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use pdf_syntax::{Dictionary, Object};
 
 use super::{
-    Bucket, Evidence, Exercise, Kind, all_named, changed_keys, reach::names_an_annotation, steps,
+    Bucket, Evidence, Exercise, Kind, all_named, changed_keys, field_type, part::Part,
+    reach::names_an_annotation, steps,
 };
 
 /// One difference between the two states, by what identifies it: no two of them share a key.
@@ -47,11 +48,13 @@ pub(super) enum Stands {
     InTheTree,
     /// As the content of such a page.
     AsContent,
+    /// As a part of an admitted object, named by it ([`Part`]).
+    As(Part),
 }
 
 /// Where a reference written by an update stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Place {
+pub(super) enum Place {
     /// A signature field's `/V`.
     Value,
     /// A page's `/Annots`, the array being in this object.
@@ -67,6 +70,8 @@ enum Place {
     Tree,
     /// A page's `/Contents`.
     Content,
+    /// An entry that holds this part of the object stating it.
+    Of(Part),
     /// Anywhere else.
     Elsewhere,
 }
@@ -81,6 +86,7 @@ impl Stands {
             Self::Shown => place == Place::Shown,
             Self::InTheTree => matches!(place, Place::Tree | Place::Beside),
             Self::AsContent => place == Place::Content,
+            Self::As(part) => place == Place::Of(part),
         }
     }
 }
@@ -230,7 +236,7 @@ impl Claims {
 }
 
 /// What an update wrote in object `number`, claimed as `claim`, each part with the place it is.
-fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec<(Place, Object)> {
+pub(super) fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec<(Place, Object)> {
     let bucket = evidence.buckets.get(&number);
     if matches!(
         claim.kind,
@@ -249,6 +255,12 @@ fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec<(Place, Ob
     let dict = match &after {
         Object::Dictionary(dict) => dict,
         Object::Stream(stream) => &stream.dict,
+        // What a part holds is that part's; an array of its own holds nothing but plain values.
+        other if matches!(claim.stands, Stands::As(_)) => {
+            let mut found = Vec::new();
+            Part::Plain.names(other, &mut found);
+            return found;
+        }
         array => return vec![(of_an_array(evidence, number, claim.stands), array.clone())],
     };
     let before = match evidence.before(number) {
@@ -257,6 +269,10 @@ fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec<(Place, Ob
     };
     let moved = changed_keys(&before, dict);
     let mut found = Vec::new();
+    if let Stands::As(part) = claim.stands {
+        part.entries(dict, |key| moved.contains(key), &mut found);
+        return found;
+    }
     for (key, value) in dict
         .iter()
         .filter(|(key, _)| moved.contains(key.as_bytes()))
@@ -269,10 +285,10 @@ fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec<(Place, Ob
             found.extend(fields.map(|fields| (Place::FieldList, fields)));
             continue;
         }
-        found.push((
-            of_an_entry(evidence, number, claim.stands, dict, key),
-            value.clone(),
-        ));
+        match of_an_entry(evidence, number, claim.stands, dict, key) {
+            Place::Of(part) => part.names(value, &mut found),
+            place => found.push((place, value.clone())),
+        }
     }
     found
 }
@@ -298,11 +314,22 @@ fn of_an_entry(
 ) -> Place {
     match stands {
         Stands::InAList => match key {
-            b"V" => Place::Value,
+            // Of a signature field a signature, and of any other what a person filled in.
+            b"V" if field_type(evidence.current, dict).as_deref() == Some("Sig") => Place::Value,
+            b"V" => Place::Of(Part::Value),
             b"Kids" => Place::FieldList,
-            // What a field's appearance is drawn with (Table 228), beside the appearance.
-            b"AP" | b"DR" => Place::Shown,
-            b"Parent" | b"P" | b"A" | b"AA" | b"PA" | b"Dest" => Place::Beside,
+            // What a field's appearance is drawn with (Table 228), beside the appearance; and the
+            // icons it draws (Table 192), whose colours and captions are written there.
+            b"AP" | b"DR" | b"MK" => Place::Shown,
+            b"Parent" | b"P" | b"Dest" => Place::Beside,
+            b"A" | b"PA" => Place::Of(Part::Action),
+            b"AA" => Place::Of(Part::Triggers),
+            b"Lock" => Place::Of(Part::Lock),
+            b"SV" => Place::Of(Part::Seed),
+            b"RV" | b"RC" => Place::Of(Part::Text),
+            b"I" | b"TI" => Place::Of(Part::Plain),
+            b"FS" | b"AF" => Place::Of(Part::File),
+            b"Sound" => Place::Of(Part::Sound),
             key if names_an_annotation(dict, key) => Place::Beside,
             _ => Place::Elsewhere,
         },
@@ -325,6 +352,6 @@ fn of_an_entry(
             b"Fields" if evidence.is_the_form(number) => Place::FieldList,
             _ => Place::Elsewhere,
         },
-        Stands::AsAValue | Stands::AsContent => Place::Elsewhere,
+        Stands::AsAValue | Stands::AsContent | Stands::As(_) => Place::Elsewhere,
     }
 }

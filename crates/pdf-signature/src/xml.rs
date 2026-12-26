@@ -314,7 +314,7 @@ fn resolve(element: &mut Element, scope: &Declarations) -> Result<(), XmlError> 
 
 /// Expands the five entities XML 1.0 section 4.6 predefines and section 4.1's character
 /// references, appending to `out`; any other reference is kept as written.
-fn unescape(text: &str, out: &mut String) {
+pub(crate) fn unescape(text: &str, out: &mut String) {
     let mut rest = text;
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);

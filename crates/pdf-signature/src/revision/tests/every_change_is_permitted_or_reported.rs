@@ -4,12 +4,14 @@
 //! document with a form, a template, a signature and a store, rewritten as each kind of object,
 //! freed, emptied and changed by one entry; and an object of each kind added under each entry that
 //! may name one, by a reference and written in place. Each is written alone and beside each thing
-//! an honest program writes. What comes out permitted is held against a list written by hand from
-//! the clauses, and everything else has to be reported.
+//! an honest program writes. The first level that permits each is held against a list written by hand
+//! from the clauses, in both directions: a change the list does not have is reported, and one it has is
+//! permitted, or stands in a second list of refusals that are too strict, each with its reason.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::what_a_change_was::{LEVELS, SECOND_VALUE, TIMESTAMP};
+use super::what_reads_otherwise::{packed, under_a_table_stream};
 use super::*;
 
 /// The template page, and a page instantiated from it.
@@ -21,7 +23,7 @@ fn objects() -> Vec<String> {
         format!("<< /Type /Annot /Subtype /Widget /F 132 /P 3 0 R /Rect [0 0 0 0] {field} >>")
     };
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 9 0 R \
-                /Resources << /Font << /F 10 0 R >> >> /Annots [5 0 R 6 0 R 7 0 R 18 0 R] >>";
+                /Resources << /Font << /F 10 0 R >> >> /Annots [5 0 R 6 0 R 7 0 R 19 0 R 20 0 R 18 0 R] >>";
     vec![
         "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm 8 0 R /DSS 11 0 R \
          /Names << /Templates 13 0 R >> /Metadata 14 0 R >>"
@@ -32,7 +34,7 @@ fn objects() -> Vec<String> {
         widget("/FT /Sig /T (Signature1) /V 4 0 R"),
         widget("/FT /Tx /T (Name) /AP << /N 16 0 R >>"),
         "<< /Type /Annot /Subtype /Text /Contents (Note) /Rect [1 1 2 2] >>".to_owned(),
-        "<< /Fields [5 0 R 6 0 R 18 0 R] /SigFlags 3 >>".to_owned(),
+        "<< /Fields [5 0 R 6 0 R 19 0 R 20 0 R 18 0 R] /SigFlags 3 >>".to_owned(),
         "<< /Length 5 >>\nstream\n0 0 m\nendstream".to_owned(),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
         "<< /Type /DSS /Certs [12 0 R] >>".to_owned(),
@@ -44,6 +46,8 @@ fn objects() -> Vec<String> {
             .to_owned(),
         format!("<< /Type /Template {FROM_THE_TEMPLATE} >>"),
         widget("/FT /Sig /T (Second)"),
+        widget("/FT /Ch /T (Choice) /Ff 2097152 /Opt [(a) (b) (c)]"),
+        widget("/FT /Btn /T (Go) /Ff 65536 /MK << /CA (Go) >>"),
     ]
 }
 
@@ -89,12 +93,20 @@ fn kinds() -> Vec<(&'static str, &'static str)> {
         ("an action", "<< /S /URI /URI (https://example.org) >>"),
         ("a date", "<< /ModDate (D:2027) >>"),
         ("an array", "[7 0 R]"),
+        ("words", "(Paid)"),
+        ("a lock", "<< /Type /SigFieldLock /Action /All >>"),
+        ("a seed value", "<< /Type /SV /Ff 0 >>"),
+        ("a file", "<< /Type /Filespec /F (a.txt) >>"),
+        (
+            "a sound",
+            "<< /Type /Sound /R 8000 /Length 4 >>\nstream\nbeep\nendstream",
+        ),
     ]
 }
 
 /// The entries that may name an object: which object holds it, its words, and those with `{}`
 /// where the object goes.
-const PLACES: [(&str, u32, &str, &str); 31] = [
+const PLACES: [(&str, u32, &str, &str); 38] = [
     ("the page's annotations", 3, "18 0 R]", "18 0 R {}]"),
     (
         "the page's content",
@@ -190,6 +202,33 @@ const PLACES: [(&str, u32, &str, &str); 31] = [
         "/T (Second)",
         "/T (Second) /AA << /E {} >>",
     ),
+    (
+        "the second signature's seed value",
+        18,
+        "/T (Second)",
+        "/T (Second) /SV {}",
+    ),
+    ("the choice's value", 19, "/T (Choice)", "/T (Choice) /V {}"),
+    ("the choice's items", 19, "/T (Choice)", "/T (Choice) /I {}"),
+    ("the button's icon", 20, "/MK << ", "/MK << /I {} "),
+    (
+        "the note's file",
+        7,
+        "/Contents (Note)",
+        "/Contents (Note) /FS {}",
+    ),
+    (
+        "the note's sound",
+        7,
+        "/Contents (Note)",
+        "/Contents (Note) /Sound {}",
+    ),
+    (
+        "the page tree's inherited resources",
+        2,
+        "/Count",
+        "/Resources {} /Count",
+    ),
     ("the store's certificates", 11, "[12 0 R]", "[12 0 R {}]"),
     ("the store's lists", 11, "/Certs", "/CRLs [{}] /Certs"),
     (
@@ -230,6 +269,8 @@ struct Change {
     place: String,
     /// What is there now.
     kind: &'static str,
+    /// Whether the entry names it by its number, where it is an entry.
+    is_named: bool,
     /// The update.
     update: Update,
 }
@@ -288,9 +329,17 @@ fn beside() -> Vec<(&'static str, Update)> {
     ]
 }
 
-/// The first level, counted from 0, at which `update` is permitted, and `None` where none does.
-fn permitted_from(signed: &[u8], certification: &Signature, update: &Update) -> Option<usize> {
-    let mut bytes = signed.to_vec();
+/// How the updates of one entry are written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Written {
+    /// Under a cross-reference table.
+    Plainly,
+    /// Under a cross-reference stream, what is no stream itself in an object stream (§7.5.7, §7.5.8).
+    InStreams,
+}
+
+/// Appends `update` to `bytes`.
+fn append(bytes: &mut Vec<u8>, update: &Update, written: Written) {
     let objects: Vec<(u32, &str)> = update
         .written
         .iter()
@@ -301,15 +350,74 @@ fn permitted_from(signed: &[u8], certification: &Signature, update: &Update) -> 
         other => other,
     };
     let trailer = format!("/Info {information}");
-    update_under(&mut bytes, &objects, &update.freed, 1, &trailer);
+    if written == Written::Plainly {
+        return update_under(bytes, &objects, &update.freed, 1, &trailer);
+    }
+    let (streams, members): (Vec<_>, Vec<_>) = objects
+        .iter()
+        .copied()
+        .partition(|(_, body)| body.contains("stream"));
+    let mut records: Vec<(u32, u8, usize, u32)> = (0_u32..)
+        .zip(&members)
+        .map(|(index, &(number, _))| (number, 2, 98, index))
+        .collect();
+    records.extend(update.freed.iter().map(|&number| (number, 0, 0, 1)));
+    let carrier = packed(&members, "");
+    let mut whole = streams;
+    if !members.is_empty() {
+        whole.push((98, &carrier));
+    }
+    under_a_table_stream(bytes, &whole, &records, &trailer);
+}
+
+/// The first level, counted from 0, at which `updates`, one after the other, are permitted, and
+/// `None` where none does.
+fn permitted_from(
+    signed: &[u8],
+    certification: &Signature,
+    updates: &[&Update],
+    written: Written,
+) -> Option<usize> {
+    let mut bytes = signed.to_vec();
+    for update in updates {
+        append(&mut bytes, update, written);
+    }
     let document = Document::open(bytes).ok()?;
     let comparison = Comparison::of(certification, &document).ok()?;
     LEVELS.iter().position(|&level| {
         matches!(
             comparison.against(level),
-            Judgement::WithinWhatIsPermitted { .. }
+            Judgement::WithinWhatIsPermitted { .. } | Judgement::NoChangeToRank
         )
     })
+}
+
+/// The entries of the dictionary `body` as it is written, each with its key.
+fn entries(body: &str) -> Vec<String> {
+    let inner = body
+        .strip_prefix("<< ")
+        .and_then(|rest| rest.strip_suffix(" >>"))
+        .expect("a dictionary");
+    let mut found: Vec<String> = Vec::new();
+    let (mut depth, mut is_a_value) = (0_usize, true);
+    for word in inner.split(' ') {
+        let is_a_key = depth == 0 && word.starts_with('/') && is_a_value;
+        if is_a_key {
+            found.push(word.to_owned());
+            is_a_value = false;
+        } else {
+            let last = found.last_mut().expect("a key comes first");
+            last.push(' ');
+            last.push_str(word);
+            is_a_value = true;
+        }
+        for (open, close) in [("<<", ">>"), ("[", "]"), ("(", ")")] {
+            depth = depth
+                .saturating_add(word.matches(open).count())
+                .saturating_sub(word.matches(close).count());
+        }
+    }
+    found
 }
 
 /// The table.
@@ -320,6 +428,7 @@ fn changes() -> Vec<Change> {
         found.push(Change {
             place: place.to_owned(),
             kind,
+            is_named: written.iter().any(|(number, _)| *number == 50),
             update: Update {
                 written: written.into_iter().collect(),
                 freed,
@@ -336,6 +445,20 @@ fn changes() -> Vec<Change> {
         if let Some(rest) = body.strip_prefix("<< ") {
             let more = format!("<< /Unheard (of) {rest}");
             one(&place, "more", vec![(number, more)], Vec::new());
+        }
+        if !body.contains("stream") {
+            let stated = entries(body);
+            for entry in &stated {
+                let rest: Vec<&str> = stated
+                    .iter()
+                    .filter(|other| *other != entry)
+                    .map(String::as_str)
+                    .collect();
+                let less = format!("<< {} >>", rest.join(" "));
+                let key = entry.split(' ').next().expect("a key");
+                let place = format!("{place} without {key}");
+                one(&place, "less", vec![(number, less)], Vec::new());
+            }
         }
     }
     for (kind, body) in kinds() {
@@ -357,6 +480,7 @@ fn changes() -> Vec<Change> {
         found.push(Change {
             place: "the trailer's information".to_owned(),
             kind,
+            is_named: true,
             update: Update {
                 written: BTreeMap::from([(50, body.to_owned())]),
                 information: "50 0 R".to_owned(),
@@ -367,6 +491,7 @@ fn changes() -> Vec<Change> {
             found.push(Change {
                 place: "the trailer itself".to_owned(),
                 kind,
+                is_named: false,
                 update: Update {
                     information: body.to_owned(),
                     ..Update::default()
@@ -377,18 +502,239 @@ fn changes() -> Vec<Change> {
     found
 }
 
-/// **The list written by hand**: the first level, counted from 0, that may permit `kind` at `place`
-/// beside `honest`, and `None` for a change no level may.
+/// One entry of [`shapes`].
+type Shape = (&'static str, Vec<(u32, String)>, Option<usize>);
+
+/// What is written for more than one object at once: its name, the objects, and the first level that
+/// permits it, counted from 0.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table, read beside the clauses it is written from"
+)]
+fn shapes() -> Vec<Shape> {
+    let held = objects();
+    let as_signed = |number: u32| as_signed(&held, number).to_owned();
+    let with = |number: u32, from: &str, to: &str| {
+        let body = as_signed(number);
+        assert!(body.contains(from), "{number}: {from}");
+        (number, body.replace(from, to))
+    };
+    let added = |number: u32, body: &str| (number, body.to_owned());
+    let page = |more: &str| with(3, "18 0 R]", &format!("18 0 R {more}]"));
+    let form = |more: &str| with(8, "18 0 R]", &format!("18 0 R {more}]"));
+    let applied = "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Third) /V 51 0 R /F 132 /P 3 0 R \
+                   /Rect [0 0 5 5] /AP << /N 52 0 R >>";
+    let seal = as_signed(16);
+    let signs = |more: &str, others: Vec<(u32, String)>| {
+        let mut all = vec![
+            page("50 0 R"),
+            form("50 0 R"),
+            added(50, &format!("{applied} {more} >>")),
+            added(51, SECOND_VALUE),
+            added(52, &seal),
+        ];
+        all.extend(others);
+        all
+    };
+    let kids = |second: &str| {
+        let widget = "<< /Type /Annot /Subtype /Widget /Parent 50 0 R /P 3 0 R /F 132 \
+                      /Rect [0 0 5 5] /AP << /N 52 0 R >> >>";
+        vec![
+            page("53 0 R 54 0 R"),
+            form("50 0 R"),
+            added(
+                50,
+                "<< /FT /Sig /T (Third) /V 51 0 R /Kids [53 0 R 54 0 R] >>",
+            ),
+            added(51, SECOND_VALUE),
+            added(52, &seal),
+            added(53, widget),
+            added(54, second),
+        ]
+    };
+    let note = |more: &str, others: Vec<(u32, String)>| {
+        let mut all = vec![
+            page("50 0 R"),
+            added(50, &format!("<< /Type /Annot /Rect [0 0 5 5] {more} >>")),
+        ];
+        all.extend(others);
+        all
+    };
+    let lock = "<< /Type /SigFieldLock /Action /All >>";
+    let uri = "<< /S /URI /URI (https://example.org) >>";
+    let signed = with(18, "/T (Second)", "/T (Second) /V 51 0 R");
+    vec![
+        // "signing" (Table 257, level 2), with what Table 235 has a signature field name.
+        ("a signature in a new field", signs("", vec![]), Some(1)),
+        (
+            "with a lock",
+            signs("/Lock 53 0 R", vec![added(53, lock)]),
+            Some(1),
+        ),
+        (
+            "with a lock written there",
+            signs(&format!("/Lock {lock}"), vec![]),
+            Some(1),
+        ),
+        (
+            "with a seed value",
+            signs("/SV 53 0 R", vec![added(53, "<< /Type /SV /Ff 0 >>")]),
+            Some(1),
+        ),
+        (
+            "with an action as its lock",
+            signs("/Lock 53 0 R", vec![added(53, uri)]),
+            None,
+        ),
+        (
+            "with an action",
+            signs("/A 53 0 R", vec![added(53, uri)]),
+            None,
+        ),
+        // "signature fields shall never refer to more than one annotation" (§12.7.5.5).
+        (
+            "with a widget that shows nowhere",
+            kids("<< /Type /Annot /Subtype /Widget /Parent 50 0 R /P 3 0 R /Rect [0 0 0 0] >>"),
+            Some(1),
+        ),
+        (
+            "with a second seal",
+            kids("<< /Type /Annot /Subtype /Widget /Parent 50 0 R /Rect [0 0 5 5] >>"),
+            None,
+        ),
+        (
+            "with a second seal on paper",
+            kids("<< /Subtype /Widget /Parent 50 0 R /F 36 /Rect [0 0 5 5] /AP << /N 52 0 R >> >>"),
+            None,
+        ),
+        (
+            "with a second seal of no subtype",
+            kids("<< /Parent 50 0 R /F 4 /Rect [0 0 5 5] /AP << /N 52 0 R >> >>"),
+            None,
+        ),
+        (
+            "with a second seal of no rectangle",
+            kids("<< /Subtype /Widget /Parent 50 0 R /F 4 /AP << /N 52 0 R >> >>"),
+            None,
+        ),
+        // The form's flags (Table 225) follow a signature and lose nothing.
+        (
+            "flags alone",
+            vec![with(8, "/SigFlags 3", "/SigFlags 0")],
+            None,
+        ),
+        (
+            "flags lost beside a signature",
+            vec![
+                with(8, "/SigFlags 3", "/SigFlags 1"),
+                signed.clone(),
+                added(51, SECOND_VALUE),
+            ],
+            None,
+        ),
+        // "filling in forms": two items of a list, whose `/I` Table 234 asks for then.
+        (
+            "two items chosen",
+            vec![with(19, "/T (Choice)", "/T (Choice) /V [(a) (c)] /I [0 2]")],
+            Some(1),
+        ),
+        (
+            "other items named than chosen",
+            vec![with(19, "/T (Choice)", "/T (Choice) /V [(a) (c)] /I [0 1]")],
+            None,
+        ),
+        // "annotation creation, deletion, and modification" (level 3), with what each names.
+        (
+            "a button's icon and its appearance",
+            vec![
+                with(20, "/MK <<", "/AP << /N 50 0 R >> /MK << /I 51 0 R"),
+                added(
+                    50,
+                    "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject \
+                     << /I 51 0 R >> >> /Length 5 >>\nstream\n/I Do\nendstream",
+                ),
+                added(51, &seal),
+            ],
+            Some(2),
+        ),
+        (
+            "a note",
+            note("/Subtype /Text /Contents (Paid)", vec![]),
+            Some(2),
+        ),
+        (
+            "a file attached",
+            note(
+                "/Subtype /FileAttachment /FS 51 0 R",
+                vec![
+                    added(51, "<< /Type /Filespec /F (a.txt) /EF << /F 52 0 R >> >>"),
+                    added(
+                        52,
+                        "<< /Type /EmbeddedFile /Length 4 >>\nstream\ntext\nendstream",
+                    ),
+                ],
+            ),
+            Some(2),
+        ),
+        (
+            "a sound",
+            note(
+                "/Subtype /Sound /Sound 51 0 R",
+                vec![added(
+                    51,
+                    "<< /Type /Sound /R 8000 /Length 4 >>\nstream\nbeep\nendstream",
+                )],
+            ),
+            Some(2),
+        ),
+        (
+            "a link with its action",
+            note("/Subtype /Link /A 51 0 R", vec![added(51, uri)]),
+            Some(2),
+        ),
+        (
+            "a link whose action opens the document too",
+            note(
+                "/Subtype /Link /A 51 0 R",
+                vec![
+                    added(51, uri),
+                    with(1, "/Pages", "/OpenAction 51 0 R /Pages"),
+                ],
+            ),
+            None,
+        ),
+        (
+            "a file of a note that is a layer",
+            note("/Subtype /Text /OC 51 0 R", vec![added(51, lock)]),
+            None,
+        ),
+        // A page takes its resources from the node above it (Table 31, §7.7.3.4).
+        (
+            "a font of the page tree's",
+            vec![
+                with(2, "/Count", "/Resources << /Font << /F 50 0 R >> >> /Count"),
+                added(50, "<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>"),
+            ],
+            None,
+        ),
+    ]
+}
+
+/// **The list written by hand**: the first level, counted from 0, that permits `kind` at `place`
+/// beside `honest`, and `None` for a change no level permits. `is_named` says whether the entry gives
+/// its number or holds it.
 #[expect(
     clippy::match_same_arms,
     reason = "each arm is a clause and says which; two that come to one level have two reasons"
 )]
-fn may_be_permitted(place: &str, kind: &str, honest: &str) -> Option<usize> {
+fn may_be_permitted(place: &str, kind: &str, is_named: bool, honest: &str) -> Option<usize> {
     match (place, kind) {
         // §7.7.1: what the catalog leads to by no way is in the file and not in the document. A page
         // is the exception, since a reader that finds no page in the tree looks for one (ADR 9957).
         ("nowhere", "a page") => None,
         ("nowhere", _) => Some(0),
+        // The widget's characteristics written again, though the icon they name is null.
+        ("the button's icon", "nothing") if is_named => Some(2),
         // §7.3.7: an entry whose value is null is an entry that is not there. In an array it is a
         // member, and a dictionary of null is an entry more, which only a store's update may write.
         (
@@ -402,19 +748,30 @@ fn may_be_permitted(place: &str, kind: &str, honest: &str) -> Option<usize> {
             | "the field's action"
             | "the note's action"
             | "the note's popup"
+            | "the note's file"
+            | "the note's sound"
+            | "the choice's value"
+            | "the choice's items"
+            | "the button's icon"
+            | "the page tree's inherited resources"
             | "the second signature's value"
-            | "the second signature's lock",
+            | "the second signature's lock"
+            | "the second signature's seed value",
             "nothing",
         ) => Some(0),
         // A trailer that states no information dictionary waits for Q2855.
         ("the trailer itself", "nothing") => Some(0),
         ("the catalog's extensions", "nothing") if honest == "a store" => Some(0),
+        // A store taken away waits for Q2855 too, as one that is emptied does.
+        ("the catalog's store", "nothing") => None,
         // §12.8.2.2.2 sets an update of the store apart at every level. What the store holds decides
         // how signatures are checked and nothing else, and one that is emptied waits for Q2855.
         ("object 11" | "object 12", "freed" | "nothing") => None,
         (
             "object 11"
             | "object 12"
+            | "object 11 without /Type"
+            | "object 11 without /Certs"
             | "the catalog's store"
             | "the store's certificates"
             | "the store's lists"
@@ -424,24 +781,136 @@ fn may_be_permitted(place: &str, kind: &str, honest: &str) -> Option<usize> {
         // The same clause, of a document timestamp; and Table 257's level 2, "signing".
         ("the second signature's value", "a timestamp") => Some(0),
         ("the second signature's value", "a signature") => Some(1),
-        // Level 2, "filling in forms": the appearance is what a program draws of the value, by a new
-        // stream or in the signed one's place where the value came with it. What it shows is not
-        // compared with the value, and the report says so (ADR 10385).
-        ("the field's appearance", _) => Some(1),
-        ("object 16", _) if honest == "a fill" => Some(1),
+        // Level 2, "filling in forms". A value is a name, a string, a stream of text or an array of
+        // strings (§12.7.5.2 to §12.7.5.4), and a dictionary is a signature field's alone.
+        ("the field's value" | "the choice's value", "words" | "content") => Some(1),
+        // The appearance is what a program draws of the value: a form XObject, or a dictionary of them
+        // by state (§12.5.5). What it shows is not compared with the value, and the report says so
+        // (ADR 10385).
+        ("the field's appearance", "nothing" | "empty" | "content" | "a form drawn")
+        | ("object 6 without /AP", _) => Some(1),
+        // Beside the level, what is written in the entry is the widget's own.
+        ("the field's appearance", _) if !is_named => Some(2),
+        ("object 16", "nothing" | "empty" | "content" | "a form drawn" | "freed" | "more")
+            if honest == "a fill" =>
+        {
+            Some(1)
+        }
+        // Table 31's `/Annots` holds "indirect references to all annotations associated with the page".
+        ("the page's annotations", "a note") if is_named => Some(2),
         // Level 3, "annotation creation, deletion, and modification": the note as another note, gone,
-        // or saying more; a note added to the page; and an annotation's own action and its popup.
+        // or saying more or less; and a note added to the page.
         ("object 7", "freed" | "a note" | "more")
-        | ("the page's annotations", "a note")
-        | ("the field's action" | "the note's action" | "the note's popup", _) => Some(2),
+        | (
+            "object 7 without /Type"
+            | "object 7 without /Subtype"
+            | "object 7 without /Contents"
+            | "object 7 without /Rect",
+            _,
+        ) => Some(2),
+        // The array names the note itself, which is no action, file or sound.
+        ("the note's action" | "the note's file" | "the note's sound", "an array") => None,
+        // What it names is what its entry holds (Tables 176, 183, 187, 188 and 192), and what is
+        // written in it is its own.
+        ("the field's action" | "the note's action", "an action")
+        | ("the note's popup", "a note")
+        | ("the note's file", "a file" | "words")
+        | ("the note's sound", "a sound")
+        | ("the button's icon", "a form drawn" | "content") => Some(2),
+        (
+            "the field's action" | "the note's action" | "the note's popup" | "the note's file"
+            | "the note's sound" | "the button's icon",
+            _,
+        ) if !is_named => Some(2),
+        // Where a widget is, whose page it says it is on, and how it is shown (Table 166).
+        (
+            "object 5 without /Rect"
+            | "object 6 without /Rect"
+            | "object 18 without /Rect"
+            | "object 19 without /Rect"
+            | "object 20 without /Rect"
+            | "object 5 without /F"
+            | "object 5 without /P"
+            | "object 6 without /F"
+            | "object 6 without /P"
+            | "object 18 without /F"
+            | "object 18 without /P"
+            | "object 19 without /F"
+            | "object 19 without /P"
+            | "object 20 without /F"
+            | "object 20 without /P"
+            | "object 20 without /MK",
+            _,
+        ) => Some(2),
         // The widget moved and filled in at once.
         ("object 6", "a filled field") => Some(2),
         _ => None,
     }
 }
 
-/// The table held against the list. A change on the list is permitted from its level on and from
-/// that of what is written beside it, never sooner; every other one is refused at every level.
+/// Whether `kind` at `place` is an update of the store or a document timestamp, and `None` where it is
+/// no change to the document at all.
+///
+/// Table 257 sets apart, at every level, updates "which include only the data necessary to add DSS's"
+/// or document timestamps. One that writes something else as well is not one, and is ranked by no
+/// level, whichever permits the rest.
+fn is_set_apart(place: &str, kind: &str, is_named: bool) -> Option<bool> {
+    match may_be_permitted(place, kind, is_named, "alone") {
+        Some(0) if place == "nowhere" => None,
+        None | Some(0) if kind == "nothing" && !place.starts_with("the store's") => None,
+        may => Some(may == Some(0)),
+    }
+}
+
+/// Why a change that [`may_be_permitted`] names is refused all the same: a comparison more careful than
+/// the clause asks, each with its reason.
+fn is_refused_with_care(
+    place: &str,
+    kind: &str,
+    is_named: bool,
+    honest: &str,
+) -> Option<&'static str> {
+    match (place, kind) {
+        // The signed revision's store is changed, and nothing names it any more to say what it is.
+        ("the catalog's store", _) if honest == "a store" => {
+            Some("a signed store is written again and then left for another")
+        }
+        (
+            "nowhere"
+            | "the button's icon"
+            | "the field's appearance"
+            | "the trailer's information",
+            _,
+        ) => None,
+        // §7.3.10 has a reference to a null object be null, so nothing was said. The object is new and
+        // named all the same, and no program that saves a permitted change writes one.
+        (_, "nothing") if is_named => Some("a new entry names a new null object"),
+        _ => None,
+    }
+}
+
+/// The [`shapes`] that `from` says are permitted from another level than theirs.
+fn wrong_shapes(from: &impl Fn(&[&Update], Written) -> Option<usize>) -> Vec<String> {
+    let mut wrong = Vec::new();
+    for (name, objects, level) in shapes() {
+        let update = Update {
+            written: objects.into_iter().collect(),
+            ..Update::default()
+        };
+        for written in [Written::Plainly, Written::InStreams] {
+            let found = from(&[&update], written);
+            if found != level {
+                wrong.push(format!("{name}, {written:?}: {found:?}, not {level:?}"));
+            }
+        }
+    }
+    wrong
+}
+
+/// The table held against the list. Every change is permitted from the level the list gives it and
+/// from that of what is written beside it, no sooner and no later; a change it does not have is refused
+/// at every level. The same holds where the honest change came in an update of its own before it, and
+/// where both are written in streams.
 #[test]
 fn every_change_is_permitted_or_reported() {
     let held = objects();
@@ -452,6 +921,8 @@ fn every_change_is_permitted_or_reported() {
         .into_iter()
         .next()
         .expect("the certification signature");
+    let from =
+        |updates: &[&Update], written| permitted_from(&signed, &certification, updates, written);
     // The control: what an honest program writes is permitted, from the level Table 257 states.
     let honest: Vec<(&str, Update, usize)> = beside()
         .into_iter()
@@ -460,16 +931,19 @@ fn every_change_is_permitted_or_reported() {
         .collect();
     for (case, update, level) in &honest {
         if *case != "alone" {
-            let from = permitted_from(&signed, &certification, update);
-            assert_eq!(from, Some(*level), "{case}");
+            for written in [Written::Plainly, Written::InStreams] {
+                assert_eq!(from(&[update], written), Some(*level), "{case} {written:?}");
+            }
         }
     }
+    let mut wrong = wrong_shapes(&from);
     let mut asked = 0_usize;
     let mut permitted = BTreeMap::new();
-    let mut wrong = Vec::new();
+    let mut held_with_care = BTreeSet::new();
     for Change {
         place,
         kind,
+        is_named,
         update,
     } in changes()
     {
@@ -484,19 +958,54 @@ fn every_change_is_permitted_or_reported() {
             }
             let mut both = update.clone();
             both.written.extend(honest.written.clone());
-            asked = asked.saturating_add(1);
-            let Some(from) = permitted_from(&signed, &certification, &both) else {
-                continue;
-            };
-            let may = may_be_permitted(&place, kind, case);
-            if may.is_none_or(|may| from < may.max(*level)) {
-                wrong.push(format!("{place}: {kind}, {case}: {from}, not {may:?}"));
+            let mut ways = vec![("together", from(&[&both], Written::Plainly))];
+            match *case {
+                "alone" => ways.push(("in streams", from(&[&both], Written::InStreams))),
+                "a fill" | "a store" => {
+                    ways.push(("after it", from(&[honest, &update], Written::Plainly)));
+                }
+                _ => {}
             }
-            *permitted.entry(from).or_insert(0_usize) += 1;
+            let care = is_refused_with_care(&place, kind, is_named, case);
+            for (way, found) in ways {
+                // What an earlier update's store declared for itself, it did not declare for this one.
+                let beside = match (*case, way) {
+                    ("a store", "after it") => "alone",
+                    _ => *case,
+                };
+                let may =
+                    may_be_permitted(&place, kind, is_named, beside).map(|may| may.max(*level));
+                asked = asked.saturating_add(1);
+                // An object freed is in no update's list of what it wrote, and is ranked for itself.
+                let is_mixed = way != "after it"
+                    && *case != "alone"
+                    && kind != "freed"
+                    && is_set_apart(&place, kind, is_named)
+                        .is_some_and(|apart| apart != (*case == "a store"));
+                let expected = if care.is_some() || is_mixed {
+                    None
+                } else {
+                    may
+                };
+                if found != expected {
+                    wrong.push(format!(
+                        "{place}: {kind} (named: {is_named}), {case} {way}: {found:?}, not {expected:?}"
+                    ));
+                }
+                *permitted.entry(found).or_insert(0_usize) += 1;
+            }
+            if may_be_permitted(&place, kind, is_named, case).is_some()
+                && let Some(why) = care
+            {
+                held_with_care.insert(why);
+            }
         }
     }
-    assert!(wrong.is_empty(), "{wrong:#?}");
+    // On one line, since there may be a thousand.
+    assert!(wrong.is_empty(), "{}: {}", wrong.len(), wrong.join("; "));
     // The table has every place, and its list is met at each level.
-    assert!(asked > 6000, "{asked}");
-    assert_eq!(permitted.len(), LEVELS.len(), "{permitted:?}");
+    assert!(asked > 12_000, "{asked}");
+    assert_eq!(permitted.len(), LEVELS.len() + 1, "{permitted:?}");
+    // A reason that no change meets any more is taken off the second list.
+    assert_eq!(held_with_care.len(), 2, "{held_with_care:?}");
 }

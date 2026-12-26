@@ -979,15 +979,16 @@ fn signatures(
     let permissions = pdf_signature::signature::permissions(document);
     // Every revision's `/UR3`, read once: a usage rights signature an update dropped from `/Perms`
     // is still the signer's (ADR 4063).
-    let usage_rights = pdf_signature::signature::usage_rights_signatures(document);
     let earlier = pdf_signature::signature::earlier_signatures(document);
+    let usage_rights = every_usage_rights_signature(&earlier, document);
     let signatures = signatures_with(&permissions, &usage_rights, &earlier, document);
     // Those of an earlier revision alone stand last.
     let named = signatures.len().saturating_sub(earlier.signatures.len());
     if earlier.cut {
         notes.push(
-            "this file's earlier revisions (§7.5.6) name more fields and signatures than this \
-             program walks, so a signature a later revision took out may be missing from this report"
+            "this file holds more earlier revisions (§7.5.6), or more fields and signatures in them, \
+             than this program walks, so a signature a later revision took out may be missing from \
+             this report"
                 .to_owned(),
         );
     }
@@ -1677,9 +1678,27 @@ pub(crate) fn every_signature(
     permissions: &pdf_signature::signature::Permissions,
     document: &Document,
 ) -> Vec<pdf_signature::signature::Signature> {
-    let usage_rights = pdf_signature::signature::usage_rights_signatures(document);
     let earlier = pdf_signature::signature::earlier_signatures(document);
+    let usage_rights = every_usage_rights_signature(&earlier, document);
     signatures_with(permissions, &usage_rights, &earlier, document)
+}
+
+/// Every revision's `/UR3` signature: those the cross-reference chain leads to, then those of `earlier`
+/// revisions it does not.
+fn every_usage_rights_signature(
+    earlier: &pdf_signature::signature::EarlierSignatures,
+    document: &Document,
+) -> Vec<pdf_signature::signature::Signature> {
+    let mut found = pdf_signature::signature::usage_rights_signatures(document);
+    for hidden in &earlier.usage_rights {
+        if !found
+            .iter()
+            .any(|kept| kept.is_the_same_signature_as(hidden))
+        {
+            found.push(hidden.clone());
+        }
+    }
+    found
 }
 
 /// [`every_signature`], with what the earlier revisions name already read.
@@ -3351,6 +3370,20 @@ fn admitted_besides(comparison: &pdf_signature::revision::Comparison) -> String 
              which the table does not name and this program admits, as nothing shows it",
         );
     }
+    if comparison.brings_an_action() {
+        said.push_str(
+            ". An annotation among them has an action (§12.6) that came with an update: the table \
+             permits the annotation and says nothing of what the action does when a person uses it, \
+             or when the page it is on is opened (Table 197)",
+        );
+    }
+    if comparison.shows_another_state() {
+        said.push_str(
+            ". A check box or a radio button among them now shows another state than its field's value \
+             names, where the standard has the two be one (§12.7.5.2): the page shows one answer and \
+             the form holds another",
+        );
+    }
     said
 }
 
@@ -3457,8 +3490,8 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::OutsideTheDocument => "objects nothing in the document leads to (§7.7.1)",
         Kind::FieldFilledIn => "a form field filled in",
         Kind::FieldDrawnAgain => {
-            "a form field drawn again with the value it had, and whether it shows that value is not \
-             asked here"
+            "a form field drawn again with the value it had, and whether it shows that value is asked \
+             of check boxes and radio buttons alone"
         }
         Kind::Signing => "a signature applied",
         Kind::SignatureUndone => "a signature taken away or changed",
@@ -3474,6 +3507,11 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         }
         Kind::ExtensionDeclared => {
             "the document's catalog, declaring a developer extension beside that material (§7.12)"
+        }
+        Kind::DeclarationNotFollowed => {
+            "the document's catalog, declaring a developer extension (§7.12) whose update this \
+             program stopped looking for: it goes back through a bounded number of earlier states, \
+             and found nothing for or against the declaration"
         }
         Kind::ModificationDate => {
             "objects that say when the document was last changed, and otherwise what was said before \
@@ -5374,6 +5412,30 @@ mod tests {
         bytes.extend_from_slice(out.as_bytes());
     }
 
+    /// Appends an update that writes `objects`, numbered from 1, under a trailer that names no earlier
+    /// section and states `more`.
+    fn append_whole(bytes: &mut Vec<u8>, objects: &[&str], more: &str) {
+        use std::fmt::Write as _;
+        let mut out = String::new();
+        let mut table = String::from("0000000000 65535 f \n");
+        for (number, body) in (1_u32..).zip(objects) {
+            let _ = writeln!(
+                table,
+                "{:010} 00000 n ",
+                bytes.len().saturating_add(out.len())
+            );
+            let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+        }
+        let xref_at = bytes.len().saturating_add(out.len());
+        let size = objects.len().saturating_add(1);
+        let _ = write!(
+            out,
+            "xref\n0 {size}\n{table}trailer\n<< /Size {size} /Root 1 0 R {more} >>\n\
+             startxref\n{xref_at}\n%%EOF\n"
+        );
+        bytes.extend_from_slice(out.as_bytes());
+    }
+
     /// The page of [`signed_document`] after an update that put [`ANNOTATION`], object 6, on it.
     const ANNOTATED_PAGE: &str =
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>";
@@ -5637,6 +5699,32 @@ mod tests {
         );
         let permissions = pdf_signature::signature::permissions(&document);
         assert_eq!(super::every_signature(&permissions, &document).len(), 1);
+
+        // An update that states every object itself and leads back to nothing (§7.5.6 asks its
+        // trailer for `/Prev`): the signed revision is in the file all the same.
+        let unlinked = |last: &str| {
+            let mut bytes = signed_document(catalog, signature);
+            append_whole(
+                &mut bytes,
+                &[
+                    "<< /Type /Catalog /Pages 2 0 R >>",
+                    "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>",
+                ],
+                last,
+            );
+            let document = Document::open(bytes).expect("a file read without its first revision");
+            about(&document, &crate::TrustPolicy::default())
+                .notes
+                .join("\n")
+        };
+        for last in ["", "/Prev 9999999"] {
+            let said = unlinked(last);
+            assert!(
+                said.contains("a later revision took that signature out of the document"),
+                "{last}: {said}"
+            );
+        }
 
         // One the current file names is said once and not as taken out.
         let said = about(&certified, &crate::TrustPolicy::default())

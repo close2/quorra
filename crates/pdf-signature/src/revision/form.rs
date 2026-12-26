@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
+use super::part::WHAT_IS_ACTED_ON;
 use super::{MAX_FIELD_ANCESTRY, field_type, named_in, same_value, steps};
 
 /// How many fields and widgets of one revision's interactive form are walked.
@@ -501,6 +502,9 @@ enum Within {
     Field,
     /// An appearance, whose keys are names the file chose.
     Appearance,
+    /// The actions of a field or a widget by what triggers them (Tables 197 and 199), whose keys are
+    /// the triggers.
+    Triggers,
     /// An action the field runs (Tables 191, 197 and 199).
     Action,
 }
@@ -513,24 +517,6 @@ struct Led {
     /// What the reference stands in.
     within: Within,
 }
-
-/// The entries of an action that say what it acts on: a destination, another annotation or field, a
-/// layer, an article, a page (Tables 202 to 222, 239 and 241).
-const WHAT_IS_ACTED_ON: [&str; 13] = [
-    "D",
-    "SD",
-    "SE",
-    "B",
-    "T",
-    "TA",
-    "AN",
-    "Annotation",
-    "Fields",
-    "State",
-    "Dest",
-    "P",
-    "Parent",
-];
 
 /// What a field, or a part of one, refers to.
 ///
@@ -555,7 +541,10 @@ fn leads_to(object: &Object, within: Within, out: &mut Vec<Led>) {
                         Within::Field,
                         b"Parent" | b"P" | b"Kids" | b"Dest" | b"Popup" | b"IRT" | b"Data" | b"Pg",
                     ) => {}
-                    (Within::Field, b"A" | b"AA") => leads_to(value, Within::Action, out),
+                    (Within::Field, b"AA") => leads_to(value, Within::Triggers, out),
+                    (Within::Field, b"A") | (Within::Triggers, _) => {
+                        leads_to(value, Within::Action, out);
+                    }
                     (Within::Field, b"AP") => leads_to(value, Within::Appearance, out),
                     (Within::Action, key) if named_in(&WHAT_IS_ACTED_ON, key) => {}
                     _ => leads_to(value, within, out),
@@ -565,7 +554,7 @@ fn leads_to(object: &Object, within: Within, out: &mut Vec<Led>) {
         Object::Stream(stream) => {
             // A script's stream is the action's, and any other is drawn.
             let within = match within {
-                Within::Action => Within::Action,
+                Within::Action | Within::Triggers => Within::Action,
                 Within::Field | Within::Appearance => Within::Appearance,
             };
             for (_, value) in stream.dict.iter() {
