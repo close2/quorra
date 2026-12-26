@@ -786,3 +786,31 @@ fn a_date_of_a_packet_is_a_date_and_nothing_more() {
         );
     }
 }
+
+/// **A catalog written in the trailer itself is a change of its own**, whatever else of the trailer
+/// moved. Table 15 has `/Root` "shall be an indirect reference", and a reader that follows a
+/// dictionary there all the same shows what it says: here, an action run at opening. The date the
+/// same trailer brings is admitted and the catalog is not.
+#[test]
+fn a_catalog_written_in_the_trailer_is_not_hidden_by_the_date_beside_it() {
+    let dated = then(signed(), &[(7, information("D:20260202101500Z", ""))], 7);
+    let direct = format!(
+        "/Root {}",
+        catalog("/OpenAction << /S /URI /URI (https://example.com) >>")
+    );
+    says_more("a direct catalog", with_the_last_root(&dated, &direct));
+    // Under another number for the information dictionary, so that `/Info` itself moved.
+    let moved = then(signed(), &[(10, information("D:20260202101500Z", ""))], 10);
+    only_dates("the date alone", moved.clone());
+    says_more("both entries moved", with_the_last_root(&moved, &direct));
+}
+
+/// `bytes` with the `/Root 1 0 R` of its last trailer replaced by `root`.
+fn with_the_last_root(bytes: &[u8], root: &str) -> Vec<u8> {
+    const ROOT: &[u8] = b"/Root 1 0 R";
+    let at = bytes
+        .windows(ROOT.len())
+        .rposition(|window| window == ROOT)
+        .expect("a trailer that names the catalog");
+    [&bytes[..at], root.as_bytes(), &bytes[at + ROOT.len()..]].concat()
+}

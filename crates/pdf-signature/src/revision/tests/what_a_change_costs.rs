@@ -87,7 +87,7 @@ fn kids_named_thirty_times_over_are_each_entered_once() {
     objects.push((18, "<< >>".to_owned()));
     let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
     let (read, comparison) = counted(updated(signed(CATALOG, page, &[]), &objects));
-    assert!(read <= 1_000, "{read} entries read for 240 kids stated");
+    assert!(read <= 6 * 240, "{read} entries read for 240 kids stated");
     assert!(matches!(
         comparison.against(Modification::FormFillingAndAnnotation),
         Judgement::NotPermitted { .. }

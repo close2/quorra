@@ -1390,3 +1390,26 @@ fn a_widget_that_names_a_locked_field_from_beside_the_form_is_that_field() {
         }
     }
 }
+
+/// **A widget on a page whose field the form does not hold is no signature applied.** §12.7.5.5 has
+/// a signature "be the value of a signature field", and Table 224's `/Fields` is where the
+/// document's fields are found: what stands outside it shows a seal that no list of the document's
+/// signatures names, over a value nobody was asked to check.
+#[test]
+fn a_signature_the_form_does_not_hold_is_not_signing() {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>";
+    let field = "<< /FT /Sig /T (Approval) /Subtype /Widget /Rect [0 0 5 5] /AP << /N 7 0 R >> \
+                 /V 8 0 R >>";
+    let form = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>";
+    for value in [SECOND_VALUE, TIMESTAMP] {
+        let objects = [(3, page), (6, field), (7, APPEARANCE), (8, value)];
+        let unlisted = after(signed_file(&[]), &objects);
+        for level in LEVELS {
+            refused(&unlisted, level);
+        }
+        let mut listed = objects.to_vec();
+        listed.push((1, form));
+        permitted(&after(signed_file(&[]), &listed), Modification::FormFilling);
+    }
+}

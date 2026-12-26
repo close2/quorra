@@ -126,3 +126,65 @@ fn a_count_that_does_not_grow_by_the_pages_added_is_a_change_of_its_own() {
         refused(&with(count), Modification::FormFilling);
     }
 }
+
+/// **A page written in `/Kids` itself is a page all the same.** Table 30 has the array be of
+/// "indirect references to the immediate children of this node", and a reader that shows a
+/// dictionary standing there shows a page nobody compared with any template.
+#[test]
+fn a_page_written_in_the_node_itself_is_not_an_instantiated_one() {
+    let direct = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [<< /Type /Annot \
+                  /Subtype /FreeText /Rect [0 0 9 9] /DA (/F0 9 Tf) /Contents (Paid) >>] >>";
+    let added = page(2, "7 0 R");
+    let with = |count: u32, kids: &str| {
+        let node = format!("<< /Type /Pages /Count {count} /Kids [{kids}] >>");
+        after(
+            signed_over("7 0 R", &[TEMPLATE_CONTENT]),
+            &[(2, &node), (9, &added)],
+        )
+    };
+    permitted(&with(2, "3 0 R 9 0 R"), Modification::FormFilling);
+    for count in [2, 3] {
+        for kids in [
+            format!("{direct} 3 0 R 9 0 R"),
+            format!("3 0 R 9 0 R {direct}"),
+            "3 0 R 9 0 R null".to_owned(),
+        ] {
+            let comparison = with(count, &kids);
+            refused(&comparison, Modification::FormFilling);
+            refused(&comparison, Modification::FormFillingAndAnnotation);
+        }
+    }
+}
+
+/// A node that held such a page when it was signed holds it still, and one that says something else
+/// has changed.
+#[test]
+fn a_page_the_signed_node_wrote_itself_is_compared_by_what_it_says() {
+    let direct = |shown: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents {shown} >>")
+    };
+    let added = page(2, "7 0 R");
+    let with = |count: u32, kids: &str| {
+        let bytes = signed_file_over(
+            CATALOG_WITH_A_TEMPLATE,
+            &format!(
+                "<< /Type /Pages /Count 2 /Kids [3 0 R {}] >>",
+                direct("8 0 R")
+            ),
+            SIGNATURE,
+            &[TEMPLATE, TEMPLATE_CONTENT, &stream("1 1 9 9 re f", "")],
+        );
+        let node = format!("<< /Type /Pages /Count {count} /Kids [{kids}] >>");
+        after(bytes, &[(2, &node), (9, &added)])
+    };
+    let (same, other) = (direct("8 0 R"), direct("7 0 R"));
+    permitted(
+        &with(3, &format!("3 0 R {same} 9 0 R")),
+        Modification::FormFilling,
+    );
+    refused(
+        &with(3, &format!("3 0 R {other} 9 0 R")),
+        Modification::FormFilling,
+    );
+    refused(&with(3, "3 0 R 9 0 R"), Modification::FormFilling);
+}

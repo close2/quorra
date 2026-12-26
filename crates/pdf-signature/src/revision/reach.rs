@@ -233,7 +233,7 @@ enum Through {
 /// Where the standard spells another table's entry with the same key, the dictionary decides: a
 /// target dictionary's `/T` (Table 205) is another target and a bead's (Table 163) is its thread,
 /// a 3D stream's `/AN` is an animation style and a 3D annotation's `/3DA` an activation (ADR 9949).
-fn names_an_annotation(dict: &Dictionary, key: &[u8]) -> bool {
+pub(super) fn names_an_annotation(dict: &Dictionary, key: &[u8]) -> bool {
     let states = |entry: &str, value: &str| name(dict, entry).as_deref() == Some(value);
     match key {
         b"Popup" | b"IRT" | b"StmOwn" | b"Obj" | b"Annotation" | b"TA" | b"CO" | b"Data"

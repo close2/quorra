@@ -5,12 +5,10 @@
 //! the same update. The declaration shows nothing and does nothing, and the owner admits it in such
 //! an update where it gains entries and loses none (`doc/questions/A2772`, ADR 10343).
 
-use std::collections::BTreeMap;
-
 use pdf_syntax::{Dictionary, Document, Object};
 
 use super::{
-    Evidence, Kind, named_in, open_prefix, restated, same_value, steps, update_of,
+    Claims, Evidence, Kind, named_in, open_prefix, restated, same_value, steps, update_of,
     validation_material,
 };
 use crate::signature::revision_end;
@@ -80,27 +78,23 @@ fn stated(document: &Document) -> Option<Object> {
 }
 
 /// The validation material the update whose section stands at `update` wrote and no later one did, by
-/// the objects `kinds` has named so far: the store's and a timestamp's are named before any
+/// the objects `claims` has placed so far: the store's and a timestamp's are named before any
 /// container is.
 fn material_of<'k>(
     evidence: &'k Evidence<'_>,
     update: usize,
-    kinds: &'k BTreeMap<u32, Kind>,
+    claims: &'k Claims,
 ) -> impl Iterator<Item = u32> + 'k {
-    kinds
-        .iter()
-        .filter(|&(_, &kind)| kind == Kind::ValidationMaterial)
-        .map(|(&number, _)| number)
+    claims
+        .objects()
+        .filter(|(_, claim)| claim.kind == Kind::ValidationMaterial)
+        .map(|(number, _)| number)
         .filter(move |&number| update_of(evidence.current, number, evidence.tables) == Some(update))
 }
 
 /// Whether the update whose section stands at `update` wrote validation material.
-pub(super) fn validates(
-    evidence: &Evidence<'_>,
-    update: usize,
-    kinds: &BTreeMap<u32, Kind>,
-) -> bool {
-    material_of(evidence, update, kinds).next().is_some()
+pub(super) fn validates(evidence: &Evidence<'_>, update: usize, claims: &Claims) -> bool {
+    material_of(evidence, update, claims).next().is_some()
 }
 
 /// Whether every extension the current catalog declares and the signed one did not came in an update
@@ -115,11 +109,7 @@ pub(super) fn validates(
 /// What an earlier update's store was made of may since have been replaced by a later one's, so it
 /// is asked of the state that update left. A store the update wrote again as it stood is nothing it
 /// added.
-pub(super) fn with_material(
-    evidence: &Evidence<'_>,
-    kinds: &BTreeMap<u32, Kind>,
-    alone: bool,
-) -> bool {
+pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: bool) -> bool {
     let at_first = stated(evidence.signed);
     let mut earlier: Option<Document> = None;
     for _ in 0..STATES {
@@ -158,7 +148,7 @@ pub(super) fn with_material(
                         &state.get(state.defined_id(number)),
                     )
             };
-            let adds_material = material_of(evidence, own, kinds).any(|number| is_added(&number))
+            let adds_material = material_of(evidence, own, claims).any(|number| is_added(&number))
                 || validation_material(state).iter().any(is_added);
             if !only_gains(then.as_ref(), now.as_ref()) || !adds_material || is_the_last && !alone {
                 return false;

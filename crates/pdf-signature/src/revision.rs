@@ -50,6 +50,7 @@
 //! ADRs 1043 and 1049.
 
 mod allowance;
+mod claim;
 mod dates;
 mod declared;
 mod defaults;
@@ -67,6 +68,7 @@ use pdf_syntax::xref::{self, Location, XrefTable};
 use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
 
 use allowance::Allowance;
+use claim::{Claim, Claims, Stands, Subject};
 use dates::Dates;
 use defaults::{Defaults, Effect};
 use form::Form;
@@ -123,6 +125,8 @@ pub struct Comparison {
     inherited: BTreeSet<u32>,
     /// The changed objects that are data added for a store or for a timestamp nobody sees.
     material: BTreeSet<u32>,
+    /// Whether the catalog was admitted declaring a developer extension it did not declare.
+    declares: bool,
     /// The entries of the form itself that moved, and the fields that rest on them.
     defaults: Defaults,
     /// The signature, as the revision it signed states it.
@@ -220,10 +224,12 @@ pub enum NotComparable {
     NotReadOneWay,
 }
 
-/// Object numbers, named up to `MAX_NAMED` of them and counted in full.
+/// Object numbers, named up to `MAX_NAMED` of them and counted in full, with the entries of the
+/// trailer that changed as they did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Objects {
     named: Vec<u32>,
+    in_the_trailer: Vec<&'static str>,
     count: u64,
 }
 
@@ -234,10 +240,17 @@ impl Objects {
         self.count
     }
 
-    /// The first `MAX_NAMED` of them, ascending.
+    /// The numbers of the first `MAX_NAMED` objects among them, ascending.
     #[must_use]
     pub fn named(&self) -> &[u32] {
         &self.named
+    }
+
+    /// The entries of the trailer among them, each counted as one: `Root`, `Info` or `Encrypt`
+    /// (Table 15). What is written in the trailer itself has no object number to be named by.
+    #[must_use]
+    pub fn in_the_trailer(&self) -> &[&'static str] {
+        &self.in_the_trailer
     }
 
     /// Whether there are none.
@@ -249,6 +262,7 @@ impl Objects {
     /// Folds another set in, keeping the count exact and the naming bounded.
     fn absorb(&mut self, other: &Self) {
         self.count = self.count.saturating_add(other.count);
+        self.in_the_trailer.extend(&other.in_the_trailer);
         for &number in &other.named {
             if self.named.len() < MAX_NAMED {
                 self.named.push(number);
@@ -259,6 +273,13 @@ impl Objects {
     /// Puts the names back in ascending order after a fold across several kinds.
     fn sort_named(&mut self) {
         self.named.sort_unstable();
+        self.in_the_trailer.sort_unstable();
+    }
+
+    /// Records an entry of the trailer.
+    fn push_entry(&mut self, entry: &'static str) {
+        self.count = self.count.saturating_add(1);
+        self.in_the_trailer.push(entry);
     }
 
     /// Records one, keeping the count exact and the naming bounded.
@@ -1098,6 +1119,7 @@ impl Comparison {
             inherited,
             defaults,
             material: classified.material,
+            declares: classified.declares,
             signed,
             end,
             updates_after,
@@ -1231,6 +1253,14 @@ impl Comparison {
                 (kind, objects)
             })
             .collect()
+    }
+
+    /// Whether the updates declare a developer extension in the catalog beside validation material
+    /// and this comparison admits it (§7.12, [`Kind::ExtensionDeclared`]), whichever kind the catalog
+    /// has for what else was written there.
+    #[must_use]
+    pub fn declares_an_extension(&self) -> bool {
+        self.declares
     }
 
     /// §12.8.2.3's second step: which changes the rights a `UR` signature grants do not permit.
@@ -1565,7 +1595,9 @@ fn compare(
     let before = signed.xref();
     let after = current.xref();
     let mut changes = Changes {
-        catalog_moved: !same_reference(before.trailer().get("Root"), after.trailer().get("Root")),
+        // By what is written there: a catalog that is no object of its own has no other place to
+        // be compared in.
+        catalog_moved: !same_value(before.trailer().get("Root"), after.trailer().get("Root")),
         trailer_moved: trailer_moved(signed, current),
         ..Changes::default()
     };
@@ -1651,20 +1683,6 @@ fn trailer_moved(signed: &Document, current: &Document) -> Vec<&'static str> {
         .collect()
 }
 
-/// Whether two trailer entries name the same object.
-///
-/// Compared as references rather than as resolved dictionaries. Table 15 makes `/Root`
-/// "( Required; shall be an indirect reference ) The catalog dictionary for the PDF file", so what
-/// this asks is whether the *entry* moved; a catalog whose own contents changed is a redefined
-/// object and is counted as one.
-fn same_reference(before: Option<&Object>, after: Option<&Object>) -> bool {
-    match (before, after) {
-        (Some(Object::Reference(before)), Some(Object::Reference(after))) => before == after,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 /// Which of [`Changes`]'s buckets an object landed in, which decides where it is read from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Bucket {
@@ -1688,6 +1706,8 @@ struct Classified {
     changed: BTreeSet<u32>,
     /// Those of them that are [`Kind::ValidationMaterial`].
     material: BTreeSet<u32>,
+    /// Whether the catalog declares a developer extension more, and was admitted with it.
+    declares: bool,
     /// [`Reached::of_the_form`].
     of_the_form: BTreeSet<u32>,
     /// [`Reached::written_in_a_page`].
@@ -1849,6 +1869,26 @@ impl<'a> Evidence<'a> {
     fn is_a_page(&self, number: u32) -> bool {
         self.ways(number)
             .is_some_and(|ways| ways.in_the_tree && ways.is_no_resource())
+    }
+
+    /// Whether changed object `number` is the array of a page's annotations and nothing else.
+    fn lists_annotations(&self, number: u32) -> bool {
+        match self.ways(number) {
+            Some(ways) => ways.annots && !ways.fields,
+            None => self
+                .holder_of_a_new_array(number)
+                .is_some_and(|holder| self.is_a_page(holder)),
+        }
+    }
+
+    /// Whether changed object `number` is the array of the form's fields and nothing else.
+    fn lists_fields(&self, number: u32) -> bool {
+        match self.ways(number) {
+            Some(ways) => ways.fields && !ways.annots,
+            None => self
+                .holder_of_a_new_array(number)
+                .is_some_and(|holder| !self.is_a_page(holder)),
+        }
     }
 
     /// Whether changed object `number` is a stream an update is written in, whatever else it is: a
@@ -2046,18 +2086,15 @@ fn classify(
     tables: &BTreeSet<usize>,
 ) -> Option<Classified> {
     let evidence = Evidence::of(signed, current, touched, tables)?;
-    let mut kinds: BTreeMap<u32, Kind> = BTreeMap::new();
-    // The second vocabulary, kept per object beside the first for the reason in this function's
-    // own comment; an appearance stream takes its owner's entry, so this is filled in two passes
-    // exactly as `kinds` is.
-    let mut exercises: BTreeMap<u32, Exercise> = BTreeMap::new();
+    let mut claims = differences(current, touched, changes);
     let mut of_a_field = Claimed::default();
     let mut of_an_annotation = Claimed::default();
     let mut of_a_template = Claimed::default();
     let mut of_a_timestamp = Claimed::default();
 
     for &(number, bucket) in touched {
-        let (kind, exercise) = evidence.classify_one(number, bucket);
+        let claim = evidence.classify_one(number, bucket);
+        let exercise = claim.exercise;
         let held = if bucket == Bucket::Removed {
             signed
         } else {
@@ -2067,7 +2104,7 @@ fn classify(
             // What claimed an appearance stream was itself seen to do is what the stream is part
             // of: filling a field in writes an appearance beside it (Table 166), so the stream
             // needs the same right rather than one of its own.
-            match kind {
+            match claim.kind {
                 Kind::FieldFilledIn | Kind::Signing => {
                     of_a_field.show(number, exercise, bucket, &dict);
                 }
@@ -2088,85 +2125,112 @@ fn classify(
                 _ => {}
             }
         }
-        kinds.insert(number, kind);
-        exercises.insert(number, exercise);
+        claims.place_object(number, claim);
     }
 
     raise_what_was_claimed(
         &evidence,
         [of_a_field, of_an_annotation, of_a_template, of_a_timestamp],
-        &mut kinds,
-        &mut exercises,
+        &mut claims,
     );
-    extend_instantiations(&evidence, &mut kinds, &mut exercises);
-    let set_apart = extend_containers(&evidence, &mut kinds, &mut exercises);
+    extend_instantiations(&evidence, &mut claims);
+    let Containers {
+        set_apart,
+        declares,
+    } = extend_containers(&evidence, &mut claims);
+    claims.take_back(&evidence);
 
-    if changes.catalog_moved {
-        // The object the *current* trailer points at, which is what a reader now opens. A direct
-        // `/Root` names no object at all, and 0 is the free list's head and can be no catalog, so
-        // it stands for "the trailer said it" without pretending to be an object number.
-        let root = match current.xref().trailer().get("Root") {
-            Some(Object::Reference(id)) => id.number,
-            _ => 0,
-        };
-        // An update may both add the new catalog and point at it, in which case this replaces
-        // the object's own classification rather than standing beside it — and replacing it is
-        // the conservative direction, because no level ranks a replaced catalog as permitted.
-        kinds.insert(root, Kind::CatalogReplaced);
-        // Table 258 names no right for replacing the whole document's catalog, and reading one of
-        // its arrays as covering it would be the lenient default this module refuses.
-        exercises.insert(root, Exercise::Unrecognised);
-    }
-    if !changes.trailer_moved.is_empty() {
-        // Named by the free list's head, as a catalog no object number names is.
-        let is_dated = evidence.dates.information && changes.trailer_moved == ["Info"];
-        let kind = if is_dated {
-            Kind::ModificationDate
-        } else {
-            Kind::Unclassified
-        };
-        kinds.insert(0, kind);
-        exercises.insert(0, Exercise::Unrecognised);
-    }
+    place_the_trailer(&evidence, changes, &mut claims);
 
-    let dispositions = dispositions(current, &kinds, &set_apart, tables);
-    let ranked: BTreeMap<u32, (Kind, Disposition)> = kinds
-        .iter()
-        .map(|(number, kind)| {
-            let disposition = update_of(current, *number, tables)
-                .and_then(|update| dispositions.get(&update).copied())
-                .unwrap_or(Disposition::Ordinary);
-            (*number, (*kind, disposition))
-        })
-        .collect();
+    let dispositions = dispositions(current, &claims, &set_apart, tables);
+    let disposed = |subject: Subject| match subject {
+        Subject::Object(number) => update_of(current, number, tables)
+            .and_then(|update| dispositions.get(&update).copied())
+            .unwrap_or(Disposition::Ordinary),
+        // A trailer says which objects the document starts from, and adds no store and no timestamp.
+        Subject::Trailer(_) => Disposition::Ordinary,
+    };
+    let of_kinds = |wanted: fn(Kind) -> bool| {
+        claims
+            .objects()
+            .filter(|(_, claim)| wanted(claim.kind))
+            .map(|(number, _)| number)
+            .collect()
+    };
     Some(Classified {
-        tally: tally_by(&ranked),
-        exercises: tally_by(&exercises),
-        changed: kinds
-            .iter()
-            .filter(|(_, kind)| !matches!(kind, Kind::OutsideTheDocument | Kind::RestatedUnchanged))
-            .map(|(number, _)| *number)
-            .collect(),
-        material: kinds
-            .iter()
-            .filter(|(_, kind)| matches!(kind, Kind::ValidationMaterial | Kind::ExtensionDeclared))
-            .map(|(number, _)| *number)
-            .collect(),
+        tally: tally_by(
+            claims
+                .iter()
+                .map(|(subject, claim)| (subject, (claim.kind, disposed(subject)))),
+        ),
+        exercises: tally_by(
+            claims
+                .iter()
+                .map(|(subject, claim)| (subject, claim.exercise)),
+        ),
+        changed: of_kinds(|kind| {
+            !matches!(kind, Kind::OutsideTheDocument | Kind::RestatedUnchanged)
+        }),
+        material: of_kinds(|kind| {
+            matches!(kind, Kind::ValidationMaterial | Kind::ExtensionDeclared)
+        }),
+        declares,
         written_in_a_page: evidence.reached.written_in_a_page,
         is_doubtful: evidence.reached.is_doubtful,
         of_the_form: evidence.reached.of_the_form,
     })
 }
 
+/// The object the trailer of `document` names as the catalog; `None` where the catalog is written in
+/// the trailer itself, which Table 15 does not allow and a reader may follow all the same.
+fn catalog_object(document: &Document) -> Option<u32> {
+    let root = document.trailer().get("Root")?.as_reference()?;
+    Some(root.number)
+}
+
+/// Every difference the comparison has to place: the changed objects and the changed entries of the
+/// trailer. A catalog that is another object is a difference of that object, which is what a reader
+/// now opens, whether or not an update wrote it.
+fn differences(current: &Document, touched: &[(u32, Bucket)], changes: &Changes) -> Claims {
+    let catalog = changes
+        .catalog_moved
+        .then(|| catalog_object(current).map_or(Subject::Trailer("Root"), Subject::Object));
+    Claims::on(
+        touched
+            .iter()
+            .map(|&(number, _)| Subject::Object(number))
+            .chain(changes.trailer_moved.iter().copied().map(Subject::Trailer))
+            .chain(catalog),
+    )
+}
+
+/// Places the entries of the trailer that moved, where they are something this comparison names.
+fn place_the_trailer(evidence: &Evidence<'_>, changes: &Changes, claims: &mut Claims) {
+    if changes.catalog_moved
+        && let Some(root) = catalog_object(evidence.current)
+    {
+        // An update may both add the new catalog and point at it, in which case this replaces
+        // the object's own classification rather than standing beside it — and replacing it is
+        // the conservative direction, because no level ranks a replaced catalog as permitted. Table
+        // 258 names no right for replacing the whole document's catalog either.
+        claims.place_object(
+            root,
+            Claim::refused(Kind::CatalogReplaced, Exercise::Unrecognised),
+        );
+    }
+    // The object `/Info` now names says a date and nothing else, so the entry says no more.
+    if evidence.dates.information {
+        claims.place(
+            Subject::Trailer("Info"),
+            Claim::judged(Kind::ModificationDate, Exercise::Unrecognised),
+        );
+    }
+}
+
 /// Raises each unclassified object that a filled field, an annotation, an instantiated page or a
 /// timestamp's unseen widget claimed as part of itself, `claimed` being the four in that order, and
 /// that nothing else of the signed revision reaches.
-fn raise_what_was_claimed(
-    evidence: &Evidence<'_>,
-    claimed: [Claimed; 4],
-    kinds: &mut BTreeMap<u32, Kind>,
-    exercises: &mut BTreeMap<u32, Exercise>,
-) {
+fn raise_what_was_claimed(evidence: &Evidence<'_>, claimed: [Claimed; 4], claims: &mut Claims) {
     let [
         mut of_a_field,
         mut of_an_annotation,
@@ -2193,45 +2257,49 @@ fn raise_what_was_claimed(
     let mut either = of_an_annotation.by.clone();
     either.extend(&of_a_field.by);
     let shown_by_others = |owners: &BTreeSet<u32>| evidence.reached.shown_by_others(owners);
-    let claims = [
+    let parts = [
         (
             &of_a_field,
             shown_by_others(&of_a_field.by),
             Kind::FieldAppearance,
+            Stands::Shown,
         ),
         (
             &of_an_annotation,
             shown_by_others(&either),
             Kind::AnnotationAppearance,
+            Stands::Shown,
         ),
         (
             &of_a_template,
             shown_by_others(&BTreeSet::new()),
             Kind::TemplateInstantiated,
+            Stands::AsContent,
         ),
         // Last, so that what anything else shows too is that.
         (
             &of_a_timestamp,
             shown_by_others(&of_a_timestamp.by),
             Kind::ValidationMaterial,
+            Stands::Shown,
         ),
     ];
-    for (number, kind) in kinds {
-        if *kind != Kind::Unclassified {
-            continue;
-        }
+    for number in claims.of_kind(Kind::Unclassified) {
         // An object something else of the signed revision reaches changed there as well, whatever
         // owns it now.
-        let owned = claims.iter().find(|(claimed, others, _)| {
-            claimed.objects.contains_key(number)
-                && !others.contains(number)
-                && evidence.ways(*number).is_none_or(Ways::only_appearances)
+        let owned = parts.iter().find(|(claimed, others, ..)| {
+            claimed.objects.contains_key(&number)
+                && !others.contains(&number)
+                && evidence.ways(number).is_none_or(Ways::only_appearances)
         });
-        if let Some((claimed, _, raised)) = owned {
-            *kind = *raised;
-            if let Some(Some(exercise)) = claimed.objects.get(number) {
-                exercises.insert(*number, *exercise);
-            }
+        if let Some((claimed, _, kind, stands)) = owned
+            && let Some(held) = claims.object(number)
+        {
+            let exercise = claimed.objects.get(&number).copied().flatten();
+            claims.place_object(
+                number,
+                Claim::standing(*kind, exercise.unwrap_or(held.exercise), *stands),
+            );
         }
     }
 }
@@ -2299,10 +2367,14 @@ impl Claimed {
 ///
 /// One function for both vocabularies, because the two differ in what they classify into and not
 /// in how a population of object numbers is counted.
-fn tally_by<K: Copy + Ord>(classified: &BTreeMap<u32, K>) -> BTreeMap<K, Objects> {
+fn tally_by<K: Copy + Ord>(classified: impl Iterator<Item = (Subject, K)>) -> BTreeMap<K, Objects> {
     let mut tally: BTreeMap<K, Objects> = BTreeMap::new();
-    for (number, key) in classified {
-        tally.entry(*key).or_default().push(*number);
+    for (subject, key) in classified {
+        let objects = tally.entry(key).or_default();
+        match subject {
+            Subject::Object(number) => objects.push(number),
+            Subject::Trailer(entry) => objects.push_entry(entry),
+        }
     }
     tally
 }
@@ -2314,27 +2386,18 @@ fn tally_by<K: Copy + Ord>(classified: &BTreeMap<u32, K>) -> BTreeMap<K, Objects
 /// operation puts a page into the tree, so the node that received it changed as part of the same
 /// instantiation — in both vocabularies, since Table 258 gives the operation `/Form`
 /// `SpawnTemplate` and Table 257 permits it at levels 2 and 3.
-fn extend_instantiations(
-    evidence: &Evidence<'_>,
-    kinds: &mut BTreeMap<u32, Kind>,
-    exercises: &mut BTreeMap<u32, Exercise>,
-) {
-    let instantiated: BTreeSet<u32> = kinds
-        .iter()
-        .filter(|(_, kind)| **kind == Kind::TemplateInstantiated)
-        .map(|(number, _)| *number)
-        .collect();
-    let extended: Vec<u32> = kinds
-        .iter()
-        .filter(|(number, kind)| {
-            **kind == Kind::Unclassified
-                && extended_by_instantiation(evidence, **number, &instantiated)
-        })
-        .map(|(number, _)| *number)
-        .collect();
-    for number in extended {
-        kinds.insert(number, Kind::TemplateInstantiated);
-        exercises.insert(number, Exercise::Did(Operation::PageTemplateSpawned));
+fn extend_instantiations(evidence: &Evidence<'_>, claims: &mut Claims) {
+    let instantiated = claims.of_kind(Kind::TemplateInstantiated);
+    for number in claims.of_kind(Kind::Unclassified) {
+        if extended_by_instantiation(evidence, number, &instantiated) {
+            claims.place_object(
+                number,
+                Claim::judged(
+                    Kind::TemplateInstantiated,
+                    Exercise::Did(Operation::PageTemplateSpawned),
+                ),
+            );
+        }
     }
 }
 
@@ -2357,23 +2420,23 @@ fn extend_instantiations(
 /// update added beside what this one did ([`extend_containers`]).
 fn dispositions(
     current: &Document,
-    kinds: &BTreeMap<u32, Kind>,
+    claims: &Claims,
     set_apart: &BTreeSet<u32>,
     tables: &BTreeSet<usize>,
 ) -> BTreeMap<usize, Disposition> {
     let mut seen: BTreeMap<usize, (bool, bool)> = BTreeMap::new();
-    for (number, kind) in kinds {
-        let Some(update) = update_of(current, *number, tables) else {
+    for (number, claim) in claims.objects() {
+        let Some(update) = update_of(current, number, tables) else {
             continue;
         };
         let entry = seen.entry(update).or_insert((false, false));
-        match kind {
+        match claim.kind {
             Kind::ValidationMaterial | Kind::ExtensionDeclared => entry.0 = true,
             Kind::CrossReferenceStream
             | Kind::ObjectStream
             | Kind::OutsideTheDocument
             | Kind::RestatedUnchanged => {}
-            _ if set_apart.contains(number) => {}
+            _ if set_apart.contains(&number) => {}
             _ => entry.1 = true,
         }
     }
@@ -2407,10 +2470,9 @@ impl Evidence<'_> {
     /// reader of each is a different clause: [`Kind`] is what Table 257's levels rank and
     /// [`Exercise`] what Table 258's rights do. Where they disagree the disagreement is
     /// deliberate and is named at the line that makes it.
-    fn classify_one(&self, number: u32, bucket: Bucket) -> (Kind, Exercise) {
-        const REFUSED: (Kind, Exercise) = (Kind::Unclassified, Exercise::Unrecognised);
+    fn classify_one(&self, number: u32, bucket: Bucket) -> Claim {
         if bucket == Bucket::Unplaceable {
-            return (Kind::Unplaceable, Exercise::Unrecognised);
+            return Claim::refused(Kind::Unplaceable, Exercise::Unrecognised);
         }
         let object = if bucket == Bucket::Removed {
             self.before(number)
@@ -2418,7 +2480,6 @@ impl Evidence<'_> {
             self.after(number)
         };
         let dict = dictionary_of(&object);
-        let ways = self.ways(number);
         let is_a_stream = matches!(object, Object::Stream(_));
         // What an update is written in, by what the current table does with it. Its own data may
         // be anything a page could draw, so it is only that where nothing names it (ADR 9961).
@@ -2426,10 +2487,10 @@ impl Evidence<'_> {
             if placement(self.current.xref(), number)
                 .is_some_and(|(offset, _)| self.sections.contains(&offset))
             {
-                return (Kind::CrossReferenceStream, Exercise::Nothing);
+                return Claim::judged(Kind::CrossReferenceStream, Exercise::Nothing);
             }
             if self.carriers.contains(&number) {
-                return (Kind::ObjectStream, Exercise::Nothing);
+                return Claim::judged(Kind::ObjectStream, Exercise::Nothing);
             }
         }
         // Where the tree yields no page, a reader looks for the objects that say they are one.
@@ -2439,11 +2500,11 @@ impl Evidence<'_> {
                 .as_ref()
                 .is_none_or(|dict| name(dict, "Type").as_deref() != Some("Page"))
         {
-            return (Kind::OutsideTheDocument, Exercise::Nothing);
+            return Claim::judged(Kind::OutsideTheDocument, Exercise::Nothing);
         }
         if self.dates.objects.contains(&number) {
             // Table 258 names no right for it.
-            return (Kind::ModificationDate, Exercise::Unrecognised);
+            return Claim::judged(Kind::ModificationDate, Exercise::Unrecognised);
         }
         // Asked before the object is asked to be a dictionary: an array of the store may be an
         // object of its own. One that reads as null is not data the store holds.
@@ -2456,16 +2517,23 @@ impl Evidence<'_> {
             // **The two tables part company here.** Table 257 carves a DSS or document-timestamp
             // update out of the question entirely; Table 258 states no such carve-out and names
             // no right that covers one, so the same object is disregarded there and refused here.
-            return (Kind::ValidationMaterial, Exercise::Unrecognised);
+            let stands = if self.timestamps.fields.contains(&number) {
+                Stands::InAList
+            } else if self.timestamps.values.contains(&number) {
+                Stands::AsAValue
+            } else {
+                Stands::Judged
+            };
+            return Claim::standing(Kind::ValidationMaterial, Exercise::Unrecognised, stands);
         }
         let Some(dict) = dict else {
             if bucket == Bucket::Redefined
                 && !self.is_out_of_reach(number)
                 && restated(&self.before(number), &object)
             {
-                return (Kind::RestatedUnchanged, Exercise::Nothing);
+                return Claim::judged(Kind::RestatedUnchanged, Exercise::Nothing);
             }
-            return REFUSED;
+            return Claim::NOT_PLACED;
         };
         // Neither a field, nor an annotation, nor a signature: §12.7.4.1, Table 166 and Table 255
         // each make those a dictionary and not a stream, and a page or what it draws with is one
@@ -2473,68 +2541,75 @@ impl Evidence<'_> {
         let is_the_pages = is_a_stream || self.is_drawn(number);
         match bucket {
             Bucket::Redefined => self.redefined(number, &object, &dict, is_the_pages),
-            Bucket::Added => {
-                // Only an *added* page can be an instantiation: §12.7.7's operation "add[s] the
-                // named page to the current document", and a page the signed revision already
-                // displayed was not added by anybody.
-                if ways.is_none() && self.instantiated(&dict) {
-                    // Table 258's `/Form` `SpawnTemplate`: "[p]ermits new pages to be
-                    // instantiated from named page templates", which is §12.7.7's operation by
-                    // its own name.
-                    return (
-                        Kind::TemplateInstantiated,
-                        Exercise::Did(Operation::PageTemplateSpawned),
-                    );
-                }
-                if is_the_pages || self.was_awaited(number) {
-                    return REFUSED;
-                }
-                if self.signatures.is_a_new_value(number, &dict) {
-                    return if self.may_be_a_value(number) {
-                        SIGNED
-                    } else {
-                        REFUSED
-                    };
-                }
-                // The value of a field the update did not write, and no signature.
-                if ways.is_some_and(|ways| ways.value) {
-                    return REFUSED;
-                }
-                let field = field_type(self.current, &dict);
-                let kind = match (field.as_deref(), is_annotation(&dict)) {
-                    (Some("Sig"), _)
-                        if !is_another_annotation(&dict)
-                            && self.signatures.gains_one(number, &dict) =>
-                    {
-                        Kind::Signing
-                    }
-                    (Some("Sig"), _) => Kind::UnsignedSignatureField,
-                    (None, true) => Kind::Annotation,
-                    // A field of any other type is a form being built rather than filled in,
-                    // which Table 257 permits at no level.
-                    _ => Kind::Unclassified,
-                };
-                (
-                    kind,
-                    added_or_removed(true, field.is_some(), is_annotation(&dict)),
-                )
-            }
+            Bucket::Added => self.added(number, &dict, is_the_pages),
             _ => self.removed(number, &dict, is_the_pages),
         }
     }
 
+    /// [`Self::classify_one`] for an object the update added, `dict` being its dictionary.
+    fn added(&self, number: u32, dict: &Dictionary, is_the_pages: bool) -> Claim {
+        // Only an *added* page can be an instantiation: §12.7.7's operation "add[s] the
+        // named page to the current document", and a page the signed revision already
+        // displayed was not added by anybody.
+        if self.ways(number).is_none() && self.instantiated(dict) {
+            // Table 258's `/Form` `SpawnTemplate`: "[p]ermits new pages to be
+            // instantiated from named page templates", which is §12.7.7's operation by
+            // its own name.
+            return Claim::standing(
+                Kind::TemplateInstantiated,
+                Exercise::Did(Operation::PageTemplateSpawned),
+                Stands::InTheTree,
+            );
+        }
+        if is_the_pages || self.was_awaited(number) {
+            return Claim::NOT_PLACED;
+        }
+        if self.signatures.is_a_new_value(number, dict) {
+            return if self.may_be_a_value(number) {
+                signed(Stands::AsAValue)
+            } else {
+                Claim::NOT_PLACED
+            };
+        }
+        // The value of a field the update did not write, and no signature.
+        if self.ways(number).is_some_and(|ways| ways.value) {
+            return Claim::NOT_PLACED;
+        }
+        let field = field_type(self.current, dict);
+        let kind = match (field.as_deref(), is_annotation(dict)) {
+            (Some("Sig"), _)
+                if !is_another_annotation(dict) && self.signatures.gains_one(number, dict) =>
+            {
+                Kind::Signing
+            }
+            (Some("Sig"), _) => Kind::UnsignedSignatureField,
+            (None, true) => Kind::Annotation,
+            // A field of any other type is a form being built rather than filled in,
+            // which Table 257 permits at no level.
+            _ => Kind::Unclassified,
+        };
+        Claim::standing(
+            kind,
+            added_or_removed(true, field.is_some(), is_annotation(dict)),
+            if kind == Kind::Unclassified {
+                Stands::Judged
+            } else {
+                Stands::InAList
+            },
+        )
+    }
+
     /// [`Self::classify_one`] for an object the update took away, `dict` being its dictionary in
     /// the signed revision.
-    fn removed(&self, number: u32, dict: &Dictionary, is_the_pages: bool) -> (Kind, Exercise) {
-        const REFUSED: (Kind, Exercise) = (Kind::Unclassified, Exercise::Unrecognised);
+    fn removed(&self, number: u32, dict: &Dictionary, is_the_pages: bool) -> Claim {
         if is_the_pages {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         }
         if self.signatures.was_one(number) {
             return UNDONE;
         }
         if self.serves_another_use(number) {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         }
         let field = field_type(self.signed, dict);
         let kind = match (field.as_deref(), is_annotation(dict)) {
@@ -2545,7 +2620,7 @@ impl Evidence<'_> {
             (None, true) => Kind::Annotation,
             _ => Kind::Unclassified,
         };
-        (
+        Claim::judged(
             kind,
             added_or_removed(false, field.is_some(), is_annotation(dict)),
         )
@@ -2562,21 +2637,20 @@ impl Evidence<'_> {
         object: &Object,
         dict: &Dictionary,
         is_the_pages: bool,
-    ) -> (Kind, Exercise) {
-        const REFUSED: (Kind, Exercise) = (Kind::Unclassified, Exercise::Unrecognised);
+    ) -> Claim {
         if self.is_out_of_reach(number) {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         }
         let before = self.before(number);
         if restated(&before, object) {
-            return (Kind::RestatedUnchanged, Exercise::Nothing);
+            return Claim::judged(Kind::RestatedUnchanged, Exercise::Nothing);
         }
         let Object::Dictionary(was) = &before else {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         };
         let moved = changed_keys(was, dict);
         if is_the_pages {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         }
         if self.signatures.was_one(number) {
             return UNDONE;
@@ -2589,11 +2663,11 @@ impl Evidence<'_> {
             return if Value::of(self.signed, was).is_some() {
                 UNDONE
             } else {
-                SIGNED
+                signed(Stands::AsAValue)
             };
         }
         if self.serves_another_use(number) {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         }
         let field = field_type(self.signed, was);
         let filling = moved.iter().all(|key| named_in(&FILLING_WRITES, key));
@@ -2608,32 +2682,40 @@ impl Evidence<'_> {
                 match (&held, &holds) {
                     (Some(held), Some(holds)) if held.value.is(&holds.value) => {}
                     (Some(_), _) => return UNDONE,
-                    (None, Some(holds)) if self.signatures.is_new(holds) => {
+                    (None, Some(holds))
+                        if self.signatures.is_new(holds)
+                            && self.signatures.is_in_the_form(number, dict) =>
+                    {
                         if filling {
-                            return SIGNED;
+                            return signed(Stands::InAList);
                         }
                     }
-                    (None, Some(_)) => return REFUSED,
+                    (None, Some(_)) => return Claim::NOT_PLACED,
                     (None, None) => {}
                 }
             } else if filling {
                 // Table 258's `/Form` `FillIn`, whose own words are what a fill is: it "[p]ermits
                 // the user to save a document on which form fill-in has been done".
-                return (Kind::FieldFilledIn, Exercise::Did(Operation::FormFilledIn));
+                return Claim::standing(
+                    Kind::FieldFilledIn,
+                    Exercise::Did(Operation::FormFilledIn),
+                    Stands::InAList,
+                );
             }
         }
         if (field.is_some() || field_type(self.current, dict).is_some())
             && moved.iter().any(|key| named_in(&FIELD_DEFINING, key))
         {
-            return REFUSED;
+            return Claim::NOT_PLACED;
         }
         if is_annotation(was) && is_annotation(dict) {
-            (
+            Claim::standing(
                 Kind::Annotation,
                 Exercise::Did(Operation::AnnotationModified),
+                Stands::InAList,
             )
         } else {
-            REFUSED
+            Claim::NOT_PLACED
         }
     }
 
@@ -2669,6 +2751,7 @@ impl Evidence<'_> {
             };
             if field_type(self.current, &dict).as_deref() != Some("Sig")
                 || is_another_annotation(&dict)
+                || !self.signatures.is_in_the_form(number, &dict)
             {
                 continue;
             }
@@ -2845,11 +2928,19 @@ fn all_named(object: &Object, out: &mut Vec<u32>) {
 
 /// A signature the update applied: Table 258's `/Signature` `Modify` "permits a user to apply a
 /// digital signature to an existing signature form field or clear a signed signature form field".
-const SIGNED: (Kind, Exercise) = (Kind::Signing, Exercise::Did(Operation::SignatureModified));
+///
+/// `stands` says whether the object is the signature or the field that holds it.
+const fn signed(stands: Stands) -> Claim {
+    Claim::standing(
+        Kind::Signing,
+        Exercise::Did(Operation::SignatureModified),
+        stands,
+    )
+}
 
 /// A signature the signed revision held and the update took away or changed, which is the other
 /// half of that right and no operation of Table 257's.
-const UNDONE: (Kind, Exercise) = (
+const UNDONE: Claim = Claim::refused(
     Kind::SignatureUndone,
     Exercise::Did(Operation::SignatureModified),
 );
@@ -3387,19 +3478,29 @@ fn extended_by_instantiation(
     ) else {
         return false;
     };
-    let held: BTreeSet<ObjectId> = was.iter().copied().collect();
+    let held: BTreeSet<ObjectId> = was.iter().filter_map(Object::as_reference).collect();
     // The signed kids in their order, each as often as it was, with instantiated pages between
     // them and each of those once: instantiating adds a page and moves or repeats none.
-    let (kept, added): (Vec<ObjectId>, Vec<ObjectId>) = now.into_iter().partition(|kid| {
+    // One written in the array itself has no number to be judged under, so it is a signed one or
+    // the node is not this.
+    let (mut kept, mut added) = (Vec::new(), Vec::new());
+    for kid in now {
         steps::step();
-        held.contains(kid)
-    });
+        match kid.as_reference().filter(|id| !held.contains(id)) {
+            Some(id) => added.push(id),
+            None => kept.push(kid),
+        }
+    }
     let once: BTreeSet<ObjectId> = added.iter().copied().collect();
     let count = |document: &Document, node| document.get_key(node, "Count").as_integer();
     let grew_by = count(evidence.signed, &before)
         .zip(count(evidence.current, &after))
         .and_then(|(then, now)| usize::try_from(now.checked_sub(then)?).ok());
-    kept == was
+    kept.len() == was.len()
+        && kept
+            .iter()
+            .zip(&was)
+            .all(|(now, then)| same_value(Some(then), Some(now)))
         && !added.is_empty()
         && once.len() == added.len()
         && grew_by == Some(added.len())
@@ -3564,22 +3665,10 @@ fn drawn_with(current: &Document, roots: &BTreeSet<u32>, added: &BTreeSet<u32>) 
 /// document ([`Dates`]), and declare a developer extension where the update that declared it adds
 /// validation material ([`declared::with_material`]).
 /// Anything else stays [`Kind::Unclassified`] (ADRs 3938, 9702, 9962, 10342, 10343 and 10357).
-///
-/// The return is the containers whose other members earlier updates added, so that this one
-/// registered nothing but a store or a timestamp in them.
-fn extend_containers(
-    evidence: &Evidence<'_>,
-    kinds: &mut BTreeMap<u32, Kind>,
-    exercises: &mut BTreeMap<u32, Exercise>,
-) -> BTreeSet<u32> {
-    let unclassified: Vec<u32> = kinds
-        .iter()
-        .filter(|(_, kind)| **kind == Kind::Unclassified)
-        .map(|(number, _)| *number)
-        .collect();
-    let mut set_apart = BTreeSet::new();
+fn extend_containers(evidence: &Evidence<'_>, claims: &mut Claims) -> Containers {
+    let mut found = Containers::default();
     let mut raised = Vec::new();
-    for number in unclassified {
+    for number in claims.of_kind(Kind::Unclassified) {
         // An array the update made an object of its own holds what its page or form gained by it.
         let holder = match evidence.buckets.get(&number) {
             Some(Bucket::Added) => evidence.holder_of_a_new_array(number),
@@ -3588,32 +3677,47 @@ fn extend_containers(
         };
         let registered = holder.and_then(|holder| registered(evidence, holder));
         if let Some(registered) = registered
-            && let Some(mut kind) = registered.kind(evidence, kinds)
+            && let Some(mut kind) = registered.kind(evidence, claims)
         {
-            let is_set_apart = registered.is_set_apart(evidence, number, kinds);
+            let is_set_apart = registered.is_set_apart(evidence, number, claims);
             if registered.declares {
                 let registers_that_alone = kind == Kind::ValidationMaterial || is_set_apart;
-                if !declared::with_material(evidence, kinds, registers_that_alone) {
+                if !declared::with_material(evidence, claims, registers_that_alone) {
                     continue;
                 }
                 let own = update_of(evidence.current, number, evidence.tables);
                 if registers_that_alone
-                    && own.is_some_and(|own| declared::validates(evidence, own, kinds))
+                    && own.is_some_and(|own| declared::validates(evidence, own, claims))
                 {
                     kind = Kind::ExtensionDeclared;
                 }
             }
-            raised.push((number, kind));
-            if let Some(exercise) = registered.exercise(exercises) {
-                exercises.insert(number, exercise);
-            }
+            let exercise = registered
+                .exercise(claims)
+                .or_else(|| claims.object(number).map(|claim| claim.exercise))
+                .unwrap_or(Exercise::Unrecognised);
+            raised.push((number, Claim::judged(kind, exercise)));
+            found.declares |= registered.declares;
             if is_set_apart {
-                set_apart.insert(number);
+                found.set_apart.insert(number);
             }
         }
     }
-    kinds.extend(raised);
-    set_apart
+    // Together, so that no container is judged by another.
+    for (number, claim) in raised {
+        claims.place_object(number, claim);
+    }
+    found
+}
+
+/// What [`extend_containers`] found of the containers it admitted, beside what each is.
+#[derive(Default)]
+struct Containers {
+    /// Those whose other members earlier updates added, so that the one that wrote them last
+    /// registered nothing but a store or a timestamp in them.
+    set_apart: BTreeSet<u32>,
+    /// Whether the catalog is one of them and declares a developer extension more.
+    declares: bool,
 }
 
 /// What a page, a form or a catalog came to register, and what it no longer does.
@@ -3699,14 +3803,15 @@ impl Evidence<'_> {
         *self.named.arrays.get(&number)?
     }
 
-    /// The objects Table 30's `/Kids` names, in the order the array states them; `None` where no
-    /// more is left to read.
-    fn kids(&self, document: &Document, node: &Dictionary) -> Option<Vec<ObjectId>> {
+    /// The members of Table 30's `/Kids`, every one of them and in their order, references or not;
+    /// `None` where no more is left to read.
+    fn kids(&self, document: &Document, node: &Dictionary) -> Option<Vec<Object>> {
         let kids = document.get_key(node, "Kids");
         let kids = kids.as_array().unwrap_or_default();
-        self.allowance
-            .members(kids.len())
-            .then(|| kids.iter().filter_map(Object::as_reference).collect())
+        let entries = kids
+            .iter()
+            .fold(0_usize, |sum, kid| sum.saturating_add(entries_in(kid)));
+        self.allowance.members(entries).then(|| kids.to_vec())
     }
 }
 
@@ -3792,7 +3897,7 @@ impl Registered {
     /// The operation that covers all of it: [`Kind::ValidationMaterial`] where every member gained
     /// is a timestamp's field, [`Kind::Signing`] where each of the others signs, and
     /// [`Kind::Annotation`] where each of the rest, gained or lost, is an annotation.
-    fn kind(&self, evidence: &Evidence<'_>, kinds: &BTreeMap<u32, Kind>) -> Option<Kind> {
+    fn kind(&self, evidence: &Evidence<'_>, claims: &Claims) -> Option<Kind> {
         if !self.fields.lost.is_empty() {
             return None;
         }
@@ -3820,7 +3925,7 @@ impl Registered {
         // hold.
         let signs = |member: &ObjectId| {
             stamps(member)
-                || (kinds.get(&member.number) == Some(&Kind::Signing)
+                || (claims.kind(member.number) == Some(Kind::Signing)
                     && matches!(
                         evidence.after(member.number),
                         Object::Dictionary(dict) if field_type(current, &dict).is_some()
@@ -3828,7 +3933,7 @@ impl Registered {
         };
         // A member neither state changed — an existing annotation newly listed, or one dropped from
         // the array and left in the file — is what it says it is where it stands.
-        let is_an_annotation = |member: &ObjectId| match kinds.get(&member.number) {
+        let is_an_annotation = |member: &ObjectId| match claims.kind(member.number) {
             Some(Kind::Annotation) => true,
             None | Some(Kind::RestatedUnchanged) => {
                 !evidence.is_drawn(member.number)
@@ -3860,14 +3965,16 @@ impl Registered {
 
     /// What a page did in Table 258's words where its `/Annots` alone moved: what each member it
     /// gained or lost did, if they all did one thing. Creating an annotation places it on a page.
-    fn exercise(&self, exercises: &BTreeMap<u32, Exercise>) -> Option<Exercise> {
+    fn exercise(&self, claims: &Claims) -> Option<Exercise> {
         if self.store || self.flags || !self.fields.gained.is_empty() {
             return None;
         }
         let all = |members: &BTreeSet<ObjectId>, did: Exercise| {
-            members
-                .iter()
-                .all(|member| exercises.get(&member.number) == Some(&did))
+            members.iter().all(|member| {
+                claims
+                    .object(member.number)
+                    .is_some_and(|claim| claim.exercise == did)
+            })
         };
         let created = Exercise::Did(Operation::AnnotationCreated);
         let deleted = Exercise::Did(Operation::AnnotationDeleted);
@@ -3887,19 +3994,14 @@ impl Registered {
     /// The comparison is with the signed revision and an object belongs to the last update that
     /// wrote it, so an array holds what every update registered in it. Such a member is judged in
     /// its own update. One taken away, and one that no update wrote, are judged nowhere but here.
-    fn is_set_apart(
-        &self,
-        evidence: &Evidence<'_>,
-        number: u32,
-        kinds: &BTreeMap<u32, Kind>,
-    ) -> bool {
+    fn is_set_apart(&self, evidence: &Evidence<'_>, number: u32, claims: &Claims) -> bool {
         let update = |number| update_of(evidence.current, number, evidence.tables);
         let Some(own) = update(number) else {
             return false;
         };
         let came_before = |member: &ObjectId| {
-            kinds
-                .get(&member.number)
+            claims
+                .kind(member.number)
                 .is_some_and(|kind| matches!(kind, Kind::Signing | Kind::Annotation))
                 && update(member.number).is_some_and(|other| other < own)
         };

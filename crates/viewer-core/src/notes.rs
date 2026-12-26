@@ -2846,16 +2846,16 @@ fn ranked_by_field_lock(
         Judgement::NotPermitted { objects, .. } => format!(
             "{objects} of those changes are ones the {} that signature's field /Lock states does \
              not permit, and §12.7.5.5's Table 236 says they shall invalidate the signature — \
-             object(s) {}",
+             {}",
             stated_level(level),
-            numbers(ranking.not_permitted.named())
+            which(&ranking.not_permitted)
         ),
         Judgement::NotClassified { objects, .. } => format!(
             "the {} that signature's field /Lock states forbids none of those changes and this \
              program will not say they are permitted either: {objects} of them are none of the \
-             operations §12.7.5.5's Table 236 names — object(s) {}",
+             operations §12.7.5.5's Table 236 names — {}",
             stated_level(level),
-            numbers(ranking.unrankable.named())
+            which(&ranking.unrankable)
         ),
     });
 }
@@ -3286,16 +3286,16 @@ fn ranked_by_level(
         ),
         Judgement::NotPermitted { objects, .. } => format!(
             "{objects} of those changes are ones §12.8.2.2's {} does not permit, and Table \
-             257 says other changes shall invalidate the signature — object(s) {}",
+             257 says other changes shall invalidate the signature — {}",
             stated_level(level),
-            numbers(ranking.not_permitted.named())
+            which(&ranking.not_permitted)
         ),
         Judgement::NotClassified { objects, .. } => format!(
             "Table 257's {} forbids none of those changes and this program will not say they \
              are permitted either: {objects} of them are none of the operations the table \
-             names, so they are refused rather than ranked — object(s) {}",
+             names, so they are refused rather than ranked — {}",
             stated_level(level),
-            numbers(ranking.unrankable.named())
+            which(&ranking.unrankable)
         ),
     });
 }
@@ -3303,26 +3303,32 @@ fn ranked_by_level(
 /// What the two tables that rank a change do not name and this program admits beside what they do
 /// (ADRs 10342 and 10343), said wherever everything that changed was permitted: a person who is told
 /// that an update held only what the tables allow is told what else it held.
+///
+/// The declaration is asked of the comparison and not of its kinds: where the last update that wrote
+/// the catalog also signs, signing is what the catalog did, and the declaration stands in it all the
+/// same.
 fn admitted_besides(comparison: &pdf_signature::revision::Comparison) -> String {
     use pdf_signature::revision::Kind;
 
-    comparison
+    let mut said: String = comparison
         .kinds()
         .iter()
-        .filter_map(|(kind, objects)| match kind {
-            Kind::ModificationDate => Some(format!(
+        .filter(|(kind, _)| *kind == Kind::ModificationDate)
+        .map(|(_, objects)| {
+            format!(
                 ". {} of them only say when the document was last changed, which the table does not \
                  name and this program admits, as a program that saves a permitted change writes it",
                 objects.count()
-            )),
-            Kind::ExtensionDeclared => Some(
-                ". The catalog also declares a developer extension beside the validation material, \
-                 which the table does not name and this program admits, as nothing shows it"
-                    .to_owned(),
-            ),
-            _ => None,
+            )
         })
-        .collect()
+        .collect();
+    if comparison.declares_an_extension() {
+        said.push_str(
+            ". The catalog also declares a developer extension beside the validation material, \
+             which the table does not name and this program admits, as nothing shows it",
+        );
+    }
+    said
 }
 
 /// Table 258's sentences: how the changes after a usage rights signature rank against the rights
@@ -3355,14 +3361,14 @@ fn ranked_by_rights(
         ),
         RightsJudgement::OutsideTheRightsGranted { objects } => format!(
             "{objects} of those changes are modifications Table 258's rights do not permit, \
-             which §12.8.2.3 says is what invalidates a usage rights signature — object(s) {}",
-            numbers(ranking.not_granted.named())
+             which §12.8.2.3 says is what invalidates a usage rights signature — {}",
+            which(&ranking.not_granted)
         ),
         RightsJudgement::NotClassified { objects } => format!(
             "this document's /UR3 permits none of those changes any less, and this program \
              will not say it permits them either: {objects} of them are none of the rights \
-             Table 258 names, so they are refused rather than ranked — object(s) {}",
-            numbers(ranking.unrecognised.named())
+             Table 258 names, so they are refused rather than ranked — {}",
+            which(&ranking.unrecognised)
         ),
     });
     // **The rights this file grants that the ranking above could not have been about.** Trap
@@ -3452,13 +3458,21 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
     }
 }
 
-/// Object numbers for a person, bounded the way the set that holds them is.
-fn numbers(named: &[u32]) -> String {
-    named
+/// Which objects these are, for a person, bounded the way the set that holds them is; and which
+/// entries of the trailer, whose changes no object number names.
+fn which(objects: &pdf_signature::revision::Objects) -> String {
+    let numbers: Vec<String> = objects.named().iter().map(u32::to_string).collect();
+    let entries: Vec<String> = objects
+        .in_the_trailer()
         .iter()
-        .map(u32::to_string)
+        .map(|entry| format!("the file trailer's /{entry} (Table 15)"))
+        .collect();
+    let numbered = (!numbers.is_empty()).then(|| format!("object(s) {}", numbers.join(", ")));
+    numbered
+        .into_iter()
+        .chain(entries)
         .collect::<Vec<String>>()
-        .join(", ")
+        .join(" and ")
 }
 
 /// What this program can say about one signature: §12.8.1's first two questions, in that order.

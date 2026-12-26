@@ -44,6 +44,8 @@ pub(super) struct Signatures<'a> {
     then: BTreeSet<u32>,
     /// The dictionaries that are a signature field's value in the current state.
     now: BTreeSet<u32>,
+    /// The fields and widgets the current state's form leads to ([`FormNow`]).
+    fields: BTreeSet<u32>,
     /// The signature fields the update touched that have a new signature somewhere below them.
     above_a_new_one: BTreeSet<u32>,
     /// The dictionaries read so far, since any number of fields may name one.
@@ -60,12 +62,16 @@ impl<'a> Signatures<'a> {
         touched: &[(u32, Bucket)],
     ) -> Self {
         let (held, then) = signature::held(signed);
+        let form = FormNow::of(current);
+        let mut now = signature::held(current).1;
+        now.extend(form.values);
         let mut found = Self {
             signed,
             current,
             held,
             then,
-            now: signature::held(current).1,
+            now,
+            fields: form.fields,
             above_a_new_one: BTreeSet::new(),
             read: RefCell::default(),
             new: RefCell::default(),
@@ -77,11 +83,6 @@ impl<'a> Signatures<'a> {
                 && field_type(current, &dict).as_deref() == Some("Sig")
             {
                 fields.push(number);
-                // A field an update placed on a page and not in the form holds its value all the
-                // same.
-                if let Some(Object::Reference(id)) = dict.get("V") {
-                    found.now.insert(id.number);
-                }
             }
         }
         found.above_a_new_one = found.above_new_ones(fields);
@@ -178,6 +179,34 @@ impl<'a> Signatures<'a> {
         None
     }
 
+    /// Whether the current state's form leads to the field that states the signature of the field or
+    /// widget `dict`, object `number`: to that object, or to the one above it whose `/V` it takes.
+    ///
+    /// §12.7.5.5 has a signature be a signature field's value, and Table 224's `/Fields` is where the
+    /// document's fields are. A widget on a page that the form does not lead to shows a seal over a
+    /// value which no list of the document's signatures holds and nobody is asked to check
+    /// (ADR 10378).
+    pub(super) fn is_in_the_form(&self, number: u32, dict: &Dictionary) -> bool {
+        let (mut here, mut number) = (dict.clone(), Some(number));
+        for _ in 0..MAX_FIELD_ANCESTRY {
+            if !matches!(self.current.get_key(&here, "V"), Object::Null) {
+                break;
+            }
+            let Some(parent) = here.get("Parent").cloned() else {
+                break;
+            };
+            let Object::Dictionary(above) = self.current.resolve(&parent) else {
+                break;
+            };
+            // A form that leads to the kid led there through the field above it.
+            if number.is_some_and(|number| self.fields.contains(&number)) {
+                return true;
+            }
+            (here, number) = (above, parent.as_reference().map(|id| id.number));
+        }
+        number.is_some_and(|number| self.fields.contains(&number))
+    }
+
     /// Whether `held`, a signature of the current state, is one the signed revision did not hold.
     pub(super) fn is_new(&self, held: &Held) -> bool {
         let is_new = || self.is_a_new_signature(held.number, &held.value);
@@ -216,12 +245,13 @@ impl<'a> Signatures<'a> {
     }
 
     /// Whether the added field `dict`, object `number`, or a field below it, holds a signature the
-    /// signed revision did not.
+    /// signed revision did not, and the form leads there.
     pub(super) fn gains_one(&self, number: u32, dict: &Dictionary) -> bool {
-        match self.value_of(State::Current, dict) {
-            Some(held) => self.is_new(&held),
-            None => self.above_a_new_one.contains(&number),
-        }
+        self.is_in_the_form(number, dict)
+            && match self.value_of(State::Current, dict) {
+                Some(held) => self.is_new(&held),
+                None => self.above_a_new_one.contains(&number),
+            }
     }
 
     /// The document as it is in `state`.
@@ -230,5 +260,56 @@ impl<'a> Signatures<'a> {
             State::Signed => self.signed,
             State::Current => self.current,
         }
+    }
+}
+
+/// The objects the current state's interactive form leads to.
+#[derive(Default)]
+struct FormNow {
+    /// Its fields and their widgets: the members of `/Fields`, and of `/Kids` below them.
+    fields: BTreeSet<u32>,
+    /// The objects that are the `/V` of one of them.
+    values: BTreeSet<u32>,
+}
+
+impl FormNow {
+    /// Walks the form of `document`, each object of it entered once, so the walk costs what the file
+    /// states and needs no other bound.
+    fn of(document: &Document) -> Self {
+        let mut found = Self::default();
+        let Ok(catalog) = document.catalog() else {
+            return found;
+        };
+        let form = document.get_key(&catalog, "AcroForm");
+        let Some(fields) = form.as_dict().and_then(|form| form.get("Fields")) else {
+            return found;
+        };
+        // Arrays of fields, one of which may be an object of its own that several fields name.
+        let mut arrays = vec![fields.clone()];
+        let mut entered = BTreeSet::new();
+        while let Some(array) = arrays.pop() {
+            if let Object::Reference(id) = array
+                && !entered.insert(id.number)
+            {
+                continue;
+            }
+            let resolved = document.resolve(&array);
+            for member in resolved.as_array().unwrap_or_default() {
+                steps::step();
+                if let Object::Reference(id) = member
+                    && !found.fields.insert(id.number)
+                {
+                    continue;
+                }
+                let Object::Dictionary(field) = document.resolve(member) else {
+                    continue;
+                };
+                if let Some(Object::Reference(value)) = field.get("V") {
+                    found.values.insert(value.number);
+                }
+                arrays.extend(field.get("Kids").cloned());
+            }
+        }
+        found
     }
 }
