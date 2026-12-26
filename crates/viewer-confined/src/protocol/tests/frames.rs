@@ -1597,6 +1597,23 @@ fn a_page_wrongly_named_as_the_one_last_sent_is_refused() {
     );
 }
 
+/// **A page the reader turned back onto is held as every other page of the answer is**, so the worker
+/// may name it in the next one: a turn forward, a turn back and a move of the pointer.
+#[test]
+fn a_page_turned_back_onto_may_be_named_as_the_one_last_sent() {
+    let mut held = HeldLists::default();
+    let frame = |page: usize| a_list_frame_of(page, 100, 200);
+    let one = decode_answer_reusing(&frame(0), &mut held).expect("a frame");
+    decode_answer_reusing(&frame(1), &mut held).expect("a frame");
+    decode_answer_reusing(&frame(0), &mut held).expect("a frame");
+    let again = decode_answer_reusing(&named_again(0, PAYLOAD_LIST_AGAIN), &mut held)
+        .expect("the page turned back onto is held");
+    assert!(std::sync::Arc::ptr_eq(
+        &the_list_of(&one),
+        &the_list_of(&again)
+    ));
+}
+
 /// The worker names nothing to a host that did not take its last answer, and says a page is another
 /// once its pixels are, though they sit in the same place with the same extent (ADR 10210).
 #[test]
