@@ -1,6 +1,7 @@
 # 10147 — A button turned is one edit: its value and what it does
 
 Status: accepted. Session 3310. Review 3308's C04, C05 and C07; review 3318's C01, C02 and C03. Clauses: ISO 32000-2 §12.5.6.19, §12.7.5.2.3, §12.7.5.2.4.
+**Amended by ADR 10319**: a click on the page is one step to undo.
 Amends ADR 10109. The levels are ADR 1144's.
 Code: `crates/viewer-core/src/command.rs` (`Edit::Turn`), `viewer/editing.rs`, `viewer/pointer.rs` (`operate`, `turn_granted`,
 `waits_for_its_value`), `crates/viewer-host/src/form.rs` (`turned`), `crates/viewer-confined/src/protocol/edit.rs`.

@@ -91,6 +91,30 @@ fn a_close_over_unsaved_work_is_said() {
     let _ = std::fs::remove_file(&second_path);
 }
 
+/// **So does one that closes before the worker has answered the change** (ADR 10320): the mark comes from
+/// the worker, and the change goes with it as any other does.
+#[gtk4::test]
+fn a_close_over_a_change_that_is_out_or_waits_is_said() {
+    let path = written("unsaved-out", &a_form());
+    let window = a_window(&path);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    settled(&window);
+    let change = |value: &str| {
+        Command::Edit(Edit::SetField {
+            field: QualifiedName::root("name"),
+            value: viewer_core::Entered::Text(value.to_owned()),
+        })
+    };
+    window.borrow_mut().dispatch(change("Grace"));
+    assert!(!window.borrow().edits.unsaved(), "control: no answer yet");
+    window.borrow_mut().closes(unsaved::Closing::Tab);
+    assert_eq!(
+        said(&window).as_deref(),
+        Some(unsaved::Closing::Tab.unsaved())
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
 /// **Escape over an idle worker ends nothing**: no wait is said to be long, so the key has its
 /// shared meaning, and the worker that holds the edit is still there with it (ADR 9747).
 #[gtk4::test]

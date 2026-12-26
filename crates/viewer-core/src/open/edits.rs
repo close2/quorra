@@ -415,6 +415,30 @@ impl Open {
         self.view.runs_for(act);
     }
 
+    /// The act that turned the button `widget` in the command before this one, by giving its field a
+    /// value: the click whose press this command is (ADR 10319).
+    ///
+    /// Only the command right before it. A person who turned a box from the keyboard and clicks it later
+    /// has done two things.
+    pub(crate) fn turned_just_now(&mut self, widget: ObjectId) -> Option<u64> {
+        let act = self.value_given.take()?;
+        let last = self.log.get(self.cursor.checked_sub(1)?)?;
+        let Done::SetField { field, .. } = last else {
+            return None;
+        };
+        let button = pdf_model::view::field_of_widget(&self.document, widget)
+            .is_some_and(|(name, _)| name == *field);
+        (button && act.saturating_add(1) == self.beside.act && self.made_the_last(act))
+            .then_some(act)
+    }
+
+    /// Goes on with `act`, where what it logged is still the last thing done.
+    pub(crate) fn go_on_where_it_stands(&mut self, act: Option<u64>) {
+        if let Some(act) = act.filter(|act| self.made_the_last(*act)) {
+            self.go_on_with(act);
+        }
+    }
+
     /// Ends the act being carried out: what comes after is another's.
     pub(crate) const fn end_the_act(&mut self) {
         self.beside.latest = self.beside.latest.saturating_add(1);

@@ -153,6 +153,9 @@ impl Host {
     /// never answered, and the prompt about a file it held.
     fn the_worker_is_gone(&mut self) {
         self.owed = viewer_host::saving::Owed::default();
+        self.on_button = None;
+        // The edits are made again and the focus is not, so typing goes on without it.
+        self.typing_goes_on = self.typing.is_some();
         if self.password.shown {
             drop(self.password.take());
             self.card_changed();
@@ -511,11 +514,25 @@ pub(crate) fn take_what_goes(
                     }));
                 }
             }
+            Held::Click { cursor, state, .. } if goes.takes(&pointer(cursor, state)) => {
+                gone.push(pointer(cursor, state));
+            }
             Held::Point { .. } if matches!(goes, Goes::Everything | Goes::AllButAnswers) => {}
             other => held.push_back(other),
         }
     }
     gone
+}
+
+/// One end of a click as the command it is where it turns no button.
+pub(crate) fn pointer(at: (f32, f32), state: winit::event::ElementState) -> Command {
+    Command::Pointer {
+        at,
+        action: match state {
+            winit::event::ElementState::Pressed => viewer_core::PointerAction::Pressed,
+            winit::event::ElementState::Released => viewer_core::PointerAction::Released,
+        },
+    }
 }
 
 /// Whether `key`, pressed on the page with `modifiers`, means a command that is not among those that

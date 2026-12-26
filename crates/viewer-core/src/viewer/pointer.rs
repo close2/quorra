@@ -218,6 +218,12 @@ impl Viewer {
         match action {
             PointerAction::Moved => {}
             PointerAction::Pressed => {
+                // A click on the page's own box is its value, this press and the release: one thing a
+                // person did, and one step to undo (ADR 10319).
+                open.turned_by_the_press = over
+                    .filter(|widget| turns(&open.document, *widget))
+                    .and_then(|widget| open.turned_just_now(widget));
+                open.go_on_where_it_stands(open.turned_by_the_press);
                 // Table 197's `/Bl` and `/Fo`, in the clause's own order, which is `/X` and
                 // `/E`'s: one thing loses the focus before the next receives it.
                 //
@@ -303,6 +309,8 @@ impl Viewer {
                 }
             }
             PointerAction::Released => {
+                let turned = open.turned_by_the_press.take();
+                open.go_on_where_it_stands(turned);
                 let pressed = open.pressed.take();
                 let pressed_on = open.pressed_on.take();
                 // A press dragged off the annotation before release is a press the person
@@ -693,6 +701,12 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
+        // A host may give a box its value and activate it behind that: one click still (ADR 10319).
+        let turned_before = if turned.is_none() {
+            open.turned_just_now(widget)
+        } else {
+            None
+        };
         let had = open.focus.replace(widget);
         let left = had.filter(|left| *left != widget);
         let moved = (left, Some(widget));
@@ -706,6 +720,7 @@ impl Viewer {
         if left.is_some() {
             another_act(open);
         }
+        open.go_on_where_it_stands(turned_before);
         let turns = turned.is_none_or(|done| commit(id, open, done, events));
         let entered = open.inside == Some(widget);
         let mut pressed = Vec::new();
@@ -793,12 +808,16 @@ impl Viewer {
     }
 }
 
+/// Whether `widget` is one of §12.7.5.2's two buttons that keep a value, a check box or a radio button.
+fn turns(document: &pdf_syntax::Document, widget: ObjectId) -> bool {
+    button_flags(document, widget).is_some_and(|flags| flags & PUSH_BUTTON == 0)
+}
+
 /// Whether the button `widget` was clicked and not turned: its value waits for the reader's answer,
 /// and `rest`, what is left of the click, then waits with it, or the reader's level refused it.
 fn waits_for_its_value(open: &mut Open, widget: ObjectId, rest: crate::open::Rest) -> bool {
     use crate::open::{Done, Held};
-    let turns = button_flags(&open.document, widget).is_some_and(|flags| flags & PUSH_BUTTON == 0);
-    if !turns {
+    if !turns(&open.document, widget) {
         return false;
     }
     if let Some(refused) = &open.refused_turn

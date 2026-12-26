@@ -66,6 +66,22 @@ fn the_release_behind_the_question_waits_with_the_value() {
     std::fs::remove_file(&path).expect("the fixture is removed");
 }
 
+/// The mouse's click on the page's own box is a value, a press and a release, and one undo all the same:
+/// the box is off again and the field it reset holds what it held (ADR 10319).
+#[test]
+fn an_undo_of_a_clicked_box_takes_what_the_click_did() {
+    let (mut app, path) = a_window("clicked-box.pdf", RestrictionLevel::Off);
+    let middle = at(&app, 30.0, 310.0);
+    app.click_page(middle, ElementState::Pressed);
+    app.click_page(middle, ElementState::Released);
+    assert_eq!(stands(&app), (String::new(), true));
+    app.dispatch(Command::Undo);
+    assert_eq!(stands(&app), ("stated".to_owned(), false));
+    app.dispatch(Command::Redo);
+    assert_eq!(stands(&app), (String::new(), true));
+    std::fs::remove_file(&path).expect("the fixture is removed");
+}
+
 /// An assistive technology's click has no button to hold, so it is one edit and one undo.
 #[test]
 fn an_assistive_click_on_a_box_is_one_step() {

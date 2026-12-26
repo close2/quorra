@@ -63,6 +63,28 @@ impl Host {
     /// Tab is always the walk's, whatever has the keyboard; the rest are a field's only while one
     /// is being typed into, which is what keeps `q` a character there and a quit on the page.
     pub(crate) fn field_key(&mut self, key: &Key<&str>) -> Typed {
+        if self.astray {
+            // A letter is said and does nothing until a press, Escape, or a key that types nothing shows
+            // that the person has seen where the keyboard is (ADR 10318). Escape is spent on that: it
+            // was meant for the field, and the page's own ends the worker.
+            match key {
+                Key::Character(_) if !self.modifiers.control_key() => {
+                    say_it_went();
+                    return Typed::Taken;
+                }
+                Key::Named(NamedKey::Space | NamedKey::Enter | NamedKey::Backspace) => {
+                    say_it_went();
+                    return Typed::Taken;
+                }
+                Key::Named(NamedKey::Escape) => {
+                    self.astray = false;
+                    eprintln!("note: the keyboard is back on the page");
+                    return Typed::Taken;
+                }
+                Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt) => {}
+                _ => self.astray = false,
+            }
+        }
         if let Key::Named(NamedKey::Tab) = key {
             let direction = if self.modifiers.shift_key() {
                 FocusMove::Previous
@@ -129,21 +151,33 @@ impl Host {
         if self.confined.is_none() {
             return;
         }
-        let (trace, sent) = (self.trace, Instant::now());
+        let (trace, sent, goes_on) = (self.trace, Instant::now(), self.typing_goes_on);
         self.sent = Some(sent);
+        self.changing = true;
         self.start(move |confined| {
-            let current = match confined.query(Query::Fields) {
+            let shown = match confined.query(Query::Fields) {
                 Ok(Reply::Fields(fields)) => fields
                     .into_iter()
-                    .find(|shown| shown.name.qualified == field)
-                    .and_then(|shown| shown.value)
-                    .map(|value| value.text),
+                    .find(|shown| shown.name.qualified == field),
                 Ok(_) => None,
                 // A field that could not be read is not an empty one: the keystroke would be sent
                 // as its whole value, and be made again in the next worker as that.
                 Err(problem) => return Answer::Unread(problem),
+            };
+            // Nor is one that no page on the screen shows, whose value is not among the answers; and one
+            // the focus has left was committed as it left, so nothing would commit what is typed on.
+            let Some(shown) = shown else {
+                return Answer::Gone;
+            };
+            if !goes_on {
+                match confined.query(Query::Focus) {
+                    Ok(Reply::Focus { object, .. })
+                        if shown.widgets.iter().any(|one| one.annotation == object) => {}
+                    Ok(_) => return Answer::Gone,
+                    Err(problem) => return Answer::Unread(problem),
+                }
             }
-            .unwrap_or_default();
+            let current = shown.value.map_or_else(String::new, |value| value.text);
             let next = keystroke.applied_to(&current);
             if next == current {
                 return Answer::Unchanged;
@@ -152,18 +186,32 @@ impl Host {
                 field,
                 value: Entered::Text(next),
             };
-            let command = Command::Edit(edit.clone());
+            let command = Command::Edit(edit);
             trace.say(Topic::Events, format_args!("-> {}", brief(&command)));
-            Answer::Typed {
-                edit,
+            Answer::Sent {
                 commanded: commanded(confined, &command, sent),
+                command,
+                said: None,
             }
         });
+    }
+
+    /// The field that had the keyboard is off the screen, or the focus has left it: a page turned by the
+    /// wheel, a script, an action that hid it. The key that met this typed nothing, and the letters
+    /// behind it are kept from the page (ADR 10318).
+    pub(crate) fn typing_has_gone(&mut self) {
+        self.typing = None;
+        self.astray = true;
+        say_it_went();
     }
 
     /// Asks which field the keyboard is in after a Tab, on the errand's thread (`exchange`);
     /// [`Self::focused`] takes the answer in.
     pub(crate) fn ask_the_focus(&mut self) {
+        if self.confined.is_none() {
+            return;
+        }
+        self.asking_focus = true;
         self.start(|confined| {
             let focus = confined.query(Query::Focus);
             let fields = match &focus {
@@ -184,6 +232,7 @@ impl Host {
         fields: Option<Vec<FormField>>,
     ) {
         self.typing = self.focused_text_field(focus, fields);
+        self.typing_goes_on = false;
         if let Some(field) = &self.typing {
             eprintln!("note: typing into the field {field}");
         }
@@ -352,4 +401,12 @@ impl Host {
             Err(refusal) => format!("note: {refusal}"),
         }
     }
+}
+
+/// What is said of a key typed for a field that has gone.
+fn say_it_went() {
+    eprintln!(
+        "note: {} (Escape or a click gives the page its keys back)",
+        viewer_host::in_order::NOT_THERE_ANY_MORE
+    );
 }

@@ -335,6 +335,21 @@ struct Host {
     owed: viewer_host::saving::Owed,
     /// §12.7.4.2's qualified name of the text field the keyboard is in, or nothing (ADR 1592).
     typing: Option<pdf_model::view::QualifiedName>,
+    /// Whether the field typed into has the keyboard without the worker's focus: a worker started again
+    /// has the edits its predecessor had and not the focus.
+    typing_goes_on: bool,
+    /// Whether the field that had the keyboard went under the person's hands: a letter meant for it is
+    /// no key of the page, `q` least of all (ADR 10318).
+    astray: bool,
+    /// Whether the question which field the keyboard is in is out with the worker.
+    asking_focus: bool,
+    /// Whether a keystroke is out with the worker whose value it has not answered.
+    changing: bool,
+    /// Whether a press on the page was sent whose release has not come.
+    pressing: bool,
+    /// The check box or radio button the press went down on, which is turned where the button comes up
+    /// over it still (ADR 10319).
+    on_button: Option<pdf_syntax::ObjectId>,
     /// The modifiers held: Shift turns §12.5.1's Tab round, and Control makes S the save.
     modifiers: winit::keyboard::ModifiersState,
     /// The part of a Control + wheel gesture not yet spent on a zoom step (`Host::wheel`).
@@ -462,6 +477,12 @@ impl Host {
             another_opened: false,
             owed: viewer_host::saving::Owed::default(),
             typing: None,
+            typing_goes_on: false,
+            astray: false,
+            asking_focus: false,
+            changing: false,
+            pressing: false,
+            on_button: None,
             modifiers: winit::keyboard::ModifiersState::empty(),
             zoom_wheel: viewer_host::ZoomWheel::default(),
             edits: viewer_host::unsaved::Edits::default(),
@@ -551,35 +572,16 @@ impl ApplicationHandler<Woken> for Host {
             // intent, so nothing may turn the page or move the focus (ADR 4351's reason).
             WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
                 if self.print.panel.is_some() => {}
-            WindowEvent::MouseInput { state, .. } if self.permissions.shown => {
-                if state == ElementState::Pressed && !self.password.shown && !self.question.shown {
-                    self.permissions_pointer();
-                }
-            }
-            WindowEvent::MouseInput {
-                state: ElementState::Pressed,
-                button: winit::event::MouseButton::Left,
-                ..
-            } if self.measuring.is_on() => {
-                if self.must_hold() {
-                    self.hold(Held::Point {
-                        cursor: self.cursor,
-                        at: Instant::now(),
-                    });
-                } else {
-                    self.measure_at();
-                }
-            }
-            // §12.5.1's activation: both ends of the press go to the worker, whose viewer finds
-            // the annotation under them and performs its actions — a link, a field, §12.6.4.14's
-            // rendition — and answers in the events every other command's arrive in (ADR 1987).
             WindowEvent::MouseInput {
                 state,
                 button: winit::event::MouseButton::Left,
                 ..
-            } if !self.password.shown && !self.question.shown && !self.measuring.is_on() => {
-                self.click(state);
-            }
+            } => self.left_button(state),
+            // On the permissions card any other button is what the left one is.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } if self.permissions.shown => self.left_button(ElementState::Pressed),
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }
@@ -812,3 +814,7 @@ fn main() {
 #[cfg(test)]
 #[path = "quorra-confined/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "quorra-confined/keyboard_tests.rs"]
+mod keyboard_tests;

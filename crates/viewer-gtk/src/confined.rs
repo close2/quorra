@@ -1529,7 +1529,9 @@ impl ConfinedWindow {
     /// plays in (§13.2.5), and the worker, killed and reaped as its courier's thread ends.
     fn closes(&mut self, closing: viewer_host::unsaved::Closing) {
         self.print_closed();
-        if let Some(said) = self.edits.closed(closing) {
+        let waits = self.kept.a_change_is_out()
+            || self.held.iter().any(viewer_host::kept_edits::is_a_change);
+        if let Some(said) = self.edits.closed(closing, waits) {
             self.say(said);
         }
         self.sounds.end();

@@ -887,6 +887,15 @@ impl KeptEdits {
         }
     }
 
+    /// Whether the exchange out with the worker holds a change to the document it has not answered.
+    #[must_use]
+    pub fn a_change_is_out(&self) -> bool {
+        self.out
+            .acts
+            .iter()
+            .any(|kept| matches!(kept.act, Act::Edit(_) | Act::Undo | Act::Redo))
+    }
+
     /// The levels the document is read under, its own departures included.
     fn under(&self) -> RestrictionPolicy {
         self.levels.0.under(self.levels.1)

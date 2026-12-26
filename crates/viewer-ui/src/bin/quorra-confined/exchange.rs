@@ -23,7 +23,8 @@
 //! worker is one viewer performing one command at a time (`viewer-core`'s rule 4), so a key cannot
 //! reach it sooner; what the window can do is take the key at once, say so, and not lose it. Three
 //! things are not held, because each is about the wait itself: Escape, which ends the worker with a
-//! kill it cannot decline (ADR 0241); `q`, which leaves; and the window's close. What a landing
+//! kill it cannot decline (ADR 0241); `q`, which leaves, where no field can be waiting for the letter
+//! (ADR 10318); and the window's close. What a landing
 //! causes — the events of the command that came back, and the commands they ask for — goes in front
 //! of what the reader did while it was out, because at the commit before this module that is the
 //! order it happened in.
@@ -85,14 +86,21 @@ pub(crate) enum Answer {
     },
     /// A keystroke left the field's value as it was, so nothing was sent.
     Unchanged,
-    /// A keystroke sent as the field's whole value, which the errand's thread made and the loop
-    /// learns here.
-    Typed {
-        /// The edit sent.
-        edit: viewer_core::Edit,
+    /// A command the errand's thread made out of what the worker answered first, which the loop learns
+    /// here: a keystroke as the field's whole value, one end of a click.
+    Sent {
+        /// The command sent.
+        command: Command,
         /// Its answer.
         commanded: Commanded,
+        /// What a person is told of it.
+        said: Option<String>,
     },
+    /// A press on this check box or radio button, which nothing was sent for: the button is turned as
+    /// the press comes up over it.
+    OnAButton(pdf_syntax::ObjectId),
+    /// A keystroke whose field is on no page shown or has lost the worker's focus, so nothing was sent.
+    Gone,
     /// A keystroke whose field could not be read, so nothing was sent.
     Unread(ConfinedError),
     /// A print job's hold: every loss on its pages, and the print extents its paper is settled by
@@ -202,6 +210,15 @@ pub(crate) enum Held {
         key: Key,
         /// Shift and Control as they were: Shift turns §12.5.1's Tab round.
         modifiers: ModifiersState,
+        /// When the window took it.
+        at: Instant,
+    },
+    /// One end of a click on the page, decided when it is done as a key is.
+    Click {
+        /// The pointer, in the window's device pixels.
+        cursor: (f32, f32),
+        /// Which end.
+        state: winit::event::ElementState,
         /// When the window took it.
         at: Instant,
     },
@@ -322,6 +339,10 @@ impl Host {
                     Topic::Events,
                     format_args!("-> held behind the worker: key {}", brief(key)),
                 ),
+                Held::Click { state, .. } => self.trace.say(
+                    Topic::Events,
+                    format_args!("-> held behind the worker: a button {state:?}"),
+                ),
                 Held::Point { .. } => self.trace.say(
                     Topic::Events,
                     format_args!("-> held behind the worker: a point"),
@@ -353,16 +374,25 @@ impl Host {
     ///
     /// Escape is the abort and `q` the quit only on the page — the card's Escape declines the
     /// prompt, and a field's Escape and `q` are the field's — so with either up they are held
-    /// like any other key.
+    /// like any other key. **`q` waits as well while it is not known whether a field has the keyboard**:
+    /// somebody who clicks in a field and types a word beginning with it has not asked to leave, and
+    /// leaving loses what is not saved (ADR 10318). Escape does not wait there. A click may have led to
+    /// a page that takes for ever, and Escape is how a person ends that.
     pub(crate) fn acts_at_once(&self, key: &Key) -> bool {
         if self.password.shown || self.question.shown || self.typing.is_some() {
             return false;
         }
         match key {
             Key::Named(NamedKey::Escape) => true,
-            Key::Character(text) => text.as_str() == "q",
+            Key::Character(text) => text.as_str() == "q" && !self.may_be_a_fields(),
             _ => false,
         }
+    }
+
+    /// Whether a letter pressed now may be meant for a field: which one has the keyboard is still to be
+    /// asked or answered, or the one that had it went.
+    fn may_be_a_fields(&self) -> bool {
+        self.astray || self.asking_focus || self.held.iter().any(|held| matches!(held, Held::Focus))
     }
 
     /// Sends one command to the worker on a thread of its own, with the frame and view it leaves
@@ -457,6 +487,7 @@ impl Host {
     /// Takes in what the worker answered: a command's events, then the frame the view now shows;
     /// which field the keyboard is in; a measured path.
     pub(crate) fn answered(&mut self, exchanging: Exchanging) {
+        self.changing = false;
         if self.waiting.take().is_some() {
             self.retitle();
         }
@@ -473,15 +504,29 @@ impl Host {
         self.confined = Some(confined);
         match answer {
             Answer::Commanded(commanded) => self.take_the_answer(commanded),
-            Answer::Typed { edit, commanded } => {
-                self.kept.sending(&[Command::Edit(edit)]);
+            Answer::Sent {
+                command,
+                commanded,
+                said,
+            } => {
+                if let Some(said) = said {
+                    eprintln!("note: {}", crate::events::said_of_the_worker(&said));
+                }
+                self.kept.sending(&[command]);
                 self.take_the_answer(commanded);
             }
+            Answer::OnAButton(button) => self.on_button = Some(button),
+            Answer::Gone => self.typing_has_gone(),
             Answer::Unread(problem) => {
-                eprintln!("note: the last key was not typed, because the field could not be read");
+                eprintln!(
+                    "note: the last key or click was not done, because the field could not be read"
+                );
                 self.died(&problem);
             }
-            Answer::Focus { focus, fields } => self.focused(focus, fields),
+            Answer::Focus { focus, fields } => {
+                self.asking_focus = false;
+                self.focused(focus, fields);
+            }
             Answer::Measured { points, reply } => Self::measured(points, reply),
             Answer::Unchanged => {}
             Answer::Counted(Ok((losses, sizes))) => self.print_counted(losses, sizes),
@@ -542,6 +587,7 @@ impl Host {
         }
         let another_opened = std::mem::take(&mut self.another_opened);
         if another_opened {
+            self.on_button = None;
             // What was set aside was done to the document that stood here, and to no other.
             let waited = take_what_goes(&mut later, &mut self.typing, Goes::AllButAnswers);
             if let Some(said) = not_done(&waited, ANOTHER_OPENED) {
@@ -577,6 +623,10 @@ impl Host {
                     let live = std::mem::replace(&mut self.modifiers, modifiers);
                     self.press(&key);
                     self.modifiers = live;
+                }
+                Held::Click { cursor, state, at } => {
+                    self.held_for = Some(at.elapsed());
+                    self.click_at(cursor, state);
                 }
                 Held::Point { cursor, at } => {
                     self.held_for = Some(at.elapsed());
@@ -917,7 +967,7 @@ pub(crate) mod tests {
     }
 
     /// The loop's turns, as `about_to_wait` takes them, until nothing is out or owed, or `until`.
-    fn turns(host: &mut Host, until: impl Fn(&Host) -> bool) {
+    pub(crate) fn turns(host: &mut Host, until: impl Fn(&Host) -> bool) {
         let began = Instant::now();
         loop {
             assert!(began.elapsed().as_secs() < 60, "the worker never answered");
@@ -971,7 +1021,10 @@ pub(crate) mod tests {
     fn a_new_worker_has_the_edits_the_dead_one_had() {
         let (mut host, directory) = a_form_on_disk("again");
         fill(&mut host, "Grac");
-        host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+        // The middle of the field, on a page that is the size of the window.
+        host.cursor = (110.0, 175.0);
+        host.click(winit::event::ElementState::Pressed);
+        host.click(winit::event::ElementState::Released);
         host.press(&Key::Character("e".into()));
         turns(&mut host, |_| false);
         assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"), "control");

@@ -1,5 +1,7 @@
 # 9568 — A confined window says work is unsaved, says when it is lost, and takes no save it did not ask for
 
+**Amended by ADR 10320**: a change the worker has not answered counts as unsaved at a close.
+
 Session 3180. Status: **accepted**, built in `crates/viewer-host/src/unsaved.rs` (`Edits`, `Closing`),
 `crates/viewer-host/src/saving.rs` (`Owed`), and both confined windows. Answers review 3174's H04, H05 and H14 and
 review 3170's C20 and the first half of its C06.
