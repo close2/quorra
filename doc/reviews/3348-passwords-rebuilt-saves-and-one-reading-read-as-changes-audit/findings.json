@@ -1,0 +1,38 @@
+[
+ {
+  "id": "3348-C01",
+  "kind": "data-loss",
+  "severity": "high",
+  "principle": "Principle 1, no silent loss; ISO 32000-2 §7.7.3.1, §7.5.5 Table 15; trap 5",
+  "summary": "Where the catalog of a rebuilt file leads to no page, the window shows the pages found by scanning and lets a person edit them. The offered whole copy walks from the catalog and /Info alone, so it holds none of those pages and none of the edits on them. Nothing says so, the offer says the opposite, and once the host has written the copy the unsaved mark comes off, so the window closes without a warning.",
+  "code": "crates/pdf-syntax/src/write.rs:1026 (fresh_copy), crates/pdf-syntax/src/serialize/closure.rs:167 (place_edits drops what the walk never reached), crates/pdf-model/src/page.rs:1130 and 1605 (pages found by scanning), crates/pdf-model/src/view.rs:1524 (offers_fresh_copy)",
+  "source": "Read; not run. Refutation tried: whether another root of the walk reaches the page (only /Root and /Info are walked), whether the additions add the page to the tree (they are put on the page's object), whether a check of the page count stands before the write (none), whether the corpus test would see it (none of the five files of FOUND_BY_SCANNING is among the files it copies). pdf-transform refuses the same document by name (refuse_a_page_tree_reaching_none_of_the_pages_drawn).",
+  "failing_test": "crates/viewer-core/tests/fresh_copy.rs: the file of plain() without its cross-reference table and without object 2, the /Pages node, page 3 0 R kept. Drag a free text on the page, save, take the offer. Expected: the copy is refused by name, or it opens with one page that carries the FreeText. §7.7.3.1: the page tree is how a document's pages are reached.",
+  "change": "Do not offer or write a copy by the walk where the pages were found by scanning: refuse it by name, or write a page tree over the found pages and say that their order is this program's. Beside it, let fresh_copy return an error naming any edit the walk never reached, instead of dropping it.",
+  "fix_group": "F1: crates/pdf-syntax/src/write.rs, crates/pdf-syntax/src/serialize/closure.rs, crates/pdf-model/src/view.rs, crates/pdf-model/src/view/writing.rs, crates/viewer-core/tests/fresh_copy.rs"
+ },
+ {
+  "id": "3348-C02",
+  "kind": "focus",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.5.1, Table 197 (/Bl); ADR 10228",
+  "summary": "Undo and redo take the keyboard's focus off an annotation the person added, whatever edit is undone. Round 3333 drops the focus where the document has no object of that number, meaning a widget that went with its page. An added annotation is kept in the view and has no object in the document either. The other way round, the focus stays on a widget of a page made from the document's own template after an undo takes that page, because the template's widget is an object of the document.",
+  "code": "crates/viewer-core/src/viewer/navigation.rs:71 (move_cursor); against crates/pdf-model/src/tab_order.rs:403 (takes_focus stops at an annotation added this session) and crates/pdf-model/src/view/markup.rs:941",
+  "source": "Read; not run. Refutation tried: whether an added annotation is put into the document (it is not: seen_on adds it from the view), whether the focus can reach one (Tab does, by takes_focus), whether replay gives the focus back (it does not touch it).",
+  "failing_test": "crates/viewer-core/tests/marks_on_the_page_shown.rs: add two free texts to a page, Tab to the first, undo. Expected: the second is gone and Query::Focus still names the first, which is still a stop. Beside it: import an own template's page, focus its field by Tab, undo; expected: no focus and no /Bl.",
+  "change": "Ask what the comment means: keep the focus only while the widget is among the stops of the page shown after the replay (the tab order's own question, which knows added annotations and the pages open).",
+  "fix_group": "F2: crates/viewer-core/src/viewer/navigation.rs"
+ },
+ {
+  "id": "3348-C03",
+  "kind": "events",
+  "severity": "low",
+  "principle": "XFA 3.3 page 400 (the cleanup pops stacked post-events and fires them), page 388; ADR 2763 decision 3",
+  "summary": "A save that ends in the offer of a whole copy, or in a refusal by the writer, has fired the form's preSave and never fires the matching postSave. ADR 2763 says a save not written fires it, and the refused and declined saves do. A person who says no to the offer keeps the form as preSave left it. One who says yes has preSave fired twice and postSave once. ADR 10241 brings this to every file whose table was rebuilt; before, only an encrypted file without an identifier was offered a copy.",
+  "code": "crates/viewer-core/src/viewer/editing.rs:308 (both Err arms of write), :1976 (before_save), :2187 (not_written, called from save and answer only)",
+  "source": "Read; not run. Refutation tried: whether written_with_scripts fires it on an error (only under saved.is_ok()), whether the copy's save skips before_save (save_fresh_copy goes through save). It needs scripts allowed by the reader, which they are not by default, and a hybrid XFA form.",
+  "failing_test": "crates/viewer-core/tests/script_form.rs: the hybrid form of saved_under with its cross-reference table taken off, preSave setting nothing and postSave setting Total to 9. Save. Expected: FreshCopyOffered, and Total reads 9, as after every other save that was not written.",
+  "change": "Call not_written in both Err arms of write.",
+  "fix_group": "F3: crates/viewer-core/src/viewer/editing.rs"
+ }
+]
