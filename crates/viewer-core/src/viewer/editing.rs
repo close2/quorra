@@ -303,11 +303,11 @@ impl Viewer {
                     whole,
                 ));
             }
-            // ADR 4172's refusal has a save that can be made, and the host is the one that can
-            // ask the person for it and for a file to hold it (ADR 4219).
+            // These refusals have a save that can be made, and the host is the one that can ask the
+            // person for it and for a file to hold it (ADRs 4219 and 10241).
             Err(error) if error.offers_fresh_copy() => events.push(Event::FreshCopyOffered {
                 document: id,
-                refusal: error.to_string(),
+                refusal: error.refusal_beside_the_offer(),
                 carried: open.document.handler_cipher(),
             }),
             // Trap 5 on the one path where a *file* can refuse to be written: a save that

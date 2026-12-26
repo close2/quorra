@@ -1618,6 +1618,10 @@ pub struct Conversion {
     /// The envelope written in place of an archive, where the document could not be opened: this
     /// report is then the envelope's, and the document needs a person.
     pub enveloped: Option<crate::Enveloped>,
+    /// The line of the list of passwords whose password opened the document, from 1, where a list
+    /// was given and one of it did (`doc/questions/A2797`). The number and no more: no field of this
+    /// report holds a password.
+    pub opened_by_line: Option<usize>,
     /// Every page this conversion replaced by a photograph of itself, because it showed an
     /// `Adobe-Identity` font whose codes no reader can name (`doc/questions/A570`, `doc/adr/2394`),
     /// or, where the profile authorised `page-as-image`, a font no route could carry or a fault
@@ -1795,6 +1799,7 @@ impl Conversion {
             substituted: Vec::new(),
             unknown_characters: Vec::new(),
             enveloped: None,
+            opened_by_line: None,
             photographed: Vec::new(),
             restated: Vec::new(),
             signatures: None,
@@ -2284,6 +2289,10 @@ impl Conversion {
                     .map_or(Value::Null, crate::Enveloped::to_json),
             ),
             (
+                "opened_by_password_list_line".to_owned(),
+                Value::optional_count(self.opened_by_line),
+            ),
+            (
                 "unknown_characters".to_owned(),
                 Value::Array(
                     self.unknown_characters
@@ -2410,6 +2419,12 @@ impl Conversion {
         }
         if let Some(enveloped) = &self.enveloped {
             out.push_str(&enveloped.render());
+        }
+        if let Some(line) = self.opened_by_line {
+            let _ = writeln!(
+                out,
+                "The document asked for a password, and the one on line {line} of the list opened it."
+            );
         }
         let _ = writeln!(
             out,

@@ -62,6 +62,7 @@ pub mod optimize;
 pub mod optimize_images;
 pub mod page_tree;
 pub mod pages;
+pub mod passwords;
 pub mod pattern;
 pub mod range;
 pub mod redact;
@@ -111,7 +112,7 @@ pub(crate) const TABLE_29: [&str; 32] = [
 ];
 
 use std::io::Write;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub use pdf_model::restriction::{Level, Operation};
 use pdf_model::restriction::{Restriction, Verdict};
@@ -121,6 +122,7 @@ use pdf_syntax::{Document, Limits, SyntaxError};
 pub use pdf_syntax::Secret;
 
 use crate::json::Value;
+use crate::passwords::PasswordList;
 
 /// Bytes this tree may read, with the password that opens them where one is needed.
 ///
@@ -132,8 +134,26 @@ use crate::json::Value;
 pub struct Source {
     /// The file.
     bytes: pdf_syntax::FileBytes,
-    /// §7.6.4.1's user or owner password, where the caller has one.
-    password: Option<Secret>,
+    /// §7.6.4.1's user or owner password, where the caller has one or a list that may hold it.
+    password: Password,
+}
+
+/// What a [`Source`] is opened with.
+#[derive(Debug)]
+enum Password {
+    /// §7.6.4.1's default user password, the empty string.
+    Default,
+    /// The one the caller holds.
+    One(Secret),
+    /// The first of a list that opens it (`doc/questions/A2797`).
+    AnyOf {
+        /// The list.
+        list: PasswordList,
+        /// Which line opened the source, once one has, counted from zero; `None` inside where the
+        /// empty password did. A source is opened once a pass, and the list is worked through once
+        /// however many passes there are (ADR 10238).
+        opened_by: OnceLock<Option<usize>>,
+    },
 }
 
 impl Source {
@@ -142,7 +162,7 @@ impl Source {
     pub fn new(bytes: impl Into<pdf_syntax::FileBytes>) -> Self {
         Self {
             bytes: bytes.into(),
-            password: None,
+            password: Password::Default,
         }
     }
 
@@ -150,7 +170,33 @@ impl Source {
     pub fn with_password(bytes: impl Into<pdf_syntax::FileBytes>, password: Secret) -> Self {
         Self {
             bytes: bytes.into(),
-            password: Some(password),
+            password: Password::One(password),
+        }
+    }
+
+    /// A document with a list of passwords, one of which may be its own: each is tried in the
+    /// list's order, after the empty one, on a document that asks for a password.
+    pub fn with_passwords(bytes: impl Into<pdf_syntax::FileBytes>, list: PasswordList) -> Self {
+        Self {
+            bytes: bytes.into(),
+            password: Password::AnyOf {
+                list,
+                opened_by: OnceLock::new(),
+            },
+        }
+    }
+
+    /// The line of the list whose password opened this source, counted from 1 as the list's reader
+    /// counts them, or `None` where no list was given, none was asked for or none has opened it yet.
+    #[must_use]
+    pub fn opened_by_line(&self) -> Option<usize> {
+        match &self.password {
+            Password::AnyOf { opened_by, .. } => opened_by
+                .get()
+                .copied()
+                .flatten()
+                .map(|line| line.saturating_add(1)),
+            Password::Default | Password::One(_) => None,
         }
     }
 
@@ -198,12 +244,30 @@ impl Source {
     fn open(&self, at: usize, limits: Limits) -> Result<Document, Refusal> {
         // `Secret::reveal` is named so that this moment is visible at the call site; §7.6.4.1's
         // default user password is the empty string, so a source without one asks with it.
-        let password = self.password.as_ref().map_or("", Secret::reveal);
-        Document::open_with_password(self.bytes.clone(), limits, password).map_err(|error| {
-            match error {
-                SyntaxError::PasswordRequired => Refusal::PasswordRequired { at },
-                other => Refusal::Unopenable { at, error: other },
+        let with =
+            |password: &str| Document::open_with_password(self.bytes.clone(), limits, password);
+        let mut tried = None;
+        let opened = match &self.password {
+            Password::Default => with(""),
+            Password::One(password) => with(password.reveal()),
+            Password::AnyOf { list, opened_by } => {
+                if let Some(line) = opened_by.get() {
+                    let line = line.and_then(|line| list.lines().get(line));
+                    with(line.map_or("", Secret::reveal))
+                } else {
+                    tried = Some(list.passwords());
+                    let opened =
+                        Document::open_with_passwords(self.bytes.clone(), limits, list.lines());
+                    if let Ok(document) = &opened {
+                        opened_by.get_or_init(|| document.opened_by_entry());
+                    }
+                    opened
+                }
             }
+        };
+        opened.map_err(|error| match error {
+            SyntaxError::PasswordRequired => Refusal::PasswordRequired { at, tried },
+            other => Refusal::Unopenable { at, error: other },
         })
     }
 }
@@ -787,12 +851,14 @@ pub enum Refusal {
         /// `pdf-syntax`'s own sentence.
         error: SyntaxError,
     },
-    /// §7.6.4.1: the document is encrypted and neither the empty password nor the one supplied
-    /// opens it.
-    #[error("input {}: a password is required", .at.saturating_add(1))]
+    /// §7.6.4.1: the document is encrypted and neither the empty password nor any supplied opens
+    /// it.
+    #[error("input {}: a password is required{}", .at.saturating_add(1), none_of(*.tried))]
     PasswordRequired {
         /// Which source.
         at: usize,
+        /// How many passwords of a list were tried on it, where a list was given.
+        tried: Option<usize>,
     },
     /// The page selection does not resolve against this document.
     #[error("input {}: {error}", .at.saturating_add(1))]
@@ -1075,6 +1141,15 @@ pub enum Refusal {
     Threads(std::io::Error),
 }
 
+/// What a refusal says of the list of passwords that was tried, where there was one.
+fn none_of(tried: Option<usize>) -> String {
+    match tried {
+        Some(1) => ", and the one in the list does not open it".to_owned(),
+        Some(tried) => format!(", and none of the {tried} in the list opens it"),
+        None => String::new(),
+    }
+}
+
 /// Why a source did not open, as the report names it: [`Refusal::PasswordRequired`] and the
 /// members of [`Refusal::Unopenable`] a caller acts on differently.
 ///
@@ -1083,7 +1158,7 @@ pub enum Refusal {
 /// wanted a password" without reading the sentence standard error carries (ADR 6269).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unopened {
-    /// ISO 32000-2 §7.6.4.1: neither the empty user password nor the one supplied opens it.
+    /// ISO 32000-2 §7.6.4.1: neither the empty user password nor any supplied opens it.
     PasswordRequired,
     /// ISO 32000-2 §7.6.5.1: the document is encrypted to recipients and no certificate was
     /// supplied that is one of them.
@@ -1144,7 +1219,7 @@ impl Refusal {
     pub fn source(&self) -> Option<usize> {
         match self {
             Self::Unopenable { at, .. }
-            | Self::PasswordRequired { at }
+            | Self::PasswordRequired { at, .. }
             | Self::Selection { at, .. }
             | Self::NoBookmarks { at, .. }
             | Self::PageTwice { at, .. }
@@ -1166,7 +1241,7 @@ impl Refusal {
     #[must_use]
     pub fn unopened(&self) -> Option<(usize, Unopened)> {
         match self {
-            Self::PasswordRequired { at } => Some((*at, Unopened::PasswordRequired)),
+            Self::PasswordRequired { at, .. } => Some((*at, Unopened::PasswordRequired)),
             Self::Unopenable { at, error } => Some((*at, Unopened::of(error))),
             Self::NoEnvelope { refusal, .. } => refusal.unopened(),
             _ => None,

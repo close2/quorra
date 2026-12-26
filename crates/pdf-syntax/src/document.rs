@@ -267,6 +267,9 @@ pub struct Document {
     /// with no `/ID`. An update cannot keep that key and state Table 15's `/ID`
     /// (`write::UpdateError::UnstatedIdentifier`, ADR 4172).
     key_hashed_no_identifier: bool,
+    /// Which entry of a list of passwords opened the document
+    /// ([`Self::open_with_passwords`]).
+    opened_by_entry: Option<usize>,
     /// Which streams a file specification's `/EF` or `/RF` names, found the first time an
     /// untyped stream's crypt filter depends on it. See [`EmbeddedFileStreams`].
     embedded_files: EmbeddedFileStreams,
@@ -324,6 +327,8 @@ fn write<T>(lock: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
 enum Credentials<'a> {
     /// §7.6.4's password, empty for the default user password.
     Password(&'a str),
+    /// §7.6.4's password, one of these after the default user password.
+    AnyOf(&'a [crate::Secret]),
     /// §7.6.5's certificate and key.
     Recipient(&'a crate::RecipientKey),
     /// The key of another revision of the same file, which is open already.
@@ -376,6 +381,28 @@ impl Document {
         password: &str,
     ) -> SyntaxResult<Self> {
         Self::open_with_credentials(bytes.into(), limits, Credentials::Password(password))
+    }
+
+    /// Opens a document with the first password of `passwords` that is one of its two, the empty
+    /// one tried before them all as §7.6.4.1 has it.
+    ///
+    /// [`Self::opened_by_entry`] says which it was. The document is read once and the revision's
+    /// key algorithm run once a password (ADR 10238): at revision 6 that is §7.6.4.3.4's Algorithm
+    /// 2.B, which is made to be slow, so a caller bounds how many it hands over. A password the
+    /// revision cannot express is passed over, being none of the document's. An entry with no
+    /// password in it is the empty one again.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open_with_password`], [`crate::SyntaxError::PasswordRequired`] where none of them
+    /// is one of its two, and [`crate::SyntaxError::UnsupportedEncryption`] where the entries every
+    /// password is hashed with are longer than a list is tried against.
+    pub fn open_with_passwords(
+        bytes: impl Into<FileBytes>,
+        limits: Limits,
+        passwords: &[crate::Secret],
+    ) -> SyntaxResult<Self> {
+        Self::open_with_credentials(bytes.into(), limits, Credentials::AnyOf(passwords))
     }
 
     /// Opens a document encrypted by a public-key security handler, as the reader `recipient`
@@ -509,6 +536,7 @@ impl Document {
             encryption: None,
             encrypt_object: None,
             key_hashed_no_identifier: false,
+            opened_by_entry: None,
             embedded_files: EmbeddedFileStreams::default(),
             derived: RwLock::new(HashMap::new()),
             repairs: RwLock::new(repairs),
@@ -665,6 +693,7 @@ impl Document {
         earlier.encryption.clone_from(&self.encryption);
         earlier.encrypt_object = self.encrypt_object;
         earlier.key_hashed_no_identifier = self.key_hashed_no_identifier;
+        earlier.opened_by_entry = self.opened_by_entry;
         earlier
     }
 

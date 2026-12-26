@@ -182,6 +182,7 @@ impl Conversion {
             substituted: _,
             unknown_characters: _,
             enveloped: _,
+            opened_by_line: _,
             photographed: _,
             restated: _,
             // Printed by `render_departures` and `render_configured`.

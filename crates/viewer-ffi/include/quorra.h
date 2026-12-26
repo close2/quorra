@@ -179,11 +179,12 @@ extern "C" {
  * itself and hands it through quorra_window_picture where no clip plays (ADR 3609). */
 #define QUORRA_EVENT_POSTER 33u
 
-/* §7.5.6's update refused for a file encrypted on an identifier it does not state (ADR 4172).
- * quorra_events_describe gives the refusal; quorra_save_fresh_copy writes the copy offered. */
+/* §7.5.6's update refused for a file encrypted on an identifier it does not state (ADR 4172), or
+ * for one whose cross-reference table was rebuilt (ADR 10241). quorra_events_describe gives the
+ * refusal and, of the second, what a copy holds; quorra_save_fresh_copy writes the copy offered. */
 #define QUORRA_EVENT_FRESH_COPY_OFFERED 34u
 
-/* The whole copy encrypted afresh under the document's own handler (ADR 4219).
+/* The whole copy, encrypted afresh under the document's own handler where it has one (ADR 4219).
  * quorra_event_bytes is the file, for the caller to write where the person chose. */
 #define QUORRA_EVENT_FRESH_COPY 35u
 
@@ -1154,8 +1155,9 @@ int32_t quorra_save_revocation(quorra_viewer *viewer, quorra_events **events);
 /* The caller's word that the bytes of the last QUORRA_EVENT_SAVED or QUORRA_EVENT_FRESH_COPY for
  * the document are on disk: quorra_dirty stays true after a save until this is called (ADR 8415). */
 int32_t quorra_written(quorra_viewer *viewer, uint64_t document, quorra_events **events);
-/* The whole copy encrypted afresh a QUORRA_EVENT_FRESH_COPY_OFFERED offers, on a
- * QUORRA_EVENT_FRESH_COPY: under the document's own handler (ADR 4219), or at revision 6, AES-256,
+/* The whole copy a QUORRA_EVENT_FRESH_COPY_OFFERED offers, on a
+ * QUORRA_EVENT_FRESH_COPY: encrypted afresh under the document's own handler (ADR 4219), not
+ * encrypted where the document is not (ADR 10241), or at revision 6, AES-256,
  * under the user and owner passwords typed for it (ADR 4331). The copy is of the document the
  * last offer named, whichever is focused now, and nothing is written with no offer standing
  * (ADR 8417). */
@@ -2677,7 +2679,8 @@ int32_t quorra_window_preferences(quorra_window *window, const char *author, con
 int32_t quorra_window_preferences_typing(quorra_window *window, const char *author,
                                          const char *memo, const char *typing);
 /* The default answer to a QUORRA_OWED_FRESH_COPY: the whole copy the refused save offered, under
- * the document's own handler, is written beside the document (ADR 4219). The other answer is the
+ * the document's own handler or, of a document not encrypted, under none, is written beside the
+ * document (ADRs 4219 and 10241). The other answer is the
  * copy at revision 6 under the user and owner passwords typed for it, each typed twice and the
  * owner password required (ADR 4331). */
 int32_t quorra_window_fresh_copy(quorra_window *window);

@@ -1,5 +1,9 @@
 # 5933 — Table 15's `/Size` sentence is obeyed
 
+> **Amended by ADR 10241** (`doc/questions/A2805`): the consequence this ADR did not state — a document rebuilt because
+> its `/Root` is past `/Size` could not be saved — ends: such a document is saved as a whole copy, whose table states
+> every object it holds. The reading of Table 15 stands.
+
 Status: **accepted**. ISO 32000-2 §7.5.5 (Table 15), §7.5.8.2, §7.3.10, §C.4; `CLAUDE.md`
 principle 5; ADRs 2346, 2362, 5766; `doc/questions/A2196`. Supersedes ADR 5766's decision.
 

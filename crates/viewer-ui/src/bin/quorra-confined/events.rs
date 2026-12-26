@@ -316,7 +316,7 @@ impl Host {
                 self.owed.answered_with_an_offer();
                 say!(
                     "note: {refusal}; this window offers no copy, and the GTK, Qt and Windows \
-                     windows write one encrypted afresh"
+                     windows do"
                 );
             }
             // This window asks for no copy, so none is ever owed.

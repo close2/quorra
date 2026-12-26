@@ -80,6 +80,8 @@ fn read_files(here: &mut Here, arguments: &Arguments) -> Vec<PathBuf> {
     for flag in ["--attach", "--config", "--output-intent-profile"] {
         named.extend(arguments.every(flag).into_iter().map(PathBuf::from));
     }
+    // `-` is standard input, which no output replaces.
+    named.extend(password_list(arguments).filter(|list| list != Path::new("-")));
     named.extend(
         arguments
             .every("--font")
@@ -107,6 +109,11 @@ fn read_files(here: &mut Here, arguments: &Arguments) -> Vec<PathBuf> {
         );
     }
     named
+}
+
+/// What `--password-list` names: a file, or `-` for standard input.
+fn password_list(arguments: &Arguments) -> Option<PathBuf> {
+    arguments.value(&["--password-list"]).map(PathBuf::from)
 }
 
 /// Whether the run is decided by its arguments alone.
@@ -181,6 +188,7 @@ fn fences(here: &mut Here, arguments: &Arguments, named: Vec<PathBuf>) -> Fences
         .flat_map(|flag| arguments.every(flag))
         .filter_map(|fd| fd.parse().ok())
         .collect();
+    let password_list = password_list(arguments);
     let output = arguments.value(&["-o", "--output"]);
     let mut outputs: Vec<Pattern> = Vec::new();
     if let Some(output) = output {
@@ -210,6 +218,7 @@ fn fences(here: &mut Here, arguments: &Arguments, named: Vec<PathBuf>) -> Fences
     Fences {
         named,
         descriptors,
+        password_list,
         outputs,
         to_stdout: output == Some("-"),
         beside,

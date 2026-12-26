@@ -190,7 +190,7 @@ impl Events {
                 )
             }
             Event::FreshCopy { bytes, .. } => {
-                format!("the copy encrypted afresh is {} byte(s)", bytes.len())
+                format!("the whole copy is {} byte(s)", bytes.len())
             }
             Event::Searched {
                 found,

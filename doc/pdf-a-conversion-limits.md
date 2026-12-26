@@ -245,7 +245,8 @@ XObjects.
 ISO 19005-2 section 6.1.3 and ISO 19005-4 section 6.1.3 forbid `/Encrypt` in the trailer outright.
 
 - **Class: Refuse** if the file cannot be decrypted. Nothing can be read, so nothing can be
-  converted.
+  converted. `--password-list` tries each password an operator holds, and the refusal says how many
+  were tried (ADR 10238).
 - If it *can* be decrypted, see §3.5 — removing the encryption is a decision, not a mechanism.
 
 ### 2.5 Geometry outside PDF/A-2's implementation limits

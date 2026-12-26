@@ -290,12 +290,6 @@ const HELD: &[(&str, usize, &str)] = &[
          child process of poppler, mupdf or ghostscript",
     ),
     (
-        "crates/pdf-model/tests/save_round_trip.rs",
-        1,
-        "each document is opened, edited through ViewState and saved, then read by child \
-         processes; it interprets no page and decodes no image, so nothing waits inside rayon",
-    ),
-    (
         "crates/pdf-model/tests/script_corpus.rs",
         1,
         "each document is opened and its fields' scripts run; no page is interpreted and no image \

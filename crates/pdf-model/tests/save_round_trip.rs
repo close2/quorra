@@ -7,7 +7,11 @@
 //! saved, and then three **exact** assertions with no tolerance anywhere:
 //!
 //! 1. **The prefix property.** §7.5.6 appends — "leaving its original contents intact" — so the
-//!    producer's bytes are byte-for-byte a prefix of the saved file.
+//!    producer's bytes are byte-for-byte a prefix of the saved file. Where the update is refused
+//!    and a whole copy is offered in its place ([`pdf_model::view::SaveError::offers_fresh_copy`]),
+//!    nothing is appended and the first assertion is the copy's own: it opens by the table it
+//!    states, and **every page of it draws what that page drew before the save**, the edit in
+//!    place, with the same reports ([`copy_as_before`], `doc/questions/A2805`, ADR 10241).
 //! 2. **Our own readback.** This tree re-opens its save and reads the edit back. Necessary, and
 //!    insufficient alone: a measurement taken with the instrument under test (trap 8).
 //! 3. **The references see it too.** poppler and mupdf open the saved file and report the edit —
@@ -42,9 +46,9 @@
 //!   possible, so the three assertions still bind them and the count that differs between the two
 //!   levels is exactly the policy's own population.
 //! - **Refused by construction.** [`pdf_syntax::write::UpdateError`] names every file §7.5.6
-//!   cannot honestly be appended to (a table rebuilt by scanning has no offset to chain to, an
-//!   attachment-only-encrypted file's key cannot encrypt what is written); each is counted under
-//!   its own variant.
+//!   cannot honestly be appended to. A table rebuilt by scanning has no offset to chain to, so
+//!   such a file is saved as a whole copy and judged as one, by name; what refuses the copy too is
+//!   counted under its own variant.
 //!
 //! Encrypted documents are **in** the population: §7.6.2's ciphers run on the way out, and
 //! §7.6.3.2's fresh initialisation vectors only make their saves non-deterministic between runs
@@ -80,14 +84,9 @@
 //! holds its lists: every capability count has a floor, and every refusal, exclusion and policy
 //! population is a **set of names** checked in both directions, because a name that leaves is a
 //! document this tree began to save or a reference began to read and is examined rather than
-//! quietly enjoyed (ADR 1011). The whole run is twelve seconds on a quiet machine and its only
+//! quietly enjoyed (ADR 1011). A quiet machine is done in under three minutes, and the run's only
 //! clock is the thirty-second budget on each reference call, so a loaded machine can cost it a
 //! `reference would not answer` line and nothing else.
-
-// no sandbox worker: this gate edits and saves through `ViewState` and asks poppler and mupdf
-// what the saved file contains. It interprets no page and decodes no image — `view.rs`,
-// `form.rs` and `variable_text.rs` name nothing in `pdf_model::image` — so the sandboxed
-// decoder's absence cannot move a number here.
 
 #![expect(
     clippy::print_stdout,
@@ -103,12 +102,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use pdf_model::Pages;
+use pdf_model::content::interpret_with_fonts;
 use pdf_model::restriction::{self, Operation, Restriction};
-use pdf_model::view::{Entered, ViewState};
+use pdf_model::view::{Entered, SaveError, Saving, ViewState};
+use pdf_model::{FontCache, Interpretation, Pages};
+use pdf_render::{Rasterizer as _, TargetSpec};
 use pdf_syntax::object::ObjectId;
+use pdf_syntax::write::CopyEncryption;
 use pdf_syntax::{Document, Limits, Object, SyntaxError};
-use rayon::prelude::{IntoParallelRefIterator, ParallelIterator};
+use render_cpu::CpuRasterizer;
 
 /// The free text the edit types, and a string no corpus document contains.
 ///
@@ -193,12 +195,15 @@ struct Level {
     nothing_to_save: Vec<(String, String)>,
     /// Saves the writer refused, by `UpdateError` — §7.5.6 cannot honestly be appended.
     save_refused: Vec<(String, String)>,
-    /// Those of them whose newest section states a `/Root` past its own `/Size`
+    /// Saves written as a whole copy because the update was refused and a copy offered: name, and
+    /// the refusal's own words.
+    copied: Vec<(String, String)>,
+    /// Those of [`Self::copied`] whose newest section states a `/Root` past its own `/Size`
     /// ([`root_past_size`]), kept apart because the cause is the producer's one number.
-    root_past_size: Vec<(String, String)>,
-    /// How many of [`Self::root_past_size`] would have had a free text, and a field value, checked.
-    past_size_free_texts: usize,
-    past_size_fields: usize,
+    copied_past_size: Vec<(String, String)>,
+    /// Copies with a page that does not draw what it drew before the save, or that do not open by
+    /// their own table: name and what differs.
+    copy_differs: Vec<(String, String)>,
     /// Assertion 1 failures: the producer's bytes were not a prefix of the save.
     prefix_failed: Vec<String>,
     /// Assertion 2 failures: this tree could not read its own save back.
@@ -286,7 +291,8 @@ fn artefacts(test: &str) -> PathBuf {
 /// Table 15 has a reader ignore such an entry, "defined to be missing", so the table leads to no
 /// catalog (ADR 5933, `doc/questions/A2196`). An update cannot mend that: §7.5.6 leaves the section
 /// in place and adds entries "only for objects that have been changed, replaced, or deleted", so
-/// the catalog and every object past the number would still be missing from the file it makes.
+/// the catalog and every object past the number would still be missing from the file it makes. A
+/// whole copy states a table of its own.
 fn root_past_size(document: &Document) -> bool {
     pdf_syntax::xref::sections(document.bytes(), Limits::DEFAULT)
         .first()
@@ -579,6 +585,10 @@ struct Performed {
     formatted: Option<String>,
     /// The saved file.
     written: Vec<u8>,
+    /// Where [`Self::written`] is a whole copy: why no update could be appended.
+    copy: Option<String>,
+    /// The edits as they stood when the file was written, which is what a copy is judged against.
+    view: ViewState,
 }
 
 /// Applies the permitted edits and saves, or says why not.
@@ -630,16 +640,181 @@ fn perform(
     if free_text.is_none() && field.is_none() {
         return Err(("no edit applied".to_owned(), false));
     }
-    match view.save(document) {
-        Ok(written) => Ok(Performed {
-            free_text,
-            field,
-            unfilled,
-            formatted,
-            written: written.bytes,
-        }),
-        Err(error) => Err((error.to_string(), true)),
+    let (written, copy) = match view.save(document) {
+        Ok(written) => (written, None),
+        Err(refused) => {
+            let refused = SaveError::Update(refused);
+            if !refused.offers_fresh_copy() {
+                return Err((refused.to_string(), true));
+            }
+            // The person's yes to the offer, in the document's own encryption.
+            let copy = view
+                .save_with(
+                    document,
+                    Saving::FreshCopy {
+                        encryption: CopyEncryption::Carried,
+                        entropy: &mut pdf_syntax::SystemEntropy,
+                    },
+                )
+                .map_err(|error| (format!("{refused}; and its copy: {error}"), true))?;
+            (copy, Some(refused.to_string()))
+        }
+    };
+    Ok(Performed {
+        free_text,
+        field,
+        unfilled,
+        formatted,
+        written: written.bytes,
+        copy,
+        view,
+    })
+}
+
+/// The scale a copy's page is compared at, and the most pixels one may have.
+const COMPARED_SCALE: f32 = 1.0;
+const COMPARED_PIXELS: u64 = 64 << 20;
+
+/// Assertion 1 for a whole copy: it opens by its own table, has the document's pages, and each
+/// draws what that page drew before the save with the edit in place.
+///
+/// The two sides are the source under the view that was saved and the copy under a view of its own.
+/// Their display lists are compared as text first; a list may differ by an object's number, which a
+/// copy gives anew, so lists that differ are drawn and the pictures compared byte for byte.
+fn copy_as_before(document: &Document, view: &ViewState, saved: &Document) -> Result<(), String> {
+    if saved.xref().recovered_by_scan() {
+        return Err("the copy's own table is not read".to_owned());
     }
+    let (before, after) = (Pages::new(document), Pages::new(saved));
+    if before.len() != after.len() {
+        return Err(format!(
+            "{} pages before the save and {} in the copy",
+            before.len(),
+            after.len()
+        ));
+    }
+    let saved_view = ViewState::of(saved);
+    let (fonts_before, fonts_after) = (FontCache::new(), FontCache::new());
+    let mut differing = Vec::new();
+    for index in 0..before.len() {
+        let (Some(was), Some(is)) = (before.get(index), after.get(index)) else {
+            if before.get(index).is_some() != after.get(index).is_some() {
+                differing.push(format!(
+                    "page {}: on one side only",
+                    index.saturating_add(1)
+                ));
+            }
+            continue;
+        };
+        let was = interpret_with_fonts(document, &was, view, &fonts_before);
+        let is = interpret_with_fonts(saved, &is, &saved_view, &fonts_after);
+        if let Err(why) = same_page(&was, &is) {
+            differing.push(format!("page {}: {why}", index.saturating_add(1)));
+        }
+    }
+    if differing.is_empty() {
+        Ok(())
+    } else {
+        Err(differing.join("; "))
+    }
+}
+
+/// Whether two interpretations are one page: the same reports, and the same marks or the same
+/// picture.
+fn same_page(was: &Interpretation, is: &Interpretation) -> Result<(), String> {
+    let reports = |page: &Interpretation| unnumbered(&format!("{:?}", page.unsupported));
+    if reports(was) != reports(is) {
+        return Err(format!("reported {} and now {}", reports(was), reports(is)));
+    }
+    if format!("{:?}", was.display_list) == format!("{:?}", is.display_list) {
+        return Ok(());
+    }
+    let drawn = |page: &Interpretation| {
+        let target = TargetSpec::for_page(&page.display_list, COMPARED_SCALE, COMPARED_PIXELS)
+            .map_err(|error| format!("no raster of it can be made: {error}"))?;
+        CpuRasterizer::new()
+            .with_strips(1)
+            .rasterize(&page.display_list, target)
+            .map_err(|error| format!("it cannot be drawn: {error}"))
+    };
+    let (was, is) = (drawn(was)?, drawn(is)?);
+    if (was.width, was.height) != (is.width, is.height) {
+        return Err("another size".to_owned());
+    }
+    let moved = was
+        .data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(is.data.as_chunks::<4>().0)
+        .filter(|(was, is)| was != is)
+        .count();
+    if moved == 0 {
+        Ok(())
+    } else {
+        Err(format!("{moved} pixels drawn differently"))
+    }
+}
+
+/// A report's text with every object's number left out, which a copy gives anew.
+fn unnumbered(report: &str) -> String {
+    const NUMBERED: &str = "ObjectId { number: ";
+    let mut pieces = report.split(NUMBERED);
+    let mut text = pieces.next().unwrap_or_default().to_owned();
+    for piece in pieces {
+        text.push_str(NUMBERED);
+        text.push_str(piece.trim_start_matches(|digit: char| digit.is_ascii_digit()));
+    }
+    text
+}
+
+/// The added annotation's number in a copy, which numbers its objects anew: the one entry of the
+/// page's `/Annots` that holds the witness.
+fn relocated(saved: &Document, page_id: ObjectId) -> Result<ObjectId, String> {
+    let held: Vec<ObjectId> =
+        entry(saved, page_id, "Annots")
+            .as_array()
+            .map_or_default(|entries| {
+                entries
+                    .iter()
+                    .filter_map(Object::as_reference)
+                    .filter(|id| {
+                        entry(saved, *id, "Contents")
+                            .as_string()
+                            .map(pdf_syntax::text_string::text_string)
+                            .as_deref()
+                            == Some(FREE_TEXT_WITNESS)
+                    })
+                    .collect()
+            });
+    match held.as_slice() {
+        [id] => Ok(*id),
+        found => Err(format!(
+            "{} annotations of the copy's page hold the witness, not one",
+            found.len()
+        )),
+    }
+}
+
+/// Judges a whole copy as [`copy_as_before`] does and answers its page one's number, with the
+/// annotation's number in `performed` made the copy's own, so that the readbacks after it ask about
+/// the copy's objects.
+fn judge_copy(
+    document: &Document,
+    performed: &mut Performed,
+    password: &str,
+) -> Result<ObjectId, String> {
+    let saved = Document::open_with_password(performed.written.clone(), Limits::DEFAULT, password)
+        .map_err(|error| format!("the copy does not re-open: {error}"))?;
+    copy_as_before(document, &performed.view, &saved)?;
+    let page_id = Pages::new(&saved)
+        .get(0)
+        .and_then(|page| page.id)
+        .ok_or_else(|| "the copy's page one is not an object of its own".to_owned())?;
+    if let Some((id, _)) = &mut performed.free_text {
+        *id = relocated(&saved, page_id)?;
+    }
+    Ok(page_id)
 }
 
 /// The object `key` names in the dictionary object `id`, resolved.
@@ -862,7 +1037,7 @@ fn references_see(
             Err(error) => (true, format!("{who}: {error}")),
         };
         // The reference did not see the edit. Whether that says anything about the save
-        // depends on whether it can read the file the save was appended to.
+        // depends on whether it can read the file that was saved.
         if let Some(why) = cannot_witness(who, original, password, field_page) {
             level.reference_excluded.push((name.to_owned(), why));
             continue;
@@ -911,18 +1086,10 @@ fn sweep(
         ));
         return;
     }
-    let performed = match perform(document, page_id, witness_rect(crop), add_free_text, field) {
+    let mut performed = match perform(document, page_id, witness_rect(crop), add_free_text, field) {
         Ok(performed) => performed,
         Err((why, was_save)) => {
-            if was_save && root_past_size(document) {
-                level.root_past_size.push((name.to_owned(), why));
-                level.past_size_free_texts = level
-                    .past_size_free_texts
-                    .saturating_add(usize::from(add_free_text));
-                level.past_size_fields = level
-                    .past_size_fields
-                    .saturating_add(usize::from(field.is_some()));
-            } else if was_save {
+            if was_save {
                 level.save_refused.push((name.to_owned(), why));
             } else {
                 level.nothing_to_save.push((name.to_owned(), why));
@@ -941,8 +1108,24 @@ fn sweep(
         level.fields_checked = level.fields_checked.saturating_add(1);
     }
 
-    // Assertion 1, the prefix property: §7.5.6 "leaving its original contents intact".
-    if !performed.written.starts_with(bytes) {
+    // Assertion 1. For a whole copy: the pages as they were, the edit in place.
+    let mut page_id = page_id;
+    if let Some(refusal) = performed.copy.clone() {
+        let copies = if root_past_size(document) {
+            &mut level.copied_past_size
+        } else {
+            &mut level.copied
+        };
+        copies.push((name.to_owned(), refusal));
+        match judge_copy(document, &mut performed, password) {
+            Ok(id) => page_id = id,
+            Err(why) => {
+                level.copy_differs.push((name.to_owned(), why));
+                return;
+            }
+        }
+    // For an update, the prefix property: §7.5.6 "leaving its original contents intact".
+    } else if !performed.written.starts_with(bytes) {
         level.prefix_failed.push(name.to_owned());
         return;
     }
@@ -1108,11 +1291,9 @@ fn merge(into: &mut Level, from: Level) {
     into.unfilled.extend(from.unfilled);
     into.nothing_to_save.extend(from.nothing_to_save);
     into.save_refused.extend(from.save_refused);
-    into.root_past_size.extend(from.root_past_size);
-    into.past_size_free_texts = into
-        .past_size_free_texts
-        .saturating_add(from.past_size_free_texts);
-    into.past_size_fields = into.past_size_fields.saturating_add(from.past_size_fields);
+    into.copied.extend(from.copied);
+    into.copied_past_size.extend(from.copied_past_size);
+    into.copy_differs.extend(from.copy_differs);
     into.prefix_failed.extend(from.prefix_failed);
     into.readback_failed.extend(from.readback_failed);
     into.reference_failed.extend(from.reference_failed);
@@ -1174,13 +1355,15 @@ fn print_level(label: &str, level: &Level) {
     print_list("field not filled", &level.unfilled);
     print_list("nothing to save", &level.nothing_to_save);
     print_list(
-        "save refused (§7.5.6 cannot be appended)",
+        "save refused (nothing can be appended and no copy is offered or can be made)",
         &level.save_refused,
     );
+    print_list("saved as a whole copy", &level.copied);
     print_list(
-        "save refused (the /Root is past the newest section's /Size)",
-        &level.root_past_size,
+        "saved as a whole copy (the /Root is past the newest section's /Size)",
+        &level.copied_past_size,
     );
+    print_list("copy differs from the document", &level.copy_differs);
     println!("  prefix failed: {:?}", level.prefix_failed);
     print_list("readback failed", &level.readback_failed);
     print_list(
@@ -1190,6 +1373,17 @@ fn print_level(label: &str, level: &Level) {
     print_list("reference would not answer", &level.reference_failed);
     print_list("reference disagreed", &level.disagreed);
     print_list("panicked", &level.panicked);
+}
+
+/// Refuses to judge a copy without the sandboxed decoder (trap 10): a page whose JBIG2, JPX or
+/// CCITT image the worker did not decode draws the same nothing before the save and after it.
+fn require_the_sandbox() {
+    let decoder = pdf_model::image::sandboxed_decoder();
+    assert!(
+        decoder.is_ok(),
+        "the sandboxed image decoder is not available, so a copy's pages would be compared \
+         without the images they hold: {decoder:?}"
+    );
 }
 
 /// The instrument. Ignored: minutes over 974 documents and two subprocesses per save; run it
@@ -1206,6 +1400,7 @@ fn print_level(label: &str, level: &Level) {
 #[test]
 #[ignore = "corpus-scale; spawns poppler and mupdf per document — run explicitly, in release"]
 fn every_corpus_document_saves_and_three_readers_see_the_edit() {
+    require_the_sandbox();
     if let Err(missing) = references_available() {
         panic!("{missing}");
     }
@@ -1216,7 +1411,10 @@ fn every_corpus_document_saves_and_three_readers_see_the_edit() {
     let tally = Mutex::new(Tally::default());
     let artefacts = artefacts("corpus");
     let started = Instant::now();
-    files.par_iter().for_each(|path| {
+    // Each document on a thread of its own rather than as an item of the pool's `par_iter`: a pool
+    // thread waiting on a page's nested work (a JPEG decode, a render's strips) would run the next
+    // document on top of it, and the interpreter's depth bound counts one per stack (ADR 3941).
+    let work = |(): &mut (), _: usize, path: &PathBuf| {
         let name = path.display().to_string();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             examine(path, &artefacts, &tally);
@@ -1229,7 +1427,9 @@ fn every_corpus_document_saves_and_three_readers_see_the_edit() {
                 .unwrap_or_else(|| "non-string panic payload".to_owned());
             record(&tally, |t| t.on.panicked.push((name, what)));
         }
-    });
+    };
+    pdf_model::own_threads::map(&files, rayon::current_num_threads(), || (), work)
+        .expect("the walk's threads start");
     let elapsed = started.elapsed();
     let tally = tally.into_inner().expect("reported through the tally");
 
@@ -1263,6 +1463,10 @@ fn every_corpus_document_saves_and_three_readers_see_the_edit() {
     assert!(
         tally.on.prefix_failed.is_empty() && tally.off.prefix_failed.is_empty(),
         "§7.5.6: the producer's bytes must be a prefix of every save"
+    );
+    assert!(
+        tally.on.copy_differs.is_empty() && tally.off.copy_differs.is_empty(),
+        "every page of a whole copy must draw what it drew before the save"
     );
     assert!(
         tally.on.readback_failed.is_empty() && tally.off.readback_failed.is_empty(),
@@ -1336,10 +1540,16 @@ const NOTHING_TO_SAVE_ON: &[&str] = &[
     "xfa_filled_imm1344e.pdf",
 ];
 
-/// The saves §7.5.6 cannot honestly append, by name: each document's cross-reference table was
-/// rebuilt by scanning, so there is no section to chain to. A name that leaves this list is a
-/// document the writer began to chain to and is examined, not enjoyed.
-const SAVE_REFUSED_ON: &[&str] = &[
+/// The one save nothing can be written for, neither an update nor a copy: the file's only `/Root`
+/// names an object that is no catalog dictionary, which Table 15 has it be, and a copy that stated
+/// it would be a file no reader need open.
+const SAVE_REFUSED_ON: &[&str] = &["poppler-742-0-fuzzed.pdf"];
+
+/// The saves written as a whole copy, by name: each document's cross-reference table was rebuilt by
+/// scanning, so there is no section for §7.5.6's update to chain to, and the copy states a table of
+/// its own (`doc/questions/A2805`, ADR 10241). A name that leaves this list is a document the
+/// writer began to chain to and is examined, not enjoyed.
+const COPIED_ON: &[&str] = &[
     "GHOSTSCRIPT-698804-1-fuzzed.pdf",
     "PDFBOX-3148-2-fuzzed.pdf",
     "bug1250079.pdf",
@@ -1362,15 +1572,12 @@ const SAVE_REFUSED_ON: &[&str] = &[
     "mesh_shading_empty.pdf",
     "named_dest_collision_for_editor.pdf",
     "outlines_for_editor.pdf",
-    "poppler-742-0-fuzzed.pdf",
     "xref_command_missing.pdf",
 ];
 
-/// The saves §7.5.6 cannot append because the newest section states a `/Root` past its own `/Size`,
-/// by name ([`root_past_size`] says why no update mends one). Every one was saved until Table 15's
-/// sentence was obeyed (ADR 5933), by an update chained to a table a reader is told to ignore.
-/// `doc/questions/Q2805` asks whether such a file may be saved as a whole copy instead.
-const ROOT_PAST_SIZE_ON: &[&str] = &[
+/// The saves written as a whole copy because the newest section states a `/Root` past its own
+/// `/Size`, by name ([`root_past_size`] says why no update mends one).
+const COPIED_PAST_SIZE_ON: &[&str] = &[
     "bug1011159.pdf",
     "bug1027533.pdf",
     "bug1028735.pdf",
@@ -1438,8 +1645,8 @@ const ROOT_PAST_SIZE_ON: &[&str] = &[
     "mmtype1.pdf",
 ];
 
-/// The one document of the policy-refused population whose save `Restrict(Off)` refuses too.
-const SAVE_REFUSED_OFF: &[&str] = &["issue15893_reduced.pdf"];
+/// The one document of the policy-refused population that `Restrict(Off)` saves as a copy.
+const COPIED_OFF: &[&str] = &["issue15893_reduced.pdf"];
 
 /// The references that cannot read an **original**, by document and reference, under
 /// `Restrict(On)` — every one a file this reader opens through §7.7.3.3's recovery and the
@@ -1452,6 +1659,8 @@ const SAVE_REFUSED_OFF: &[&str] = &["issue15893_reduced.pdf"];
 /// the tree as null and reaches no page.
 const REFERENCE_EXCLUDED_ON: &[(&str, &str)] = &[
     ("bug1978317.pdf", "poppler"),
+    ("issue15590.pdf", "mupdf"),
+    ("issue15590.pdf", "poppler"),
     ("issue21436.pdf", "mupdf"),
     ("issue9418.pdf", "mupdf"),
     ("operator_list_cycle.pdf", "poppler"),
@@ -1527,19 +1736,29 @@ fn ratchet(tally: &Tally, population: usize) {
         SAVE_REFUSED_ON,
     );
     held(
-        "save refused for a /Root past /Size under Restrict(On)",
-        names(&tally.on.root_past_size),
-        ROOT_PAST_SIZE_ON,
+        "saved as a copy under Restrict(On)",
+        names(&tally.on.copied),
+        COPIED_ON,
     );
     held(
-        "save refused for a /Root past /Size under Restrict(Off)",
-        names(&tally.off.root_past_size),
+        "saved as a copy for a /Root past /Size under Restrict(On)",
+        names(&tally.on.copied_past_size),
+        COPIED_PAST_SIZE_ON,
+    );
+    held(
+        "saved as a copy for a /Root past /Size under Restrict(Off)",
+        names(&tally.off.copied_past_size),
         &[],
     );
     held(
         "save refused under Restrict(Off)",
         names(&tally.off.save_refused),
-        SAVE_REFUSED_OFF,
+        &[],
+    );
+    held(
+        "saved as a copy under Restrict(Off)",
+        names(&tally.off.copied),
+        COPIED_OFF,
     );
     let pairs = |named: &[(&str, &str)]| -> Vec<String> {
         named
@@ -1571,31 +1790,18 @@ fn ratchet(tally: &Tally, population: usize) {
         tally.with_text_field,
         80,
     );
-    // The refusals for a `/Root` past `/Size` are held by name above, so each stands here in the
-    // place of the save it was: the floors are the ones taken when those documents still saved, and
-    // a save lost for any other reason falls below them.
+    gate_ratchet::floor("saved under Restrict(On)", tally.on.saved, 957);
     gate_ratchet::floor(
-        "saved, or refused for a /Root past /Size, under Restrict(On)",
-        tally.on.saved.saturating_add(tally.on.root_past_size.len()),
-        935,
+        "free texts checked under Restrict(On)",
+        tally.on.free_texts_checked,
+        955,
     );
     gate_ratchet::floor(
-        "free texts checked, or so refused, under Restrict(On)",
-        tally
-            .on
-            .free_texts_checked
-            .saturating_add(tally.on.past_size_free_texts),
-        933,
-    );
-    gate_ratchet::floor(
-        "field values checked, or so refused, under Restrict(On)",
-        tally
-            .on
-            .fields_checked
-            .saturating_add(tally.on.past_size_fields),
+        "field values checked under Restrict(On)",
+        tally.on.fields_checked,
         80,
     );
-    gate_ratchet::floor("saved under Restrict(Off)", tally.off.saved, 9);
+    gate_ratchet::floor("saved under Restrict(Off)", tally.off.saved, 10);
     gate_ratchet::floor(
         "field values checked under Restrict(Off)",
         tally.off.fields_checked,

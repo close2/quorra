@@ -567,6 +567,7 @@ fn fences(asked: &Archiving, planned: &Planned, password: bool) -> Fences {
         .iter()
         .map(|resolution| (resolution.site.clone(), resolution.tool.clone()));
     Fences {
+        password_list: None,
         named,
         descriptors: if password {
             vec![PASSWORD_DESCRIPTOR]
@@ -813,6 +814,13 @@ impl World for WindowWorld {
             .as_ref()
             .map(|secret| format!("{}\n", secret.reveal()))
             .ok_or_else(|| std::io::Error::other("the window holds no password for this document"))
+    }
+
+    fn password_list(&mut self, _named: &Path) -> std::io::Result<Vec<u8>> {
+        // A window converts the document it has open, so the password is known by then.
+        Err(std::io::Error::other(
+            "a window's conversion names no list of passwords",
+        ))
     }
 
     fn is_terminal(&mut self) -> bool {

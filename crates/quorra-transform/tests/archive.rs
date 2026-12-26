@@ -367,5 +367,8 @@ mod configured_press;
 #[path = "archive/or_else_to.rs"]
 mod or_else_to;
 
+#[path = "archive/password_list.rs"]
+mod password_list;
+
 #[path = "archive/recovered.rs"]
 mod recovered;

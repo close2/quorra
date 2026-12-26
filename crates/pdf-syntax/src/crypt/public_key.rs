@@ -239,6 +239,7 @@ impl Encryption {
         };
         Ok(Self {
             withheld: key.is_empty().then_some(super::Credential::Recipient),
+            opened_by: None,
             key,
             string_key,
             stream,

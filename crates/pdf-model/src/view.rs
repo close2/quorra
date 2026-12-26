@@ -1515,15 +1515,33 @@ pub enum SaveError {
 }
 
 impl SaveError {
-    /// Whether this is ADR 4172's refusal, whose way out is [`Saving::FreshCopy`]: a file keyed on
-    /// an identifier it does not state, which no update can key the same way and a whole copy
-    /// with an identifier of its own can.
+    /// Whether the way out of this refusal is [`Saving::FreshCopy`]: a file keyed on an identifier
+    /// it does not state, which no update can key the same way and a whole copy with an identifier
+    /// of its own can (ADR 4172), and a file whose cross-reference table was rebuilt, which has no
+    /// table for an update to chain to where a copy states its own (`doc/questions/A2805`, ADR
+    /// 10241).
     #[must_use]
     pub const fn offers_fresh_copy(&self) -> bool {
         matches!(
             self,
-            Self::Update(pdf_syntax::write::UpdateError::UnstatedIdentifier)
+            Self::Update(
+                pdf_syntax::write::UpdateError::UnstatedIdentifier
+                    | pdf_syntax::write::UpdateError::Recovered
+            )
         )
+    }
+
+    /// The refusal as the offer of a copy states it: this error's own sentence and, for a file whose
+    /// table was rebuilt, what a copy of it holds, which a person has to know before asking for one.
+    #[must_use]
+    pub fn refusal_beside_the_offer(&self) -> String {
+        match self {
+            Self::Update(pdf_syntax::write::UpdateError::Recovered) => format!(
+                "{self} (ISO 32000-2 \u{a7}7.5.6). A copy holds what this program found by \
+                 searching the file for its objects, which may not be all its producer wrote"
+            ),
+            _ => self.to_string(),
+        }
     }
 }
 

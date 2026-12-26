@@ -646,7 +646,12 @@ pub fn convert(
 ) -> Result<Converted, Refusal> {
     match convert_the_document(plan, sources, sinks, *policy, budget) {
         Err(refusal) => envelope::instead_of(refusal, plan, sources, sinks, (policy, budget)),
-        converted => converted,
+        Ok(mut converted) => {
+            converted.conversion.opened_by_line = sources
+                .get(plan.source)
+                .and_then(|source| source.opened_by_line());
+            Ok(converted)
+        }
     }
 }
 

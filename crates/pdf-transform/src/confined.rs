@@ -104,6 +104,15 @@ pub trait World {
     /// The reading's own.
     fn password(&mut self, descriptor: u32) -> std::io::Result<String>;
 
+    /// A list of passwords' bytes, from the file `--password-list` names or, for `-`, from standard
+    /// input ([`crate::passwords`]).
+    ///
+    /// # Errors
+    ///
+    /// The reading's own, and [`std::io::ErrorKind::FileTooLarge`] past
+    /// [`crate::passwords::MOST_LIST_BYTES`], of which no more is read.
+    fn password_list(&mut self, named: &Path) -> std::io::Result<Vec<u8>>;
+
     /// Whether standard input is a terminal, which is whether there is anybody to ask.
     fn is_terminal(&mut self) -> bool;
 
@@ -160,6 +169,8 @@ mod ask {
     pub(super) const BESIDE: u8 = 0x18;
     /// When a document was last written, by path.
     pub(super) const MODIFIED: u8 = 0x19;
+    /// A list of passwords, by the name the command line gives it.
+    pub(super) const PASSWORD_LIST: u8 = 0x1A;
     /// A pass's outputs begin; no answer.
     pub(super) const PASS: u8 = 0x20;
     /// A pass's outputs end; no answer.
@@ -333,6 +344,11 @@ mod request {
     /// `PASSWORD`: the descriptor a password is read from.
     pub(super) fn password(payload: &[u8]) -> Option<u32> {
         whole(payload, |decoder| u32::try_from(decoder.number()?).ok())
+    }
+
+    /// `PASSWORD_LIST`: the list's name, a path or `-`.
+    pub(super) fn password_list(payload: &[u8]) -> Option<PathBuf> {
+        whole(payload, Decoder::path)
     }
 
     /// `BESIDE`: the file beside the document.
@@ -703,6 +719,10 @@ impl World for Forwarded {
         })
     }
 
+    fn password_list(&mut self, named: &Path) -> std::io::Result<Vec<u8>> {
+        self.bytes(ask::PASSWORD_LIST, &Encoder::default().path(named).0)
+    }
+
     fn is_terminal(&mut self) -> bool {
         // A broker that cannot be asked has nobody to ask either.
         self.bytes(ask::TERMINAL, &[])
@@ -891,6 +911,8 @@ pub struct Fences {
     pub named: Vec<PathBuf>,
     /// The descriptors the command line names: `--password-fd` and the two encryption ones.
     pub descriptors: Vec<u32>,
+    /// What `--password-list` names: a file, or `-` for standard input.
+    pub password_list: Option<PathBuf>,
     /// What `-o` admits as an output name.
     pub outputs: Vec<Pattern>,
     /// Whether `-o -` sends the one output to standard output.
@@ -1280,6 +1302,16 @@ impl Broker<'_> {
                     Ok(seconds_of(self.world.modified(&path)))
                 }
                 Some(path) => Err(refused(&path, "a document the command line names")),
+                None => Err(unexpected()),
+            },
+            ask::PASSWORD_LIST => match request::password_list(payload) {
+                Some(path) if self.fences.password_list.as_ref() == Some(&path) => {
+                    self.world.password_list(&path)
+                }
+                Some(path) => Err(refused(
+                    &path,
+                    "the list of passwords the command line names",
+                )),
                 None => Err(unexpected()),
             },
             ask::TERMINAL => Ok(vec![u8::from(self.world.is_terminal())]),

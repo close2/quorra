@@ -188,7 +188,7 @@ pub(super) mod command_kind {
     // What the worker holds of `REVOCATION_MATERIAL` written into the store by the save it starts:
     // the material is the worker's, so the request names nothing but the act (ADR 4215).
     pub(in crate::protocol) const SAVE_REVOCATION: u8 = 63;
-    // The whole copy encrypted afresh that a refused update offers (ADR 4219).
+    // The whole copy that a refused update offers (ADRs 4219 and 10241).
     pub(in crate::protocol) const SAVE_FRESH_COPY: u8 = 64;
     // ISO 19005's conversion, asked of the worker's policy: the target by the word `--archive`
     // names it with, and the profile's name. The conversion itself runs in

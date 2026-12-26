@@ -26,7 +26,8 @@ sentence = "Every site stops. Nothing is lost, moved or derived without a later,
 # expressible.
 default = "stop"
 # Three files give a conversion nothing to draw: one encrypted under a password nobody gave, one that is no
-# PDF, and one that holds no page. What can be done, by what each costs: ask for the password, or for the
+# PDF, and one that holds no page. What can be done, by what each costs: name with
+# `--password-list` the passwords you hold, each tried in turn (doc/adr/10238); ask for the password, or for the
 # file again (it needs a person); `unopenable-source = "envelope"`, at 4f alone, which files a one-page
 # archive stating the name, the size, the SHA-256 and why the file was not opened, with the file inside
 # (the archive is valid and nobody can read the document in it, so the report and the exit status still say it needs a

@@ -305,6 +305,8 @@ pub(crate) struct Encryption {
     /// §7.6.6 lets us display without a key; anything that *is* encrypted then refuses until the
     /// credential named here is supplied at the event its crypt filter's `/AuthEvent` names.
     withheld: Option<Credential>,
+    /// Which of the passwords [`Self::new`] was given authenticated, by its place among them.
+    opened_by: Option<usize>,
     /// Table 20's `/StmF`, resolved to a method.
     stream: Method,
     /// Table 20's `/StrF`, resolved to a method.
@@ -464,24 +466,27 @@ pub(crate) enum StreamFilter {
 }
 
 impl Encryption {
-    /// Authenticates `password` against an encryption dictionary and derives the file
-    /// encryption key.
+    /// Authenticates each of `passwords` in turn against an encryption dictionary, up to the first
+    /// that does, and derives the file encryption key.
+    ///
+    /// **The dictionary is read once however many there are**, so what a longer list costs is the
+    /// revision's own hashes and no more ([`first_that_authenticates`], ADR 10238).
     ///
     /// `id_first` is the first element of the trailer's `/ID` array, which §7.6.4.3.2 step
     /// (e) feeds to the hash, and which is empty when the file has no `/ID`. `recipient` is
-    /// what a public-key handler (§7.6.5) is opened with instead of `password`.
+    /// what a public-key handler (§7.6.5) is opened with instead of `passwords`.
     ///
     /// # Errors
     ///
     /// [`SyntaxError::UnsupportedEncryption`] when the dictionary names a handler,
     /// revision or method this reader does not implement, and
-    /// [`SyntaxError::PasswordRequired`] when it does but the password is neither the user
-    /// nor the owner password; [`SyntaxError::RecipientRequired`] and
+    /// [`SyntaxError::PasswordRequired`] when it does but no password is either the user
+    /// or the owner password; [`SyntaxError::RecipientRequired`] and
     /// [`SyntaxError::RecipientKey`] are the public-key handler's two.
     pub(crate) fn new(
         dict: &Dictionary,
         id_first: &[u8],
-        password: &str,
+        passwords: &[&str],
         recipient: Option<&RecipientKey>,
         resolve: &dyn Fn(&Object) -> Object,
     ) -> SyntaxResult<Self> {
@@ -510,15 +515,12 @@ impl Encryption {
         let revision = get("R").as_integer().unwrap_or(0);
         let owner_entry = get("O").as_string().unwrap_or_default().to_vec();
         let user_entry = get("U").as_string().unwrap_or_default().to_vec();
-        let flags = get("P").as_integer().unwrap_or(0);
+        let mut flags = get("P").as_integer().unwrap_or(0);
         // Table 21: "meaningful only when the value of V is 4 or 5", default true.
-        let encrypt_metadata = match get("EncryptMetadata") {
+        let mut encrypt_metadata = match get("EncryptMetadata") {
             Object::Boolean(value) if version >= 4 => value,
             _ => true,
         };
-
-        let mut flags = flags;
-        let mut encrypt_metadata = encrypt_metadata;
 
         // The revision decides everything below it, so a revision this handler does not
         // implement is refused here rather than after its consequences have been read.
@@ -543,10 +545,19 @@ impl Encryption {
         } = crypt_filters(&get, version, Handler::Standard { revision }, resolve)?;
 
         let mut legacy = None;
-        let authenticated = match revision {
-            2..=4 => {
-                let length = legacy_key_length(revision, &get, version, resolve)?;
-                authenticate_legacy(&AuthenticateLegacy {
+        let length = match revision {
+            2..=4 => legacy_key_length(revision, &get, version, resolve)?,
+            // Revisions 5 and 6 take no length: §7.6.4.3.3's key is 256 bits.
+            _ => 0,
+        };
+        // not a repair: a decline: an absent `/OE` or `/UE` unwraps to no 32-byte key in
+        // `file_key_from`, and the password is refused.
+        let unwrapped = |key: &str| get(key).as_string().unwrap_or_default().to_vec();
+        let (owner_key, user_key) = (unwrapped("OE"), unwrapped("UE"));
+        let hashed = [&owner_entry[..], &user_entry[..], id_first];
+        let authenticated = first_that_authenticates(passwords, &hashed, |password| {
+            match revision {
+                2..=4 => authenticate_legacy(&AuthenticateLegacy {
                     password,
                     revision,
                     length,
@@ -559,25 +570,19 @@ impl Encryption {
                 .map(|(key, owner, kept)| {
                     legacy = Some(kept);
                     (key, owner)
-                })
+                }),
+                // Revisions 5 and 6 share Algorithm 2.A and differ only in the hash it calls,
+                // which is the whole of what the ExtensionLevel 3 supplement changed.
+                other => authenticate_aes256(
+                    Aes256Hash::at(other),
+                    password,
+                    &owner_entry,
+                    &user_entry,
+                    &owner_key,
+                    &user_key,
+                ),
             }
-            // Revisions 5 and 6 share Algorithm 2.A and differ only in the hash it calls,
-            // which is the whole of what the ExtensionLevel 3 supplement changed.
-            other => authenticate_aes256(
-                if other == 5 {
-                    Aes256Hash::UnIterated
-                } else {
-                    Aes256Hash::Iterated
-                },
-                password,
-                &owner_entry,
-                // not a repair: a decline: an absent `/OE` or `/UE` unwraps to no 32-byte key in
-                // `file_key_from`, and the password is refused.
-                &user_entry,
-                get("OE").as_string().unwrap_or_default(),
-                get("UE").as_string().unwrap_or_default(),
-            ),
-        };
+        });
 
         // A password that authenticates nothing is fatal only if a key is wanted before the
         // document is open, and §7.6.6 Table 25's `/AuthEvent` is the entry that decides which
@@ -594,9 +599,9 @@ impl Encryption {
         // the clause gives is different for each: the first states `EFOpen` and opens, the second
         // states nothing and is a document waiting for a person. ADR 1040 argues it; the two files
         // are pdf.js's own pair for the distinction, which is why they differ in nothing else.
-        let (key, owner) = match authenticated {
-            Ok(pair) => pair,
-            Err(SyntaxError::PasswordRequired) if !key_at_open => (Vec::new(), false),
+        let (opened_by, key, owner) = match authenticated {
+            Ok((at, (key, owner))) => (Some(at), key, owner),
+            Err(SyntaxError::PasswordRequired) if !key_at_open => (None, Vec::new(), false),
             Err(error) => return Err(error),
         };
 
@@ -621,6 +626,7 @@ impl Encryption {
 
         Ok(Self {
             withheld: key.is_empty().then_some(Credential::Password),
+            opened_by,
             key,
             stream,
             string,
@@ -699,6 +705,12 @@ impl Encryption {
     /// The credential that did not authenticate, where the document opened without its key.
     pub(crate) fn withheld(&self) -> Option<Credential> {
         self.withheld
+    }
+
+    /// Which of the passwords [`Self::new`] was given authenticated, by its place among them, or
+    /// `None` where none did and under a public-key handler.
+    pub(crate) fn opened_by(&self) -> Option<usize> {
+        self.opened_by
     }
 
     /// The permissions Table 22 grants whoever opened the document.
@@ -908,6 +920,7 @@ impl Encryption {
         Self {
             key: key.to_vec(),
             withheld: None,
+            opened_by: None,
             stream: Method::AesV3,
             string: Method::AesV3,
             embedded_file: Method::AesV3,
@@ -1052,6 +1065,58 @@ fn object_key(key: &[u8], method: Method, id: ObjectId) -> Vec<u8> {
     let digest = hash.finalize();
     // not a repair: `take` is at most 16 by the line above, so the range exists.
     digest.get(..take).unwrap_or(&digest).to_vec()
+}
+
+/// The most bytes of `/O`, `/U` and the first file identifier that more than one password is tried
+/// against.
+///
+/// §7.6.4.3.2's Algorithm 2 hashes `/O` and the identifier whole for every password tried, and
+/// neither has a length the file must keep to: Table 21 gives `/O` and `/U` 32 or 48 bytes, §14.4
+/// an identifier no bound, and a producer writes 16 for one. A file stating megabytes there would
+/// have a list of passwords hash them once an entry, so past this a list is not tried and the file
+/// is refused by name (`CLAUDE.md` principle 3, ADR 10238). One password is tried whatever they
+/// measure, as it costs one hash.
+const MOST_HASHED_BYTES: usize = 1 << 12;
+
+/// The first of `passwords` that `authenticate` accepts, with its place among them.
+///
+/// Every password is tried in the order given, so the empty one §7.6.4.1 has tried before any
+/// other is the caller's to put first. A password the revision cannot prepare — a character
+/// `PDFDocEncoding` has no code for at revisions 2 to 4, one `SASLprep` prohibits at 5 and 6 — is
+/// not this file's, and the next is tried; it is refused for that reason only where it was the one
+/// password there was.
+///
+/// # Errors
+///
+/// What the only password was refused for, [`SyntaxError::PasswordRequired`] where several were
+/// tried, and [`SyntaxError::UnsupportedEncryption`] past [`MOST_HASHED_BYTES`].
+fn first_that_authenticates<T>(
+    passwords: &[&str],
+    hashed: &[&[u8]],
+    mut authenticate: impl FnMut(&str) -> SyntaxResult<T>,
+) -> SyntaxResult<(usize, T)> {
+    let mut refused = SyntaxError::PasswordRequired;
+    for (at, password) in passwords.iter().enumerate() {
+        if at == 1 {
+            let bytes = hashed
+                .iter()
+                .fold(0_usize, |sum, entry| sum.saturating_add(entry.len()));
+            if bytes > MOST_HASHED_BYTES {
+                return Err(SyntaxError::UnsupportedEncryption {
+                    detail: format!(
+                        "its /O, /U and first file identifier are {bytes} bytes, and a list of \
+                         passwords is tried against at most {MOST_HASHED_BYTES}"
+                    ),
+                });
+            }
+        }
+        match authenticate(password) {
+            Ok(opened) => return Ok((at, opened)),
+            Err(error) if at == 0 => refused = error,
+            Err(_) => refused = SyntaxError::PasswordRequired,
+        }
+    }
+    Err(refused)
 }
 
 /// The arguments of §7.6.4.4.5's Algorithm 6 and §7.6.4.4.6's Algorithm 7.
@@ -1261,6 +1326,15 @@ enum Aes256Hash {
 }
 
 impl Aes256Hash {
+    /// The one a file of this `/R` hashes with, 5 or 6.
+    const fn at(revision: i64) -> Self {
+        if revision == 5 {
+            Self::UnIterated
+        } else {
+            Self::Iterated
+        }
+    }
+
     /// The 32 bytes Algorithm 2.A's steps (c) to (e) compare or use as a key.
     fn of(self, password: &[u8], salt: &[u8], extra: &[u8]) -> Vec<u8> {
         match self {
@@ -2597,6 +2671,7 @@ mod tests {
         let encryption = Encryption {
             key: vec![1, 2, 3, 4, 5],
             withheld: None,
+            opened_by: None,
             stream: Method::Rc4,
             string: Method::Rc4,
             embedded_file: Method::Rc4,
@@ -2628,6 +2703,7 @@ mod tests {
         let encryption = Encryption {
             key: vec![9; 16],
             withheld: None,
+            opened_by: None,
             stream: Method::AesV2,
             string: Method::AesV2,
             embedded_file: Method::AesV2,

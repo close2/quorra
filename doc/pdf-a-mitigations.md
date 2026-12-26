@@ -219,11 +219,11 @@ ISO 19005-2 6.1.3, ISO 19005-4 6.1.3 · all six · **built** (ADR 1187): `Loss::
 - **By target** — no difference: both parts forbid `/Encrypt` outright.
 - **From a configuration** — `remedy = "discard"`, and the operator must know two sentences: the
   output is readable by anyone holding it, and the producer's permission flags stop being asserted.
-  What a configuration **cannot** carry is the password: it is per document, so the practical shape
-  is `--password` on the command line or a per-document sidecar, with `on-missing = "stop"`. An
-  archive whose queue is its own documents usually holds one owner password for the fleet, and that
-  is expressible; a queue of documents from the public is not, and the configuration should not
-  pretend otherwise.
+  What a configuration **cannot** carry is the password: it is per document, so it is given beside
+  the document, one by `--password-fd` or a list of them by `--password-list` (ADR 10238), with
+  `on-missing-password = "stop"` where none opens it. An archive whose queue is its own documents
+  usually holds a few owner passwords for the fleet, and the list is those; a queue of documents from
+  the public is not, and the configuration should not pretend otherwise.
 - **Departure** — **C**. `doc/rfc/0007` section 4.7.5 names encryption as its own example and the
   reasoning holds: an archive nobody can decrypt is not an archive. No predicate rescues it — not
   even *"depart only where the user password is empty"*, because a file that is still encrypted is
@@ -3971,8 +3971,9 @@ leaves the file conforming, so no profile is incoherent with any target.
 
 **8. Some remedies need a per-document input, which a fleet configuration cannot hold.** Decryption
 needs the document's password. The format can express *what to do*, not *with which secret*, so the
-site needs a documented way to say where the per-document input comes from — a command-line flag, a
-sidecar file, an operator-supplied resolver — and `stop` when it is absent.
+site needs a documented way to say where the per-document input comes from, and `stop` when it is
+absent. It is a flag beside the document: `--password-fd` hands over one password and
+`--password-list` several, each tried in turn (ADR 10238).
 
 **9. `refuse-any-loss` is the empty file, and that is a problem.** A profile whose every answer is
 `stop` names no site, so it is byte-for-byte indistinguishable from having no configuration at all —

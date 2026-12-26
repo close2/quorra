@@ -67,6 +67,7 @@ use pdf_transform::merge::{Input, MergePlan};
 use pdf_transform::optimize::OptimizePlan;
 use pdf_transform::optimize_images::ImageRecompression;
 use pdf_transform::pages::{Angle, Edit, PagesPlan};
+use pdf_transform::passwords::PasswordList;
 use pdf_transform::pattern::Pattern;
 use pdf_transform::range::Selection;
 use pdf_transform::redact::{OnRefusal, RedactPlan};
@@ -138,6 +139,14 @@ enum Failure {
     /// The password descriptor could not be read.
     #[error("--password-fd {0}: cannot be read ({1})")]
     Password(u32, std::io::Error),
+    /// The list of passwords could not be read, or is none.
+    #[error("--password-list {}: {because}", .named.display())]
+    PasswordList {
+        /// The file, or `-` for standard input.
+        named: PathBuf,
+        /// Why: the reading's error, or what is wrong with the list, which holds none of it.
+        because: String,
+    },
     /// The terminal the question was put on could not be read from.
     #[error("--restrictions=ask: the answer could not be read ({0})")]
     Answer(String),
@@ -155,7 +164,10 @@ impl Failure {
     fn exit(&self) -> Exit {
         match self {
             Self::Usage(_) | Self::Configuration(_) => Exit::Usage,
-            Self::Unreadable(..) | Self::Password(..) | Self::Answer(_) => Exit::Error,
+            Self::Unreadable(..)
+            | Self::Password(..)
+            | Self::PasswordList { .. }
+            | Self::Answer(_) => Exit::Error,
             Self::Refused(refusal) => refusal.exit(),
             Self::CouldNotRun(_) => Exit::CouldNotRun,
         }
@@ -247,6 +259,7 @@ const VALUED: &[&str] = &[
     "--min-pixels",
     "--save",
     "--password-fd",
+    "--password-list",
     "--encrypt-owner-fd",
     "--encrypt-user-fd",
     "--restrictions",
@@ -349,6 +362,7 @@ const KNOWN: &[&str] = &[
     "--depart-from-the-standard",
     "--resolve-external-data",
     "--password-fd",
+    "--password-list",
     "--encrypt-owner-fd",
     "--encrypt-user-fd",
     "--restrictions",
@@ -463,6 +477,7 @@ fn options_of(verb: &str) -> Option<&'static [&'static str]> {
             "--cjk-pack",
             "--lgc-pack",
             "--no-substitute",
+            "--password-list",
         ],
         "attachments" => &[
             "--list",
@@ -2722,6 +2737,10 @@ fn information_entries(arguments: &Arguments) -> Result<Vec<InfoEntry>, Failure>
 /// to reason about". So a merge of more than one input with a password is a usage error rather
 /// than a password quietly used for a file it was not typed for; a per-input fd is what would
 /// lift it and nobody has asked for one.
+///
+/// `archive` may be given a list instead (`doc/questions/A2797`), which is tried on its one
+/// document and is no second way to say one password: the two together are a usage error, because
+/// which of them is asked first would be a rule to remember.
 fn open_inputs(
     io: &mut dyn World,
     arguments: &Arguments,
@@ -2746,6 +2765,14 @@ fn open_inputs(
                 .to_owned(),
         ));
     }
+    let mut list = arguments.value(&["--password-list"]).map(PathBuf::from);
+    if password.is_some() && list.is_some() {
+        return Err(Failure::Usage(
+            "--password-fd and --password-list: a document is opened with one password or tried \
+             with a list, not both; put the one in the list"
+                .to_owned(),
+        ));
+    }
     let mut sources = Vec::with_capacity(wanted);
     for spec in &arguments.positional {
         let (path, _) = arguments.input(spec);
@@ -2754,9 +2781,10 @@ fn open_inputs(
         let bytes = io
             .document(&path)
             .map_err(|error| Failure::Unreadable(path.clone(), error))?;
-        sources.push(match password.take() {
-            Some(fd) => Source::with_password(bytes, password_from(io, fd)?),
-            None => Source::new(bytes),
+        sources.push(match (password.take(), list.take()) {
+            (Some(fd), _) => Source::with_password(bytes, password_from(io, fd)?),
+            (None, Some(named)) => Source::with_passwords(bytes, password_list_from(io, named)?),
+            (None, None) => Source::new(bytes),
         });
     }
     Ok(sources)
@@ -3031,6 +3059,15 @@ fn password_from(io: &mut dyn World, fd: u32) -> Result<Secret, Failure> {
         line.pop();
     }
     Ok(Secret::from(line))
+}
+
+/// The list of passwords `named` holds.
+fn password_list_from(io: &mut dyn World, named: PathBuf) -> Result<PasswordList, Failure> {
+    let read = io
+        .password_list(&named)
+        .map_err(|error| format!("cannot be read ({error})"))
+        .and_then(|bytes| PasswordList::read(bytes).map_err(|error| error.to_string()));
+    read.map_err(|because| Failure::PasswordList { named, because })
 }
 
 /// A listing on stdout, one line per entry, for a person; `--report=json` is for a program.
@@ -3354,6 +3391,13 @@ archive:
                            not embed whose descendant names Adobe-Japan1, -GB1, -CNS1, -Korea1 or
                            -KR is given a subset of that collection's program, named as the
                            machine-face loss; nothing is ever downloaded by this program
+  --password-list <file>   passwords to try on a document that asks for one, a line each and in
+                           order, after the empty one; - reads standard input. UTF-8, at most
+                           1000 lines; a space or a # is part of a password. The report says
+                           which line opened the document and never the password. A whole list
+                           that opens nothing takes some four to ten seconds a document under
+                           AES-256 (revision 6), and a tenth of a second under the older ones.
+                           Not with --password-fd
   --lgc-pack <dir>         where the Latin-Greek-Cyrillic pack is, the download holding Noto Serif
                            and Noto Sans Mono (doc/lgc-pack.md); without it, the directory
                            lgc-pack beside this program. A serif or upright fixed-pitch font the

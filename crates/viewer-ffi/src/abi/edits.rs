@@ -412,7 +412,8 @@ pub unsafe extern "C" fn quorra_written(
 
 /// Writes everything the log holds as a whole copy of the document encrypted afresh under its own
 /// security handler, with a new file identifier — the save a `QUORRA_EVENT_FRESH_COPY_OFFERED`
-/// offers where §7.5.6's update was refused (ADRs 4172 and 4219).
+/// offers where §7.5.6's update was refused (ADRs 4172 and 4219). A document that is not encrypted
+/// gives a copy that is not (ADR 10241).
 ///
 /// The bytes arrive on a `QUORRA_EVENT_FRESH_COPY` and are read with
 /// [`quorra_event_bytes`](super::quorra_event_bytes); the caller writes them to the file the

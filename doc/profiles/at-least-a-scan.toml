@@ -17,7 +17,8 @@ name = "at-least-a-scan"
 sentence = "Convert whenever a mitigation exists. Keep at least what a scan of the pages would keep, and more wherever that costs nothing."
 default = "stop"
 # Three files give a conversion nothing to draw: one encrypted under a password nobody gave, one that is no
-# PDF, and one that holds no page. What can be done, by what each costs: ask for the password, or for the
+# PDF, and one that holds no page. What can be done, by what each costs: name with
+# `--password-list` the passwords you hold, each tried in turn (doc/adr/10238); ask for the password, or for the
 # file again (it needs a person); `unopenable-source = "envelope"`, at 4f alone, which files a one-page
 # archive stating the name, the size, the SHA-256 and why the file was not opened, with the file inside
 # (the archive is valid and nobody can read the document in it, so the report and the exit status still say it needs a
@@ -309,7 +310,7 @@ remedy = "discard"
 # ---------------------------------------------------------------------------------------------
 # The document's own restrictions. A page drawn in the window shows neither its encryption nor its
 # permissions. The password is not expressible here (doc/pdf-a-mitigations.md section 14, point
-# 8): this site needs a per-document input, so it stops when one is not supplied.
+# 8): it is given beside the document, by `--password-fd` or in `--password-list`, and the site stops when none opens it.
 # ---------------------------------------------------------------------------------------------
 
 [site."file-structure/no-encryption"]

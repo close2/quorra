@@ -2562,7 +2562,7 @@ pub trait NativeWindow {
         self.written(document, said);
     }
 
-    /// The whole copy encrypted afresh, written beside `document` by
+    /// The whole copy the reader asked for, written beside `document` by
     /// [`crate::saving::fresh_copy`] (ADR 4219), and the core told once it is on disk (ADR 8415).
     fn write_fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
         let said = self

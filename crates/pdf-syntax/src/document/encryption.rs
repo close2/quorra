@@ -11,6 +11,7 @@ use super::{Credentials, Document, read, write};
 use crate::crypt::{Encryption, Method, Permissions, StreamFilter, UnboundPermissions};
 use crate::error::{SyntaxError, SyntaxResult};
 use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
+use crate::secret::Secret;
 use crate::shared_bytes::SharedBytes;
 use crate::write::Unexpanded;
 use crate::xref::Location;
@@ -145,21 +146,29 @@ impl Document {
                 crate::repair::Site::WholeFile,
             );
         }
-        let (password, recipient) = match credentials {
-            Credentials::Password(password) => (password, None),
-            Credentials::Recipient(recipient) => ("", Some(recipient)),
-            Credentials::KeyOf(_) => ("", None),
-        };
+        let mut passwords = vec![""];
+        let mut recipient = None;
+        match credentials {
+            Credentials::Password(password) => passwords = vec![password],
+            // The empty password stays the first, which §7.6.4.1 has tried before any other.
+            Credentials::AnyOf(list) => passwords.extend(list.iter().map(Secret::reveal)),
+            Credentials::Recipient(key) => recipient = Some(key),
+            Credentials::KeyOf(_) => {}
+        }
         let encryption = match credentials {
             Credentials::KeyOf(open) => open.key_for(self, &dict, &id_first),
             _ => None,
         };
         let encryption = match encryption {
             Some(encryption) => encryption,
-            None => Encryption::new(&dict, &id_first, password, recipient, &|object| {
+            None => Encryption::new(&dict, &id_first, &passwords, recipient, &|object| {
                 self.resolve(object)
             })?,
         };
+        if matches!(credentials, Credentials::AnyOf(_)) {
+            // One place on: the empty password was put before the list's own.
+            self.opened_by_entry = encryption.opened_by().and_then(|at| at.checked_sub(1));
+        }
         // Tables 20 and 21: a `/V` and `/R` the tables do not pair, read by the revision's own
         // rule (ADR 3985).
         if encryption.pairing_repaired() {
@@ -241,6 +250,14 @@ impl Document {
     #[must_use]
     pub fn key_withheld(&self) -> Option<crate::Credential> {
         self.encryption.as_ref().and_then(Encryption::withheld)
+    }
+
+    /// Which password of the list [`Self::open_with_passwords`] was given opened the document, by
+    /// its place in the list, or `None` where none was asked for: the document is not encrypted, or
+    /// the empty password opened it.
+    #[must_use]
+    pub const fn opened_by_entry(&self) -> Option<usize> {
+        self.opened_by_entry
     }
 
     /// Returns `true` if the document carries an `/Encrypt` dictionary.

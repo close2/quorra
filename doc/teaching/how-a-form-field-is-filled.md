@@ -719,6 +719,12 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
+5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has
+   no section for `/Prev` to name, and one whose key hashes an identifier it does not state would open for
+   nobody after an update. `write.rs` refuses both, `crates/pdf-model/src/view.rs::offers_fresh_copy`
+   knows them, and the window asks whether to write the document whole, with the edits, as a new file beside the
+   original (`crates/viewer-host/src/saving.rs::fresh_copy_question`, ADRs 4219, 10241). On a yes the bytes are
+   `crates/pdf-syntax/src/write.rs::fresh_copy`'s; on a no the edits stay in the log, unsaved.
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the
@@ -759,7 +765,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158 and ADR 10226. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158, ADR 10226, ADR 4219, ADR 10241 and `crates/pdf-model/src/view.rs`. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

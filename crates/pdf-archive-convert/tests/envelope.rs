@@ -305,6 +305,61 @@ fn nothing_is_written_where_no_envelope_was_asked_for() {
     }
 }
 
+/// A list opens the document by the line that holds its password and the conversion says which; one
+/// that opens nothing is counted in the refusal and in the report beside an envelope, and the
+/// envelope's page keeps to its fixed words (`doc/questions/A2797`, ADR 10238).
+#[test]
+fn a_list_of_passwords_is_said_by_its_line_or_by_how_many_were_tried() {
+    let listed = |text: &str| {
+        let list = pdf_transform::passwords::PasswordList::read(text.as_bytes().to_vec());
+        Source::with_passwords(under_a_password(), list.expect("a list"))
+    };
+    let (converted, _) = convert_source(&listed("no\n\nreader\n"), FOUR_F, Some("a.pdf"));
+    let converted = converted.expect("the third line opens it");
+    assert!(converted.conversion.enveloped.is_none(), "it was opened");
+    assert_eq!(converted.conversion.opened_by_line, Some(3));
+    assert!(
+        converted
+            .conversion
+            .render()
+            .contains("on line 3 of the list opened it"),
+        "{}",
+        converted.conversion.render()
+    );
+
+    let shut = "no\n\nneither\n";
+    let (refused, output) = convert_source(&listed(shut), FOUR_F, None);
+    let refused = refused.expect_err("no line opens it").to_string();
+    assert!(
+        refused.contains("none of the 2 in the list opens it"),
+        "{refused}"
+    );
+    assert!(
+        !refused.contains("neither") && output.is_none(),
+        "{refused}"
+    );
+
+    let (enveloped, output) = convert_source(&listed(shut), FOUR_F, Some("a.pdf"));
+    let enveloped = enveloped.expect("an envelope");
+    assert_eq!(enveloped.conversion.opened_by_line, None);
+    let [declined] = enveloped.report.refused.as_slice() else {
+        panic!("{:?}", enveloped.report.refused);
+    };
+    assert!(
+        declined
+            .detail
+            .contains("none of the 2 in the list opens it"),
+        "{declined:?}"
+    );
+    let text = page_text(&output.expect("the envelope is written"));
+    let (alone, plain) = convert(&under_a_password(), FOUR_F, Some("a.pdf"));
+    assert!(alone.is_ok());
+    let plain = page_text(&plain.expect("the envelope is written"));
+    // Each run encrypts the document anew, so the two pages differ in the digest they state.
+    let words = |text: &str| text.split("SHA-256:").next().map(str::to_owned);
+    assert_eq!(words(&text), words(&plain), "the page says no count");
+}
+
 /// ISO 19005-2 section 6.8 admits an embedded file only where it is PDF/A itself, and ISO 19005-4
 /// section 6.9 at the plain level the same, so the envelope is refused by name at every other
 /// target, beside the document's own refusal and at its status.

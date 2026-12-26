@@ -1,5 +1,8 @@
 # 4172 — An update into a file keyed on no identifier is refused by name
 
+> **Amended by ADR 10241** (`doc/questions/A2805`): "No host offers the fresh copy from the refusal yet" is
+> no longer so (ADR 4219), and the offer is made beside a second refusal, `UpdateError::Recovered`.
+
 Session 2434. Status: **implemented**. Context: review 2334, finding P01; `doc/questions/Q1223` and
 the owner's answer `A1223` (option 1); ADR 1161 (`Protect`); ISO 32000-2 §7.5.6, §7.6.4.3.2
 Algorithm 2 step (e), Table 15.

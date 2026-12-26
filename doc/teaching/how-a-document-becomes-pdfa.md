@@ -526,7 +526,9 @@ out a removal with the source kept nowhere (ADR 9166, ADR 9167). A document that
 written, is `Refusal::Assembly` or `Refusal::Sink`, the error statuses rather than a refusal by name.
 A source that does not open at all stops earlier still, in `open_and_consult`, as
 `Refusal::PasswordRequired` or `Refusal::Unopenable` at the error status 2: the file, not the
-converter, stopped the run, and `Refusal::unopened` names the cause for the report (ADR 6269).
+converter, stopped the run, and `Refusal::unopened` names the cause for the report (ADR 6269). A caller
+holding several passwords hands them over as a list (`crates/pdf-transform/src/passwords.rs`): each is tried
+in its order after the empty one, and a refusal then says how many were tried, never which (ADR 10238).
 
 ```mermaid
 flowchart TD
@@ -586,7 +588,7 @@ ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, 
 `crates/pdf-archive-convert/src/site_answers.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
 `crates/pdf-archive-convert/src/numbered.rs`, `crates/pdf-archive-convert/src/content_edits.rs`,
 `crates/pdf-archive-convert/src/fonts/photographed/kept.rs`, `crates/pdf-archive-convert/src/fonts/photographed/pieces.rs`,
-`crates/pdf-archive-convert/src/decisions.rs`, ADR 10059, ADR 10061, ADR 10062 and ADR 10070.
+`crates/pdf-archive-convert/src/decisions.rs`, `crates/pdf-transform/src/passwords.rs`, ADR 10059, ADR 10061, ADR 10062, ADR 10070 and ADR 10238.
 Redraw it when a refusal joins or leaves the routes outside the decision list, when the
 decision table stops being one answer per requirement, when a sixth kind of *no* joins `Because`,
 when the configured answer stops coming before the table's, when a fifth place answers a
@@ -1007,14 +1009,15 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   it did not (`Conversion::tried`, ADR 9870), each font redrawn is named with what of it was kept and lost,
   each that could not be with why, and what ended the redrawing in a sentence (`Conversion::redrawn`,
   ADR 10005), and a rewrite the packet would take no entry for is said to be absent from the file's
-  own history (ADR 9818).
+  own history (ADR 9818). A document one of a list of passwords opened is said first to have been, by the line's
+  number and never the password (`Conversion::opened_by_line`, ADR 10238).
 - **For a program**, `Conversion::to_json` under `--report=json`: the same report as RFC 0002
   section 4.5's JSON, one key per field — `decided` with each row's `decision` word and `rewrite`, the `objects` it was written in and, where the second pass decided the row too, its
   answer as `second_conversion` (ADRs 9594, 9595)
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `unmapped_structure_types`, `unknown_characters`, `enveloped`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `unmapped_structure_types`, `unknown_characters`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what
@@ -1078,7 +1081,7 @@ flowchart TD
 `crates/pdf-model/src/xmp.rs`,
 `crates/quorra-transform/src/bin/quorra-transform.rs`, `crates/pdf-transform/src/executor.rs`,
 `crates/quorra-transform/src/bin/quorra-transform-worker.rs`, `crates/pdf-transform/src/lib.rs`
-(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005 and ADR 10224,
+(`Exit`, `Report::exit`, `Report::failure_to_json`, `Unopened`, `shortfall_json`), `crates/pdf-archive-convert/src/profiles.rs`, ADR 0927, ADR 2140, ADR 6269, ADR 6653, ADR 7789, ADR 7853, ADR 9134, ADR 9167, ADR 9367, ADR 9391, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9594, ADR 9595, ADR 9776, ADR 9813, ADR 9818, ADR 9870, ADR 10005, ADR 10224 and ADR 10238,
 `crates/pdf-archive-convert/src/report/records.rs`. Redraw it
 when an exit status joins or leaves, when a
 field joins the report without joining both its forms, when the statement page

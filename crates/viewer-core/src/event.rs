@@ -227,25 +227,29 @@ pub enum Event {
         /// The bytes to append, and what they follow.
         update: crate::Appended,
     },
-    /// §7.5.6's update was refused because no update keys this file the way it was keyed, and a
-    /// whole copy encrypted afresh can be written instead (ADRs 4172 and 4219).
+    /// §7.5.6's update was refused and a whole copy can be written instead: no update keys this
+    /// file the way it was keyed (ADRs 4172 and 4219), or its cross-reference table was rebuilt and
+    /// an update has none to chain to (ADR 10241).
     ///
     /// The answer to [`crate::Command::Save`] for a file encrypted at revision 2, 3 or 4 whose
-    /// trailer states no `/ID`. Nothing was written and the document's dirty mark stands; a host
+    /// trailer states no `/ID`, and for one this reader found the objects of by searching. Nothing was written and the document's dirty mark stands; a host
     /// offers the copy, and [`crate::Command::SaveFreshCopy`] writes it, under the document's
     /// own handler or at revision 6 (ADR 4331).
     FreshCopyOffered {
         /// Which document.
         document: DocumentId,
-        /// Why the update was refused, in a sentence naming the clause.
+        /// Why the update was refused, in a sentence naming the clause, and what a copy holds
+        /// where that is only what a search of the file found.
         refusal: String,
         /// The weakest cipher the document's own handler encrypts under, which a copy under
         /// [`crate::CopyProtection::Carried`] keeps: what a host names when it offers that copy
-        /// beside revision 6. `None` where the handler encrypts nothing.
+        /// beside revision 6. `None` where the document is not encrypted or its handler encrypts
+        /// nothing, and the copy is not either.
         carried: Option<crate::HandlerCipher>,
     },
-    /// The document and everything the log holds, written whole and encrypted afresh under its
-    /// own handler with a new file identifier (ADR 4219). Write it to the file the person chose.
+    /// The document and everything the log holds, written whole with a new file identifier and,
+    /// where the document is encrypted, encrypted afresh under its own handler (ADR 4219). Write it
+    /// to the file the person chose.
     ///
     /// The answer to [`crate::Command::SaveFreshCopy`]. It opens with the passwords the document
     /// opened with, or with the two the command carried at revision 6.

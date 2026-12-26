@@ -85,8 +85,8 @@ pub(crate) enum Pending {
         /// The locations the core answered with when the question was put.
         locations: Vec<String>,
     },
-    /// ISO 32000-2 §7.5.6's update refused for a file keyed on no identifier (ADR 4172), and the
-    /// whole copy encrypted afresh offered instead (ADR 4219), answered by asking for it under the
+    /// ISO 32000-2 §7.5.6's update refused for a file keyed on no identifier (ADR 4172) or one
+    /// whose cross-reference table was rebuilt (ADR 10241), and the whole copy offered instead (ADR 4219), answered by asking for it under the
     /// document's own handler with [`viewer_core::Command::SaveFreshCopy`] (review 2473's W03).
     FreshCopy {
         /// The document the offer named, which is the one copied whichever is in front by the

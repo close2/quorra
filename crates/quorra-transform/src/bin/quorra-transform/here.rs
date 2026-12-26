@@ -9,6 +9,7 @@ use std::path::Path;
 
 use pdf_transform::Sinks;
 use pdf_transform::confined::{Reading, World};
+use pdf_transform::passwords::MOST_LIST_BYTES;
 use pdf_transform::tool::{ToolRequest, ToolResult};
 
 use super::StdoutSinks;
@@ -47,6 +48,14 @@ impl World for Here {
         Ok(line)
     }
 
+    fn password_list(&mut self, named: &Path) -> std::io::Result<Vec<u8>> {
+        if named == Path::new("-") {
+            bounded_list(std::io::stdin().lock())
+        } else {
+            bounded_list(std::fs::File::open(named)?)
+        }
+    }
+
     fn is_terminal(&mut self) -> bool {
         std::io::stdin().is_terminal()
     }
@@ -80,6 +89,21 @@ impl World for Here {
     fn read_beside(&mut self, path: &Path) -> std::io::Result<Vec<u8>> {
         read_plain_file(path)
     }
+}
+
+/// Reads a list of passwords, and refuses one longer than any list is before reading the rest.
+fn bounded_list(from: impl std::io::Read) -> std::io::Result<Vec<u8>> {
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    let most = MOST_LIST_BYTES as u64;
+    from.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() > MOST_LIST_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::FileTooLarge,
+            format!("it is longer than {MOST_LIST_BYTES} bytes, the most a list of passwords is"),
+        ));
+    }
+    Ok(bytes)
 }
 
 /// Reads `path` only if its last component is a plain file and not a link to one (ADR 9220).

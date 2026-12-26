@@ -807,8 +807,8 @@ file's own pages would archive a placeholder as the document.
 document has no pages. Nothing was seen, so nothing can be archived.
 
 **7.3 The unreadable** (27, counted in the census's last column): 20 need a password — *a company*
-asks the sender, and with it the document converts (`on-missing-password = "stop"` is the input
-asked for, not an exception); 5 use the public-key security handler §7.6.5 defines (`adbe.pkcs7.s5`,
+asks the sender, or names the passwords it holds with `--password-list` (ADR 10238), and with it the
+document converts (`on-missing-password = "stop"` is the input asked for, not an exception); 5 use the public-key security handler §7.6.5 defines (`adbe.pkcs7.s5`,
 and `PDFBOX-4352-0` whose `/Encrypt` resolves to null) — §7.6.5 is in scope and owed, not an
 exception; 2 are not PDF files at all (no header, no object).
 

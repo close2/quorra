@@ -471,7 +471,8 @@ pub struct FreshCopyQuestion {
     /// The refusal, what each copy is, and where it will go.
     pub words: String,
     /// The default answer, one press: a copy under the document's own handler and passwords,
-    /// its cipher named and, where ISO 32000-2 deprecates it, called weak.
+    /// its cipher named and, where ISO 32000-2 deprecates it, called weak; or, of a document that
+    /// is not encrypted, a copy that is not.
     pub carried: String,
     /// The other answer: a copy at revision 6, AES-256, under two passwords typed for it.
     pub revision6: String,
@@ -484,23 +485,33 @@ pub fn fresh_copy_question(
     refusal: &str,
     carried: Option<viewer_core::HandlerCipher>,
 ) -> FreshCopyQuestion {
-    let kept = match carried {
-        // §7.6.6 Table 25 marks `V2` and `AESV2` "deprecated in PDF 2.0" (ADR 4331).
-        Some(cipher) if cipher.deprecated() => {
-            format!("{cipher}: weak, deprecated in PDF 2.0")
+    let (kept, carried) = match carried {
+        Some(cipher) => {
+            // §7.6.6 Table 25 marks `V2` and `AESV2` "deprecated in PDF 2.0" (ADR 4331).
+            let cipher = if cipher.deprecated() {
+                format!("{cipher}: weak, deprecated in PDF 2.0")
+            } else {
+                cipher.to_string()
+            };
+            (
+                format!("keep the document's own passwords and its encryption ({cipher})"),
+                format!("Save a copy under the same passwords ({cipher})"),
+            )
         }
-        Some(cipher) => cipher.to_string(),
-        None => "which encrypts nothing".to_owned(),
+        None => (
+            "be written without encryption, as the document is".to_owned(),
+            "Save a copy without encryption".to_owned(),
+        ),
     };
     FreshCopyQuestion {
         words: format!(
             "{refusal}.\n\nA copy of the document with your changes can be written whole \
              instead, beside the document as <name>.fresh-copy.pdf, with a new file identifier. \
-             It can keep the document's own passwords and its encryption ({kept}), or be \
-             encrypted afresh with AES-256 under a user password and an owner password you type \
-             for it. The original file is left as it is."
+             It can {kept}, or be encrypted afresh with AES-256 under a user password and an \
+             owner password you type for it. A digital signature of the document does not cross \
+             to a copy. The original file is left as it is."
         ),
-        carried: format!("Save a copy under the same passwords ({kept})"),
+        carried,
         revision6: "Save a copy with new passwords (AES-256)".to_owned(),
     }
 }
@@ -557,7 +568,7 @@ pub fn fresh_copy(document: &Path, bytes: &[u8]) -> Result<String, String> {
     let directory = document.parent().unwrap_or_else(|| Path::new("."));
     let path = write_new(directory, &name, bytes, Some(document))?;
     Ok(format!(
-        "wrote a copy encrypted afresh, {} bytes, to {}",
+        "wrote a whole copy, {} bytes, to {}",
         bytes.len(),
         path.display()
     ))
@@ -1000,6 +1011,12 @@ mod tests {
         assert!(aes.carried.contains("AES-128: weak"), "{}", aes.carried);
         let strong = super::fresh_copy_question("refused", Some(HandlerCipher::Aes256));
         assert!(!strong.carried.contains("weak"), "{}", strong.carried);
+        // `doc/questions/A2805`: a signature does not cross, whatever the document is encrypted by.
+        assert!(strong.words.contains("signature"), "{}", strong.words);
+        let plain = super::fresh_copy_question("refused", None);
+        assert_eq!(plain.carried, "Save a copy without encryption");
+        assert!(!plain.words.contains("own passwords"), "{}", plain.words);
+        assert!(plain.words.contains("signature"), "{}", plain.words);
     }
 
     /// ADR 4331: the new passwords are typed twice, and an owner password is required.

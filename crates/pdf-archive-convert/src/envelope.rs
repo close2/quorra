@@ -85,7 +85,7 @@ pub struct Envelope {
 /// `doc/questions/A2750` admits, and no other.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unconvertible {
-    /// ISO 32000-2 §7.6.4.1: neither the empty password nor the one supplied opens it.
+    /// ISO 32000-2 §7.6.4.1: neither the empty password nor any supplied opens it.
     PasswordRequired,
     /// ISO 32000-2 §7.5.2: no header, so it is no PDF file.
     NotAPdf,

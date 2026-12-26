@@ -139,7 +139,8 @@ pub enum EventKind {
     /// of its own (ADR 3609).
     Poster = 33,
     /// [`viewer_core::Event::FreshCopyOffered`] — §7.5.6's update refused for a file encrypted on
-    /// an identifier it does not state, with a whole copy encrypted afresh offered in its place.
+    /// an identifier it does not state, or for one whose cross-reference table was rebuilt (ADR
+    /// 10241), with a whole copy offered in its place.
     /// `quorra_events_describe` gives the refusal; `quorra_save_fresh_copy` writes the copy
     /// (ADRs 4172 and 4219).
     FreshCopyOffered = 34,

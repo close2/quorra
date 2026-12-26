@@ -451,7 +451,9 @@ was opened from, unchanged, with §7.5.6's incremental update appended, which is
 writing `CLAUDE.md` permits. Where a document states `/NeedAppearances`, the save names every widget
 whose appearance this program did not construct, by §12.7.4.2's fully qualified name, rather than
 leaving the reader to find out from the file (ADR 1159). A document on disk is saved without being held:
-the update crosses to the window alone, and the window copies the file under it (ADR 10158). Every annotation that update writes carries Table 166's `/M` where a
+the update crosses to the window alone, and the window copies the file under it (ADR 10158). Where no update can be
+appended — the file's table was rebuilt by searching, or its key hashes an identifier it does not state — every window that draws
+the question offers a whole copy beside the original, and says that signatures do not cross (ADRs 4219, 10241). Every annotation that update writes carries Table 166's `/M` where a
 host has said what time it is, and none where none has: the renderer has no clock, so the instant
 arrives as `Command::Clock` the way every other fact about the reader's machine does (ADR 1160).
 **No window has a gesture for the attach**, by the owner's word
@@ -1307,7 +1309,8 @@ sentence and is kept for the window's life (ADR 1966), and Ctrl+Shift+A puts it 
 1985): the core asks Table 22's bit 11 and grants the
 file, every window converts it in `quorra-transform-worker` behind the broker's fences, one at a time
 and stopped by Shift+Escape (ADRs 4441, 4442) — under the password a protected document opened with
-(ADRs 1967, 4554) — says the report per site and writes the file beside the document;
+(ADRs 1967, 4554), or on the command line under one of a list of passwords, `--password-list`, whose
+line the report names (ADR 10238) — says the report per site and writes the file beside the document;
 `quorra_archive` in the C ABI converts in the same worker and waits for it (ADRs 1954, 4553).
 Both profiles discard `image-smoothing`, writing an image's `/Interpolate` false and naming the loss in
 the report and the file's history, and the verb's `--to 2b --or-else-to 4` is one request that writes

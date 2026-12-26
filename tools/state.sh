@@ -959,7 +959,8 @@ section_xmp() {
 }
 
 # §7.5.6's incremental update over the corpus, read back by this tree and by poppler and mupdf
-# (ADR 0334); its counts ratchet since ADR 1011. Twelve seconds, and a corpus walk all the same.
+# (ADR 0334); its counts ratchet since ADR 1011. A save written as a whole
+# copy has every page compared with the page before the save (ADR 10241).
 section_save() {
     run "save round-trip (§7.5.6)" \
         '^[0-9]+ documents in|^Restrict\((On|Off)\)|^  (prefix failed|readback failed|reference disagreed|reference would not answer|panicked)|ratchet' \

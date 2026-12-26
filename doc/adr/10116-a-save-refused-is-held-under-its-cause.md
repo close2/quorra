@@ -1,5 +1,8 @@
 # 10116 — A save refused is held under its cause, and its floor counts it
 
+> **Amended by ADR 10241**: the refused saves of a rebuilt table are saved as copies, and `save_round_trip` judges each. The two
+> lists by cause stay, as lists of copies; the floors count the saves again.
+
 Status: **accepted**. ISO 32000-2 §7.5.5 (Table 15), §7.5.6; `CLAUDE.md` principle 1; ADRs 0334, 1011, 4309, 5933; A2196; asks Q2805.
 
 ## Context

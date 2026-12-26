@@ -474,6 +474,43 @@ fn opens_as_the_clause_says(bytes: &[u8], revision: u8) {
         );
         assert_eq!(title(&document), TITLE, "{password:?}: the string decrypts");
     }
+    a_list_opens_it_by_the_entry_that_is_its_own(bytes, revision);
+}
+
+/// Opens `bytes` with the first of `passwords` that is its own.
+fn open_with_any(bytes: &[u8], passwords: &[&str]) -> Result<Document, SyntaxError> {
+    let passwords: Vec<pdf_syntax::Secret> = passwords
+        .iter()
+        .map(|password| pdf_syntax::Secret::from((*password).to_owned()))
+        .collect();
+    Document::open_with_passwords(bytes.to_vec(), Limits::DEFAULT, &passwords)
+}
+
+/// Asserts what a list of passwords owes the same fixture (`doc/questions/A2797`): either password
+/// opens it as what it is from any place, the last among them, and none of the others is mistaken
+/// for one.
+///
+/// U+3042 has no code in Annex D's Table D.3, so no password holding it can be prepared at
+/// revisions 2 to 4 (§7.6.4.3.2 step (a)); U+0007 is one RFC 4013's `SASLprep` prohibits, so none
+/// holding it can be at 5 and 6 (§7.6.4.1). Neither is this file's, and neither ends the list.
+fn a_list_opens_it_by_the_entry_that_is_its_own(bytes: &[u8], revision: u8) {
+    for (own, owner) in [(USER, false), (OWNER, true)] {
+        let list = ["neither", "", "\u{3042}", "\u{7}", "nor", own];
+        let document = open_with_any(bytes, &list)
+            .unwrap_or_else(|error| panic!("revision {revision}: the last entry opens: {error}"));
+        assert_eq!(document.opened_by_entry(), Some(5));
+        let permissions = document.permissions().expect("the document is encrypted");
+        assert_eq!((permissions.owner, permissions.revision), (owner, revision));
+        assert_eq!(page_content(&document), CONTENT, "the page decrypts");
+    }
+    let first = open_with_any(bytes, &[OWNER, USER]).expect("either entry opens it");
+    assert_eq!(first.opened_by_entry(), Some(0), "the first that does");
+    for none in [&["neither", "\u{3042}"][..], &[]] {
+        assert!(matches!(
+            open_with_any(bytes, none),
+            Err(SyntaxError::PasswordRequired)
+        ));
+    }
 }
 
 const REVISION_2: Older = Older {
@@ -682,11 +719,32 @@ fn wrap(key: &[u8; 32], file_key: &[u8; 32]) -> Vec<u8> {
 /// the reader no differently.
 const FILE_KEY_6: [u8; 32] = *b"a 256-bit key the fixture chose.";
 
+/// The hash a 256-bit revision runs: the password, the string §7.6.4.3.4's Algorithm 2.B is given,
+/// and the 48-byte `/U` of an owner's.
+type Hash256 = fn(&[u8], &[u8], &[u8]) -> [u8; 32];
+
 /// A revision 6 document with the given user and owner passwords.
 fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
+    document_under_256_bits((6, hash_2b), user, owner, flags)
+}
+
+/// Revision 5's hash, one SHA-256 of the string: the Adobe Supplement to ISO 32000-1,
+/// `ExtensionLevel` 3, Algorithms 3.8 and 3.9, whose other steps are revision 6's.
+fn hash_once(_: &[u8], input: &[u8], _: &[u8]) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(input).into()
+}
+
+/// A document of `revision`, 5 or 6, under the hash that revision runs.
+fn document_under_256_bits(
+    (revision, hash): (u8, Hash256),
+    user: &str,
+    owner: &str,
+    flags: i32,
+) -> Vec<u8> {
     // Algorithm 8 step (a): validation salt, key salt, and `/U`.
     let (user_validation, user_key_salt) = (*b"uvsalt-8", *b"uksalt-8");
-    let mut u = hash_2b(
+    let mut u = hash(
         user.as_bytes(),
         &[user.as_bytes(), &user_validation].concat(),
         &[],
@@ -696,7 +754,7 @@ fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
     u.extend_from_slice(&user_key_salt);
     // Step (b): `/UE`.
     let ue = wrap(
-        &hash_2b(
+        &hash(
             user.as_bytes(),
             &[user.as_bytes(), &user_key_salt].concat(),
             &[],
@@ -705,7 +763,7 @@ fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
     );
     // Algorithm 9: the same with the owner's salts and the 48-byte `/U` after each.
     let (owner_validation, owner_key_salt) = (*b"ovsalt-8", *b"oksalt-8");
-    let mut o = hash_2b(
+    let mut o = hash(
         owner.as_bytes(),
         &[owner.as_bytes(), &owner_validation, &u].concat(),
         &u,
@@ -714,7 +772,7 @@ fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
     o.extend_from_slice(&owner_validation);
     o.extend_from_slice(&owner_key_salt);
     let oe = wrap(
-        &hash_2b(
+        &hash(
             owner.as_bytes(),
             &[owner.as_bytes(), &owner_key_salt, &u].concat(),
             &u,
@@ -733,7 +791,7 @@ fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
         .encrypt_block((&mut block).into());
 
     let dictionary = format!(
-        "<< /Filter /Standard /V 5 /R 6 /Length 256 \
+        "<< /Filter /Standard /V 5 /R {revision} /Length 256 \
          /CF << /StdCF << /Type /CryptFilter /CFM /AESV3 /Length 32 /AuthEvent /DocOpen >> >> \
          /StmF /StdCF /StrF /StdCF /O {} /U {} /OE {} /UE {} /Perms {} /P {flags} \
          /EncryptMetadata true >>",
@@ -758,6 +816,48 @@ fn revision_6_document(user: &str, owner: &str, flags: i32) -> Vec<u8> {
 #[test]
 fn a_revision_6_document_opens_on_either_password_and_decrypts() {
     opens_as_the_clause_says(&revision_6_document(USER, OWNER, -3904), 6);
+}
+
+/// Revision 5: the same steps under one SHA-256.
+#[test]
+fn a_revision_5_document_opens_on_either_password_and_decrypts() {
+    opens_as_the_clause_says(
+        &document_under_256_bits((5, hash_once), USER, OWNER, -3904),
+        5,
+    );
+}
+
+/// §7.6.4.1's default user password is tried before any entry of a list, so a document it opens is
+/// opened by none of them and keeps the user's access, though a list holds its owner password.
+#[test]
+fn a_list_is_not_asked_of_a_document_the_empty_password_opens() {
+    let document = open_with_any(&revision_6_document("", OWNER, -3904), &[OWNER])
+        .expect("the empty password opens it");
+    assert_eq!(document.opened_by_entry(), None);
+    assert!(!document.permissions().expect("it is encrypted").owner);
+}
+
+/// A list is tried against no more than 4096 bytes of `/O`, `/U` and identifier, which Algorithm 2
+/// hashes for every password (ADR 10238); one password still is, whatever they measure.
+#[test]
+fn a_list_is_not_tried_against_entries_of_any_length() {
+    let mut owner_entry = owner_entry(OWNER, USER, REVISION_3);
+    owner_entry.resize(5000, 0);
+    let key = file_key(USER, &owner_entry, REVISION_3);
+    let dictionary = format!(
+        "<< /Filter /Standard /V 2 /R 3 /Length 128 /O {} /U {} /P {} >>",
+        hex_string(&owner_entry),
+        hex_string(&user_entry(&key, REVISION_3)),
+        REVISION_3.flags,
+    );
+    let bytes = document(&dictionary, &key, Method::Rc4, Method::Rc4, false);
+    open(&bytes, USER).expect("the one password opens it");
+    match open_with_any(&bytes, &["neither", USER]) {
+        Err(SyntaxError::UnsupportedEncryption { detail }) => {
+            assert!(detail.contains("a list of passwords"), "{detail}");
+        }
+        other => panic!("refused by name, not {other:?}"),
+    }
 }
 
 /// §7.6.4.3.3 step (c) tests the owner key first, so an empty owner password is the owner's.

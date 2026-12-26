@@ -811,8 +811,9 @@ pub enum Command {
     /// produce a saved file.
     ///
     /// A file §7.5.6's update cannot key the same way — one encrypted on an identifier it does not
-    /// state (ADR 4172) — is answered with [`crate::Event::FreshCopyOffered`] instead, and
-    /// [`Command::SaveFreshCopy`] is the save that can be made.
+    /// state (ADR 4172) — and one whose cross-reference table was rebuilt (ADR 10241) are answered
+    /// with [`crate::Event::FreshCopyOffered`] instead, and [`Command::SaveFreshCopy`] is the save
+    /// that can be made.
     Save,
     /// Write what a host fetched for the focused document's signatures
     /// ([`Self::RevocationMaterial`]) into §12.8.4.3's document security store, and then save.
@@ -827,9 +828,10 @@ pub enum Command {
     /// Answered as [`Self::Save`] is, with [`crate::Event::Saved`] and [`crate::Event::Reported`]
     /// saying what the store gained; with nothing fetched, a sentence saying so and nothing written.
     SaveRevocation,
-    /// Write everything the log holds as a whole copy of `document`, encrypted afresh under its
-    /// own security handler with a new file identifier (ADR 4219), or at revision 6 under
-    /// passwords the person typed (ADR 4331), as `protection` says.
+    /// Write everything the log holds as a whole copy of `document` with a file identifier of its
+    /// own: encrypted afresh under the document's security handler (ADR 4219), or not at all where
+    /// the document is not (ADR 10241); or at revision 6 under passwords the person typed (ADR
+    /// 4331), as `protection` says.
     ///
     /// The answer to [`crate::Event::FreshCopyOffered`], asked for by the person saving: the
     /// copy does not keep the producer's bytes under the edits as an update does, so it is never
@@ -2608,7 +2610,8 @@ pub struct TrustPolicy {
 #[derive(Debug)]
 pub enum CopyProtection {
     /// The document's own handler, keyed anew for the copy's file identifier (ADR 4219): both
-    /// of the document's passwords open the copy.
+    /// of the document's passwords open the copy. A document that is not encrypted gives a copy
+    /// that is not.
     Carried,
     /// §7.6.4.4.7 to §7.6.4.4.9's Algorithms 8, 9 and 10 over these two passwords.
     Revision6 {

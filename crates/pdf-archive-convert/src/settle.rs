@@ -270,6 +270,8 @@ pub(super) fn fold(conversion: &mut Conversion, second: Conversion, joined: Join
         unknown_characters,
         // Set once the whole conversion has answered, on the envelope's own report.
         enveloped: _,
+        // How the document was opened, set beside it.
+        opened_by_line: _,
         photographed,
         restated,
         departures,
