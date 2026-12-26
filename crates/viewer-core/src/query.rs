@@ -8,6 +8,8 @@
 //! Everything here reads. Nothing here changes anything, which is what [`crate::Viewer::query`]
 //! taking `&self` states in the type system rather than in a comment.
 
+use std::borrow::Cow;
+
 use pdf_syntax::ObjectId;
 
 use crate::command::Viewing;
@@ -631,7 +633,10 @@ pub enum Query<'a> {
 /// The answer to a [`Query`].
 ///
 /// Borrowed where the viewer already holds the answer and owned where it has to build one, so
-/// that asking a question at pointer speed does not allocate at pointer speed.
+/// that asking a question at pointer speed does not allocate at pointer speed. **What this crate
+/// lends it lends as a [`Cow`]**, so that an answer which crossed from a viewer behind a pipe, and
+/// is held by nobody else, has the same type; this crate never makes the owned one of a thing it
+/// holds (ADR 10458). [`FrameView::raster`] is the one plain borrow, and says why.
 ///
 /// **Which questions are asked at pointer speed decides that, and the three panel answers are
 /// not among them** (ADR 0247). [`Answer::Outline`], [`Answer::Layers`] and
@@ -906,20 +911,21 @@ pub enum Answer<'a> {
     Text(Vec<PageText<'a>>),
     /// The trusted lists the focused document's bound signature policies reference, by
     /// location, each once. See [`Query::TrustedListReferences`].
-    TrustedListReferences(&'a [String]),
+    TrustedListReferences(Cow<'a, [String]>),
     /// The focused document's signatures, one sentence each. See [`Query::Signatures`].
     Signatures(Vec<String>),
     /// The certificates whose status is wanted and where each names it. See
     /// [`Query::RevocationLocations`].
-    RevocationLocations(&'a [pdf_signature::revocation::wanted::Wanted]),
+    RevocationLocations(Cow<'a, [pdf_signature::revocation::wanted::Wanted]>),
 }
 
 /// One page's worth of [`Answer::Reports`].
 ///
-/// **The notes are still borrowed**, which is what makes the list cheap: a page's sentences are
+/// **The viewer lends the notes**, which is what makes the list cheap: a page's sentences are
 /// worded once during interpretation and kept, so answering for four pages is four slices and one
-/// allocation rather than four copies of the prose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// allocation rather than four copies of the prose. They can be owned for a host whose viewer is
+/// behind a pipe (ADR 10458).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageReports<'a> {
     /// Which page these are about, zero-based.
     ///
@@ -928,7 +934,7 @@ pub struct PageReports<'a> {
     /// person is looking at is not necessarily the one the sentence names.
     pub page: usize,
     /// What that page could not draw, already worded.
-    pub notes: &'a [String],
+    pub notes: Cow<'a, [String]>,
 }
 
 /// One page's worth of [`Answer::Readback`].
@@ -942,14 +948,14 @@ pub struct PageReadback {
 
 /// One page's worth of [`Answer::Text`].
 ///
-/// **Borrowed**, for [`PageReports`]'s reason: the text was mapped once during interpretation and
-/// is kept, so answering for four pages is four slices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// **Lent by the viewer**, for [`PageReports`]'s reason: the text was mapped once during
+/// interpretation and is kept, so answering for four pages is four slices.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageText<'a> {
     /// Which page this is the text of, zero-based.
     pub page: usize,
     /// Its characters, in the order the content stream showed them.
-    pub text: &'a str,
+    pub text: Cow<'a, str>,
 }
 
 /// One page's worth of [`Answer::Accessibility`].
@@ -1318,6 +1324,11 @@ pub struct PageGeometry {
 }
 
 /// The pixels the viewer is holding, and where they belong.
+///
+/// **Always lent, and never owned by the answer** (ADR 10458). A window paints from this many times
+/// for one drawing, so whoever answers it holds the pixels between two askings, a host whose viewer
+/// is behind a pipe included; and a toolkit is handed the bytes for as long as the window is
+/// borrowed, which pixels inside the answer itself could not outlive.
 #[derive(Debug)]
 pub struct FrameView<'a> {
     /// Which page these pixels are of.
@@ -1355,7 +1366,7 @@ pub struct Selected<'a> {
     /// A host that wants the characters either way writes `&selected.text` and never learns the
     /// difference; one that keeps them writes `selected.text.into_owned()`, which copies only in
     /// the case that has something to copy.
-    pub text: std::borrow::Cow<'a, str>,
+    pub text: Cow<'a, str>,
     /// The shapes covering it, in **device pixels of the viewport**, one per run of a line.
     ///
     /// `[x0, y0, … x3, y3]` round each quadrilateral, in the order the runs were shown. Device

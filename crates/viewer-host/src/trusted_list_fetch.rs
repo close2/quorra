@@ -322,9 +322,9 @@ pub fn refresh_note(directory: &Path, references: &[String]) -> String {
 /// The trusted lists the focused document's bound signature policies reference, as the core
 /// answers `viewer_core::Query::TrustedListReferences`; none where nothing is open (ADR 2936).
 #[must_use]
-pub fn referenced_lists(viewer: &viewer_core::Viewer) -> Vec<String> {
+pub fn referenced_lists(viewer: &dyn crate::answering::Answering) -> Vec<String> {
     match viewer.query(viewer_core::Query::TrustedListReferences) {
-        viewer_core::Answer::TrustedListReferences(locations) => locations.to_vec(),
+        viewer_core::Answer::TrustedListReferences(locations) => locations.into_owned(),
         _ => Vec::new(),
     }
 }

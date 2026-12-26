@@ -1295,7 +1295,7 @@ fn sweep(
             Answer::Reports(pages) => pages
                 .into_iter()
                 .filter(|page| page.page == index)
-                .flat_map(|page| page.notes.iter().cloned())
+                .flat_map(|page| page.notes.into_owned())
                 .collect(),
             _ => Vec::new(),
         };

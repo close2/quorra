@@ -366,7 +366,7 @@ pub unsafe extern "C" fn quorra_page_text(
         return Status::NullArgument.code();
     };
     match viewer.page_text(entry) {
-        Ok(text) => copy_out(text, out, cap, needed),
+        Ok(text) => copy_out(&text, out, cap, needed),
         Err(status) => status.code(),
     }
 }

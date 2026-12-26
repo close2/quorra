@@ -27,9 +27,9 @@
 
 use pdf_model::form::{ChoiceControl, Control, TextControl};
 use pdf_model::view::{FieldAddress, FieldName, QualifiedName};
-use viewer_core::{Answer, Query, Viewer};
+use viewer_core::{Answer, Query};
 
-use crate::answering::Answering;
+use crate::answering::{Answering, NotYet};
 
 mod built;
 
@@ -840,29 +840,58 @@ impl Pressed {
 /// The widget is found by [`viewer_core::Query::Focus`]'s annotation among
 /// [`viewer_core::Query::Fields`]' widgets, because the first names an annotation and only the
 /// second says which of §12.7.5's types its field is.
+///
+/// `None` too where the viewer has not said yet, which [`crate::decide`] tells apart.
 #[must_use]
-pub fn pressed(viewer: &Viewer, key: crate::Key, held: crate::Modifiers) -> Option<Pressed> {
+pub fn pressed(viewer: &dyn Answering, key: crate::Key, held: crate::Modifiers) -> Option<Pressed> {
+    operated_by(viewer, key, held).unwrap_or(None)
+}
+
+/// [`pressed`], or [`NotYet`] for a key that may operate a field where the viewer has not said yet
+/// which has the focus or what it is.
+pub(crate) fn operated_by(
+    viewer: &dyn Answering,
+    key: crate::Key,
+    held: crate::Modifiers,
+) -> Result<Option<Pressed>, NotYet> {
+    let Some(way) = way_of(key).filter(|_| !held.ctrl) else {
+        return Ok(None);
+    };
+    let Answer::Focus { object, .. } = viewer.ask(Query::Focus)? else {
+        return Ok(None);
+    };
+    let Answer::Fields(fields) = viewer.ask(Query::Fields)? else {
+        return Ok(None);
+    };
+    Ok(operated_in(&fields, object, key, way, held))
+}
+
+/// Which way `key` goes in a control, as whether it goes on and whether it goes along: Right and Down
+/// go on and Left and Up go back, the toolkits' keys in a set of buttons; a list of options is one
+/// column, so only Up and Down move in it. `None` is a key that operates no control.
+const fn way_of(key: crate::Key) -> Option<(bool, bool)> {
     use crate::Key;
-    if held.ctrl {
-        return None;
+    match key {
+        Key::Down => Some((true, false)),
+        // Space and Enter go no way at all, and `arrow` in `operated_in` keeps them apart from Up.
+        Key::Up | Key::Space | Key::Enter => Some((false, false)),
+        Key::Right => Some((true, true)),
+        Key::Left => Some((false, true)),
+        _ => None,
     }
-    // Which way an arrow goes. Right and Down go on and Left and Up go back, the toolkits' keys in
-    // a set of buttons; a list of options is one column, so only Up and Down move in it.
-    let (down, along) = match key {
-        Key::Down => (true, false),
-        // Space and Enter go no way at all, and `arrow` below keeps them apart from Up.
-        Key::Up | Key::Space | Key::Enter => (false, false),
-        Key::Right => (true, true),
-        Key::Left => (false, true),
-        _ => return None,
-    };
+}
+
+/// What `key`, which goes the way [`way_of`] says, comes to on the one of `fields` whose widget is
+/// `object`.
+fn operated_in(
+    fields: &[viewer_core::FormField],
+    object: pdf_syntax::ObjectId,
+    key: crate::Key,
+    (down, along): (bool, bool),
+    held: crate::Modifiers,
+) -> Option<Pressed> {
+    use crate::Key;
     let arrow = !matches!(key, Key::Space | Key::Enter);
-    let Answer::Focus { object, .. } = viewer.query(Query::Focus) else {
-        return None;
-    };
-    let Answer::Fields(fields) = viewer.query(Query::Fields) else {
-        return None;
-    };
     let field = fields.iter().find(|field| {
         field
             .widgets

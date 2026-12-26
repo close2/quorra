@@ -154,8 +154,30 @@ impl Eq for InFront {}
 ///
 /// Opaque, and deliberately not a page number: two renders of one page at two zooms are two
 /// requests, and the second must not be satisfied by the first arriving late.
+///
+/// **A viewer mints its own, and a host may mint some too** ([`Self::of_the_host`]). A host whose
+/// viewer is behind a pipe is sent a page's marks and draws them itself, through the same
+/// [`RenderRequest`](crate::RenderRequest) as every page is drawn from; that request answers nothing
+/// the viewer asked, so its name is the host's to give (ADR 10460). The two never meet: a host's
+/// token is equal to no viewer's, and a viewer handed one by mistake drops it as it drops an answer
+/// to a question it has asked again since.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RenderToken(u64);
+
+impl RenderToken {
+    /// Set in every token a host mints and in none a viewer does. A viewer counts its own up from
+    /// zero, one for each page it asks to have drawn, and does not live to reach this one.
+    const HOST: u64 = 1 << 63;
+
+    /// The host's own token number `count`, for a request the host makes itself.
+    ///
+    /// Equal counts are equal tokens, so a host counts its requests as the viewer counts its own:
+    /// one number for each, never used again. The top bit of `count` is not kept.
+    #[must_use]
+    pub const fn of_the_host(count: u64) -> Self {
+        Self(count | Self::HOST)
+    }
+}
 
 /// The viewer: documents, where they are being looked at, and what needs drawing.
 ///

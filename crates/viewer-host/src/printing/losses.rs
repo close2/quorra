@@ -14,8 +14,9 @@
 //! `print_job::job::decide` does for a dialogue whose reader stated no level.
 
 use print_job::job::{Decision, Loss, Mode};
-use viewer_core::{Answer, Query, Viewer};
+use viewer_core::{Answer, Query};
 
+use crate::answering::{Answering, NotYet};
 use crate::restriction::{DO_NOT, GO_AHEAD, Question};
 
 /// The word a person types to say what a print job does with a mark its pages would leave out.
@@ -23,6 +24,11 @@ pub const PRINT_LOSSES: &str = "--print-losses=";
 
 /// The title of the window [`Held::Ask`]'s question is put in.
 pub const PRINT_LOSSES_TITLE: &str = "Marks this print would leave out";
+
+/// What a window says of a job whose pages have not all been read, so that nobody knows yet what they
+/// would leave out.
+pub const NOT_COUNTED_YET: &str = "nothing was printed: the pages are still being read; print again \
+                                   in a moment";
 
 /// `CLAUDE.md`'s four levels over one act: printing a job one of whose pages would not carry a
 /// mark its producer specified (ADR 4337 point 5).
@@ -135,19 +141,23 @@ pub enum Held {
 /// the job and one more as it draws, and no raster: a page's interpretation is the cheap half of a
 /// printed page at a printer's resolution, and keeping the display lists of a whole job to save it
 /// would hold every page's marks in memory at once.
-#[must_use]
-pub fn counted(viewer: &Viewer, pages: impl IntoIterator<Item = usize>) -> Vec<Loss> {
-    pages
-        .into_iter()
-        .flat_map(|page| {
-            match viewer.query(Query::PrintPage(page)) {
-                Answer::PrintPage(printed) => printed.losses(),
-                _ => Vec::new(),
-            }
-            .into_iter()
-            .map(move |sentence| Loss { page, sentence })
-        })
-        .collect()
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not answered for one of the pages: what it leaves out is not known,
+/// which is not that it leaves out nothing.
+pub fn counted(
+    viewer: &dyn Answering,
+    pages: impl IntoIterator<Item = usize>,
+) -> Result<Vec<Loss>, NotYet> {
+    let mut losses = Vec::new();
+    for page in pages {
+        if let Answer::PrintPage(printed) = viewer.ask(Query::PrintPage(page))? {
+            let sentences = printed.losses().into_iter();
+            losses.extend(sentences.map(|sentence| Loss { page, sentence }));
+        }
+    }
+    Ok(losses)
 }
 
 /// ADR 4337 point 5 for a dialogue's job: the losses on `pages` counted, and the reader's `level`
@@ -155,10 +165,18 @@ pub fn counted(viewer: &Viewer, pages: impl IntoIterator<Item = usize>) -> Vec<L
 /// dialogue mode.
 ///
 /// Asked after the print dialogue, when the pages are known, and before the first page is drawn,
-/// so that a job is spooled whole or not at all.
+/// so that a job is spooled whole or not at all. A job whose pages cannot be counted yet is therefore
+/// spooled at no level, and [`NOT_COUNTED_YET`] says so.
 #[must_use]
-pub fn hold(viewer: &Viewer, pages: impl IntoIterator<Item = usize>, level: PrintLosses) -> Held {
-    hold_counted(counted(viewer, pages), level)
+pub fn hold(
+    viewer: &dyn Answering,
+    pages: impl IntoIterator<Item = usize>,
+    level: PrintLosses,
+) -> Held {
+    match counted(viewer, pages) {
+        Ok(losses) => hold_counted(losses, level),
+        Err(NotYet) => Held::Refuse(NOT_COUNTED_YET.to_owned()),
+    }
 }
 
 /// [`hold`] over losses a window counted itself: the same decision, worded the same way.
@@ -243,6 +261,8 @@ fn listed(losses: &[Loss]) -> String {
 
 #[cfg(test)]
 mod tests {
+    use viewer_core::Viewer;
+
     use super::*;
 
     fn one() -> Vec<Loss> {
@@ -371,7 +391,7 @@ mod tests {
     #[test]
     fn a_mark_the_page_cannot_draw_holds_the_job_at_the_readers_level() {
         let viewer = printing(a_stamp_with_no_appearance());
-        let losses = counted(&viewer, [0]);
+        let losses = counted(&viewer, [0]).expect("a viewer in this process knows");
         assert_eq!(losses.len(), 1, "{losses:?}");
         assert_eq!(losses[0].page, 0);
         assert!(
@@ -406,7 +426,7 @@ mod tests {
     #[test]
     fn a_page_with_no_loss_prints_without_a_question() {
         let viewer = printing(written("", &[]));
-        assert_eq!(counted(&viewer, [0]), Vec::new());
+        assert_eq!(counted(&viewer, [0]), Ok(Vec::new()));
         for level in PrintLosses::ALL {
             assert_eq!(hold(&viewer, [0], level), Held::Print { said: None });
         }

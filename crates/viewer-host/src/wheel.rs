@@ -161,7 +161,7 @@ impl ZoomTravel {
     #[must_use]
     pub fn commands(
         self,
-        viewer: &viewer_core::Viewer,
+        viewer: &dyn crate::answering::Answering,
         scale: f32,
         at: Option<(f32, f32)>,
     ) -> Vec<viewer_core::Command> {
@@ -191,7 +191,7 @@ impl ZoomTravel {
 /// number it came to. `None` where no page is showing, and where the scale is not a positive
 /// number, which has no magnification to divide by.
 #[must_use]
-pub fn magnification(viewer: &viewer_core::Viewer, scale: f32) -> Option<f32> {
+pub fn magnification(viewer: &dyn crate::answering::Answering, scale: f32) -> Option<f32> {
     use viewer_core::{Answer, Query};
     if !scale.is_finite() || scale <= 0.0 {
         return None;
@@ -282,7 +282,7 @@ impl Discrete {
 /// frame, since the probe knows where the page point it watches is and the output only shows where
 /// it was drawn (ADR 2275). `None` where no page is showing.
 #[must_use]
-pub fn placement_receipt(viewer: &viewer_core::Viewer) -> Option<String> {
+pub fn placement_receipt(viewer: &dyn crate::answering::Answering) -> Option<String> {
     use viewer_core::{Answer, Query};
     let Answer::Page { index, .. } = viewer.query(Query::CurrentPage) else {
         return None;

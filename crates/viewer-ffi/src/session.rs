@@ -1321,7 +1321,7 @@ mod tests {
             "one page is on the screen and read"
         );
         assert_eq!(session.text_page(0), Ok(0));
-        assert_eq!(session.page_text(0), Ok("Seiten\u{ad}\nzahl."));
+        assert_eq!(session.page_text(0), Ok("Seiten\u{ad}\nzahl.".into()));
         assert_eq!(session.page_text(1), Err(Status::OutOfRange));
         assert_eq!(
             Session::new(800, 1000, 1.0).page_text(0),

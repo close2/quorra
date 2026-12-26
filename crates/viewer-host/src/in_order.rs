@@ -25,6 +25,7 @@ use viewer_core::{
     RestrictionScope, Viewer,
 };
 
+use crate::answering::Answering;
 use crate::{Key, Modifiers};
 
 /// What a window says of a key, a press or a change that was made for something which is no longer there
@@ -33,7 +34,7 @@ pub const NOT_THERE_ANY_MORE: &str = "what this was meant for is no longer there
                                       page or document came first; nothing was done";
 
 /// The annotation §12.5.1's focus is on.
-fn focus(viewer: &Viewer) -> Option<ObjectId> {
+fn focus(viewer: &dyn Answering) -> Option<ObjectId> {
     match viewer.query(Query::Focus) {
         Answer::Focus { object, .. } => Some(object),
         _ => None,
@@ -41,7 +42,7 @@ fn focus(viewer: &Viewer) -> Option<ObjectId> {
 }
 
 /// The control `key` operates as the viewer stands, by the annotation the focus is on.
-fn operates(viewer: &Viewer, key: Key, held: Modifiers) -> Option<ObjectId> {
+fn operates(viewer: &dyn Answering, key: Key, held: Modifiers) -> Option<ObjectId> {
     crate::pressed(viewer, key, held).and_then(|_| focus(viewer))
 }
 
@@ -108,12 +109,12 @@ enum On {
 
 impl On {
     /// What stands at `at`.
-    fn place(viewer: &Viewer, at: (f32, f32)) -> Self {
+    fn place(viewer: &dyn Answering, at: (f32, f32)) -> Self {
         Self::Place(at, standing_at(viewer, at))
     }
 
     /// Whether it is there as the viewer stands.
-    fn stands(&self, viewer: &Viewer, same_document: bool) -> bool {
+    fn stands(&self, viewer: &dyn Answering, same_document: bool) -> bool {
         match self {
             Self::Place(at, was) => standing_at(viewer, *at) == *was,
             Self::Control(widget, at) => {
@@ -571,9 +572,15 @@ impl Order {
 /// the control the focus is on, or moves the focus, or something waits that may change which it is.
 ///
 /// A key that names its own work — a page turned, a letter of the key table — waits in its turn instead
-/// and holds nothing up.
+/// and holds nothing up. A key whose control the viewer has not named yet waits: what is done first is
+/// what brings the answer (ADR 10459).
 #[must_use]
-pub fn key_waits(viewer: &Viewer, key: Key, held: Modifiers, behind: &VecDeque<Behind>) -> bool {
+pub fn key_waits(
+    viewer: &dyn Answering,
+    key: Key,
+    held: Modifiers,
+    behind: &VecDeque<Behind>,
+) -> bool {
     if behind.is_empty() {
         return false;
     }
@@ -583,13 +590,13 @@ pub fn key_waits(viewer: &Viewer, key: Key, held: Modifiers, behind: &VecDeque<B
             Key::Space | Key::Enter | Key::Up | Key::Down | Key::Left | Key::Right
         );
     key == Key::Tab
-        || operates(viewer, key, held).is_some()
+        || !matches!(crate::form::operated_by(viewer, key, held), Ok(None))
         || (may_operate && crate::loading::holds_an_edit_up(behind))
 }
 
 /// The page under a point of the viewport and where it stands, which is what a person who presses there
 /// is looking at.
-fn standing_at(viewer: &Viewer, at: (f32, f32)) -> Option<(usize, PageGeometry)> {
+fn standing_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<(usize, PageGeometry)> {
     let Answer::Count(pages) = viewer.query(Query::PageCount) else {
         return None;
     };

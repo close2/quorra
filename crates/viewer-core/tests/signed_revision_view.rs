@@ -115,7 +115,7 @@ fn shown_text(viewer: &Viewer) -> String {
     let Answer::Text(pages) = viewer.query(Query::Text) else {
         panic!("an open document answers with its text");
     };
-    pages.iter().map(|page| page.text.to_owned()).collect()
+    pages.into_iter().map(|page| page.text).collect()
 }
 
 /// The signature is named, its revision opens as a document of its own drawn by the ordinary page

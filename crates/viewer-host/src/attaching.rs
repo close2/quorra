@@ -17,7 +17,9 @@
 
 use std::path::Path;
 
-use viewer_core::{Answer, AttachHome, Command, Edit, Query, Viewer};
+use viewer_core::{Answer, AttachHome, Command, Edit, Query};
+
+use crate::answering::Answering;
 
 use crate::panel::ListedFile;
 use crate::policy::CHOSEN_FILE_LIMIT;
@@ -132,7 +134,7 @@ pub fn read_to_attach(path: &Path) -> Result<Chosen, String> {
 /// (`viewer_core::Edit::Detach`), which is better than a list that hides a file a person can see in
 /// the panel. The list is [`names_of`] over the viewer's answer, as it is over a confined worker's.
 #[must_use]
-pub fn detachable(viewer: &Viewer) -> Vec<String> {
+pub fn detachable(viewer: &dyn Answering) -> Vec<String> {
     match viewer.query(Query::Attachments) {
         Answer::Attachments(files) => names_of(&files),
         _ => Vec::new(),
