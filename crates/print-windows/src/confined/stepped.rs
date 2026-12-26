@@ -47,36 +47,27 @@ pub fn beside_this_program(name: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("this program's own path is not known: {error}"))
 }
 
-/// ADR 5197's check, before anything is created: the container may run `worker`, and the decoder
-/// beside it where there is one, or the reason it may not, naming the grant and the two ways on.
+/// ADR 5197's check, before anything is created: the container may run `worker`, or the reason it
+/// may not, naming the grant and the two ways on. `quorra-print-worker` decodes images in-process
+/// (ADR 5289), so no separate decoder executable is checked.
 ///
 /// # Errors
 ///
 /// The reason, as a report's line.
 pub fn granted(worker: &Path) -> Result<(), String> {
-    let decoder =
-        worker.with_file_name(format!("{DECODER_PROGRAM}{}", std::env::consts::EXE_SUFFIX));
-    let programs = std::iter::once(worker).chain(decoder.exists().then_some(decoder.as_path()));
-    for program in programs {
-        match container_may_run(program, APP_CONTAINER) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(format!(
-                    "the AppContainer {APP_CONTAINER} may not run {}: ALL APPLICATION PACKAGES \
-                     ({ANY_PACKAGE}) is not granted read and execute on it (ADR 5197); \
-                     `quorra-print --install` grants it on that program's directory",
-                    program.display()
-                ));
-            }
-            Err(error) => {
-                return Err(format!(
-                    "the grant on {} cannot be read: {error}",
-                    program.display()
-                ));
-            }
-        }
+    match container_may_run(worker, APP_CONTAINER) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "the AppContainer {APP_CONTAINER} may not run {}: ALL APPLICATION PACKAGES \
+             ({ANY_PACKAGE}) is not granted read and execute on it (ADR 5197); \
+             `quorra-print --install` grants it on that program",
+            worker.display()
+        )),
+        Err(error) => Err(format!(
+            "the grant on {} cannot be read: {error}",
+            worker.display()
+        )),
     }
-    Ok(())
 }
 
 /// The broker's half of a stepped job: the worker, held, and the confinement line it was found

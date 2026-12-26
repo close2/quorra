@@ -235,6 +235,34 @@ fn not_contradictory(settings: &Settings) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Selects the document pages to print from `plan`, falling back to every page when a document's
+/// `/PrintPageRange` names none of its pages while keeping `Status::Usage` for caller ranges.
+fn select_plan_pages(
+    plan: &mut Plan,
+    page_count: usize,
+    record: &mut Record,
+) -> Result<Vec<usize>, Stop> {
+    let selected = selected_pages(plan.ranges.value.as_deref(), page_count);
+    if !selected.is_empty() {
+        return Ok(selected);
+    }
+    if plan.ranges.from == Source::Document && page_count > 0 {
+        record.say(format!(
+            "the document's /PrintPageRange names no page of its {page_count}, so every page is \
+             printed"
+        ));
+        plan.ranges = Chosen {
+            value: None,
+            from: Source::Queue,
+        };
+        return Ok((0..page_count).collect());
+    }
+    Err(stop(
+        Status::Usage,
+        format!("no page of the document's {page_count} is in the range asked for"),
+    ))
+}
+
 /// Everything before the package leaves this tree: the queue and what it states where the dialog
 /// has not chosen, the pages, the package written and checked, and the job's one decision on its
 /// losses — with the question it puts, where it puts one.
@@ -255,25 +283,7 @@ pub(super) fn prepare(
         Some(plan) => plan,
         None => silent(settings, &preferences, system, record)?,
     };
-    let mut selected = selected_pages(plan.ranges.value.as_deref(), page_count);
-    if selected.is_empty() {
-        if plan.ranges.from == Source::Document && page_count > 0 {
-            record.say(format!(
-                "the document's /PrintPageRange names no page of its {page_count}, so every page \
-                 is printed"
-            ));
-            plan.ranges = Chosen {
-                value: None,
-                from: Source::Queue,
-            };
-            selected = (0..page_count).collect();
-        } else {
-            return Err(stop(
-                Status::Usage,
-                format!("no page of the document's {page_count} is in the range asked for"),
-            ));
-        }
-    }
+    let selected = select_plan_pages(&mut plan, page_count, record)?;
     say_plan(&plan, (selected.len(), page_count), settings.raster, record);
     let mode = if plan.devmode.is_some() || settings.interactive {
         Mode::Dialog
@@ -2626,6 +2636,8 @@ mod tests {
 
     #[test]
     fn print_page_range_outside_document_falls_back_to_all_pages_unless_caller_asked() {
+        use std::fmt::Write as _;
+
         let mut pdf = String::from("%PDF-2.0\n");
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintPageRange [5 6] >> >>",
@@ -2635,19 +2647,22 @@ mod tests {
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
             offsets.push(pdf.len());
-            pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", index + 1));
+            let _ = writeln!(pdf, "{} 0 obj\n{body}\nendobj", index + 1);
         }
         let xref = pdf.len();
         pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
         for offset in offsets {
-            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+            let _ = writeln!(pdf, "{offset:010} 00000 n ");
         }
-        pdf.push_str(&format!(
+        let _ = write!(
+            pdf,
             "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
-        ));
+        );
 
-        let mut settings = Settings::default();
-        settings.output = Output::Package;
+        let settings = Settings {
+            output: Output::Package,
+            ..Settings::default()
+        };
         let opened = open(pdf.as_bytes().to_vec(), None).expect("opens");
         let mut record = Record::new();
         let (ready, _) = prepare(
@@ -2658,7 +2673,7 @@ mod tests {
             &mut record,
         )
         .expect("out-of-bounds /PrintPageRange falls back to all pages");
-        assert!(!ready.package.is_empty());
+        assert_ne!(ready.package, [] as [u8; 0]);
         assert!(
             record
                 .lines
@@ -2668,9 +2683,11 @@ mod tests {
             record.lines
         );
 
-        let mut explicit = Settings::default();
-        explicit.output = Output::Package;
-        explicit.pages = Some(vec![(5, 6)]);
+        let explicit = Settings {
+            output: Output::Package,
+            pages: Some(vec![(5, 6)]),
+            ..Settings::default()
+        };
         let opened = open(pdf.into_bytes(), None).expect("opens");
         let mut record = Record::new();
         let refused = prepare(

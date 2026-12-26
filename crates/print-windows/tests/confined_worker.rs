@@ -412,3 +412,19 @@ fn a_confinement_line_names_the_restricted_token_and_ends_where_nothing_is_open(
         "{line}"
     );
 }
+
+#[test]
+fn a_confined_file_past_document_limit_is_refused_without_reading_it() {
+    let directory = scratch("oversized");
+    let document = directory.join("huge.pdf");
+    let file = std::fs::File::create(&document).expect("creates sparse file");
+    file.set_len(print_windows::confined::DOCUMENT_LIMIT + 1)
+        .expect("sets sparse length without allocating blocks");
+    drop(file);
+    let (status, report, errors) = run(&["--confined", &document.to_string_lossy()]);
+    assert_eq!(status, 3, "{report}{errors}");
+    assert!(
+        report.contains("past the") && report.contains("a confined worker is given"),
+        "{report}"
+    );
+}

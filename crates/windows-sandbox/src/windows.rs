@@ -107,8 +107,9 @@ use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, IsProcessInJob, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
     JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JobObjectExtendedLimitInformation, QueryInformationJobObject, SetInformationJobObject,
+    JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_LIMIT_PROCESS_TIME,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject,
 };
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
@@ -118,9 +119,9 @@ use windows::Win32::System::SystemServices::{
     SE_GROUP_ENABLED,
 };
 use windows::Win32::System::Threading::{
-    CREATE_SUSPENDED, CreateProcessAsUserW, CreateProcessW, DETACHED_PROCESS,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    GetExitCodeProcess, GetProcessId, GetProcessMitigationPolicy, INFINITE,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW,
+    DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
+    GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessMitigationPolicy, INFINITE,
     InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
     PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
     PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
@@ -675,8 +676,36 @@ unsafe fn attributed(
     })
 }
 
+/// User-mode CPU time ceiling for a confined worker, in 100-nanosecond ticks (5 minutes).
+/// Waiting on broker IPC consumes zero user time, so interactive dialogs are unaffected.
+const USER_TIME_LIMIT_100NS: i64 = 300 * 10_000_000;
+
+/// Minimal double-NUL-terminated UTF-16 environment block and safe working directory for a worker,
+/// keeping broker secrets and arbitrary/UNC working directories out of the child process.
+fn worker_environment() -> (Vec<u16>, Option<Vec<u16>>) {
+    let system_root =
+        std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+    let windir = std::env::var_os("WINDIR").unwrap_or_else(|| system_root.clone());
+    let mut env = Vec::new();
+    for (key, value) in [("SystemRoot", &system_root), ("WINDIR", &windir)] {
+        env.extend(key.encode_utf16());
+        env.push(u16::from(b'='));
+        env.extend(value.encode_wide());
+        env.push(0);
+    }
+    env.push(0);
+    let system32 = std::path::Path::new(&system_root).join("System32");
+    let cwd = system32.is_dir().then(|| {
+        let mut wide: Vec<u16> = system32.as_os_str().encode_wide().collect();
+        wide.push(0);
+        wide
+    });
+    (env, cwd)
+}
+
 /// `CreateProcessAsUserW` with the restricted token where there is one, else `CreateProcessW`,
-/// each with the extended startup record, created suspended and with no console.
+/// each with the extended startup record, created suspended, with no console, and with a minimal
+/// environment and safe working directory.
 unsafe fn process_created(
     token: Option<&OwnedHandle>,
     name: &[u16],
@@ -684,7 +713,14 @@ unsafe fn process_created(
     startup: &STARTUPINFOEXW,
     information: &mut PROCESS_INFORMATION,
 ) -> Result<(), Error> {
-    let flags = EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | DETACHED_PROCESS;
+    let flags = EXTENDED_STARTUPINFO_PRESENT
+        | CREATE_SUSPENDED
+        | DETACHED_PROCESS
+        | CREATE_UNICODE_ENVIRONMENT;
+    let (environment, cwd) = worker_environment();
+    let cwd_ptr = cwd
+        .as_deref()
+        .map_or(PCWSTR::null(), |wide| PCWSTR(wide.as_ptr()));
     match token {
         // The security-capabilities attribute, where it is in the list, makes the container's
         // token from this one: the two are one token (ADR 5221).
@@ -696,8 +732,8 @@ unsafe fn process_created(
             None,
             true,
             flags,
-            None,
-            PCWSTR::null(),
+            Some(environment.as_ptr().cast()),
+            cwd_ptr,
             (&raw const *startup).cast(),
             information,
         )
@@ -709,8 +745,8 @@ unsafe fn process_created(
             None,
             true,
             flags,
-            None,
-            PCWSTR::null(),
+            Some(environment.as_ptr().cast()),
+            cwd_ptr,
             (&raw const *startup).cast(),
             information,
         )
@@ -781,10 +817,12 @@ unsafe fn held(process: HANDLE, ceiling: u64) -> Result<Job, Error> {
     // Death on an unhandled exception ends the worker at once rather than holding it for the
     // system's error reporting, so the broker reads its death while the job is still its own.
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        | JOB_OBJECT_LIMIT_PROCESS_TIME
         | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
         | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.BasicLimitInformation.PerProcessUserTimeLimit = USER_TIME_LIMIT_100NS;
     limits.ProcessMemoryLimit = usize::try_from(ceiling).unwrap_or(usize::MAX);
     let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
         .map_err(|_| refused("SetInformationJobObject", "the limit record is past 4 GiB"))?;

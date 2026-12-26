@@ -373,6 +373,9 @@ pub enum ConfinedError {
     /// The job object was not made, or the worker not put in it; the worker is ended unread.
     #[error("the worker was not put in a job object, so it was ended unread: {0}")]
     Held(Error),
+    /// A confinement layer requested on Windows did not hold on the started worker.
+    #[error("the worker started without the confinement asked for: {0}")]
+    Unconfined(String),
     /// A message did not read, either way.
     #[error("a message between the broker and the worker does not read: {0}")]
     Wire(#[from] WireError),
@@ -452,6 +455,58 @@ fn exit_of(process: &mut Process, end: bool) -> std::io::Result<String> {
     }
 }
 
+/// Whether every confinement layer requested at start actually holds on the worker.
+#[cfg(any(windows, test))]
+fn verify_confinement(
+    win32k_asked: Win32kAtStart,
+    token_asked: TokenAtStart,
+    container_asked: Option<&str>,
+    installed: &Installed,
+) -> Result<(), String> {
+    if installed.job_object.is_none() {
+        return Err("no job object holds its memory".to_owned());
+    }
+    if win32k_asked == Win32kAtStart::Refused && installed.win32k != Win32k::Refused {
+        return Err(format!("win32k is not refused ({:?})", installed.win32k));
+    }
+    if token_asked == TokenAtStart::Restricted && installed.token != Token::Restricted {
+        return Err(format!(
+            "its token is not restricted ({:?})",
+            installed.token
+        ));
+    }
+    if container_asked.is_some() && installed.container != Container::Inside {
+        return Err(format!(
+            "it is not inside an AppContainer ({:?})",
+            installed.container
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+/// Clears inherited broker secrets and sets a safe working directory on a worker command.
+fn sanitize_command(command: &mut Command) {
+    command.env_clear();
+    for key in [
+        "PATH",
+        "LANG",
+        "LC_ALL",
+        "TZ",
+        "SYSTEMROOT",
+        "WINDIR",
+        "RUST_BACKTRACE",
+        "LLVM_PROFILE_FILE",
+    ] {
+        if let Some(value) = std::env::var_os(key) {
+            command.env(key, value);
+        }
+    }
+    if std::path::Path::new("/").is_dir() {
+        command.current_dir("/");
+    }
+}
+
 /// A worker process, held — on Windows — in a job object of its own.
 #[derive(Debug)]
 pub struct Confined {
@@ -467,6 +522,17 @@ pub struct Confined {
     token: Token,
     container: Container,
     times: StartTimes,
+    /// Whether the worker process has already been terminated and reaped.
+    exited: bool,
+}
+
+impl Drop for Confined {
+    fn drop(&mut self) {
+        if !self.exited {
+            self.exited = true;
+            drop(exit_of(&mut self.process, true));
+        }
+    }
 }
 
 impl Confined {
@@ -523,6 +589,7 @@ impl Confined {
             use std::os::fd::OwnedFd;
             use std::process::Stdio;
             let _ = (ceiling, win32k, token, container);
+            sanitize_command(command);
             let mut child = command
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
@@ -565,12 +632,19 @@ impl Confined {
                 created,
                 hello: std::time::Duration::ZERO,
             },
+            exited: false,
         };
         let hello = confined.next(CALL_LIMIT)?;
         confined.times.hello = asked.elapsed().saturating_sub(created);
         confined.win32k = Win32k::from_json(&hello.header["hello"])?;
         confined.token = Token::from_json(&hello.header["token"])?;
         confined.container = Container::from_json(&hello.header["container"])?;
+        #[cfg(windows)]
+        if let Err(reason) = verify_confinement(win32k, token, container, &confined.installed()) {
+            confined.exited = true;
+            drop(exit_of(&mut confined.process, true));
+            return Err(ConfinedError::Unconfined(reason));
+        }
         Ok(confined)
     }
 
@@ -620,6 +694,7 @@ impl Confined {
                     package: (done["package"] == Value::Bool(true)).then_some(frame.payload),
                 };
                 // It has nothing left to do, and is not waited for as long as it likes to stay.
+                self.exited = true;
                 drop(exit_of(&mut self.process, true));
                 return Ok(finished);
             }
@@ -653,6 +728,7 @@ impl Confined {
             Ok(None) => Err(self.ended("its output ended")),
             Err(WireError::Pipe(error)) => Err(self.ended(&error.to_string())),
             Err(error) => {
+                self.exited = true;
                 drop(exit_of(&mut self.process, true));
                 Err(error.into())
             }
@@ -666,6 +742,7 @@ impl Confined {
     /// it liked. One that closed its pipes on the way out has its exit code already, which ending
     /// it does not change (ADR 10114).
     fn ended(&mut self, how: &str) -> ConfinedError {
+        self.exited = true;
         let ended = match exit_of(&mut self.process, true) {
             Ok(ended) => ended,
             Err(error) => format!("{how}; its exit was not read: {error}"),

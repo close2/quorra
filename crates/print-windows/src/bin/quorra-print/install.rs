@@ -3,12 +3,13 @@
 //! program that `ALL APPLICATION PACKAGES` may read and execute
 //! (<https://learn.microsoft.com/windows/win32/secauthz/appcontainer-isolation>); a folder under
 //! Program Files grants that already, and one a person unzipped into their own profile does not.
-//! This grants it on the folder that holds this program, inherited by every file in it, and reads
-//! the grant back with the check the broker makes before every confined start.
+//! This grants read and execute on `quorra-print-worker.exe` alone, and reads the grant back with
+//! the check the broker makes before every confined start.
 //!
 //! The grant is made by Windows' own `icacls`, from the system directory and never from `PATH`,
-//! with the arguments CI's confinement step has used since ADR 5159: the folder is the reader's own
-//! (they unpacked it), so no elevation is asked for, and nothing outside the folder is changed.
+//! with the arguments CI's confinement step has used since ADR 5159: the worker file is the
+//! reader's own (they unpacked it), so no elevation is asked for, and no other file in the folder
+//! is changed.
 
 use print_windows::confined::{ANY_PACKAGE, APP_CONTAINER, WORKER_PROGRAM, container_may_run};
 use print_windows::job::Status;
@@ -38,41 +39,44 @@ pub(crate) fn install() -> Status {
     }
 }
 
-/// The grant made on this program's folder and the worker's read back.
+/// The grant made on `quorra-print-worker.exe` alone and read back.
 fn granted() -> Result<Vec<String>, String> {
     let own = std::env::current_exe()
         .map_err(|error| format!("this program's own path is not known: {error}"))?;
-    let folder = own
-        .parent()
-        .ok_or_else(|| format!("{} has no folder", own.display()))?;
+    let worker = own.with_file_name(format!("{WORKER_PROGRAM}{}", std::env::consts::EXE_SUFFIX));
+    if !worker.is_file() {
+        return Err(format!(
+            "{} is not present beside this program",
+            worker.display()
+        ));
+    }
     let root = std::env::var_os("SystemRoot")
         .ok_or_else(|| "SystemRoot is not set, so Windows' icacls cannot be found".to_owned())?;
     let icacls = std::path::Path::new(&root)
         .join("System32")
         .join("icacls.exe");
-    // `(OI)(CI)` makes the entry inherited by the files and folders inside, the ones there now
-    // included, so a worker replaced by a later unpacking is granted too; `(RX)` is read and execute.
+    // Grant `(RX)` on the worker executable itself with no inheritance flags, so unrelated files in
+    // the same folder are not opened to every AppContainer.
     let output = std::process::Command::new(&icacls)
-        .arg(folder)
+        .arg(&worker)
         .arg("/grant")
-        .arg(format!("*{ANY_PACKAGE}:(OI)(CI)(RX)"))
+        .arg(format!("*{ANY_PACKAGE}:(RX)"))
         .output()
         .map_err(|error| format!("{} did not run: {error}", icacls.display()))?;
     if !output.status.success() {
         return Err(format!(
             "{} refused the grant on {} ({}): {}",
             icacls.display(),
-            folder.display(),
+            worker.display(),
             output.status,
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let worker = own.with_file_name(format!("{WORKER_PROGRAM}{}", std::env::consts::EXE_SUFFIX));
     match container_may_run(&worker, APP_CONTAINER) {
         Ok(true) => Ok(vec![
             format!(
                 "install: ALL APPLICATION PACKAGES ({ANY_PACKAGE}) is granted read and execute on {}",
-                folder.display()
+                worker.display()
             ),
             format!(
                 "install: the AppContainer {APP_CONTAINER} may run {}",
@@ -81,7 +85,7 @@ fn granted() -> Result<Vec<String>, String> {
         ]),
         Ok(false) => Err(format!(
             "the grant was made, and {} still does not grant the AppContainer read and execute \
-             (an entry on the file itself denies it, or the file does not inherit)",
+             (an entry on the file itself denies it)",
             worker.display()
         )),
         Err(error) => Err(format!(

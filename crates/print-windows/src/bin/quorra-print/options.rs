@@ -26,7 +26,8 @@ pub(crate) const USAGE: &str = "usage: quorra-print [--printer NAME] [--choose] 
      OPERATION:LEVEL pairs and losses:LEVEL, the level for a page that would print without a \
      mark; with no level for losses a job without --choose refuses such a page.\n\
      On Windows each document is read in a confined worker unless --unconfined is given; \
-     `quorra-print --install` grants the worker's AppContainer its program, once, after unpacking.";
+     `quorra-print --install` grants the worker's AppContainer read and execute on \
+     quorra-print-worker.exe, once, after unpacking.";
 
 /// What the command line asked for.
 #[derive(Debug, Default)]
@@ -101,7 +102,8 @@ pub(crate) enum Reading {
     /// broker opens (ADR 5238); in this process on another system, where nothing confines one.
     #[default]
     AsDefault,
-    /// `--confined`: in a confined worker, or not at all.
+    /// `--confined`: on Windows, in a worker confined by every requested layer or not at all; off
+    /// Windows, in the worker process to exercise the broker protocol, where nothing spools.
     Confined,
     /// `--unconfined`: in this process, and the report says it was asked for.
     Unconfined,

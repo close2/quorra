@@ -108,6 +108,39 @@ fn main() {
     std::process::exit(worst.code());
 }
 
+/// Reads `path`, refusing a file larger than `limit` before reading its contents into memory.
+fn read_input(path: &str, limit: Option<u64>) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("the file cannot be read: {error}"))?;
+    let Some(max) = limit else {
+        let mut bytes = Vec::new();
+        std::io::BufReader::new(file)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("the file cannot be read: {error}"))?;
+        return Ok(bytes);
+    };
+    if let Ok(metadata) = file.metadata()
+        && metadata.is_file()
+        && metadata.len() > max
+    {
+        return Err(format!(
+            "the file is {} bytes, past the {max} a confined worker is given",
+            metadata.len()
+        ));
+    }
+    let mut bytes = Vec::new();
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("the file cannot be read: {error}"))?;
+    if u64::try_from(bytes.len()).map_or(true, |length| length > max) {
+        return Err(format!(
+            "the file is past the {max} bytes a confined worker is given"
+        ));
+    }
+    Ok(bytes)
+}
+
 /// One document's job: its file read, the job run — here, or under `--confined` in a worker
 /// (ADR 5077) — and, under `--dry-run`, its package written to the file named. Answers the
 /// report's lines, the status, and the report as ADR 4711's object.
@@ -116,14 +149,17 @@ fn job(
     options: &Options,
     password: Option<&viewer_core::Secret>,
 ) -> (Vec<String>, Status, serde_json::Value) {
-    let bytes = match std::fs::read(path) {
+    let limit = options
+        .confined()
+        .then_some(print_windows::confined::DOCUMENT_LIMIT);
+    let bytes = match read_input(path, limit) {
         Ok(bytes) => bytes,
-        Err(error) => {
+        Err(why) => {
             let confinement = confinement(options);
             let lines = vec![
                 format!("document: {path}"),
                 format!("confinement: {confinement}"),
-                format!("the file cannot be read: {error}"),
+                why,
             ];
             let report = not_run(
                 path,

@@ -233,3 +233,108 @@ fn a_worker_that_closes_its_pipes_and_stays_is_ended() {
         "{started:?}"
     );
 }
+
+#[test]
+fn verify_confinement_rejects_every_degraded_layer() {
+    use super::{
+        Container, Installed, Token, TokenAtStart, Win32k, Win32kAtStart, verify_confinement,
+    };
+    let full = Installed {
+        job_object: Some(1 << 30),
+        win32k: Win32k::Refused,
+        token: Token::Restricted,
+        container: Container::Inside,
+    };
+    assert!(
+        verify_confinement(
+            Win32kAtStart::Refused,
+            TokenAtStart::Restricted,
+            Some("c"),
+            &full
+        )
+        .is_ok()
+    );
+    for broken in [
+        Installed {
+            job_object: None,
+            ..full.clone()
+        },
+        Installed {
+            win32k: Win32k::NotRefused("open".to_owned()),
+            ..full.clone()
+        },
+        Installed {
+            token: Token::NotRestricted("full".to_owned()),
+            ..full.clone()
+        },
+        Installed {
+            container: Container::Outside("outside".to_owned()),
+            ..full.clone()
+        },
+    ] {
+        assert!(
+            verify_confinement(
+                Win32kAtStart::Refused,
+                TokenAtStart::Restricted,
+                Some("c"),
+                &broken
+            )
+            .is_err(),
+            "{broken:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_worker_starts_without_broker_secrets_and_is_ended_when_dropped() {
+    let report = std::env::temp_dir().join(format!("quorra-worker-env-{}.txt", std::process::id()));
+    let hello_file =
+        std::env::temp_dir().join(format!("quorra-worker-hello-{}.bin", std::process::id()));
+    let _ = std::fs::remove_file(&report);
+    let _ = std::fs::remove_file(&hello_file);
+    let mut hello_bytes = Vec::new();
+    wire::write(
+        &mut hello_bytes,
+        &json!({
+            "hello": { "refused": false, "why": null },
+            "token": { "restricted": false, "why": null },
+            "container": { "inside": false, "why": null },
+        }),
+        &[],
+    )
+    .expect("writes hello frame");
+    std::fs::write(&hello_file, &hello_bytes).expect("writes hello file");
+    let script = format!(
+        "printf '%s\\n%s\\n%s\\n' \"$$\" \"$PWD\" \"${{QUORRA_TEST_SECRET:-absent}}\" > '{}'; \
+         cat '{}'; \
+         exec sleep 600",
+        report.display(),
+        hello_file.display()
+    );
+    let mut command = std::process::Command::new("sh");
+    command.args(["-c", &script]);
+    command.env("QUORRA_TEST_SECRET", "do-not-leak");
+    let worker = super::Confined::start(
+        &mut command,
+        1 << 30,
+        super::Win32kAtStart::Open,
+        super::TokenAtStart::Full,
+        None,
+    )
+    .expect("script greets with a valid hello");
+    let written = std::fs::read_to_string(&report).expect("script wrote its env report");
+    let mut lines = written.lines();
+    let pid: u32 = lines.next().expect("pid").parse().expect("numeric pid");
+    assert_eq!(lines.next(), Some("/"));
+    assert_eq!(lines.next(), Some("absent"));
+    drop(worker);
+    let alive = std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .expect("kill runs")
+        .success();
+    assert!(!alive, "worker pid {pid} should be gone after drop");
+    let _ = std::fs::remove_file(&report);
+    let _ = std::fs::remove_file(&hello_file);
+}
