@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use viewer_core::{Command, DocumentId};
 use viewer_host::PresentationPump as _;
-use viewer_host::native_window::NativeWindow;
+use viewer_host::native_window::{GivesBack, NativeWindow};
 
 use super::{Host, Showing};
 
@@ -91,7 +91,7 @@ impl Host {
     /// brought forward by `viewer_host::presentation_pump` — `temporary` for a document opened
     /// behind, which takes the front only to give it back and keeps the front's clock (ADR 2300).
     pub(super) fn take_the_front(&mut self, id: DocumentId, temporary: bool) -> bool {
-        self.state.park_presentation();
+        self.state.park_presentation(temporary);
         self.state.showing.departures = self.state.restrictions.document();
         if !self.state.documents.focus(id, &mut self.state.showing) {
             return false;
@@ -117,7 +117,7 @@ impl Host {
     ///
     /// A document a *reader* named arrives here too, under the name `viewer_host::Arrivals` reserved
     /// for it; what comes back is the tab to put in front again, for one named behind the first.
-    pub(super) fn opened_beside(&mut self, id: DocumentId) -> Option<DocumentId> {
+    pub(super) fn opened_beside(&mut self, id: DocumentId) -> Option<GivesBack> {
         let Some(arriving) = self.state.arrivals.settle(id) else {
             // The first document, or one the core put in the place of the one in front.
             if id == self.state.documents.focused() {
@@ -127,7 +127,7 @@ impl Host {
         };
         let (path, behind, bytes) = (
             arriving.named.path.clone(),
-            arriving.behind,
+            arriving.behind.then(|| self.state.gives_back()),
             arriving.bytes(),
         );
         let bytes = match bytes {
@@ -249,7 +249,7 @@ impl Host {
         let closing = self.state.documents.focused();
         // The menu's document scope goes into the state that is about to be swapped, exactly as
         // it does on a switch.
-        self.state.park_presentation();
+        self.state.park_presentation(false);
         self.state.showing.departures = self.state.restrictions.document();
         match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {

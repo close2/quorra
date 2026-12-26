@@ -45,23 +45,30 @@ impl ConfinedWindow {
         }
     }
 
-    /// The six targets and the shipped profiles, in the in-process window's dialogue.
+    /// The six targets and the shipped profiles, in the in-process window's dialogue, for the file that
+    /// stands here now.
     fn offer_to_archive(&mut self, choosing: Choosing) {
         let (me, me_too) = (self.me.clone(), self.me.clone());
+        let over = self.kept.standing();
         crate::host::archive_choice(
             self.window.upcast_ref(),
             choosing,
-            move |asked| later(&me, move |window| window.archive_chosen(asked)),
+            move |asked| later(&me, move |window| window.archive_chosen(asked, over)),
             move || later(&me_too, |window| window.say(NOT_CHOSEN)),
         );
         self.say(&format!("{CHOOSING_TITLE}: {CHOOSING}"));
     }
 
     /// The person chose: the window keeps the choice for its life, says so, and asks the worker's
-    /// viewer for the conversion (`NativeWindow::archive_chosen`'s steps).
-    fn archive_chosen(&mut self, asked: Archiving) {
+    /// viewer for the conversion of the file the chooser was put up over, and of none where another
+    /// stands here by now (`NativeWindow::archive_chosen`'s steps, ADR 10348).
+    fn archive_chosen(&mut self, asked: Archiving, over: u64) {
         self.say(&viewer_host::archiving::remembered(&asked));
         *self.strip.archive.borrow_mut() = Some(asked.clone());
+        if self.kept.standing() != over {
+            self.say(viewer_host::archiving::CHOSEN_FOR_ANOTHER);
+            return;
+        }
         self.dispatch(Command::Archive(asked));
     }
 

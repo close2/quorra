@@ -81,6 +81,7 @@
 #include <QTextCursor>
 #include <QTextDocument>
 #include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QToolBar>
 #include <QTreeView>
@@ -391,6 +392,54 @@ static QWidget* newDocumentPage(QWidget* view)
     }
     return holder;
 }
+
+/// Keeps from a dialogue every key and press that was not made at it, for as long as this stands (ADR
+/// 10370): one that comes before the dialogue has painted was made at the window under it, and the repeats
+/// of a key held down since before are no press of their own. An Enter typed into a form would otherwise
+/// answer the question the form had just raised. `viewer_host::card_keys` states the rule for the windows
+/// that draw their own cards.
+class PressedAt final : public QObject {
+public:
+    explicit PressedAt(const QDialog& dialog)
+        : dialog_(dialog)
+    {
+        qApp->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        const auto* widget = qobject_cast<const QWidget*>(watched);
+        if (widget == nullptr || widget->window() != &dialog_) {
+            return false;
+        }
+        switch (event->type()) {
+        case QEvent::Paint:
+            painted_ = true;
+            return false;
+        case QEvent::MouseButtonPress:
+            return !painted_;
+        case QEvent::ShortcutOverride:
+        case QEvent::KeyPress: {
+            const auto* key = static_cast<const QKeyEvent*>(event);
+            if (!painted_) {
+                return true;
+            }
+            if (key->isAutoRepeat()) {
+                return !pressedHere_.contains(key->key());
+            }
+            pressedHere_.insert(key->key());
+            return false;
+        }
+        default:
+            return false;
+        }
+    }
+
+private:
+    const QDialog& dialog_;
+    bool painted_ = false;
+    QSet<int> pressedHere_;
+};
 
 /// Refuses a call into the host that arrives while another one is running.
 ///
@@ -2743,6 +2792,7 @@ void MainWindow::runThePrintDialogue()
     options->setWindowTitle(QStringLiteral("Page"));
     dialog.setOptionTabs({options});
 
+    const PressedAt only(dialog);
     if (dialog.exec() != QDialog::Accepted) {
         host_->print_finish();
         say(QStringLiteral("printing cancelled"));
@@ -2855,6 +2905,7 @@ void MainWindow::runThePrintDialogue()
         connect(buttons, &QDialogButtonBox::accepted, &question, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &question, &QDialog::reject);
         column->addWidget(buttons);
+        const PressedAt only(question);
         const bool proceed = question.exec() == QDialog::Accepted;
         host_->print_answered(proceed);
         if (!proceed) {
@@ -3680,6 +3731,7 @@ void MainWindow::askTypingLanguage()
     QObject::connect(stateNone, &QPushButton::clicked, &dialog, [&dialog]() { dialog.done(2); });
     stateIt->setDefault(true);
     entry->setFocus();
+    const PressedAt only(dialog);
     const int chosen = dialog.exec();
     Busy guard(busy_);
     if (chosen == 1 || chosen == 2) {
@@ -3756,6 +3808,7 @@ void MainWindow::offerFreshCopy()
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     carried->setDefault(true);
     carried->setFocus();
+    const PressedAt only(dialog);
     const int chosen = dialog.exec();
     if (chosen == 1) {
         Busy guard(busy_);
@@ -4922,6 +4975,7 @@ void MainWindow::askAQuestion()
     column->addWidget(buttons);
     // Closing the window without pressing anything rejects, so Escape and the close button are a
     // decline rather than silence — which is what the core, holding the operation, is waiting for.
+    const PressedAt only(dialog);
     const bool answered = dialog.exec() == QDialog::Accepted;
     Busy guard(busy_);
     host_->answer_question(answered);
@@ -4989,6 +5043,7 @@ void MainWindow::chooseAnArchive()
     profiles->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     dialog.resize(kWide, dialog.sizeHint().height());
     profiles->setFocus();
+    const PressedAt only(dialog);
     const bool chosen = dialog.exec() == QDialog::Accepted;
     Busy guard(busy_);
     host_->archive_answer(chosen ? target->currentIndex() : -1, chosen ? profiles->currentRow() : -1);
@@ -5068,6 +5123,7 @@ void MainWindow::askForAScript()
         }
     });
     wake.start(static_cast<int>(host_->script_question_wait()));
+    const PressedAt only(dialog);
     dialog.exec();
     wake.stop();
     const QString typed = entry != nullptr ? entry->text() : QString();
@@ -5211,6 +5267,7 @@ void MainWindow::askForAPassword()
     // document that is not on the screen has to say why (trap 5). `viewer_host::password::supplied`
     // is where that is decided, once, for all three hosts.
     QByteArray utf8;
+    const PressedAt only(dialog);
     if (dialog.exec() == QDialog::Accepted) {
         utf8 = entry->text().toUtf8();
     }
@@ -5501,6 +5558,61 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
         };
         if (!wentUp(&MainWindow::askAQuestion)) {
             fail(QStringLiteral("a question asked while the host was in use never went up"));
+        }
+        // **A question takes no key that was there before it** (ADR 10370): Return before its first
+        // picture, Return's repeat after, and then Return pressed at it, which is its answer.
+        {
+            bool early = false;
+            bool repeated = false;
+            bool pressed = false;
+            QPointer<QDialog> asked;
+            QTimer hand;
+            hand.setInterval(0);
+            int stage = 0;
+            const auto press = [&asked](bool repeat) {
+                QKeyEvent down(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier, QString(), repeat);
+                QCoreApplication::sendEvent(asked, &down);
+                return asked == nullptr || !asked->isVisible();
+            };
+            QObject::connect(&hand, &QTimer::timeout, &window, [&] {
+                switch (stage) {
+                case 0:
+                    asked = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if (asked == nullptr) {
+                        return;
+                    }
+                    // A dialogue made and not yet painted, as the one just up is.
+                    {
+                        const PressedAt unpainted(*asked);
+                        early = press(false);
+                    }
+                    asked->repaint();
+                    stage = 1;
+                    return;
+                case 1:
+                    repeated = press(true);
+                    pressed = !repeated && press(false);
+                    if (!pressed) {
+                        asked->reject();
+                    }
+                    stage = 2;
+                    return;
+                default:
+                    return;
+                }
+            });
+            hand.start();
+            window.askAQuestion();
+            hand.stop();
+            if (early) {
+                fail(QStringLiteral("a question was answered by a key from before it was painted"));
+            }
+            if (repeated) {
+                fail(QStringLiteral("a question was answered by the repeat of a key held down"));
+            }
+            if (!pressed) {
+                fail(QStringLiteral("a question was not answered by a key pressed at it"));
+            }
         }
         if (!wentUp(&MainWindow::askForAPassword)) {
             fail(QStringLiteral("a password asked for while the host was in use never went up"));

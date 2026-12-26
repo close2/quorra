@@ -188,6 +188,9 @@ impl Host {
             Resume::Reopen(reopen) => {
                 self.confined = None;
                 self.the_worker_is_gone();
+                // A press or a Tab the worker had, and with it where the keyboard was going: what was
+                // typed behind it was for a field nobody will name now (ADR 10371).
+                self.astray |= self.settling;
                 let death = self.kept.worker_died();
                 for said in death.said {
                     eprintln!("note: {said}");

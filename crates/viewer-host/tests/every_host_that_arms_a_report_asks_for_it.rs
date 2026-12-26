@@ -78,7 +78,12 @@ fn crates_saying(needle: &str) -> BTreeSet<String> {
 /// it was deleted from (trap 13).
 #[test]
 fn a_host_that_arms_the_documents_report_also_asks_for_it() {
-    let arming = crates_saying("report_due.opened()");
+    let mut arming = crates_saying("report_due.opened()");
+    // A file that opens in a tab behind arms the report in this crate, for every toolkit window (ADR
+    // 10372).
+    if arming.remove("viewer-host") {
+        arming.extend(crates_saying("impl NativeWindow for"));
+    }
     let mut asking = crates_saying("report_due.after_a_frame()");
     // A toolkit window asks through `NativeWindow::answered`, which is this crate's, so every
     // crate implementing the trait asks where this one does (ADR 1972).

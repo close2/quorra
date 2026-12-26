@@ -126,7 +126,7 @@ fn objects(file: File) -> Vec<String> {
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (theirs) /F 0 /P {of} >>"
         )
     };
-    let name_trees =
+    let of_the_page =
         "/Templates << /Names [(stamp) 10 0 R] >> /Pages << /Names [(one) 3 0 R] >>".to_owned();
     let (page, fields, annots, names, tail) = if file == File::Chained {
         let tail = [
@@ -137,7 +137,7 @@ fn objects(file: File) -> Vec<String> {
             "20 0 R",
             "[6 0 R 7 0 R 9 0 R]",
             "22 0 R",
-            &format!("<< {name_trees} /EmbeddedFiles 23 0 R >>"),
+            &format!("<< {of_the_page} /EmbeddedFiles 23 0 R >>"),
             "24 0 R",
             "<< /Names [(theirs.txt) 25 0 R] >>",
             "<< /Type /Filespec /F (theirs.txt) /UF (theirs.txt) /EF << /F 26 0 R >> >>",
@@ -158,7 +158,7 @@ fn objects(file: File) -> Vec<String> {
             "3 0 R",
             "8 0 R".to_owned(),
             "[6 0 R 7 0 R 9 0 R]",
-            format!("<< {name_trees} >>"),
+            format!("<< {of_the_page} >>"),
             Vec::new(),
         )
     };

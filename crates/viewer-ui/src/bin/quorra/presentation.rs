@@ -123,8 +123,7 @@ impl App {
         if matches!(event, viewer_core::Event::Opened { .. }) {
             use viewer_host::kept_edits;
             // What waited behind a page's read was given for the file that stood here (ADR 9993).
-            let front = self.documents.focused();
-            let waited = kept_edits::take_what_waits_for_the_last_file(queue, document, front);
+            let waited = kept_edits::take_what_waits_for_the_last_file(queue, document);
             if let Some(said) = kept_edits::not_done(&waited, kept_edits::ANOTHER_OPENED) {
                 println!("note: {said}");
             }
@@ -215,14 +214,19 @@ impl App {
         if self.presentation.is_some() {
             return;
         }
+        self.start_the_clock();
+        self.dispatch(Command::Present(PresentationMode::On));
+        self.apply_chrome();
+    }
+
+    /// The presentation's own state, begun now, and the sentence that says so.
+    fn start_the_clock(&mut self) {
         let now = std::time::Instant::now();
         self.presentation = Some(Presentation {
             clock: viewer_host::Clock::started(now),
             wake: now,
             end: None,
         });
-        self.dispatch(Command::Present(PresentationMode::On));
-        self.apply_chrome();
         println!(
             "presentation: running full screen (§7.7.2's FullScreen page mode) — §12.4.4's /Dur \
              advances the page, its /Trans is drawn, the arrow keys walk §12.4.4.2's states \
@@ -241,15 +245,23 @@ impl App {
     /// told the mode either way, and the chrome it may show (ADRs 2200, 2300 §3; the other three
     /// windows do the same through `viewer_host::PresentationPump`).
     pub(crate) fn bring_the_presentation_forward(&mut self) {
+        let mode = self.the_presentation_in_front();
+        self.dispatch(mode);
+        self.apply_chrome();
+    }
+
+    /// [`Self::bring_the_presentation_forward`]'s own half, and the command that tells the core, for a pump
+    /// that has the document's `Command::Focus` still to carry out.
+    pub(crate) fn the_presentation_in_front(&mut self) -> Command {
         self.presentation = None;
         self.effect = None;
         self.arming = None;
         self.presented = None;
         if self.presenting.full_screen() {
-            self.begin_presentation();
+            self.start_the_clock();
+            Command::Present(PresentationMode::On)
         } else {
-            self.dispatch(Command::Present(PresentationMode::Off));
-            self.apply_chrome();
+            Command::Present(PresentationMode::Off)
         }
     }
 

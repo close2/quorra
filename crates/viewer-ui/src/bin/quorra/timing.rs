@@ -239,6 +239,9 @@ pub(crate) struct Stages {
     pub(crate) present: std::time::Duration,
     /// The accessibility publication — measured *beside* the frame rather than inside it.
     pub(crate) attend: std::time::Duration,
+    /// Whether the chrome in the picture that went up is the chrome as it stands now, the card a person
+    /// may answer among it (ADR 10370): a frame drawn on another thread carries what it was asked with.
+    pub(crate) chrome_as_it_stands: bool,
     /// Which approximate layers this frame was made of, or `None` for a rendering of the page.
     ///
     /// `doc/todo/37`'s third rule: a reader of the trace must never have to infer that a frame

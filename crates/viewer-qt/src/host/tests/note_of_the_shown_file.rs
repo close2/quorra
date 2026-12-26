@@ -30,7 +30,9 @@ fn typing_in_the_first(name: &str) -> (Host, [PathBuf; 2]) {
             std::process::id()
         ))
     });
-    paths.iter().for_each(|path| noted(path));
+    for path in &paths {
+        noted(path);
+    }
     let mut host = opened_under(&paths[0], viewer_core::RestrictionLevel::Off);
     host.state
         .arrivals

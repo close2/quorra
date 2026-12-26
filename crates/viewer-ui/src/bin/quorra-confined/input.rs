@@ -6,6 +6,8 @@ use std::time::Instant;
 
 use viewer_confined::{Confined, ConfinedError, Reply};
 use viewer_core::{Command, Query, Zoom};
+use viewer_host::card_keys::{Card, Goes, Standing};
+use viewer_host::trace::Topic;
 use viewer_host::{Meaning, Mode, Supplied, Waiting, WheelTravel, WindowAct};
 use winit::event::{ElementState, KeyEvent, MouseScrollDelta};
 use winit::keyboard::{Key, NamedKey};
@@ -136,7 +138,6 @@ impl Host {
         if self.stopped.is_some() {
             return;
         }
-        self.astray = false;
         self.pressing = state == ElementState::Pressed;
         if self.must_hold() {
             self.hold(Held::Click {
@@ -167,6 +168,12 @@ impl Host {
         let released_on = self.on_button.take();
         if self.confined.is_none() {
             return;
+        }
+        // Where the keyboard is, is this press's to say from here on, and not from when the button went down:
+        // a letter typed before it may still have been waiting, and find its field gone (ADR 10371).
+        if state == ElementState::Pressed {
+            self.astray = false;
+            self.settling = true;
         }
         let sent = Instant::now();
         self.sent = Some(sent);
@@ -223,36 +230,89 @@ impl Host {
         if event.state != ElementState::Pressed {
             return;
         }
-        self.press(&event.logical_key);
+        let at = self.cards.pressed(self.card_up(), event.repeat);
+        self.press_at(&event.logical_key, at, false);
     }
 
-    /// A pressed key: held while the worker is busy, unless it is one about the wait itself
-    /// (ADR 1827), and otherwise what it means now.
+    /// The card that is up and takes the keys, in the order the cards are drawn over each other.
+    pub(crate) fn card_up(&self) -> Option<Card> {
+        if self.password.shown {
+            Some(Card::Password)
+        } else if self.question.shown {
+            Some(Card::Question)
+        } else {
+            self.print
+                .panel
+                .as_ref()
+                .map(|panel| Card::Print(panel.stage()))
+        }
+    }
+
+    /// A key pressed now, at the card on the screen.
+    #[cfg(test)]
     pub(crate) fn press(&mut self, key: &Key) {
-        if self.permissions_key(key) {
+        let at = self.cards.pressed(self.card_up(), false);
+        self.press_at(key, at, false);
+    }
+
+    /// A key pressed at the card `at`, or at none: held while the worker is busy, unless it is one
+    /// about the wait itself (ADR 1827), and otherwise what it means now.
+    ///
+    /// **A card takes only what was pressed at it** (ADR 10370): a key pressed before the card was on the
+    /// screen goes to the field or the page it was pressed for, and one pressed at a card that has gone
+    /// does nothing. A key that has `waited` was pressed with no menu up, whose keys never wait, so it is
+    /// not the menu's either.
+    pub(crate) fn press_at(&mut self, key: &Key, at: Option<Standing>, waited: bool) {
+        let card = match self.cards.goes(at, self.card_up()) {
+            Goes::ToTheCard => self.card_up(),
+            Goes::WhereItWasMeant => None,
+            Goes::Nowhere => {
+                self.trace.say(
+                    Topic::Events,
+                    format_args!("a key pressed at a card that has gone does nothing"),
+                );
+                return;
+            }
+        };
+        if !waited
+            && !matches!(card, Some(Card::Password | Card::Question))
+            && self.permissions_key(key)
+        {
             return;
         }
         // The print card's keys ask the worker nothing directly, so they are taken at once.
-        if !self.password.shown && !self.question.shown && self.print_card_key(key) {
+        if matches!(card, Some(Card::Print(_))) && self.print_card_key(key) {
             return;
         }
-        if self.must_hold() && !self.acts_at_once(key) {
+        if self.must_hold() && !(card.is_none() && self.acts_at_once(key)) {
             self.hold(Held::Key {
                 key: key.clone(),
                 modifiers: self.modifiers,
+                card: at,
                 at: Instant::now(),
             });
             return;
         }
-        if self.password.shown {
-            self.password_key(&key.as_ref());
-            return;
-        }
-        if self.question.shown {
-            self.question_key(&key.as_ref());
-            return;
+        match card {
+            Some(Card::Password) => {
+                self.password_key(&key.as_ref());
+                return;
+            }
+            Some(Card::Question) => {
+                self.question_key(&key.as_ref());
+                return;
+            }
+            _ => {}
         }
         if let typing::Typed::Taken = self.field_key(&key.as_ref()) {
+            return;
+        }
+        // An `r` that waited to learn whether a field had the keyboard, and none had.
+        if self.menu_letter(key) {
+            return;
+        }
+        // An Escape pressed to end a wait the worker has ended meanwhile, by asking something.
+        if matches!(key, Key::Named(NamedKey::Escape)) && self.card_up().is_some() {
             return;
         }
         // This window's own two keys, ahead of the shared table and each for a reason only this

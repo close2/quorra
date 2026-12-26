@@ -56,9 +56,17 @@ impl Viewer {
         // the button's state.
         let held = action == PointerAction::Moved && self.button_down;
         match action {
-            PointerAction::Pressed => self.button_down = true,
+            PointerAction::Pressed => {
+                self.button_down = true;
+                self.pressed_in = self.in_front();
+            }
             PointerAction::Released => self.button_down = false,
             PointerAction::Moved | PointerAction::Dragged => {}
+        }
+        // Whether the button went down in the file now in front, which a drag's selection is in.
+        let pressed_here = self.pressed_in.is_some() && self.pressed_in == self.in_front();
+        if action == PointerAction::Released {
+            self.pressed_in = None;
         }
         let Some(id) = self.focused else { return };
         let viewport = self.viewport;
@@ -295,6 +303,7 @@ impl Viewer {
                         && is_push_button(&open.document, annotation)
                 });
                 if !pressing
+                    && pressed_here
                     && let (Some(chosen), Some(position), Some((page, _))) =
                         (open.selection, position, on_page)
                 {

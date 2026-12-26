@@ -56,28 +56,42 @@ impl Host {
         rows
     }
 
-    /// Modal cards and text entry keep their keys; a menu choice never waits on the worker.
+    /// The menu's own keys while it is up, and the letter that puts it up, ahead of the wait: a menu
+    /// choice never waits on the worker.
+    ///
+    /// **`r` waits as `q` does while it is not known whether a field has the keyboard** (ADR 10371), and
+    /// then is the field's, or the menu's by [`Self::menu_letter`].
     pub(super) fn permissions_key(&mut self, key: &Key) -> bool {
-        if self.password.shown || self.question.shown || self.typing.is_some() {
+        if self.typing.is_some() || (!self.permissions.shown && self.may_be_a_fields()) {
             return false;
         }
-        if matches!(key.as_ref(), Key::Character("r" | "R")) {
-            self.permissions.toggle(self.permissions_rows());
-        } else if self.permissions.shown {
-            match key {
-                Key::Named(NamedKey::Escape) => self.permissions.hide(),
-                Key::Named(NamedKey::ArrowDown) => {
-                    self.permissions.move_by(1);
-                }
-                Key::Named(NamedKey::ArrowUp) => {
-                    self.permissions.move_by(-1);
-                }
-                Key::Named(NamedKey::Enter) => self.permissions_choose(),
-                _ => {}
+        if self.menu_letter(key) {
+            return true;
+        }
+        if !self.permissions.shown {
+            return false;
+        }
+        match key {
+            Key::Named(NamedKey::Escape) => self.permissions.hide(),
+            Key::Named(NamedKey::ArrowDown) => {
+                self.permissions.move_by(1);
             }
-        } else {
+            Key::Named(NamedKey::ArrowUp) => {
+                self.permissions.move_by(-1);
+            }
+            Key::Named(NamedKey::Enter) => self.permissions_choose(),
+            _ => {}
+        }
+        self.redraw();
+        true
+    }
+
+    /// The letter that puts the menu up and takes it down.
+    pub(super) fn menu_letter(&mut self, key: &Key) -> bool {
+        if !matches!(key.as_ref(), Key::Character("r" | "R")) {
             return false;
         }
+        self.permissions.toggle(self.permissions_rows());
         self.redraw();
         true
     }

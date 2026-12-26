@@ -34,6 +34,7 @@ impl App {
             pages,
             &self.documents.label_of(document),
         );
+        self.cards.put_up();
         self.print_panel = Some(Panel::open(grant, job, self.print_waker()));
         self.redraw();
     }
@@ -171,21 +172,6 @@ impl App {
         self.dispatch(Command::Print(Printing::Finish));
         self.printing = false;
         self.arrival_due = true;
-    }
-
-    /// A key taken by `CLAUDE.md`'s question, or else by the print panel, ahead of a field being
-    /// typed into: the question because the core holds something until it is answered (ADR 1145),
-    /// the panel because the grant that opened it came after the typing. Answers whether either
-    /// took it.
-    pub(crate) fn question_or_print_key(&mut self, key: &Key<&str>) -> bool {
-        if self.question.shown {
-            self.question_key(key);
-        } else if self.print_panel.is_some() {
-            self.print_key(key);
-        } else {
-            return false;
-        }
-        true
     }
 
     /// A key while the panel is up, which is modal for the archive card's reason: the arrows that

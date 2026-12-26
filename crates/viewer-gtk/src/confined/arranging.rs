@@ -87,6 +87,16 @@ impl ConfinedWindow {
         }
     }
 
+    /// The worker's answers are another file's: what waited for them was meant for the one before, which
+    /// is counted as gone only once its `Event::Opened` is read (ADR 10376).
+    pub(super) fn let_the_gestures_go(&mut self) {
+        self.arranging = Arranging {
+            of: self.arranging.of,
+            ..Arranging::default()
+        };
+        self.mark();
+    }
+
     /// What each batch asks about holding: nothing outside the mode, and in it, the annotation
     /// held, if one is.
     pub(super) const fn holding(&self) -> Hold {

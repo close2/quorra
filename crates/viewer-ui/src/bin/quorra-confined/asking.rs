@@ -213,6 +213,7 @@ impl Host {
         }
         self.asked = Some(asked);
         self.question.ask(words);
+        self.cards.put_up();
         self.card_changed();
     }
 

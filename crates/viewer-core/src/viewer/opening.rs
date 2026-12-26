@@ -374,7 +374,7 @@ impl Viewer {
         {
             notes.extend(open.apply_fragment(&pdf_model::fragment::Fragment::parse(fragment)));
         }
-        self.focused = Some(id);
+        self.opened_over = self.focused.replace(id);
         events.push(Event::Opened {
             document: id,
             pages,

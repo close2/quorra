@@ -197,6 +197,9 @@ impl App {
         // never advances it and never wakes for it.
         stages.presented = stages.approximated.is_some()
             || matches!(outcome, Some(Rendered::Presented | Rendered::Raster(_)));
+        if stages.presented && stages.chrome_as_it_stands {
+            self.cards.shown(self.cards.standing(self.card_up()));
+        }
         if stages.presented {
             self.cadence.presented(std::time::Instant::now());
             self.settle_cadence();

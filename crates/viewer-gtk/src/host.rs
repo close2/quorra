@@ -97,8 +97,9 @@ pub(crate) mod pictures;
 mod played_here;
 mod preferences;
 mod presentation;
+pub(crate) mod pressed_at;
 pub(crate) mod printing;
-mod questions;
+pub(crate) mod questions;
 mod react;
 #[cfg(test)]
 mod replaced_file;

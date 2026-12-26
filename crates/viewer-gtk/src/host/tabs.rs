@@ -9,7 +9,7 @@ use super::pictures::ShowsPictures;
 use gtk4::{gio, glib};
 use viewer_core::{Command, DocumentId};
 use viewer_host::PresentationPump as _;
-use viewer_host::native_window::NativeWindow;
+use viewer_host::native_window::{GivesBack, NativeWindow};
 
 use super::{Host, Showing, with};
 
@@ -93,7 +93,7 @@ impl Host {
         queue: &mut VecDeque<Command>,
         temporary: bool,
     ) {
-        self.state.park_presentation();
+        self.state.park_presentation(temporary);
         self.state.showing.departures = self.state.restrictions.document();
         if !self.state.documents.focus(id, &mut self.state.showing) {
             return;
@@ -110,9 +110,23 @@ impl Host {
         // from the answer that follows `Command::Focus`, whose placement compares the file they
         // were built for with this one's `Showing::sitting` (ADR 9603) — so a document opened
         // behind, which gives the front back before anything is placed, costs nobody their widget.
-        queue.push_back(Command::Focus(id));
+        // One opened behind is in the viewer's front already, and what gives the front back says to which
+        // document (`viewer_host::native_window::GivesBack`).
+        if !temporary {
+            queue.push_back(Command::Focus(id));
+        }
         self.retitle();
         self.state.panels.owe_every();
+    }
+
+    /// Calls the tab at `index` by `label`.
+    pub(super) fn label_the_tab(&self, index: usize, label: &str) {
+        if let Some(page) = u32::try_from(index)
+            .ok()
+            .and_then(|index| self.ui.documents.nth_page(Some(index)))
+        {
+            self.ui.documents.set_tab_label_text(&page, label);
+        }
     }
 
     /// Moves the one view this window has into the notebook page that should be showing it.
@@ -157,7 +171,7 @@ impl Host {
         &mut self,
         id: DocumentId,
         queue: &mut VecDeque<Command>,
-    ) -> Option<DocumentId> {
+    ) -> Option<GivesBack> {
         let Some(arriving) = self.state.arrivals.settle(id) else {
             // The first document, or one the core put in the place of the one in front.
             if id == self.state.documents.focused() {
@@ -167,7 +181,7 @@ impl Host {
         };
         let (path, behind, bytes) = (
             arriving.named.path.clone(),
-            arriving.behind,
+            arriving.behind.then(|| self.state.gives_back()),
             arriving.bytes(),
         );
         let bytes = match bytes {
@@ -186,12 +200,7 @@ impl Host {
         // new file's rather than a second tab being added (ADR 1332).
         if let Some(index) = self.state.documents.index_of(id) {
             self.state.documents.relabel(id, label.clone());
-            if let Some(page) = u32::try_from(index)
-                .ok()
-                .and_then(|index| self.ui.documents.nth_page(Some(index)))
-            {
-                self.ui.documents.set_tab_label_text(&page, &label);
-            }
+            self.label_the_tab(index, &label);
             if id == self.state.documents.focused() {
                 self.state.showing = Showing::new(path, bytes, None);
                 self.playing = None;
@@ -311,7 +320,7 @@ impl Host {
         // The menu's document scope goes into the state that is about to be swapped, exactly as
         // it does on a switch: the value the menu holds is this document's and the one that comes
         // back belongs to whichever tab takes the front.
-        self.state.park_presentation();
+        self.state.park_presentation(false);
         self.state.showing.departures = self.state.restrictions.document();
         match self.state.documents.close(closing, &mut self.state.showing) {
             viewer_host::Close::Last => {

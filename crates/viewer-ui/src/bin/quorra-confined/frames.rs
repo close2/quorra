@@ -252,10 +252,12 @@ impl Host {
         let extent = window.inner_size();
         self.screen.resize(extent.width, extent.height);
         let overlays = self.overlays();
+        let card = self.cards.standing(self.card_up());
         if let Some(Presentation::Device(device)) = self.presentation.as_mut() {
             device.ask(
                 self.screen.device_pages(extent.width, extent.height),
                 overlays,
+                card,
             );
         }
     }
@@ -269,7 +271,10 @@ impl Host {
         self.screen.resize(extent.width, extent.height);
         match self.presentation.as_mut() {
             Some(Presentation::Device(device)) => match device.present(window) {
-                Presented::Shown => self.shown(extent),
+                Presented::Shown => {
+                    self.cards.shown(device.card_shown());
+                    self.shown(extent);
+                }
                 // Before the first frame lands the grounded surround stays up, which is the
                 // window's honest picture of having nothing yet.
                 Presented::Nothing | Presented::Waited => {}
@@ -322,7 +327,10 @@ impl Host {
         };
         let overlays: Vec<&pdf_render::DisplayList> = cards.iter().collect();
         match surface.present(&composed, &overlays) {
-            Ok(()) => self.shown(extent),
+            Ok(()) => {
+                self.cards.shown(self.cards.standing(self.card_up()));
+                self.shown(extent);
+            }
             Err(problem) => eprintln!("the frame could not be presented: {problem}"),
         }
     }

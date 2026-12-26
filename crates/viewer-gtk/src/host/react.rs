@@ -125,6 +125,18 @@ impl Host {
         self.state
             .trace
             .say(Topic::Launch, format_args!("opened, {pages} page(s)"));
+        if let Some(renewed) = self.state.opened_in_a_tab_behind(document) {
+            match renewed {
+                Ok(label) => {
+                    if let Some(index) = self.state.documents.index_of(document) {
+                        self.label_the_tab(index, &label);
+                    }
+                }
+                Err(said) => self.say(&said),
+            }
+            self.later_open_the_next();
+            return;
+        }
         // A document that arrived under the name this window held out for
         // `/NewWindow true` is a *second* document rather than this one reopened, so it
         // gets a tab of its own before anything else is said about it (ADR 1263).
@@ -150,7 +162,8 @@ impl Host {
         // the next one waiting starts. The first document's own start is its first frame,
         // unless it has no page to put in one (ADR 1275).
         if let Some(front) = behind {
-            self.show_document(front, queue, true);
+            self.show_document(front.tab, queue, true);
+            queue.push_back(Command::Focus(front.viewed));
         }
         if document != DOCUMENT || pages == 0 {
             self.later_open_the_next();

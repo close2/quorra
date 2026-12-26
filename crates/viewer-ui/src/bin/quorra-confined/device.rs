@@ -41,6 +41,7 @@ use pdf_render::{DisplayList, TargetSpec, Transform};
 use raster_gpu::wgpu;
 use render_raster::{FrameCost, PresentFrame, QuorraWindowRenderer, WindowTextures};
 use viewer_device::lane::Swapchain;
+use viewer_host::card_keys::Standing;
 
 /// The two window-sized textures one frame is drawn into, travelling as one thing.
 ///
@@ -163,6 +164,8 @@ impl Drop for Link {
 struct Pending {
     pages: Vec<(Arc<DisplayList>, TargetSpec)>,
     overlays: Vec<DisplayList>,
+    /// The card among the chrome.
+    card: Option<Standing>,
 }
 
 /// What a present attempt came to, for the event loop to act on.
@@ -214,6 +217,11 @@ pub(crate) struct Device {
     /// The ask that arrived while one was in flight — the newest only, for the reason the
     /// module comment gives: a queue would be a queue of views the reader has left.
     wanted: Option<Pending>,
+    /// The card in the frame being drawn, and the one in [`Self::shown`]'s: a key answers a card only
+    /// once a frame of it is on the screen (ADR 10370).
+    card_in_flight: Option<Standing>,
+    /// See [`Self::card_in_flight`].
+    card_shown: Option<Standing>,
     /// The window's size in device pixels, as the presenter was last told it.
     size: (u32, u32),
     /// The adapter raster selected, read before the device left this thread.
@@ -307,6 +315,8 @@ impl Device {
             spare: renderer.in_section(None),
             in_flight: None,
             wanted: None,
+            card_in_flight: None,
+            card_shown: None,
             size,
             description,
             startup,
@@ -345,8 +355,13 @@ impl Device {
         &mut self,
         pages: Vec<(Arc<DisplayList>, TargetSpec)>,
         overlays: Vec<DisplayList>,
+        card: Option<Standing>,
     ) {
-        self.wanted = Some(Pending { pages, overlays });
+        self.wanted = Some(Pending {
+            pages,
+            overlays,
+            card,
+        });
         self.pump();
     }
 
@@ -359,7 +374,12 @@ impl Device {
         if width == 0 || height == 0 {
             return; // minimised: nothing to draw into
         }
-        let Some(Pending { pages, overlays }) = self.wanted.take() else {
+        let Some(Pending {
+            pages,
+            overlays,
+            card,
+        }) = self.wanted.take()
+        else {
             return;
         };
         if self.thread.is_none() {
@@ -383,7 +403,13 @@ impl Device {
         // the window keeps presenting what it has.
         if link.jobs.send(job).is_ok() {
             self.in_flight = Some(Instant::now());
+            self.card_in_flight = card;
         }
+    }
+
+    /// The card in the frame on hand, which is what every present puts up.
+    pub(crate) fn card_shown(&self) -> Option<Standing> {
+        self.card_shown
     }
 
     /// Takes the finished frame if one has landed, adopting it for the next present.
@@ -434,7 +460,10 @@ impl Device {
         match textures {
             // Nothing was drawn: the textures go back into the pool, the shown frame stays.
             Some(textures) if refused.is_some() => *self.spare = Some(textures),
-            Some(textures) => *self.spare = self.shown.replace(textures),
+            Some(textures) => {
+                *self.spare = self.shown.replace(textures);
+                self.card_shown = self.card_in_flight;
+            }
             // The device would not make the pair, and `refused` says so; the shown frame stays.
             None => {}
         }

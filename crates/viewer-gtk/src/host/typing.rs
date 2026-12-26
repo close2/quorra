@@ -112,6 +112,7 @@ pub(crate) fn typing_question(
         gtk4::glib::Propagation::Proceed
     });
     closes_on_escape(&dialog);
+    super::pressed_at::guard(&dialog, parent);
     dialog.present();
     entry.grab_focus();
 }

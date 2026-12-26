@@ -396,7 +396,8 @@ impl App {
 
     /// The next command to carry out: one off `queue`, and where that is empty one of `due`, which
     /// waited behind a read — `viewer_host::native_window::NativeWindow::next_command` in a window that
-    /// is no such window. One whose document or page has gone is said and not carried out (ADR 10262).
+    /// is no such window. One whose document or page has gone is said and not carried out (ADR 10262), and
+    /// a tab chosen comes to the window's front with it (ADR 10372).
     fn next_command(
         &mut self,
         queue: &mut VecDeque<Command>,
@@ -404,17 +405,24 @@ impl App {
         arrived: &mut VecDeque<Behind>,
     ) -> Option<Command> {
         let read_out = self.turning.is_some();
-        let (command, gone) = self.order.next(
+        let turn = self.order.next(
             queue,
             due,
             arrived,
             &self.viewer,
             read_out.then_some(&mut self.behind_the_turn),
+            viewer_host::in_order::Window {
+                front: self.documents.focused(),
+                printing: self.printing,
+            },
         );
-        if gone {
+        if turn.gone {
             println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
         }
-        command
+        if let Some(chosen) = turn.front {
+            self.bring_to_front(chosen, queue);
+        }
+        turn.command
     }
 
     /// [`Self::pump`], with the commands that waited behind a read just taken in, `arrived`.
@@ -1083,10 +1091,18 @@ answers in two places"
                 // A document that arrived under the name this window held out for
                 // `/NewWindow true` is a *second* document rather than this one reopened, so it
                 // gets a tab of its own before anything else is said about it (ADR 1263).
-                let behind = self.opened_beside(document);
-                if document == self.documents.focused() {
-                    self.let_go_of_the_document();
+                if self.opened_in_a_tab_behind(document) {
+                    println!("{}: {pages} page(s)", self.documents.label_of(document));
+                    self.arrival_due = true;
+                    return;
                 }
+                let behind = self.opened_beside(document);
+                if behind.is_none() {
+                    // An embedded file that took the tab comes under no name of its own, and what was
+                    // put to the document before it goes as it does for one that does (ADR 10372).
+                    self.put_the_keyboard_away();
+                }
+                self.let_go_of_the_document();
                 println!("{}: {pages} page(s)", self.title);
                 if pages == 0 {
                     let said = viewer_host::no_pages(&self.title);
@@ -1373,6 +1389,11 @@ answers in two places"
                 ..
             } => {
                 self.printing = true;
+                // A print that waited may find another tab chosen since. The job shows its own
+                // document, and that tab comes to the front after it (ADR 10375).
+                if document != self.documents.focused() {
+                    self.bring_to_front(document, queue);
+                }
                 // §7.6.4.2's Table 22 bit 12, said in the window that shows what would print for
                 // the same reason the two that print say it: the three are level in what they
                 // *show* (ADR 1190), and a reader looking at a preview of a job the document
@@ -1591,6 +1612,7 @@ impl App {
         // three hosts, which is what holds the level-hosts decision up (ADR 0526's shape).
         match asked {
             viewer_host::Ask::Prompt { attempt, of } => {
+                self.cards.put_up();
                 self.password
                     .ask(viewer_host::password::prompt(&about, attempt, of));
                 self.redraw();
@@ -2360,6 +2382,7 @@ impl App {
                 ..
             } => (label.as_deref(), Some((default.as_str(), *password))),
         };
+        self.cards.put_up();
         self.question.ask_script(
             &script_asks::title(&name, &question),
             script_asks::text(&question),
@@ -2541,6 +2564,7 @@ impl App {
         words: &viewer_host::Question,
     ) {
         self.asked = Some(about);
+        self.cards.put_up();
         self.question.ask(words);
         self.redraw();
     }

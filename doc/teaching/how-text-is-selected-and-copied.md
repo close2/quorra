@@ -429,7 +429,9 @@ its caller (ADRs 8398, 8430) included.
 1. **The press anchors an empty selection.** `crates/viewer-core/src/viewer/pointer.rs::pointer`
    asks where in the text the point lands *before* anything the press changes — §12.5.5's down
    appearance replaces a widget's normal one and throws the interpretation away — and on
-   `Pressed` sets `Chosen::in_page` with both ends there. A drag still inside a pressed push button
+   `Pressed` sets `Chosen::in_page` with both ends there. The viewer remembers the file the button
+   went down in, and a drag that comes when another is in front extends no selection of it (ADR
+   10373). A drag still inside a pressed push button
    is that button's press and selects nothing (ADR 1370).
 2. **A point becomes an offset.** `crates/viewer-core/src/select.rs::position_at` finds the nearest
    glyph by its box (zero inside it). It considers only glyphs that `select.rs::reachable` admits,
@@ -539,7 +541,7 @@ flowchart TD
 `crates/viewer-core/src/accessibility.rs`, `crates/viewer-core/src/viewer/accessibility.rs`,
 ADR 0118, ADR 0225, ADR 1370, ADR 2086, ADR 7125,
 ADR 7149, ADR 7189, ADR 7213, ADR 7286, ADR 8165, ADR 8389, ADR 8397, ADR 8398, ADR 4148, ADR 8429,
-ADR 8430, ADR 8950, ADR 8974, ADR 9401 and ADR 9402. Redraw it when a host starts computing positions itself, when a selection stops being two
+ADR 8430, ADR 8950, ADR 8974, ADR 9401, ADR 9402 and ADR 10373. Redraw it when a host starts computing positions itself, when a selection stops being two
 spots, when the merge or the line rule changes, or when a new host joins.
 
 ## Stage 4 — the structure's order over the range (`pdf-model`, `viewer-core`)

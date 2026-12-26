@@ -800,8 +800,12 @@ impl ConfinedWindow {
         });
         let me = Rc::downgrade(this);
         motion.connect_enter(move |_, x, y| {
-            if let Some(this) = me.upgrade() {
-                this.borrow_mut().pointer(x, y, PointerAction::Moved);
+            // An arrival can come while the window is borrowed, as a leave can: a note's editor this
+            // window takes down leaves the pointer over the page under it, and GTK says so at once.
+            if let Some(this) = me.upgrade()
+                && let Ok(mut this) = this.try_borrow_mut()
+            {
+                this.pointer(x, y, PointerAction::Moved);
             }
         });
         let me = Rc::downgrade(this);
@@ -1738,6 +1742,13 @@ impl ConfinedWindow {
         } = exchanged;
         self.heard = heard;
         self.changed_in_the_batch.clear();
+        if self.file.is_open()
+            && events
+                .iter()
+                .any(|event| matches!(event, Event::Opened { .. }))
+        {
+            self.let_the_gestures_go();
+        }
         self.play_the_waiting_press();
         self.after_the_answers();
         // Before the events: `Event::Printing` opens the dialogue on what this carried.
@@ -1816,6 +1827,8 @@ impl ConfinedWindow {
             // Another document's pages: what this one's looked like stands in for none of them.
             self.slots.clear();
             self.place_controls_afresh();
+            // Nor is the note being typed into one of its notes (ADR 9603).
+            self.end_note();
             // Nothing has been asked of its signatures either.
             self.checking = false;
         }
