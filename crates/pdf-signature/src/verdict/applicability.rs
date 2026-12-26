@@ -64,7 +64,9 @@ use super::{BestSignatureTime, Proof};
 use crate::cms::{self, Digest, SignedData};
 use crate::der::DerError;
 use crate::policy_rules::signer_attributes;
-use crate::revocation::{self, CertStatus, Evidence, Material, MaterialRefusal, RevocationReason};
+use crate::revocation::{
+    self, CertStatus, Evidence, Material, MaterialRefusal, RevocationReason, Vouched,
+};
 use crate::saml::{self, Saml, SignatureCheck};
 use crate::signature::{Authenticity, Family, Signature};
 use crate::timestamp::{self, Accuracy, AskedAt, Chain, Time};
@@ -246,6 +248,10 @@ pub enum Assurance {
     },
     /// A statement by the issuer of revocation information.
     StatedBy(Evidence),
+    /// A statement of revocation information under the issuer's name whose signature was not checked,
+    /// as this program does not compute it or stopped before its arithmetic. The validation path
+    /// takes no answer from it, and whether the issuer made it is not known (ADR 10359).
+    StatedUnchecked(Evidence),
     /// The best signature time and what fixed it.
     Best(Proof),
 }
@@ -923,6 +929,17 @@ fn token(
 }
 
 /// d) ii) 4) and 5): what the document's material states about the signer's certificate.
+fn revocation_times<'i>(
+    certificate: &x509::Certificate<'i>,
+    issuers: &[revocation::Subject<'i>],
+    material: &Material<'_>,
+    times: &mut Vec<Timing>,
+) {
+    listed_times(certificate, issuers, material, times);
+    answered_times(certificate, issuers, material, times);
+}
+
+/// [`revocation_times`], by the lists.
 ///
 /// **A list states something about the certificate where RFC 5280 section 6.3.3 (b) takes it for
 /// the certificate** — the test the validation path makes, [`revocation::interim_reasons`] — and
@@ -933,16 +950,11 @@ fn token(
 /// attribution with every name of the certificate's issuer, the distinguished name and
 /// section 4.2.1.7's `issuerAltName` (ADR 4248), as the validation path searches them.
 /// Where `issuers` holds the key of the certificate's issuer, a list under that issuer's name is
-/// asked for its signature first, and one the key did not sign states no time (ADR 10345). An
-/// indirect list's signer is another authority, whose key this report does not look for.
-///
-/// **A response states something about it where its `CertID` names it**, and RFC 6960 section
-/// 4.1.1 makes that the hashes of the issuer's name and of its key beside the serial number: two
-/// authorities may each have issued that number. The issuer's name is the certificate's own word
-/// and is always compared. Its key is known where `issuers` holds the issuer, and then the
-/// response is one the validation path would take — the key's hash and an authorised responder's
-/// signature too (ADR 9706).
-fn revocation_times<'i>(
+/// asked for its signature first, and one the key did not sign states no time (ADR 10345). One
+/// whose signature could not be checked is reported as that ([`Assurance::StatedUnchecked`],
+/// ADR 10359). An indirect list's signer is another authority, whose key this report does not look
+/// for.
+fn listed_times<'i>(
     certificate: &x509::Certificate<'i>,
     issuers: &[revocation::Subject<'i>],
     material: &Material<'_>,
@@ -961,14 +973,19 @@ fn revocation_times<'i>(
             // issuer is still reported, as one whose entries were not searched (below).
             Err(_) => list.issuer == certificate.issuer,
         };
-        let is_the_issuers = list.issuer == certificate.issuer;
-        if !about
-            || is_the_issuers
-                && !issuers.is_empty()
-                && !revocation::listed_by_an_issuer(issuers, list)
-        {
+        if !about {
             continue;
         }
+        let evidence = Evidence::CertificateRevocationList;
+        let assurance = if list.issuer == certificate.issuer && !issuers.is_empty() {
+            match revocation::listed_by_an_issuer(issuers, list) {
+                Vouched::ByTheIssuer => Assurance::StatedBy(evidence),
+                Vouched::NotChecked => Assurance::StatedUnchecked(evidence),
+                Vouched::ByNobodyKnown => continue,
+            }
+        } else {
+            Assurance::StatedBy(evidence)
+        };
         times.push(Timing {
             kind: if list.is_delta() {
                 TimeKind::DeltaListSetAside {
@@ -980,7 +997,7 @@ fn revocation_times<'i>(
                 }
             },
             at: list.this_update,
-            assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
+            assurance: assurance.clone(),
         });
         match list.entry_named(certificate.issuer, &alternative, serial) {
             Ok(Some(entry)) => times.push(Timing {
@@ -988,7 +1005,7 @@ fn revocation_times<'i>(
                     suspended: entry.reason == Some(RevocationReason::CertificateHold),
                 },
                 at: entry.revoked_at,
-                assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
+                assurance: assurance.clone(),
             }),
             Ok(None) => {}
             // A search that stopped early has not said "not listed" (`entry_for`'s refusal), so
@@ -1004,33 +1021,62 @@ fn revocation_times<'i>(
                     },
                 },
                 at: list.this_update,
-                assurance: Assurance::StatedBy(Evidence::CertificateRevocationList),
+                assurance,
             }),
         }
     }
+}
+
+/// [`revocation_times`], by the responses.
+///
+/// **A response states something about it where its `CertID` names it**, and RFC 6960 section
+/// 4.1.1 makes that the hashes of the issuer's name and of its key beside the serial number: two
+/// authorities may each have issued that number. The issuer's name is the certificate's own word
+/// and is always compared. Its key is known where `issuers` holds the issuer, and then the
+/// response is one the validation path would take — the key's hash and an authorised responder's
+/// signature too (ADR 9706) — or one whose signature could not be checked, reported as that.
+fn answered_times<'i>(
+    certificate: &x509::Certificate<'i>,
+    issuers: &[revocation::Subject<'i>],
+    material: &Material<'_>,
+    times: &mut Vec<Timing>,
+) {
+    let serial = certificate.serial_number;
     let issuer_name = sequence(certificate.issuer);
     for response in &material.responses {
         let answered = revocation::answered_about(issuers, response, material);
+        let evidence = Evidence::OcspResponse;
         for single in response
             .responses
             .iter()
             .filter(|single| same_serial(single.serial_number, serial))
-            .filter(|single| {
-                if issuers.is_empty() {
-                    revocation::names_issuer(single, &issuer_name)
-                } else {
-                    answered
-                        .iter()
-                        .any(|subject| revocation::names(single, subject))
-                }
-            })
         {
+            let assurance = if issuers.is_empty() {
+                if !revocation::names_issuer(single, &issuer_name) {
+                    continue;
+                }
+                Assurance::StatedBy(evidence)
+            } else {
+                let mut signed = answered
+                    .iter()
+                    .filter(|(subject, _)| revocation::names(single, subject))
+                    .map(|&(_, signed)| signed)
+                    .peekable();
+                if signed.peek().is_none() {
+                    continue;
+                }
+                if signed.any(|signed| signed == Vouched::ByTheIssuer) {
+                    Assurance::StatedBy(evidence)
+                } else {
+                    Assurance::StatedUnchecked(evidence)
+                }
+            };
             times.push(Timing {
                 kind: TimeKind::ResponseProduced {
                     next_update: single.next_update,
                 },
                 at: response.produced_at,
-                assurance: Assurance::StatedBy(Evidence::OcspResponse),
+                assurance: assurance.clone(),
             });
             if let CertStatus::Revoked { at, reason } = single.status {
                 times.push(Timing {
@@ -1038,7 +1084,7 @@ fn revocation_times<'i>(
                         suspended: reason == Some(RevocationReason::CertificateHold),
                     },
                     at,
-                    assurance: Assurance::StatedBy(Evidence::OcspResponse),
+                    assurance,
                 });
             }
         }
@@ -1046,7 +1092,12 @@ fn revocation_times<'i>(
 }
 
 /// `certificate` as the subject of a status question, once for each key among the anchors and the
-/// certificates the signature carries that is under the name it states as its issuer.
+/// certificates the signature carries that is under the name it states as its issuer and signed it.
+///
+/// The certificates stand in the signature value, which no digest covers, and a name is anybody's to
+/// write. RFC 5280 section 6.1.3 (a)(1) has the issuer be the one whose key verifies the
+/// certificate, so one that does not is no issuer, and what it did not sign is not held against
+/// a list or a response (ADR 10360).
 fn issuers_of<'i>(
     certificate: &x509::Certificate<'i>,
     anchors: &TrustAnchors<'i>,
@@ -1085,7 +1136,19 @@ fn issuers_of<'i>(
                 held.extensions.key_usage,
             )
         });
-    anchored.chain(held).collect()
+    anchored
+        .chain(held)
+        .filter(|subject| {
+            crate::certificate_signature::verify(
+                certificate.tbs,
+                certificate.signature_algorithm,
+                certificate.signature_parameters,
+                certificate.signature,
+                subject.issuer_key,
+            )
+            .is_ok_and(|signed| signed)
+        })
+        .collect()
 }
 
 /// `contents` under a DER `SEQUENCE` header (ITU-T X.690 clauses 8.1.3 and 10.1): a `Name` as the

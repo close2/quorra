@@ -1,5 +1,7 @@
 # 10345 — A list its issuer did not sign states no time
 
+> **Amended by ADRs 10359 and 10360**: a list whose signature could not be checked is reported as that, and an issuer is known by the signature its key verifies.
+
 Status: accepted. Session 3352. Finding 3201-T13, the part left open. Standards: RFC 5280 section 6.3.3; ETSI TS 119 102-2.
 Extends ADR 9706.
 

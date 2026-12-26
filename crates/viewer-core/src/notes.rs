@@ -4663,6 +4663,11 @@ fn times_sentence(times: &[pdf_signature::verdict::applicability::Timing]) -> St
                     listed_words(eu_qualified, listed),
                 ),
                 Assurance::StatedBy(evidence) => format!("as {} states it", evidence.name()),
+                Assurance::StatedUnchecked(evidence) => format!(
+                    "as {} under its issuer's name states it, whose signature this program could \
+                     not check, so whether the issuer made it is not known",
+                    evidence.name()
+                ),
                 Assurance::Best(proof) => match proof {
                     Proof::ADocumentTimestamp => "fixed by a document timestamp".to_owned(),
                     Proof::ThisSignaturesTimestampAttribute => {
@@ -7423,6 +7428,27 @@ mod tests {
             said.contains(
                 "a delta revocation list about the signer's certificate issued at 1789430400, \
                  next update 1819756800, set aside because this program does not apply delta lists"
+            ),
+            "{said}"
+        );
+    }
+
+    /// A list whose signature this program could not check is said as that beside its time (review
+    /// 3356 C05, ADR 10359), and not as its issuer's statement.
+    #[test]
+    fn a_list_whose_signature_was_not_checked_is_said_as_that() {
+        use pdf_signature::revocation::Evidence;
+        use pdf_signature::verdict::applicability::{Assurance, TimeKind, Timing};
+        use pdf_signature::x509::Instant;
+        let said = super::times_sentence(&[Timing {
+            kind: TimeKind::ListIssued { next_update: None },
+            at: Instant::from_unix_seconds(1_789_430_400),
+            assurance: Assurance::StatedUnchecked(Evidence::CertificateRevocationList),
+        }]);
+        assert!(
+            said.contains(
+                "as a certificate revocation list under its issuer's name states it, whose \
+                 signature this program could not check"
             ),
             "{said}"
         );

@@ -1,0 +1,38 @@
+[
+ {
+  "id": "3357-N01",
+  "kind": "an erasure admitted as an addition",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257 (\"only the data necessary to add DSS's\"); ADR 9797",
+  "summary": "An update that empties the signed revision's document security store, or drops a revocation list from it, is set aside at every level as validation material. The list that says the signer's certificate was revoked can be taken away this way, and the person reads that the update only holds validation data. Taking /DSS out of the catalog altogether is refused.",
+  "code": "crates/pdf-signature/src/revision.rs, `validation_material` (reads the current store only), `Registered` (a /DSS that differs is a store)",
+  "source": "Run in the slot, not kept as a test: a signed catalog with /DSS << /Certs [31 0 R] >> and an update that writes /DSS << >> is WithinWhatIsPermitted with 1 object disregarded at levels 1, 2 and 3; with /DSS left out it is NotPermitted. Counted over ~/scratch/agent/r3236/signed.list: of 37 files that hold a store in two revisions, 4 hold less of the older data in the later one, all renewals by honest programs: a newer OCSP response or list in the place of an older one, and once a whole new store (PDFBOX-3984-7, DSS-1972-0, DSS-2083-0, DSS-2199-0 of the tika-issue-tracker cache).",
+  "failing_test": "revision/tests/what_a_save_says_besides.rs: signed_under(&catalog(\"/DSS << /CRLs [31 0 R] >>\"), \"\") with object 31, then a catalog with /DSS << >>.",
+  "change": "Say it and do not rank it, as way 1 of Q2855: compare the data of the two stores by content under the allowance, and tell the person how much of it is gone. Refusing every loss refuses the four honest files; refusing only a store that gains nothing is passed by adding one certificate.",
+  "fix_group": "G1-the-save (crates/pdf-signature/src/revision.rs, revision/tests/what_a_save_says_besides.rs, crates/viewer-core/src/notes.rs)"
+ },
+ {
+  "id": "3357-N02",
+  "kind": "an honest order not ranked",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257; §7.5.6; ADRs 9797 and 10357",
+  "summary": "A store is added, and then a program fills a field and writes the same catalog once more, as many writers do on every save. The catalog's difference from the signed one is the store, so the second update holds a store and a filled field and is ranked at no level, though nothing about the store changed in it. The answer errs to the safe side.",
+  "code": "crates/pdf-signature/src/revision.rs, `dispositions`: an object is counted for the last update that wrote it, whatever that update changed in it",
+  "source": "Run in the slot, not kept as a test: NotClassified at all three levels, with and without a declared extension.",
+  "failing_test": "revision/tests/what_a_save_says_besides.rs: then(stored, [the same catalog, filled()]) permitted at levels 2 and 3.",
+  "change": "Ask of a catalog what it changed against the state before its own update, as `declared::with_material` does for the extension, and count it as restated where that is nothing.",
+  "fix_group": "G1-the-save (crates/pdf-signature/src/revision.rs, revision/tests/what_a_save_says_besides.rs, crates/viewer-core/src/notes.rs)"
+ },
+ {
+  "id": "3357-N03",
+  "kind": "an honest page refused",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.7.3.2 Table 30, §7.7.3.3 Table 31, §12.7.7",
+  "summary": "Two pages a template gives are refused at level 2. One is added to a node that is itself a kid: the root's /Count then grows with no page of its own gained, and the root is a change. The other joins the template's content streams with white space between them, which Table 31 lets a writer do. Both err to the safe side.",
+  "code": "crates/pdf-signature/src/revision.rs, `extended_by_instantiation` (asks that the node itself gained a page), `page_content`",
+  "source": "Read, not run.",
+  "failing_test": "revision/tests/what_an_added_page_is.rs: a page tree of two levels whose lower node gains the page and whose root's /Count grows by one.",
+  "change": "Accept an ancestor whose only difference is a /Count that grew by the pages its kids gained.",
+  "fix_group": "G1-the-save (crates/pdf-signature/src/revision.rs, revision/tests/what_a_save_says_besides.rs, crates/viewer-core/src/notes.rs)"
+ }
+]

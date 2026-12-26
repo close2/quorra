@@ -273,9 +273,62 @@ fn what_a_document_also_uses_otherwise_is_not_only_dated() {
     says_more("shown by the update", then(signed(), &shown, 7));
 }
 
+/// **One object does not say both.** §14.3.2 has the metadata in a stream and Table 15 the information in a
+/// dictionary, so an update that writes one of them over the object of the other, while something
+/// still names that object as the other, has taken the other's every property away.
+#[test]
+fn one_written_over_the_other_erases_it() {
+    let info = information("D:2027", "");
+    let dated = stream(&packet(&dated("2027")), "");
+    let also =
+        |number: u32| catalog("").replace("/Metadata 9 0 R", &format!("/Metadata {number} 0 R"));
+    for (case, objects, named) in [
+        ("over the packet", vec![(9, info.clone())], 9),
+        (
+            "over the packet and beside itself",
+            vec![(7, info.clone()), (9, info.clone())],
+            9,
+        ),
+        (
+            "over the packet, whose catalog is written again",
+            vec![(1, catalog("")), (9, info.clone())],
+            9,
+        ),
+        (
+            "over the dictionary",
+            vec![(1, also(7)), (7, dated.clone())],
+            7,
+        ),
+        ("both named anew", vec![(1, also(20)), (20, info)], 20),
+        (
+            "both named anew, a stream",
+            vec![(1, also(20)), (20, dated)],
+            20,
+        ),
+    ] {
+        says_more(case, then(signed(), &objects, named));
+    }
+}
+
+/// Two that trade their numbers still say what they said, each where it is named now.
+#[test]
+fn two_that_trade_their_numbers_are_only_dated() {
+    let traded = [
+        filled(),
+        (1, catalog("").replace("/Metadata 9 0 R", "/Metadata 7 0 R")),
+        (7, stream(&packet(&dated("2027")), "")),
+        (9, information("D:2027", "")),
+    ];
+    only_dates("traded", then(signed(), &traded, 9));
+}
+
 /// **Every other property is compared, and a packet that is not followed to its end is not compared
 /// at all.**
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of packets, each a way to say more than a date"
+)]
 fn a_packet_that_says_anything_else_is_a_change() {
     let date = "2026-02-02";
     let same = dated(date);
@@ -472,10 +525,9 @@ fn a_declaration_that_is_more_than_one_is_a_change() {
         ("all gone", String::new()),
         (
             "one made two",
-            format!(
-                "/Extensions << /ESIC [<< /BaseVersion /1.7 /ExtensionLevel 2 >> \
-                 << /BaseVersion /1.7 /ExtensionLevel 5 >>] >>"
-            ),
+            "/Extensions << /ESIC [<< /BaseVersion /1.7 /ExtensionLevel 2 >> \
+             << /BaseVersion /1.7 /ExtensionLevel 5 >>] >>"
+                .to_owned(),
         ),
     ] {
         is_reported(case, then(held(), &stored(&declared, &[]), 7));
@@ -591,6 +643,110 @@ fn a_store_after_what_is_permitted_leaves_it_permitted() {
     is_reported(
         "dated by the trailer",
         then(signed(), &stored(&declared, &renamed), 20),
+    );
+}
+
+/// **A store under its extension, and then a second signature** (review 3356 C03): the catalog is the
+/// signature's update's by then, and the declaration stays the store's.
+#[test]
+fn a_signature_after_a_store_leaves_its_declaration_with_the_store() {
+    let declared = format!("/Extensions << {DECLARED} >>");
+    let written_in = |fields: &str, more: &str| {
+        (
+            1,
+            catalog(more).replace(
+                "/AcroForm 8 0 R",
+                &format!("/AcroForm << /Fields [5 0 R 6 0 R {fields}] /SigFlags 3 >>"),
+            ),
+        )
+    };
+    let stored_as = |store: u32, held: &[u32], more: &str| {
+        let certificates: Vec<String> = held.iter().map(|held| format!("{held} 0 R")).collect();
+        let mut objects = vec![
+            written_in("", &format!("/DSS {store} 0 R {more}")),
+            (
+                store,
+                format!("<< /Type /DSS /Certs [{}] >>", certificates.join(" ")),
+            ),
+        ];
+        objects.extend(held.iter().map(|&held| (held, CERTIFICATE.to_owned())));
+        objects
+    };
+    let signs = |more: &str| {
+        vec![
+            written_in("40 0 R", more),
+            (
+                3,
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [5 0 R 6 0 R 40 0 R] >>"
+                    .to_owned(),
+            ),
+            (
+                40,
+                "<< /Type /Annot /Subtype /Widget /FT /Sig /T (Second) /F 132 /P 3 0 R \
+                 /Rect [0 0 0 0] /V 41 0 R >>"
+                    .to_owned(),
+            ),
+            (41, SECOND_VALUE.to_owned()),
+        ]
+    };
+    let first = || signed_under(&written_in("", "").1, "");
+    let permits = |case: &str, bytes: Vec<u8>| {
+        println!("{case}");
+        let comparison = compared(bytes);
+        refused(&comparison, Modification::None);
+        permitted(&comparison, Modification::FormFilling);
+        permitted(&comparison, Modification::FormFillingAndAnnotation);
+    };
+    let kept = format!("/DSS 30 0 R {declared}");
+    let stored = then(first(), &stored_as(30, &[31], &declared), 7);
+    permits("stored and signed", then(stored.clone(), &signs(&kept), 7));
+    // The store of the update that declared is another by now, and none of its objects is left.
+    let renewed = then(stored.clone(), &stored_as(32, &[33], &declared), 7);
+    permits(
+        "stored twice and signed",
+        then(renewed, &signs(&format!("/DSS 32 0 R {declared}")), 7),
+    );
+    // A second declaration with the second store, beside the first.
+    let other = "/ADBE << /BaseVersion /1.7 /ExtensionLevel 8 >>";
+    let both = format!("/Extensions << {DECLARED} {other} >>");
+    let twice = then(stored.clone(), &stored_as(32, &[33], &both), 7);
+    permits(
+        "declared twice and signed",
+        then(twice, &signs(&format!("/DSS 32 0 R {both}")), 7),
+    );
+
+    // What the signature's own update declares, or takes the place of, is no store's.
+    let plain = then(first(), &stored_as(30, &[31], ""), 7);
+    says_more("declared by the signature", then(plain, &signs(&kept), 7));
+    says_more(
+        "declared again by the signature",
+        then(stored.clone(), &signs(&format!("/DSS 30 0 R {both}")), 7),
+    );
+    let level = DECLARED.replace("/ExtensionLevel 5", "/ExtensionLevel 6");
+    says_more(
+        "another level in the signature",
+        then(
+            stored,
+            &signs(&format!("/DSS 30 0 R /Extensions << {level} >>")),
+            7,
+        ),
+    );
+    // Declared by an update of its own, before the store and after it.
+    let alone = then(first(), &[written_in("", &declared)], 7);
+    is_reported(
+        "declared, and then stored",
+        then(alone, &stored_as(30, &[31], &declared), 7),
+    );
+    let after = then(first(), &stored_as(30, &[31], ""), 7);
+    let after = then(after, &[written_in("", &kept)], 7);
+    says_more("stored, declared, signed", then(after, &signs(&kept), 7));
+    // The store written again as it stood is nothing its update added.
+    let again = then(first(), &stored_as(30, &[31], ""), 7);
+    let again = then(again, &stored_as(30, &[31], &declared), 7);
+    is_reported("stored, and declared with the same store", again.clone());
+    says_more(
+        "stored, declared with the same store, signed",
+        then(again, &signs(&kept), 7),
     );
 }
 

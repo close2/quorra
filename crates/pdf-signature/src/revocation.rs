@@ -2611,26 +2611,45 @@ pub fn stated_retention(
     Ok(stated)
 }
 
-/// Whether the key of one of `subjects`' issuers signed `list`, asked as [`from_list`] asks it of
-/// the list a certificate's own issuer made: section 6.3.3 (f)'s `cRLSign` and (g)'s signature.
-pub(crate) fn listed_by_an_issuer(subjects: &[Subject<'_>], list: &CertificateList<'_>) -> bool {
-    subjects.iter().any(|subject| {
-        subject
-            .issuer_key_usage
-            .is_none_or(|usage| usage.crl_sign())
-            && crate::certificate_signature::verify(
-                list.tbs,
-                list.signature_algorithm,
-                list.signature_parameters,
-                list.signature,
-                subject.issuer_key,
-            )
-            .is_ok_and(|signed| signed)
-    })
+/// What became of asking whether an issuer signed what a revocation list or a response states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Vouched {
+    /// It did.
+    ByTheIssuer,
+    /// It did not.
+    ByNobodyKnown,
+    /// The arithmetic was not done: the algorithm is none this program computes under that key, or
+    /// the scheme stopped before it.
+    NotChecked,
 }
 
-/// Those of `subjects` for which one of section 4.2.2.2's responders signed `response`, asked only
-/// of a subject one of its statuses [`names`].
+/// Whether the key of one of `subjects`' issuers signed `list`, asked as [`from_list`] asks it of
+/// the list a certificate's own issuer made: section 6.3.3 (f)'s `cRLSign` and (g)'s signature.
+pub(crate) fn listed_by_an_issuer(subjects: &[Subject<'_>], list: &CertificateList<'_>) -> Vouched {
+    let mut found = Vouched::ByNobodyKnown;
+    let may_sign = |subject: &&Subject<'_>| {
+        subject
+            .issuer_key_usage
+            .is_none_or(KeyUsage::crl_sign)
+    };
+    for subject in subjects.iter().filter(may_sign) {
+        match crate::certificate_signature::verify(
+            list.tbs,
+            list.signature_algorithm,
+            list.signature_parameters,
+            list.signature,
+            subject.issuer_key,
+        ) {
+            Ok(true) => return Vouched::ByTheIssuer,
+            Ok(false) => {}
+            Err(_) => found = Vouched::NotChecked,
+        }
+    }
+    found
+}
+
+/// Those of `subjects` for which one of section 4.2.2.2's responders signed `response`, or may have
+/// where the signature was not checked; asked only of a subject one of its statuses [`names`].
 ///
 /// The signature is over the whole response and not over one status, so it is verified once for
 /// each subject however many of the [`MAX_SINGLE_RESPONSES`] statuses name it.
@@ -2638,7 +2657,7 @@ pub(crate) fn answered_about<'s, 'a>(
     subjects: &'s [Subject<'a>],
     response: &BasicResponse<'_>,
     material: &Material<'_>,
-) -> Vec<&'s Subject<'a>> {
+) -> Vec<(&'s Subject<'a>, Vouched)> {
     subjects
         .iter()
         .filter(|subject| {
@@ -2647,7 +2666,11 @@ pub(crate) fn answered_about<'s, 'a>(
                 .iter()
                 .any(|single| names(single, subject))
         })
-        .filter(|subject| authorised(subject, response, material).is_ok())
+        .filter_map(|subject| match authorised(subject, response, material) {
+            Ok(_) => Some((subject, Vouched::ByTheIssuer)),
+            Err(Undetermined::AlgorithmNotVerifiable(_)) => Some((subject, Vouched::NotChecked)),
+            Err(_) => None,
+        })
         .collect()
 }
 

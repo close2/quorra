@@ -14,7 +14,7 @@
 //! What it does leave out says nothing of the document: the packet's `<?xpacket?>` wrapper and its
 //! padding, and `x:xmptk`, the name of the library that wrote the packet.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::policy_rules::canonical_xml::{
@@ -167,8 +167,9 @@ struct Open {
     /// The attributes of its start tag, by prefix and local name, until the tag ends and every
     /// declaration in it is known.
     written: Vec<(String, String, String)>,
-    /// The prefixes it declares.
-    declared: Vec<String>,
+    /// The prefixes it declares: a set, as one element may declare as many as the packet has entries
+    /// and each is asked against those before it.
+    declared: HashSet<String>,
     /// Its name, once its start tag has ended.
     name: Option<Name>,
     value: Value,
@@ -207,7 +208,7 @@ fn root(octets: &[u8]) -> Option<(Name, Value)> {
                     prefix: prefix.as_str().to_owned(),
                     local: local.as_str().to_owned(),
                     written: Vec::new(),
-                    declared: Vec::new(),
+                    declared: HashSet::new(),
                     name: None,
                     value: Value::default(),
                 });
@@ -229,12 +230,12 @@ fn root(octets: &[u8]) -> Option<(Name, Value)> {
                 };
                 if let Some(declared) = declares {
                     declaration_is_admitted(declared, &value).ok()?;
+                    super::steps::step();
                     if value.len() > LONGEST_NAMESPACE
-                        || element.declared.iter().any(|seen| seen == declared)
+                        || !element.declared.insert(declared.to_owned())
                     {
                         return None;
                     }
-                    element.declared.push(declared.to_owned());
                     let values = bound.entry(declared.to_owned()).or_default();
                     values.push(Rc::from(value));
                 } else {

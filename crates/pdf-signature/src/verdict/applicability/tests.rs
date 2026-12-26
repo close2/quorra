@@ -1591,6 +1591,104 @@ fn a_list_its_issuer_did_not_sign_states_no_time() {
     assert_eq!(stated(&forged, &[]), 2);
 }
 
+/// `octets` with the last octet of every `ecdsa-with-SHA256` (RFC 5758 section 3.2) changed, so that
+/// it names an algorithm nobody assigned.
+fn signed_otherwise(octets: &[u8]) -> Vec<u8> {
+    const ECDSA_WITH_SHA256: [u8; 10] =
+        [0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02];
+    let mut out = octets.to_vec();
+    let places: Vec<usize> = octets
+        .windows(ECDSA_WITH_SHA256.len())
+        .enumerate()
+        .filter(|(_, window)| **window == ECDSA_WITH_SHA256)
+        .map(|(at, _)| at.saturating_add(ECDSA_WITH_SHA256.len()).saturating_sub(1))
+        .collect();
+    assert!(!places.is_empty(), "a structure signed with ECDSA");
+    for at in places {
+        out[at] = 0x7F;
+    }
+    out
+}
+
+/// **What could not be asked is said, and is not a no** (review 3356 C05). A list and a response
+/// under an algorithm this program does not compute keep the times they state, each marked as one
+/// whose signature was not checked; a list the key did not sign still states none.
+#[test]
+fn a_statement_whose_signature_is_not_computed_is_reported_as_that() {
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
+    let known = issuers_of(&leaf, &anchors, &[]);
+    let stated = |lists: &[&[u8]], responses: &[&[u8]]| {
+        let material = Material::read(lists, responses);
+        assert!(material.refused.is_empty(), "{:?}", material.refused);
+        let mut times = Vec::new();
+        revocation_times(&leaf, &known, &material, &mut times);
+        times
+            .into_iter()
+            .map(|time| time.assurance)
+            .collect::<Vec<_>>()
+    };
+    let list = include_bytes!("../../../tests/fixtures/path_answers/leaf-compromised.crl");
+    let response = include_bytes!("../../../tests/fixtures/path_answers/current.ocsp");
+    let (by_list, by_response) = (Evidence::CertificateRevocationList, Evidence::OcspResponse);
+    // When the list was issued, and when the certificate was revoked.
+    assert_eq!(stated(&[list], &[]), vec![Assurance::StatedBy(by_list); 2]);
+    assert_eq!(
+        stated(&[&signed_otherwise(list)], &[]),
+        vec![Assurance::StatedUnchecked(by_list); 2]
+    );
+    assert_eq!(stated(&[], &[response]), [Assurance::StatedBy(by_response)]);
+    assert_eq!(
+        stated(&[], &[&signed_otherwise(response)]),
+        [Assurance::StatedUnchecked(by_response)]
+    );
+}
+
+/// **A certificate that did not sign the signer's is not its issuer, whatever it is called** (review
+/// 3356 C06). The certificates a signature carries are covered by no digest, so one of anybody's
+/// making under the issuer's name may stand there; the list the issuer made stays in the report.
+#[test]
+fn a_planted_certificate_under_the_issuers_name_hides_no_list() {
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let mut planted = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/root.der"
+    ))
+    .expect("another authority parses");
+    assert_ne!(planted.public_key_bits, ca.public_key_bits);
+    planted.subject = ca.subject;
+    planted.subject_encoding = ca.subject_encoding;
+    let list = include_bytes!("../../../tests/fixtures/path_answers/leaf-compromised.crl");
+    let material = Material::read(&[list], &[]);
+    let nobody = TrustAnchors::of(&[]);
+    let as_an_anchor = TrustAnchors::of(std::slice::from_ref(&planted));
+    let the_issuers = std::slice::from_ref(&ca);
+    for (anchors, carried, keys) in [
+        (&nobody, std::slice::from_ref(&planted), 0),
+        (&as_an_anchor, &[], 0),
+        (&as_an_anchor, the_issuers, 1),
+    ] {
+        let issuers = issuers_of(&leaf, anchors, carried);
+        assert_eq!(issuers.len(), keys);
+        let mut times = Vec::new();
+        revocation_times(&leaf, &issuers, &material, &mut times);
+        assert_eq!(times.len(), 2, "{times:?}");
+    }
+}
+
 /// The signature RFC 6960 section 4.2.1 puts on a response is over all of its statuses, so who
 /// signed it is asked once, however many of them name the certificate.
 #[test]

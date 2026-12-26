@@ -32,9 +32,17 @@ pub(super) struct Dates {
 }
 
 impl Dates {
-    /// Judges both.
+    /// Judges both. Neither where the document now names one object as both: §14.3.2 has the metadata
+    /// be a stream and Table 349's information is a dictionary, so whichever of them the object is,
+    /// the other is gone with all it said (ADR 10356).
     pub(super) fn of(evidence: &Evidence<'_>) -> Self {
         let mut found = Self::default();
+        let number = |id: ObjectId| id.number;
+        let information_now = information_of(evidence.current).map(number);
+        if information_now.is_some() && information_now == metadata_of(evidence.current).map(number)
+        {
+            return found;
+        }
         if let Some(number) = information(evidence) {
             found.information = true;
             found.objects.insert(number);
@@ -46,6 +54,16 @@ impl Dates {
         }
         found
     }
+}
+
+/// The object the trailer of `document` names as its information dictionary (Table 15).
+fn information_of(document: &Document) -> Option<ObjectId> {
+    document.trailer().get("Info")?.as_reference()
+}
+
+/// The object the catalog of `document` names as its metadata (Table 29).
+fn metadata_of(document: &Document) -> Option<ObjectId> {
+    document.catalog().ok()?.get("Metadata")?.as_reference()
 }
 
 /// Whether an update wrote the object `id` names, and neither state has any other use for it than
@@ -71,8 +89,8 @@ fn is_written_for_this(evidence: &Evidence<'_>, id: ObjectId) -> bool {
 /// and nothing else.
 fn information(evidence: &Evidence<'_>) -> Option<u32> {
     let before = evidence.signed.trailer().get("Info");
-    let id = evidence.current.trailer().get("Info")?.as_reference()?;
-    if !is_written_for_this(evidence, id) || evidence.named.properties.contains(&id.number) {
+    let id = information_of(evidence.current)?;
+    if !is_written_for_this(evidence, id) {
         return None;
     }
     let was = match before {
@@ -109,8 +127,7 @@ fn is_a_date(string: &[u8]) -> bool {
 /// A signed revision that had none is no packet to compare with.
 fn metadata(evidence: &Evidence<'_>) -> Option<(u32, Option<u32>)> {
     let (signed, current) = (evidence.signed, evidence.current);
-    let named = |document: &Document| document.catalog().ok()?.get("Metadata")?.as_reference();
-    let (before, id) = (named(signed)?, named(current)?);
+    let (before, id) = (metadata_of(signed)?, metadata_of(current)?);
     if !is_written_for_this(evidence, id) {
         return None;
     }

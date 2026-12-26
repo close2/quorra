@@ -5,9 +5,20 @@
 //! the same update. The declaration shows nothing and does nothing, and the owner admits it in such
 //! an update where it gains entries and loses none (`doc/questions/A2772`, ADR 10343).
 
-use pdf_syntax::{Dictionary, Object};
+use std::collections::BTreeMap;
 
-use super::{named_in, same_value};
+use pdf_syntax::{Dictionary, Document, Object};
+
+use super::{
+    Evidence, Kind, named_in, open_prefix, restated, same_value, steps, update_of,
+    validation_material,
+};
+use crate::signature::revision_end;
+
+/// How many states between the signed revision and the current one are opened to find the update that
+/// declared an extension. Each costs its cross-reference table, and only an update that wrote the
+/// catalog is one. A file with more of them is not followed, and its declaration is a change.
+const STATES: usize = 64;
 
 /// Whether `now` holds every entry of `was` as it stood, and each it gained is one Tables 48 and 49
 /// describe.
@@ -61,4 +72,102 @@ fn is_a_developers(object: &Object) -> bool {
             Object::String(_) => named_in(&["URL", "ExtensionRevision"], key.as_bytes()),
             _ => false,
         })
+}
+
+/// What the catalog of `document` declares.
+fn stated(document: &Document) -> Option<Object> {
+    document.catalog().ok()?.get("Extensions").cloned()
+}
+
+/// The validation material the update whose section stands at `update` wrote and no later one did, by
+/// the objects `kinds` has named so far: the store's and a timestamp's are named before any
+/// container is.
+fn material_of<'k>(
+    evidence: &'k Evidence<'_>,
+    update: usize,
+    kinds: &'k BTreeMap<u32, Kind>,
+) -> impl Iterator<Item = u32> + 'k {
+    kinds
+        .iter()
+        .filter(|&(_, &kind)| kind == Kind::ValidationMaterial)
+        .map(|(&number, _)| number)
+        .filter(move |&number| update_of(evidence.current, number, evidence.tables) == Some(update))
+}
+
+/// Whether the update whose section stands at `update` wrote validation material.
+pub(super) fn validates(
+    evidence: &Evidence<'_>,
+    update: usize,
+    kinds: &BTreeMap<u32, Kind>,
+) -> bool {
+    material_of(evidence, update, kinds).next().is_some()
+}
+
+/// Whether every extension the current catalog declares and the signed one did not came in an update
+/// that adds validation material of its own, and stood from then on (ADR 10357).
+///
+/// The object says what the last update that wrote it left there, and the declaration may be an
+/// earlier one's: a store is added, and then somebody signs. So the states are gone back through,
+/// from one update that wrote the catalog to the one before it, until the catalog declares what
+/// the signed one did. `alone` is whether the last of them registers nothing in the catalog but such
+/// material, which is asked where that one is the declaration's.
+///
+/// What an earlier update's store was made of may since have been replaced by a later one's, so it
+/// is asked of the state that update left. A store the update wrote again as it stood is nothing it
+/// added.
+pub(super) fn with_material(
+    evidence: &Evidence<'_>,
+    kinds: &BTreeMap<u32, Kind>,
+    alone: bool,
+) -> bool {
+    let at_first = stated(evidence.signed);
+    let mut earlier: Option<Document> = None;
+    for _ in 0..STATES {
+        steps::step();
+        let state = earlier.as_ref().unwrap_or(evidence.current);
+        let now = stated(state);
+        if same_value(at_first.as_ref(), now.as_ref()) {
+            return true;
+        }
+        let root = state.trailer().get("Root").and_then(Object::as_reference);
+        let Some(own) = root.and_then(|root| update_of(state, root.number, evidence.tables)) else {
+            return false;
+        };
+        let before = match evidence.tables.range(..own).next_back() {
+            None => None,
+            Some(&section) => {
+                let opened = revision_end(evidence.current.bytes(), section)
+                    .and_then(|end| open_prefix(evidence.current, end).ok())
+                    .filter(|state| {
+                        !state.was_recovered() && !state.cross_reference_chain_was_cut()
+                    });
+                if opened.is_none() {
+                    return false;
+                }
+                opened
+            }
+        };
+        let then = before.as_ref().map_or_else(|| at_first.clone(), stated);
+        if !same_value(then.as_ref(), now.as_ref()) {
+            let is_the_last = earlier.is_none();
+            let left = before.as_ref().unwrap_or(evidence.signed);
+            let is_added = |&number: &u32| {
+                update_of(state, number, evidence.tables) == Some(own)
+                    && !restated(
+                        &left.get(left.defined_id(number)),
+                        &state.get(state.defined_id(number)),
+                    )
+            };
+            let adds_material = material_of(evidence, own, kinds).any(|number| is_added(&number))
+                || validation_material(state).iter().any(is_added);
+            if !only_gains(then.as_ref(), now.as_ref()) || !adds_material || is_the_last && !alone {
+                return false;
+            }
+        }
+        if before.is_none() {
+            return true;
+        }
+        earlier = before;
+    }
+    false
 }

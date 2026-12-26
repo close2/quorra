@@ -1,5 +1,7 @@
 # 9706 — An OCSP answer is its own authority's, and its responder was valid when it answered
 
+> **Amended by ADR 10359**: a response whose signature could not be checked is reported as that.
+
 Status: accepted. Session 3210. Review 3201 findings T13, T14. Clauses: RFC 6960 sections 4.1.1 and 4.2.2.2; RFC 5280
 section 6.1.3. The text of RFC 6960 is not held in this tree; it was read at the RFC Editor's site for this decision.
 

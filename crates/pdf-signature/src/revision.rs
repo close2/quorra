@@ -3194,7 +3194,7 @@ fn drawn_under(document: &Document, page: &Dictionary) -> Vec<Object> {
         .collect()
 }
 
-/// Table 31's `/Contents` as the bytes its streams hold, or `None` where there are none to hold.
+/// Table 31's `/Contents` as what its streams hold, or `None` where there is nothing to hold.
 ///
 /// §7.7.3.3's table gives the entry:
 ///
@@ -3204,10 +3204,16 @@ fn drawn_under(document: &Document, page: &Dictionary) -> Vec<Object> {
 /// A stream whose data could not be decrypted yields `None` rather than the empty data
 /// [`pdf_syntax::Stream::decryption_failed`] leaves behind, for [`restated`]'s reason: two
 /// empties are not evidence that two pages say the same thing.
+///
+/// Each stream is written down by itself: its length, its octets, and then every entry of Table 5
+/// that says what the octets stand for. The same octets divided elsewhere are other tokens, since
+/// Table 31 adds white space between one stream's data and the next; the same filters on another
+/// of the streams decode to another content; and a stream that states `/F` is the content
+/// of the file it names, whatever stands in this one (ADR 10358).
 fn page_content(document: &Document, page: &Dictionary, allowance: &Allowance) -> Option<Vec<u8>> {
     let contents = document.get_key(page, "Contents");
     let mut bytes: Vec<u8> = Vec::new();
-    let mut filters: Vec<Object> = Vec::new();
+    let mut holds_any = false;
     let mut absorb = |stream: &pdf_syntax::Stream| -> bool {
         if stream.decryption_failed
             || bytes.len().saturating_add(stream.data.len()) > MAX_TEMPLATE_CONTENT
@@ -3215,12 +3221,13 @@ fn page_content(document: &Document, page: &Dictionary, allowance: &Allowance) -
         {
             return false;
         }
+        holds_any |= !stream.data.is_empty();
+        bytes.extend_from_slice(&stream.data.len().to_le_bytes());
         bytes.extend_from_slice(&stream.data);
-        // The same bytes under another filter are another content.
-        for key in ["Filter", "DecodeParms"] {
-            let filter = document.get_key(&stream.dict, key);
-            if !matches!(filter, Object::Null) {
-                filters.push(filter);
+        for key in ["Filter", "DecodeParms", "F", "FFilter", "FDecodeParms"] {
+            let stated = document.get_key(&stream.dict, key);
+            if !matches!(stated, Object::Null) {
+                bytes.extend_from_slice(format!("{key} {stated:?}").as_bytes());
             }
         }
         true
@@ -3247,13 +3254,7 @@ fn page_content(document: &Document, page: &Dictionary, allowance: &Allowance) -
         }
         _ => return None,
     }
-    if bytes.is_empty() {
-        return None;
-    }
-    if !filters.is_empty() {
-        bytes.extend_from_slice(format!("{filters:?}").as_bytes());
-    }
-    Some(bytes)
+    holds_any.then_some(bytes)
 }
 
 impl Evidence<'_> {
@@ -3356,6 +3357,10 @@ impl Evidence<'_> {
 /// leaf nodes (page objects) that are descendants of this node within the page tree". A node that
 /// moved anything else, lost a kid, or gained one that is not an instantiated page is not part of
 /// this operation and stays [`Kind::Unclassified`] — which is a refusal, not a permission.
+///
+/// Each page gained names this node as its `/Parent`, which Table 31 has be its immediate one: the
+/// page was compared with its template under what it inherits from there. And the count grows by
+/// those pages and no others (ADR 10358).
 fn extended_by_instantiation(
     evidence: &Evidence<'_>,
     number: u32,
@@ -3390,10 +3395,20 @@ fn extended_by_instantiation(
         held.contains(kid)
     });
     let once: BTreeSet<ObjectId> = added.iter().copied().collect();
+    let count = |document: &Document, node| document.get_key(node, "Count").as_integer();
+    let grew_by = count(evidence.signed, &before)
+        .zip(count(evidence.current, &after))
+        .and_then(|(then, now)| usize::try_from(now.checked_sub(then)?).ok());
     kept == was
         && !added.is_empty()
         && once.len() == added.len()
-        && added.iter().all(|kid| instantiated.contains(&kid.number))
+        && grew_by == Some(added.len())
+        && added.iter().all(|kid| {
+            instantiated.contains(&kid.number)
+                && dictionary_of(&evidence.after(kid.number))
+                    .and_then(|page| page.get("Parent").and_then(Object::as_reference))
+                    .is_some_and(|parent| parent.number == number)
+        })
 }
 
 /// The objects Table 31's `/Contents` names, where it names any.
@@ -3546,9 +3561,9 @@ fn drawn_with(current: &Document, roots: &BTreeSet<u32>, added: &BTreeSet<u32>) 
 /// that covers every member it gained or lost ([`Registered::kind`]). A form loses no field that
 /// way, and what an array keeps it keeps in its order, which is the order annotations are drawn in.
 /// A catalog may name another metadata stream beside any of these where that one only dates the
-/// document ([`Dates`]), and declare a developer extension where its own update adds nothing but
-/// validation material ([`validates`]).
-/// Anything else stays [`Kind::Unclassified`] (ADRs 3938, 9702, 9962, 10342 and 10343).
+/// document ([`Dates`]), and declare a developer extension where the update that declared it adds
+/// validation material ([`declared::with_material`]).
+/// Anything else stays [`Kind::Unclassified`] (ADRs 3938, 9702, 9962, 10342, 10343 and 10357).
 ///
 /// The return is the containers whose other members earlier updates added, so that this one
 /// registered nothing but a store or a timestamp in them.
@@ -3578,10 +3593,15 @@ fn extend_containers(
             let is_set_apart = registered.is_set_apart(evidence, number, kinds);
             if registered.declares {
                 let registers_that_alone = kind == Kind::ValidationMaterial || is_set_apart;
-                if !registers_that_alone || !validates(evidence, number, kinds) {
+                if !declared::with_material(evidence, kinds, registers_that_alone) {
                     continue;
                 }
-                kind = Kind::ExtensionDeclared;
+                let own = update_of(evidence.current, number, evidence.tables);
+                if registers_that_alone
+                    && own.is_some_and(|own| declared::validates(evidence, own, kinds))
+                {
+                    kind = Kind::ExtensionDeclared;
+                }
             }
             raised.push((number, kind));
             if let Some(exercise) = registered.exercise(exercises) {
@@ -3594,17 +3614,6 @@ fn extend_containers(
     }
     kinds.extend(raised);
     set_apart
-}
-
-/// Whether the update that defines catalog `number` adds validation material of its own, by the
-/// objects `kinds` has named so far: the store's and a timestamp's are named before any container is.
-fn validates(evidence: &Evidence<'_>, number: u32, kinds: &BTreeMap<u32, Kind>) -> bool {
-    let update = |number| update_of(evidence.current, number, evidence.tables);
-    let own = update(number);
-    own.is_some()
-        && kinds
-            .iter()
-            .any(|(&other, &kind)| kind == Kind::ValidationMaterial && update(other) == own)
 }
 
 /// What a page, a form or a catalog came to register, and what it no longer does.
@@ -4141,6 +4150,8 @@ mod tests {
     mod what_a_lock_covers;
     #[path = "what_a_save_says_besides.rs"]
     mod what_a_save_says_besides;
+    #[path = "what_an_added_page_is.rs"]
+    mod what_an_added_page_is;
     #[path = "what_an_update_adds.rs"]
     mod what_an_update_adds;
     #[path = "what_people_do_to_a_signed_file.rs"]

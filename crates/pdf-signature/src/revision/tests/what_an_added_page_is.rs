@@ -1,0 +1,128 @@
+//! The page an update adds is a template's by what it draws (ISO 32000-2 §12.7.7), so it may not
+//! draw the template's octets as something else, or hang where the template was not compared.
+
+use super::what_a_change_was::{after, permitted, refused};
+use super::*;
+
+/// The page tree node that gained page 9.
+const NODE: (u32, &str) = (2, "<< /Type /Pages /Count 2 /Kids [3 0 R 9 0 R] >>");
+
+/// A page of `contents` under `parent`.
+fn page(parent: u32, contents: &str) -> String {
+    format!("<< /Type /Page /Parent {parent} 0 R /MediaBox [0 0 10 10] /Contents {contents} >>")
+}
+
+/// A stream of `data`, with `more` in its dictionary.
+fn stream(data: &str, more: &str) -> String {
+    format!(
+        "<< /Length {} {more} >>\nstream\n{data}\nendstream",
+        data.len()
+    )
+}
+
+/// A file certified over a template whose `/Contents` is `contents`, `streams` being the objects
+/// from 7 on.
+fn signed_over(contents: &str, streams: &[&str]) -> Vec<u8> {
+    let template = TEMPLATE.replace("/Contents 7 0 R", &format!("/Contents {contents}"));
+    let mut extra = vec![template.as_str()];
+    extra.extend_from_slice(streams);
+    signed_file_under(CATALOG_WITH_A_TEMPLATE, &extra)
+}
+
+/// **A stream that names a file is that file's content**, and the octets between its `stream` and
+/// `endstream` are none of it.
+///
+/// > If this entry is present, the bytes between stream and endstream shall be ignored.
+///
+/// (ISO 32000-2 §7.3.8.2, Table 5, `/F`.)
+#[test]
+fn a_copy_that_names_an_external_file_is_not_the_templates_content() {
+    let drawn = "0 0 10 10";
+    let added = page(2, "10 0 R");
+    let with = |more: &str| {
+        let copy = stream(drawn, more);
+        after(
+            signed_over("7 0 R", &[&stream(drawn, "")]),
+            &[NODE, (9, &added), (10, &copy)],
+        )
+    };
+    permitted(&with(""), Modification::FormFilling);
+    refused(&with("/F (other.txt)"), Modification::FormFilling);
+}
+
+/// **The same octets divided elsewhere are another content**: Table 31 has a page's streams read as
+/// "concatenated with at least one white-space character added between the streams' data", so `1`
+/// and `0` on either side of a division are two numbers, and `10` is one.
+#[test]
+fn a_copy_divided_at_another_octet_is_not_the_templates_content() {
+    let (first, second) = (stream("0 0 1", ""), stream("0 9 9 re f", ""));
+    let whole = stream("0 0 10 9 9 re f", "");
+    let bytes = || signed_over("[7 0 R 8 0 R]", &[&first, &second]);
+    let added = page(2, "[10 0 R 11 0 R]");
+    permitted(
+        &after(bytes(), &[NODE, (9, &added), (10, &first), (11, &second)]),
+        Modification::FormFilling,
+    );
+    let joined = page(2, "10 0 R");
+    refused(
+        &after(bytes(), &[NODE, (9, &joined), (10, &whole)]),
+        Modification::FormFilling,
+    );
+}
+
+/// A filter belongs to the stream that states it, and the same one on the stream beside it reads
+/// other octets.
+#[test]
+fn a_filter_on_another_of_the_streams_is_not_the_templates_content() {
+    let hexadecimal = "/Filter /ASCIIHexDecode";
+    let bytes = || {
+        signed_over(
+            "[7 0 R 8 0 R]",
+            &[&stream("20>", hexadecimal), &stream("20>", "")],
+        )
+    };
+    let added = page(2, "[10 0 R 11 0 R]");
+    let with = |first: &str, second: &str| {
+        let (first, second) = (stream("20>", first), stream("20>", second));
+        after(bytes(), &[NODE, (9, &added), (10, &first), (11, &second)])
+    };
+    permitted(&with(hexadecimal, ""), Modification::FormFilling);
+    refused(&with("", hexadecimal), Modification::FormFilling);
+}
+
+/// **A page gained hangs under the node that gained it.** Table 31 has `/Parent` be "[t]he page
+/// tree node that is the immediate parent of this page object", and what the page inherits is read
+/// there: one that names another node was compared under that one's boxes and resources.
+#[test]
+fn a_page_that_names_another_parent_is_not_one_the_node_gained() {
+    let with = |parent: u32| {
+        let added = page(parent, "7 0 R");
+        after(
+            signed_over(
+                "7 0 R",
+                &[TEMPLATE_CONTENT, "<< /Type /Pages /Count 0 /Kids [] >>"],
+            ),
+            &[NODE, (9, &added)],
+        )
+    };
+    permitted(&with(2), Modification::FormFilling);
+    refused(&with(8), Modification::FormFilling);
+}
+
+/// Table 30's `/Count` is the number of the node's pages, so a page added adds one to it. A count
+/// that says otherwise tells a reader of pages that are not there, or hides some that are.
+#[test]
+fn a_count_that_does_not_grow_by_the_pages_added_is_a_change_of_its_own() {
+    let added = page(2, "7 0 R");
+    let with = |count: i32| {
+        let node = NODE.1.replace("/Count 2", &format!("/Count {count}"));
+        after(
+            signed_over("7 0 R", &[TEMPLATE_CONTENT]),
+            &[(2, &node), (9, &added)],
+        )
+    };
+    permitted(&with(2), Modification::FormFilling);
+    for count in [0, 1, 3, -2] {
+        refused(&with(count), Modification::FormFilling);
+    }
+}

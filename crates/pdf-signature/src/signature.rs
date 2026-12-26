@@ -4424,7 +4424,7 @@ pub fn usage_rights_of(document: &Document, signature: &Signature) -> Option<Usa
 /// the first marker after it is the one that ends its revision; a stream's bytes that happen to
 /// spell the marker end the prefix early, and a prefix that is no document is skipped by
 /// [`usage_rights_signatures`].
-fn revision_end(file: &FileBytes, section: usize) -> Option<usize> {
+pub(crate) fn revision_end(file: &FileBytes, section: usize) -> Option<usize> {
     /// The window read at a time.
     const WINDOW: usize = 64 * 1024;
     /// §7.5.5's keyword, then its end-of-file marker.

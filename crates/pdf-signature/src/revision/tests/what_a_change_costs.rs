@@ -524,3 +524,33 @@ fn an_object_stream_expanded_counts_as_held() {
         assert_eq!(steps::opened(), pairs, "{padding} bytes of padding");
     }
 }
+
+/// **An element's declarations are looked up and not walked** (review 3356 C04). One element may
+/// declare as many prefixes as a packet has room for, and each is asked against those before it; a
+/// prefix declared twice is still found.
+#[test]
+fn the_declarations_of_one_element_are_each_looked_up_once() {
+    let declaring = |count: u32, more: &str| {
+        let mut out =
+            String::from("<rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"");
+        for prefix in 0..count {
+            let _ = write!(out, " xmlns:p{prefix}=\"a:\"");
+        }
+        let _ = write!(out, "{more}/>");
+        out.into_bytes()
+    };
+    let read = |octets: &[u8]| {
+        steps::taken();
+        let packet = super::super::packet::Packet::read(octets);
+        (steps::taken(), packet.is_some())
+    };
+    let ((once, _), (twice, is_read)) =
+        (read(&declaring(20_000, "")), read(&declaring(40_000, "")));
+    assert!(is_read);
+    assert!(
+        once >= 20_000 && twice <= 100_000,
+        "{once} for 20 000, {twice} for 40 000"
+    );
+    let (_, is_read) = read(&declaring(20_000, " xmlns:p7=\"b:\""));
+    assert!(!is_read, "one declared twice is not followed");
+}
