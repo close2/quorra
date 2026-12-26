@@ -28,8 +28,8 @@
 //!
 //! Without its `/Encoding` the font's codes no longer name a character by the glyph-name method of
 //! §9.10.2, so where the file states no `/ToUnicode` one is written from the file's own encoding:
-//! each code whose name the Adobe Glyph List resolves, exactly as `super::super::to_unicode`
-//! derives one for Level U. A code on `.notdef` has no name and is given no entry, so the empty
+//! each code the file states a character for, as every map this conversion writes states them
+//! (`super::super::to_unicode::said`). A code on `.notdef` has no name and is given no entry, so the empty
 //! glyph states no character — A48's condition — and the text a reader extracts is the text it
 //! extracted from the source.
 
@@ -117,31 +117,8 @@ pub(super) fn proof_descriptor(
     written
 }
 
-/// The `/ToUnicode` `CMap` the file's own encoding derives, where the file states none and some
-/// code's name resolves to a character; `None` otherwise.
-pub(super) fn to_unicode(
-    document: &Document,
-    used: &SelectedFont,
-    font: &LoadedFont,
-) -> Option<Object> {
-    if !document.get_key(&used.dict, "ToUnicode").is_null() {
-        return None;
-    }
-    let mapping: BTreeMap<u8, String> = (0..=u8::MAX)
-        .filter_map(|byte| {
-            let name = font.stated_glyph_name(Code::single_byte(byte))?;
-            if name.is_empty() || name == ".notdef" {
-                return None;
-            }
-            super::super::to_unicode::characters_for(document, &used.dict, name)
-                .map(|text| (byte, text))
-        })
-        .collect();
-    (!mapping.is_empty()).then(|| super::super::to_unicode::cmap_stream(&mapping))
-}
-
 /// The font dictionary's entries for the symbolic font: `/Encoding` removed (a null value, which
-/// §7.3.9 makes no entry) and, where the file states none, the `/ToUnicode` its encoding derives,
+/// §7.3.9 makes no entry) and the `/ToUnicode` that keeps what it says of the font's characters,
 /// written once [`proved`] holds the font as written to the source.
 ///
 /// # Errors
@@ -157,7 +134,11 @@ pub(super) fn written(
 ) -> Result<(), Because> {
     entries.insert(Name::new(&b"Encoding"[..]), Object::Null);
     proved(document, used, font, made, (descriptor, row, entries))?;
-    if let Some(cmap) = to_unicode(document, used, font) {
+    // The caller holds no target, and a private-use value asked no more of the page before.
+    let shown = used.shown.keys().flatten().copied().collect();
+    if let Some(cmap) =
+        super::super::to_unicode::for_a_removed_encoding((document, None), &used.dict, font, &shown)
+    {
         let at = spare
             .take(document)
             .ok_or(Because::NotBuiltYet(super::NO_SPARE_OBJECT))?;

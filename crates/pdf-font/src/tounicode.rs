@@ -271,6 +271,24 @@ struct Carried {
     before: Box<str>,
 }
 
+impl Carried {
+    /// These codes as an entry of their own; `None` where the entry's last defined code has no
+    /// character to begin from.
+    fn count(&self) -> Option<Count> {
+        let span = &self.span;
+        let character = span
+            .first
+            .checked_sub(span.low.saturating_sub(self.from))
+            .and_then(char::from_u32)?;
+        Some(Count {
+            from: self.from,
+            high: span.high,
+            length: span.length,
+            text: format!("{}{character}", self.before),
+        })
+    }
+}
+
 /// The count of one `beginbfrange` entry past the last code §9.10.3 defines of it, in the words a map
 /// written again says it with: a `beginbfrange` of `from`, `high` and `text`.
 ///
@@ -961,6 +979,20 @@ impl ToUnicode {
     /// file's. It is for the caller that has asked every method of §9.10.2 and may choose
     /// (ADR 10218).
     fn carried(&self, code: SourceCode) -> Option<(&Carried, char)> {
+        let mut part = Some(self);
+        while let Some(map) = part {
+            if let Some(answer) = map.own_carried(code) {
+                return Some(answer);
+            }
+            part = map.base();
+        }
+        None
+    }
+
+    /// [`Self::carried`] of this map's own ranges, without its base's.
+    fn own_carried(&self, code: SourceCode) -> Option<(&Carried, char)> {
+        #[cfg(test)]
+        crate::cost::add("counts asked for a code", 1);
         let exact = code
             .length
             .filter(|length| self.lengths & (1 << length) != 0);
@@ -982,7 +1014,39 @@ impl ToUnicode {
                     .and_then(char::from_u32)
                     .map(|character| (carried, character))
             })
-            .or_else(|| self.base.as_ref()?.carried(code))
+    }
+
+    /// The counts of [`Self::counts`] that give one of `codes` its character, each ending at the last
+    /// code it gives one: in the order the file states them, so that written in that order they answer
+    /// [`Self::append_carried`] for `codes` as this map does.
+    ///
+    /// Each code is looked up once, whatever the number of ranges: a map may hold `MAX_RANGES` of
+    /// them, all over the same codes (ADR 10304). A count is given once for each length its codes are
+    /// written in, since a producer who writes a simple font's codes in two bytes is read by value
+    /// (ADR 2972).
+    #[must_use]
+    pub fn counts_reaching(&self, codes: impl IntoIterator<Item = crate::Code>) -> Vec<Count> {
+        let mut out: BTreeMap<(usize, usize, u8), Count> = BTreeMap::new();
+        for code in codes {
+            let mut depth = 0_usize;
+            let mut part = Some(self);
+            while let Some(map) = part {
+                if let Some((carried, _)) = map.own_carried(code.into()) {
+                    let key = (depth, carried.place, code.length());
+                    if let Some(held) = out.get_mut(&key) {
+                        held.high = held.high.max(code.value());
+                    } else if let Some(mut count) = carried.count() {
+                        count.high = code.value();
+                        count.length = code.length();
+                        out.insert(key, count);
+                    }
+                    break;
+                }
+                depth = depth.saturating_add(1);
+                part = map.base();
+            }
+        }
+        out.into_values().collect()
     }
 
     /// The counts that go on past what §9.10.3 defines, this map's own before its base's, each in the
@@ -996,21 +1060,12 @@ impl ToUnicode {
         while let Some(map) = part {
             let mut by_place: BTreeMap<usize, Count> = BTreeMap::new();
             for carried in &map.carried {
-                let span = &carried.span;
-                let Some(character) = span
-                    .first
-                    .checked_sub(span.low.saturating_sub(carried.from))
-                    .and_then(char::from_u32)
-                else {
+                let Some(stated) = carried.count() else {
                     continue;
                 };
-                let count = by_place.entry(carried.place).or_insert_with(|| Count {
-                    from: carried.from,
-                    high: span.high,
-                    length: span.length,
-                    text: format!("{}{character}", carried.before),
-                });
-                count.high = count.high.max(span.high);
+                let high = stated.high;
+                let count = by_place.entry(carried.place).or_insert(stated);
+                count.high = count.high.max(high);
             }
             out.extend(by_place.into_values());
             part = map.base();
@@ -1837,11 +1892,11 @@ mod code_length_tests {
         assert!(!based.states(sized(0x400, 2)));
     }
 
-    /// The counts of `map` written after its mappings, as a map of its own.
-    fn counted_again(map: &ToUnicode) -> ToUnicode {
+    /// `counts` written as entries, as a map of its own.
+    fn counted_again(counts: &[super::Count]) -> ToUnicode {
         use std::fmt::Write as _;
         let mut lines = String::new();
-        for count in map.counts() {
+        for count in counts {
             let digits = usize::from(count.length) * 2;
             let _ = write!(
                 lines,
@@ -1879,7 +1934,7 @@ mod code_length_tests {
         ] {
             let base = base.map(|base: &str| ToUnicode::parse(base.as_bytes()));
             let map = ToUnicode::parse_on(own.as_bytes(), base);
-            let again = counted_again(&map);
+            let again = counted_again(&map.counts());
             assert!(!map.counts().is_empty(), "{own}");
             assert!(map.counts_not_in(&again).is_empty(), "{own}");
             assert!(again.counts_not_in(&map).is_empty(), "{own}");
@@ -1891,6 +1946,60 @@ mod code_length_tests {
                 );
             }
         }
+    }
+
+    /// Codes of two bytes, as a composite font's string holds them.
+    fn two_byte_codes(values: &[u16]) -> Vec<crate::Code> {
+        let identity = crate::cmap::CMap::identity();
+        values
+            .iter()
+            .map(|value| identity.next_code(&value.to_be_bytes()))
+            .collect()
+    }
+
+    /// The counts reaching some codes give each the character the whole map counts to, and hold no
+    /// other count: here code 0x0400 is in the first range alone, and 0x0310 in the first and the third,
+    /// of which the first has it (ADR 10304).
+    #[test]
+    fn the_counts_reaching_some_codes_answer_for_them_as_the_map_does() {
+        let map = ToUnicode::parse(
+            b"3 beginbfrange <0300> <0410> <11F0> <0100> <0210> <22F0> <0200> <0310> <33F0> \
+              endbfrange",
+        );
+        for (asked, ranges) in [
+            (&[0x0400, 0x0310][..], 1),
+            (&[0x0400, 0x0211], 2),
+            (&[0x0200, 0x0211, 0x0310], 3),
+            (&[0x00FF, 0x0500], 0),
+        ] {
+            let counts = map.counts_reaching(two_byte_codes(asked));
+            assert_eq!(counts.len(), ranges, "{asked:04X?}");
+            let again = counted_again(&counts);
+            for code in asked {
+                let code = sized(u32::from(*code), 2);
+                assert_eq!(again.carried_char(code), map.carried_char(code), "{code:?}");
+            }
+        }
+    }
+
+    /// As many ranges as a map may hold, each counting on to two codes of its own, cost one question
+    /// for each code and not one for each code of each range (ADR 10304).
+    #[test]
+    fn the_counts_reaching_many_codes_ask_for_each_code_once() {
+        use std::fmt::Write as _;
+        let mut lines = String::new();
+        let mut shown = Vec::new();
+        for low in (0..=0xFFFF_u16).step_by(4) {
+            let _ = writeln!(lines, "<{low:04X}> <{:04X}> <00FE>", low + 3);
+            shown.extend([low + 2, low + 3]);
+        }
+        let ranges = 0x1_0000_usize / 4;
+        let map = ToUnicode::parse(format!("1 beginbfrange\n{lines}endbfrange").as_bytes());
+        let codes = two_byte_codes(&shown);
+        let (counts, asked) =
+            crate::cost::of("counts asked for a code", || map.counts_reaching(codes));
+        assert_eq!(counts.len(), ranges);
+        assert_eq!(usize::try_from(asked), Ok(2 * ranges));
     }
 
     /// A count that ends sooner, starts elsewhere or is not there is told by the code it goes on from.

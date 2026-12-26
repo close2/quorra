@@ -6,6 +6,8 @@ Session 2604. Status: **accepted**, built in `pdf-transform` (`archive/to_unicod
 Context: ADRs 2520, 4854, 4917; ISO 19005-2 sections 6.2.11.6 and 6.2.11.7.2; ISO 32000-2
 §9.6.5.4, §9.10.2, §9.10.3; records 2581, 2589, 2601.
 
+> **Amended by ADR 10302**: the map is written at every target.
+
 ## Context
 
 Records 2581 and 2601 left `fonts/to-unicode-present` at levels A and U where a font's

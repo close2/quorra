@@ -2701,6 +2701,7 @@ fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
             ("written_as".to_owned(), Value::text(&font.written)),
             ("glyphs".to_owned(), count(font.glyphs)),
             ("characters".to_owned(), count(font.characters)),
+            ("counted".to_owned(), count(font.counted)),
             ("not_drawn".to_owned(), count(font.undrawn)),
             ("without_a_shape".to_owned(), count(font.unshaped)),
             ("stand_in".to_owned(), Value::Bool(font.stand_in)),
@@ -3184,18 +3185,24 @@ impl Conversion {
                 let _ = writeln!(out, "        {}", unmapped.offer());
             }
         }
-        if !self.unknown_characters.is_empty() {
+        for (left_out, each) in [
+            (false, "mapped to U+FFFD"),
+            (true, "left out of the map written"),
+        ] {
+            let fonts: Vec<_> = self
+                .unknown_characters
+                .iter()
+                .filter(|font| font.left_out == left_out)
+                .collect();
+            if fonts.is_empty() {
+                continue;
+            }
             let _ = writeln!(
                 out,
-                "  {} font(s) show codes no character was found for, each {}:",
-                self.unknown_characters.len(),
-                if self.unknown_characters.iter().any(|font| font.left_out) {
-                    "left out of the map written"
-                } else {
-                    "mapped to U+FFFD"
-                }
+                "  {} font(s) show codes the archive states no character for, each {each}:",
+                fonts.len()
             );
-            for font in &self.unknown_characters {
+            for font in fonts {
                 let _ = writeln!(out, "    {}", font.describe());
             }
         }
@@ -3690,6 +3697,7 @@ fn unknown_characters_to_json(font: &crate::UnknownCharacters) -> Value {
     Value::Object(vec![
         ("font".to_owned(), Value::text(&font.font)),
         ("unknown".to_owned(), count(font.unknown)),
+        ("counted".to_owned(), count(font.counted)),
         ("codes".to_owned(), count(font.codes)),
         ("left_out".to_owned(), Value::Bool(font.left_out)),
         (

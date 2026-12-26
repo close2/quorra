@@ -17,6 +17,7 @@ use super::super::report::{Preserved, SetIn};
 use super::super::sites;
 use super::super::statement;
 use super::super::tagged;
+use super::super::to_unicode::unknown::UnknownByRow;
 use super::{
     ATTACHMENT_REQUIREMENTS, Cleaned, ForbiddenAnnotations, Fresh, NOT_A_PACKET, NOT_ASKED_FOR,
     PACKET_REQUIREMENTS, RemovedAnnotation, SCHEMA_REQUIREMENT, Spare,
@@ -78,10 +79,7 @@ pub(super) fn the_preserved_pages(
     rebuilt: Option<&super::super::parent_tree::Rebuilt>,
     information: &[super::RemovedInformation],
     raised: &[(&'static str, usize)],
-    decided: (
-        &[(&'static str, Losses)],
-        &[super::super::UnknownCharacters],
-    ),
+    decided: (&[(&'static str, Losses)], &UnknownByRow),
     (spare, unplaced): (&mut Spare, &mut Unplaced),
 ) -> Result<Composed, Because> {
     let appended = &remedies.appended;
@@ -1425,12 +1423,12 @@ fn lowered_graphics<'a>(
 }
 
 /// The fonts and pages of the codes with no character, for an entry that states that loss.
-fn unknown_of(
-    losses: Losses,
-    unknown: &[super::super::UnknownCharacters],
-) -> &[super::super::UnknownCharacters] {
+fn unknown_of<'a>(
+    (site, losses): (&str, Losses),
+    unknown: &'a UnknownByRow,
+) -> &'a [super::super::UnknownCharacters] {
     if losses.contains(Loss::UnknownCharacter) {
-        unknown
+        unknown.at(site)
     } else {
         &[]
     }
@@ -1450,10 +1448,7 @@ fn stated_requirements<'a>(
     input: &'a pdf_archive::Report,
     failed: &BTreeSet<&'static str>,
     raised: &[(&'static str, usize)],
-    (decided, unknown): (
-        &[(&'static str, Losses)],
-        &'a [super::super::UnknownCharacters],
-    ),
+    (decided, unknown): (&[(&'static str, Losses)], &'a UnknownByRow),
     removed: &BTreeSet<ObjectId>,
     protection: Option<&'a super::super::SourceProtection>,
 ) -> Vec<statement::RequirementStated<'a>> {
@@ -1535,7 +1530,7 @@ fn stated_requirements<'a>(
                 asked: asked(judgement.id)?,
                 claim: claim_of(judgement.id),
                 press: press_of(losses),
-                unknown: unknown_of(losses, unknown),
+                unknown: unknown_of((judgement.id, losses), unknown),
             })
         })
         .collect();
@@ -1554,7 +1549,7 @@ fn stated_requirements<'a>(
             asked,
             claim: claim_of(id),
             press: press_of(losses),
-            unknown: unknown_of(losses, unknown),
+            unknown: unknown_of((id, losses), unknown),
         });
     }
     out

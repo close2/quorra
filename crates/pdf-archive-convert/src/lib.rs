@@ -299,6 +299,7 @@ pub use report::{
 pub use rewrite::Rewrite;
 pub use signatures::{Reached, SignatureAt, SourceSignature};
 pub use site_answers::SiteAnswers;
+use to_unicode::unknown::UnknownByRow;
 pub use to_unicode::unknown::UnknownCharacters;
 pub use transcode::TranscodedImage;
 pub use transfer::{PRESERVED_TRANSFER_FUNCTION, RemovedTransferFunction};
@@ -974,7 +975,7 @@ fn run_pass(
         },
         // Read off the decisions, which `decide_every_failure` takes before the page (ADR 6973).
         decided: &[],
-        unknown: &[],
+        unknown: UnknownByRow::NONE,
         // Known once a first preparation has tried to write into the packet (ADR 9854).
         packet_takes_no_entry: false,
         departed: Some(&departed_ids),
@@ -1990,7 +1991,7 @@ fn prepared_after_the_stated_decisions(
             remedies,
         )
     };
-    let mut prepared = prepare(plan, &[], &[]);
+    let mut prepared = prepare(plan, &[], UnknownByRow::NONE);
     // A second preparation for a second reason: an annotation of the `hidden-on-screen` shape is
     // kept on the condition that the file's history names it, and where the packet will not take
     // the entry the annotation has the answer it has with no row for the shape, which needs no
@@ -2003,7 +2004,7 @@ fn prepared_after_the_stated_decisions(
     });
     let plan = without_the_shape.as_ref().unwrap_or(plan);
     if without_the_shape.is_some() {
-        prepared = prepare(plan, &[], &[]);
+        prepared = prepare(plan, &[], UnknownByRow::NONE);
     }
     let decided = losses_decided_per_document(
         plan,
@@ -2017,10 +2018,7 @@ fn prepared_after_the_stated_decisions(
         prepared
     } else {
         // The page names the fonts of the codes without a character, which this preparation found.
-        let unknown = prepared
-            .to_unicode
-            .as_ref()
-            .map_or_else(|_| Vec::new(), |maps| maps.unknown.clone());
+        let unknown = prepared.unknown_characters();
         prepare(plan, &decided, &unknown)
     }
 }
@@ -3443,7 +3441,9 @@ fn apply_the_decisions(
     if wanted.contains(&Rewrite::ToUnicode)
         && let Ok(maps) = &prepared.to_unicode
     {
-        conversion.unknown_characters.clone_from(&maps.unknown);
+        conversion
+            .unknown_characters
+            .extend(maps.unknown.values().cloned());
         conversion
             .restated_font_maps
             .extend(maps.bases_left_out.iter().cloned());
@@ -3454,6 +3454,9 @@ fn apply_the_decisions(
         conversion
             .restated_font_maps
             .extend(encodings.said.values().cloned());
+        conversion
+            .unknown_characters
+            .extend(encodings.unknown.values().cloned());
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))

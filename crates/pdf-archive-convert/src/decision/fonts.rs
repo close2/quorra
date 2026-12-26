@@ -436,6 +436,10 @@ pub(super) const REMEDIES: &[Remedy] = &[
     },
 ];
 
+/// ISO 19005-2 section 6.2.11.6's and ISO 19005-4 section 6.2.10.6's row about a nonsymbolic `TrueType`
+/// font's encoding.
+pub(crate) const STANDARD_ENCODING: &str = "fonts/non-symbolic-truetype-uses-a-standard-encoding";
+
 /// This family's rows of [`super::CONDITIONAL`].
 pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // A map of the characters the file states loses nothing; a shown code it states none for is
@@ -450,6 +454,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     ),
     (
         "fonts/to-unicode-maps-every-shown-code",
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+    ),
+    // An encoding that names a code this reader counted on to a character for costs that character,
+    // where the font cannot do without one (`doc/adr/10302`).
+    (
+        STANDARD_ENCODING,
         Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
     ),
     // A font outside the fourteen that states no `/Widths` is given this viewer's layout, and

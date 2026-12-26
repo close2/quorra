@@ -791,7 +791,8 @@ and 7197) and names the value of each one stating a name the window refused (ADR
 (ADRs 10099 and 10174). A map written again keeps the count a range of the producer's goes on
 with past the last code the clause defines (ADR 10278). Where it cannot, PDF/A-4, which asks no
 character of a code, leaves the character out, under the loss `unknown-character`, and the history
-names it (ADR 10279). The rewrites that alter
+names it (ADR 10279). An encoding given to a font or taken from it, and a font redrawn, follow the same
+rule, and one module, `crates/pdf-archive-convert/src/to_unicode/said.rs`, says for all of them what a code means (ADR 10302). The rewrites that alter
 what a page shows, a press prints or a signature asserts, and whose own module writes no entry —
 an annotation's flags, a halftone replaced or moved to its origin, an `/OPI` or `/Alternates`
 entry taken out, a blend mode or a rendering intent

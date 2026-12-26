@@ -30,7 +30,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use pdf_archive::survey::Survey;
-use pdf_archive::{Outcome, Part, Target};
+use pdf_archive::{Level, Outcome, Part, Target};
 use pdf_font::{Code, LoadedFont};
 use pdf_model::Pages;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
@@ -41,7 +41,8 @@ use super::fonts::DirectFonts;
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::signatures::Site;
-use super::to_unicode::beside_encoding::map_beside;
+use super::to_unicode::beside_encoding::{Otherwise, map_beside};
+use super::to_unicode::unknown::UnknownCharacters;
 
 /// The objects one rewrite touches.
 ///
@@ -2637,19 +2638,18 @@ pub(super) fn symbolic_truetype_encodings(
         if selects_the_same_glyphs(&shown, complete, &before, &after) != Some(true) {
             return Err(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN));
         }
-        // A shown font whose removal ends the exemption owes the map its encoding stated, over
-        // every code shown (ADR 5038); where that map would leave one out, none is written and the
-        // output's own check keeps the refusal.
-        if complete && forfeits_the_to_unicode_exemption(document, input, dict) {
-            let shown: BTreeSet<u8> = shown.iter().flatten().copied().collect();
-            if let Some(mapping) =
-                super::to_unicode::from_removed_encoding(document, dict, Some(&before), &shown)
-            {
-                let stream_at = spare
-                    .take(document)
-                    .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
-                to_unicode.insert(id, (stream_at, super::to_unicode::cmap_stream(&mapping)));
-            }
+        // The encoding names characters too, and they stay in a map (ADR 10302).
+        let shown: BTreeSet<u8> = shown.iter().flatten().copied().collect();
+        if let Some(map) = super::to_unicode::for_a_removed_encoding(
+            (document, Some(input.target)),
+            dict,
+            &before,
+            &shown,
+        ) {
+            let stream_at = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
+            to_unicode.insert(id, (stream_at, map));
         }
         at.insert(id);
     }
@@ -2667,9 +2667,8 @@ pub(super) fn symbolic_truetype_encodings(
 /// a font that uses `MacRomanEncoding`, `MacExpertEncoding` or `WinAnsiEncoding` — an exemption the
 /// font's `/Encoding` is what grants. Where the rule binds and the font states no `/ToUnicode`, the
 /// removal may end the exemption and the output fail a rule the source met: a font no operator
-/// shows is then given the map from the encoding removed (ADR 4917), and a shown one the map that
-/// encoding states over the codes it shows (ADR 5038), as is a font the restatement of its
-/// program's `cmap` makes symbolic.
+/// shows is then given the map from the encoding removed (ADR 4917). A shown one is given it at every
+/// target (`super::to_unicode::for_a_removed_encoding`).
 pub(super) fn forfeits_the_to_unicode_exemption(
     document: &Document,
     input: &pdf_archive::Report,
@@ -2690,6 +2689,12 @@ pub(super) fn forfeits_the_to_unicode_exemption(
 /// here.
 const STANDARD_TRUETYPE_ENCODINGS: [&[u8]; 2] = [b"WinAnsiEncoding", b"MacRomanEncoding"];
 
+/// Why no encoding is given where the font can be made symbolic instead: said by no report, since the
+/// restated `cmap` answers the row.
+pub(super) const ENCODING_COSTS_CHARACTERS: &str = "the encoding ISO 19005 asks of this font names a \
+     character for a code the file defines none for, which this converter reads one for by counting on \
+     past the end of a ToUnicode range";
+
 /// The `/Encoding` value each non-symbolic TrueType font is to state.
 #[derive(Debug, Default)]
 pub(super) struct StandardEncodings {
@@ -2700,6 +2705,11 @@ pub(super) struct StandardEncodings {
     pub(super) to_unicode: BTreeMap<ObjectId, (ObjectId, Object)>,
     /// The report's line for each of those maps.
     pub(super) said: BTreeMap<ObjectId, String>,
+    /// Per font object, the codes this reader counted on to a character for that the archive reads
+    /// no more: the loss `unknown-character` (ADR 10302).
+    pub(super) unknown: BTreeMap<ObjectId, UnknownCharacters>,
+    /// Those of [`Self::unknown`] that a font without the encoding would lose none of.
+    pub(super) lost_to_the_encoding: BTreeSet<ObjectId>,
 }
 
 impl StandardEncodings {
@@ -2710,7 +2720,30 @@ impl StandardEncodings {
     ) -> Self {
         self.to_unicode.retain(|&id, _| !is_removed(id));
         self.said.retain(|&id, _| !is_removed(id));
+        self.unknown.retain(|&id, _| !is_removed(id));
         self
+    }
+
+    /// Whether a font here loses characters it would keep made symbolic, with no encoding beside its map.
+    /// Not at Levels U and A: ISO 19005-2 section 6.2.11.7.2 exempts the font from stating a character
+    /// for every code by the encoding, and symbolic it would owe one for the counted code too.
+    pub(super) fn costs_what_a_symbolic_font_keeps(&self, target: Target) -> bool {
+        !self.lost_to_the_encoding.is_empty() && !matches!(target, Target::Two(Level::U | Level::A))
+    }
+
+    /// Hands each map written for a font whose `/ToUnicode` is written again to `maps`, which that
+    /// font's row asks and answers for: the one stream then says what both rewrites need.
+    pub(super) fn hand_over_to(&mut self, maps: &mut super::to_unicode::DerivedMaps) {
+        let fonts: Vec<ObjectId> = self.to_unicode.keys().copied().collect();
+        for id in fonts {
+            let Some((_, stream)) = self.to_unicode.get(&id) else {
+                continue;
+            };
+            if maps.replaced_by(id, stream.clone(), self.unknown.get(&id).cloned()) {
+                self.to_unicode.remove(&id);
+                self.unknown.remove(&id);
+            }
+        }
     }
 
     /// Gives the font `id`, whose dictionary is `out`, its `/Encoding` and the map that goes beside
@@ -2735,13 +2768,16 @@ impl StandardEncodings {
 /// `/Differences` array beside it is left exactly as it was.
 ///
 /// **An encoding names characters as well as glyphs**, and equal glyphs do not make the names the
-/// file's: a map goes beside it where they are not ([`map_beside`]). A font in `mapped` is given its
-/// map by the rows that ask for one, which read the same sources.
+/// file's: a map goes beside it where they are not ([`map_beside`]). `maps` is what the rows about
+/// `/ToUnicode` write, where they write any. At part 2 such a map answers for every code shown, so the
+/// encoding names none. At part 4 it leaves codes out, which the encoding would name, so the font has a
+/// map beside it like any other ([`StandardEncodings::hand_over_to`], finding 3344-C01). `as_read` is
+/// whether maps are written as this reader read them.
 pub(super) fn standard_truetype_encodings(
     document: &Document,
     input: &pdf_archive::Report,
     survey: &Survey,
-    (target, mapped): (Target, &[ObjectId]),
+    (target, maps, as_read): (Target, Option<&super::to_unicode::DerivedMaps>, bool),
     spare: &mut Spare,
 ) -> Result<StandardEncodings, Because> {
     let (named, elsewhere) = objects_named(
@@ -2780,8 +2816,15 @@ pub(super) fn standard_truetype_encodings(
                     .then_some((value, after))
             })
             .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;
-        if !mapped.contains(&id)
-            && let Some(map) = map_beside((document, target), dict, (&before, &after), &shown)
+        let rewritten = maps.is_some_and(|maps| maps.at.contains_key(&id));
+        let otherwise = match maps {
+            Some(maps) if rewritten && !maps.the_producers.contains(&id) => Otherwise::WhatWasRead,
+            _ => Otherwise::TheProducers { as_read },
+        };
+        if (!rewritten || target.part() == Part::Four)
+            && let Some(used) = shown_fonts.font(id)
+            && let Some(map) =
+                map_beside((document, target), dict, (&before, &after), used, otherwise)
         {
             let stream_at = spare
                 .take(document)
@@ -2789,7 +2832,7 @@ pub(super) fn standard_truetype_encodings(
             let line = format!(
                 "font object {} {} ({}): a ToUnicode map beside the encoding written, which names \
                  characters the file does not state; of the {} codes shown, {} read as unknown \
-                 (U+FFFD) and the others as the file states them",
+                 (U+FFFD) and the others as they do in the source",
                 id.number,
                 id.generation,
                 super::to_unicode::unknown::font_name(document, dict, "no BaseFont"),
@@ -2797,6 +2840,13 @@ pub(super) fn standard_truetype_encodings(
                 map.unknown,
             );
             found.said.insert(id, line);
+            if let Some(lost) = map.lost {
+                found.unknown.insert(id, lost);
+                // The producer's own map, where nothing else asks for another, keeps every count.
+                if map.lost_to_a_name || !rewritten {
+                    found.lost_to_the_encoding.insert(id);
+                }
+            }
             found.to_unicode.insert(id, (stream_at, map.stream));
         }
         found.at.insert(id, written);

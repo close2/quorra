@@ -10,6 +10,9 @@ use pdf_archive::survey::Replacement;
 
 const PROGRAM: &[u8] = include_bytes!("../../../../data/standard-fonts/LiberationSans-Regular.ttf");
 
+/// A target that asks no character of a code, and none of a private-use one.
+const TARGET: Target = Target::Two(pdf_archive::Level::B);
+
 const DESCRIPTOR: &str = "/Type /FontDescriptor /FontName /LiberationSans /Flags 32 /FontBBox \
      [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 /StemV 80";
 
@@ -85,14 +88,14 @@ fn redrawn(document: &Document, used: &SelectedFont) -> Result<(Written, bool), 
         next: document.next_object_number_searched(),
     };
     let written = written(
-        document,
+        (document, TARGET),
         used,
         &font,
         (&mut spare, &mut SubsetNames::default()),
     )?;
     let after = super::super::super::as_drawn::second_file(document, &written.objects)
         .expect("a second file");
-    let stands = stands(&font, used, &after, written.font);
+    let stands = stands((document, TARGET), &font, used, &after, &written);
     Ok((written, stands))
 }
 
@@ -139,7 +142,7 @@ fn a_font_whose_width_moved_does_not_stand() {
     let after = super::super::super::as_drawn::second_file(&document, &written.objects)
         .expect("a second file");
     let font = LoadedFont::load(&document, &used.dict, "F1").expect("it loads");
-    assert!(!stands(&font, &used, &after, written.font));
+    assert!(!stands((&document, TARGET), &font, &used, &after, &written));
 }
 
 /// A `CIDFontType2` at 6 over the program, its `/CIDToGIDMap` at 7 sending CIDs 1 and 2 to

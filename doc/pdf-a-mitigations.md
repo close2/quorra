@@ -2317,6 +2317,10 @@ ISO 19005-2 6.2.11.6, ISO 19005-4 6.2.10.6 · all six · **built in session 962*
   the names the file's. Where they are not, a `/ToUnicode` beside it says what the file says, U+FFFD where it says nothing, under every
   profile and at no loss. The encoding alone states text nobody wrote; making the font symbolic, redrawing it, a picture and a refusal
   each cost more (ADR 10272).
+- **A character this reader counted on to**, past the last code §9.10.3 defines of a range (ADR 10218), stays where the encoding
+  names no character for its code. Where the encoding names one, that name would answer first: at 2b and part 4 the font is made
+  symbolic instead, which keeps its map and its count. At Levels U and A a symbolic font owes a character for each code shown, so
+  the code is U+FFFD at the loss `unknown-character` (ADR 10302).
 - **Mitigation** — the failing entry is in the font dictionary rather than the program, so no fence
   stands in the way: write `WinAnsiEncoding` or `MacRomanEncoding`, or take the symbolic font's
   `/Encoding` away. What made it unbuilt rather than easy is that §9.6.5.4 makes the encoding
@@ -2464,6 +2468,7 @@ rewrite
   written again keeps the range to the producer's own end, so they read as before (ADR 10278). Where no defined code is left to
   begin from, the character is the loss `unknown-character` there too, said in the report, on the statement page and in the
   file's history (ADR 10279).
+  A font redrawn keeps the counts by the same map, and where it cannot takes the same loss (ADR 10302).
 - **By target** — 2b states no Unicode rule.
 - **From a configuration** — nothing: the removal states nothing about any character.
 - **Witnesses** — 26 of the 32 pdf.js documents part 4 refused on it convert, page 1 within one

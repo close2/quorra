@@ -37,14 +37,13 @@ use pdf_model::content::ledger::Outcome;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
+use pdf_archive::Target;
 use pdf_archive::survey::{SelectedFont, Survey};
 
 use super::super::decision::Because;
 use super::super::prepare::Spare;
 use super::super::shown_fonts::ShownByObject;
-use super::super::sites::{
-    dictionary_of, forfeits_the_to_unicode_exemption, loaded_as_stated, objects_named,
-};
+use super::super::sites::{dictionary_of, loaded_as_stated, objects_named};
 use super::notdef_glyph::{NewOutline, Outlines};
 use super::{FaceAuthority, Substitutes};
 use super::{cff_notdef_glyph, cid_cff_notdef_glyph, cid_notdef_glyph, notdef_glyph};
@@ -525,11 +524,11 @@ pub(crate) fn restated(
             continue;
         }
         let shown = asked.showing_notdef(id).map(shown_codes);
-        let owes_a_map = owes_a_map(document, input, &asked, (id, dict));
+        let all_shown = asked.codes(id);
         if restate_one(
             document,
             (id, notdef.contains(&id), shown.as_ref()),
-            owes_a_map.as_ref(),
+            (&all_shown, input.target),
             dict,
             (spare, programs, &mut copied),
             substitutes,
@@ -605,11 +604,11 @@ pub(super) fn machine_faces_without_one(
         let resolved = document.get(id);
         let made = named.contains(&id)
             && dictionary_of(&resolved).is_some_and(|dict| {
-                let owes_a_map = owes_a_map(document, input, &asked, (id, dict));
+                let all_shown = asked.codes(id);
                 restate_one(
                     document,
                     (id, false, None),
-                    owes_a_map.as_ref(),
+                    (&all_shown, input.target),
                     dict,
                     (&mut spare, &BTreeMap::new(), &mut copied),
                     Some(substitutes),
@@ -669,6 +668,11 @@ impl<'a> Asked<'a> {
         self.shown.as_ref()?.complete(id)
     }
 
+    /// The codes the font `id` shows; none where the survey does not hold every one.
+    fn codes(&self, id: ObjectId) -> BTreeSet<u8> {
+        self.complete(id).map_or_else(BTreeSet::new, shown_codes)
+    }
+
     /// [`Self::complete`] for a font the `.notdef` rows name, and `None` for any other.
     fn showing_notdef(&self, id: ObjectId) -> Option<&'a SelectedFont> {
         self.notdef
@@ -676,21 +680,6 @@ impl<'a> Asked<'a> {
             .then(|| self.complete(id))
             .flatten()
     }
-}
-
-/// The codes a restated font shows, where it will owe a `/ToUnicode` covering them: the font is
-/// made symbolic and states no `/Encoding`, so where that encoding was its exemption from the
-/// `/ToUnicode` rule, it owes the map of every code shown (ADR 5038). `None` where it owes none,
-/// and where the survey does not hold every code it shows.
-fn owes_a_map(
-    document: &Document,
-    input: &pdf_archive::Report,
-    asked: &Asked<'_>,
-    (id, dict): (ObjectId, &Dictionary),
-) -> Option<BTreeSet<u8>> {
-    forfeits_the_to_unicode_exemption(document, input, dict)
-        .then(|| asked.complete(id).map(shown_codes))
-        .flatten()
 }
 
 /// The fonts of `named` an object of the output still holds.
@@ -898,7 +887,7 @@ fn codes_on_nothing(before: &LoadedFont, shown: &BTreeSet<u8>) -> Option<Vec<u8>
 fn restate_one(
     document: &Document,
     (id, notdef, shown): (ObjectId, bool, Option<&BTreeSet<u8>>),
-    owes_a_map: Option<&BTreeSet<u8>>,
+    (all_shown, target): (&BTreeSet<u8>, Target),
     dict: &Dictionary,
     (spare, programs, copied): (&mut Spare, &BTreeMap<ObjectId, Object>, &mut usize),
     substitutes: Option<&Substitutes>,
@@ -996,16 +985,20 @@ fn restate_one(
         .written
         .insert(descriptor_id, Object::Dictionary(new_descriptor));
     found.descriptors.insert(id, descriptor_id);
-    // Read from the source as stated, whose encoding is the one being removed; where the map would
-    // leave a shown code out, none is written and the output's check keeps the refusal.
-    if let Some(mapping) = owes_a_map.and_then(|shown| {
-        let stated = LoadedFont::load(document, source, "").ok();
-        super::super::to_unicode::from_removed_encoding(document, source, stated.as_ref(), shown)
-    }) {
+    // Read from the source as stated, whose encoding is the one being removed.
+    if let Some(map) = LoadedFont::load(document, source, "")
+        .ok()
+        .and_then(|stated| {
+            super::super::to_unicode::for_a_removed_encoding(
+                (document, Some(target)),
+                source,
+                &stated,
+                all_shown,
+            )
+        })
+    {
         let map_id = spare.take(document)?;
-        found
-            .written
-            .insert(map_id, super::super::to_unicode::cmap_stream(&mapping));
+        found.written.insert(map_id, map);
         found.to_unicode.insert(id, map_id);
     }
     if !given.is_empty() && all_answered {

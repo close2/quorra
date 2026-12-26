@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use pdf_archive::Target;
 use pdf_archive::survey::SelectedFont;
 use pdf_font::drawn_program::{DrawnGlyph, cid_keyed_program};
 use pdf_font::{Code, LoadedFont};
@@ -33,9 +34,11 @@ use super::super::fonts::{base_font, program_stream};
 use super::super::prepare::Spare;
 use super::super::shown_fonts::distinct_codes;
 use super::super::to_unicode::by_code::{
-    codespace_text, counts_for, lengths_by_first_byte, spelling, to_unicode_text,
+    Gathered, codespace_text, gathered, key as code_key, lengths_by_first_byte, spelling,
 };
-use super::super::to_unicode::{UNUSABLE, stream_object};
+use super::super::to_unicode::said::{Said, Source};
+use super::super::to_unicode::stream_object;
+use super::super::to_unicode::unknown::UNKNOWN;
 
 /// The most codes one font is written for: a CID is a 16-bit number and CID 0 is `.notdef`.
 const MOST_CODES: usize = pdf_font::drawn_program::MOST_DRAWN_GLYPHS;
@@ -80,6 +83,9 @@ pub(super) struct Written {
     pub(super) codes: usize,
     /// How many of them state a character.
     pub(super) characters: usize,
+    /// The codes, by length and value, whose character this viewer counted on to in the source and
+    /// cannot in the font written: no map of its codes keeps that count (ADR 10302).
+    pub(super) lost: BTreeSet<(u8, u32)>,
     /// How many of them this viewer could not draw, their descriptions being ones it does not run:
     /// each is empty here, or the source's `.notdef`, as the window showed it.
     pub(super) undrawn: usize,
@@ -104,8 +110,8 @@ struct Shown {
     unshaped: bool,
     /// Its vertical displacement and position vector, in ems.
     vertical: ([f32; 2], [f32; 2]),
-    /// The characters it stands for, where the file or its program says.
-    text: Option<String>,
+    /// What the archive may say it means.
+    said: Said,
 }
 
 /// Why `used` cannot be written from outlines, before anything is built: the shapes ADR 9901 says
@@ -166,12 +172,14 @@ fn is_a_shipped_face(program: &[u8]) -> bool {
 /// `used` written from the outlines `font` draws, under `id` where the font is an object of its
 /// own and under a new one where it is not.
 pub(super) fn written(
-    document: &Document,
+    (document, target): (&Document, Target),
     used: &SelectedFont,
     font: &LoadedFont,
     (spare, names): (&mut Spare, &mut SubsetNames),
 ) -> Result<Written, &'static str> {
-    let shown = every_code(used, font)?;
+    let producer = pdf_font::to_unicode(document, &used.dict);
+    let source = Source::of((document, target), &used.dict, font, Some(&producer));
+    let shown = every_code(used, font, &source)?;
     let lengths =
         lengths_by_first_byte(shown.iter().map(|shown| shown.code)).ok_or(NOT_ONE_READING)?;
     let vertical = font.is_vertical();
@@ -214,7 +222,10 @@ pub(super) fn written(
         [take()?, take()?, take()?, take()?, take()?];
 
     let cmap_name = format!("Quorra-Redrawn-{}", if vertical { "V" } else { "H" });
-    let characters = shown.iter().filter(|shown| shown.text.is_some()).count();
+    let characters = shown
+        .iter()
+        .filter(|shown| shown.said.stated().is_some())
+        .count();
     let mut objects = BTreeMap::new();
     let mut stating = Dictionary::new();
     stating.insert(key("Subtype"), name_object("CIDFontType0C"));
@@ -249,8 +260,17 @@ pub(super) fn written(
         key("DescendantFonts"),
         Object::Array(vec![Object::Reference(descendant)].into()),
     );
-    if let Some(map) = map_of(document, used, &shown, lengths) {
-        objects.insert(to_unicode, map);
+    // What the file states, and the counts of the producer's map that a reader goes on with, because
+    // the program that map stood beside goes (ADR 10278).
+    let said: Vec<(Code, Said)> = shown
+        .iter()
+        .map(|shown| (shown.code, shown.said.clone()))
+        .collect();
+    let Gathered {
+        program: map, lost, ..
+    } = gathered(Some(&producer), &said, |_| false, false).ok_or(NOT_ONE_READING)?;
+    if let Some(map) = map {
+        objects.insert(to_unicode, stream_object(map));
         dict.insert(key("ToUnicode"), Object::Reference(to_unicode));
     }
     objects.insert(id, Object::Dictionary(dict));
@@ -260,40 +280,20 @@ pub(super) fn written(
         name,
         codes: shown.len(),
         characters,
+        lost,
         undrawn: shown.iter().filter(|shown| shown.refused).count(),
         unshaped: shown.iter().filter(|shown| shown.unshaped).count(),
         bytes,
     })
 }
 
-/// The `/ToUnicode` of the font drawn again, over the codespace `lengths`: the characters of `shown`,
-/// and what the producer's map lets a reader count on to, because the program that map stood beside
-/// goes (ADR 10278). `None` where there is neither.
-fn map_of(
-    document: &Document,
-    used: &SelectedFont,
-    shown: &[Shown],
-    mut lengths: BTreeMap<u8, u8>,
-) -> Option<Object> {
-    let unnamed = shown.iter().filter(|shown| shown.text.is_none());
-    let counts = counts_for(
-        &pdf_font::to_unicode(document, &used.dict),
-        unnamed.map(|shown| shown.code),
-        &mut lengths,
-    );
-    let named: Vec<(Code, &str)> = shown
-        .iter()
-        .filter_map(|shown| Some((shown.code, shown.text.as_deref()?)))
-        .collect();
-    if named.is_empty() && counts.is_empty() {
-        return None;
-    }
-    let program = to_unicode_text(&lengths, named, &counts);
-    Some(stream_object(program.into_bytes()))
-}
-
 /// Every code `used` shows, in the order of its length and value, as `font` drew it.
-fn every_code(used: &SelectedFont, font: &LoadedFont) -> Result<Vec<Shown>, &'static str> {
+fn every_code(
+    used: &SelectedFont,
+    font: &LoadedFont,
+    source: &Source<'_>,
+) -> Result<Vec<Shown>, &'static str> {
+    let read_back = read_back(used, font);
     let codes = distinct_codes(font, used);
     if codes.is_empty() {
         return Err(NOTHING_SHOWN);
@@ -332,23 +332,21 @@ fn every_code(used: &SelectedFont, font: &LoadedFont) -> Result<Vec<Shown>, &'st
                 refused: refusal.is_some() && !unshaped,
                 unshaped,
                 vertical,
-                text: characters_of(font, code),
+                said: source.says(code, read_back.contains(&code_key(code))),
             })
         })
         .collect()
 }
 
-/// The characters the source states `code` stands for, in its dictionary or its program, both of
-/// which go with the font unless what they say is written here.
-///
-/// A character this reader chose where the source states none is nobody's statement and is not
-/// written as one ([`LoadedFont::stated_text`], ADR 10001): a reader that wants it can choose it
-/// again from the code. Nor is one of the placeholders ISO 19005 refuses as a value, which says that
-/// the producer knew no character (ADR 10026).
-fn characters_of(font: &LoadedFont, code: Code) -> Option<String> {
-    let mut text = String::new();
-    (font.stated_text(code, &mut text) && !text.is_empty() && !text.contains(UNUSABLE))
-        .then_some(text)
+/// The codes some showing of which is read back through the font's map, and not through an
+/// `/ActualText` around it (§14.9.4).
+fn read_back(used: &SelectedFont, font: &LoadedFont) -> BTreeSet<(u8, u32)> {
+    used.shown
+        .iter()
+        .filter(|(_, around)| around.unreplaced)
+        .flat_map(|(text, _)| font.decode(text))
+        .map(code_key)
+        .collect()
 }
 
 /// The `CMap` that sends the *n*th code shown to CID *n* (§9.7.5.3, Adobe Technical Note #5014).
@@ -580,40 +578,59 @@ fn name_object(name: &str) -> Object {
     Object::Name(key(name))
 }
 
-/// Whether the font at `written` in `after` splits, spaces, measures, draws and reads every string
-/// `used` shows as `source` does in the file.
+/// Whether the font `written` in `after` splits, spaces, measures, draws and reads every string `used`
+/// shows as `source` does in the file, the codes it lost the character of excepted: those read as
+/// none.
 pub(super) fn stands(
+    (document, target): (&Document, Target),
     source: &LoadedFont,
     used: &SelectedFont,
     after: &Document,
-    written: ObjectId,
+    written: &Written,
 ) -> bool {
-    let dict = after.get(written);
-    let Some(font) = dict
-        .as_dict()
-        .and_then(|dict| LoadedFont::load(after, dict, &used.name).ok())
-    else {
+    let dict = after.get(written.font);
+    let Some((dict, font)) = dict.as_dict().and_then(|dict| {
+        let font = LoadedFont::load(after, dict, &used.name).ok()?;
+        Some((dict, font))
+    }) else {
         return false;
     };
     if font.is_substituted() || font.is_metrics_only() || font.is_vertical() != source.is_vertical()
     {
         return false;
     }
+    let (producer, map) = (
+        pdf_font::to_unicode(document, &used.dict),
+        pdf_font::to_unicode(after, dict),
+    );
+    let before = Source::of((document, target), &used.dict, source, Some(&producer));
+    let now = Source::of((after, target), dict, &font, Some(&map));
+    let read_back = read_back(used, source);
+    let reads_alike = |was: Code, is: Code| {
+        let read_back = read_back.contains(&code_key(was));
+        let is = now.says(is, read_back);
+        if written.lost.contains(&code_key(was)) {
+            matches!(&is, Said::Unknown) || is.stated() == Some(UNKNOWN)
+        } else {
+            // Both ways: a character the source does not state is not in the archive either.
+            before.says(was, read_back) == is
+        }
+    };
     let mut held: BTreeSet<(u8, u32)> = BTreeSet::new();
     used.shown.keys().all(|text| {
         let (before, now) = (source.decode(text), font.decode(text));
         before.len() == now.len()
             && before.into_iter().zip(now).all(|(was, is)| {
-                (was.length(), was.value()) == (is.length(), is.value())
+                code_key(was) == code_key(is)
                     && was.takes_word_spacing() == is.takes_word_spacing()
-                    && (!held.insert((was.length(), was.value()))
-                        || same_code((source, was), (&font, is)))
+                    && (!held.insert(code_key(was))
+                        || (same_glyph((source, was), (&font, is)) && reads_alike(was, is)))
             })
     })
 }
 
-/// Whether one code is measured, drawn and read alike by two fonts.
-fn same_code((source, was): (&LoadedFont, Code), (font, is): (&LoadedFont, Code)) -> bool {
+/// Whether one code is measured and drawn alike by two fonts.
+fn same_glyph((source, was): (&LoadedFont, Code), (font, is): (&LoadedFont, Code)) -> bool {
     let near = |a: f32, b: f32| (a - b).abs() <= WITHIN;
     let metrics = near(source.advance(was), font.advance(is))
         && (!source.is_vertical() || {
@@ -621,9 +638,7 @@ fn same_code((source, was): (&LoadedFont, Code), (font, is): (&LoadedFont, Code)
             let ([nx, ny], [ux, uy]) = font.vertical_metrics(is);
             near(wx, nx) && near(wy, ny) && near(vx, ux) && near(vy, uy)
         });
-    // Both ways: a character the source does not state is not in the archive either.
-    let text = characters_of(source, was) == characters_of(font, is);
-    metrics && text && same_outline(source.outline(was).as_ref(), font.outline(is).as_ref())
+    metrics && same_outline(source.outline(was).as_ref(), font.outline(is).as_ref())
 }
 
 /// Whether two outlines enclose the same subpaths, point for point within [`WITHIN`].

@@ -4,6 +4,8 @@ Status: accepted, 2026-12-26. Context: ISO 19005-4 section 6.2.10.7, ISO 32000-2
 3340, finding C01. Extends ADR 10021 to part 4. Code: `crates/pdf-archive-convert/src/to_unicode/unknown.rs`, `to_unicode.rs`,
 `prepare.rs`, `report.rs`. Tests: `tests/archive/maps_written_again.rs`.
 
+> **Extended by ADR 10302 to an encoding given and a font redrawn**.
+
 ## The question
 
 Part 4 only recommends a character for each code, so a map there leaves a code out where the file states none, and loses nothing by it. One

@@ -182,7 +182,14 @@ fn each_seac_glyph_is_listed_with_its_base_glyph() {
     );
 }
 
-/// The base of each accented glyph is found by its name in an index made once.
+/// The base of each accented glyph is found by its name in an order made once.
+///
+/// The names are sorted and bisected, so no seed enters the count: 502 names before the base and the
+/// `.notdef` make 503, whose binary logarithm is below 9. A sort by merging compares a name at most
+/// once for each of its 9 levels, and a bisection at most 9 times with one more to see that the name
+/// found is the one asked for: 503 x 9 + 500 x 10 at most. The bound is twice that, because the
+/// standard library promises the sort's order of growth and not its factor. A search of the names for
+/// each glyph would compare 500 x 503 of them, or half that on average.
 #[test]
 fn the_bases_of_many_accented_glyphs_are_not_each_searched_for() {
     let names: Vec<String> = (0..500).map(|index| format!("g{index}")).collect();
@@ -198,7 +205,7 @@ fn the_bases_of_many_accented_glyphs_are_not_each_searched_for() {
     let (bases, compared) = crate::cost::of("glyph names compared", || seac_bases(&data));
     assert_eq!(bases.map(|bases| bases.len()), Ok(500));
     assert!(
-        (500..=2 * 503).contains(&compared),
+        (500 * 2..=2 * (503 * 9 + 500 * 10)).contains(&compared),
         "{compared} names compared"
     );
 }

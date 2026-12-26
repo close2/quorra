@@ -8,6 +8,8 @@
 //! shows two glyphs in its place, each with the outline that was drawn, at the width and with the
 //! characters the file gives its code.
 
+use std::fmt::Write as _;
+
 use super::{
     ArchivePlan, Authorisations, Because, Conforming, Converted, Decision, Flavour,
     LIBERATION_SANS, Level, Loss, Losses, Rewrite, Target, Verdict, convert, decision,
@@ -150,7 +152,7 @@ fn one_glyph_at_two_widths(target: Target, font: Font) -> Vec<u8> {
 }
 
 /// The page and its text, as the window reads them.
-fn interpreted(bytes: &[u8]) -> (pdf_render::DisplayList, String) {
+pub(super) fn interpreted(bytes: &[u8]) -> (pdf_render::DisplayList, String) {
     let document = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
     let page = pdf_model::Pages::new(&document)
         .get(0)
@@ -351,6 +353,72 @@ fn a_code_a_range_counts_on_to_is_read_alike_from_the_font_drawn_again() {
         assert_eq!(report.conversion.redrawn.fonts.len(), 1);
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
         the_same_page(&source, &output);
+    }
+}
+
+/// A count that would have to begin at U+FEFF, which no map may state, is kept by no font drawn again,
+/// and the redrawn font says so: the loss is asked with the program's, and the report and the file's
+/// history give the number (finding 3344-C03).
+#[test]
+fn a_counted_character_a_redrawn_font_cannot_keep_is_a_loss_that_is_said() {
+    for target in [TWO_B, FOUR] {
+        let source = a_page(
+            target,
+            Font::Object,
+            "Identity-H",
+            "/DW 1000 /W [1 [667 900 667 365]]",
+            // Code 3 is the last one the clause defines, and it is U+FEFF; CID 4 is counted on to.
+            "1 beginbfrange\n<0001> <0004> <FEFD>\nendbfrange",
+            "<000100020004>",
+        );
+        assert_eq!(interpreted(&source).1, "\u{FEFD}\u{FEFE}\u{FF00}");
+        let (report, output) = convert(&source, target, redrawing());
+        assert!(output.is_none(), "{}", report.conversion.render());
+        let [(_, why)] = report.conversion.redrawn.not_redrawn.as_slice() else {
+            panic!("the font is named: {:?}", report.conversion.redrawn);
+        };
+        assert!(why.contains("character"), "{why}");
+
+        let mut accepted = redrawing();
+        accepted.authorise(Loss::UnknownCharacter);
+        let (report, output) = convert(&source, target, accepted);
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        the_same_marks(&source, &output);
+        let [font] = report.conversion.redrawn.fonts.as_slice() else {
+            panic!("one font: {:?}", report.conversion.redrawn);
+        };
+        assert!(font.readings.contains(Loss::UnknownCharacter));
+        let said = "1 code(s) whose character this viewer counted on to";
+        assert!(report.conversion.render().contains(said));
+        assert!(String::from_utf8_lossy(&document_packet(&output)).contains(said));
+    }
+}
+
+/// A single mapping over the code a count begins from leaves the count to the codes after it, and the
+/// font drawn again holds both (finding 3344-C04).
+#[test]
+fn a_count_whose_first_code_is_mapped_otherwise_is_kept_beside_that_mapping() {
+    for target in [TWO_B, FOUR] {
+        let source = a_page(
+            target,
+            Font::Object,
+            "Identity-H",
+            "/DW 1000 /W [1 [667 900 667 365]]",
+            "1 beginbfrange\n<0001> <0004> <00FD>\nendbfrange\n\
+             1 beginbfchar\n<0003> <0042>\nendbfchar",
+            "<000100020004>",
+        );
+        assert_eq!(interpreted(&source).1, "\u{FD}\u{FE}\u{100}");
+        let (report, output) = convert(&source, target, redrawing());
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        the_same_page(&source, &output);
+        let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let map = pdf_font::to_unicode(&held, &font_resource(&held));
+        assert_eq!(map.char_for(3), Some('B'), "what the producer states of it");
+        assert_eq!(map.char_for(4), None, "what the clause leaves undefined");
     }
 }
 
@@ -1037,6 +1105,43 @@ pub(super) struct Subset<'a> {
     pub(super) mapped: &'a str,
 }
 
+/// A page showing `codes` in a subset whose one `cmap` subtable, (1, 0), sends each of them to `A` and
+/// whose program names no glyph.
+pub(super) fn a_nameless_subset_showing(
+    target: Target,
+    subset: &Subset<'_>,
+    codes: &[u8],
+) -> Vec<u8> {
+    let mut sorted = codes.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut cmap = Vec::new();
+    for word in [0_u16, 1, 1, 0, 0, 12] {
+        cmap.extend_from_slice(&word.to_be_bytes());
+    }
+    // Format 0: a glyph for each byte. 36 is `A`.
+    for word in [0_u16, 262, 0] {
+        cmap.extend_from_slice(&word.to_be_bytes());
+    }
+    cmap.extend((0..=u8::MAX).map(|code| if sorted.contains(&code) { 36 } else { 0 }));
+    let mut post = vec![0, 3, 0, 0];
+    post.resize(32, 0);
+    let mut shown = String::new();
+    for code in codes {
+        write!(shown, "{code:02X}").expect("a string takes text");
+    }
+    let widths = "667 ".repeat(256);
+    the_simple_font_over(
+        target,
+        subset,
+        &[(*b"cmap", cmap), (*b"post", post)],
+        (
+            &shown,
+            &format!("/FirstChar 0 /LastChar 255 /Widths [{widths}]"),
+        ),
+    )
+}
+
 /// [`a_whole_subset_numbered_from_0x21`] whose program breaks its format where no repair is known
 /// ([`a_program_broken_in_its_format_is_redrawn`]).
 fn a_subset_numbered_from_0x21(target: Target, subset: &Subset<'_>) -> Vec<u8> {
@@ -1097,9 +1202,24 @@ pub(super) fn a_whole_subset_numbered_from_0x21(
             post.extend(name.as_bytes());
         }
     }
-    let program =
-        pdf_font::embedding::with_tables(LIBERATION_SANS, &[(*b"cmap", cmap), (*b"post", post)])
-            .expect("Liberation Sans is an sfnt");
+    the_simple_font_over(
+        target,
+        subset,
+        &[(*b"cmap", cmap), (*b"post", post)],
+        ("2122", "/FirstChar 33 /LastChar 34 /Widths [667 667]"),
+    )
+}
+
+/// A page showing the hexadecimal `shown` in a simple `TrueType` font of the entries `measured` over
+/// Liberation Sans with `tables` in the place of its own.
+fn the_simple_font_over(
+    target: Target,
+    subset: &Subset<'_>,
+    tables: &[([u8; 4], Vec<u8>)],
+    (shown, measured): (&str, &str),
+) -> Vec<u8> {
+    let program = pdf_font::embedding::with_tables(LIBERATION_SANS, tables)
+        .expect("Liberation Sans is an sfnt");
     let map = format!(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Test def\n\
          /CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n{}endcmap\n\
@@ -1117,12 +1237,12 @@ pub(super) fn a_whole_subset_numbered_from_0x21(
             .to_owned(),
         contents: Some((
             String::new(),
-            b"/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <2122> Tj ET".to_vec(),
+            format!("/CS0 cs 0 sc BT /F1 48 Tf 20 120 Td <{shown}> Tj ET").into_bytes(),
         )),
         objects: vec![
             format!(
-                "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Mystery /FirstChar 33 \
-                 /LastChar 34 /Widths [667 667] /FontDescriptor 7 0 R {} {to_unicode} >>",
+                "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Mystery {measured} \
+                 /FontDescriptor 7 0 R {} {to_unicode} >>",
                 subset.encoding
             ),
             format!(

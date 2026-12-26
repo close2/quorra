@@ -3,13 +3,16 @@
 //! §9.10.3 gives the map a codespace of its own, and a composite font's strings hold codes of one
 //! byte beside codes of two, so the ranges are read off the codes themselves.
 
-use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 use pdf_font::Code;
 use pdf_font::tounicode::{Count, SourceCode, ToUnicode};
 
 use super::super::fonts::embedded_cmap::RANGES_PER_BLOCK;
+use super::said::{Said, counted_by};
+use super::unknown::UNKNOWN;
 use super::{BFCHAR_LIMIT, UNUSABLE, utf16be};
 
 /// How many bytes the codes beginning with each byte take: what makes a codespace of ranges that
@@ -50,8 +53,13 @@ fn first_byte(code: Code) -> u8 {
 
 /// A code's spelling in a `CMap` file: its bytes in hexadecimal.
 pub(in super::super) fn spelling(code: Code) -> String {
-    let digits = usize::from(code.length()).saturating_mul(2);
-    format!("<{:0digits$X}>", code.value())
+    spelled(code.length(), code.value())
+}
+
+/// The spelling of `value` in `length` bytes.
+fn spelled(length: u8, value: u32) -> String {
+    let digits = usize::from(length).saturating_mul(2);
+    format!("<{value:0digits$X}>")
 }
 
 /// The codespace ranges `lengths` asks for, each a run of first bytes whose codes are one length.
@@ -88,52 +96,124 @@ pub(in super::super) fn codespace_text(out: &mut String, lengths: &BTreeMap<u8, 
     }
 }
 
-/// What a map over the codes shown takes from `producer` so that a reader counts on for `unnamed`, the
-/// codes no source names, as it does by the producer's own (ADRs 10218, 10278): each range that counts
-/// to one of them, from the last code §9.10.3 defines of it to the last of them. `lengths`, the
-/// codespace's, gains the first bytes these ranges need.
+/// A map written over what the source says of a set of codes ([`gathered`]).
+pub(in super::super) struct Gathered {
+    /// The `CMap`, or `None` where there is nothing to state and nothing to count on from.
+    pub(in super::super) program: Option<Vec<u8>>,
+    /// What it reads as.
+    pub(in super::super) map: ToUnicode,
+    /// The codes, by length and value, whose counted character it does not give a reader.
+    pub(in super::super) lost: BTreeSet<(u8, u32)>,
+    /// The codes, by length and value, it says are unknown: U+FFFD.
+    pub(in super::super) unknown: BTreeSet<(u8, u32)>,
+}
+
+/// The one map every route writes that gathers a font's characters again: what the file states of each
+/// of `codes`, U+FFFD for each other code `is_unknown` names, and for the rest the counts of
+/// `producer`'s that this reader goes on with ([`counts_for`]). `None` where one codespace cannot hold
+/// the codes.
 ///
-/// Such a range states its own first code. So one is taken only where the producer's map gives that
-/// code this value, and a usable one, and where the codespace has room for it. A code left without is
-/// for the caller to say ([`super::unknown::left_without`]).
-pub(in super::super) fn counts_for(
-    producer: &ToUnicode,
-    unnamed: impl IntoIterator<Item = Code>,
-    lengths: &mut BTreeMap<u8, u8>,
-) -> Vec<Count> {
-    let counted: Vec<(Code, String)> = unnamed
-        .into_iter()
-        .filter_map(|code| {
-            let mut text = String::new();
-            producer
-                .append_carried(code, &mut text)
-                .then_some((code, text))
+/// A count that cannot be kept is lost, and the caller says so. Where another count would then answer
+/// for its code, or `lost_is_unknown`, the code is U+FFFD: a character the source does not give it is
+/// worse than none (ADR 10302).
+pub(in super::super) fn gathered(
+    producer: Option<&ToUnicode>,
+    codes: &[(Code, Said)],
+    is_unknown: impl Fn(Code) -> bool,
+    lost_is_unknown: bool,
+) -> Option<Gathered> {
+    let mut lengths = lengths_by_first_byte(codes.iter().map(|(code, _)| *code))?;
+    let mut mapped: BTreeMap<(u8, u32), String> = codes
+        .iter()
+        .filter_map(|(code, said)| {
+            let text = said
+                .stated()
+                .or_else(|| is_unknown(*code).then_some(UNKNOWN))?;
+            Some((key(*code), text.to_owned()))
         })
         .collect();
-    if counted.is_empty() {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    for mut count in producer.counts() {
-        // Asked by what it gives the code and not by the length it is written in: a producer who
-        // wrote a simple font's codes in two bytes is read by value (ADR 2972).
-        let held = counted
+    let counts = producer.map_or_else(Vec::new, |producer| {
+        let open: Vec<Code> = codes
             .iter()
-            .filter(|(code, text)| gives(&count, *code, text));
-        let Some(last) = held.map(|(code, _)| *code).max_by_key(|code| code.value()) else {
+            .map(|(code, _)| *code)
+            .filter(|code| !mapped.contains_key(&key(*code)))
+            .collect();
+        counts_for(producer, open, &mut lengths, &mut mapped)
+    });
+    let written = |mapped: &BTreeMap<(u8, u32), String>| {
+        (!mapped.is_empty() || !counts.is_empty())
+            .then(|| to_unicode_text(&lengths, mapped, &counts).into_bytes())
+    };
+    let read = |program: &Option<Vec<u8>>| {
+        program
+            .as_deref()
+            .map_or_else(ToUnicode::default, ToUnicode::parse)
+    };
+    let mut program = written(&mapped);
+    let mut map = read(&program);
+    let mut lost = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
+    for (code, said) in codes {
+        let Said::Counted(text) = said else {
             continue;
         };
-        count.length = last.length();
-        let mut stated = String::new();
-        let from = SourceCode {
-            value: count.from,
-            length: Some(count.length),
-        };
-        if !producer.append(from, &mut stated) || stated != count.text || stated.contains(UNUSABLE)
-        {
+        if mapped.contains_key(&key(*code)) {
+            lost.insert(key(*code));
             continue;
         }
-        count.high = last.value();
+        let now = counted_by(&map, *code);
+        if now.as_ref() == Some(text) {
+            continue;
+        }
+        lost.insert(key(*code));
+        if now.is_some() || lost_is_unknown {
+            unknown.insert(key(*code));
+        }
+    }
+    if !unknown.is_empty() {
+        mapped.extend(unknown.iter().map(|code| (*code, UNKNOWN.to_owned())));
+        program = written(&mapped);
+        map = read(&program);
+    }
+    unknown.extend(
+        mapped
+            .iter()
+            .filter(|(_, text)| text.contains(UNKNOWN))
+            .map(|(code, _)| *code),
+    );
+    Some(Gathered {
+        program,
+        map,
+        lost,
+        unknown,
+    })
+}
+
+/// A code by its length and value.
+pub(in super::super) const fn key(code: Code) -> (u8, u32) {
+    (code.length(), code.value())
+}
+
+/// What a map takes from `producer` so that a reader counts on for `open`, the codes it states nothing
+/// of, as it does by the producer's own (ADRs 10218, 10278): each range that counts to one of them, from
+/// the last code §9.10.3 defines of it to the last of them. `lengths`, the codespace's, gains the first
+/// bytes these ranges need.
+///
+/// Such a range states its own first code. Where the producer's map gives that code another value, a
+/// single mapping over it, that value goes into `mapped` and answers before the range, as it did there
+/// (ADR 10303). Where the first code can be stated neither way, or the codespace has no room, the range
+/// is left out.
+fn counts_for(
+    producer: &ToUnicode,
+    open: impl IntoIterator<Item = Code>,
+    lengths: &mut BTreeMap<u8, u8>,
+    mapped: &mut BTreeMap<(u8, u32), String>,
+) -> Vec<Count> {
+    let mut out = Vec::new();
+    for count in producer.counts_reaching(open) {
+        if count.text.contains(UNUSABLE) {
+            continue;
+        }
         let first = |code: u32| {
             let shift = u32::from(count.length.saturating_sub(1)).saturating_mul(8);
             u8::try_from(code >> shift).unwrap_or(u8::MAX)
@@ -145,32 +225,35 @@ pub(in super::super) fn counts_for(
         {
             continue;
         }
+        let at = (count.length, count.from);
+        if let Entry::Vacant(free) = mapped.entry(at) {
+            let from = SourceCode {
+                value: count.from,
+                length: Some(count.length),
+            };
+            let mut stated = String::new();
+            if !producer.append(from, &mut stated)
+                || stated.is_empty()
+                || stated.contains(UNUSABLE)
+                || (stated.contains(UNKNOWN) && !producer.is_the_files_word(from))
+            {
+                continue;
+            }
+            if stated != count.text {
+                free.insert(stated);
+            }
+        }
         lengths.extend(needed.map(|byte| (byte, count.length)));
         out.push(count);
     }
     out
 }
 
-/// Whether `count` reaches `text` at `code`.
-fn gives(count: &Count, code: Code, text: &str) -> bool {
-    let Some((at, begins)) = count.text.char_indices().next_back() else {
-        return false;
-    };
-    (count.from..=count.high).contains(&code.value())
-        && u32::from(begins)
-            .checked_add(code.value().saturating_sub(count.from))
-            .and_then(char::from_u32)
-            .is_some_and(|reached| {
-                text.strip_prefix(count.text.get(..at).unwrap_or_default())
-                    .is_some_and(|rest| rest.chars().eq([reached]))
-            })
-}
-
 /// The `/ToUnicode` `CMap` stating each code's characters (§9.10.3), and then `counts`
-/// ([`counts_for`]).
-pub(in super::super) fn to_unicode_text<'a>(
+/// ([`counts_for`]). `mapped` is by a code's length and value.
+fn to_unicode_text(
     lengths: &BTreeMap<u8, u8>,
-    named: impl IntoIterator<Item = (Code, &'a str)>,
+    mapped: &BTreeMap<(u8, u32), String>,
     counts: &[Count],
 ) -> String {
     let mut out = String::from(
@@ -179,23 +262,22 @@ pub(in super::super) fn to_unicode_text<'a>(
          /CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n",
     );
     codespace_text(&mut out, lengths);
-    let named: Vec<(Code, &str)> = named.into_iter().collect();
-    for block in named.chunks(BFCHAR_LIMIT) {
+    let mapped: Vec<_> = mapped.iter().collect();
+    for block in mapped.chunks(BFCHAR_LIMIT) {
         let _ = writeln!(out, "{} beginbfchar", block.len());
-        for (code, text) in block {
-            let _ = writeln!(out, "{} <{}>", spelling(*code), utf16be(text));
+        for ((length, value), text) in block {
+            let _ = writeln!(out, "{} <{}>", spelled(*length, *value), utf16be(text));
         }
         out.push_str("endbfchar\n");
     }
     for block in counts.chunks(BFCHAR_LIMIT) {
         let _ = writeln!(out, "{} beginbfrange", block.len());
         for count in block {
-            let digits = usize::from(count.length).saturating_mul(2);
             let _ = writeln!(
                 out,
-                "<{:0digits$X}> <{:0digits$X}> <{}>",
-                count.from,
-                count.high,
+                "{} {} <{}>",
+                spelled(count.length, count.from),
+                spelled(count.length, count.high),
                 utf16be(&count.text)
             );
         }

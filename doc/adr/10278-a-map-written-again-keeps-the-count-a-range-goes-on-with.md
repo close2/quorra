@@ -5,6 +5,8 @@ Status: accepted, 2026-12-26. Context: ISO 32000-2 §9.10.3, ISO 19005-4 section
 `to_unicode/placeholders.rs`, `to_unicode/by_code.rs`, `font_maps/to_unicode.rs`, `redrawn/written.rs`. Tests:
 `tests/archive/maps_written_again.rs`, `tests/archive/redrawn.rs`.
 
+> **Extended by ADRs 10303 and 10304**.
+
 ## The question
 
 A text layer often states one range, `<0000> <FFFF> <0000>`. §9.10.3 defines its first 256 codes and calls the result past them undefined.

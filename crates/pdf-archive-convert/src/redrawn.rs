@@ -82,6 +82,9 @@ pub struct RedrawnFont {
     pub glyphs: usize,
     /// How many of those codes state a character.
     pub characters: usize,
+    /// How many of those codes this viewer counted on to a character for, past the end of a range of
+    /// the source's `/ToUnicode`, and the archive gives none ([`Loss::UnknownCharacter`], ADR 10302).
+    pub counted: usize,
     /// How many of those glyphs this viewer could not draw from the source's program: the archive
     /// shows no mark, or the program's `.notdef`, where the window did (ADR 10003).
     pub undrawn: usize,
@@ -163,13 +166,22 @@ pub(super) fn sentence(fonts: &[RedrawnFont]) -> String {
                     font.unshaped
                 )
             };
+            let counted = if font.counted == 0 {
+                String::new()
+            } else {
+                format!(
+                    ", {} code(s) whose character this viewer counted on to past the end of a \
+                     ToUnicode range and the archive does not give",
+                    font.counted
+                )
+            };
             let beside = if font.readings.is_empty() {
                 String::new()
             } else {
                 format!(", at the further loss(es) {}", font.readings.words())
             };
             format!(
-                "{} ({object}) as {}, {} glyph(s), {} stating a character{undrawn}{unshaped}{of}{beside}",
+                "{} ({object}) as {}, {} glyph(s), {} stating a character{counted}{undrawn}{unshaped}{of}{beside}",
                 font.font, font.written, font.glyphs, font.characters
             )
         })
@@ -391,10 +403,16 @@ pub(super) fn instead(
                 .authorised_at_any(&super::to_unicode::unknown::UNICODE_REQUIREMENTS)
                 .grants(Loss::UnknownCharacter);
         let asked = (&withheld as &dyn Fn(Losses) -> bool, every_character);
-        draw_each(document, &fonts, asked, &mut drawn, &mut declined);
+        draw_each(
+            (document, plan.target),
+            &fonts,
+            asked,
+            &mut drawn,
+            &mut declined,
+        );
     }
     let source = run.documents.get(run.at).unwrap_or(document);
-    let proved = proved((document, source), &mut drawn, &mut declined);
+    let proved = proved((document, source), plan.target, &mut drawn, &mut declined);
     first.redrawn.not_redrawn = declined;
     let Some(proved) = proved else {
         return Ok(None);
@@ -487,7 +505,7 @@ fn stopped_at(conversion: &Conversion) -> BTreeSet<&'static str> {
 /// declined by itself: redrawn it would fail the target, and would take from the document the
 /// answer the other fonts give it (ADR 10026).
 fn draw_each<'a>(
-    document: &Document,
+    (document, target): (&Document, Target),
     fonts: &'a [SelectedFont],
     (withheld, every_character): (&dyn Fn(Losses) -> bool, bool),
     drawn: &mut Vec<Drawn<'a>>,
@@ -509,10 +527,17 @@ fn draw_each<'a>(
             if withheld(readings) {
                 return Err(READING_WITHHELD);
             }
-            let written = written::written(document, used, &font, (spare, names))?;
+            let written = written::written((document, target), used, &font, (spare, names))?;
             if every_character && written.characters < written.codes {
                 return Err(CHARACTER_NOT_STATED);
             }
+            let readings = if written.lost.is_empty() {
+                readings
+            } else if withheld(Losses::one(Loss::UnknownCharacter)) {
+                return Err(COUNT_NOT_KEPT);
+            } else {
+                readings.with(Loss::UnknownCharacter)
+            };
             let readings = if written.undrawn == 0 {
                 readings
             } else if withheld(Losses::one(Loss::UnreadableProgram)) {
@@ -867,6 +892,7 @@ fn objects_of(document: &Document, used: &SelectedFont) -> BTreeSet<ObjectId> {
 /// which are the same in every file [`redrawn_file`] writes.
 fn proved(
     (document, source): (&Document, &Document),
+    target: Target,
     drawn: &mut Vec<Drawn<'_>>,
     declined: &mut Vec<(String, &'static str)>,
 ) -> Option<Redrawn> {
@@ -885,7 +911,13 @@ fn proved(
         return None;
     };
     drawn.retain(|one| {
-        let stands = written::stands(&one.font, one.used, &file.document, one.written.font);
+        let stands = written::stands(
+            (document, target),
+            &one.font,
+            one.used,
+            &file.document,
+            &one.written,
+        );
         if !stands {
             decline(one, NOT_PROVED);
         }
@@ -943,6 +975,7 @@ fn redrawn_file(
                 written: one.written.name.clone(),
                 glyphs: one.written.codes,
                 characters: one.written.characters,
+                counted: one.written.lost.len(),
                 undrawn: one.written.undrawn,
                 unshaped: one.written.unshaped,
                 stand_in: one.font.is_substituted(),
@@ -1051,6 +1084,12 @@ const PROGRAMS_TOO_LARGE: &str = "the programs redrawn before it in this documen
 const CHARACTER_NOT_STATED: &str = "the document shows a code in it that the file states no \
      character for, and this target asks a character of every code shown: written as the file's, \
      one would be this viewer's guess (ISO 19005-2 section 6.2.11.7.2, which Level B does not ask)";
+
+/// Why a font whose map keeps no count of the producer's is not redrawn where nobody authorised
+/// [`Loss::UnknownCharacter`].
+const COUNT_NOT_KEPT: &str = "this viewer reads a character for a code shown in it by counting on \
+     past the end of a ToUnicode range, and the map of a font written from outlines could not keep \
+     that, which is a loss of its own that nothing authorised (unknown-character)";
 
 /// Why a font holding a glyph this viewer refused is not redrawn where nobody authorised
 /// [`Loss::UnreadableProgram`].

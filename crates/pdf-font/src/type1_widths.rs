@@ -16,8 +16,7 @@
 //! the outline starts from and `wx` (and `wy`) where the next glyph starts, so an outline drawn
 //! before and after the rewrite is the same, and [`read_back`] draws both to check it.
 
-use std::collections::{BTreeMap, HashMap};
-use std::hash::{Hash, Hasher};
+use std::collections::BTreeMap;
 
 use super::{
     CHARSTRING_KEY, EEXEC_KEY, ESCAPE, HSBW, MOST_BYTES_WRITTEN, MOST_CHARSTRING_BYTES, SBW, Scan,
@@ -240,14 +239,17 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
         return Ok(bases);
     };
     let stated = program.glyph_names();
-    let names: Vec<GlyphName<'_>> = stated.iter().map(|name| GlyphName(name)).collect();
-    // Each name's first glyph, which is the one a search of the names finds.
-    let mut first_glyphs: HashMap<GlyphName<'_>, usize> = HashMap::with_capacity(names.len());
-    for (glyph, name) in names.iter().enumerate() {
-        first_glyphs.entry(*name).or_insert(glyph);
-    }
+    // In the order of the names, and of the glyphs within one name: the first glyph of a name is the
+    // one a search of the program finds. Sorted and bisected, and not hashed, so that what a hostile
+    // program's names cost has a bound and is the same in every run (ADR 10305).
+    let mut by_name: Vec<(GlyphName<'_>, usize)> = stated
+        .iter()
+        .enumerate()
+        .map(|(glyph, name)| (GlyphName(name), glyph))
+        .collect();
+    by_name.sort_by(|(one, _), (other, _)| one.cmp(*other));
     // not a repair: `read-fonts` numbers a program's glyphs in 16 bits, so every index fits.
-    for glyph in (0..names.len()).filter_map(|glyph| u16::try_from(glyph).ok()) {
+    for glyph in (0..stated.len()).filter_map(|glyph| u16::try_from(glyph).ok()) {
         let Some(code) = stored
             .charstring(glyph)
             .and_then(|charstring| seac_base_code(&charstring))
@@ -255,12 +257,14 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
             continue;
         };
         let name = BaseEncoding::Standard.glyph_name(code);
+        let wanted = GlyphName(name);
         // not a repair: a base the program does not hold is section 6.4's departure, which the
         // program's judgement names; the pair is not listed.
-        if let Some(base) = first_glyphs
-            .get(&GlyphName(name))
-            .filter(|_| !name.is_empty())
-            .and_then(|at| u16::try_from(*at).ok())
+        let at = by_name.partition_point(|(held, _)| held.cmp(wanted).is_lt());
+        if let Some(base) = by_name
+            .get(at)
+            .filter(|(held, _)| !name.is_empty() && held.cmp(wanted).is_eq())
+            .and_then(|(_, glyph)| u16::try_from(*glyph).ok())
         {
             bases.insert(glyph, base);
         }
@@ -268,24 +272,17 @@ pub fn seac_bases(data: &[u8]) -> Result<BTreeMap<u16, u16>, Type1Error> {
     Ok(bases)
 }
 
-/// A glyph's name, compared with another only through [`PartialEq::eq`], which a test counts:
+/// A glyph's name, compared with another only through [`GlyphName::cmp`], which a test counts:
 /// however the names are searched, the search's cost is seen (ADR 9781).
 #[derive(Debug, Clone, Copy)]
 struct GlyphName<'n>(&'n str);
 
-impl PartialEq for GlyphName<'_> {
-    fn eq(&self, other: &Self) -> bool {
+impl GlyphName<'_> {
+    /// The order of the two names, byte by byte.
+    fn cmp(self, other: Self) -> std::cmp::Ordering {
         #[cfg(test)]
         crate::cost::add("glyph names compared", 1);
-        self.0 == other.0
-    }
-}
-
-impl Eq for GlyphName<'_> {}
-
-impl Hash for GlyphName<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
+        self.0.cmp(other.0)
     }
 }
 

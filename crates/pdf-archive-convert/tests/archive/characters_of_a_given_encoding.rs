@@ -9,11 +9,12 @@ use pdf_syntax::{Document, Limits};
 
 use super::annotation_flags::shipped;
 use super::redrawn::{
-    Subset, a_whole_subset_numbered_from_0x21, stated_by_the_archive, the_same_marks,
+    Subset, a_nameless_subset_showing, a_whole_subset_numbered_from_0x21, interpreted,
+    stated_by_the_archive, the_same_marks,
 };
 use super::{
-    Authorisations, Converted, Flavour, Level, Rewrite, Target, Verdict, a_truetype_font,
-    conversion, convert, convert_with_plan, decision, font_resource, holds,
+    Authorisations, Converted, Decision, Flavour, Level, Loss, Losses, Rewrite, Target, Verdict,
+    a_truetype_font, conversion, convert, convert_with_plan, decision, font_resource, holds,
 };
 
 const ROW: &str = "fonts/non-symbolic-truetype-uses-a-standard-encoding";
@@ -155,4 +156,227 @@ fn a_private_use_name_is_written_at_level_b_and_not_at_level_a() {
         let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
         assert_eq!(stated_by_the_archive(&output)[0], Some(read), "{target}");
     }
+}
+
+/// What the archive's `/ToUnicode` states of each of `codes`.
+fn stated(output: &[u8], codes: &[u8]) -> Vec<Option<char>> {
+    let held = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
+    let map = pdf_font::to_unicode(&held, &font_resource(&held));
+    codes
+        .iter()
+        .map(|code| map.char_for(u32::from(*code)))
+        .collect()
+}
+
+/// A nonsymbolic subset with no `/Encoding` and the map `mapped`, showing `codes`.
+fn mapped(target: Target, mapped: &str, codes: &[u8]) -> Vec<u8> {
+    let subset = Subset {
+        carries_map: true,
+        mapped,
+        ..NOTHING_STATED
+    };
+    a_nameless_subset_showing(target, &subset, codes)
+}
+
+/// The range defines codes 0x01 to 0x10 (ISO 32000-2 §9.10.3) and this reader counts on for 0x11, which
+/// neither encoding names. The map beside the encoding leaves the code undefined and keeps the count,
+/// so it reads as it did; 0x21, which the encoding names and the file does not, is unknown.
+#[test]
+fn a_count_for_a_code_the_encoding_does_not_name_goes_on_beside_it() {
+    for target in TARGETS {
+        let source = mapped(
+            target,
+            "1 beginbfrange\n<01> <1F> <00F0>\nendbfrange\n",
+            &[0x11, 0x21],
+        );
+        assert_eq!(
+            interpreted(&source).1,
+            "\u{100}!",
+            "the source, by its own count and guess"
+        );
+        let (report, output) = given_an_encoding(&source, target);
+        assert_eq!(interpreted(&output).1, "\u{100}\u{FFFD}", "{target}");
+        assert_eq!(stated(&output, &[0x11, 0x10]), [None, Some('\u{FF}')]);
+        assert_eq!(conversion(&report).unknown_characters, [], "{target}");
+    }
+}
+
+/// Code 0x80 is past the last one the range defines, and the encoding that keeps its glyph names it.
+/// §9.10.2 has the name answer before any count of a reader's, so the encoding would cost the
+/// character. The font is made symbolic instead: it states no encoding, and its map stays as it was.
+#[test]
+fn a_font_whose_counted_code_the_encoding_names_is_made_symbolic_and_reads_alike() {
+    for target in TARGETS {
+        let source = mapped(
+            target,
+            "1 beginbfrange\n<70> <8F> <00F0>\nendbfrange\n",
+            &[0x21, 0x80],
+        );
+        assert_eq!(interpreted(&source).1, "!\u{100}");
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        the_same_marks(&source, &output);
+        assert_eq!(interpreted(&output).1, "!\u{100}", "{target}");
+        assert_eq!(stated(&output, &[0x21, 0x80]), [None, None], "{target}");
+        assert_eq!(
+            decision(&report, ROW).rewrite(),
+            Some(Rewrite::TrueTypeCmapRestated),
+            "{target}"
+        );
+        assert_eq!(conversion(&report).unknown_characters, []);
+    }
+}
+
+/// At Level U a symbolic font owes a character for every code shown, so the font cannot be made one
+/// there. The counted character is then lost: the loss is asked, and said with the font and the count.
+#[test]
+fn at_level_u_a_counted_code_the_encoding_names_is_a_loss_that_is_said() {
+    let target = Target::Two(Level::U);
+    let source = mapped(
+        target,
+        "1 beginbfrange\n<70> <8F> <00F0>\nendbfrange\n",
+        &[0x21, 0x80],
+    );
+    let losses = Losses::one(Loss::UnknownCharacter);
+    let rewrite = Rewrite::StandardTrueTypeEncoding;
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert_eq!(
+        decision(&report, ROW),
+        Decision::Unauthorised { losses, rewrite }
+    );
+    assert!(output.is_none());
+
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    let (report, output) = convert(&source, target, authorised);
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(stated(&output, &[0x21, 0x80]), [Some('\u{FFFD}'); 2]);
+    let said = conversion(&report);
+    let [font] = said.unknown_characters.as_slice() else {
+        panic!("one font: {}", said.render());
+    };
+    assert_eq!((font.unknown, font.counted, font.codes), (1, 1, 2));
+    assert!(!font.left_out);
+    assert!(
+        said.render().contains(&font.describe()),
+        "{}",
+        said.render()
+    );
+}
+
+/// A map with a placeholder is written again at PDF/A-4, and the same font is given an encoding. The
+/// codes the map leaves out are not left for the encoding to name (finding 3344-C01), and a count it
+/// keeps is still read.
+#[test]
+fn the_encoding_names_no_code_a_map_written_again_leaves_out() {
+    let target = TARGETS[1];
+    let source = mapped(
+        target,
+        "2 beginbfchar\n<21> <0041>\n<23> <0000>\nendbfchar\n",
+        &[0x21, 0x22, 0x23],
+    );
+    let (_, output) = given_an_encoding(&source, target);
+    assert_eq!(
+        stated(&output, &[0x21, 0x22, 0x23]),
+        [Some('A'), Some('\u{FFFD}'), Some('\u{FFFD}')]
+    );
+    assert_eq!(interpreted(&output).1, "A\u{FFFD}\u{FFFD}");
+
+    let source = mapped(
+        target,
+        "1 beginbfchar\n<01> <0000>\nendbfchar\n1 beginbfrange\n<70> <8F> <00F0>\nendbfrange\n",
+        &[0x01, 0x80],
+    );
+    assert_eq!(interpreted(&source).1, "\0\u{100}");
+    let (report, output) = convert(&source, target, Authorisations::default());
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert!(
+        interpreted(&output).1.ends_with('\u{100}'),
+        "{:?}",
+        interpreted(&output).1
+    );
+    assert_eq!(conversion(&report).unknown_characters, []);
+}
+
+/// At Level U that font is symbolic too, because no predefined encoding names code 0x11, and a symbolic
+/// font owes a character for each code shown.
+#[test]
+fn at_level_u_a_counted_code_no_encoding_names_is_a_loss_that_is_said() {
+    let target = Target::Two(Level::U);
+    let source = mapped(
+        target,
+        "1 beginbfrange\n<01> <1F> <00F0>\nendbfrange\n",
+        &[0x11, 0x21],
+    );
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert!(output.is_none());
+    assert!(matches!(
+        decision(&report, ROW),
+        Decision::Unauthorised { losses, .. } if losses.contains(Loss::UnknownCharacter)
+    ));
+    let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(interpreted(&output).1, "\u{FFFD}\u{FFFD}");
+    assert_eq!(stated(&output, &[0x10]), [Some('\u{FF}')]);
+    let [font] = conversion(&report).unknown_characters.as_slice() else {
+        panic!("{:?}", conversion(&report).unknown_characters);
+    };
+    assert_eq!((font.unknown, font.counted, font.codes), (1, 1, 2));
+}
+
+/// A symbolic font states no `/Encoding` (ISO 19005-2 section 6.2.11.6), and neither does one whose
+/// `cmap` is restated. The encoding taken away named its characters by §9.10.2's second method, which no
+/// loss covers, so a `/ToUnicode` says them at every part and level, beside what the producer's own said.
+#[test]
+fn the_characters_a_removed_encoding_named_are_kept_in_a_map() {
+    let named = Subset {
+        flags: 4,
+        encoding: "/Encoding << /Type /Encoding /Differences [33 /Euro /Lslash] >>",
+        carries_map: false,
+        mapped: "",
+    };
+    let beside_a_map = Subset {
+        carries_map: true,
+        mapped: "1 beginbfchar\n<21> <0041>\nendbfchar\n",
+        ..named
+    };
+    for target in [TARGETS[0], TARGETS[1], Target::Two(Level::U)] {
+        for (platform, flags) in [(1, 4), (3, 4), (3, 32)] {
+            for (subset, read) in [(&named, "\u{20AC}\u{141}"), (&beside_a_map, "A\u{141}")] {
+                let subset = Subset { flags, ..*subset };
+                let source = a_whole_subset_numbered_from_0x21(target, &subset, platform, None);
+                assert_eq!(interpreted(&source).1, read, "the source");
+                let (report, output) = convert(&source, target, Authorisations::default());
+                let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+                let held = Document::open_with_limits(output.clone(), Limits::DEFAULT);
+                let font = font_resource(&held.expect("it opens"));
+                assert!(
+                    font.get("Encoding").is_none(),
+                    "{target} {platform} {flags}"
+                );
+                assert_eq!(interpreted(&output).1, read, "{target} {platform} {flags}");
+                the_same_marks(&source, &output);
+            }
+        }
+    }
+}
+
+/// A map with an entry this reader could not read is written as read, and a count it holds goes on
+/// beside the encoding from there: the loss of the unread entry is the caller's, and no other is taken.
+#[test]
+fn a_damaged_map_beside_an_encoding_keeps_its_count() {
+    let target = TARGETS[0];
+    let source = mapped(
+        target,
+        "1 beginbfchar\n<30> <D800>\nendbfchar\n1 beginbfrange\n<01> <1F> <00F0>\nendbfrange\n",
+        &[0x11, 0x21],
+    );
+    let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(interpreted(&output).1, "\u{100}\u{FFFD}");
+    assert_eq!(conversion(&report).unknown_characters, []);
 }

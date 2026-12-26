@@ -679,6 +679,14 @@ pub(super) fn redrawn_entries(
             font.glyphs,
             font.characters,
         );
+        if font.counted > 0 {
+            let _ = writeln!(
+                out,
+                "   No character: {} of the codes, which this viewer read one for by counting on past \
+                 the end of a ToUnicode range of the source",
+                font.counted
+            );
+        }
         if font.undrawn > 0 {
             let _ = writeln!(
                 out,

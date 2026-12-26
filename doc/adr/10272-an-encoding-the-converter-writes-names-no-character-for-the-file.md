@@ -4,6 +4,8 @@ Status: accepted. Session 3339. Finding 3279-L01. Clauses: ISO 19005-2 sections 
 32000-2 §9.6.5.4, §9.10.2. Extends ADRs 0965, 10001 and 10021. Code: `crates/pdf-archive-convert/src/to_unicode/beside_encoding.rs`, `sites.rs`.
 Tests: `tests/archive/characters_of_a_given_encoding.rs`.
 
+> **Amended by ADR 10302**: a code this reader counted on to keeps its count, or its loss is said.
+
 ## The problem, for any PDF
 
 A nonsymbolic TrueType font has to state `WinAnsiEncoding` or `MacRomanEncoding`. Where it does not, the converter wrote whichever left every shown

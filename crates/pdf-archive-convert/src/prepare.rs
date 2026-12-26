@@ -710,7 +710,7 @@ pub(super) struct Provenance<'a> {
     pub(super) decided: &'a [(&'static str, super::decision::Losses)],
     /// The fonts of the codes those decisions found no character for, which the page names under
     /// their loss (ADR 10224).
-    pub(super) unknown: &'a [super::UnknownCharacters],
+    pub(super) unknown: &'a to_unicode::unknown::UnknownByRow,
     /// Whether the document's own packet is replaced because nothing can be written into it: known
     /// only once a first preparation has tried, so the decisions are then taken again with it
     /// (ADR 9854).
@@ -2325,6 +2325,20 @@ impl NumberlessReads {
 }
 
 impl Prepared {
+    /// The fonts whose written maps leave a shown code without its character, by what wrote each.
+    pub(super) fn unknown_characters(&self) -> to_unicode::unknown::UnknownByRow {
+        to_unicode::unknown::UnknownByRow {
+            by_their_maps: self.to_unicode.as_ref().map_or_else(
+                |_| Vec::new(),
+                |maps| maps.unknown.values().cloned().collect(),
+            ),
+            beside_an_encoding: self.owed.standard_encodings.as_ref().map_or_else(
+                |_| Vec::new(),
+                |given| given.unknown.values().cloned().collect(),
+            ),
+        }
+    }
+
     /// Whether an annotation of the `hidden-on-screen` shape was not kept because this document's
     /// packet will not take the entry naming it (ADR 9848).
     pub(super) fn hidden_on_screen_unrecorded(&self) -> bool {
@@ -3024,7 +3038,7 @@ impl Prepared {
         // The fonts are the validator's own findings rather than a walk of this converter's:
         // the clause has four exemptions and reading them belongs to `pdf_archive`, so the set of
         // fonts that need a CMap is the set it named, every one of them.
-        let to_unicode = asked(wanted(Rewrite::ToUnicode), || {
+        let mut to_unicode = asked(wanted(Rewrite::ToUnicode), || {
             unicode_fonts(input)
                 .map_err(Because::NotBuiltYet)
                 .and_then(|fonts| {
@@ -3038,19 +3052,6 @@ impl Prepared {
                     )
                 })
         });
-        // Here and not beside the other font work below, because the history names what the maps of
-        // a part 4 archive leave out (ADR 10279).
-        named_rewrites.extend(
-            to_unicode
-                .as_ref()
-                .ok()
-                .and_then(DerivedMaps::history)
-                .map(|entry| (Rewrite::ToUnicode, entry)),
-        );
-        let named_rewrite_history: Vec<String> = named_rewrites
-            .iter()
-            .map(|(_, entry)| entry.clone())
-            .collect();
         if let Ok(restated) = &ascii_data {
             edits.take_the_unwritten(&restated.at);
         }
@@ -3108,13 +3109,15 @@ impl Prepared {
                 });
             let standard_encodings = asked(wanted(Rewrite::StandardTrueTypeEncoding), || {
                 let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-                // A list cut short is refused by the rows that read it.
-                let mapped = unicode_fonts(input).unwrap_or_default();
                 sites::standard_truetype_encodings(
                     document,
                     input,
                     survey,
-                    (plan.target, &mapped),
+                    (
+                        plan.target,
+                        to_unicode.as_ref().ok(),
+                        wanted(Rewrite::FontMapsAsRead),
+                    ),
                     &mut spare,
                 )
             });
@@ -3148,34 +3151,61 @@ impl Prepared {
                     .iter()
                     .any(|row| failed.contains(row))
                 && fonts::notdef_fonts_have_truetype_programs(document, input);
-            let asks = (wanted(Rewrite::TrueTypeCmapRestated)
-                && (fonts::TRUETYPE_CMAP_ROWS
-                    .iter()
-                    .any(|row| failed.contains(row))
-                    || encoding_row_refused))
-                || notdef_too;
-            let cmap_restated = asked(asks, || {
-                fonts::truetype_cmaps_restated(
-                    document,
-                    input,
-                    &mut spare,
-                    &restated_programs,
-                    (encoding_row_refused, notdef_too),
-                    survey,
-                    substitutes.as_ref().ok(),
-                )
-            });
+            let mut restated = |for_the_encoding_rows: bool| {
+                let asks = (wanted(Rewrite::TrueTypeCmapRestated)
+                    && (fonts::TRUETYPE_CMAP_ROWS
+                        .iter()
+                        .any(|row| failed.contains(row))
+                        || for_the_encoding_rows))
+                    || notdef_too;
+                asked(asks, || {
+                    fonts::truetype_cmaps_restated(
+                        document,
+                        input,
+                        &mut spare,
+                        &restated_programs,
+                        (for_the_encoding_rows, notdef_too),
+                        survey,
+                        substitutes.as_ref().ok(),
+                    )
+                })
+            };
+            // An encoding that costs characters is refused where the restatement can carry every font
+            // of its row: that font states no encoding, so nothing answers before a count (ADR 10302).
+            let without_the_encodings = standard_encodings
+                .as_ref()
+                .ok()
+                .filter(|encodings| encodings.costs_what_a_symbolic_font_keeps(plan.target))
+                .and_then(|encodings| {
+                    restated(true).ok().filter(|restated| {
+                        encodings
+                            .at
+                            .keys()
+                            .all(|id| restated.descriptors.contains_key(id))
+                    })
+                });
+            let (standard_encodings, cmap_restated) = match without_the_encodings {
+                Some(carried) => (
+                    Err(Because::NotBuiltYet(sites::ENCODING_COSTS_CHARACTERS)),
+                    Ok(carried),
+                ),
+                None => (standard_encodings, restated(encoding_row_refused)),
+            };
             // A font whose `cmap` is restated is written without the encoding, so nothing goes beside
             // it.
             let standard_encodings = standard_encodings.map(|encodings| {
                 let restated = cmap_restated.as_ref().ok();
-                encodings.beside_no_encoding_removed(|id| {
+                let mut encodings = encodings.beside_no_encoding_removed(|id| {
                     restated.is_some_and(|restated| {
                         restated.descriptors.contains_key(&id)
                             && (wanted(Rewrite::TrueTypeCmapRestated)
                                 || restated.notdef_given.contains(&id))
                     })
-                })
+                });
+                if let Ok(maps) = &mut to_unicode {
+                    encodings.hand_over_to(maps);
+                }
+                encodings
             });
             TrueTypeRoutes {
                 symbolic_encodings,
@@ -3184,6 +3214,19 @@ impl Prepared {
                 cmap_restated,
             }
         };
+        // Once the maps are the ones written, because the history names what those of a part 4 archive
+        // leave out (ADR 10279).
+        named_rewrites.extend(
+            to_unicode
+                .as_ref()
+                .ok()
+                .and_then(DerivedMaps::history)
+                .map(|entry| (Rewrite::ToUnicode, entry)),
+        );
+        let named_rewrite_history: Vec<String> = named_rewrites
+            .iter()
+            .map(|(_, entry)| entry.clone())
+            .collect();
         // A face whose written route reaches other glyphs than the window drew stands only
         // beside the restatement of its `cmap` (`doc/adr/6685`).
         let substitutes = fonts::owed_routes_restated(substitutes, &truetype.cmap_restated);

@@ -882,7 +882,7 @@ try = ["picture:page"]
 
 # A font names an encoding the part does not admit.
 [site."fonts/non-symbolic-truetype-uses-a-standard-encoding"]
-try = ["picture:page"]
+try = ["append-statement", "discard", "picture:page"]
 
 # A symbol font's program has no table that answers its codes.
 [site."fonts/symbolic-truetype-program-has-a-usable-cmap"]
@@ -898,9 +898,15 @@ try = ["picture:page"]
 
 # An encoding this conversion gives a TrueType font would also name a character for each code it shows.
 # Where the file states other characters, or none, a ToUnicode map goes beside the encoding and says what
-# the file says, with U+FFFD for a code it names nothing for. The report counts them. Nothing is lost,
-# so every profile does it (doc/adr/10272). Not taken: the encoding alone, which would state text nobody
-# wrote; and the font redrawn, the page as a picture, or a stop, which each cost more.
+# the file says, with U+FFFD for a code it names nothing for. The report counts them.
+# Nothing the file states is lost, so every profile does it (doc/adr/10272). Not taken: the encoding alone,
+# which would state text nobody wrote; and the font redrawn, the page as a picture, or a stop, which each
+# cost more.
+# One kind of character can be lost: one this program read by counting on past the last code a range of the
+# file's map defines, where the encoding names that code or leaves it no glyph (doc/adr/10302). At Level B
+# and part 4 the font is made symbolic instead, with no encoding, and keeps it. At Levels U and A such a
+# font owes a character for the code, so U+FFFD is written for it, the loss `unknown-character`,
+# stated on the appended page with the font and the number of its codes.
 
 # A code the pages show of which neither the file nor the program it embeds states a character, such
 # as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every

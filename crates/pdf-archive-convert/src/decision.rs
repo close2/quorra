@@ -25,6 +25,7 @@ mod content_stream_fences;
 mod files_and_structure;
 pub(super) use files_and_structure::LIMITS_IN_A_CONTENT_STREAM;
 mod fonts;
+pub(super) use fonts::STANDARD_ENCODING;
 mod metadata;
 
 pub use cause::Cause;
@@ -3368,6 +3369,22 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 prepared,
             ),
         },
+        // ISO 19005-2 section 6.2.11.6, ISO 19005-4 section 6.2.10.6: the encoding costs a character
+        // where it names a code this reader counted on to one for, and the preparation gave the font
+        // another route where one keeps the character (ADR 10302).
+        Answer::Mechanical(Rewrite::StandardTrueTypeEncoding)
+            if prepared
+                .owed
+                .standard_encodings
+                .as_ref()
+                .is_ok_and(|encodings| !encodings.unknown.is_empty()) =>
+        {
+            answer_of(
+                Answer::Loses(Loss::UnknownCharacter, Rewrite::StandardTrueTypeEncoding),
+                authorised,
+                prepared,
+            )
+        }
         // ISO 19005-2 section 6.6.2.3.3: a misspelled field is respelled, and a field the file
         // states nowhere costs the container and the properties it described, which the
         // preparation found per packet — so the row is the loss's where it did, as `CONDITIONAL`
