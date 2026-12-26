@@ -78,6 +78,9 @@ pub const FLAG_OBSCURED: u32 = 1 << 16;
 /// Table 232: the field states a `/MaxLen`, which may be zero and is a limit then as well (ADR
 /// 2816); [`Form::limits`] answers zero both for that and for no limit.
 pub const FLAG_MAX_LEN: u32 = 1 << 17;
+/// The last change a person made to the field waits for a page's read, so every value here is the one
+/// from before it. Of a window's fields only: a viewer without one keeps nothing waiting (ADR 10263).
+pub const FLAG_CHANGE_WAITS: u32 = 1 << 18;
 
 /// Where one widget of a field sits, and whether it is on.
 ///
@@ -180,6 +183,17 @@ impl Form {
                 .collect(),
             links,
         }
+    }
+
+    /// The same, each field `waiting` names marked with [`FLAG_CHANGE_WAITS`].
+    #[must_use]
+    pub fn marking(mut self, waiting: &[pdf_model::view::QualifiedName]) -> Self {
+        for entry in &mut self.fields {
+            if waiting.contains(&entry.name.qualified) {
+                entry.flags |= FLAG_CHANGE_WAITS;
+            }
+        }
+        self
     }
 
     /// How many fields there are.

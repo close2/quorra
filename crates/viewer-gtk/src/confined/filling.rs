@@ -38,6 +38,7 @@ use gtk4::prelude::*;
 use pdf_model::view::QualifiedName;
 use viewer_core::{Command, Edit, Entered, FormField, PointerAction};
 use viewer_host::form::Remake;
+use viewer_host::loading::field_changed_by;
 
 use super::ConfinedWindow;
 use crate::controls::{self, FieldChange, OnAControl, Placed};
@@ -115,18 +116,6 @@ pub(super) fn later(
             what(&mut this.borrow_mut());
         }
     });
-}
-
-/// The field a command gives a value to, where that is what the command does.
-pub(super) fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
-    match command {
-        Command::Edit(
-            Edit::SetField { field, .. }
-            | Edit::Turn { field, .. }
-            | Edit::ChooseFile { field, .. },
-        ) => Some(field),
-        _ => None,
-    }
 }
 
 impl ConfinedWindow {

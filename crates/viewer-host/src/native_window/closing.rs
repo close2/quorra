@@ -7,7 +7,7 @@
 //! ([`NativeWindow::close_unasked`]).
 //!
 //! An edit that waits for a page's read has raised no such event yet, so the queue is asked beside it
-//! ([`crate::loading::holds_an_edit`], ADR 10181).
+//! ([`crate::loading::documents_with_an_edit`], ADRs 10181, 10262).
 
 use std::collections::VecDeque;
 
@@ -66,6 +66,7 @@ pub(super) fn answered<W: NativeWindow + ?Sized>(
 fn unsaved_in<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> Vec<String> {
     let state = window.state_mut();
     let front = state.documents.focused();
+    let waited_for = crate::loading::documents_with_an_edit(&state.behind_the_turn, &state.viewer);
     let open: Vec<_> = state
         .documents
         .iter()
@@ -74,13 +75,14 @@ fn unsaved_in<W: NativeWindow + ?Sized>(window: &mut W, closing: Closing) -> Vec
     open.into_iter()
         .filter(|(id, _)| {
             if *id == front {
-                state.showing.dirty || crate::loading::holds_an_edit(&state.behind_the_turn)
+                state.showing.dirty || waited_for.contains(id)
             } else {
                 closing == Closing::Window
-                    && state
-                        .documents
-                        .parked_mut(*id)
-                        .is_some_and(|parked| parked.dirty)
+                    && (waited_for.contains(id)
+                        || state
+                            .documents
+                            .parked_mut(*id)
+                            .is_some_and(|parked| parked.dirty))
             }
         })
         .map(|(_, label)| label)

@@ -21,8 +21,9 @@ use viewer_core::{
     Answer, Command, DocumentId, Edit, Entered, Event, Find, FindDirection, PageTarget,
     PointerAction, Purpose, Query, ReadOut, RenderRequest, Rendered, Viewer, Zoom,
 };
+use viewer_host::in_order::{Behind, next_due};
 use viewer_host::loading::{
-    Window, draws_beside_the_read, fields_changed_behind, holds_an_edit, holds_an_edit_up,
+    Window, documents_with_an_edit, draws_beside_the_read, fields_changed_behind, holds_an_edit_up,
     may_turn, read_again, read_on, turned, turns_whatever_it_meets, uncovers, waits,
 };
 
@@ -229,7 +230,7 @@ struct Desk {
     /// The read out, which runs when [`Self::land`] is called.
     out: Option<ReadOut>,
     /// What waits behind it.
-    behind: VecDeque<Command>,
+    behind: VecDeque<Behind>,
     /// The last request for each page, as a window holds them.
     requests: Vec<RenderRequest>,
     /// Whether the viewer has said that the document differs from its file.
@@ -323,7 +324,8 @@ impl Desk {
     fn dispatch(&mut self, command: Command) {
         let out = self.out.is_some();
         if out && waits(&command, &self.viewer, &self.behind) {
-            self.behind.push_back(command);
+            self.behind
+                .push_back(Behind::new(command, &self.viewer, DOCUMENT));
             return;
         }
         let progress = Progress::new();
@@ -361,7 +363,7 @@ impl Desk {
             let (asked, next) = read_on(
                 &mut self.viewer,
                 Some(WINDOW),
-                self.behind.front(),
+                self.behind.front().map(Behind::command),
                 self.other_work,
             );
             events.extend(asked);
@@ -370,7 +372,8 @@ impl Desk {
         });
         self.read_here = self.read_here.saturating_add(progress.read().operators);
         self.take(events);
-        for command in std::mem::take(&mut self.behind) {
+        let mut due = std::mem::take(&mut self.behind);
+        while let (Some(command), _) = next_due(&mut due, &self.viewer) {
             self.dispatch(command);
         }
     }
@@ -902,7 +905,7 @@ fn keys_typed_while_pages_are_read_are_all_in_the_field() {
     );
     assert!(desk.behind.iter().all(|waiting| {
         matches!(
-            waiting,
+            waiting.command(),
             Command::GoTo(_) | Command::Scroll { .. } | Command::RenderReady { .. }
         )
     }));
@@ -923,10 +926,13 @@ fn an_edit_behind_a_link_waits_and_is_known_to() {
     desk.dispatch(Command::GoTo(PageTarget::Next));
     assert!(!holds_an_edit_up(&desk.behind), "a turn holds no edit up");
     desk.dispatch(Command::Activate(pdf_syntax::ObjectId::new(3, 0)));
-    assert!(holds_an_edit_up(&desk.behind) && !holds_an_edit(&desk.behind));
+    assert!(
+        holds_an_edit_up(&desk.behind)
+            && documents_with_an_edit(&desk.behind, &desk.viewer).is_empty()
+    );
     assert_eq!(fields_changed_behind(&desk.behind).len(), 0);
     desk.dispatch(set_field("x"));
-    assert!(!desk.dirty && holds_an_edit(&desk.behind));
+    assert!(!desk.dirty && documents_with_an_edit(&desk.behind, &desk.viewer).contains(&DOCUMENT));
     assert_eq!(
         fields_changed_behind(&desk.behind).len(),
         1,
@@ -949,8 +955,12 @@ fn an_answer_to_a_script_waits_for_no_read() {
         proceed: false,
     });
     desk.key('b');
-    let acts =
-        |waiting: &Command| matches!(waiting, Command::Edit(_) | Command::AnswerScripts { .. });
+    let acts = |waiting: &Behind| {
+        matches!(
+            waiting.command(),
+            Command::Edit(_) | Command::AnswerScripts { .. }
+        )
+    };
     assert!(!desk.behind.iter().any(acts), "none of the three waits");
     assert_eq!(desk.value(), "ab");
 }

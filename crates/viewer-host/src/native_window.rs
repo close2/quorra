@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, Viewer};
 
+use crate::in_order::{Behind, Given};
 use crate::trace::{Topic, Trace};
 
 mod closing;
@@ -409,7 +410,10 @@ pub struct WindowState {
     pub turning: Option<crate::loading::Turning>,
     /// The commands that came after a second turn while a turn's read was out, in the order they
     /// came, for the window to hand on once the read is in (ADR 2344).
-    pub behind_the_turn: VecDeque<Command>,
+    pub behind_the_turn: VecDeque<Behind>,
+    /// What waited behind a read that has been taken in, to be carried out by the next
+    /// [`NativeWindow::drain`], each once its turn comes ([`NativeWindow::next_command`]).
+    pub due: VecDeque<Behind>,
     /// The page after the screen's, read on a thread of its own while the window rests, until the
     /// window takes it in (`doc/questions/A1203`, ADR 4243).
     pub reading_ahead: Option<crate::loading::ReadingAhead>,
@@ -620,6 +624,7 @@ impl WindowState {
             refused: None,
             turning: None,
             behind_the_turn: VecDeque::new(),
+            due: VecDeque::new(),
             reading_ahead: None,
             frames_answered: 0,
             read_ahead_at: None,
@@ -730,6 +735,19 @@ impl WindowState {
         self.behind_the_turn.is_empty() && std::mem::take(&mut self.showing.catalog_due)
     }
 
+    /// Whether the document in the window's front is still to be brought to the viewer's by a command
+    /// that waits, so that every answer of the viewer is about the other one. A window places no field's
+    /// control and no popup meanwhile: placed then, they would stand for the document in front, and
+    /// where it is a copy of the other they would be left standing once it is there (ADR 10262).
+    #[must_use]
+    pub fn waits_for_its_document(&self) -> bool {
+        !self.behind_the_turn.is_empty()
+            && self
+                .viewer
+                .in_front()
+                .is_some_and(|front| front.document() != self.documents.focused())
+    }
+
     /// Every panel has been built from the core's answers for the document in front.
     pub fn panels_built(&mut self) {
         self.panels.built_for(self.showing.sitting());
@@ -757,8 +775,9 @@ impl WindowState {
         for parked in self.documents.every_parked_mut() {
             parked.search = crate::finding::Search::default();
         }
-        self.behind_the_turn
-            .retain(|command| !matches!(command, Command::Find(_)));
+        for waiting in [&mut self.behind_the_turn, &mut self.due] {
+            waiting.retain(|waiting| !matches!(waiting.command(), Command::Find(_)));
+        }
     }
 
     /// The search `document` has running, whether it is in front or behind.
@@ -1123,6 +1142,10 @@ pub trait NativeWindow {
     /// are out of date and it places nothing from them.
     #[must_use = "true says the fields given are out of date"]
     fn leave_the_fields_gone(&mut self, fields: &[viewer_core::FormField]) -> bool {
+        // `fields` are the other document's, and what was typed there was finished with as it was left.
+        if self.state().waits_for_its_document() {
+            return false;
+        }
         let commits = self.state_mut().showing.typed_paths.commit_gone(fields);
         let left = !commits.is_empty();
         self.send_the_commits(commits);
@@ -2821,7 +2844,10 @@ pub trait NativeWindow {
                         .map_or(0, |turning| turning.page().saturating_add(1))
                 ),
             );
-            self.state_mut().behind_the_turn.push_back(command);
+            let state = self.state_mut();
+            let front = state.documents.focused();
+            let waiting = Behind::new(command, &state.viewer, front);
+            state.behind_the_turn.push_back(waiting);
             return None;
         }
         if matches!(command, Command::Zoom { .. }) {
@@ -3042,31 +3068,57 @@ pub trait NativeWindow {
         {
             return None;
         }
-        let was = crate::in_order::operates(&state.viewer, key, held);
+        let given = Given::to_a_key(&state.viewer, key, held);
         self.catch_up();
-        (was.is_some() && was != crate::in_order::focus(&self.state().viewer))
+        (!given.stands(&self.state().viewer))
             .then(|| crate::Decided::Say(crate::in_order::NOT_THERE_ANY_MORE.to_owned()))
     }
 
     /// Has done first what waits behind a read, for a click at a point of the page's viewport that is
-    /// made into a command out of what stands there. Answers whether the same page still stands there
-    /// as it did; where it does not, the click is said and does nothing.
+    /// made into a command out of what stands there. Answers whether the same page of the same document
+    /// still stands there as it did; where it does not, the click is said and does nothing.
     fn ready_for_the_click(&mut self, at: (f32, f32)) -> bool {
-        if self.state().behind_the_turn.is_empty() {
-            return true;
-        }
-        let was = crate::in_order::standing_at(&self.state().viewer, at);
+        self.state().behind_the_turn.is_empty()
+            || self.ready_for(&Given::to_a_click(&self.state().viewer, at))
+    }
+
+    /// Whether what `given` stands for is there once everything that waits has been carried out, which
+    /// is done here; said where it is not.
+    fn ready_for(&mut self, given: &Given) -> bool {
         self.catch_up();
-        let stands = was == crate::in_order::standing_at(&self.state().viewer, at);
+        let stands = given.stands(&self.state().viewer);
         if !stands {
             self.say(crate::in_order::NOT_THERE_ANY_MORE);
         }
         stands
     }
 
+    /// Turns a check box or a radio button whose control was clicked, `turn` being
+    /// [`crate::form::turned`]'s command: once what waits is done, and where the box is still on the
+    /// screen then, under the same point where a mouse clicked it (ADR 10262).
+    fn turn_the_box(&mut self, turn: Command) {
+        let state = self.state();
+        let given = Given::to(&turn, &state.viewer, state.documents.focused());
+        if given.is_none_or(|given| self.ready_for(&given)) {
+            self.dispatch(turn);
+        }
+    }
+
+    /// Whether a control over a field may change it: not while the tab that was chosen still waits for a
+    /// page's read, since the page and the controls on the screen are the other document's until then.
+    /// The person is told, as at a row of the panels ([`Self::a_row_may_act`]). What a control says as
+    /// the keyboard leaves it is no act, and is passed over without a word.
+    fn a_control_may_act(&mut self) -> bool {
+        let may = !self.state().waits_for_its_document();
+        if !may {
+            self.say(crate::in_order::NOT_THERE_ANY_MORE);
+        }
+        may
+    }
+
     /// Takes in a turn's read, its end waited for where it has not come, answers what it raised, and
-    /// hands on the commands that waited for it (ADR 2344). Pages the view uncovered while it ran go
-    /// out in the next read (ADR 10139).
+    /// leaves the commands that waited for it to the drain that follows (ADR 2344,
+    /// [`Self::next_command`]). Pages the view uncovered while it ran go out in the next read (ADR 10139).
     fn land_the_turn(&mut self, queue: &mut VecDeque<Command>) {
         let Some(turning) = self.state_mut().turning.take() else {
             return;
@@ -3077,7 +3129,7 @@ pub trait NativeWindow {
         let state = self.state_mut();
         // The one thing these windows do only while no read is out ([`WindowState::search_step`]).
         let searching = state.showing.search.runs();
-        let waiting = state.behind_the_turn.front();
+        let waiting = state.behind_the_turn.front().map(Behind::command);
         let (asked, next) = crate::loading::read_on(&mut state.viewer, window, waiting, searching);
         events.extend(asked);
         self.state_mut().drawing.draw_ahead(ahead);
@@ -3093,8 +3145,31 @@ pub trait NativeWindow {
         for event in events {
             self.react(event, queue);
         }
-        let behind = std::mem::take(&mut self.state_mut().behind_the_turn);
-        queue.extend(behind);
+        let state = self.state_mut();
+        state.due.append(&mut state.behind_the_turn);
+    }
+
+    /// The next command a [`Self::drain`] carries out: one off its own `queue`, and where that is empty
+    /// one that waited behind a read, `due` being the drain's own hold of those.
+    ///
+    /// So what an event asks for comes before the next command that waited, as it does where nothing
+    /// waited: a document opened behind gives the front back before the letter typed after it. One whose
+    /// document, page or control has gone is said and not carried out ([`crate::in_order::next_due`]).
+    /// The drain holds them itself, so that a drain inside one of its commands leaves the rest to it.
+    fn next_command(
+        &mut self,
+        queue: &mut VecDeque<Command>,
+        due: &mut VecDeque<Behind>,
+    ) -> Option<Command> {
+        due.append(&mut self.state_mut().due);
+        if let Some(command) = queue.pop_front() {
+            return Some(command);
+        }
+        let (command, gone) = crate::in_order::next_due(due, &self.state().viewer);
+        if gone {
+            self.say(crate::in_order::NOT_THERE_ANY_MORE);
+        }
+        command
     }
 
     /// A step of `document`'s search reported. Says what it found, and how much is left to read.

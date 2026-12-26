@@ -160,6 +160,6 @@ pub use pdf_syntax::Secret;
 pub use pdf_syntax::write::{Appended, Prefix};
 pub use select::find_in_text;
 pub use viewer::{
-    AheadRead, Anticipated, Anticipating, DocumentId, Foreseen, MAX_PIXELS, ReadAhead, ReadOut,
-    Reader, RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
+    AheadRead, Anticipated, Anticipating, DocumentId, Foreseen, InFront, MAX_PIXELS, ReadAhead,
+    ReadOut, Reader, RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };

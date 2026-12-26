@@ -1039,6 +1039,10 @@ fn the_field_flags(expected: &mut BTreeMap<String, i64>) {
         ),
         ("QUORRA_FIELD_OBSCURED", viewer_ffi::form::FLAG_OBSCURED),
         ("QUORRA_FIELD_MAX_LEN", viewer_ffi::form::FLAG_MAX_LEN),
+        (
+            "QUORRA_FIELD_CHANGE_WAITS",
+            viewer_ffi::form::FLAG_CHANGE_WAITS,
+        ),
     ] {
         expected.insert(name.to_owned(), i64::from(bit));
     }

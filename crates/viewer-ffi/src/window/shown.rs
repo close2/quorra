@@ -51,6 +51,9 @@ pub(super) struct Shown {
     /// The file the two above were told of: another file's are other controls, however alike its
     /// fields, and the caller is told so (ADR 9603).
     told_of: Option<viewer_host::native_window::Sitting>,
+    /// The fields whose last change waited when the caller was last told of the controls: once one is
+    /// made or given up the caller reads the values again (ADR 10263).
+    waiting: Vec<pdf_model::view::QualifiedName>,
 }
 
 impl Window {
@@ -58,6 +61,17 @@ impl Window {
     #[must_use]
     pub const fn reads(&self) -> Reads<'_> {
         Reads::of(&self.state.viewer)
+    }
+
+    /// §12.7's fields with a widget on the page shown, those whose last change still waits behind a
+    /// page's read marked: their values are from before it (ADR 10263).
+    ///
+    /// # Errors
+    ///
+    /// [`Status::NoAnswer`] where no document is focused.
+    pub fn form(&self) -> Result<crate::form::Form, Status> {
+        let waiting = viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn);
+        Ok(self.reads().fields()?.marking(&waiting))
     }
 
     /// Every occurrence of what the find bar holds on the page shown, and none while it holds
@@ -108,6 +122,9 @@ impl Window {
     /// [`Status::NoAnswer`] where no field of that name has a widget on the page shown.
     pub fn set_field_text(&mut self, field: &str, text: String) -> Result<(), Status> {
         let found = self.field(field)?;
+        if !self.a_control_may_act() {
+            return Ok(());
+        }
         let kind = viewer_host::control_kind(&found.control);
         let edit = self.state.showing.typed_paths.typed(
             Some(&kind),
@@ -161,6 +178,9 @@ impl Window {
 
     fn commit_field_by(&mut self, field: &str, by: viewer_core::Committing) -> Result<(), Status> {
         let found = self.field(field)?;
+        if self.state.waits_for_its_document() {
+            return Ok(());
+        }
         let kind = viewer_host::control_kind(&found.control);
         // §12.7.5.3's file-select field: the file its typed path names is read here, once (ADR
         // 3041), and a refusal abandons the typing rather than committing a path with nothing
@@ -189,6 +209,9 @@ impl Window {
     pub fn cancel_field(&mut self, field: &str) -> Result<(), Status> {
         // The field found is named by the field tree's link, which the command carries (ADR 4933).
         let field = self.field(field)?.name.qualified;
+        if self.state.waits_for_its_document() {
+            return Ok(());
+        }
         self.state.showing.typed_paths.cancel(&field);
         self.dispatch(Command::CancelField { field });
         self.settle();
@@ -205,6 +228,9 @@ impl Window {
     pub fn opening_list(&mut self, field: &str) -> Result<(), Status> {
         // The field found is named by the field tree's link, which the command carries (ADR 4933).
         let field = self.field(field)?.name.qualified;
+        if !self.a_control_may_act() {
+            return Ok(());
+        }
         self.dispatch(Command::OpeningList { field });
         self.settle();
         Ok(())
@@ -256,6 +282,9 @@ impl Window {
             } => no_toggle_to_off,
             _ => return Err(Status::WrongKind),
         };
+        if !self.a_control_may_act() {
+            return Ok(());
+        }
         let clicked = viewer_host::toggling(
             &field.name,
             annotation,
@@ -268,8 +297,7 @@ impl Window {
             self.say(&said);
         }
         if let viewer_host::Clicked::Toggles { name, entered, .. } = clicked {
-            self.catch_up();
-            self.dispatch(viewer_host::form::turned(
+            self.turn_the_box(viewer_host::form::turned(
                 annotation,
                 name.qualified,
                 entered,
@@ -327,6 +355,9 @@ impl Window {
     /// record that says so — compared rather than inferred from `Event::Damage`, which is "a bound
     /// on what changed" and not a list (ADR 0244 finding 5).
     pub(super) fn owe_what_moved(&mut self) {
+        if self.state.waits_for_its_document() {
+            return;
+        }
         let fields = self.fields_on_the_page();
         let sitting = Some(self.state.showing.sitting());
         let another = self.shown.told_of != sitting;
@@ -336,6 +367,17 @@ impl Window {
         } else {
             remake(&self.shown.controls, &fields)
         };
+        let waiting = viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn);
+        let done = self
+            .shown
+            .waiting
+            .iter()
+            .any(|field| !waiting.contains(field));
+        self.shown.waiting = waiting;
+        if remade == Remake::Nothing && done && !self.shown.controls.is_empty() {
+            let count = self.shown.controls.len();
+            self.owing.owe(Owed::Controls(vec![false; count]));
+        }
         if remade != Remake::Nothing {
             let had_none = self.shown.controls.is_empty();
             self.shown.controls = fields
@@ -422,6 +464,9 @@ impl Window {
     fn edit_field(&mut self, field: &str, value: Entered) -> Result<(), Status> {
         // The field found is named by the field tree's link, which the command carries (ADR 4933).
         let found = self.field(field)?;
+        if !self.a_control_may_act() {
+            return Ok(());
+        }
         let kind = viewer_host::control_kind(&found.control);
         let edit = self
             .state

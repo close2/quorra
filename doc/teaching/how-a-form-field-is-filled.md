@@ -258,7 +258,10 @@ what a window holds for a field is kept with the tab: `quorra`'s typing and its 
 file (`crates/viewer-host/src/native_window.rs::Showing`'s `typed_paths`). A person who brings another
 document to the front has left those fields, so each is committed first, while its document is still
 the one in front (`crates/viewer-host/src/form.rs::commit_all`, ADR 9752). A page that leaves the window under
-the person's typing is left the same way, whatever turned it (`commit_gone` beside it, ADR 9986). A native
+the person's typing is left the same way, whatever turned it (`commit_gone` beside it, ADR 9986). What a person does
+while a page is read may wait for it, and then carries the document, the page and the control it was meant for: where
+one of those has gone when its turn comes, nothing is done and the window says so
+(`crates/viewer-host/src/in_order.rs::Behind`, ADR 10262). A native
 window's placed controls carry the `Sitting` they were built for, and controls of another sitting
 are built again rather than updated, even where every name and object matches (ADR 9603). Within one
 sitting a control stays, so that the keyboard stays in it, until a script changes what it was made
@@ -298,7 +301,7 @@ flowchart TD
 `crates/viewer-ui/src/bin/quorra/window.rs`, `crates/viewer-ui/src/winit_input.rs`,
 `crates/viewer-ui/src/bin/quorra-confined/typing.rs`, `crates/viewer-gtk/src/controls.rs`, `crates/viewer-qt/src/host/forms.rs`,
 `crates/viewer-qt/cpp/window.cpp`, `crates/viewer-core/src/command.rs`, ADR 0244, ADR 0245,
-ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752 and ADR 10053, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
+ADR 0526, ADR 0713, ADR 1216, ADR 1592, ADR 2092, ADR 2756, ADR 3041, ADR 9086, ADR 9326, ADR 9440, ADR 9520, ADR 9603, ADR 9606, ADR 9750, ADR 9752, ADR 10053 and ADR 10262, `crates/viewer-host/src/in_order.rs`, `crates/viewer-ui/src/bin/quorra/app.rs`, and `crates/viewer-ui/src/bin/quorra/typing/keys.rs`,
 `crates/viewer-ui/src/bin/quorra/typing/obscured.rs`, `crates/pdf-model/src/tab_order.rs` and
 `crates/viewer-core/src/viewer/editing.rs`. Redraw it when a host stops sending whole values, when
 `quorra` places a toolkit control, when a field starts taking Tab, when Tab stops crossing pages, when a new host joins — the .NET host of

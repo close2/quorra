@@ -85,7 +85,7 @@ public sealed partial class MainWindow : Window
                 field => Commit("a field finished with", open => open.CommitField(field.Field)),
                 field => Commit("a field committed by Enter", open => open.CommitFieldOnEnter(field.Field)),
                 field => Commit("a field's typing abandoned", open => open.CancelField(field.Field)),
-                field => Commit("a button clicked", open => open.ToggleField(field.Number, field.Generation, !field.On)),
+                (field, on) => Commit("a button clicked", open => open.ToggleField(field.Number, field.Generation, on)),
                 (field, chosen) => Commit("an option chosen", open => open.SetFieldOptions(field.Field, chosen)),
                 field => Commit("a drop-down list asked for", open => open.OpeningList(field.Field)),
                 field => Commit("a drop-down list displayed", open => open.OpenedList(field.Field))),

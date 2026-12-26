@@ -900,6 +900,17 @@ static int the_form(const char *path)
         return 0;
     }
     int32_t valued = quorra_field_value(fields, 0, value, sizeof value, &needed);
+    /* Whether the change waits for a page's read: the control would then keep what it shows, and the
+     * value just read is the one from before it. */
+    uint32_t kind = 0;
+    uint32_t flags = 0;
+    if (!check("quorra_field_control", quorra_field_control(fields, 0, &kind, &flags))
+        || (flags & QUORRA_FIELD_CHANGE_WAITS) != 0) {
+        fprintf(stderr, "no page is read, and the change is said to wait: %u\n", flags);
+        quorra_fields_free(fields);
+        quorra_window_free(window);
+        return 0;
+    }
     quorra_fields_free(fields);
     printf("window control committed: %s is \"%s\" (%s)\n", name, value,
            quorra_status_message(valued));

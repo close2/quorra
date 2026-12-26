@@ -922,7 +922,7 @@ pub(crate) struct App {
     pub(crate) presents: u64,
     /// The commands that came behind a turn whose read is out — a second turn, and every command
     /// after it — handed on in order once the read is in (ADR 2344).
-    pub(crate) behind_the_turn: std::collections::VecDeque<Command>,
+    pub(crate) behind_the_turn: std::collections::VecDeque<viewer_host::in_order::Behind>,
     /// Whether page one has been put up as it is read, which the launch timeline marks once.
     pub(crate) read_shown: bool,
     /// What the title says about a document still opening past `WARN`, or nothing.
@@ -1677,19 +1677,21 @@ impl App {
             .iter()
             .map(|(id, label)| (id, label.to_owned()))
             .collect();
+        // An edit that waits for a page's read has not made its document dirty yet (ADRs 10181, 10262).
+        let waited_for =
+            viewer_host::loading::documents_with_an_edit(&self.behind_the_turn, &self.viewer);
         let unsaved: Vec<String> = open
             .into_iter()
             .filter(|(id, _)| {
                 if *id == front {
-                    // An edit that waits for a page's read has not made the document dirty yet (ADR
-                    // 10181).
-                    self.dirty || viewer_host::loading::holds_an_edit(&self.behind_the_turn)
+                    self.dirty || waited_for.contains(id)
                 } else {
                     closing == Closing::Window
-                        && self
-                            .documents
-                            .parked_mut(*id)
-                            .is_some_and(|parked| parked.dirty)
+                        && (waited_for.contains(id)
+                            || self
+                                .documents
+                                .parked_mut(*id)
+                                .is_some_and(|parked| parked.dirty))
                 }
             })
             .map(|(_, label)| label)

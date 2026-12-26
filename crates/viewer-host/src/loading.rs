@@ -27,7 +27,7 @@
 //!
 //! [`WARN`]: crate::drawing::WARN
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -35,13 +35,16 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use pdf_model::progress::{Handed, Parts, Progress, Reading};
+use pdf_model::view::QualifiedName;
 use pdf_render::{DisplayList, TargetSpec};
 use render_cpu::{CpuRasterizer, Underway};
 use viewer_core::{
-    Anticipated, Command, Event, Foreseen, PagePixels, PointerAction, ReadOut, Viewer,
+    Anticipated, Command, DocumentId, Edit, Event, Foreseen, PagePixels, PointerAction, ReadOut,
+    Viewer,
 };
 
 use crate::drawing::{GLIMPSE_AFTER, GLIMPSE_EVERY, WARN};
+use crate::in_order::Behind;
 
 /// How often a window that is showing the bar looks at the thread again.
 ///
@@ -785,7 +788,7 @@ pub fn may_turn(command: &Command) -> bool {
             Command::GoTo(_)
                 | Command::Tick { .. }
                 | Command::Activate(_)
-                | Command::Edit(viewer_core::Edit::Turn { .. })
+                | Command::Edit(Edit::Turn { .. })
                 | Command::Find(_)
                 | Command::History(_)
         )
@@ -824,13 +827,12 @@ pub fn uncovers(command: &Command) -> bool {
 /// back at every key rests on. Behind anything that may change the document itself — a link
 /// followed, a click, another document brought to the front — it keeps its place.
 #[must_use]
-pub fn waits(command: &Command, viewer: &Viewer, behind: &VecDeque<Command>) -> bool {
+pub fn waits(command: &Command, viewer: &Viewer, behind: &VecDeque<Behind>) -> bool {
     if behind.is_empty() {
-        let moves =
-            uncovers(command) || matches!(command, Command::Edit(viewer_core::Edit::Turn { .. }));
+        let moves = uncovers(command) || matches!(command, Command::Edit(Edit::Turn { .. }));
         return may_turn(command) && !(moves && viewer.view_moves_beside_the_read());
     }
-    !(works_on_the_document(command) && behind.iter().all(moves_only_the_view))
+    !(works_on_the_document(command) && behind.iter().map(Behind::command).all(moves_only_the_view))
 }
 
 /// Whether a command is work on the document that says for itself what it is about, so that it does the
@@ -882,32 +884,73 @@ fn moves_only_the_view(command: &Command) -> bool {
         )
 }
 
-/// Whether work on the document waits among `behind`: an edit or an undo the viewer has not been given,
-/// for which it has raised no [`Event::Dirty`]. A window that is to be closed asks this beside whether
-/// the document is dirty, or it would end that work without a word (ADRs 10054, 10181).
+/// The documents work waits for among `behind`: an edit or an undo the viewer has not been given, for
+/// which it has raised no [`Event::Dirty`]. A window that is to be closed asks this beside whether each
+/// document is dirty, or it would end that work without a word (ADRs 10054, 10181).
+///
+/// The document in front is the viewer's and not the window's: a tab chosen while something waits is in
+/// front in the window at once, and in the viewer when its `Command::Focus` is carried out. So the
+/// queue is walked with the document each of its commands will meet (ADR 10262).
 #[must_use]
-pub fn holds_an_edit(behind: &VecDeque<Command>) -> bool {
-    behind.iter().any(|command| {
-        matches!(
-            command.bare(),
-            Command::Edit(_) | Command::Undo | Command::Redo | Command::CommitField { .. }
-        )
-    })
+pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTreeSet<DocumentId> {
+    let mut front = viewer.in_front().map(|front| front.document());
+    let mut worked_on = BTreeSet::new();
+    for command in behind.iter().map(Behind::command) {
+        match command.bare() {
+            Command::Focus(id) | Command::Open { id, .. } => front = Some(*id),
+            Command::Close(id) => {
+                worked_on.remove(id);
+                if front == Some(*id) {
+                    front = None;
+                }
+            }
+            Command::Edit(_) | Command::Undo | Command::Redo | Command::CommitField { .. } => {
+                worked_on.extend(front);
+            }
+            _ => {}
+        }
+    }
+    worked_on
+}
+
+/// The field whose value `command` changes, where that is what it does: typed or chosen, turned with
+/// what its widget does, or a file chosen for it.
+#[must_use]
+pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
+    let Command::Edit(edit) = command.bare() else {
+        return None;
+    };
+    // Every edit is named, so that one added to the vocabulary is placed here.
+    match edit {
+        Edit::SetField { field, .. }
+        | Edit::Turn { field, .. }
+        | Edit::ChooseFile { field, .. } => Some(field),
+        Edit::Markup { .. }
+        | Edit::FreeText { .. }
+        | Edit::SetFreeText { .. }
+        | Edit::SetNoteText { .. }
+        | Edit::Attach { .. }
+        | Edit::Detach { .. }
+        | Edit::Note { .. }
+        | Edit::Reply { .. }
+        | Edit::State { .. }
+        | Edit::Delete { .. }
+        | Edit::Move { .. }
+        | Edit::Resize { .. } => None,
+    }
 }
 
 /// The fields a value waits for among `behind`: what the viewer answers of such a field is what it held
 /// before the person's last change to it. A window that places a toolkit's control over a field shows
 /// that change in it already, and writes nothing back into it while it is named here: the next
-/// character is added to what the control shows, so an older value written there would lose what was
-/// typed (ADR 10192).
+/// character is added to what the control shows, and the next click turns what it shows, so an older
+/// value written there would lose the one and undo the other (ADRs 10192, 10262).
 #[must_use]
-pub fn fields_changed_behind(behind: &VecDeque<Command>) -> Vec<pdf_model::view::QualifiedName> {
+pub fn fields_changed_behind(behind: &VecDeque<Behind>) -> Vec<QualifiedName> {
     behind
         .iter()
-        .filter_map(|command| match command.bare() {
-            Command::Edit(viewer_core::Edit::SetField { field, .. }) => Some(field.clone()),
-            _ => None,
-        })
+        .filter_map(|waiting| field_changed_by(waiting.command()))
+        .cloned()
         .collect()
 }
 
@@ -916,8 +959,8 @@ pub fn fields_changed_behind(behind: &VecDeque<Command>) -> Vec<pdf_model::view:
 /// ([`Turning::land`]): the viewer answers with the value as it was before whatever waits, and the
 /// edit made from it would undo that (ADR 10181).
 #[must_use]
-pub fn holds_an_edit_up(behind: &VecDeque<Command>) -> bool {
-    !behind.iter().all(moves_only_the_view)
+pub fn holds_an_edit_up(behind: &VecDeque<Behind>) -> bool {
+    !behind.iter().map(Behind::command).all(moves_only_the_view)
 }
 
 /// Whether a window may put up a frame of the pages it holds, `held` naming them, while a read is out
@@ -1129,7 +1172,7 @@ mod tests {
         let mut viewer = Viewer::new(0, 0, 1.0);
         let _ = viewer
             .handle(Command::Open {
-                id: viewer_core::DocumentId(1),
+                id: DocumentId(1),
                 bytes: bytes.into(),
                 password: None,
                 fragment: None,
@@ -1225,9 +1268,9 @@ mod tests {
         let link = Command::Activate(pdf_syntax::ObjectId::new(5, 0));
         assert!(may_turn(&link));
         assert!(!turns_whatever_it_meets(&link));
-        let turned_box = Command::Edit(viewer_core::Edit::Turn {
+        let turned_box = Command::Edit(Edit::Turn {
             widget: pdf_syntax::ObjectId::new(5, 0),
-            field: pdf_model::view::QualifiedName::root("box"),
+            field: QualifiedName::root("box"),
             value: viewer_core::Entered::Cleared,
             at: None,
         });
@@ -1239,7 +1282,7 @@ mod tests {
         let mut viewer = Viewer::new(300, 200, 1.0);
         let _ = viewer
             .handle(Command::Open {
-                id: viewer_core::DocumentId(1),
+                id: DocumentId(1),
                 bytes: a_link_to_page_two().into(),
                 password: None,
                 fragment: None,

@@ -12,5 +12,6 @@
     <Compile Include="../Quorra.App/Chrome.cs" Link="Chrome.cs" />
     <Compile Include="../Quorra.App/KeyboardLanguage.cs" Link="KeyboardLanguage.cs" />
     <Compile Include="../Quorra.App/TextLimits.cs" Link="TextLimits.cs" />
+    <Compile Include="../Quorra.App/WaitingFields.cs" Link="WaitingFields.cs" />
   </ItemGroup>
 </Project>

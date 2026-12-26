@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use viewer_core::{Answer, Command, Event, Purpose, Query};
+use viewer_host::in_order::Behind;
 
 use crate::app::App;
 use crate::trace::{Topic, describe_command, describe_event};
@@ -178,7 +179,7 @@ impl App {
         let (page, read) = (turning.page(), turning.since());
         let (mut events, ahead) = turning.land(&mut self.viewer);
         let window = self.window_now();
-        let waiting = self.behind_the_turn.front();
+        let waiting = self.behind_the_turn.front().map(Behind::command);
         // This loop always has other work: it does nothing but frames while a read is out.
         let (asked, next) = viewer_host::loading::read_on(&mut self.viewer, window, waiting, true);
         events.extend(asked);
@@ -206,8 +207,8 @@ impl App {
         for event in events {
             self.react(event, &mut queue);
         }
-        queue.extend(std::mem::take(&mut self.behind_the_turn));
-        self.pump(queue);
+        let due = std::mem::take(&mut self.behind_the_turn);
+        self.pump_what_waited(queue, due);
         self.mind_the_keyboard();
         // The frames held back while the read was out (`App::redraw_requested`).
         self.redraw();
@@ -375,8 +376,31 @@ impl App {
     }
 
     /// Runs commands until nothing is left, reacting to what each produces.
-    pub(crate) fn pump(&mut self, mut queue: VecDeque<Command>) {
-        while let Some(command) = queue.pop_front() {
+    pub(crate) fn pump(&mut self, queue: VecDeque<Command>) {
+        self.pump_what_waited(queue, VecDeque::new());
+    }
+
+    /// The next command to carry out: one off `queue`, and where that is empty one of `due`, which
+    /// waited behind a read — `viewer_host::native_window::NativeWindow::next_command` in a window that
+    /// is no such window. One whose document or page has gone is said and not carried out (ADR 10262).
+    fn next_command(
+        &self,
+        queue: &mut VecDeque<Command>,
+        due: &mut VecDeque<Behind>,
+    ) -> Option<Command> {
+        if let Some(command) = queue.pop_front() {
+            return Some(command);
+        }
+        let (command, gone) = viewer_host::in_order::next_due(due, &self.viewer);
+        if gone {
+            println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
+        }
+        command
+    }
+
+    /// [`Self::pump`], with the commands that waited behind a read just taken in, `due`.
+    fn pump_what_waited(&mut self, mut queue: VecDeque<Command>, mut due: VecDeque<Behind>) {
+        while let Some(command) = self.next_command(&mut queue, &mut due) {
             // **A second turn waits for the first turn's read, and every command after it**, in
             // order (ADR 2344), and a scroll, zoom or resize does not (ADR 10139), nor an edit behind
             // a view that waits (ADR 10181):
@@ -399,7 +423,9 @@ impl App {
                         ),
                     );
                 }
-                self.behind_the_turn.push_back(command);
+                let front = self.documents.focused();
+                self.behind_the_turn
+                    .push_back(Behind::new(command, &self.viewer, front));
                 continue;
             }
             // A page turned takes the keyboard out of the field it is in (ADR 7939), here and not

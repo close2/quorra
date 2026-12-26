@@ -10,7 +10,7 @@ use viewer_host::unsaved::Closing;
 use winit::keyboard::{Key, NamedKey};
 
 use super::typing_and_its_field::{TEXT, form, press, type_in};
-use super::value_of;
+use super::{open_beside, temporary, value_of};
 use crate::app::App;
 use crate::typing::Keyboard;
 
@@ -280,4 +280,75 @@ fn a_press_beside_a_read_stops_nothing() {
         action: PointerAction::Moved,
     });
     rest(&mut app);
+}
+
+/// Two tabs on copies of one form, a check box at the same place in both, the first in front with a
+/// read out and something waiting behind it; and the second's name.
+fn two_tabs(name: &str) -> (App, viewer_core::DocumentId) {
+    let mut app = column(name, BOX);
+    let copy = temporary(&format!("copy-{name}"));
+    let bytes = app
+        .viewer
+        .file_of(crate::DOCUMENT)
+        .expect("the first is open");
+    std::fs::write(&copy, bytes.whole().expect("it is read")).expect("a copy is written");
+    open_beside(&mut app, &copy, false);
+    let second = app.documents.focused();
+    assert_ne!(second, crate::DOCUMENT, "the copy is in front");
+    app.dispatch(Command::Layout(
+        pdf_model::viewer_preferences::PageLayout::OneColumn,
+    ));
+    app.dispatch(Command::Zoom {
+        zoom: Zoom::Scale(1.0),
+        at: None,
+    });
+    // As far down as the first will be, so that the two boxes are under one point of the window.
+    app.dispatch(Command::Scroll { dx: 0.0, dy: 300.0 });
+    app.show_document(crate::DOCUMENT);
+    uncover(&mut app);
+    a_click_waits(&mut app);
+    (app, second)
+}
+
+/// Whether the box of the document in front is on.
+fn is_on(app: &App) -> bool {
+    matches!(
+        control(app),
+        pdf_model::form::Control::CheckBox { on: true, .. }
+    )
+}
+
+/// A tab chosen while a page is read leaves the first document's page on the screen until the read is
+/// in. A press on it is no press on the second's page, however alike the two are (ADR 10262).
+#[test]
+fn a_press_after_a_change_of_tab_that_waits_does_nothing_in_the_other() {
+    let (mut app, second) = two_tabs("other-tab.pdf");
+    app.show_document(second);
+    assert!(!app.behind_the_turn.is_empty(), "the control: it waits");
+    press(&mut app, 40.0, 40.0);
+    rest(&mut app);
+    let front = app.viewer.in_front().expect("a document is in front");
+    assert_eq!(front.document(), second);
+    assert!(!is_on(&app), "the second's box is as it was");
+    press(&mut app, 40.0, 40.0);
+    assert!(is_on(&app), "the control: a press the person sees");
+    app.show_document(crate::DOCUMENT);
+    rest(&mut app);
+    assert!(!is_on(&app), "and the first's was not turned either");
+}
+
+/// A close names the document an edit waits for, and not the tab that was chosen since.
+#[test]
+fn a_close_asks_about_the_document_whose_edit_waits() {
+    let (mut app, second) = two_tabs("other-close.pdf");
+    app.dispatch(Command::Edit(Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("b"),
+        value: Entered::Text("Yes".to_owned()),
+    }));
+    app.show_document(second);
+    assert!(
+        app.may_close(Closing::Tab),
+        "the tab in front holds no work"
+    );
+    assert!(!app.may_close(Closing::Window), "the one behind does");
 }

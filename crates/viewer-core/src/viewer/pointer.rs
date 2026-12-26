@@ -700,7 +700,7 @@ impl Viewer {
             self.raise_between(id, vec![(left, Trigger::Blur)], None, (moved, by), events);
         }
         // What an action opened in this document's place has none of its widgets.
-        let Some(open) = self.in_front(id) else {
+        let Some(open) = self.in_front_mut(id) else {
             return;
         };
         if left.is_some() {
@@ -732,7 +732,7 @@ impl Viewer {
         if !turns {
             return;
         }
-        let Some(open) = self.in_front(id) else {
+        let Some(open) = self.in_front_mut(id) else {
             return;
         };
         form_pointer(open, widget, FormPointer::Up);
@@ -741,13 +741,13 @@ impl Viewer {
             released.push((widget, Trigger::Exit));
         }
         self.raise_between(id, released, at, (moved, by), events);
-        if !entered && let Some(open) = self.in_front(id) {
+        if !entered && let Some(open) = self.in_front_mut(id) {
             form_pointer(open, widget, FormPointer::Exit);
         }
     }
 
     /// The document `id` where it is the one in front, on which alone an event is raised.
-    fn in_front(&mut self, id: DocumentId) -> Option<&mut Open> {
+    fn in_front_mut(&mut self, id: DocumentId) -> Option<&mut Open> {
         if self.focused == Some(id) {
             self.documents.get_mut(&id)
         } else {

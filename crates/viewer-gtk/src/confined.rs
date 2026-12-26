@@ -1161,7 +1161,7 @@ impl ConfinedWindow {
         }
         self.changed_in_the_batch = commands
             .iter()
-            .filter_map(filling::field_changed_by)
+            .filter_map(viewer_host::loading::field_changed_by)
             .cloned()
             .collect();
         let batch = Batch {

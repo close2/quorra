@@ -70,6 +70,17 @@ Holds(!TextLimits.Divides(201, 200), "a position narrower than a pixel shows not
 Holds(!TextLimits.Divides(50_000_000, 1e9), "the file's number does not decide what is allocated");
 Console.WriteLine("Text limits: characters, zero and combs passed.");
 
+// ADR 10263: a field whose change waits is answered with the older value, which is not written over
+// what its control shows, and from which no click is made.
+Holds(WaitingFields.Writes(waits: false, made: false), "a field's value is shown");
+Holds(!WaitingFields.Writes(waits: true, made: false), "what was typed since stays");
+Holds(WaitingFields.Writes(waits: true, made: true), "a control just made shows what is known");
+Holds(WaitingFields.Turns(on: false, waits: false, asked: null), "a click turns a box on");
+Holds(!WaitingFields.Turns(on: false, waits: true, asked: true), "the click after it turns it off");
+Holds(WaitingFields.Turns(on: false, waits: true, asked: null), "another button of the set turns on");
+Holds(WaitingFields.Turns(on: false, waits: false, asked: true), "a click that was not taken is made again");
+Console.WriteLine("Waiting fields: values and clicks passed.");
+
 if (OperatingSystem.IsWindows())
 {
     Same("de-AT", KeyboardLanguage.Named(KeyboardLanguage.LanguageOf(unchecked((nint)0x0C070C07))));

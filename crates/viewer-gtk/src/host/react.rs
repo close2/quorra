@@ -27,8 +27,9 @@ impl Host {
     /// commands were being run answers the viewer with a `RenderReady`, which produces more events
     /// — so the queue is drained again rather than the answer waiting for the next wakeup.
     pub(super) fn pump(&mut self, mut queue: VecDeque<Command>) {
+        let mut due = VecDeque::new();
         loop {
-            while let Some(command) = queue.pop_front() {
+            while let Some(command) = self.next_command(&mut queue, &mut due) {
                 // The language the person types in, on the way to a save: stated first, or the
                 // save held while the person is asked, once (ADRs 4957, 5125).
                 let viewer_host::typing::Ahead::Run(language) = self.typing_ahead(&command) else {
@@ -52,14 +53,14 @@ impl Host {
             self.take_the_drawn(&mut queue);
             // A tab opened behind is in front for the first time once `Command::Focus` has run,
             // which is when the core answers `Query::Opening` for it (ADR 1303).
-            if queue.is_empty() && self.state.take_the_catalog_owed() {
+            if queue.is_empty() && self.state.due.is_empty() && self.state.take_the_catalog_owed() {
                 self.obey_the_catalog(&mut queue, true);
                 self.state.pump.owe_synchronizing();
             }
             // A tab brought to the front owes the core its presentation's mode and the window its
             // chrome once the change's own commands have run (ADR 2300).
             self.synchronize_if_owed(&mut queue);
-            if queue.is_empty() {
+            if queue.is_empty() && self.state.due.is_empty() {
                 break;
             }
         }

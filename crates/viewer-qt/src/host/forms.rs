@@ -57,6 +57,9 @@ impl Host {
     ///
     /// `enter` is whether Enter made the commit, which XFA 3.3 page 402 numbers (ADR 2755).
     pub(crate) fn commit_control(&mut self, index: usize, enter: bool) {
+        if self.state.waits_for_its_document() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -85,6 +88,9 @@ impl Host {
     /// Escape in a line edit: what was typed into its field is abandoned, XFA 3.3 page 402's
     /// example of a value "not committed", and the field shows what it showed before (ADR 2756).
     pub(crate) fn cancel_control(&mut self, index: usize) {
+        if self.state.waits_for_its_document() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -95,6 +101,9 @@ impl Host {
 
     /// A person asked for the drop-down list of the combo box placed at `index` (ADR 2791).
     pub(crate) fn opening_list(&mut self, index: usize) {
+        if !self.a_control_may_act() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -104,6 +113,9 @@ impl Host {
 
     /// The list granted for the combo box placed at `index` is displayed (ADR 2791).
     pub(crate) fn opened_list(&mut self, index: usize) {
+        if self.state.waits_for_its_document() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -130,6 +142,9 @@ impl Host {
 
     /// A control's value was typed into.
     pub(crate) fn set_control(&mut self, index: usize, value: &str) {
+        if !self.a_control_may_act() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -169,6 +184,9 @@ impl Host {
     /// default value of V is null , indicating that no item is currently selected" — and not a
     /// reason to send nothing.
     pub(crate) fn choose_control(&mut self, index: usize, chosen: &[u32]) {
+        if !self.a_control_may_act() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -220,6 +238,9 @@ impl Host {
     /// `DoAction` cannot come to different answers about one clause (ADR 0630). What this method
     /// still owns is the *index*, which is the one thing only a placed control knows.
     pub(crate) fn toggle_control(&mut self, index: usize, on: bool) {
+        if !self.a_control_may_act() {
+            return;
+        }
         let Some(placed) = self.placed.get(index) else {
             return;
         };
@@ -240,8 +261,7 @@ impl Host {
         }
         match clicked {
             viewer_host::Clicked::Toggles { name, entered, .. } => {
-                self.catch_up();
-                self.dispatch(viewer_host::form::turned(
+                self.turn_the_box(viewer_host::form::turned(
                     annotation,
                     name.qualified,
                     entered,

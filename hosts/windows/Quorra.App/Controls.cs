@@ -13,6 +13,7 @@ using System.Linq;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Quorra.Interop;
@@ -26,7 +27,7 @@ namespace Quorra.App;
 /// <param name="Entered">A text control finished with by Enter, which XFA 3.3 page 402 numbers (ADR 2755).</param>
 /// <param name="Abandoned">Escape in a text control: what was typed is abandoned, XFA 3.3 page 402's
 /// example of a value "not committed" (ADR 2756).</param>
-/// <param name="Toggled">A check box or radio button clicked.</param>
+/// <param name="Toggled">A check box or radio button clicked, and whether that turns it on.</param>
 /// <param name="Chose">A choice control's options chosen, by their index in /Opt.</param>
 /// <param name="Opening">A combo box's drop-down list asked for, which is displayed at
 /// QUORRA_OWED_LIST_OPENS: XFA 3.3 page 392's preOpen runs first (ADR 2791).</param>
@@ -36,7 +37,7 @@ internal sealed record Commits(
     Action<Placed> Finished,
     Action<Placed> Entered,
     Action<Placed> Abandoned,
-    Action<Placed> Toggled,
+    Action<Placed, bool> Toggled,
     Action<Placed, IReadOnlyList<nuint>> Chose,
     Action<Placed> Opening,
     Action<Placed> Opened);
@@ -53,6 +54,8 @@ internal sealed class PageControls
     // raises TextChanged after the call that set the text has returned, so a change is told apart
     // from this window's own write by its text rather than by a flag raised around the write.
     private readonly List<Written?> written = new();
+    // What the last click on each check box or radio button asked for, null before the first.
+    private readonly List<bool?> asked = new();
     // Whether this window is writing a choice control's selection, whose change XAML raises inside
     // the write, one option at a time: a list of several chosen passes through selections nobody
     // made on its way to the field's.
@@ -107,11 +110,13 @@ internal sealed class PageControls
             fields.Clear();
             elements.Clear();
             written.Clear();
+            asked.Clear();
             foreach (Placed field in wanted)
             {
                 fields.Add(field);
                 elements.Add(null);
                 written.Add(null);
+                asked.Add(null);
             }
         }
         // The layer holds the controls and nothing else, in the order they are counted in.
@@ -129,6 +134,10 @@ internal sealed class PageControls
             // A widget the page draws itself is asked again and has none again.
             FrameworkElement? now = Make(index, wanted[index]);
             elements[index] = now;
+            if (now is not null)
+            {
+                Show(index, now, wanted[index], made: true);
+            }
             if (was is not null)
             {
                 // All of them made again is another page's controls or another file's, however alike
@@ -173,6 +182,11 @@ internal sealed class PageControls
         {
             mine.Text = hidden.Password;
             hides.Password = hidden.Password;
+        }
+        else if (from is ToggleButton turned && into is ToggleButton turns)
+        {
+            // The field's own state follows where it is not behind this one.
+            turns.IsChecked = turned.IsChecked;
         }
         if (from.FocusState == FocusState.Unfocused)
         {
@@ -283,8 +297,13 @@ internal sealed class PageControls
     }
 
     // What the field holds, written into its control where the control shows something else.
-    private void Show(int index, FrameworkElement element, Placed field)
+    private void Show(int index, FrameworkElement element, Placed field, bool made = false)
     {
+        // The control shows what the person did last, and the field's answer is from before it.
+        if (!WaitingFields.Writes(Waits(field), made))
+        {
+            return;
+        }
         writing = true;
         try
         {
@@ -438,7 +457,24 @@ internal sealed class PageControls
             Show(index, toggle, Current(field));
             return;
         }
-        commits.Toggled(Current(field));
+        Placed now = Current(field);
+        bool on = WaitingFields.Turns(now.On, Waits(now), asked[index]);
+        asked[index] = on;
+        // The button shows what was asked for until the field answers, and the others of a radio
+        // button's set go off beside it, as they will in the file (ISO 32000-2 §12.7.5.2.4).
+        if (toggle is ToggleButton button)
+        {
+            button.IsChecked = on;
+        }
+        for (int other = 0; on && toggle is RadioButton && other < fields.Count; other++)
+        {
+            if (other != index && fields[other].Field == now.Field && elements[other] is RadioButton beside)
+            {
+                beside.IsChecked = false;
+                asked[other] = false;
+            }
+        }
+        commits.Toggled(now, on);
     }
 
     // Table 231 bit 26's rich text field is shown by its plain value, as every toolkit window shows
@@ -554,7 +590,7 @@ internal sealed class PageControls
             }
             int chosen = combo.SelectedIndex;
             // The field's own state written back is not a choice.
-            if (chosen >= 0 && chosen != FirstChosen(now.Selected))
+            if (chosen >= 0 && (Waits(now) || chosen != FirstChosen(now.Selected)))
             {
                 commits.Chose(now, new[] { (nuint)chosen });
             }
@@ -639,7 +675,7 @@ internal sealed class PageControls
                 same &= option < now.Selected.Count && now.Selected[option] == selected;
             }
             // The field's own state written back is not a choice.
-            if (!same)
+            if (!same || Waits(now))
             {
                 commits.Chose(now, chosen);
             }
@@ -703,6 +739,8 @@ internal sealed class PageControls
     }
 
     private static bool Has(Placed field, uint flag) => (field.Flags & flag) != 0;
+
+    private static bool Waits(Placed field) => Has(field, Native.QUORRA_FIELD_CHANGE_WAITS);
 
     // The record the window now holds for the widget a control was made for. A control's event can
     // arrive after the set was read again — WinUI raises a lost focus after the call that moved

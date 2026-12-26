@@ -793,6 +793,12 @@ extern "C" {
 #define QUORRA_FIELD_COMMIT_ON_SEL    32768u  /* Table 233 bit 27 */
 #define QUORRA_FIELD_OBSCURED         65536u  /* the value is bit 14's echo, not the characters */
 #define QUORRA_FIELD_MAX_LEN         131072u  /* Table 232: the field states a /MaxLen, 0 among them */
+/* The person's last change to the field waits for a page's read, so the values read here, a widget's
+ * `on` among them, are from before it (ADR 10263). Move the control and write nothing into it: what it
+ * shows is the newer. Written back, the older value would lose the letters typed since, and a click
+ * made from it would be the last one again. QUORRA_OWED_CONTROLS says when to read again. Of
+ * quorra_window_fields_read's fields only. */
+#define QUORRA_FIELD_CHANGE_WAITS    262144u
 
 /* Table 164's `/Dm` and `/M`, which `quorra_event_transition` answers with. */
 #define QUORRA_DIMENSION_HORIZONTAL  0u
@@ -2406,7 +2412,10 @@ typedef struct quorra_owed quorra_owed;
 #define QUORRA_OWED_CHROME     8u  /* the chrome, as Table 29's /PageMode and §12.2 now permit */
 #define QUORRA_OWED_PLACE      9u  /* Table 147's /FitWindow or /CenterWindow: quorra_window_place */
 #define QUORRA_OWED_CONTROLS  10u  /* controls over the page are rebuilt, not moved: those
-                                    * quorra_owed_control_remade names, or all of them */
+                                    * quorra_owed_control_remade names, or all of them. It names
+                                    * none where a change that waited is made or given up
+                                    * (QUORRA_FIELD_CHANGE_WAITS): the fields are read again and
+                                    * their values shown */
 #define QUORRA_OWED_POPUPS    11u  /* §12.5.6.14's open popup windows changed, or one moved */
 #define QUORRA_OWED_STRIP     12u  /* the strip of open documents: one added, closed, or brought
                                     * to the front */

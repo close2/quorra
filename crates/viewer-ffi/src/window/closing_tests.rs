@@ -4,6 +4,9 @@
 use std::fmt::Write as _;
 
 use super::{OwedKind, Window};
+use viewer_core::Command;
+use viewer_host::in_order::Behind;
+use viewer_host::native_window::NativeWindow as _;
 
 /// A one-page form with a text field `name`, written as `name` in the temporary directory.
 fn form(name: &str) -> std::path::PathBuf {
@@ -91,6 +94,61 @@ fn a_window_asks_about_the_tab_behind_and_a_clean_tab_closes_unasked() {
     assert_eq!(window.document_count(), 1, "the clean one closed unasked");
 }
 
+/// The field `name` typed into.
+fn typed() -> Command {
+    Command::Edit(viewer_core::Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("name"),
+        value: viewer_core::Entered::Text("typed".to_owned()),
+    })
+}
+
+/// `command` waits in the window, given as it stands.
+fn waits(window: &mut Window, command: Command) {
+    let front = window.state.documents.focused();
+    let waiting = Behind::new(command, &window.state.viewer, front);
+    window.state.behind_the_turn.push_back(waiting);
+}
+
+/// An edit that waits is the document's the viewer has in front, and not the tab's that was chosen
+/// since: the close names the one and lets the other go (ADR 10262).
+#[test]
+fn an_edit_that_waits_before_a_change_of_tab_is_the_first_document_s() {
+    let first = form("edited.pdf");
+    let mut window =
+        Window::open(&first, None, viewer_host::policy::Words::default()).expect("open");
+    window.resize(400, 400, 1.0).expect("resize");
+    let second = form("chosen.pdf");
+    window.open_beside(&second);
+    for path in [first, second] {
+        std::fs::remove_file(path).expect("the form is removed");
+    }
+    window
+        .choose_document(0)
+        .expect("the first is brought back");
+    let _ = window.take_owed();
+    waits(&mut window, typed());
+    let second = window.state.documents.id_at(1).expect("two are open");
+    assert!(window.take_the_front(second, false));
+    waits(&mut window, Command::Focus(second));
+
+    assert!(!window.closing(), "the first holds work");
+    let (number, words) = owed(&mut window).0.expect("the question is owed");
+    assert!(
+        words.contains("edited.pdf") && !words.contains("chosen.pdf"),
+        "{words}"
+    );
+    window.answer_question(number, false).expect("it waits");
+    assert!(
+        window.may_close(viewer_host::unsaved::Closing::Tab),
+        "the tab in front has none"
+    );
+    waits(&mut window, typed());
+    assert!(
+        !window.may_close(viewer_host::unsaved::Closing::Tab),
+        "the control: and now it has"
+    );
+}
+
 /// An edit that waits for a page's read has not reached the viewer, which has said nothing of it: the
 /// close asks all the same (ADR 10181).
 #[test]
@@ -101,13 +159,7 @@ fn an_edit_that_waits_for_a_read_is_asked_about() {
     window.resize(400, 400, 1.0).expect("resize");
     std::fs::remove_file(path).expect("the form is removed");
     let _ = window.take_owed();
-    window
-        .state
-        .behind_the_turn
-        .push_back(viewer_core::Command::Edit(viewer_core::Edit::SetField {
-            field: pdf_model::view::QualifiedName::root("name"),
-            value: viewer_core::Entered::Text("typed".to_owned()),
-        }));
+    waits(&mut window, typed());
     assert!(!window.state.showing.dirty, "the viewer was given nothing");
     assert!(!window.closing(), "and the window's button asks");
     let (_, words) = owed(&mut window).0.expect("the question is owed");

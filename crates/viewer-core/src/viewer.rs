@@ -124,6 +124,32 @@ enum Turn {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DocumentId(pub u64);
 
+/// A document in front of the viewer and the file it is of ([`Viewer::in_front`]). Two are equal where
+/// neither has changed: a document's name outlives the file under it, so the name alone does not say.
+#[derive(Debug, Clone)]
+pub struct InFront {
+    /// The document's name.
+    document: DocumentId,
+    /// The file. Held, so that no other can take its address while this stands.
+    file: Arc<pdf_syntax::Document>,
+}
+
+impl InFront {
+    /// The document's name.
+    #[must_use]
+    pub const fn document(&self) -> DocumentId {
+        self.document
+    }
+}
+
+impl PartialEq for InFront {
+    fn eq(&self, other: &Self) -> bool {
+        self.document == other.document && Arc::ptr_eq(&self.file, &other.file)
+    }
+}
+
+impl Eq for InFront {}
+
 /// Identifies one render request and the answer to it.
 ///
 /// Opaque, and deliberately not a page number: two renders of one page at two zooms are two
@@ -1147,6 +1173,17 @@ impl Viewer {
         self.documents
             .get(&document)
             .map(|open| open.document.bytes().clone())
+    }
+
+    /// The document in front, and the file it is of, where one is open: what a host holds beside a
+    /// command that waits, to know when it is carried out whether it still reaches the document it was
+    /// given for ([`InFront`]).
+    #[must_use]
+    pub fn in_front(&self) -> Option<InFront> {
+        Some(InFront {
+            document: self.focused?,
+            file: Arc::clone(&self.focused()?.opened),
+        })
     }
 
     /// The focused document, where one is focused and open.

@@ -229,7 +229,8 @@ pub(crate) enum Owed {
     /// Table 147's placement.
     Place,
     /// The controls over the page, and whether each of them is rebuilt: every one where the set is
-    /// another page's or another file's.
+    /// another page's or another file's, and none where a change that waited is made or given up and
+    /// the values are to be read again.
     Controls(Vec<bool>),
     /// The popups rebuilt.
     Popups,

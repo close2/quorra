@@ -858,6 +858,54 @@ fn the_same_redaction_writes_the_same_objects_under_the_same_numbers() {
     }
 }
 
+/// The same of the shadings whose samples a region destroys: each is written afresh as objects of
+/// its own (ADR 1363), numbered in the order of the entries they replace (ADR 10264).
+#[test]
+fn redacted_shadings_are_written_under_the_same_numbers_each_time() {
+    const COUNT: usize = 12;
+    let shading = 6;
+    let mut content = String::new();
+    let mut named = String::new();
+    for index in 0..COUNT {
+        let x = 20 + index * 10;
+        let _ = writeln!(content, "q {x} 100 8 40 re W n /S{index} sh Q");
+        let _ = write!(named, "/S{index} {} 0 R ", shading + index);
+    }
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Shading << \
+             {named}>> >> /Contents 4 0 R /Annots [5 0 R] >>"
+        ),
+        stream("", &content),
+        "<< /Type /Annot /Subtype /Redact /Rect [10 90 190 122] >>".to_owned(),
+    ];
+    objects.extend((0..COUNT).map(|index| {
+        format!(
+            "<< /ShadingType 1 /ColorSpace /DeviceGray /Matrix [8 0 0 40 {} 100] /Function {} 0 R \
+             >>",
+            20 + index * 10,
+            shading + COUNT + index
+        )
+    }));
+    objects.extend((0..COUNT).map(|_| {
+        stream(
+            "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1] /Size [2 5] /BitsPerSample 8",
+            "abcdefghij",
+        )
+    }));
+    let written = || redact(assemble(&objects, "")).1;
+    let first = written();
+    assert!(
+        !first.windows(4).any(|bytes| bytes == b"abcd"),
+        "the samples were cleared"
+    );
+    for _ in 0..3 {
+        assert!(written() == first, "another run wrote another file");
+    }
+}
+
 /// ADR 4429: an element written directly in its parent's `/K` whose every content item the
 /// removal took, and which states no `/ID`, is taken out of that `/K`; its sequence is written as
 /// an artifact, so no `/MCID` 1 is left on the page for anything to name.

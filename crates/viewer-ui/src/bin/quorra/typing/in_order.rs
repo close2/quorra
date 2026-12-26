@@ -6,6 +6,7 @@
 //! and the key.
 
 use viewer_core::{Answer, Query};
+use viewer_host::in_order::Given;
 
 use super::{Target, Typing};
 use crate::app::App;
@@ -26,16 +27,17 @@ pub(crate) enum Keyboard {
 
 impl App {
     /// Has done first what waits behind a read, for a press at a point of the page's viewport. Answers
-    /// whether the same page still stands there; where it does not, the press is said and does nothing.
+    /// whether the same page of the same document still stands there; where it does not, the press is
+    /// said and does nothing.
     pub(crate) fn ready_for_the_press(&mut self, at: (f32, f32)) -> bool {
         self.keyboard = Keyboard::Settled;
         if self.behind_the_turn.is_empty() {
             return true;
         }
-        let was = viewer_host::in_order::standing_at(&self.viewer, at);
+        let given = Given::to_a_click(&self.viewer, at);
         let to_type = self.takes_typing(at);
         self.catch_up();
-        if was == viewer_host::in_order::standing_at(&self.viewer, at) {
+        if given.stands(&self.viewer) {
             return true;
         }
         println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
@@ -71,9 +73,9 @@ impl App {
         if !in_order::key_waits(&self.viewer, key, held, &self.behind_the_turn) {
             return true;
         }
-        let was = in_order::operates(&self.viewer, key, held);
+        let given = Given::to_a_key(&self.viewer, key, held);
         self.catch_up();
-        let stands = was.is_none() || was == in_order::focus(&self.viewer);
+        let stands = given.stands(&self.viewer);
         if !stands {
             println!("note: {}", in_order::NOT_THERE_ANY_MORE);
         }
@@ -88,8 +90,10 @@ impl App {
         if !typing && !choosing {
             return;
         }
+        let document = self.viewer.in_front();
         self.catch_up_before_an_edit();
-        let gone = (typing && !self.typing.is_some_and(|typing| self.stands(typing)))
+        let gone = document != self.viewer.in_front()
+            || (typing && !self.typing.is_some_and(|typing| self.stands(typing)))
             || (choosing && self.choices().is_none());
         if gone {
             self.typing = None;

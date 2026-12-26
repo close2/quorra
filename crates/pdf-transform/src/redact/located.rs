@@ -55,7 +55,7 @@
 //! ([`Walk::settle_shadings`], ADR 9666).
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use pdf_render::Transform;
 use pdf_render::geom::Point;
@@ -91,7 +91,7 @@ impl Category {
 
 /// Which object a destruction is written for: the object an entry names by reference, or a
 /// direct entry of one resource dictionary — the page's (`None`) or a form's.
-#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub(super) enum Key {
     /// An indirect object.
     Object(ObjectId),
@@ -514,8 +514,8 @@ impl Walk<'_> {
 
     /// Builds each requested entry's replacement, or `None` where nothing of it is located in the
     /// region alone; or the refusal by name.
-    pub(super) fn finish_located(&self) -> Result<HashMap<Key, Built>, String> {
-        let mut out = HashMap::new();
+    pub(super) fn finish_located(&self) -> Result<BTreeMap<Key, Built>, String> {
+        let mut out = BTreeMap::new();
         for (key, request) in &self.located {
             let built = match request.category {
                 Category::Shading => self.build_shading(&request.entry, &request.placements)?,

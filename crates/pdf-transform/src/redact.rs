@@ -1701,8 +1701,9 @@ struct Names {
     forms: AddedForms,
     /// Shading and pattern entries of the page's resources whose located data were destroyed.
     overrides: Overrides,
-    /// Every destruction of located shading data the page's streams name, by what it replaces.
-    located: HashMap<located::Key, located::Built>,
+    /// Every destruction of located shading data the page's streams name, by what it replaces; in that
+    /// order, because what is written under each takes the next object number ([`place_located`]).
+    located: BTreeMap<located::Key, located::Built>,
     /// The entries the page also draws as the producer wrote them, whose objects therefore stay.
     still_shown: HashSet<located::Key>,
     /// Each form the region met at one placement and missed at another, whose object therefore stays,

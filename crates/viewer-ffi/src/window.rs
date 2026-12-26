@@ -1723,8 +1723,9 @@ impl NativeWindow for Window {
     /// meanwhile answers the viewer, so the queue is drained again rather than the answer waiting
     /// for the next tick (ADR 0668).
     fn drain(&mut self, mut queue: VecDeque<Command>) {
+        let mut due = VecDeque::new();
         loop {
-            while let Some(command) = queue.pop_front() {
+            while let Some(command) = self.next_command(&mut queue, &mut due) {
                 // The language the person types in, on the way to a save: stated first, or the
                 // save held while the caller asks its person, once (ADRs 4957, 5125).
                 let viewer_host::typing::Ahead::Run(language) = self.typing_ahead(&command) else {
@@ -1748,12 +1749,12 @@ impl NativeWindow for Window {
             if !self.holding {
                 self.take_the_drawn(&mut queue);
             }
-            if queue.is_empty() && self.state.take_the_catalog_owed() {
+            if queue.is_empty() && self.state.due.is_empty() && self.state.take_the_catalog_owed() {
                 self.obey_the_catalog(&mut queue, true);
                 self.state.pump.owe_synchronizing();
             }
             self.synchronize_if_owed(&mut queue);
-            if queue.is_empty() {
+            if queue.is_empty() && self.state.due.is_empty() {
                 break;
             }
         }

@@ -92,7 +92,7 @@ impl App {
             parked.search = viewer_host::finding::Search::default();
         }
         self.behind_the_turn
-            .retain(|command| !matches!(command, Command::Find(_)));
+            .retain(|waiting| !matches!(waiting.command(), Command::Find(_)));
         self.dispatch(Command::Find(Find::Stop));
     }
 

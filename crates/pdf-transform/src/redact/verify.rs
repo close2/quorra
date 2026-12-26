@@ -24,7 +24,7 @@
 //! What it adds is that the walk's verdict is taken from the written file rather than assumed to
 //! have reached it.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use pdf_model::Pages;
 use pdf_model::content::base_transform;
@@ -108,7 +108,8 @@ pub(super) fn written(
                  interpreter rather than by the removal's own walk"
             ));
         }
-        let mut grouped: HashMap<ObjectId, Vec<ImageClear>> = HashMap::new();
+        // In the objects' order, so that the image a refusal names is the same in every run.
+        let mut grouped: BTreeMap<ObjectId, Vec<ImageClear>> = BTreeMap::new();
         for clear in again.clears {
             grouped.entry(clear.image_id).or_default().push(clear);
         }

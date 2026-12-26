@@ -2058,6 +2058,7 @@ pub unsafe extern "C" fn quorra_window_thumbnail_read(
 
 /// §12.7's fields with a widget on the page shown — the controls the caller places over the page —
 /// as [`quorra_fields_read`](super::quorra_fields_read) hands them over; read again on a `QUORRA_OWED_CONTROLS`.
+/// A field whose last change waits is marked `QUORRA_FIELD_CHANGE_WAITS` (ADR 10263).
 ///
 /// # Safety
 ///
@@ -2070,7 +2071,7 @@ pub unsafe extern "C" fn quorra_window_fields_read(
     let (Some(window), Some(fields)) = (window.as_ref(), fields.as_mut()) else {
         return Status::NullArgument.code();
     };
-    hand_over(window.reads().fields(), fields)
+    hand_over(window.form(), fields)
 }
 
 /// §12.5.6.14's open popup windows, placed, as [`quorra_popups_read`](super::quorra_popups_read) hands them over; read again

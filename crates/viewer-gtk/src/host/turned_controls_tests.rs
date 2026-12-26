@@ -79,6 +79,39 @@ fn a_check_box_turned_in_the_window_runs_its_action() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// `command` waits behind a page's read, given as the window stands.
+fn waits(host: &mut Host, command: Command) {
+    let front = host.state.documents.focused();
+    let waiting = viewer_host::in_order::Behind::new(command, &host.state.viewer, front);
+    host.state.behind_the_turn.push_back(waiting);
+}
+
+/// The same for a click on a check box: the tick stays, or a second click would turn it on twice (ADR
+/// 10262).
+#[gtk4::test]
+fn a_box_whose_click_waits_keeps_its_tick() {
+    let (host, control, path) = a_window_with("box", RestrictionLevel::Off);
+    let mut host = host.borrow_mut();
+    host.suppress.set(true);
+    control.set_active(true);
+    host.suppress.set(false);
+    waits(
+        &mut host,
+        viewer_host::form::turned(
+            pdf_syntax::ObjectId::new(1, 0),
+            "box".into(),
+            viewer_core::Entered::Text("Yes".to_owned()),
+            None,
+        ),
+    );
+    host.refresh();
+    assert!(control.is_active(), "the click shows");
+    host.state.behind_the_turn.clear();
+    host.refresh();
+    assert!(!control.is_active(), "the control: nothing waits");
+    let _ = std::fs::remove_file(&path);
+}
+
 /// A change made in a control that waits behind a page's read is not in the viewer's answer yet: the
 /// control keeps what the person typed, or the next character would be added to the older value
 /// (ADR 10192).
@@ -98,12 +131,13 @@ fn a_control_whose_change_waits_keeps_what_was_typed() {
     host.suppress.set(true);
     line.set_text("typed");
     host.suppress.set(false);
-    host.state
-        .behind_the_turn
-        .push_back(Command::Edit(viewer_core::Edit::SetField {
+    waits(
+        &mut host,
+        Command::Edit(viewer_core::Edit::SetField {
             field: "name".into(),
             value: viewer_core::Entered::Text("typed".to_owned()),
-        }));
+        }),
+    );
     host.refresh();
     assert_eq!(line.text(), "typed");
     host.state.behind_the_turn.clear();

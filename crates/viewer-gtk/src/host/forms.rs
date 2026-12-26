@@ -58,6 +58,9 @@ impl Host {
     /// changed under it — a script's options, flag or limit — is made again where it stands
     /// (ADR 9750).
     pub(super) fn place_fields(&mut self, fields: &[FormField]) {
+        if self.state.waits_for_its_document() {
+            return;
+        }
         let scale = self.scale;
         let described = self
             .accessibility
@@ -208,9 +211,13 @@ impl Host {
         let sitting = self.state.showing.sitting();
         Rc::new(move |change| {
             with(&me, |host| match change {
-                FieldChange::Set { .. }
-                | FieldChange::Turned { .. }
-                | FieldChange::Commit { .. }
+                // Another tab was chosen, and its page is not up yet: the person sees this one's.
+                FieldChange::Set { .. } | FieldChange::Turned { .. }
+                    if host.state.showing.sitting() != sitting =>
+                {
+                    host.say(viewer_host::in_order::NOT_THERE_ANY_MORE);
+                }
+                FieldChange::Commit { .. }
                 | FieldChange::Cancel { .. }
                 | FieldChange::ListShown { .. }
                     if host.state.showing.sitting() != sitting => {}
@@ -240,8 +247,7 @@ impl Host {
                     value,
                 } => {
                     let at = host.on_a_control.clicked();
-                    host.catch_up();
-                    host.dispatch(viewer_host::form::turned(annotation, field, value, at));
+                    host.turn_the_box(viewer_host::form::turned(annotation, field, value, at));
                 }
                 // The button keeps its value, and was clicked all the same: what its press and its
                 // release do is done as a click on the page's own does it.

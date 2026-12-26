@@ -1,5 +1,5 @@
 //! A box turned and a key on it while a page is read start from what the box says once everything
-//! before them is done (ADR 10192).
+//! before them is done (ADR 10192), and reach the box they were meant for or none (ADR 10262).
 //!
 //! `Window::holding` keeps a read out until something takes it in, as in `turn_tests`. The two ways a
 //! caller turns a box are here: the control it placed over it, and a key on the page.
@@ -13,21 +13,27 @@ use viewer_core::{Answer, Command, FocusMove, PageTarget, Query, Zoom};
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{Key, Modifiers};
 
-/// Six pages of 400 by 400, a check box on the first, on under the name `Yes`.
+/// Six pages of 400 by 400, a check box on the first, on under the name `Yes`, and a text field `t`.
 fn document(path: &std::path::Path) {
     let mut objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [3 0 R] >> >>".to_owned(),
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /DA (/Helv 12 Tf 0 g) /Fields [3 0 R 11 0 R] >> >>"
+            .to_owned(),
         "<< /Type /Pages /Kids [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] /Count 6 >>".to_owned(),
         "<< /Type /Annot /Subtype /Widget /FT /Btn /T (b) /V /Off /AS /Off /Rect [20 20 60 60] \
          /AP << /N << /Yes 4 0 R /Off 4 0 R >> >> >>"
             .to_owned(),
         "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Length 0 >>\nstream\n\nendstream"
             .to_owned(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Annots [3 0 R 11 0 R] >>"
+            .to_owned(),
     ];
     for _ in 0..5 {
         objects.push("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] >>".to_owned());
     }
+    objects.push(
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (t) /V (old) /Rect [80 20 280 60] >>"
+            .to_owned(),
+    );
     let mut pdf = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (number, object) in (1..).zip(&objects) {
@@ -35,13 +41,13 @@ fn document(path: &std::path::Path) {
         writeln!(pdf, "{number} 0 obj\n{object}\nendobj").expect("write");
     }
     let start = pdf.len();
-    pdf.push_str("xref\n0 11\n0000000000 65535 f \n");
+    pdf.push_str("xref\n0 12\n0000000000 65535 f \n");
     for offset in offsets {
         writeln!(pdf, "{offset:010} 00000 n ").expect("write");
     }
     write!(
         pdf,
-        "trailer\n<< /Size 11 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+        "trailer\n<< /Size 12 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
     )
     .expect("write");
     std::fs::write(path, pdf).expect("fixture");
@@ -136,6 +142,139 @@ fn a_key_on_a_box_that_a_turn_takes_away_is_said() {
         window.tick();
     }
     assert!(!is_on(&window), "and the box is as it was");
+}
+
+/// The view back on page one and nothing out.
+fn back_on_page_one(window: &mut Window) {
+    window.dispatch(Command::GoTo(PageTarget::First));
+    window.holding = false;
+    while window.interval().is_some() {
+        window.tick();
+    }
+}
+
+/// Whether the window's last word is that what was meant has gone.
+fn is_said(window: &Window) -> bool {
+    window
+        .status()
+        .contains(viewer_host::in_order::NOT_THERE_ANY_MORE)
+}
+
+/// The same through the control the caller placed over the box: its page goes first.
+#[test]
+fn a_click_on_a_control_that_a_turn_takes_away_is_said() {
+    let mut window = window("control");
+    something_waits(&mut window, 20.0);
+    window.dispatch(Command::GoTo(PageTarget::Last));
+    window
+        .toggle_field(3, 0, true)
+        .expect("the box is shown yet");
+    assert!(window.state.behind_the_turn.is_empty());
+    assert!(is_said(&window), "{}", window.status());
+    back_on_page_one(&mut window);
+    assert!(!is_on(&window), "and the box is as it was");
+}
+
+/// A click that waits itself, because the read that is out moves the view: the page it leaves takes the
+/// box with it, and the click is asked about when its turn comes.
+#[test]
+fn a_click_that_waits_is_asked_about_when_its_turn_comes() {
+    let mut window = window("late");
+    window.holding = true;
+    something_waits(&mut window, 20.0);
+    window.state.behind_the_turn.clear();
+    let widget = ObjectId::new(3, 0);
+    let turn = viewer_host::form::turned(
+        widget,
+        "b".into(),
+        viewer_core::Entered::Text("Yes".to_owned()),
+        None,
+    );
+    let front = window.state.documents.focused();
+    for command in [Command::GoTo(PageTarget::Last), turn] {
+        let waiting = viewer_host::in_order::Behind::new(command, &window.state.viewer, front);
+        window.state.behind_the_turn.push_back(waiting);
+    }
+    window.catch_up();
+    assert!(is_said(&window), "{}", window.status());
+    back_on_page_one(&mut window);
+    assert!(!is_on(&window));
+}
+
+/// A tab chosen while a page is read is in front in the window at once and in the viewer after the read:
+/// until then the controls on the screen are the other document's, a copy with the same names here, and
+/// what is done to them reaches neither (ADR 10262).
+#[test]
+fn a_control_of_the_tab_that_was_left_changes_neither_document() {
+    let mut window = window("left");
+    let copy = std::env::temp_dir().join(format!("quorra-copy-{}.pdf", std::process::id()));
+    document(&copy);
+    window.open_beside(&copy);
+    std::fs::remove_file(copy).expect("the copy is removed");
+    window
+        .choose_document(0)
+        .expect("the first is brought back");
+    let _ = window.take_owed();
+    something_waits(&mut window, 20.0);
+    let text = |window: &Window| {
+        let form = window.form().expect("a form is open");
+        form.value(1).expect("the text field").to_owned()
+    };
+
+    window.choose_document(1).expect("the copy is chosen");
+    assert!(window.state.waits_for_its_document());
+    assert!(!is_said(&window));
+    window
+        .set_field_text("t", "typed".to_owned())
+        .expect("shown");
+    assert!(is_said(&window), "{}", window.status());
+    window.toggle_field(3, 0, true).expect("shown");
+    window.catch_up();
+    assert!(!window.state.waits_for_its_document());
+    assert_eq!((text(&window).as_str(), is_on(&window)), ("old", false));
+    window.choose_document(0).expect("and the first again");
+    window.catch_up();
+    assert_eq!((text(&window).as_str(), is_on(&window)), ("old", false));
+}
+
+/// A caller that writes the fields' values into controls of its own is told which of them are from
+/// before what the person did last, and when to read them again (ADR 10263).
+#[test]
+fn a_field_whose_change_waits_says_so() {
+    let mut window = window("marked");
+    let marked = |window: &Window| -> Vec<bool> {
+        let form = window.form().expect("a form is open");
+        (0..form.len())
+            .map(|field| {
+                let (_, flags) = form.control(field).expect("a field");
+                flags & crate::form::FLAG_CHANGE_WAITS != 0
+            })
+            .collect()
+    };
+    let told = |window: &mut Window| -> Option<Vec<bool>> {
+        let owed = window.take_owed();
+        let at = (0..owed.len()).find(|at| owed.kind(*at) == Some(super::OwedKind::Controls))?;
+        Some(
+            (0..2)
+                .map(|control| owed.control_remade(at, control).expect("two controls"))
+                .collect(),
+        )
+    };
+    something_waits(&mut window, 20.0);
+    assert_eq!(marked(&window), [false, false]);
+    let _ = window.take_owed();
+    window.set_field_text("t", "s".to_owned()).expect("shown");
+    assert_eq!(marked(&window), [false, true]);
+    assert_eq!(told(&mut window), None, "nothing to read yet");
+    window.catch_up();
+    assert_eq!(marked(&window), [false, false]);
+    assert_eq!(
+        told(&mut window),
+        Some(vec![false, false]),
+        "read again, and none made again"
+    );
+    let form = window.form().expect("a form is open");
+    assert_eq!(form.value(1), Ok("s"));
 }
 
 /// **A search goes on while every read meets a change** (ADR 10192): the read after the one taken in is
