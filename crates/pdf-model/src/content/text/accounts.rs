@@ -63,6 +63,16 @@ impl FontAccounts {
 }
 
 impl Coverage {
+    /// Counts one code whose glyph the repair of `program` could not supply, with what the repair
+    /// says of itself.
+    pub(super) fn lose(&mut self, program: &pdf_font::LoadedFont) {
+        self.empty = self.empty.saturating_add(1);
+        self.lost = self.lost.saturating_add(1);
+        if self.shortfall.is_none() {
+            self.shortfall = program.repair_shortfall();
+        }
+    }
+
     /// Counts one code whose glyph the evaluator refused, keeping the first refusal's reason.
     pub(super) fn refuse(&mut self, refusal: pdf_font::OutlineRefused) {
         self.empty = self.empty.saturating_add(1);

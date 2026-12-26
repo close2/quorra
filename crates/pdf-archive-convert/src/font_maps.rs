@@ -330,7 +330,7 @@ pub(super) fn map_as_read(
     read: &pdf_font::tounicode::ToUnicode,
 ) -> Result<Vec<u8>, &'static str> {
     if read.damaged() {
-        to_unicode::program_as_read(data, read)
+        to_unicode::program_as_read(data, read).map(|(program, _)| program)
     } else {
         Ok(data.to_vec())
     }
@@ -346,7 +346,7 @@ pub(super) fn as_one_map(
     data: &[u8],
     read: &pdf_font::tounicode::ToUnicode,
 ) -> Result<Vec<u8>, &'static str> {
-    to_unicode::program_as_read(data, read)
+    to_unicode::program_as_read(data, read).map(|(program, _)| program)
 }
 
 /// What a `/ToUnicode` map written whole from `read`, the reading of the map whose dictionary `dict`
@@ -417,14 +417,22 @@ fn restate_damaged_map(
         line.push_str("; ");
         line.push_str(dropped);
     }
+    if written.a_count_ends {
+        line.push_str(
+            "; a range of it went on past the last value ISO 32000-2 \u{a7}9.10.3 defines, and ends \
+             there now",
+        );
+    }
     if let Some(why) = read.unread_map() {
         let _ = write!(
             line,
-            "; what it is based on was not read, and it {}: {}",
-            if still_based {
-                "still names it"
+            "; {}: {}",
+            if super::to_unicode::its_own_data_is_unread(&read) {
+                "the rest of it was not read"
+            } else if still_based {
+                "what it is based on was not read, and it still names it"
             } else {
-                "names it no more"
+                "what it is based on was not read, and it names it no more"
             },
             why.describe()
         );

@@ -32,7 +32,8 @@
 //! The rewrite is then **proved rather than trusted**: both maps are parsed by `pdf_font`'s own
 //! reader, the one the validator judges with, and every code the producer's map answered with a
 //! usable value is asked of the new one, which must answer the same — while the new one states no
-//! placeholder at all.
+//! placeholder at all. What a reader counts on to for the codes past what §9.10.3 defines of a range
+//! (ADR 10218) is asked too, and the two may differ only where the count would begin at a placeholder.
 
 use std::collections::BTreeSet;
 
@@ -95,7 +96,8 @@ pub(super) struct Restated {
     /// The `CMap` program, as a `/ToUnicode` stream's decoded data.
     pub(super) data: Vec<u8>,
     /// Every code a statement taken out had mapped, which is what part 2's referenced-glyph
-    /// condition is asked about.
+    /// condition is asked about. The codes a range counts on to after one of them are not here: the
+    /// map stated nothing of them.
     pub(super) unmapped: BTreeSet<u32>,
 }
 
@@ -154,7 +156,7 @@ pub(super) fn restate(bytes: &[u8]) -> Result<Restated, &'static str> {
     if unmapped.is_empty() {
         return Err(NOTHING_TO_TAKE_OUT);
     }
-    prove(bytes, &out)?;
+    prove(bytes, &out, &unmapped)?;
     Ok(Restated {
         data: out,
         unmapped,
@@ -259,10 +261,10 @@ fn without_placeholders(
                 return Ok(vec![statement.clone()]);
             }
             let Some(start) = scalar_of(first) else {
-                // A destination of more than one character applies to the low code alone
-                // (`pdf_font`'s reading), which makes it the same statement as a `bfchar`.
+                // A destination of several characters counts its last one up, so where they are
+                // placeholders and nothing else, each code after the first holds one still.
                 if text_of(first).is_some() && placeholder_only(first)? {
-                    unmapped.insert(from);
+                    unmapped.extend(from..=last_defined(from, to, first));
                     return Ok(Vec::new());
                 }
                 return Ok(vec![statement.clone()]);
@@ -306,9 +308,13 @@ fn without_placeholders(
 /// `None` where the run passes through no placeholder, which the caller reads as "keep the span as
 /// the producer wrote it"; an empty list where every code of it stood for one.
 ///
-/// ISO 32000-2 §9.10.3 defines no result for the codes past the last byte 255 of the destination.
-/// A piece begun after a hole has a destination of its own, which would define them, so the run is
-/// cut there first (ADR 10220).
+/// ISO 32000-2 §9.10.3 defines no result for the codes past the last byte 255 of the destination, and
+/// the pieces may define none either (ADR 10220). The code and the last byte of a destination go up
+/// together, so a piece begun at a code the clause defines reaches 255 at the code the producer's range
+/// did, and the last piece keeps that range's own end: the codes past the bound stay undefined, and a
+/// reader that counts on for them counts as it did (ADR 10278). A piece begun past the bound would
+/// define them. So none is, and where the last defined code is itself the placeholder, which of the
+/// three only U+FEFF can be, the count ends there.
 fn split_span(
     width: usize,
     from: u32,
@@ -318,9 +324,8 @@ fn split_span(
 ) -> Result<Option<Vec<Statement>>, &'static str> {
     // Every code of the span stands for `start` plus its distance from `from`, so a value lies in
     // the run exactly when it is no further above `start` than `to` is above `from`.
-    let [.., last_byte] = start.to_be_bytes();
-    let to = to.min(from.saturating_add(u32::from(u8::MAX.saturating_sub(last_byte))));
-    let width_of_run = to.saturating_sub(from);
+    let defined = last_defined(from, to, &start.to_be_bytes());
+    let width_of_run = defined.saturating_sub(from);
     let mut holes: Vec<u32> = UNUSABLE
         .iter()
         .filter_map(|character| {
@@ -347,12 +352,20 @@ fn split_span(
                 first_of(begins),
             )?);
         }
-        piece_from = hole.checked_add(1).filter(|next| *next <= to);
+        piece_from = hole.checked_add(1).filter(|next| *next <= defined);
     }
     if let Some(begins) = piece_from {
         pieces.push(span(width, begins, to, first_of(begins))?);
     }
     Ok(Some(pieces))
+}
+
+/// The last code of `from..=to` ISO 32000-2 §9.10.3 defines, for a destination ending as `target`
+/// does: the one its last byte reaches 255 at, or `to` where it does not.
+fn last_defined(from: u32, to: u32, target: &[u8]) -> u32 {
+    target.last().map_or(to, |last| {
+        to.min(from.saturating_add(u32::from(u8::MAX.saturating_sub(*last))))
+    })
 }
 
 /// One span statement, its codes in `width` bytes.
@@ -430,11 +443,16 @@ fn write_sections(out: &mut Vec<u8>, section: Section, statements: &[Statement])
 }
 
 /// Proves the rewrite: no placeholder stated, every usable answer the producer's map gave given
-/// again, and none given for a code that map says nothing of.
-fn prove(before: &[u8], after: &[u8]) -> Result<(), &'static str> {
+/// again, and none given for a code that map says nothing of; and of the codes past what §9.10.3
+/// defines, every count the producer's ranges give, but those that would begin at a code of
+/// `unmapped`, and no other.
+fn prove(before: &[u8], after: &[u8], unmapped: &BTreeSet<u32>) -> Result<(), &'static str> {
     let old = ToUnicode::parse(before);
     let new = ToUnicode::parse(after);
     if new.truncated().is_some() || old.truncated().is_some() {
+        return Err(NOT_PROVED);
+    }
+    if !old.counts_not_in(&new).is_subset(unmapped) || !new.counts_not_in(&old).is_empty() {
         return Err(NOT_PROVED);
     }
     let mut asked = 0usize;
@@ -591,9 +609,15 @@ mod tests {
         map.append(code, &mut out).then_some(out)
     }
 
+    fn counted(map: &ToUnicode, code: u32) -> Option<String> {
+        let mut out = String::new();
+        map.append_carried(code, &mut out).then_some(out)
+    }
+
     /// An identity span over two-byte codes loses the placeholder among the codes §9.10.3 defines,
     /// which its destination's last byte ends at 0x00FF. The codes past it said nothing and say
-    /// nothing still, and the codespace is carried byte for byte (ADR 10220).
+    /// nothing still, a reader counts on for them to the end it had (ADR 10278), and the codespace is
+    /// carried byte for byte.
     #[test]
     fn an_identity_span_is_split_around_the_placeholder_it_defines() {
         let source = b"1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n\
@@ -605,23 +629,30 @@ mod tests {
         );
         let text = String::from_utf8(restated.data.clone()).expect("ascii");
         assert!(text.starts_with("1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n"));
-        assert!(text.contains("<0001> <00FF> <0001>"), "{text}");
+        assert!(text.contains("<0001> <FFFF> <0001>"), "{text}");
         let map = ToUnicode::parse(&restated.data);
         assert_eq!(answer(&map, 0x0041).as_deref(), Some("A"));
         assert_eq!(answer(&map, 0x0000), None);
+        assert_eq!(answer(&map, 0x0100), None);
+        assert_eq!(counted(&map, 0x0100).as_deref(), Some("\u{100}"));
         assert_eq!(answer(&map, 0xFEFF), None);
     }
 
     /// Spans whose placeholder lies before, at and past the last byte 255 of the destination. The
     /// map written answers every code as the producer's does, but for the placeholder, and none
-    /// that §9.10.3 leaves undefined.
+    /// that §9.10.3 leaves undefined. A reader counts on past the bound as it did, except where the
+    /// placeholder is the last code before it and leaves no code to begin from. Codes of one to four
+    /// bytes are alike in it.
     #[test]
     fn a_span_split_around_a_placeholder_defines_no_code_the_clause_leaves_undefined() {
-        for (span, placeholders) in [
-            ("<0000> <01FF> <FEF0>", vec![0x000F]),
-            ("<0000> <01FF> <0000>", vec![0x0000]),
-            ("<0000> <01FF> <FFF0>", vec![0x000E]),
-            ("<0000> <0001> <FEFF>", vec![0x0000]),
+        for (span, placeholders, counts) in [
+            ("<0000> <01FF> <FEF0>", vec![0x000F], false),
+            ("<0000> <01FF> <0000>", vec![0x0000], true),
+            ("<0000> <01FF> <FFF0>", vec![0x000E], true),
+            ("<0000> <01FF> <FEFF>", vec![0x0000], false),
+            ("<00> <FF> <FFF0>", vec![0x0E], true),
+            ("<000000> <0001FF> <0000>", vec![0x0000], true),
+            ("<00000000> <FFFFFFFF> <FFF0>", vec![0x000E], true),
         ] {
             let source = format!("1 beginbfrange\n{span}\nendbfrange\n");
             let before = ToUnicode::parse(source.as_bytes());
@@ -635,6 +666,8 @@ mod tests {
             for code in 0..=0x01FF {
                 let kept = answer(&before, code).filter(|_| !placeholders.contains(&code));
                 assert_eq!(answer(&after, code), kept, "{span} {code:04X}");
+                let count = counted(&before, code).filter(|_| counts);
+                assert_eq!(counted(&after, code), count, "{span} {code:04X}");
             }
         }
         // Every placeholder of this one is past the bound, so there is none to take out.
@@ -661,6 +694,20 @@ mod tests {
         let map = ToUnicode::parse(&restated.data);
         assert_eq!(answer(&map, 0x10).as_deref(), Some("A"));
         assert_eq!(answer(&map, 0x11), None);
+        assert_eq!(answer(&map, 0x12).as_deref(), Some("C"));
+    }
+
+    /// A range of several placeholders says nothing of any of its codes, and all of it goes.
+    #[test]
+    fn a_range_of_placeholders_alone_goes_whole() {
+        let source = b"2 beginbfrange\n<01> <03> <FEFFFEFF>\n<10> <12> <0041>\nendbfrange\n";
+        let restated = restate(source).expect("restated");
+        assert_eq!(restated.unmapped.into_iter().collect::<Vec<_>>(), vec![1]);
+        let map = ToUnicode::parse(&restated.data);
+        assert_eq!(
+            [1, 2, 3].map(|code| counted(&map, code)),
+            [None, None, None]
+        );
         assert_eq!(answer(&map, 0x12).as_deref(), Some("C"));
     }
 

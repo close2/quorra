@@ -3240,6 +3240,11 @@ fn apply_the_decisions(
                 .replaced_destination
                 .as_ref()
                 .is_ok_and(|replaced| replaced.rejected.is_some())
+            // Characters a part 4 map leaves out, which only the history can say (ADR 10279).
+            || prepared
+                .to_unicode
+                .as_ref()
+                .is_ok_and(|maps| maps.history().is_some())
             // Marks a removed annotation took with it, which the history names (ADR 9551).
             || prepared
                 .preserved

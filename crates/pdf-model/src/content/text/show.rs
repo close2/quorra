@@ -747,6 +747,14 @@ impl Interpreter<'_> {
         } else if read.is_some_and(|read| read != Readback::Whitespace) {
             self.note_unpainted_code();
             self.account_for_a_missing_mark(show, program, at);
+        } else if program.glyph_lost_to_repair(code) {
+            // The program describes this glyph and its repair could not supply it, which the
+            // readback says nothing of, as in the arm below. Asked first, as in
+            // `account_for_a_missing_mark`: the repair's reason is the narrower (ADR 10281).
+            if read.is_some() {
+                self.note_unpainted_code();
+            }
+            coverage.lose(program);
         } else if program.has_refused_an_outline()
             && let Some(refusal) = program.outline_refusal(code)
         {
@@ -827,11 +835,7 @@ impl Interpreter<'_> {
         // the page says it at the end (`Interpreter::glyph_coverage`);
         // a well-formed program never reaches this.
         if program.glyph_lost_to_repair(code) {
-            coverage.empty = coverage.empty.saturating_add(1);
-            coverage.lost = coverage.lost.saturating_add(1);
-            if coverage.shortfall.is_none() {
-                coverage.shortfall = program.repair_shortfall();
-            }
+            coverage.lose(program);
         } else if let Some(refusal) = program.outline_refusal(code) {
             // Asked before the program's own empty answer for the same reason: the glyph has an
             // index and no contours drawn because the evaluator stopped, not because the program

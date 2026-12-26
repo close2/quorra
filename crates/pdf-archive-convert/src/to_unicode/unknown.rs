@@ -19,6 +19,12 @@
 //! **Where this reader did not read the font's own map whole, the file may state the character**
 //! past this reader's bound, in an entry it could not read or in a base it did not read, and
 //! [`UnknownCharacters`] says that (ADR 10100).
+//!
+//! **At part 4 no code is mapped to U+FFFD**, since that part only recommends a mapping, and a code
+//! the file states no character for loses none by being left out. One kind does: a code past the last
+//! one §9.10.3 defines of a range, for which this reader counts on (ADR 10218). A map written again
+//! keeps the count ([`super::by_code::counts_for`], ADR 10278). Where it cannot, the archive reads
+//! as less than the source did, and [`left_without`] finds the codes for the same loss (ADR 10279).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -31,8 +37,10 @@ use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object};
 
 use super::super::shown_fonts::distinct_codes;
-use super::by_code::{lengths_by_first_byte, to_unicode_text};
-use super::{characters_for, producer_map, said_unknown, stream_object, subtype_is, usable};
+use super::by_code::{counts_for, lengths_by_first_byte, to_unicode_text};
+use super::{
+    UNUSABLE, characters_for, producer_map, said_unknown, stream_object, subtype_is, usable,
+};
 
 /// The three requirements a `/ToUnicode` map answers, each of which may take the loss.
 pub(in super::super) const UNICODE_REQUIREMENTS: [&str; 3] = [
@@ -44,7 +52,8 @@ pub(in super::super) const UNICODE_REQUIREMENTS: [&str; 3] = [
 /// What a code is mapped to where the file states no character for it.
 pub(in super::super) const UNKNOWN: &str = "\u{FFFD}";
 
-/// A font whose map holds `UNKNOWN`, and what of its own map this reader did not read.
+/// A font whose map holds `UNKNOWN`, or leaves out codes this reader read a character for, and what of
+/// its own map this reader did not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownCharacters {
     /// The font's `/BaseFont`, or its resource name where it states none.
@@ -53,6 +62,9 @@ pub struct UnknownCharacters {
     pub unknown: usize,
     /// How many different codes are shown in it.
     pub codes: usize,
+    /// Whether the map leaves the codes out, as part 4 lets it, and holds no U+FFFD for them: each is
+    /// one this reader counted on to a character for, past the last code a range defines.
+    pub left_out: bool,
     /// The bound of this reader's that stopped it reading the font's own `/ToUnicode`, which may
     /// map some of those codes past it.
     pub map_cut_by: Option<&'static str>,
@@ -63,6 +75,25 @@ pub struct UnknownCharacters {
 }
 
 impl UnknownCharacters {
+    /// The entry of the font `used`, whose own `/ToUnicode` reads as `producer`: `unknown` of its
+    /// `codes` have no character, and its map holds [`UNKNOWN`] for each.
+    fn of(
+        document: &Document,
+        used: &SelectedFont,
+        producer: Option<&ToUnicode>,
+        (unknown, codes): (usize, usize),
+    ) -> Self {
+        Self {
+            font: font_name(document, &used.dict, &used.name),
+            unknown,
+            codes,
+            left_out: false,
+            map_cut_by: producer.and_then(ToUnicode::truncated),
+            map_entries_unread: producer.map_or(0, ToUnicode::unread_count),
+            map_unread: producer.and_then(ToUnicode::unread_map),
+        }
+    }
+
     /// The font, the count and whose silence it is, as the report and the statement page say them:
     /// "the file states none" is said only of a map this reader read whole.
     #[must_use]
@@ -71,6 +102,12 @@ impl UnknownCharacters {
             "{}: {} of the {} codes shown in it",
             self.font, self.unknown, self.codes
         );
+        if self.left_out {
+            out.push_str(
+                ", past the last one a range of its ToUnicode map defines: this reader counted on \
+                 to a character for each, and the map written holds nothing to count on from",
+            );
+        }
         // Writing into a `String` cannot fail.
         if let Some(bound) = self.map_cut_by {
             let _ = write!(
@@ -94,7 +131,11 @@ impl UnknownCharacters {
                 why.describe()
             );
         }
-        if self.map_cut_by.is_none() && self.map_entries_unread == 0 && self.map_unread.is_none() {
+        if !self.left_out
+            && self.map_cut_by.is_none()
+            && self.map_entries_unread == 0
+            && self.map_unread.is_none()
+        {
             out.push_str(", for which the file states no character");
         }
         out
@@ -105,6 +146,8 @@ impl UnknownCharacters {
 pub(super) struct Read {
     /// The `/ToUnicode` stream.
     pub(super) stream: Object,
+    /// What the stream's program reads as.
+    pub(super) map: ToUnicode,
     /// The codes the file states a character for.
     pub(super) named: BTreeSet<u32>,
     /// What the map holds [`UNKNOWN`] for.
@@ -133,28 +176,68 @@ pub(super) fn map_of_every_code(
         .iter()
         .filter(|shown| shown.text.is_none() && shown.read_back)
         .count();
-    let lengths = lengths_by_first_byte(characters.iter().map(|shown| shown.code))?;
+    let mut lengths = lengths_by_first_byte(characters.iter().map(|shown| shown.code))?;
     let placeholder = (target.part() == Part::Two).then_some(UNKNOWN);
     let mapped: Vec<(Code, &str)> = characters
         .iter()
         .filter_map(|shown| Some((shown.code, shown.text.as_deref().or(placeholder)?)))
         .collect();
-    if mapped.is_empty() {
+    let counts = producer
+        .as_ref()
+        .filter(|_| placeholder.is_none())
+        .map_or_else(Vec::new, |producer| {
+            let unnamed = characters.iter().filter(|shown| shown.text.is_none());
+            counts_for(producer, unnamed.map(|shown| shown.code), &mut lengths)
+        });
+    if mapped.is_empty() && counts.is_empty() {
         return None;
     }
-    let stream = stream_object(to_unicode_text(&lengths, mapped).into_bytes());
-    let unknown = (unknown > 0 && placeholder.is_some()).then(|| UnknownCharacters {
-        font: font_name(document, &used.dict, &used.name),
-        unknown,
-        codes,
-        map_cut_by: producer.as_ref().and_then(ToUnicode::truncated),
-        map_entries_unread: producer.as_ref().map_or(0, ToUnicode::unread_count),
-        map_unread: producer.as_ref().and_then(ToUnicode::unread_map),
-    });
+    let program = to_unicode_text(&lengths, mapped, &counts).into_bytes();
+    let map = ToUnicode::parse(&program);
+    let stream = stream_object(program);
+    let unknown = (unknown > 0 && placeholder.is_some())
+        .then(|| UnknownCharacters::of(document, used, producer.as_ref(), (unknown, codes)));
     Some(Read {
         stream,
+        map,
         named,
         unknown,
+    })
+}
+
+/// The codes `used` shows that this reader reads a character for by the font's own `/ToUnicode` and not
+/// by `written`, the map that stands in its place at part 4; `None` where there are none.
+///
+/// Every character the file states is in both, which is proved where the map is written. So these are
+/// codes past the last one §9.10.3 defines of a range, whose count `written` does not hold, and which
+/// neither a glyph's name nor the program names. A code shown only under an `/ActualText` loses nothing,
+/// as in the module comment.
+pub(super) fn left_without(
+    document: &Document,
+    used: &SelectedFont,
+    target: Target,
+    written: &ToUnicode,
+) -> Option<UnknownCharacters> {
+    let producer = producer_map(document, &used.dict)?;
+    if producer.counts_not_in(written).is_empty() {
+        return None;
+    }
+    let counted = |map: &ToUnicode, code: Code| {
+        let mut text = String::new();
+        (map.append_carried(code, &mut text) && !text.contains(UNUSABLE)).then_some(text)
+    };
+    let characters = characters(document, used, Some(&producer), target)?;
+    let unknown = characters
+        .iter()
+        .filter(|shown| shown.text.is_none() && shown.read_back)
+        .filter(|shown| {
+            let read = counted(&producer, shown.code);
+            read.is_some() && read != counted(written, shown.code)
+        })
+        .count();
+    (unknown > 0).then(|| UnknownCharacters {
+        left_out: true,
+        ..UnknownCharacters::of(document, used, Some(&producer), (unknown, characters.len()))
     })
 }
 

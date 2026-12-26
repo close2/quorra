@@ -101,11 +101,44 @@ pub(super) struct DerivedMaps {
     pub(super) at: BTreeMap<ObjectId, ObjectId>,
     /// The streams themselves, in the source's numbering, for the walk to add.
     pub(super) written: BTreeMap<ObjectId, Object>,
-    /// The fonts whose map holds a placeholder, in the order the validator named them ([`unknown`]).
+    /// The fonts whose map holds a placeholder, or at part 4 leaves out a code this reader read a
+    /// character for, in the order the validator named them ([`unknown`]).
     pub(super) unknown: Vec<unknown::UnknownCharacters>,
     /// One line for each font whose own map was based on a map this reader did not read, where the
     /// map written stands in its place without that base ([`base_left_out`]).
     pub(super) bases_left_out: Vec<String>,
+}
+
+/// How many fonts the history's entry names before it says there are more, so that a document of a
+/// thousand fonts does not fill its packet with them.
+const MOST_NAMED: usize = 20;
+
+impl DerivedMaps {
+    /// What the file's own `xmpMM:History` says of the maps that leave out a character this reader
+    /// read (ADR 10279); `None` where none does.
+    ///
+    /// A map that holds U+FFFD for a code says itself that the character is unknown, and takes no
+    /// entry (ADR 10021). One that leaves the code out says nothing, so the history does.
+    pub(super) fn history(&self) -> Option<String> {
+        let mut left = self.unknown.iter().filter(|font| font.left_out);
+        let named: Vec<String> = left
+            .by_ref()
+            .take(MOST_NAMED)
+            .map(unknown::UnknownCharacters::describe)
+            .collect();
+        let more = match left.count() {
+            0 => String::new(),
+            more => format!("; and {more} more font(s)"),
+        };
+        (!named.is_empty()).then(|| {
+            format!(
+                "ToUnicode maps written again leave out characters this converter read; loss {}: \
+                 {}{more}",
+                super::Loss::UnknownCharacter.word(),
+                named.join("; ")
+            )
+        })
+    }
 }
 
 /// Derives a `/ToUnicode` `CMap` for each of the fonts the validator named, or restates the
@@ -196,10 +229,11 @@ pub(super) fn derive(
 }
 
 /// What the report says of the font `id`, whose own `/ToUnicode` the map `written` replaces, where
-/// that map was based on one this reader did not read and `written` names no base: what the unread
-/// map says of a code is then in the archive no more, whether a page shows the code or not (ADR
-/// 10224). `None` where every map was read, since `written` answers for them, and where the map is
-/// also written as read (`as_read`), whose own line says it ([`super::font_maps`]).
+/// this reader did not read that map, or one it is based on, and `written` names no base: what the
+/// unread map says of a code is then in the archive no more, whether a page shows the code or not
+/// (ADR 10224). Which of the two it was is said, since only the second is a base's (ADR 10280).
+/// `None` where every map was read, since `written` answers for them, and where the map is also
+/// written as read (`as_read`), whose own line says it ([`super::font_maps`]).
 fn base_left_out(
     document: &Document,
     id: ObjectId,
@@ -221,17 +255,28 @@ fn base_left_out(
     let name = base_font.as_name().map_or_else(String::new, |name| {
         format!(" ({})", String::from_utf8_lossy(name.as_bytes()))
     });
+    let without = if its_own_data_is_unread(&read) {
+        "written again without what was not read of it"
+    } else {
+        "written again without the map it was based on, which was not read"
+    };
     Some(format!(
-        "font object {} {}{name}: ToUnicode written again without the map it was based on, which was \
-         not read: {}",
+        "font object {} {}{name}: ToUnicode {without}: {}",
         id.number,
         id.generation,
         why.describe()
     ))
 }
 
+/// Whether it is the font's own `/ToUnicode`, read as `read`, that did not decode whole, and not one it
+/// is based on: a base that did not is in the chain and says so itself.
+pub(super) fn its_own_data_is_unread(read: &ToUnicode) -> bool {
+    read.unread_map() == Some(MapUnread::NotDecoded)
+        && read.base().is_none_or(|base| base.unread_map().is_none())
+}
+
 /// The map of a font whose names do not answer for every code shown in it, with what it holds
-/// U+FFFD for; `None` where there is none to write.
+/// U+FFFD for or leaves without a character this reader read; `None` where there is none to write.
 ///
 /// The producer's own map without its placeholders comes first, because it keeps what the producer
 /// said of codes no page shows. It is written where every shown code still has a character by it.
@@ -245,19 +290,34 @@ fn restated_or_read(
     target: Target,
     as_read: bool,
 ) -> Option<(Object, Option<unknown::UnknownCharacters>)> {
+    let four = target.part() == Part::Four;
     let own = restated(document, id, used, unread, target, as_read);
-    let (own, left_out) = match own {
-        Some((stream, left_out)) if left_out.is_empty() => return Some((stream, None)),
-        Some((stream, left_out)) => (Some(stream), left_out),
-        None => (None, BTreeSet::new()),
+    let own = match own {
+        Some(own) if own.left_out.is_empty() => return Some((own.stream, None)),
+        own => own.filter(|_| four),
     };
-    let own = own.filter(|_| target.part() == Part::Four);
     let read = used.and_then(|used| unknown::map_of_every_code(document, used, target));
-    match (own, read) {
-        (Some(own), Some(read)) if left_out.is_disjoint(&read.named) => Some((own, None)),
-        (_, Some(read)) => Some((read.stream, read.unknown)),
-        (own, None) => own.map(|own| (own, None)),
-    }
+    let (stream, map, left) = match (own, read) {
+        (Some(own), Some(read)) if own.left_out.is_disjoint(&read.named) => {
+            (own.stream, own.map, None)
+        }
+        (_, Some(read)) => (read.stream, read.map, read.unknown),
+        (Some(own), None) => (own.stream, own.map, None),
+        (None, None) => return None,
+    };
+    let left =
+        left.or_else(|| unknown::left_without(document, used.filter(|_| four)?, target, &map));
+    Some((stream, left))
+}
+
+/// The font's own `/ToUnicode` written again.
+struct Own {
+    /// The stream.
+    stream: Object,
+    /// What it reads as, with the map it is based on.
+    map: ToUnicode,
+    /// The codes the pages show that it states no character for.
+    left_out: BTreeSet<u32>,
 }
 
 /// The font's own `/ToUnicode` `CMap` without its placeholder values, and the codes the pages show
@@ -290,7 +350,7 @@ fn restated(
     may_be_shown: bool,
     target: Target,
     as_read: bool,
-) -> Option<(Object, BTreeSet<u32>)> {
+) -> Option<Own> {
     let Object::Stream(stream) = document.get_key_of(id, "ToUnicode")? else {
         return None;
     };
@@ -331,17 +391,16 @@ fn restated(
         }
     }
     let restated = restated.ok()?;
+    let map = ToUnicode::parse_on(&restated.data, read.base().filter(|_| !whole).cloned());
     let left_out = match shown {
         Some(Some(shown)) => {
             // A code the producer's map said nothing of has no more of a character by it than one
             // whose placeholder went (ADR 10220).
-            let written =
-                ToUnicode::parse_on(&restated.data, read.base().filter(|_| !whole).cloned());
             // A map past the depth this reader follows is still named, and may state the code (ADR
             // 10174): its silence is not known.
             let a_map_unread = read.unread_map() == Some(MapUnread::PastTheDepth);
             let lacks = |code: &u32| {
-                restated.unmapped.contains(code) || !(written.states(*code) || a_map_unread)
+                restated.unmapped.contains(code) || !(map.states(*code) || a_map_unread)
             };
             shown.into_iter().filter(lacks).collect()
         }
@@ -364,7 +423,11 @@ fn restated(
             dict.insert(Name::new(b"UseCMap".as_slice()), base);
         }
     }
-    Some((stream_object_with(dict, restated.data), left_out))
+    Some(Own {
+        stream: stream_object_with(dict, restated.data),
+        map,
+        left_out,
+    })
 }
 
 /// The codes the pages show in `used`; `None` where the font does not load, which leaves its

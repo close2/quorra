@@ -6706,6 +6706,28 @@ fn a_map_written_again_for_a_placeholder_says_that_its_unread_base_went() {
     }
 }
 
+/// A map whose own data did not decode is based on nothing, so what the archive is without is the
+/// rest of that map, and the report does not speak of a base (ADR 10280). `B.sc` is no name of the
+/// standard Latin set, so section 6.2.11.7.2 asks a map of the font.
+#[test]
+fn a_map_whose_own_data_did_not_decode_is_not_said_to_have_lost_a_base() {
+    let undecodable = stream("/Filter /FlateDecode /Length 4", b"junk");
+    let source = a_type_three_font_showing("(AB) Tj", "B.sc", vec![undecodable]);
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::DamagedDataAsDecoded);
+    let (report, output) = convert(&source, Target::Two(Level::U), authorised);
+    let output = written(&report, output);
+    let character = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        mapped(&output, &[0x41, 0x42]),
+        [character("A"), character("B")]
+    );
+    let said = conversion(&report).render();
+    assert!(said.contains("without what was not read of it"), "{said}");
+    assert!(said.contains("could not be decoded"), "{said}");
+    assert!(!said.contains("the map it was based on"), "{said}");
+}
+
 /// Adobe's published tables hold U+FFFD for a CID of no character (`Adobe-CNS1-UCS2`, 0x7C) and
 /// `Adobe-KR-UCS2` U+0000 (0x2DB8), so a collection's answer is asked what every source's is (ADR
 /// 10098). Where the program names the glyph, its character is written; where nothing does, the code
@@ -21639,6 +21661,8 @@ mod the_picture_is_always_had;
 mod an_answer_at_its_own_site;
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;
+#[path = "archive/maps_written_again.rs"]
+mod maps_written_again;
 #[path = "archive/marks_kept_as_shown.rs"]
 mod marks_kept_as_shown;
 

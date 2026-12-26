@@ -424,6 +424,10 @@ pub enum Loss {
     /// The page is unchanged. What is lost is the level's promise for those codes: the clause's
     /// note asks for "useful values and not simply placeholders", and U+FFFD says that nobody
     /// knows the character (ADR 10021).
+    ///
+    /// ISO 19005-4 section 6.2.10.7 asks no character of a code, and one the file states none for is
+    /// left out there and loses nothing. The loss is asked at part 4 where this reader counted on to a
+    /// character past the last code a range defines and the map written cannot (ADR 10279).
     UnknownCharacter,
     /// ISO 32000-2 §9.6.2.1's Table 109, ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section
     /// 6.2.10.4.1: a simple font outside the standard 14 that states neither a descriptor nor
@@ -1125,7 +1129,9 @@ impl Loss {
                  searching, copying and reading aloud meet U+FFFD where the text has the others. \
                  The report names each font, how many of its codes these are, and whether this \
                  reader read the font's own map whole. PDF/A-2b asks \
-                 nothing of text extraction and needs no such map"
+                 nothing of text extraction and needs no such map. At PDF/A-4, which asks no \
+                 character of a code, such a code is left out of the map instead, and is counted \
+                 here only where this reader had read a character for it in the source"
             }
             Self::LayoutFromThisViewer => {
                 "a simple font outside the fourteen standard fonts that states no Widths, which \

@@ -2456,6 +2456,10 @@ rewrite
   4. **One private-use character for each code**: equal codes stay equal; it means nothing outside the file. Not built.
   5. **A table the operator supplies**: everything, where somebody knows the characters. Not built.
   6. **This viewer's guess**: it reads afterwards as the producer's word (ADR 10001). Refused.
+- **At part 4, codes past the last one a range defines** (§9.10.3), for which this reader counts on (ADR 10218): the map
+  written again keeps the range to the producer's own end, so they read as before (ADR 10278). Where no defined code is left to
+  begin from, the character is the loss `unknown-character` there too, said in the report, on the statement page and in the
+  file's history (ADR 10279).
 - **By target** — 2b states no Unicode rule.
 - **From a configuration** — nothing: the removal states nothing about any character.
 - **Witnesses** — 26 of the 32 pdf.js documents part 4 refused on it convert, page 1 within one

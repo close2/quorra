@@ -482,7 +482,8 @@ pub(super) struct Prepared {
     /// Whether the file's history can name each halftone whose `HalftoneName` goes
     /// (`doc/adr/2693`).
     pub(super) halftone_names_recorded: Result<(), Because>,
-    /// The rewrites of [`named_rewrites::NAMED_HERE`] whose entry the file's history names, and
+    /// The rewrites of [`named_rewrites::NAMED_HERE`], and the few prepared beside them, whose
+    /// entry the file's history names, and
     /// whether it can (ADR 9278). One that stands without its entry is in
     /// [`Self::absent_from_the_history`] instead where the packet takes none.
     pub(super) named_rewrites: (BTreeSet<Rewrite>, Result<(), Because>),
@@ -3018,6 +3019,32 @@ impl Prepared {
             let removed = Rewrite::UnshownProgramRemoved;
             (removed, format!("{}: {entry}", removed.describe()))
         }));
+        // The fonts are the validator's own findings rather than a walk of this converter's:
+        // the clause has four exemptions and reading them belongs to `pdf_archive`, so the set of
+        // fonts that need a CMap is the set it named, every one of them.
+        let to_unicode = asked(wanted(Rewrite::ToUnicode), || {
+            unicode_fonts(input)
+                .map_err(Because::NotBuiltYet)
+                .and_then(|fonts| {
+                    to_unicode::derive(
+                        document,
+                        &constructed,
+                        &fonts,
+                        plan.target,
+                        wanted(Rewrite::FontMapsAsRead),
+                        &mut spare,
+                    )
+                })
+        });
+        // Here and not beside the other font work below, because the history names what the maps of
+        // a part 4 archive leave out (ADR 10279).
+        named_rewrites.extend(
+            to_unicode
+                .as_ref()
+                .ok()
+                .and_then(DerivedMaps::history)
+                .map(|entry| (Rewrite::ToUnicode, entry)),
+        );
         let named_rewrite_history: Vec<String> = named_rewrites
             .iter()
             .map(|(_, entry)| entry.clone())
@@ -3248,7 +3275,9 @@ impl Prepared {
         if !recorded_it {
             absent_from_the_history = named_rewrites
                 .extract_if(.., |rewrite| match rewrite {
-                    Rewrite::UnshownProgramRemoved | Rewrite::DestinationProfileReplaced => true,
+                    Rewrite::UnshownProgramRemoved
+                    | Rewrite::DestinationProfileReplaced
+                    | Rewrite::ToUnicode => true,
                     Rewrite::CatalogLanguageRestated | Rewrite::MarkedLanguagesRestated => {
                         languages
                             .as_ref()
@@ -3436,23 +3465,6 @@ impl Prepared {
             Some(_) if !recorded_it => Err(Because::NotBuiltYet(NO_PLACE_TO_RECORD_HEADER)),
             history => Ok(history),
         };
-        // The fonts are the validator's own findings rather than a walk of this converter's:
-        // the clause has four exemptions and reading them belongs to `pdf_archive`, so the set of
-        // fonts that need a CMap is the set it named, every one of them.
-        let to_unicode = asked(wanted(Rewrite::ToUnicode), || {
-            unicode_fonts(input)
-                .map_err(Because::NotBuiltYet)
-                .and_then(|fonts| {
-                    to_unicode::derive(
-                        document,
-                        &constructed,
-                        &fonts,
-                        plan.target,
-                        wanted(Rewrite::FontMapsAsRead),
-                        &mut spare,
-                    )
-                })
-        });
         // **Prepared after the removal and from it**, for the reason the composed pages are:
         // section 6.3.3's population is the annotations the *output* holds, and section 6.3.1's
         // removal is what says which of the source's those are (ADR 1105).

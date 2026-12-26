@@ -26,7 +26,7 @@
 //! `CMap`". So
 //! a map carries an optional base, consulted after its own mappings and never before them.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::{Lexer, Token};
 
@@ -256,15 +256,37 @@ impl Span {
 ///
 /// §9.10.3 calls the result of mapping them "undefined", so the map states nothing about them and
 /// every question about what it *states* passes them over (ADR 8799). What the producer meant is
-/// still plain: a range `<2338> <23FC> <B204>` over Hangul counts on past U+B2FF. A reader of text
+/// still plain: a range `<251E> <25C6> <B2C8>` over Hangul counts on past U+B2FF. A reader of text
 /// may take that as its own choice where nothing else names the code ([`ToUnicode::append_carried`],
 /// ADR 10218).
 #[derive(Debug, Clone)]
 struct Carried {
     /// The codes, and the character the count reaches at the first of them.
     span: Span,
+    /// The last code the entry defines, which the count goes on from.
+    from: u32,
+    /// The entry's place among the map's entries with such codes.
+    place: usize,
     /// What a destination of several characters holds before the one that is counted up.
     before: Box<str>,
+}
+
+/// The count of one `beginbfrange` entry past the last code §9.10.3 defines of it, in the words a map
+/// written again says it with: a `beginbfrange` of `from`, `high` and `text`.
+///
+/// The last byte of `text` is 255. Such an entry therefore defines `from` alone, as the producer's
+/// entry did, leaves every code after it undefined, as that entry did, and gives a reader that may
+/// choose the same count to go on with (ADR 10278).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Count {
+    /// The last code the entry defines.
+    pub from: u32,
+    /// The last code the count is asked for.
+    pub high: u32,
+    /// How many bytes the entry's codes were written in.
+    pub length: u8,
+    /// What the entry gives `from`.
+    pub text: String,
 }
 
 /// Maps character codes to the text they represent.
@@ -545,6 +567,8 @@ impl ToUnicode {
                             .saturating_add(run.low.saturating_sub(carried.span.low)),
                         length,
                     },
+                    from: carried.from,
+                    place: carried.place,
                     before: carried.before.clone(),
                 })
             }));
@@ -575,6 +599,8 @@ impl ToUnicode {
                 first: first.saturating_add(from.saturating_sub(low)),
                 length,
             },
+            from: defined,
+            place: self.carried.len(),
             before: before.into(),
         });
     }
@@ -934,7 +960,7 @@ impl ToUnicode {
     /// [`Self::mappings`] pass such a code over, and nothing may write the answer down as the
     /// file's. It is for the caller that has asked every method of §9.10.2 and may choose
     /// (ADR 10218).
-    fn carried(&self, code: SourceCode) -> Option<(&str, char)> {
+    fn carried(&self, code: SourceCode) -> Option<(&Carried, char)> {
         let exact = code
             .length
             .filter(|length| self.lengths & (1 << length) != 0);
@@ -954,19 +980,108 @@ impl ToUnicode {
                     .first
                     .checked_add(code.value.saturating_sub(carried.span.low))
                     .and_then(char::from_u32)
-                    .map(|character| (&*carried.before, character))
+                    .map(|character| (carried, character))
             })
             .or_else(|| self.base.as_ref()?.carried(code))
+    }
+
+    /// The counts that go on past what §9.10.3 defines, this map's own before its base's, each in the
+    /// order the file states them: written in that order after every mapping, they answer
+    /// [`Self::append_carried`] as this map does. A count whose every code an earlier one holds is
+    /// left out.
+    #[must_use]
+    pub fn counts(&self) -> Vec<Count> {
+        let mut out = Vec::new();
+        let mut part = Some(self);
+        while let Some(map) = part {
+            let mut by_place: BTreeMap<usize, Count> = BTreeMap::new();
+            for carried in &map.carried {
+                let span = &carried.span;
+                let Some(character) = span
+                    .first
+                    .checked_sub(span.low.saturating_sub(carried.from))
+                    .and_then(char::from_u32)
+                else {
+                    continue;
+                };
+                let count = by_place.entry(carried.place).or_insert_with(|| Count {
+                    from: carried.from,
+                    high: span.high,
+                    length: span.length,
+                    text: format!("{}{character}", carried.before),
+                });
+                count.high = count.high.max(span.high);
+            }
+            out.extend(by_place.into_values());
+            part = map.base();
+        }
+        out
+    }
+
+    /// Where the counts of this map that `other` does not give begin: for each code
+    /// [`Self::append_carried`] answers and `other`'s answers differently or not at all, the code the
+    /// count goes on from ([`Count::from`]).
+    ///
+    /// Exact however many codes the counts hold. Between two codes at which a count of either map
+    /// begins, ends or passes into or out of the surrogates, both answers go up by one with the code,
+    /// so the first code of each such stretch is asked and no other. It is asked by value, and by
+    /// each length both maps write codes in.
+    #[must_use]
+    pub fn counts_not_in(&self, other: &Self) -> BTreeSet<u32> {
+        let mut stretches = BTreeSet::new();
+        let mut written = [0_u8; 2];
+        for (map, written) in [self, other].into_iter().zip(&mut written) {
+            let mut part = Some(map);
+            while let Some(map) = part {
+                *written |= map.lengths;
+                for Carried { span, .. } in &map.carried {
+                    stretches.insert(span.low);
+                    stretches.extend(span.high.checked_add(1));
+                    // The surrogates are no scalar values, nor is anything past U+10FFFF.
+                    for bound in [0xD800, 0xE000, 0x0011_0000_u32] {
+                        let at = bound
+                            .checked_sub(span.first)
+                            .and_then(|further| span.low.checked_add(further));
+                        stretches.extend(at.filter(|at| *at <= span.high));
+                    }
+                }
+                part = map.base();
+            }
+        }
+        let [own, others] = written;
+        let lengths: Vec<Option<u8>> = std::iter::once(None)
+            .chain(
+                CODE_LENGTHS
+                    .filter(|length| own & others & (1 << length) != 0)
+                    .map(Some),
+            )
+            .collect();
+        let mut out = BTreeSet::new();
+        for value in stretches {
+            for &length in &lengths {
+                let code = SourceCode { value, length };
+                let Some((carried, character)) = self.carried(code) else {
+                    continue;
+                };
+                let alike = other.carried(code).is_some_and(|(theirs, reached)| {
+                    theirs.before == carried.before && reached == character
+                });
+                if !alike {
+                    out.insert(carried.from);
+                }
+            }
+        }
+        out
     }
 
     /// Appends the text a range counts on to for a code past its destination's last byte 255,
     /// reporting whether one does: a reader's choice, never what the map states. ISO 32000-2
     /// §9.10.3 calls the result undefined and §9.10.2 lets a processor choose (ADR 10218).
     pub fn append_carried(&self, code: impl Into<SourceCode>, out: &mut String) -> bool {
-        let Some((before, character)) = self.carried(code.into()) else {
+        let Some((carried, character)) = self.carried(code.into()) else {
             return false;
         };
-        out.push_str(before);
+        out.push_str(&carried.before);
         out.push(character);
         true
     }
@@ -976,7 +1091,7 @@ impl ToUnicode {
     #[must_use]
     pub fn carried_char(&self, code: impl Into<SourceCode>) -> Option<char> {
         self.carried(code.into())
-            .filter(|(before, _)| before.is_empty())
+            .filter(|(carried, _)| carried.before.is_empty())
             .map(|(_, character)| character)
     }
 
@@ -1720,6 +1835,80 @@ mod code_length_tests {
         let based = ToUnicode::parse_on(b"1 beginbfchar <0001> <0041> endbfchar", Some(map));
         assert_eq!(based.carried_char(sized(0x400, 2)), Some('\u{12F0}'));
         assert!(!based.states(sized(0x400, 2)));
+    }
+
+    /// The counts of `map` written after its mappings, as a map of its own.
+    fn counted_again(map: &ToUnicode) -> ToUnicode {
+        use std::fmt::Write as _;
+        let mut lines = String::new();
+        for count in map.counts() {
+            let digits = usize::from(count.length) * 2;
+            let _ = write!(
+                lines,
+                "<{:0digits$X}> <{:0digits$X}> <",
+                count.from, count.high
+            );
+            for unit in count.text.encode_utf16() {
+                let _ = write!(lines, "{unit:04X}");
+            }
+            lines.push_str(">\n");
+        }
+        ToUnicode::parse(format!("1 beginbfrange\n{lines}endbfrange").as_bytes())
+    }
+
+    /// ADR 10278: the counts written as entries of their own define the one code each goes on from,
+    /// as the producer's entry defined it, and count as the producer's did: ranges that overlap, a
+    /// base's, one to a sequence, one through the surrogates, and codes of one to four bytes.
+    #[test]
+    fn the_counts_written_again_count_alike_and_define_nothing_more() {
+        let overlapping = "3 beginbfrange <0300> <0410> <11F0> <0100> <0210> <22F0> <0200> <0310> \
+                           <33F0> endbfrange";
+        for (own, base) in [
+            (overlapping, None),
+            (
+                "1 beginbfrange <0200> <0500> <41F0> endbfrange",
+                Some(overlapping),
+            ),
+            ("1 beginbfrange <01> <FF> <006600F0> endbfrange", None),
+            ("1 beginbfrange <0000> <FFFF> <0001> endbfrange", None),
+            ("1 beginbfrange <000000> <FFFFFF> <0001> endbfrange", None),
+            (
+                "1 beginbfrange <00000000> <FFFFFFFF> <D835DC00> endbfrange",
+                None,
+            ),
+        ] {
+            let base = base.map(|base: &str| ToUnicode::parse(base.as_bytes()));
+            let map = ToUnicode::parse_on(own.as_bytes(), base);
+            let again = counted_again(&map);
+            assert!(!map.counts().is_empty(), "{own}");
+            assert!(map.counts_not_in(&again).is_empty(), "{own}");
+            assert!(again.counts_not_in(&map).is_empty(), "{own}");
+            for count in map.counts() {
+                assert_eq!(text(&again, count.from), text(&map, count.from), "{own}");
+                assert!(
+                    !again.states(count.from + 1) || map.states(count.from + 1),
+                    "{own}"
+                );
+            }
+        }
+    }
+
+    /// A count that ends sooner, starts elsewhere or is not there is told by the code it goes on from.
+    #[test]
+    fn a_count_another_map_does_not_give_is_told_by_where_it_begins() {
+        let map = ToUnicode::parse(b"1 beginbfrange <0001> <FFFF> <0001> endbfrange");
+        for (other, lost, gained) in [
+            ("<0001> <FFFF> <0001>", &[][..], &[][..]),
+            ("<0001> <00FF> <0001>", &[0xFF], &[]),
+            ("<0001> <FFFE> <0001>", &[0xFF], &[]),
+            ("<0001> <FFFF> <0002>", &[0xFF], &[0xFE]),
+        ] {
+            let other = ToUnicode::parse(format!("1 beginbfrange {other} endbfrange").as_bytes());
+            let told: Vec<u32> = map.counts_not_in(&other).into_iter().collect();
+            assert_eq!(told, lost);
+            let told: Vec<u32> = other.counts_not_in(&map).into_iter().collect();
+            assert_eq!(told, gained);
+        }
     }
 }
 

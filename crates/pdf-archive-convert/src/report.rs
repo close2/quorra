@@ -1612,8 +1612,8 @@ pub struct Conversion {
     /// that default honest — a reader of the output can see which of its typefaces are the
     /// producer's and which are this program's.
     pub substituted: Vec<SubstitutedFont>,
-    /// The fonts whose `/ToUnicode` map holds U+FFFD, for codes no character was found for
-    /// ([`crate::Loss::UnknownCharacter`]).
+    /// The fonts whose `/ToUnicode` map holds U+FFFD for codes no character was found for, or at part
+    /// 4 leaves out codes this reader read a character for ([`crate::Loss::UnknownCharacter`]).
     pub unknown_characters: Vec<crate::UnknownCharacters>,
     /// The envelope written in place of an archive, where the document could not be opened: this
     /// report is then the envelope's, and the document needs a person.
@@ -3172,8 +3172,13 @@ impl Conversion {
         if !self.unknown_characters.is_empty() {
             let _ = writeln!(
                 out,
-                "  {} font(s) show codes no character was found for, each mapped to U+FFFD:",
-                self.unknown_characters.len()
+                "  {} font(s) show codes no character was found for, each {}:",
+                self.unknown_characters.len(),
+                if self.unknown_characters.iter().any(|font| font.left_out) {
+                    "left out of the map written"
+                } else {
+                    "mapped to U+FFFD"
+                }
             );
             for font in &self.unknown_characters {
                 let _ = writeln!(out, "    {}", font.describe());
@@ -3671,6 +3676,7 @@ fn unknown_characters_to_json(font: &crate::UnknownCharacters) -> Value {
         ("font".to_owned(), Value::text(&font.font)),
         ("unknown".to_owned(), count(font.unknown)),
         ("codes".to_owned(), count(font.codes)),
+        ("left_out".to_owned(), Value::Bool(font.left_out)),
         (
             "map_cut_by".to_owned(),
             font.map_cut_by.map_or(Value::Null, Value::text),

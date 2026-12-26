@@ -1,5 +1,8 @@
 # 10218 — A range counts on past 255 for a reader that may choose
 
+> **Amended by ADR 10278**: a map written again keeps the count. The example range below, `<2338> <23FC> <B204>`, ends at U+B2C8 and passes
+> no bound; `<251E> <25C6> <B2C8>`, from `bug1627427_reduced.pdf`, passes U+B2FF.
+
 Status: accepted, 2026-12-25. Context: ISO 32000-2 §9.10.2 and §9.10.3; ADRs 8799, 10001, 10098; `doc/questions/A2586`.
 Amends ADR 8799 for text extraction. Code: `crates/pdf-font/src/tounicode.rs`, `loading/codes.rs`, `loading/substitution.rs`,
 `crates/pdf-model/src/type3.rs`. Tests: `crates/pdf-model/tests/text_ranges_past_255.rs`.

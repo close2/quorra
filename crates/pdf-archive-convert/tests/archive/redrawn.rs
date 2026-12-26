@@ -325,6 +325,29 @@ fn a_code_no_character_is_known_for_is_carried_at_level_b_and_not_at_level_u() {
     assert!(output.is_none(), "no character is invented");
 }
 
+/// A code past the last one a range of the producer's map defines (ISO 32000-2 §9.10.3) keeps the
+/// character this reader counts on to when its font is drawn again (ADR 10278).
+#[test]
+fn a_code_a_range_counts_on_to_is_read_alike_from_the_font_drawn_again() {
+    for target in [TWO_B, FOUR] {
+        let source = a_page(
+            target,
+            Font::Object,
+            "Identity-H",
+            "/DW 1000 /W [1 [667 900 667 365]]",
+            "2 beginbfrange\n<0001> <0002> <0041>\n<0003> <0004> <AEFF>\nendbfrange",
+            // CID 4 reaches glyph 0, which names nothing.
+            "<0001000200030004>",
+        );
+        assert_eq!(interpreted(&source).1, "AB\u{AEFF}\u{AF00}");
+        let (report, output) = convert(&source, target, redrawing());
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        the_same_page(&source, &output);
+    }
+}
+
 /// The producer's program is kept wherever the rest of the conversion can keep it: of two fonts
 /// one verdict row names, only the one no rewrite restates is redrawn.
 #[test]

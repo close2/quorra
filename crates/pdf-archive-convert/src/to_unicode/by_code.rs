@@ -7,9 +7,10 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use pdf_font::Code;
+use pdf_font::tounicode::{Count, SourceCode, ToUnicode};
 
 use super::super::fonts::embedded_cmap::RANGES_PER_BLOCK;
-use super::{BFCHAR_LIMIT, utf16be};
+use super::{BFCHAR_LIMIT, UNUSABLE, utf16be};
 
 /// How many bytes the codes beginning with each byte take: what makes a codespace of ranges that
 /// splits every shown string as the source's did.
@@ -87,10 +88,90 @@ pub(in super::super) fn codespace_text(out: &mut String, lengths: &BTreeMap<u8, 
     }
 }
 
-/// The `/ToUnicode` `CMap` stating each code's characters (§9.10.3).
+/// What a map over the codes shown takes from `producer` so that a reader counts on for `unnamed`, the
+/// codes no source names, as it does by the producer's own (ADRs 10218, 10278): each range that counts
+/// to one of them, from the last code §9.10.3 defines of it to the last of them. `lengths`, the
+/// codespace's, gains the first bytes these ranges need.
+///
+/// Such a range states its own first code. So one is taken only where the producer's map gives that
+/// code this value, and a usable one, and where the codespace has room for it. A code left without is
+/// for the caller to say ([`super::unknown::left_without`]).
+pub(in super::super) fn counts_for(
+    producer: &ToUnicode,
+    unnamed: impl IntoIterator<Item = Code>,
+    lengths: &mut BTreeMap<u8, u8>,
+) -> Vec<Count> {
+    let counted: Vec<(Code, String)> = unnamed
+        .into_iter()
+        .filter_map(|code| {
+            let mut text = String::new();
+            producer
+                .append_carried(code, &mut text)
+                .then_some((code, text))
+        })
+        .collect();
+    if counted.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for mut count in producer.counts() {
+        // Asked by what it gives the code and not by the length it is written in: a producer who
+        // wrote a simple font's codes in two bytes is read by value (ADR 2972).
+        let held = counted
+            .iter()
+            .filter(|(code, text)| gives(&count, *code, text));
+        let Some(last) = held.map(|(code, _)| *code).max_by_key(|code| code.value()) else {
+            continue;
+        };
+        count.length = last.length();
+        let mut stated = String::new();
+        let from = SourceCode {
+            value: count.from,
+            length: Some(count.length),
+        };
+        if !producer.append(from, &mut stated) || stated != count.text || stated.contains(UNUSABLE)
+        {
+            continue;
+        }
+        count.high = last.value();
+        let first = |code: u32| {
+            let shift = u32::from(count.length.saturating_sub(1)).saturating_mul(8);
+            u8::try_from(code >> shift).unwrap_or(u8::MAX)
+        };
+        let needed = first(count.from)..=first(count.high);
+        if needed
+            .clone()
+            .any(|byte| lengths.get(&byte).is_some_and(|of| *of != count.length))
+        {
+            continue;
+        }
+        lengths.extend(needed.map(|byte| (byte, count.length)));
+        out.push(count);
+    }
+    out
+}
+
+/// Whether `count` reaches `text` at `code`.
+fn gives(count: &Count, code: Code, text: &str) -> bool {
+    let Some((at, begins)) = count.text.char_indices().next_back() else {
+        return false;
+    };
+    (count.from..=count.high).contains(&code.value())
+        && u32::from(begins)
+            .checked_add(code.value().saturating_sub(count.from))
+            .and_then(char::from_u32)
+            .is_some_and(|reached| {
+                text.strip_prefix(count.text.get(..at).unwrap_or_default())
+                    .is_some_and(|rest| rest.chars().eq([reached]))
+            })
+}
+
+/// The `/ToUnicode` `CMap` stating each code's characters (§9.10.3), and then `counts`
+/// ([`counts_for`]).
 pub(in super::super) fn to_unicode_text<'a>(
     lengths: &BTreeMap<u8, u8>,
     named: impl IntoIterator<Item = (Code, &'a str)>,
+    counts: &[Count],
 ) -> String {
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n\
@@ -105,6 +186,20 @@ pub(in super::super) fn to_unicode_text<'a>(
             let _ = writeln!(out, "{} <{}>", spelling(*code), utf16be(text));
         }
         out.push_str("endbfchar\n");
+    }
+    for block in counts.chunks(BFCHAR_LIMIT) {
+        let _ = writeln!(out, "{} beginbfrange", block.len());
+        for count in block {
+            let digits = usize::from(count.length).saturating_mul(2);
+            let _ = writeln!(
+                out,
+                "<{:0digits$X}> <{:0digits$X}> <{}>",
+                count.from,
+                count.high,
+                utf16be(&count.text)
+            );
+        }
+        out.push_str("endbfrange\n");
     }
     out.push_str("endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n");
     out

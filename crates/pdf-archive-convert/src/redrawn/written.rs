@@ -33,7 +33,7 @@ use super::super::fonts::{base_font, program_stream};
 use super::super::prepare::Spare;
 use super::super::shown_fonts::distinct_codes;
 use super::super::to_unicode::by_code::{
-    codespace_text, lengths_by_first_byte, spelling, to_unicode_text,
+    codespace_text, counts_for, lengths_by_first_byte, spelling, to_unicode_text,
 };
 use super::super::to_unicode::{UNUSABLE, stream_object};
 
@@ -249,19 +249,8 @@ pub(super) fn written(
         key("DescendantFonts"),
         Object::Array(vec![Object::Reference(descendant)].into()),
     );
-    if characters > 0 {
-        objects.insert(
-            to_unicode,
-            stream_object(
-                to_unicode_text(
-                    &lengths,
-                    shown
-                        .iter()
-                        .filter_map(|shown| Some((shown.code, shown.text.as_deref()?))),
-                )
-                .into_bytes(),
-            ),
-        );
+    if let Some(map) = map_of(document, used, &shown, lengths) {
+        objects.insert(to_unicode, map);
         dict.insert(key("ToUnicode"), Object::Reference(to_unicode));
     }
     objects.insert(id, Object::Dictionary(dict));
@@ -275,6 +264,32 @@ pub(super) fn written(
         unshaped: shown.iter().filter(|shown| shown.unshaped).count(),
         bytes,
     })
+}
+
+/// The `/ToUnicode` of the font drawn again, over the codespace `lengths`: the characters of `shown`,
+/// and what the producer's map lets a reader count on to, because the program that map stood beside
+/// goes (ADR 10278). `None` where there is neither.
+fn map_of(
+    document: &Document,
+    used: &SelectedFont,
+    shown: &[Shown],
+    mut lengths: BTreeMap<u8, u8>,
+) -> Option<Object> {
+    let unnamed = shown.iter().filter(|shown| shown.text.is_none());
+    let counts = counts_for(
+        &pdf_font::to_unicode(document, &used.dict),
+        unnamed.map(|shown| shown.code),
+        &mut lengths,
+    );
+    let named: Vec<(Code, &str)> = shown
+        .iter()
+        .filter_map(|shown| Some((shown.code, shown.text.as_deref()?)))
+        .collect();
+    if named.is_empty() && counts.is_empty() {
+        return None;
+    }
+    let program = to_unicode_text(&lengths, named, &counts);
+    Some(stream_object(program.into_bytes()))
 }
 
 /// Every code `used` shows, in the order of its length and value, as `font` drew it.

@@ -1,10 +1,10 @@
 //! A `/ToUnicode` range that counts past the last byte 255 of its destination, read back from a
 //! page (ISO 32000-2 §9.10.3, §9.10.2; ADR 10218).
 //!
-//! Producers of Korean documents write such ranges: `<2338> <23FC> <B204>` in a subset of Gulim.
-//! The words a reader of the file searches for lie on both sides of the bound. The fixtures here
-//! have the shape of two corpus files whose words this tree once lost, `bug1627427_reduced.pdf`
-//! and `PDFBOX-5350`, and stand in the ordinary suite because the corpora do not.
+//! Producers of Korean documents write such ranges, `<251E> <25C6> <B2C8>` in
+//! `bug1627427_reduced.pdf` for one, which passes U+B2FF. The words a reader of the file searches
+//! for lie on both sides of the bound. The fixtures here have the shape of two corpus files, that
+//! one and `PDFBOX-5350`, and stand in the ordinary suite because the corpora do not.
 #![expect(
     clippy::expect_used,
     reason = "a fixture that does not build or open fails its test"

@@ -15,6 +15,11 @@
 //! on another through `/UseCMap` is written as one map holding both, the reader's own statement
 //! of the pair (Table 118), and the entry is not carried.
 //!
+//! **A range's count past what §9.10.3 defines of it is part of the reading** (ADR 10278). The clause
+//! leaves those codes undefined and a reader may count on for them (ADR 10218), from the entry. The
+//! map written holds the entry's last defined code as the start of an entry with the producer's own end,
+//! which leaves the same codes undefined and the same count to go on with.
+//!
 //! **Proved before written.** The map written is read back by the same reader, and must be read
 //! whole — not damaged, not cut by a bound — and must answer every code exactly as the producer's
 //! map answered it, asked by value alone and at each of the four widths: the same text for every
@@ -24,7 +29,7 @@
 use core::fmt::Write as _;
 use std::collections::BTreeSet;
 
-use pdf_font::tounicode::{Mapping, SourceCode, ToUnicode};
+use pdf_font::tounicode::{Count, Mapping, SourceCode, ToUnicode};
 use pdf_syntax::object::{Dictionary, Name, Object, Stream};
 use pdf_syntax::serialize::flate_encode;
 use pdf_syntax::{Lexer, Token};
@@ -59,6 +64,8 @@ pub(super) struct Written {
     pub(super) dropped: Vec<Box<str>>,
     /// How many entries were dropped, those `dropped` names and those past its bound.
     pub(super) dropped_count: usize,
+    /// Whether a range that counts past what the clause defines of it counts no further here than that.
+    pub(super) a_count_ends: bool,
 }
 
 /// `read` — the reader's reading of the `/ToUnicode` stream `stream`, whose decoded data is
@@ -75,7 +82,7 @@ pub(super) fn written(
     read: &ToUnicode,
     based_on: Option<Object>,
 ) -> Result<Written, &'static str> {
-    let program = program_as_read(data, read)?;
+    let (program, a_count_ends) = program_as_read(data, read)?;
     let mut dict = stream.dict.clone();
     // The entries that describe the old bytes' encoding, and the base the new map now holds.
     for entry in ["Filter", "DecodeParms", "Length", "DL", "UseCMap"] {
@@ -88,22 +95,38 @@ pub(super) fn written(
         stream: stream_object(dict, program),
         dropped: read.unread().to_vec(),
         dropped_count: read.unread_count(),
+        a_count_ends,
     })
 }
 
 /// The `CMap` program [`written`] puts in its stream, before compression: `data` read as `read`,
-/// written again and proved.
+/// written again and proved, and whether a count of the producer's ends in it: where the counts would
+/// not be read back as they were, the map is written without them, which states no less.
 ///
 /// # Errors
 ///
 /// [`NOT_WRITTEN`] where a bound cut the reading, or the rewrite is not proved.
-pub(super) fn program_as_read(data: &[u8], read: &ToUnicode) -> Result<Vec<u8>, &'static str> {
+pub(super) fn program_as_read(
+    data: &[u8],
+    read: &ToUnicode,
+) -> Result<(Vec<u8>, bool), &'static str> {
     if read.truncated().is_some() {
         return Err(NOT_WRITTEN);
     }
-    let program = program(&codespace(data, read), read).ok_or(NOT_WRITTEN)?;
+    let codespace = codespace(data, read);
+    let counts = read.counts();
+    if !counts.is_empty() {
+        let counting = program(&codespace, read, &counts).ok_or(NOT_WRITTEN)?;
+        if let Ok(new) = prove(read, &counting)
+            && read.counts_not_in(&new).is_empty()
+            && new.counts_not_in(read).is_empty()
+        {
+            return Ok((counting, false));
+        }
+    }
+    let program = program(&codespace, read, &[]).ok_or(NOT_WRITTEN)?;
     prove(read, &program)?;
-    Ok(program)
+    Ok((program, !counts.is_empty()))
 }
 
 /// The codespace ranges to write: the producer's that read, or each width the map uses whole.
@@ -155,9 +178,13 @@ fn codespace(data: &[u8], read: &ToUnicode) -> Vec<(Vec<u8>, Vec<u8>)> {
     ranges
 }
 
-/// The `CMap` program: §9.10.3's EXAMPLE 2's frame around `codespace` and the reading's entries,
-/// or `None` where a span starts at no scalar value.
-fn program(codespace: &[(Vec<u8>, Vec<u8>)], read: &ToUnicode) -> Option<Vec<u8>> {
+/// The `CMap` program: §9.10.3's EXAMPLE 2's frame around `codespace` and the reading's entries, with
+/// `counts` after them, or `None` where a span starts at no scalar value.
+fn program(
+    codespace: &[(Vec<u8>, Vec<u8>)],
+    read: &ToUnicode,
+    counts: &[Count],
+) -> Option<Vec<u8>> {
     let mut singles: Vec<String> = Vec::new();
     let mut spans: Vec<String> = Vec::new();
     // A code the map and its base both state is answered by the map's own (Table 118). The reader
@@ -194,6 +221,14 @@ fn program(codespace: &[(Vec<u8>, Vec<u8>)], read: &ToUnicode) -> Option<Vec<u8>
             }
         }
     }
+    spans.extend(counts.iter().map(|count| {
+        format!(
+            "{} {} <{}>",
+            code_hex(count.from, count.length),
+            code_hex(count.high, count.length),
+            utf16be(&count.text)
+        )
+    }));
     let mut out = String::from(
         "/CIDInit /ProcSet findresource begin\n\
          12 dict begin\n\
@@ -235,8 +270,9 @@ fn sections(out: &mut String, entries: &[String], keywords: (&str, &str)) {
     }
 }
 
-/// Proves `program` reads alike with `old`: whole, and every code answered as `old` answered it.
-fn prove(old: &ToUnicode, program: &[u8]) -> Result<(), &'static str> {
+/// Proves `program` reads alike with `old`: whole, and every code answered as `old` answered it. Its
+/// reading is handed back.
+fn prove(old: &ToUnicode, program: &[u8]) -> Result<ToUnicode, &'static str> {
     let new = ToUnicode::parse(program);
     if new.damaged() || new.truncated().is_some() {
         return Err(NOT_WRITTEN);
@@ -265,7 +301,7 @@ fn prove(old: &ToUnicode, program: &[u8]) -> Result<(), &'static str> {
             }
         }
     }
-    Ok(())
+    Ok(new)
 }
 
 /// The stream a program goes in, compressed where that is shorter.
@@ -331,7 +367,7 @@ mod tests {
 
     /// The program [`written`] puts in its stream, before compression.
     fn program_of(source: &[u8], read: &ToUnicode) -> Vec<u8> {
-        program(&codespace(source, read), read).expect("every span starts at a scalar")
+        program(&codespace(source, read), read, &[]).expect("every span starts at a scalar")
     }
 
     /// An unpaired surrogate's entry is dropped and named, and every other code — single, span
@@ -370,7 +406,7 @@ mod tests {
         let source = b"1 begincodespacerange <00> <FF> endcodespacerange\n\
             1 beginbfrange <41> <43> <0061> endbfrange";
         let read = ToUnicode::parse_on(source, Some(ToUnicode::parse(base)));
-        let program = program_as_read(source, &read).expect("the two are one map");
+        let (program, _) = program_as_read(source, &read).expect("the two are one map");
         let new = ToUnicode::parse(&program);
         let answer = |code: u32| {
             let mut out = String::new();
