@@ -1,0 +1,86 @@
+[
+ {
+  "id": "3340-C01",
+  "kind": "a loss unsaid",
+  "severity": "high",
+  "principle": "converter-principles: no loss unsaid, and the mitigation that keeps more is preferred; ISO 32000-2 §9.10.3: \"This ensures that the last byte of the string shall not be incremented past 255; otherwise, the result of mapping is undefined.\"; ADR 10220: a code left without a character \"is counted as any other is\"",
+  "summary": "At PDF/A-4 a map such as <0000> <FFFF> <0000>, an identity range over two-byte codes, is written again cut at code 0x00FF, and every shown code from 0x0100 up loses the character the window, a search and a copy read for it in the source. Nothing is said, in any profile, refuse-any-loss and no-data-loss included. The part 4 row judges every value a map states, shown or not, so code 0 alone (it maps to U+0000) has the map written again. `split_span` clamps the run's end to the producer's last-byte bound and writes <0001> <00FF> <0001>. In the source a code past the bound is undefined and this reader counts on to it (ADR 10218); in the archive the range has ended and there is nothing to count from. At part 4 `restated_or_read` takes the producer's map without the code and returns no `UnknownCharacters`, so the decision has no loss, the report no line, the history and the statement page nothing. Where the left-out code is named by another source, `read.stream` is used and a second code named by none is silent in the same way. Before the commit the split wrote <0001> <FEFE> <0001>, from which the same reader would have gone on counting.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/placeholders.rs:315-355 (split_span; the clamp is `let to = to.min(..)`); crates/pdf-archive-convert/src/to_unicode.rs:241-262 (restated_or_read), :331-352 (left_out); crates/pdf-archive-convert/src/to_unicode/unknown.rs:137 (placeholder and unknown only at Part::Two); the reader: crates/pdf-font/src/tounicode.rs (append_carried)",
+  "source": "Read at the lines given; not run. Refutation tried: `prove` does not refuse, since it compares stated characters and a counted-on one is not stated; `lacks` does put the shown codes in `left_out`, but part 4 then returns `(Some(own), None)`; no other row of part 4 asks after a shown code without a character, since ISO 19005-4 section 6.2.10.7 makes that a recommendation. A font program that names the glyph saves the code, so the loss falls on fonts whose program names nothing, the usual case of a CIDFontType2 under Identity-H. No corpus file was converted to count how often.",
+  "failing_test": "tests/archive.rs, target 4 and 4f: a Type0 font under Identity-H, its program naming no glyph, with the map <0000> <FFFF> <0000>, showing <00410101>. Expect the archive's page to read \"A\\u{101}\" as the source's does. It reads \"A\". Second case, <0000> <01FF> <FEF0>, whose hole U+FEFF is the last defined code: either the text is kept or the report names the font and the count.",
+  "change": "Keep the producer's own end on the tail piece where the piece begins inside the block the producer's range began in: code and last byte move together there, so the bound falls at the same code, what the clause leaves undefined stays undefined, and a reader can go on counting. Only where no such piece remains is a code really left out; then name the font and the number of codes at part 4 too, as the loss it is at part 2. `prove` gets the same question asked of `append_carried`.",
+  "fix_group": "F1-maps-written-again (owns crates/pdf-archive-convert/src/to_unicode.rs, to_unicode/placeholders.rs, to_unicode/unknown.rs; tests in tests/archive.rs)"
+ },
+ {
+  "id": "3340-C02",
+  "kind": "a mitigation not offered",
+  "severity": "medium",
+  "principle": "converter-principles: every mitigation is listed and the one that keeps more is preferred; ISO 32000-2 §9.10.2: \"If these methods fail to produce a Unicode value, there is no way to determine what the character code represents in which case a PDF processor may choose a character code of their choosing.\"",
+  "summary": "At Levels U and A a code past a range's bound is written as U+FFFD, at the loss `unknown-character`, though this reader has a character for it and shows, finds and copies it from the source. The archive's text is then worse than the source's in the same program: the Korean words ADR 10218 gave back to a search are gone from the archive, and the profiles that promise the text stop. The same holds for text laid under a page kept as a picture. ADR 10218 rejects writing the character because it \"would read as the producer's word\", which is an argument against writing it silently. Writing it as a named choice, with the font and the count in the report and the history, is not among the mitigations either ADR lists.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/unknown.rs:115-160 (map_of_every_code) and its `characters`; crates/pdf-archive-convert/src/fonts/photographed/pieces.rs and text_layer.rs (the ledger of assumed characters)",
+  "source": "Read; ADRs 10001, 10218, 10220. A2586 settles what the checker says of the SOURCE's map and is not touched: the archive's map would state the value outright. Whether a choice of this reader may stand in an archive is the owner's, so it is asked as Q2839.",
+  "failing_test": "After the answer, if it is way 1: tests/archive.rs, target 2u, a Type0 font with <0010> <0020> <B2F8> showing <0010 0018>, the second code one past the bound: the archive's map states U+B300 for 0018, the report names the font, one code, and the loss of its own; under refuse-any-loss the document stops.",
+  "change": "As Q2839 is answered. `carried_char` already keeps the two answers apart in the type, so the converter can ask for the second and count it by itself.",
+  "fix_group": "F1-maps-written-again (owns crates/pdf-archive-convert/src/to_unicode.rs, to_unicode/placeholders.rs, to_unicode/unknown.rs; tests in tests/archive.rs); waits for Q2839. The text under a picture (fonts/photographed/pieces.rs, text_layer.rs) belongs to it too"
+ },
+ {
+  "id": "3340-C03",
+  "kind": "a false statement in the archive",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 1 (no silent substitution); ISO 32000-2 §14.13.2: a ModDate \"whose value shall be the latest modification date of the source file\"; ADR 10225: the file system's date follows the document's own",
+  "summary": "Where the document states a modification date this reader cannot take, the archive says that the document states none, and dates the kept file by the file system. `modification_date` answers None for four different facts: no date at all; an /Info /ModDate that is not in §7.9.4's grammar; an xmp:ModifyDate with a fraction of a second other than zero; one with no zone. Until this commit all four refused. Now the last three are dated by the file system, which for a copied or downloaded file is the time of the copy, while the document's own date stands in the packet to the second. The sentence written into xmpMM:History is \"because the source states no modification date\", and the report says \"the source stating no date\". Both are false of such a file, and the history is kept for good. A malformed /ModDate also hides a good xmp:ModifyDate beside it: that order was chosen when the alternative was a refusal, on the ground that the producer's date was not to be passed over, and the file system's date now passes over both.",
+  "code": "crates/pdf-archive-convert/src/attach.rs:518-528 (modification_date), :533-542 (dated), :147-158 (attached_history); crates/pdf-archive-convert/src/report/records.rs:389; crates/pdf-archive-convert/src/prepare/metadata.rs (xmp_date returns None for a fraction)",
+  "source": "Read at the lines given. Refutation tried: `names_the_same_instant` needs the strictness of `xmp_date`, `modification_date` does not; Table 45's date has no field for a fraction, so the whole second is the nearest it can say. Fractions of a second are an ordinary form of the XMP date.",
+  "failing_test": "a_destination_profile_drawn_through.rs, target 4f, `source_modified` set to 2026-01-01: (a) no /Info date and xmp:ModifyDate 2024-05-01T10:00:00.5Z: the kept file's /ModDate is D:20240501100000Z; (b) /ModDate (yesterday) with xmp:ModifyDate 2024-05-01T10:00:00Z: the packet's date; (c) xmp:ModifyDate 2024-05-01T10:00:00 alone: the file system's date, and the history says the source states a date with no zone. All three give 2026-01-01 and \"states no modification date\" now.",
+  "change": "Have `modification_date` say which it is: a date, none stated, or one stated and why it cannot be taken. Drop the fraction for this use. Ask the packet after a malformed /ModDate. Where the file system's date is used, the sentence says what the document states, in its own words where it states something.",
+  "fix_group": "F2-dates-of-kept-files (owns crates/pdf-archive-convert/src/attach.rs, report/records.rs, envelope.rs; tests in tests/archive/a_destination_profile_drawn_through.rs); after round 3334, whose brief names envelope.rs"
+ },
+ {
+  "id": "3340-C04",
+  "kind": "a rule not carried to one of its places",
+  "severity": "medium",
+  "principle": "ISO 32000-2 Table 45, ModDate: \"( Optional, required in the case of an embedded file stream used as an associated file )\"; ADR 10225",
+  "summary": "The file inside an envelope is an associated file and carries no /ModDate, although the conversion now knows a date for it. The comment there says \"No date: the one thing nobody here knows of the file is when it was last changed\". Since this commit the plan carries `source_modified`, the envelope's own plan copies it, and nothing on that route reads it. For the envelope the file system's date is exactly the clause's: the embedded bytes are the source file whole. The archive therefore lacks an entry the base standard requires, for every encrypted, damaged or pageless file filed this way, and the page of facts does not state the date.",
+  "code": "crates/pdf-archive-convert/src/envelope.rs:414-418 (embedded_file_stream(.., None)), :385 (source_modified copied); the pattern to follow: attach.rs:533-542",
+  "source": "Read. This converter treats the entry as required elsewhere: with no date it attaches nothing (NO_MODIFICATION_DATE, ADR 2820). The PDF/A checker asks nothing of an embedded file's /ModDate (searched by name), so no gate can show it. No shipped profile takes the envelope, which keeps this from being high.",
+  "failing_test": "The envelope's tests: a file that is no PDF, target 4f, unopenable-source = \"envelope\", `source_modified` set: the embedded stream's /Params /ModDate is that instant, and the page of facts and the history say whose word it is. There is none now.",
+  "change": "Hand `written` the date and pass it to `embedded_file_stream`; one line on the page of facts, one in the history. Where the caller has no date, say on the page that none is known.",
+  "fix_group": "F2-dates-of-kept-files (owns crates/pdf-archive-convert/src/attach.rs, report/records.rs, envelope.rs; tests in tests/archive/a_destination_profile_drawn_through.rs); after round 3334, whose brief names envelope.rs"
+ },
+ {
+  "id": "3340-C05",
+  "kind": "a missing glyph unsaid",
+  "severity": "low",
+  "principle": "ADR 10223: a glyph whose description nothing reads is said whatever its code reads back as",
+  "summary": "A glyph lost to the repair of a font program is still not said where its code reads back as a space or stands in a Type 3 glyph. ADR 10223 closed that hole for a glyph the evaluator refused; `glyph_lost_to_repair` is the other way a glyph the program describes cannot be drawn, and it is asked in `account_for_a_missing_mark` only, which such a code never reaches. A map that answers every code with a space, the fault the ADR names, then leaves a page with gaps and no word about them, if the font is also one whose Private DICT was replaced.",
+  "code": "crates/pdf-model/src/content/text/show.rs:747-761 (the arm ADR 10223 added), against :801-807 (the question it does not ask)",
+  "source": "Read. `has_refused_an_outline` is not set by a lost glyph as far as was read, so the new arm is not entered for it.",
+  "failing_test": "unreadable_glyphs_are_said.rs: the CFF font of the repair's own tests, whose glyph calls a lost local subroutine, with a /ToUnicode mapping its code to U+0020: the page's findings name the shortfall and one code. They are empty now.",
+  "change": "Ask `glyph_lost_to_repair` in the same arm, before the refusal, and count it as `account_for_a_missing_mark` does. It is a lookup in an Option that is None for every font not repaired.",
+  "fix_group": "F3-page-accounts (owns crates/pdf-model/src/content/text/show.rs and the comment in crates/pdf-font/src/tounicode.rs; tests in crates/pdf-model/tests/unreadable_glyphs_are_said.rs and text_ranges_past_255.rs)"
+ },
+ {
+  "id": "3340-C06",
+  "kind": "a false reason in the report",
+  "severity": "low",
+  "principle": "ADR 10224: the report names a map's base that went",
+  "summary": "Where the font's own /ToUnicode did not decode, and it was based on nothing, the report says \"ToUnicode written again without the map it was based on, which was not read: the data of one of its maps could not be decoded whole\". There was no such map; what went is the font's own. `base_left_out` takes any `unread_map` for a base's, and `read_to_unicode` marks the font's own map `NotDecoded` in the same field.",
+  "code": "crates/pdf-archive-convert/src/to_unicode.rs:203-231 (base_left_out); crates/pdf-font/src/loading.rs:1712-1715 and :1751-1752 (the font's own map marked)",
+  "source": "Read. The loss itself is said, with the wrong subject, so this is low.",
+  "failing_test": "tests/archive.rs beside `a_map_written_again_for_a_placeholder_says_that_its_unread_base_went`: the font's own map under /FlateDecode with data that does not inflate, no /UseCMap, a glyph name for each code: the line speaks of the font's own map and not of a base.",
+  "change": "Say \"its own data\" where the font's stream names no base, or word the line so that it is true of both.",
+  "fix_group": "F1-maps-written-again (owns crates/pdf-archive-convert/src/to_unicode.rs, to_unicode/placeholders.rs, to_unicode/unknown.rs; tests in tests/archive.rs)"
+ },
+ {
+  "id": "3340-C07",
+  "kind": "an example that does not show its rule",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 4; ISO 32000-2 §9.10.3: the last byte \"shall be less than or equal to 255 - ( srcCode2 - srcCode1 )\"",
+  "summary": "The one range ADR 10218, the reader's comment and the test's header give as going past 255 does not go past it. <2338> <23FC> <B204> spans 0xC4 codes from last byte 0x04, so its last destination is U+B2C8, last byte 0xC8, and the clause defines all of it. The comment says it \"counts on past U+B2FF\". A reader who checks the rule against the example learns it wrong. The rule and the tests are right: they use <0001> <08FF> <AC00>, which crosses.",
+  "code": "crates/pdf-font/src/tounicode.rs:259; crates/pdf-model/tests/text_ranges_past_255.rs:4; doc/adr/10218 (a record, not to be edited)",
+  "source": "Arithmetic: 0x23FC - 0x2338 = 0xC4; 0x04 + 0xC4 = 0xC8. The two corpus files were not opened, so which range of theirs was meant is not known.",
+  "failing_test": "None: a comment. The fix round reads the ranges of the two files and cites one that crosses.",
+  "change": "Replace the example in both comments by a range of the two files that does cross, or by <0001> <08FF> <AC00>. A later ADR may note the slip.",
+  "fix_group": "F3-page-accounts (owns crates/pdf-model/src/content/text/show.rs and the comment in crates/pdf-font/src/tounicode.rs; tests in crates/pdf-model/tests/unreadable_glyphs_are_said.rs and text_ranges_past_255.rs)"
+ }
+]
