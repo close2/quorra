@@ -1,0 +1,122 @@
+[
+ {
+  "id": "3382-C01",
+  "kind": "work on the thread that draws",
+  "severity": "high",
+  "principle": "CLAUDE.md principle 2 (\"Opening a document reads the trailer and the objects page one needs — not the whole file\"); ADRs 1044 and 10232; ADR 10439, Consequences",
+  "summary": "Every document's report now reads the whole file for end-of-file markers, whether or not anything in it is signed. The hosts ask for the report by themselves as soon as page one is shown. Only a document with a signature has its report made beside the window; an unsigned one's is made in place, on the thread that draws and answers. So a large unsigned file stands still right after its first page for as long as reading all of it takes, which for a gigabyte on a slow disk is seconds. Before the patch the same report read the cross-reference chain and the form. ADR 10439 says the look is never on the launch path and was not measured on a large file; it does not say that unsigned files pay it.",
+  "code": "crates/pdf-signature/src/signature.rs:4394 and :4471 (unlinked), :4550 (Markers::of, all of the file); crates/viewer-core/src/notes.rs:982, before the return for a document with no signature at :995; crates/viewer-core/src/viewer/navigation.rs:124 (only a signed document is reported beside); crates/viewer-ui/src/bin/quorra/surface.rs:249-250 (asked for after the first frame)",
+  "source": "Read. Preparation makes the outline or a waiting report, and wants_its_report_made asks only for one that waits, so nothing makes an unsigned document's beforehand; ADR 10232 leaves it on this thread because it \"digests nothing\", which the patch ends. Not measured: no build. That the whole file is read, on that thread, follows from the code; the seconds are an estimate from its size.",
+  "failing_test": "viewer-core: a viewer with reports_beside(true) opens an unsigned document of 64 MiB (one page, one unused stream) held on disk, and is sent Command::Report. The bytes read from the file while that command is handled stay under 1 MiB. Today they are the file's length. The control: the certification taken out by an update without /Prev is still reported, once the report made beside it lands.",
+  "change": "Make the look for markers part of the report made beside the document, for every document: until it lands an unsigned document says nothing, and the window goes on. In a host with no such thread, bound what is read. Then measure it on a large file, and write the number in the record.",
+  "fix_group": "G1-the-report (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/anticipation.rs, doc/adr/)"
+ },
+ {
+  "id": "3382-C02",
+  "kind": "a certification hidden from the report",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.5.6 (\"leaving its original contents intact\"); §7.5.5; ADR 10439; what is left of 3375-C11",
+  "summary": "The way past 3375-C11 stays open to an update that leaves out its own %%EOF. The reader needs only the last startxref, so such an update opens. The last marker in the file is then the signed revision's own. The code takes that marker for the newest section's, and counts the distance between the two sections as bytes in front of the header. With that added, the signed revision's section is the newest one, which is known, and it is passed over. Nothing is said and `cut` is not set: a certified document reads again as one nobody signed. A planted marker with a small offset, before a last startxref that is followed by a comment, does the same.",
+  "code": "crates/pdf-signature/src/signature.rs:4480-4483 (origin), :4491 (known); crates/pdf-syntax/src/xref.rs:3411-3440 (find_startxref asks for no %%EOF)",
+  "source": "Read, with the numbers followed: signed section at S, update's at N. markers.last holds S alone; origin = N - S; S + origin = N, which is in `known`. The test the draft wrote ends its update with %%EOF.",
+  "failing_test": "notes.rs, a_certification_an_update_took_out_is_still_reported_and_ranked: the same update as `append_whole` writes, with the last line `%%EOF` left out, and again with ` % x` after the offset. Both must say \"a later revision took that signature out of the document\". Neither does. The control: the same signed file with 10 bytes in front of its header.",
+  "change": "Ask the document where its offsets count from (`Document::offset_origin`, crates/pdf-syntax/src/document.rs:722) and drop the guess.",
+  "fix_group": "G1-the-report (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/anticipation.rs, doc/adr/)"
+ },
+ {
+  "id": "3382-C03",
+  "kind": "a sentence that is said to few",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.2.2; §12.7.5.2.3; ADR 10434 point 5 (\"the report says that an annotation came with an action\"); ADR 10441 point 1",
+  "summary": "That an annotation came with an action, and that a button shows another state than its field holds, is said only where a certification's level, or the level of a field's lock, permits everything that changed. An ordinary approval signature has neither, and it is the commonest kind; a usage rights signature is ranked by another function that does not ask. For those the person reads the list of changes alone. The list tells them of a field \"drawn again\" that whether it shows its value \"is asked of check boxes and radio buttons alone\", so they take a check box to have been asked and found right, when the answer was the opposite and was kept back. Where one other change is refused, both sentences are left out too.",
+  "code": "crates/viewer-core/src/notes.rs:2887 and :3328 (the two callers of admitted_besides), :2800-2825 (what is said of every comparison), :3393 (ranked_by_rights), :3494 (the words of FieldDrawnAgain)",
+  "source": "Read: Compared::of gives an approval signature no level, no rights and no lock, and `modifications` then says the count alone.",
+  "failing_test": "notes.rs: a document with an approval signature (no /DocMDP, no /Lock) and a check box with /V /Off /AS /Off; an update writes /AS /Yes. The report must say that the page shows one answer and the form holds another. It does not. The same with a link added whose /A is an object, for the sentence on the action.",
+  "change": "Say the two facts beside the list of changes, in `modifications`, once for each comparison and whatever the ranking. Leave in admitted_besides what the table does not name.",
+  "fix_group": "G1-the-report (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/anticipation.rs, doc/adr/)"
+ },
+ {
+  "id": "3382-C04",
+  "kind": "a button that shows no answer",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.7.5.2.4: \"The parent field's V entry holds a name object corresponding to the appearance state of whichever child field is currently in the on state\", and \"The value of the V key shall also be the value of the AS key\"; ADR 10441 point 1",
+  "summary": "A radio button field given a value while every button of it stays off is not said. The page shows that nothing was chosen, and the form holds an answer. For a check box the same update is said. A radio button that is off is passed over because another of the set may be on, but nobody asks whether one is. The draft's test asserts the hole: its field has one button, value Yes, shown Off, and expects silence. The doc comment of `shows_another_state` promises the sentence for a radio button.",
+  "code": "crates/pdf-signature/src/revision/filling.rs:253 (is_in_another_state: only a check box is asked), :195-219 (each kid is asked alone); revision/tests/what_an_added_object_needs.rs, the case \"another of the set\"",
+  "source": "Read. Not run.",
+  "failing_test": "what_an_added_object_needs::a_button_shown_in_another_state_than_its_value_is_said: a radio field with two kids whose on states are /A and /B, both /AS /Off, /V absent; an update writes /V /B on the field alone. It must be said. The control: /V /B with kid B at /AS /B and kid A off, and two kids that both have the state /B with one of them on, are not said. The case \"another of the set\" gets a second widget that is on.",
+  "change": "Ask a radio field as a whole: where its value is not Off and a widget of it has that state, at least one has it on.",
+  "fix_group": "G2-filling-in (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, crates/pdf-signature/src/revision/tests/what_a_change_costs.rs)"
+ },
+ {
+  "id": "3382-C05",
+  "kind": "an honest change refused",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257, level 3: \"annotation creation, deletion, and modification\"; §7.5.6 (\"Deleted objects shall be left unchanged in the PDF file, but shall be marked as deleted by means of their cross-reference entries\"); §7.3.10; ADR 10434 point 3",
+  "summary": "What an annotation names is admitted with it when it is added, and not when it is deleted or changed. (a) An attached file deleted with its annotation: a program that frees the annotation, the file specification and the file marks three objects as deleted, as the clause has it, and the last two are changes no level permits. (b) An action, a file specification or a rich text that is an object of its own, written again in place: a link whose address is corrected by writing its action object again is refused, while the same link with the action written in it is permitted. (c) At level 2, a field whose value is an object of its own, and that object written again. Each is told as invalidating the signature. This was so before the patch, which mends only the adding. The draft's doubt 3 names (a).",
+  "code": "crates/pdf-signature/src/revision/part.rs:312 (only an object the signed revision named nowhere); revision.rs:2928-2951 (removed: a dictionary that is no field and no annotation), :2976-3090 (redefined, likewise)",
+  "source": "Read. No test frees or rewrites a file, a sound or an action. Which programs free the parts was not looked at.",
+  "failing_test": "what_a_change_was.rs: a certified file whose page has a file attachment 6 with /FS 7 0 R, 7 naming its stream 8; an update writes the page without it and frees 6, 7 and 8. Permitted at level 3, refused at 1 and 2. And: link 6 with /A 7 0 R, an update writes 7 as another URI action: the same. The controls: 7 is also the catalog's /OpenAction, or 8 is also in the /EmbeddedFiles tree: refused.",
+  "change": "Place a freed or rewritten object as a part where every use the signed revision has of it is that entry of an annotation that level 3 lets go or change, and it is still that part (or nothing). `Reached::ways` has to say those uses apart, as it does for an appearance.",
+  "fix_group": "G3-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/part.rs, crates/pdf-signature/src/revision/claim.rs, crates/pdf-signature/src/revision/tests/what_a_change_was.rs, crates/pdf-signature/src/revision/tests/every_change_is_permitted_or_reported.rs)"
+ },
+ {
+  "id": "3382-C06",
+  "kind": "an honest change refused",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257: \"Changes to a PDF that are incremental updates which include only the data necessary to add DSS's\" ... \"shall not be considered as changes to the document\"; ADR 10440 point 2",
+  "summary": "A document signed with a store, given more validation data by two programs one after the other, is told as broken at every level, level 1 included. The first writes the store's object again with a certificate more; the second writes a new store object and names it in the catalog. Each update alone is set apart by the clause and by this comparison. Together the first store is a changed object that nothing names any more, and it is refused. Adding such data again and again over the years is what a store is for. The table has this on its second list, where the reason given says what happens and not why it may be refused.",
+  "code": "crates/pdf-signature/src/revision.rs:2135-2142 (is_the_stores: asked of the current store alone); revision/tests/every_change_is_permitted_or_reported.rs, is_refused_with_care, (\"the catalog's store\", _)",
+  "source": "Read; the table test asserts the refusal. It stood before the patch. The draft's doubt 4.",
+  "failing_test": "every_change_is_permitted_or_reported.rs: take the arm (\"the catalog's store\", _) out of is_refused_with_care. The case \"a store\", \"after it\" for a store named anew is then expected from level 1 on, and is refused. A store that lost a certificate on the way waits for Q2855 as before.",
+  "change": "Ask an object the signed revision knew only as the store's by the state the update that wrote it left, as ADR 10357 does for the extension. What has left the document and was only the store's is that material still.",
+  "fix_group": "G3-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/part.rs, crates/pdf-signature/src/revision/claim.rs, crates/pdf-signature/src/revision/tests/what_a_change_was.rs, crates/pdf-signature/src/revision/tests/every_change_is_permitted_or_reported.rs)"
+ },
+ {
+  "id": "3382-C07",
+  "kind": "work without a bound",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (\"Explicit memory and time budgets\"); the module's own rule in revision/steps.rs: \"a walk that read the product of two of those counts would be the file's to make endless\"",
+  "summary": "Three walks of the new file read a product the document chooses. (a) `names_the_items` looks for each of n chosen items among the n values left: with 300 000 items, whose values are in the opposite order, about 45 000 million comparisons for one field, from a file of a few megabytes or less when packed. (b) Any number of fields may name the same /V, /I, /RV and /Opt by reference, and each field reads them whole again, decoding a stream each time. (c) `shows_another_state` asks every kid of each field filled in, and any number of fields may name one array as their /Kids; the function beside it keeps an answer for each array for that reason. The report runs in a thread beside the window, and in the confined worker the next exchange waits for it.",
+  "code": "crates/pdf-signature/src/revision/filling.rs:91-107 (the search in `left`), :60-80 and :138-168 (read again for each field), :195-219 (the kids of each); compare revision.rs:2505-2530, `arrays`",
+  "source": "Read; the counts are arithmetic and nothing was timed. what_a_change_costs.rs has no case for the new file.",
+  "failing_test": "what_a_change_costs.rs: (a) a list of n options, an update with /V the n names in reverse and /I [0 .. n-1]: the steps for 2n are at most 2.5 times those for n; today 4 times. (b) n fields that name one /V and one /I of n items. (c) n check boxes filled in, all with one /Kids array of n widgets.",
+  "change": "Count the values in a map by their text, and take one off for each index. Keep the answer for a set of referenced entries, and each kid's answer by its number.",
+  "fix_group": "G2-filling-in (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, crates/pdf-signature/src/revision/tests/what_a_change_costs.rs)"
+ },
+ {
+  "id": "3382-C08",
+  "kind": "a button that shows another answer",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.7.5.2.3; ADR 10441 point 1",
+  "summary": "At level 3 the question is not asked of a check box whose rectangle, or any other entry of its widget, moved in the same update. Such a box is an annotation modified, and only fields filled in or drawn again are asked. So /AS /Yes over a value of Off is said, and the same with the rectangle a hundredth of a point wider is not.",
+  "code": "crates/pdf-signature/src/revision/filling.rs:204; revision.rs:3052-3090 (/AS and /Rect together are an annotation)",
+  "source": "Read. Not run.",
+  "failing_test": "what_an_added_object_needs::a_button_shown_in_another_state_than_its_value_is_said: the case \"shown alone\" with /Rect [0 0 5 6] beside it: permitted from level 3, and said.",
+  "change": "Ask Kind::Annotation as well; `is_in_another_state` already asks whether it is a button.",
+  "fix_group": "G2-filling-in (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, crates/pdf-signature/src/revision/tests/what_a_change_costs.rs)"
+ },
+ {
+  "id": "3382-C09",
+  "kind": "an honest change refused",
+  "severity": "low",
+  "principle": "ISO 32000-2 Table 234, /I: \"This entry shall be used when two or more elements in the Opt array have different names but the same export value\"; and \"If the items identified by this entry differ from those in the V entry of the field dictionary\" ... \"the V entry shall be used\"",
+  "summary": "Two fills of a choice field are refused at levels 2 and 3. (a) Of two items with one export value a person chooses the other: a program that keeps the export value as /V changes /I and the appearance alone, which is the case the table requires /I for. ADR 10435 knows it and calls it a change. (b) A person types their own text into a combo box and the program writes /I [] beside it, since no item is selected: the counts differ, so it is told as invalidating the signature. The draft's doubt 2: that /I and /V disagree is no change of what the field says, since the table states which one is used; refusing it is careful, and these two are not disagreements.",
+  "code": "crates/pdf-signature/src/revision/filling.rs:31 and :45 (only beside a /V), :80 (the counts)",
+  "source": "Read. That a program writes either was not shown; both follow from the clause.",
+  "failing_test": "what_an_added_object_needs::several_items_chosen_in_a_list_are_a_field_filled_in: with /Opt [[(1) (Red)] [(1) (Blue)]], signed /V (1) /I [0], now /V (1) /I [1]: permitted from level 2. With /Ff 393216 (Combo, Edit) and /Opt [(a)], now /V (other) /I []: the same. /V (a) /I [0 1] stays refused.",
+  "change": "Let /I move alone where it names the items the value names, before and after. Let an empty /I stand beside a value that is no option's.",
+  "fix_group": "G2-filling-in (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, crates/pdf-signature/src/revision/tests/what_a_change_costs.rs)"
+ },
+ {
+  "id": "3382-C10",
+  "kind": "tests that pass without what they stand for",
+  "severity": "low",
+  "principle": "doc/todo/02 (a fix is seen red); ADRs 10434, 10438, 10439, 10441",
+  "summary": "What the report says can be taken out with every test green: no test reads the sentence on an action, the one on a button's state, or the words for a declaration not followed; the tests ask the comparison and not the report. Of the look for hidden revisions only the case with a marker is tested. Not tested: that a marker of an embedded file or of a linearised file's first section says nothing, bytes in front of the header, the bounds of 4096 and 64 with their sentence, and a hidden revision's usage rights signature.",
+  "code": "crates/viewer-core/src/notes.rs:3374-3388 and :3512-3516; crates/pdf-signature/src/signature.rs:4427-4437, :4453-4456, :4480; the only test is notes.rs:5703-5729",
+  "source": "Searched by the words of the sentences and by the names of the functions over crates/.",
+  "failing_test": "notes.rs: one certified file for each sentence, read from the report. signature.rs: a file with an unfiltered embedded PDF that is itself signed, and a linearised one, have no earlier signature and are not cut; a signed file with 65 planted revisions is cut; the certified file with 10 bytes before its header and an update without /Prev names its certification.",
+  "change": "Write them with C01 to C03.",
+  "fix_group": "G1-the-report (crates/pdf-signature/src/signature.rs, crates/viewer-core/src/notes.rs, crates/viewer-core/src/viewer/navigation.rs, crates/viewer-core/src/viewer/anticipation.rs, doc/adr/)"
+ }
+]
