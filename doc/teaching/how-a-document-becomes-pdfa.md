@@ -311,7 +311,7 @@ rebuilt document to decide over (ADR 9135).
    its places), or one of three ways of *not* being checked — and those are named in the verdict,
    never dropped. That walk has bounds of its own, and one that stopped it is a cut the report
    prints as "not fully read" beside the verdict, since what lies past it was judged by no
-   requirement (ADR 9583). A failed place may carry the ecosystem's tolerance of it (`Finding::tolerated`:
+   requirement (ADR 9583); a bound of the content reader's own on one stream is such a cut (ADR 10273). A failed place may carry the ecosystem's tolerance of it (`Finding::tolerated`:
    a later edition of the base standard admits it, or another validator passes it, ADR 7509). That
    is evidence about other readers and not about the standard, so neither the verdict nor `decide`
    reads it, and a tolerated failure is decided like any other; the decision carries it into the
@@ -633,7 +633,9 @@ The remedies come in five shapes, and they differ by what happens to the documen
    in a program they were never written for; where that route reaches another glyph in a
    `TrueType` font, the face, shipped or the machine's, is written only beside the restated `cmap` that
    sends each code back (ADRs 6685 and 10175; a machine's face that cannot be given one gives way to the shipped face, ADR 10221), and in a `Type1` font stating no `/Encoding` over a face with none of its own, only
-   beside an `/Encoding` naming the glyph the window drew each shown code from (ADR 6773). A
+   beside an `/Encoding` naming the glyph the window drew each shown code from (ADR 6773). An encoding
+   written for a font names a character for each code as well, so where the file states other ones, or
+   none, a `/ToUnicode` map saying what the file states goes beside it (ADR 10272). A
    producer's appearance can move the same way: a check box's single normal appearance stream
    becomes the one entry of the subdictionary ISO 19005 asks of a button, under the state the
    widget's own `/AS` names, which §12.5.5 draws as it drew the stream (ADR 6797). And where a form
@@ -902,7 +904,9 @@ says `program-redrawn`, `crates/pdf-archive-convert/src/redrawn.rs::instead` wri
 the outlines the window drew, one glyph for each code the pages and the constructed appearances show.
 It states the characters the file states and none this viewer assumed. At a level that asks a character
 of every code, a font showing one the file does not name is therefore left out, by its own name, unless
-the profile accepts `unknown-character`: the code then reads as U+FFFD (ADR 10021). A glyph
+the profile accepts `unknown-character`: the code then reads as U+FFFD (ADR 10021). A code this
+reader only counted on to past the end of a `/ToUnicode` range is one the file does not name (ADR 10302).
+A glyph
 this viewer could not draw is a loss of its own; one whose description holds no outline to draw, a
 composite made of itself for one, is written empty and named, and costs nothing (ADR 10222). A font read back differently from the source's is left out, and the
 conversion runs over the file that holds the others. Halves of the redrawn fonts are put back while the output

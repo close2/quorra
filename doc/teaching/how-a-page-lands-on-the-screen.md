@@ -153,14 +153,18 @@ The steps for an object, in the order a reader takes them:
    A document none of whose own strings and streams are encrypted opens without a key
    when its crypt filters ask for none at the open (§7.6.6's `/AuthEvent /EFOpen`);
    `Document::key_withheld` names the credential still wanted, and every stream that filter
-   protects refuses until the same bytes are opened again with it (ADR 9022).
+   protects refuses until the same bytes are opened again with it (ADR 9022). A caller holding
+   several passwords and not knowing which is this file's may hand over the list: they are tried in
+   order after the empty one (`Document::open_with_passwords`, ADR 10238).
 5. **Resolve.** `crates/pdf-syntax/src/document.rs::Document` ties the above together;
    `Document::resolve` (`crates/pdf-syntax/src/document/objects.rs`) turns a reference into the
    object it names, and compressed objects (§7.5.7) are read through their object stream
    (`crates/pdf-syntax/src/document/object_streams.rs`). A resolved object is cached under its
    number, and the first copy cached answers every later load, even one another thread made at the
    same moment: a stream's address is what stage 3's image caches and resident account take as its
-   identity (ADR 8936).
+   identity (ADR 8936). A writer that holds an object's number and not the reference follows the same
+   chain of references with `Document::value_of`, and `place_of` answers the object that holds the
+   value (§7.3.10, ADR 10362).
 
 The document is immutable once opened. An edit is a log beside it, never a change to it
 (`CLAUDE.md`, the authoring exclusion), which is what lets stages 2 to 4 be pure functions.
@@ -209,7 +213,8 @@ to respect.
 pages, and §7.7.3.4 lets `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` be set on any ancestor.
 `Pages::get` finds a page **lazily** — it walks the tree on demand rather than building a list at
 open time, because time-to-first-page is what a person perceives (`CLAUDE.md` principle 2). The walk
-is bounded in depth and in nodes visited, and a node met again beneath itself stands for no pages
+is bounded in depth and in nodes visited, a kid named through a chain of references is read where
+the chain ends (§7.3.10, ADR 10362), and a node met again beneath itself stands for no pages
 (ADR 1496). What a walk stepped over on its way is noted beside the document, so the next lookup
 does not read those siblings again (`crates/pdf-model/src/page/passed.rs`, ADR 9985). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
 answers with the *n*-th recovered page instead, in ascending object number — a documented choice,
@@ -662,7 +667,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    `crates/viewer-core/src/viewer/anticipation.rs`), and so is a page a window's command brings
    onto the screen unread — a turn, a link followed, or a scroll, zoom or resize that uncovers it
    — which the window handles with `handle_unread` and whose read `Viewer::read_out` hands to a
-   thread the window spawns (ADRs 2344, 8342, 8365). A turn then waits for that read; a scroll, a
+   thread the window spawns (ADRs 2344, 8342, 8365). A turn then waits for that read; what waits is carried out once it is in, and a command whose
+   document or page has gone by then is said and not carried out (`crates/viewer-host/src/in_order.rs`,
+   ADR 10262); a scroll, a
    zoom or a resize goes on moving the pages already read, and reads nothing itself
    (`crates/viewer-host/src/loading.rs`'s `waits`, ADR 10139). `first_read` always reaches
    `pdf_model::content::interpret_replaceable`, stage 3, and `interpret_to_draw` does wherever the

@@ -125,8 +125,8 @@ field may have `/Kids` — more fields, or widget annotations — and the tree i
 3. **The walk goes to the end of the tree and recovers what the array forgot.** `/Kids` may point
    back up the tree, so a walk down keeps the set of fields it entered and a walk up `/Parent` finds a
    cycle with two positions on the chain, and neither stops at a depth; each field's inherited entries
-   are resolved once per document, in `crates/pdf-model/src/inheritance.rs` (ADR 2448); a widget a
-   page lists whose root `/Fields` omits is recovered from the page (ADR 1653).
+   are resolved once per document, in `crates/pdf-model/src/inheritance.rs` (ADR 2448); a widget a page lists whose root `/Fields` omits is recovered from the page (ADR 1653). A field or
+   widget named through a chain of references is read where the chain ends (§7.3.10, ADR 10362).
 4. **The table is asked for at most the page in view, and walked once.** `field_tree.rs::widgets_by_field_name`
    reaches every page and is for what a person asked of the whole document — a typed value, a save;
    `field_tree.rs::widgets_on_page_by_field_name` is what a page being shown asks
@@ -654,6 +654,11 @@ until a `Command::Answer`, refuse writes nothing and says so in `Event::Refused`
 save not written still fires the `postSave` its `preSave` pushed, but not `/DS`. A written save goes
 to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
 
+An update is written where each value is held, so a dictionary named through a chain of references
+is written at the chain's end and every other way to it finds the new one (ADR 10362). A save that
+would leave out something the person did is refused whole and nothing is written
+(`SaveError::Unheld`, `crates/pdf-model/src/view/writing/unheld.rs`, ADR 10338).
+
 1. **One replacement object per field typed into.** `ViewState::save` walks the view state's
    edited values — the log replayed into them — and, for
    object 6, writes a copy of the field dictionary with the new `/V`. §12.7.4.1's `/V` is
@@ -722,12 +727,16 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    unsaved mark off: handing the bytes over is not writing them, and a write that fails leaves the
    reader's work marked unsaved (ADR 8415). What the mark is then measured against is the work those
    bytes were made of, so an edit made while they were being written stays unsaved (ADR 9527).
-5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has
-   no section for `/Prev` to name, and one whose key hashes an identifier it does not state would open for
-   nobody after an update. `write.rs` refuses both, `crates/pdf-model/src/view.rs::offers_fresh_copy`
+5. **Where nothing can be appended, a copy is offered.** A file whose table was rebuilt by searching has no section for `/Prev` to name, one whose key hashes
+   an identifier it does not state would open for nobody after an update, and one whose page tree
+   leads to no page has no place for a page an import added (ADR 10364). `write.rs` refuses the first two and `crates/pdf-model/src/view/writing.rs` the third, `crates/pdf-model/src/view.rs::offers_fresh_copy`
    knows them, and the window asks whether to write the document whole, with the edits, as a new file beside the
    original (`crates/viewer-host/src/saving.rs::fresh_copy_question`, ADRs 4219, 10241). On a yes the bytes are
-   `crates/pdf-syntax/src/write.rs::fresh_copy`'s; on a no the edits stay in the log, unsaved.
+   `crates/pdf-syntax/src/write.rs::fresh_copy`'s, encrypted afresh where the document is encrypted and
+   not at all where it is not (ADR 10241); on a no the edits stay in the log, unsaved. A copy holds
+   every page shown and every edit, or none is written (`SaveError::Lacking`, ADR 10327), and where the
+   tree leads to no page it states one over the pages found by searching and the window says so
+   (`crates/pdf-model/src/view/writing/found_pages.rs`, ADR 10326).
 
 **And the loop closes when the file is opened again.** §7.5.6 binds the reader too: "it shall build
 its cross-reference information in such a way that the most recent copy of each object shall be the

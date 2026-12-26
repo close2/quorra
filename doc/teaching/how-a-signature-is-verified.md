@@ -428,7 +428,10 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    scope takes the certificate under no point says nothing about it
    (`Undetermined::ScopedByDistributionPoint`, RFC 5280 section 6.3.3 (b)), and a delta list is set aside because
    `use-deltas` is false here, said as `Undetermined::DeltaNotApplied` where nothing else answers (ADR 8629). The times the
-   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630), and from the OCSP responses that name its issuer as well as its serial number (ADR 9706). A store that repeats the same bytes is read
+   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630), and from the OCSP responses that name its issuer as well as its serial number (ADR 9706). One whose
+   signature this program could not check is reported as what a list under the issuer's name states, not
+   as the issuer's statement (ADR 10359), and a carried certificate counts as the issuer only where it
+   signed the signer's (ADR 10360). A store that repeats the same bytes is read
    once (`Material::read`, ADR 3939), and the signature's archive joins it through an index, each item
    compared only with those sharing its signed bytes and signature value (`Material::absorb`, ADR 8782). A certificate no material covers is `Revocation::Unknown`,
    never `Revocation::Good`; a `Revoked` does not need a fresh list, because a revocation is a
@@ -649,7 +652,12 @@ or when a broken constraint stops withholding the verdict of stage 5.
    the document at the time of signing" (§12.8.2.2.2). Where the two states cannot be compared that
    revision is still opened alone (`revision.rs::signed_revision`), and the signer's name, reason and
    time come from it too (`signature.rs::as_stated_in`, ADR 9701); only where it states none, or
-   does not open, is the current file's reading used. What changed is ranked by what each object was
+   does not open, is the current file's reading used. Two things neither table names are admitted and said beside the ranking: an object that only says
+   when the document was last changed (ADR 10342), and a developer extension declared beside validation
+   material by the update that added it (ADRs 10343, 10357); an entry of the file trailer that changed
+   is named as that. A page added from a template is admitted only where it is the template's stream by
+   stream and under its own page tree node (ADR 10358), and two objects that each erase what the other
+   said by trading dates are a change (ADR 10356). What changed is ranked by what each object was
    in the signed revision and by every way that revision reaches it
    (`crates/pdf-signature/src/revision/reach.rs`), never by what the update calls it. An object that
    revision names and does not define was null there (§7.3.10), so one an update supplies under its
