@@ -141,11 +141,21 @@ impl HeldLists {
         }
     }
 
-    /// The held list for `page`, on hand or left, if `bytes` are exactly what it decoded from.
-    fn same(&self, page: usize, bytes: &[u8]) -> Option<std::sync::Arc<pdf_render::DisplayList>> {
+    /// The held list for `page`, on hand or left, if `bytes` are exactly what it decoded from. A page
+    /// that was left is on hand again from here, because the frame being read carries it and the next
+    /// one may name it as the one last sent.
+    fn same(
+        &mut self,
+        page: usize,
+        bytes: &[u8],
+    ) -> Option<std::sync::Arc<pdf_render::DisplayList>> {
+        if let Some(back) = self.left.remove(&page)
+            && back.0 == bytes
+        {
+            self.by_page.insert(page, back);
+        }
         self.by_page
             .get(&page)
-            .or_else(|| self.left.get(&page))
             .filter(|(held, _)| held == bytes)
             .map(|(_, list)| std::sync::Arc::clone(list))
     }
