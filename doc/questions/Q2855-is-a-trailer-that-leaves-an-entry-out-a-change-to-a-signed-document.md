@@ -26,6 +26,15 @@ reads that nothing changed after the signature. The same holds for the entry tha
 
 How many signed files leave the entry out has not been counted; the round that builds this would count them first.
 
+Round 3357 counted them: of 347 signed files updated after their first signature, none leaves out `/Info` or `/Encrypt`.
+
+## The same question for a store that is emptied
+
+A signed document may carry a store of certificates and revocation data (§12.8.4.3). A later save may add to it, and that is no change to the
+document (§12.8.2.2.2). Such a save can also take entries out, and today that is set aside at every level without a word (finding
+3357-N01). Of 37 files that hold a store in two revisions, 4 lose entries, all of them honest renewals. So a loss cannot be refused; it can be
+said. The ways above are the same three, and the recommendation is the same: way 1.
+
 ## The ask
 
 1. **Way 1** (recommended). The standard forbids the omission, and what it does depends on the reader, so it is said and not ranked.
