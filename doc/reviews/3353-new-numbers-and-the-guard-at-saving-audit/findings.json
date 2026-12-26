@@ -1,0 +1,98 @@
+[
+ {
+  "id": "3353-C01",
+  "kind": "silent loss",
+  "severity": "medium",
+  "principle": "ISO 32000-2 7.3.10, NOTE: \"Any object outside of an object stream (see 7.5.7, \"Object streams\") can consist solely of an object reference. PDF syntax thus permits chains of such objects.\"; principle 1; ADR 10335",
+  "summary": "Where an entry names an object that is itself only a reference, the readers follow the chain and the writers do not. The writers take such an entry for one that names nothing, and state a new value in its place. A page whose /Annots is 5 0 R, with object 5 being 6 0 R and object 6 the array, shows its annotations; after one note is added and saved, the page lists that note alone and every annotation the producer or an earlier reader put there is gone from it. The same for /AcroForm when a text box is added (a new form with an empty /Fields replaces the producer's), for the form's /Fields and /CO when a page of a template with fields is added, and for /Names and /EmbeddedFiles when a file is attached (every other name tree, or every earlier attachment, is dropped). The guard finds the new mark and passes, nothing is said, and the unsaved mark comes off.",
+  "code": "crates/pdf-model/src/view/writing.rs:1387-1404 (write_additions), :2175 (Update::held) with :2047-2095 (state_default_font); crates/pdf-model/src/view/writing/template_widgets.rs:541 (join_form) and :580 (appended); crates/pdf-model/src/attachment/filing.rs:415-430 (Tree::read, is_a_place); read the other way at crates/pdf-model/src/annotation.rs:1847 (page_annots) and crates/pdf-syntax/src/document/objects.rs:262 (resolve)",
+  "source": "Read; not run. Refutation tried: Document::get answers the inner reference and follows nothing, so current_object gives a Reference and current gives None; Update has no other route that resolves; the guard asks only for the marks added. The clause makes the file conforming. Older than the commit: before it the new value was put over object 5, with the same loss. The commit rewrote each of these places, and ADR 10335 states the rule as 'the object names nothing to add to', which is not so here. Medium and not high because the shape is rare: a search of 4 651 PDF files on this machine for an uncompressed object that is only a reference found none. The producer's bytes stay in the earlier revision. A deletion on such a page is written as a freed object only, which reads as null, and loses nothing else.",
+  "failing_test": "crates/pdf-model/tests/save_through_a_reference.rs: five objects and a sound table: 1 catalog, 2 page tree, 3 page with /Annots 5 0 R, 4 a Text annotation, 5 holding `6 0 R`, 6 holding `[4 0 R]`. Add a note, save, open the bytes. Expected by 7.3.10 and 12.5.2: the page's /Annots lists object 4 and the note. The same shape with /AcroForm and a text box (the form keeps its /Fields), and with /Names and an attached file (/Dests stays).",
+  "change": "Follow the chain to the last object that is a reference to a value, and write there: one function on Update that answers the object a value stands in, used by held, write_additions, appended, write_rearrangements and Tree::read. A chain that ends at nothing stays ADR 10335's case.",
+  "fix_group": "G1-what-a-save-adds-to: crates/pdf-model/src/view/writing.rs, crates/pdf-model/src/view/writing/template_widgets.rs, crates/pdf-model/src/attachment/filing.rs, crates/pdf-model/src/forms_data.rs, crates/viewer-core/tests/pdf_ua_claim_on_save.rs, crates/pdf-model/tests/save_through_a_reference.rs (new)"
+ },
+ {
+  "id": "3353-C02",
+  "kind": "silent loss, regression of the commit",
+  "severity": "medium",
+  "principle": "ISO 32000-2 7.5.6 and 7.5.8; ADR 4020 (an update's own stream takes no number in use); ADR 10334",
+  "summary": "An update's cross-reference stream can take the number of an object in use. cross_reference_stream now asks next_object_number and takes the larger of that and one past the highest number of the update. In a file that states or names numbers above 7 340 032, next_object_number answers with a free row lower down, so one past the highest number written decides, and nothing asks whether the file uses it. An edit to page object 8388000 whose contents are object 8388001 is saved with the cross-reference stream as object 8388001: the page is blank in the saved file and nothing says so. Where the object edited is 4294967295 the stream takes that number itself. Before the commit the number was past every one stated.",
+  "code": "crates/pdf-syntax/src/write.rs:1453-1454 (cross_reference_stream); crates/pdf-syntax/src/document/numbering.rs:194-243 (unused_number, free_row)",
+  "source": "Read; not run. Refutation tried: section.size, which is still past every stated number, now raises /Size alone; the entries are searched for no collision; MAX_XREF_ENTRIES counts entries and not numbers, so such a file opens. Needs a newest section that is a cross-reference stream and an object numbered above 7 340 032, which few files have; so medium.",
+  "failing_test": "crates/pdf-syntax/tests/update_numbering.rs: a file of four objects under a cross-reference stream with /Index [0 3 8388000 2], the page 8388000 and its contents 8388001. Update object 8388000 alone. Expected by 7.5.6: object 8388001 of the reopened file is still the contents stream, and newest_section_object_number is a number the source neither states nor names.",
+  "change": "Take the first number that is past the update's highest and in no span the file states or names, or the free row's next number after the update's own new objects; never highest + 1 unasked.",
+  "fix_group": "G2-numbers-near-the-end: crates/pdf-syntax/src/write.rs, crates/pdf-syntax/src/document/numbering.rs, crates/pdf-syntax/tests/update_numbering.rs"
+ },
+ {
+  "id": "3353-C03",
+  "kind": "refusal with no way out",
+  "severity": "medium",
+  "principle": "Principle 1; ADR 10337 (\"A mark that no save could write is refused before it is made\"); ADR 10338",
+  "summary": "The guard refuses a save that has a way out, and offers none. A file can have a sound table and a page tree that leads to no page; its pages are then found by searching, and it is saved by an update, not by a copy. append_templates takes any such file as one with a place for another page, because a copy would have a tree. The update has none: write_appended_pages finds no end of the tree and leaves the page out, and a mark on that page is then missing. The save is refused with 'which this program found no place for in it'. offers_fresh_copy is false for that refusal, so the person is offered nothing, and every other change made in the document is held back with it. The whole copy, which would hold all of it, is not reachable from there. With no mark on the page the save goes through without the page, which is said.",
+  "code": "crates/pdf-model/src/view/pages.rs:71-72 (placeable); crates/pdf-model/src/view/writing.rs:383-388 (the guard), :2772 (TreeEnd::of); crates/pdf-model/src/view.rs:1555 (offers_fresh_copy); crates/viewer-core/src/viewer/editing.rs:299 (the offer)",
+  "source": "Read; not run. Refutation tried: whether such a file's table is rebuilt (only where the catalog does not read, and here it does); whether the update refuses first (Recovered asks the table and not the pages); whether an undo gets out of it (yes, by giving up the mark). ADR 10338 and the text of SaveError::Unheld say no document is known to bring the refusal about; this is one.",
+  "failing_test": "crates/viewer-core/tests/fresh_copy.rs: a sound table, 1 catalog with /Pages 9 0 R (undefined) and /Names << /Templates << /Names [(stamp) 4 0 R] >> >>, 3 a /Type /Page, 4 the template. Import FDF naming stamp, put a note on the new page and one on page 1, save. Expected: a file, or an offer of a copy, that holds both notes; now Reported 'this document cannot be saved'.",
+  "change": "Offer the copy for a page or mark an update has no place for where found_by_scanning answers, or go to the copy for such a file before the update is tried.",
+  "fix_group": "G3-the-guard: crates/pdf-model/src/view/writing/unheld.rs, crates/pdf-model/src/view/pages.rs, crates/pdf-model/src/view.rs, crates/viewer-core/tests/fresh_copy.rs"
+ },
+ {
+  "id": "3353-C04",
+  "kind": "false claim",
+  "severity": "medium",
+  "principle": "ISO 14289-1 section 7.1: content \"shall be marked in the structure tree with semantically appropriate tags\"; ISO 14289-2 section 8.2.2; ADR 4346",
+  "summary": "A document that claims PDF/UA keeps the claim when an import adds a page whose content no structure element holds. write_appended_pages takes the page's /StructParents out, says so, and records nothing for settle_claim, so the catalog's packet still states the part. The batch insert of the same page withdraws it (Unshown::PagesCarriedUntagged). The copies of the template's own annotations lose their /StructParent and are in no tree either. The doubt the author left (a mark on such a page) is decided the other way: there the claim is taken out and said, since file_annotation finds no page object yet and answers Unfiled, which file_additions records.",
+  "code": "crates/pdf-model/src/view/writing.rs:1189 (write_appended_pages records no Unshown), :1656 (the case that does); crates/pdf-model/src/view/writing/template_widgets.rs:192; crates/pdf-transform/src/update.rs:967 and :1213 (the same act, settled)",
+  "source": "Read; not run. Refutation tried: every call of Update::unshown (seven, none about a page); ADRs 6110, 6157 and 10337, none of which speaks of the claim. Older than the commit, and in no earlier finding searched.",
+  "failing_test": "crates/viewer-core/tests/pdf_ua_claim_on_save.rs: a file that claims part 1 with a template in /Names /Templates whose content is one shown string; import FDF naming it and save with no mark made. Expected: no pdfuaid:part in the saved packet, and an accessibility report naming the pages. Beside it, the row the draft left untested: the same with a note on the page, which passes now.",
+  "change": "Record Unshown::PagesCarriedUntagged for each page appended, before settle_claim.",
+  "fix_group": "G1-what-a-save-adds-to: crates/pdf-model/src/view/writing.rs, crates/pdf-model/src/view/writing/template_widgets.rs, crates/pdf-model/src/attachment/filing.rs, crates/pdf-model/src/forms_data.rs, crates/viewer-core/tests/pdf_ua_claim_on_save.rs, crates/pdf-model/tests/save_through_a_reference.rs (new)"
+ },
+ {
+  "id": "3353-C05",
+  "kind": "wrong reference",
+  "severity": "low",
+  "principle": "ISO 32000-2 14.7.5.4 (the key is of this document's own parent tree); ISO 14289-1 section 7.18.1",
+  "summary": "An annotation imported from form data keeps the /StructParent it states, which is a key into the other document's parent tree. In this one it names whatever element has that key. In a document that claims PDF/UA, file_annotation reads any /StructParent as 'already filed' and answers Ok, so the annotation is in no structure element and the claim stands. This program's own submission writes the entry into the FDF it makes. Annotations a second file brings with a page lose the entry (supplied.rs).",
+  "code": "crates/pdf-model/src/forms_data.rs:2310 (left_out: Popup, Parent and IRT alone); crates/pdf-model/src/pdfua/filing.rs:104 (StructParent means filed); crates/pdf-model/src/submission.rs:1913 (fdf_annotation keeps it); the other route at crates/pdf-model/src/view/pages/supplied.rs:387",
+  "source": "Read; not run. Refutation tried: target and import remove /Page alone from the dictionary. Older than the commit; met while deciding item 5.",
+  "failing_test": "crates/viewer-core/tests/pdf_ua_claim_on_save.rs, with save_with_imported: an ink annotation with /Contents and /StructParent 0. Expected: the saved annotation's /StructParent leads through the parent tree to an element whose /OBJR names it.",
+  "change": "Add StructParent to left_out in read_annotation, and leave it out of fdf_annotation.",
+  "fix_group": "G1-what-a-save-adds-to: crates/pdf-model/src/view/writing.rs, crates/pdf-model/src/view/writing/template_widgets.rs, crates/pdf-model/src/attachment/filing.rs, crates/pdf-model/src/forms_data.rs, crates/viewer-core/tests/pdf_ua_claim_on_save.rs, crates/pdf-model/tests/save_through_a_reference.rs (new), crates/pdf-model/src/submission.rs"
+ },
+ {
+  "id": "3353-C06",
+  "kind": "a bound not kept",
+  "severity": "low",
+  "principle": "Principle 3; ADR 10334, \"What bounds a hostile name\"",
+  "summary": "The bound on how high a new number may go is not asked of a file longer than 1 MiB with a sound table. next_object_number returns past_every_stated_number there before unused_number is reached. With /Size 4294967295 each new object takes the same number, 4294967295. A highlight is then written over its own appearance stream and names itself as its appearance, which the guard passes; a note is written over by its own window, which the guard refuses, so the document cannot be saved.",
+  "code": "crates/pdf-syntax/src/document/numbering.rs:68-75 (next_object_number); crates/pdf-model/src/view.rs:1434 and crates/pdf-model/src/view/writing.rs:2154 (both saturate)",
+  "source": "Read; not run. Refutation tried: size_is_past_what_is_stated asks only that /Size is past the numbers stated; the function's own comment promises the free row without this exception. Only a damaged or hostile /Size reaches it; so low.",
+  "failing_test": "crates/pdf-syntax/src/document/numbering.rs tests: tabled(..) with /Size 4294967295 and a stream object of 1 MiB. Expected: next_object_number leaves room for a million objects after it, as it does for the same file without the stream.",
+  "change": "Trust /Size only where it is at or below MAX_XREF_ENTRIES less ROOM; search otherwise.",
+  "fix_group": "G2-numbers-near-the-end: crates/pdf-syntax/src/write.rs, crates/pdf-syntax/src/document/numbering.rs, crates/pdf-syntax/tests/update_numbering.rs"
+ },
+ {
+  "id": "3353-C07",
+  "kind": "a guard that says more than it does",
+  "severity": "low",
+  "principle": "Principle 1; ADR 10338",
+  "summary": "The guard's words are wider than what it asks. Its comment says the name tree is asked where a file 'was attached or taken out'; files_out_of_the_tree returns before the tree is read unless one was attached, so a file taken out is never asked about. The module's comment and ADR 10338 name a field's value as the one thing not asked. Not asked either: a move or a resize, a retyped note of the producer's, an annotation regrouped by an import, what a script changed, and an added page with no mark on it. For the first three the writer goes on in silence where the update holds no dictionary for the object (`let Some(..) else { continue }`). No document was found that reaches such a skip.",
+  "code": "crates/pdf-model/src/view/writing/unheld.rs:15-17, :28-29 and :76-88; crates/pdf-model/src/view/writing.rs:1077, :1555 and :1563",
+  "source": "Read; not run. Refutation tried for each skip: a move, a retyping and a regrouping are logged only for an annotation that read as a dictionary, and the document does not change. So this is a guard that would not notice a later fault, not a loss today.",
+  "failing_test": "crates/pdf-model/src/view/writing/unheld.rs tests: a state with a detached file and one with a moved note, each against Update::beside with nothing written. Expected: each is named; now both answers are empty.",
+  "change": "Ask about unfiled keys, moved and retyped annotations (their /Rect and /Contents as as_shown gives them), or state in the comment and in a new ADR what is not asked.",
+  "fix_group": "G3-the-guard: crates/pdf-model/src/view/writing/unheld.rs, crates/pdf-model/src/view/pages.rs, crates/pdf-model/src/view.rs, crates/viewer-core/tests/fresh_copy.rs"
+ },
+ {
+  "id": "3353-C08",
+  "kind": "test evidence",
+  "severity": "low",
+  "principle": "Principle 5 (a test derives what it expects); ADR 10338",
+  "summary": "Some rows of every_edit_is_saved.rs pass when the thing they name breaks. (a) File::CutShort names its lost objects only by the page's /B 15 0 R and /AF 16 0 R, and held() reads neither, so with the numbering of before ADR 10334 the note becomes object 15, is still listed, and every row passes. (b) FileInTheDocument counts the names in the tree and FileOnThePage compares a subtype and a rectangle; a file saved with no bytes, or with another's, passes both. (c) Highlight compares the subtype alone. (d) No row saves twice, saves a file on disk (Saving::Section), or fills a field on an added page.",
+  "code": "crates/viewer-core/tests/every_edit_is_saved.rs:112 (lost), :426-477 (held), :565-582 (the rows)",
+  "source": "Read; not run: that (a) passes under the old numbering follows from held() and was not seen. The numbering itself is held by crates/viewer-core/tests/fresh_copy.rs, so what is missing here is the table's own coverage.",
+  "failing_test": "The table itself: have held() state that every object the page names and the source does not define is null in the saved file, the bytes and name of each attached file, and the quadrilaterals of a highlight; add an act Save that takes a save and goes on, and a file opened from disk. Seen red by putting past_every_stated_number back in Document::next_object_number.",
+  "change": "As the test says.",
+  "fix_group": "G4-the-table-of-saves: crates/viewer-core/tests/every_edit_is_saved.rs"
+ }
+]
