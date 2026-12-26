@@ -5361,14 +5361,20 @@ mod tests {
     /// at a revision boundary is refused and the report under test never runs. Object 1 is the
     /// catalog, 2 the page tree, 3 a page, 4 the signature and 5 its field.
     fn signed_document(catalog: &str, signature: &str) -> Vec<u8> {
+        signed_document_with(catalog, signature, &[])
+    }
+
+    /// [`signed_document`] with the objects `extra` beside its own, numbered from 6.
+    fn signed_document_with(catalog: &str, signature: &str, extra: &[&str]) -> Vec<u8> {
         use std::fmt::Write as _;
-        let objects = [
+        let mut objects = vec![
             catalog,
             "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
             signature,
             "<< /FT /Sig /T (Signature1) /V 4 0 R /Subtype /Widget >>",
         ];
+        objects.extend_from_slice(extra);
         let mut out = String::from("%PDF-1.7\n");
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -5460,6 +5466,36 @@ mod tests {
              startxref\n{xref_at}\n%%EOF\n"
         );
         bytes.extend_from_slice(out.as_bytes());
+    }
+
+    /// Appends an update that writes `objects` under a table of every object of the file, whose trailer
+    /// names no earlier section.
+    fn append_apart(bytes: &mut Vec<u8>, objects: &[(u32, &str)]) {
+        use std::fmt::Write as _;
+        let mut out = String::from_utf8(bytes.clone()).expect("ascii");
+        let trailer = &out[out.rfind("/Size ").expect("a trailer")..];
+        let size: u32 = trailer
+            .split(' ')
+            .nth(1)
+            .and_then(|size| size.parse().ok())
+            .expect("a number of objects");
+        for (number, body) in objects {
+            let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+        }
+        let at = out.len();
+        let mut table = String::from("0000000000 65535 f \n");
+        for number in 1..size {
+            let object = out
+                .rfind(&format!("\n{number} 0 obj\n"))
+                .expect("an object");
+            let _ = writeln!(table, "{:010} 00000 n ", object.saturating_add(1));
+        }
+        let _ = write!(
+            out,
+            "xref\n0 {size}\n{table}trailer\n<< /Size {size} /Root 1 0 R >>\n\
+             startxref\n{at}\n%%EOF\n"
+        );
+        *bytes = out.into_bytes();
     }
 
     /// The page of [`signed_document`] after an update that put [`ANNOTATION`], object 6, on it.
@@ -5738,6 +5774,116 @@ mod tests {
         assert_eq!(
             super::every_signature(&permissions, &OnceLock::new(), &certified).len(),
             1
+        );
+    }
+
+    /// **The catalog need not be written to take a signature out**, since it names one by reference
+    /// (review 3387 C01, ADR 10466): the update writes the signature's object, its field, or the
+    /// dictionaries that name them, and as much of anything else as it likes.
+    #[test]
+    fn a_signature_taken_out_beside_the_catalog_is_reported() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 1 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Name ({}) >>",
+            " ".repeat(5000)
+        );
+        let (page, field) = ((3, page.as_str()), (5, "<< /FT /Sig /T (Signature1) >>"));
+        let certified = "/Perms << /DocMDP 4 0 R >> /AcroForm << /Fields [5 0 R] /SigFlags 3 >>";
+        let by_the_form = "/AcroForm << /Fields [5 0 R] /SigFlags 3 >>";
+        let by_no_flag = "/AcroForm << /Fields [5 0 R] >>";
+        let apart = "/Perms 6 0 R /AcroForm 7 0 R";
+        let (perms, form) = ("<< /DocMDP 4 0 R >>", "<< /Fields [5 0 R] /SigFlags 3 >>");
+        let cases: [(&str, &[(u32, &str)]); 4] = [
+            (certified, &[page, (4, "<< >>"), field]),
+            (by_the_form, &[page, field]),
+            (by_no_flag, &[field, page]),
+            (apart, &[(6, "<< >>"), (7, "<< /Fields [] >>"), page]),
+        ];
+        for (catalog, written) in cases {
+            let catalog = format!("<< /Type /Catalog /Pages 2 0 R {catalog} >>");
+            let mut bytes = signed_document_with(&catalog, signature, &[perms, form]);
+            let whole = Document::open(bytes.clone()).expect("a valid file");
+            assert!(!pdf_signature::signature::states_an_earlier_revision(
+                &whole
+            ));
+            append_apart(&mut bytes, written);
+            let document = Document::open(bytes).expect("a file read without its first revision");
+            assert!(!document.was_recovered(), "read by its own table");
+            assert!(pdf_signature::signature::states_an_earlier_revision(
+                &document
+            ));
+            let said = about(&document, &crate::TrustPolicy::default())
+                .notes
+                .join("\n");
+            assert!(
+                said.contains("a later revision took that signature out of the document"),
+                "{catalog}: {said}"
+            );
+        }
+    }
+
+    /// **A document that names a signature is looked through whatever it shows** (review 3387 C03):
+    /// the certification of one person is taken out behind the approval of another, which stands.
+    #[test]
+    fn a_certification_taken_out_behind_an_approval_is_reported() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 2 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms 8 0 R /AcroForm 9 0 R >>";
+        let empty = "<< /FT /Sig /T (Second) /Subtype /Widget /Rect [0 0 0 0] >>";
+        let mut bytes = signed_document_with(
+            catalog,
+            signature,
+            &[
+                empty,
+                "null",
+                "<< /DocMDP 4 0 R >>",
+                "<< /Fields [5 0 R 6 0 R] /SigFlags 3 >>",
+            ],
+        );
+        let page = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Name ({}) >>",
+            " ".repeat(5000)
+        );
+        // Neither update has the end of the one before it beside what names a signature.
+        append(
+            &mut bytes,
+            &[
+                (3, &page),
+                (6, &empty.replace("/T (Second)", "/T (Second) /V 7 0 R")),
+                (
+                    7,
+                    "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                     /ByteRange [0 1 2 3] /Contents <0badcafe> >>",
+                ),
+                (9, "<< /Fields [5 0 R 6 0 R] /SigFlags 3 /DA () >>"),
+            ],
+        );
+        append_apart(
+            &mut bytes,
+            &[
+                (3, &page),
+                (8, "<< >>"),
+                (4, "<< >>"),
+                (5, "<< /FT /Sig /T (Signature1) >>"),
+            ],
+        );
+        let document = Document::open(bytes).expect("a valid file");
+        assert!(!pdf_signature::signature::states_an_earlier_revision(
+            &document
+        ));
+        let said = about(&document, &crate::TrustPolicy::default())
+            .notes
+            .join("\n");
+        assert!(
+            said.contains("a later revision took that signature out of the document"),
+            "{said}"
         );
     }
 
