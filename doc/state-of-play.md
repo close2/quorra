@@ -936,8 +936,8 @@ the close act at once, and every other key is held and done in order once the wo
 against what it holds (ADR 10210); and in `quorra-gtk --confined` a page's last picture stands, scaled,
 while its next draw is out — `quorra-confined` keeps its last frame until the next is whole, and Qt has
 no confined window (ADR 10211). **The page a person comes to next is read ahead of
-them**, at rest and beside a scroll, in the direction it goes; a page reached first goes on being read
-(ADRs 4227, 10246, 10247). **A page that draws for seconds is shown as it is built** in the two toolkit windows: past
+them**, at rest and beside a scroll, in the direction it goes; a page reached first goes on being read,
+and each is read for the size it will have on the screen (ADRs 4227, 10246, 10247, 10404). **A page that draws for seconds is shown as it is built** in the two toolkit windows: past
 half a second the drawing thread is asked for the page so far four times a second, in painting
 order, and the bar carries how much is drawn until the page lands (ADR 1825); **between a zoom and
 its frame they show the page's last frame scaled to the extent it has now**, by the toolkit's own

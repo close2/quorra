@@ -363,6 +363,49 @@ pub(crate) fn left_in_row(open: &Open, page: usize, magnification: f32, scale: f
     left
 }
 
+/// Which page the view stands at when `page`, which it does not show yet, comes onto the screen: the
+/// page that decides how large `page` is drawn then.
+///
+/// Under an arrangement of a row at a time that is the first page of `page`'s row, which is where a
+/// turn forward enters it. Under a continuous one `page` comes on below while a row above it is still
+/// the current one, and which row depends on their heights: each hands over to the next once it has
+/// gone above the window ([`settle_scroll`]), at the size the page current then is drawn at. A page
+/// above comes on under the page current now.
+///
+/// Measures the rows between the two and no other, which are on the screen where `page` is the one
+/// after it.
+pub(crate) fn current_when_reached(
+    open: &Open,
+    page: usize,
+    viewport: (u32, u32),
+    scale: f32,
+) -> usize {
+    let target = row_of(open.layout, page);
+    let first = first_of(open.layout, target);
+    if !continuous(open.layout) {
+        return first;
+    }
+    let gap = gap_at(scale);
+    let mut row = row_of(open.layout, open.page_index);
+    let mut current = open.page_index;
+    while row < target {
+        let Some(magnification) = open.magnification_at(current, viewport, scale) else {
+            return current;
+        };
+        let between: f32 = (row.saturating_add(1)..target)
+            .map(|row| measure(open, row, magnification, gap).height + gap)
+            .sum();
+        // Once the current row has all but gone above the window, what is left of the window is taken
+        // up by the rows between, or `page` shows below them.
+        if between < px(viewport.1) {
+            return current;
+        }
+        row = row.saturating_add(1);
+        current = first_of(open.layout, row);
+    }
+    current
+}
+
 /// Holds the scroll inside the arrangement, moving the current page when it crosses a row.
 ///
 /// Two jobs in one function because they are one invariant: the scroll is measured from the top

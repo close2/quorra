@@ -91,7 +91,7 @@ pub(crate) use wire::{Reader, Writer};
 /// question — and a host would discover that at the worst moment there is, in the middle of putting
 /// a reader back after a death, as a refusal of something the reader never asked for. The greeting
 /// is the cheap place to find it out instead.
-pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF39";
+pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF40";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -141,7 +141,8 @@ pub(crate) const FRAME_REFUSAL: u8 = 5;
 pub(crate) const FRAME_ROUTE: u8 = 6;
 /// Frame kind: the host's loop rests, so the worker may read the page after the screen's on a
 /// thread of its own (`doc/questions/A1203`, ADR 4244); and the worker's answer, one byte of
-/// [`ahead_state`]. No payload from the host.
+/// [`ahead_state`]. The host's payload is the pages not to be read ahead, which are those that ended
+/// a worker before this one ([`encode_not_ahead`], ADR 10406).
 ///
 /// A frame of its own rather than a command for the reason [`FRAME_ROUTE`] is one: it is not
 /// `viewer-core`'s vocabulary. The core hands a read ahead out by a method, because the thread
@@ -193,6 +194,29 @@ fn archiving_target(word: &str) -> Result<pdf_archive::Target, ProtocolError> {
         what: "an archive's target",
         why: "it is not one of ISO 19005's six targets this program converts to",
     })
+}
+
+/// Writes a [`FRAME_READ_AHEAD`]'s payload: the pages the worker is not to read ahead.
+pub(crate) fn encode_not_ahead(pages: &[usize]) -> Vec<u8> {
+    let mut writer = Writer::new();
+    writer.usize(pages.len());
+    for page in pages {
+        writer.usize(*page);
+    }
+    writer.finish()
+}
+
+/// Reads a [`FRAME_READ_AHEAD`]'s payload.
+///
+/// # Errors
+///
+/// [`ProtocolError`] where the list is cut short, claims more than it holds, or has bytes after it.
+pub(crate) fn decode_not_ahead(bytes: &[u8]) -> Result<Vec<usize>, ProtocolError> {
+    let what = "the pages not to be read ahead";
+    let mut reader = Reader::new(bytes);
+    let pages = reader.list(what, |reader| reader.usize(what))?;
+    reader.end(what)?;
+    Ok(pages)
 }
 
 /// Writes a [`FRAME_READ_AHEAD`]'s answer: one byte of [`ahead_state`].

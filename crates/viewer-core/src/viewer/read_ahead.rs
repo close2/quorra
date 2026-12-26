@@ -16,6 +16,7 @@ use std::sync::Arc;
 use pdf_model::progress::{Parts, Speculation};
 
 use super::anticipation::{Anticipated, Foreseen, Out, ReadUnder};
+use super::layout::tell_the_size;
 use super::{DocumentId, Viewer};
 use crate::command::Command;
 use crate::event::Event;
@@ -30,6 +31,11 @@ pub(super) struct AheadOut {
     document: Arc<pdf_syntax::Document>,
     /// The page it reads.
     page: usize,
+    /// How large the page is by itself, in user space units.
+    size: pdf_render::Size,
+    /// The magnification it would be drawn at as the page in front when it was handed out
+    /// ([`Open::magnification_of`]): what a zoom and a resize move, and a turn or a scroll does not.
+    fitted: Option<f32>,
     /// What it reads the page under, its serial among it.
     under: ReadUnder,
     /// The cancel shared with the read.
@@ -52,7 +58,7 @@ impl AheadOut {
 ///
 /// **Every command is named, so that a new one has to be placed.** One belongs in the first arm
 /// only where all it can do to the read is seen in what [`still_wanted`] compares: the document in
-/// front, the ink, the magnification and the pages on the screen. A command of which that is in
+/// front, the ink, the zoom and the pages on the screen. A command of which that is in
 /// doubt cancels, which costs a read begun again and never a wrong page.
 ///
 /// A turn, a link followed and a click are in the first arm because what they come to is not known
@@ -180,24 +186,59 @@ impl Moves {
 /// Whether the read of `ahead` would run beside a read made in place, for nothing: `open`, the
 /// document `id` whose pages are about to be read there, has its page among them or no longer wants
 /// it.
-pub(super) fn runs_beside(ahead: &AheadOut, id: DocumentId, open: &Open) -> bool {
-    open.on(ahead.page).is_some() || !still_wanted(ahead, Some(id), Some(open))
+pub(super) fn runs_beside(
+    ahead: &AheadOut,
+    id: DocumentId,
+    open: &Open,
+    window: ((u32, u32), f32),
+) -> bool {
+    open.on(ahead.page).is_some() || !still_wanted(ahead, Some(id), Some(open), window)
 }
 
 /// Whether the read of `ahead` is still a read of the page as it would be read now, and that page
 /// one the reader is about to need: on the screen and waiting for its read, or among those
-/// [`Viewer::wanted_ahead`] names.
-fn still_wanted(ahead: &AheadOut, focused: Option<DocumentId>, open: Option<&Open>) -> bool {
+/// [`Viewer::wanted_ahead`] names. `window` is the viewport and the display's scale.
+///
+/// **A page on its way is asked whether a zoom or a resize changed its size, and not whether the page
+/// in front has another one** (ADR 10404): a scroll into a page of another size changes how large
+/// every page is drawn, and nearly no page depends on that. **A page that has arrived is not asked at
+/// all**: its read is what the screen waits for, and [`Viewer::anticipated`] places again, or has read
+/// again, the few whose marks were made for another size.
+fn still_wanted(
+    ahead: &AheadOut,
+    focused: Option<DocumentId>,
+    open: Option<&Open>,
+    window: ((u32, u32), f32),
+) -> bool {
+    let (viewport, scale) = window;
     open.is_some_and(|open| {
         focused == Some(ahead.id)
             && Arc::ptr_eq(&open.document, &ahead.document)
             && open.ink == ahead.under.ink
-            && open.view.magnification() == ahead.under.magnification
             && open.on(ahead.page).map_or_else(
-                || Viewer::wanted_ahead(open).contains(&ahead.page),
+                || {
+                    open.magnification_of(ahead.size, viewport, scale) == ahead.fitted
+                        && Viewer::wanted_ahead(open, window).contains(&ahead.page)
+                },
                 |on_screen| on_screen.interpreted.is_none(),
             )
     })
+}
+
+/// Whether `page` is to be read ahead: nothing kept of it is of use when the view reaches it, and no
+/// host has said to leave it out.
+fn is_to_be_read(open: &Open, page: usize, (viewport, scale): ((u32, u32), f32)) -> bool {
+    !open.not_ahead.contains(&page)
+        && !open.kept.holds(page, open.ink, || {
+            reached_at(open, page, (viewport, scale)).map(|device| device / scale)
+        })
+}
+
+/// How large `page`, which is not on the screen, will be drawn when the view reaches it, in device
+/// pixels per user space unit.
+fn reached_at(open: &Open, page: usize, (viewport, scale): ((u32, u32), f32)) -> Option<f32> {
+    let current = crate::layout::current_when_reached(open, page, viewport, scale);
+    open.magnification_at(current, viewport, scale)
 }
 
 /// The page the reader comes to next, to be read on a thread of the host's
@@ -332,7 +373,13 @@ impl Viewer {
     ///   across pages, and a page read ahead is a page kept;
     /// - the arrangement shows the last page, or every page of the next spread is already kept and
     ///   current;
-    /// - the page was read ahead beside these same pages and did not fit the budget.
+    /// - the page was read ahead beside these same pages and did not fit the budget;
+    /// - a host said the page is not to be read ahead ([`Self::read_nothing_ahead_of`]);
+    /// - the page will be drawn at another size than the page in front, and §8.11.4.5 switches a layer
+    ///   between the two: what is read before the switch is of no use after it.
+    ///
+    /// **It is read for the size it will be drawn at when the view reaches it** (ADR 10404), which is
+    /// another than that of the page in front where the window is fitted to pages of several sizes.
     ///
     /// **One page at a time, of the next spread.** Under a one-page arrangement that is the next
     /// page; under Table 29's two-page arrangements it is the first page of the next spread not
@@ -354,13 +401,26 @@ impl Viewer {
         if !presented || open.fonts.memo_budget() == 0 {
             return None;
         }
-        let page = Self::wanted_ahead(open)
+        let window = (self.viewport, self.scale);
+        let page = Self::wanted_ahead(open, window)
             .into_iter()
-            .find(|&page| !open.kept.holds(page, open.ink, open.view.magnification()))
+            .find(|&page| is_to_be_read(open, page, window))
             .filter(|&page| !open.kept.had_no_room_for(page))?;
+        let reached_at = reached_at(open, page, window)?;
+        let mut view = open.view.clone();
+        let told = tell_the_size(
+            &mut view,
+            (open.zoom, open.layout),
+            Some(reached_at),
+            self.scale,
+        );
+        if told.supersedes_ink() {
+            return None;
+        }
         let object = open.page(page)?;
+        let size = pdf_model::content::displayed_size(&object);
         let serial = self.next_out;
-        let under = ReadUnder::now(open, serial);
+        let under = ReadUnder::now(open, &view, serial);
         let speculation = Speculation::new();
         let parts = Parts::new();
         let read = ReadAhead {
@@ -368,7 +428,7 @@ impl Viewer {
             page,
             object,
             document: Arc::clone(&open.document),
-            view: open.view.clone(),
+            view,
             fonts: Arc::clone(&open.fonts),
             references: Arc::clone(&open.references),
             under,
@@ -379,12 +439,36 @@ impl Viewer {
             id,
             document: Arc::clone(&open.document),
             page,
+            size,
+            fitted: open.magnification_of(size, self.viewport, self.scale),
             under,
             speculation,
             parts,
         });
         self.next_out = serial.wrapping_add(1);
         Some(read)
+    }
+
+    /// Leaves `pages` of the document in front out of every read ahead from now on, in place of the
+    /// pages said before: each is read only when the view comes to it.
+    ///
+    /// For a host whose worker a page ended while it was read (ADR 10406): a page nobody has gone to
+    /// may cost one worker and not one after every restart. A read ahead of one of them that is out
+    /// is cancelled.
+    pub fn read_nothing_ahead_of(&mut self, pages: &[usize]) {
+        let Some(open) = self.focused_mut() else {
+            return;
+        };
+        if open.not_ahead != pages {
+            open.not_ahead = pages.to_vec();
+        }
+        if self
+            .ahead
+            .as_ref()
+            .is_some_and(|ahead| pages.contains(&ahead.page))
+        {
+            self.cancel_read_ahead();
+        }
     }
 
     /// Whether a scroll over a continuous arrangement is what moved the view last: when a host asks
@@ -415,7 +499,9 @@ impl Viewer {
         let (page, foreseen) = {
             let ahead = self.ahead.as_ref()?;
             let open = self.focused()?;
-            if open.on(ahead.page).is_none() || !still_wanted(ahead, self.focused, Some(open)) {
+            if open.on(ahead.page).is_none()
+                || !still_wanted(ahead, self.focused, Some(open), (self.viewport, self.scale))
+            {
                 return None;
             }
             (
@@ -450,7 +536,12 @@ impl Viewer {
             open.travel = None;
         }
         if let Some(ahead) = &self.ahead
-            && !still_wanted(ahead, self.focused, self.documents.get(&ahead.id))
+            && !still_wanted(
+                ahead,
+                self.focused,
+                self.documents.get(&ahead.id),
+                (self.viewport, self.scale),
+            )
         {
             self.cancel_read_ahead();
         }
@@ -481,6 +572,7 @@ impl Viewer {
         if read.speculation.is_cancelled() {
             return false;
         }
+        let window = (self.viewport, self.scale);
         let Some(open) = self.documents.get_mut(&read.id) else {
             return false;
         };
@@ -491,7 +583,7 @@ impl Viewer {
             return false;
         }
         let budget = open.kept_budget();
-        let spread = Self::wanted_ahead(open);
+        let spread = Self::wanted_ahead(open, window);
         open.kept.read_ahead(
             KeptPage::ahead(
                 read.page,
@@ -511,7 +603,7 @@ impl Viewer {
     /// **Where that row above was left and is still kept, the row below again**, so that somebody who
     /// scrolls back a little has the page after this one read as ADR 4227 has it. Where the row above
     /// was itself read ahead, nothing more: one page is read ahead of the reader at a time.
-    fn wanted_ahead(open: &Open) -> Vec<usize> {
+    fn wanted_ahead(open: &Open, window: ((u32, u32), f32)) -> Vec<usize> {
         let pages = || open.on_screen.iter().map(|on_screen| on_screen.page);
         let row = |page: usize| crate::layout::row_of(open.layout, page);
         let pages_in = |row: usize| crate::layout::pages_in(open.layout, row, open.page_count);
@@ -520,10 +612,10 @@ impl Viewer {
             && let Some(above) = pages().min().and_then(|first| row(first).checked_sub(1))
         {
             let above = pages_in(above);
-            if above.iter().any(|&page| {
-                open.kept.holds_ahead(page)
-                    || !open.kept.holds(page, open.ink, open.view.magnification())
-            }) {
+            if above
+                .iter()
+                .any(|&page| open.kept.holds_ahead(page) || is_to_be_read(open, page, window))
+            {
                 return above;
             }
         }
@@ -541,7 +633,9 @@ impl Viewer {
 
     /// Puts back every page the arrangement brings on that is kept and still current: the page
     /// read ahead through [`Self::install`], as a read made now would be installed, and the page
-    /// left as it stood, saying its own reports again as a page read again says them.
+    /// left as it stood, saying its own reports again as a page read again says them. One whose
+    /// annotations §12.5.3 places by the magnification, and which was read for another, has them placed
+    /// again from what was kept of it, as a zoom has them on the screen (ADR 10405).
     pub(super) fn bring_back_kept(open: &mut Open, id: DocumentId, events: &mut Vec<Event>) {
         let (ink, magnification) = (open.ink, open.view.magnification());
         for index in 0..open.on_screen.len() {
@@ -555,6 +649,17 @@ impl Viewer {
             let Some(kept) = open.kept.take(page, ink, magnification) else {
                 continue;
             };
+            if !kept.answers(ink, magnification) {
+                if let Some((object, replaceable)) = kept.into_placed_again() {
+                    let on_screen = &mut open.on_screen[index];
+                    on_screen.object = object;
+                    on_screen.replaceable = Some(replaceable);
+                    if let Some(read) = crate::open::interpret_to_draw(open, page) {
+                        Self::install(open, id, index, read, events);
+                    }
+                }
+                continue;
+            }
             match kept.held {
                 Held::Ahead(read) => {
                     Self::install(open, id, index, read, events);
@@ -690,7 +795,10 @@ mod tests {
     fn kept(viewer: &Viewer) -> Vec<usize> {
         let open = &viewer.documents[&DocumentId(1)];
         (0..open.page_count)
-            .filter(|&page| open.kept.holds(page, open.ink, open.view.magnification()))
+            .filter(|&page| {
+                open.kept
+                    .holds(page, open.ink, || open.view.magnification())
+            })
             .collect()
     }
 
@@ -731,5 +839,57 @@ mod tests {
 
         shown(&mut viewer, Command::MemoBudget(page));
         assert_eq!(kept(&viewer), [4], "the page just left goes last");
+    }
+
+    /// **What the read ahead costs somebody who looks at one page and no other**, counted: one read
+    /// of one page, whose operators are those of the page looked at where the two are alike, and that
+    /// one page's list held within the memo's budget. However long they look, and whatever they do that
+    /// moves the view nowhere else, it is paid once (review 3367's C09, ADR 10405).
+    #[test]
+    fn a_reader_of_one_page_pays_for_one_page_more_and_once() {
+        let mut viewer = Viewer::new(100, 100, 1.0);
+        let counted = |act: &mut dyn FnMut()| {
+            let progress = pdf_model::progress::Progress::new();
+            progress.watch(act);
+            progress.read().operators
+        };
+        let front = counted(&mut || {
+            shown(
+                &mut viewer,
+                Command::Open {
+                    id: DocumentId(1),
+                    bytes: alike(9).into(),
+                    password: None,
+                    fragment: None,
+                },
+            );
+        });
+        let page = viewer.documents[&DocumentId(1)]
+            .on_screen
+            .iter()
+            .find_map(|on_screen| on_screen.interpreted.as_ref())
+            .expect("page one is read")
+            .bytes;
+        let (mut reads, mut operators) = (0, 0);
+        for at in 0..100_u16 {
+            if let Some(ahead) = viewer.read_ahead() {
+                reads += 1;
+                operators += counted(&mut || {
+                    assert!(viewer.read_ahead_done(ahead.read()));
+                });
+            }
+            shown(
+                &mut viewer,
+                Command::Pointer {
+                    at: (f32::from(at), 50.0),
+                    action: crate::command::PointerAction::Moved,
+                },
+            );
+            shown(&mut viewer, Command::Tick { millis: 16 });
+        }
+        let held = viewer.documents[&DocumentId(1)].kept.charge();
+        println!("one page looked at: {reads} read, {operators} operators, {held} bytes held");
+        assert!(front > 0 && page > 0);
+        assert_eq!((reads, operators, held), (1, front, page));
     }
 }

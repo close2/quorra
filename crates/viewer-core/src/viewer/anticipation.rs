@@ -540,6 +540,21 @@ impl Viewer {
             .is_some_and(|on_screen| on_screen.interpreted.is_none())
     }
 
+    /// The pages on the screen that stand without a reading and have to be read from their content, in
+    /// page order: what [`Self::read_the_rest`] reads, for a host that says so before it does.
+    #[must_use]
+    pub fn unread_pages(&self) -> Vec<usize> {
+        self.focused().map_or_default(|open| {
+            open.on_screen
+                .iter()
+                .filter(|on_screen| {
+                    on_screen.interpreted.is_none() && on_screen.replaceable.is_none()
+                })
+                .map(|on_screen| on_screen.page)
+                .collect()
+        })
+    }
+
     /// [`Self::handle`], with the read of the pages the command brings onto the screen left to the
     /// host, so that a page turn can be drawn while it is read as page one is (ADR 1871).
     ///
@@ -687,12 +702,13 @@ pub(super) struct ReadUnder {
 }
 
 impl ReadUnder {
-    /// What a page of `open` handed out now, as `serial`, is read under.
-    pub(super) fn now(open: &Open, serial: u64) -> Self {
+    /// What a page of `open` handed out now, as `serial`, is read under, with `view`: the document's
+    /// own, told the size the page will be drawn at.
+    pub(super) fn now(open: &Open, view: &pdf_model::view::ViewState, serial: u64) -> Self {
         Self {
             serial,
             ink: open.ink,
-            magnification: open.view.magnification(),
+            magnification: view.magnification(),
             layers: open.layers_by_zoom,
         }
     }
