@@ -75,10 +75,10 @@ pub use spots::{DeviceSpots, PROCESS_COLOURANTS, separation_conversions};
 
 use std::sync::Arc;
 
-use pdf_syntax::Name;
+use pdf_syntax::{Document, Name, RepairClass, Site};
 
 use crate::function::Function;
-use crate::refusal::{Refusal, Refusals};
+use crate::refusal::{Refusal, Refusals, Told};
 
 /// How deep a chain of colour space references may nest.
 ///
@@ -526,7 +526,16 @@ impl<'a> Reading<'a> {
     /// Leaves `refusal` where this reading reports, if it reports anywhere.
     pub(crate) fn refused(&self, refusal: Refusal) {
         if let Some(refusals) = self.refusals {
-            refusals.push(refusal);
+            refusals.push(Told::Refused(refusal));
+        }
+    }
+
+    /// Records a repair of `class` made reading the object at `at`: on the document's channel,
+    /// whoever reads the space, and to the page this reading reports to (ADR 10418).
+    pub(crate) fn repaired(&self, document: &Document, class: &'static RepairClass, at: Site) {
+        document.record_repair(class, at);
+        if let Some(refusals) = self.refusals {
+            refusals.push(Told::Repaired(class));
         }
     }
 

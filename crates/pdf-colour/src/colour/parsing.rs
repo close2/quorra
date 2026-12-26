@@ -82,6 +82,13 @@ impl ColourSpace {
         }
 
         let items = resolved.as_array()?;
+        // Where a repair of the space is recorded: the dictionary's own object where the array
+        // names one, else the array's, else the file.
+        let at = [items.get(1), Some(object)]
+            .into_iter()
+            .flatten()
+            .find_map(Object::as_reference)
+            .map_or(Site::WholeFile, Site::Object);
         let family = items
             .first()
             .map(|item| document.resolve(item))
@@ -97,8 +104,8 @@ impl ColourSpace {
             b"DeviceGray" | b"G" | b"DeviceRGB" | b"RGB" | b"DeviceCMYK" | b"CMYK" => {
                 Self::device_family(document, &family, resources, reading, depth)
             }
-            b"CalGray" => Some(Self::parse_cal_gray(document, items.get(1))),
-            b"CalRGB" => Some(Self::parse_cal_rgb(document, items.get(1))),
+            b"CalGray" => Some(Self::parse_cal_gray(document, items.get(1), (reading, at))),
+            b"CalRGB" => Some(Self::parse_cal_rgb(document, items.get(1), (reading, at))),
             // §8.6.5.1: "A PDF reader shall ignore CalCMYK colour space attributes and
             // render colours specified in this family as if they had been specified using
             // DeviceCMYK." The family was withdrawn before it was ever completed — NOTE 1
@@ -120,7 +127,7 @@ impl ColourSpace {
             b"Lab" => {
                 let dict = items.get(1).map(|item| document.resolve(item));
                 let dict = dict.as_ref().and_then(Object::as_dict);
-                let white = white_point(document, dict);
+                let white = white_point(document, dict, (reading, at));
                 let black = numbers(document, dict, "BlackPoint").unwrap_or([0.0, 0.0, 0.0]);
                 let range = dict
                     .and_then(|dict| {
@@ -143,7 +150,10 @@ impl ColourSpace {
             b"ICCBased" => {
                 Self::parse_icc_based(document, items.get(1)?, resources, reading, depth)
             }
-            b"Indexed" | b"I" => Self::parse_indexed(document, items, resources, reading, depth),
+            b"Indexed" | b"I" => {
+                let at = object.as_reference().map_or(Site::WholeFile, Site::Object);
+                Self::parse_indexed(document, items, resources, (reading, at), depth)
+            }
             b"Separation" | b"DeviceN" => {
                 Self::parse_separation(document, &family, items, resources, reading, depth)
             }
@@ -172,14 +182,12 @@ impl ColourSpace {
         // **Except where the stream decoded only as far as its damage** (§7.4.1, and
         // [`pdf_syntax::Decoded::damage`]), which is ADR 0343's argument one clause over: a
         // profile is a tag table whose offsets point forward, so a prefix of one is a directory
-        // describing bytes that are not there — an `A2B1` tag that fell off the end leaves the
-        // curve-and-matrix branch reading `rTRC` as no curve at all, which is a tone response
-        // nobody wrote standing in place of the producer's. Table 65 states where to go instead,
-        // and it states the whole of it, which is why a damaged profile needs no report of its
-        // own: `/Alternate` "shall be used in case the one specified in the stream data is not
+        // describing bytes that are not there — a table that ends early where its last samples were
+        // is a colour nobody wrote standing in place of the producer's. Table 65 states where to go instead,
+        // and it states the whole of it: `/Alternate` "shall be used in case the one specified in the stream data is not
         // supported", and where that entry is absent "the colour space that shall be used is
         // DeviceGray , DeviceRGB , or DeviceCMYK , depending on whether the value of N is 1 , 3 ,
-        // or 4". Both are below.
+        // or 4". Both are below, and the page is told that the profile was not used (ADR 10418).
         //
         // **[`pdf_syntax::Damage::CheckValue`] is refused here too, and deliberately rather than
         // by the sentence above.** ADR 0836 separated a `FlateDecode` stream that is whole by
@@ -198,11 +206,11 @@ impl ColourSpace {
         // L03, ADR 5687).
         //
         // A bound the profile's reading reached is a cut on the document's channel, at the
-        // profile's stream, whether the profile was refused for it or read with an identity tone
-        // curve in its place; a profile refused by a bound is also left where the reading reports,
-        // with the fallback below named (review 2495's L08, ADR 5958). A profile this reader does
-        // not support is not: Table 65 makes `/Alternate` the space to use for exactly that, so
-        // the page drawn through it is drawn as the standard specifies.
+        // profile's stream, and the refusal it caused is left where the reading reports, with the
+        // fallback below named (review 2495's L08, ADR 5958). A profile that is damaged or is not
+        // one Table 67 admits is the file's departure and a repair, recorded at the stream and
+        // told to the page. A sound profile of a later version than Table 66's is neither: the
+        // clause itself has the alternate substituted, so the page is drawn as it specifies.
         //
         // Read once per stream for the document's life, since every image naming the profile
         // through an inline array parses it again otherwise (ADR 6245).
@@ -212,7 +220,11 @@ impl ColourSpace {
         let kept = reference
             .zip(memo.as_deref())
             .and_then(|(id, memo)| memo.get(id));
-        let ProfileRead { profile, over } = kept.unwrap_or_else(|| {
+        let ProfileRead {
+            profile,
+            over,
+            repaired,
+        } = kept.unwrap_or_else(|| {
             let read = Self::read_profile(document, stream);
             if let Some((id, memo)) = reference.zip(memo.as_deref()) {
                 memo.keep(id, &read);
@@ -221,6 +233,9 @@ impl ColourSpace {
         });
         if let Some(over) = over {
             document.record_cut(over.cut_at(site));
+        }
+        for class in repaired {
+            reading.repaired(document, class, site);
         }
         if let Some(profile) = profile {
             return Some(Self::Icc { profile });
@@ -291,8 +306,8 @@ impl ColourSpace {
     }
 
     /// What an `ICCBased` stream's bytes alone make of its profile — the profile with its `/Range`
-    /// applied, or `None` where the stream gives none this reader can use, and the bound its
-    /// reading reached — which [`Self::parse_icc_based`] acts on and [`Profiles`] keeps (ADR 6245).
+    /// applied, or `None` where the stream gives none this reader can use, the bound its reading
+    /// reached and the departures it met — which [`Self::parse_icc_based`] acts on and [`Profiles`] keeps (ADR 6245).
     fn read_profile(document: &Document, stream: &pdf_syntax::Stream) -> ProfileRead {
         let decoded = match document.decoded_within(stream, crate::icc::MAX_PROFILE) {
             Ok(decoded)
@@ -312,6 +327,16 @@ impl ColourSpace {
                 return ProfileRead {
                     profile: None,
                     over: Some(crate::icc::Overrun::inflating_past_a_profile()),
+                    repaired: Vec::new(),
+                };
+            }
+            // A chain this document's own budget did not run is a cut the document has recorded,
+            // and says nothing of the bytes.
+            Err(pdf_syntax::StreamRefusal::Cut(_)) => {
+                return ProfileRead {
+                    profile: None,
+                    over: None,
+                    repaired: Vec::new(),
                 };
             }
             // Bytes this reader has no filter for, or that the file damaged, are the file's defect
@@ -320,35 +345,60 @@ impl ColourSpace {
                 return ProfileRead {
                     profile: None,
                     over: None,
+                    repaired: vec![&crate::repair::ICC_PROFILE_UNUSABLE],
                 };
             }
         };
-        let mut over = None;
-        let profile =
-            crate::icc::Profile::parse_reporting(&decoded.data, &mut over).map(|profile| {
-                // Table 65's `/Range`, "[a]n array of 2 × N numbers … that shall specify the minimum
-                // and maximum valid values of the corresponding colour components".
-                // `crate::icc::Profile::with_range` says what it does with one and why an absent entry
-                // leaves the profile's own range standing — that entry's default is Table 68's row for
-                // the profile's data colour space, which is what the profile already holds.
-                let range = icc_range(document, &stream.dict);
-                // The bytes ride along, shared with the decoded stream rather than copied, for a print
-                // job that sends a colour under the document's own profile (ADR 4619).
-                Arc::new(
-                    profile
-                        .with_range(&range)
-                        .with_source(Arc::clone(&decoded.data)),
-                )
-            });
-        ProfileRead { profile, over }
+        let mut met = crate::icc::Met::default();
+        let parsed = crate::icc::Profile::parse_reporting(&decoded.data, &mut met);
+        if parsed.is_none() {
+            // What a refused profile holds besides is no news: nothing of it is drawn.
+            met.repaired.clear();
+            if met.over.is_none() && !crate::icc::states_a_later_version(&decoded.data) {
+                met.repaired.push(&crate::repair::ICC_PROFILE_UNUSABLE);
+            }
+        }
+        // Table 65: "This number shall match the number of components actually in the ICC
+        // profile." The profile is what states the space, and the alternate is for one that "is
+        // not supported", so the profile is used and the difference is said (ADR 10421). An `/N`
+        // that is absent is not this difference.
+        if let (Some(profile), Some(stated)) = (&parsed, document.integer_key(&stream.dict, "N"))
+            && usize::try_from(stated) != Ok(profile.channels())
+        {
+            met.repaired.push(&crate::repair::ICC_COMPONENTS_MISMATCHED);
+        }
+        let profile = parsed.map(|profile| {
+            // Table 65's `/Range`, "[a]n array of 2 × N numbers … that shall specify the minimum
+            // and maximum valid values of the corresponding colour components".
+            // `crate::icc::Profile::with_range` says what it does with one and why an absent entry
+            // leaves the profile's own range standing — that entry's default is Table 68's row for
+            // the profile's data colour space, which is what the profile already holds.
+            let range = icc_range(document, &stream.dict);
+            // The bytes ride along, shared with the decoded stream rather than copied, for a print
+            // job that sends a colour under the document's own profile (ADR 4619).
+            Arc::new(
+                profile
+                    .with_range(&range)
+                    .with_source(Arc::clone(&decoded.data)),
+            )
+        });
+        ProfileRead {
+            profile,
+            over: met.over,
+            repaired: met.repaired,
+        }
     }
 
     /// Reads a `CalGray` dictionary: ISO 32000-2 §8.6.5.2, Table 62.
-    fn parse_cal_gray(document: &Document, dictionary: Option<&Object>) -> Self {
+    fn parse_cal_gray(
+        document: &Document,
+        dictionary: Option<&Object>,
+        told: (Reading<'_>, Site),
+    ) -> Self {
         let dict = dictionary.map(|item| document.resolve(item));
         let dict = dict.as_ref().and_then(Object::as_dict);
         Self::CalGray {
-            white: white_point(document, dict),
+            white: white_point(document, dict, told),
             black: numbers(document, dict, "BlackPoint").unwrap_or([0.0, 0.0, 0.0]),
             // Table 62: "G shall be positive". A non-positive exponent is not a gamma, and
             // `powf` would answer with an infinity rather than a colour.
@@ -362,12 +412,16 @@ impl ColourSpace {
     }
 
     /// Reads a `CalRGB` dictionary: ISO 32000-2 §8.6.5.3, Table 63.
-    fn parse_cal_rgb(document: &Document, dictionary: Option<&Object>) -> Self {
+    fn parse_cal_rgb(
+        document: &Document,
+        dictionary: Option<&Object>,
+        told: (Reading<'_>, Site),
+    ) -> Self {
         let dict = dictionary.map(|item| document.resolve(item));
         let dict = dict.as_ref().and_then(Object::as_dict);
         let gamma = numbers(document, dict, "Gamma").unwrap_or([1.0, 1.0, 1.0]);
         Self::CalRgb {
-            white: white_point(document, dict),
+            white: white_point(document, dict, told),
             black: numbers(document, dict, "BlackPoint").unwrap_or([0.0, 0.0, 0.0]),
             gamma: gamma.map(|value| if value > 0.0 { value } else { 1.0 }),
             matrix: numbers(document, dict, "Matrix")
@@ -383,7 +437,7 @@ impl ColourSpace {
         document: &Document,
         items: &[Object],
         resources: &Dictionary,
-        reading: Reading<'_>,
+        (reading, at): (Reading<'_>, Site),
         depth: usize,
     ) -> Option<Self> {
         let base = Self::parse_at(
@@ -399,8 +453,9 @@ impl ColourSpace {
         // has none — it uses "pattern objects as the equivalent of colour values instead of the
         // numeric component values used with other spaces" — so no entry of the table names a
         // colour, and the space is unsupported rather than drawn in a `Pattern` space's
-        // fallback.
-        if matches!(base, Self::Pattern { .. }) {
+        // fallback. Of an `Indexed` base every entry would be an index of a second table, which
+        // nothing says how to scale a byte to.
+        if matches!(base, Self::Pattern { .. } | Self::Indexed { .. }) {
             return None;
         }
         let high = usize::try_from(
@@ -415,10 +470,14 @@ impl ColourSpace {
         // an index outside it "shall be adjusted to the nearest value within that range", so no
         // byte past m x (hival + 1) is ever read, and none is decoded or scaled: a lookup stream
         // that inflates to a gibibyte was a 4 GiB table (review 2491, Q10; ADR 5808). "hival
-        // shall be no greater than 255" sets the length read for a larger one; how such a table
-        // is reported is review 2333's K03.
+        // shall be no greater than 255", so a larger one is read as 255: past it no index has an
+        // entry, and the last one is the nearest (ADR 10424).
+        if high > MAX_HIVAL {
+            reading.repaired(document, &crate::repair::INDEXED_HIVAL_PAST_255, at);
+        }
+        let high = high.min(MAX_HIVAL);
         let components = base.components().max(1);
-        let usable = components.saturating_mul(high.min(MAX_HIVAL).saturating_add(1));
+        let usable = components.saturating_mul(high.saturating_add(1));
         let bytes = match &table {
             Object::String(bytes) => bytes.get(..usable).unwrap_or(bytes).to_vec(),
             Object::Stream(stream) => {
@@ -427,6 +486,12 @@ impl ColourSpace {
             }
             _ => return None,
         };
+        // §8.6.6.3 has the table m × (hival + 1) bytes long. A longer table states every
+        // entry and then some, and nothing is read in place of anything. A shorter one leaves
+        // entries unstated, which `entry_of` reads as 0.0 a component (ADR 10424).
+        if bytes.len() < usable {
+            reading.repaired(document, &crate::repair::INDEXED_TABLE_SHORT, at);
+        }
         // §8.6.6.3: "Each byte shall be an unsigned integer in the range 0 to 255 that shall
         // be scaled to the range of the corresponding colour component in the base colour
         // space; that is, 0 corresponds to the minimum value in the range for that

@@ -589,6 +589,25 @@ impl Function {
         })
     }
 
+    /// `1 − x`: the grey whose darkness is a tint, for a `Separation` space whose own tint
+    /// transform cannot be used (ISO 32000-2 §8.6.6.4: 1.0 is "the darkest").
+    pub(crate) fn darkness_of_a_tint() -> Self {
+        let domain = vec![(0.0, 1.0)];
+        let kind = Kind::Exponential {
+            c0: vec![1.0],
+            c1: vec![0.0],
+            exponent: 1.0,
+        };
+        let extent = Arc::new(Extent::of(&domain, None, &kind));
+        Self {
+            domain,
+            range: None,
+            kind,
+            faults: Faults::default(),
+            extent,
+        }
+    }
+
     /// Builds the one-or-many form `/Function` takes in shadings.
     ///
     /// A shading may give a single function producing every colour component, or an array

@@ -1,0 +1,451 @@
+//! What a page says and draws where a colour space departs from ISO 32000-2 §8.6: a profile that
+//! cannot be used, a tint transform that does not fit its alternate, a colour table or a white point
+//! that is not what the clause asks (reviews 2333 and 2344; ADRs 10418 to 10424).
+//!
+//! Each file is written here, so the expected colour is the clause's arithmetic on numbers the test
+//! states. The ICC texts are cited and not quoted.
+
+#![expect(
+    clippy::expect_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects,
+    clippy::cast_possible_truncation,
+    reason = "test code: a fixture that does not open or draw is the failure the test reports, and \
+              its layout arithmetic is over its own small constants"
+)]
+
+use pdf_model::{Interpretation, Pages};
+use pdf_render::{Rasterizer as _, TargetSpec};
+use pdf_syntax::{Document, ObjectId, Site};
+use render_cpu::CpuRasterizer;
+
+use crate::hostile_shapes;
+
+/// D50, the connection space's white (ICC.1:2022 clause 7.2.16).
+const D50: [f32; 3] = [0.9642, 1.0, 0.8249];
+
+/// A one-page file whose `/Cs1` is `space`, painted over the whole page under `paint`, with `rest`
+/// as objects 6 onwards.
+fn painted(space: &str, paint: &str, rest: &[Vec<u8>]) -> Document {
+    drawing(space, &format!("/Cs1 cs {paint} 0 0 10 10 re f"), rest)
+}
+
+/// The same with the page's content given.
+fn drawing(space: &str, content: &str, rest: &[Vec<u8>]) -> Document {
+    let mut objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << \
+          /ColorSpace << /Cs1 5 0 R >> /XObject << /Im1 6 0 R >> >> /Contents 4 0 R >>"
+            .to_vec(),
+        hostile_shapes::stream("", content.as_bytes()),
+        space.as_bytes().to_vec(),
+    ];
+    objects.extend(rest.iter().cloned());
+    Document::open(hostile_shapes::file(&objects, 1, "")).expect("the table is exact")
+}
+
+/// What the page's interpretation is.
+fn read(document: &Document) -> Interpretation {
+    let page = Pages::new(document).get(0).expect("page one");
+    pdf_model::interpret(document, &page)
+}
+
+/// The page's middle pixel.
+fn middle(interpretation: &Interpretation) -> [u8; 3] {
+    let list = &interpretation.display_list;
+    let target = TargetSpec::for_page(list, 1.0, 1 << 20).expect("a small page");
+    let raster = CpuRasterizer::new()
+        .rasterize(list, target)
+        .expect("a filled rectangle");
+    let at = (5 * raster.width as usize + 5) * 4;
+    [raster.data[at], raster.data[at + 1], raster.data[at + 2]]
+}
+
+/// The colour layer's classes in the page's own report.
+fn said(interpretation: &Interpretation) -> Vec<&'static str> {
+    interpretation
+        .repaired
+        .iter()
+        .map(|class| class.name)
+        .filter(|name| name.starts_with("colour/"))
+        .collect()
+}
+
+/// The colour layer's classes on the document's channel, with their places.
+fn logged(document: &Document) -> Vec<(&'static str, Site)> {
+    document
+        .repairs()
+        .into_iter()
+        .map(|repair| (repair.class.name, repair.at))
+        .filter(|(name, _)| name.starts_with("colour/"))
+        .collect()
+}
+
+/// Object `number`, as a site.
+fn object(number: u32) -> Site {
+    Site::Object(ObjectId::new(number, 0))
+}
+
+/// Asserts that `document`'s page is drawn whole, says `class` once and logs it at `at`; answers
+/// its middle pixel.
+fn repaired(document: &Document, class: &'static str, at: Site) -> [u8; 3] {
+    let page = read(document);
+    assert!(page.is_complete(), "{:?}", page.unsupported);
+    assert_eq!(said(&page), [class]);
+    assert_eq!(logged(document), [(class, at)]);
+    middle(&page)
+}
+
+/// Asserts that `document`'s page is drawn whole and nothing is said of its colours; answers its
+/// middle pixel.
+fn sound(document: &Document) -> [u8; 3] {
+    let page = read(document);
+    assert!(page.is_complete(), "{:?}", page.unsupported);
+    assert_eq!(said(&page), Vec::<&str>::new());
+    assert_eq!(logged(document), []);
+    middle(&page)
+}
+
+/// A profile of major `version` and device `class` over `space` and PCSXYZ, holding `tags`: the
+/// 128-byte header, the tag count, twelve bytes a tag, then the tags.
+fn profile(version: u8, class: [u8; 4], space: [u8; 4], tags: &[([u8; 4], Vec<u8>)]) -> Vec<u8> {
+    let mut out = vec![0u8; 128];
+    out[8] = version;
+    out[12..16].copy_from_slice(&class);
+    out[16..20].copy_from_slice(&space);
+    out[20..24].copy_from_slice(b"XYZ ");
+    out[36..40].copy_from_slice(b"acsp");
+    out.extend((tags.len() as u32).to_be_bytes());
+    let mut offset = 132 + 12 * tags.len();
+    for (name, tag) in tags {
+        out.extend(name);
+        out.extend((offset as u32).to_be_bytes());
+        out.extend((tag.len() as u32).to_be_bytes());
+        offset += tag.len();
+    }
+    for (_, tag) in tags {
+        out.extend(tag);
+    }
+    out
+}
+
+/// An `XYZ ` tag.
+fn xyz(value: [f32; 3]) -> Vec<u8> {
+    let mut tag = b"XYZ \0\0\0\0".to_vec();
+    for value in value {
+        tag.extend(((value * 65536.0).round() as i32).to_be_bytes());
+    }
+    tag
+}
+
+/// A `curv` tag of no entries, which ICC.1:2022 clause 10.6 makes the identity.
+fn straight() -> Vec<u8> {
+    b"curv\0\0\0\0\0\0\0\0".to_vec()
+}
+
+/// The tags of an RGB profile whose three colourants add up to D50 and whose curves are straight,
+/// so that a grey of 0.6 is six tenths of white's light.
+fn straight_rgb() -> Vec<([u8; 4], Vec<u8>)> {
+    let third = |share: f32| xyz(D50.map(|white| white * share));
+    vec![
+        (*b"rXYZ", third(0.25)),
+        (*b"gXYZ", third(0.5)),
+        (*b"bXYZ", third(0.25)),
+        (*b"rTRC", straight()),
+        (*b"gTRC", straight()),
+        (*b"bTRC", straight()),
+    ]
+}
+
+/// Object 6, a profile stream with `entries` in its dictionary.
+fn profile_object(entries: &str, data: &[u8]) -> Vec<Vec<u8>> {
+    vec![hostile_shapes::stream(entries, data)]
+}
+
+/// Six tenths of white's light in sRGB: IEC 61966-2-1's curve of 0.6 is 0.7977, 203 of 255.
+const GREY_OF_LIGHT: [u8; 3] = [203; 3];
+
+/// `DeviceRGB`'s 0.6, 153 of 255.
+const GREY_OF_THE_DEVICE: [u8; 3] = [153; 3];
+
+/// The control of every profile test: the profile is used, and nothing is said.
+#[test]
+fn a_sound_profile_is_used_and_nothing_is_said() {
+    for class in [*b"scnr", *b"mntr", *b"prtr", *b"spac"] {
+        let data = profile(2, class, *b"RGB ", &straight_rgb());
+        let document = painted(
+            "[/ICCBased 6 0 R]",
+            "0.6 0.6 0.6 sc",
+            &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+        );
+        assert_eq!(sound(&document), GREY_OF_LIGHT);
+    }
+}
+
+/// **Review 2344's I07.** ICC.1:2022 Annex G requires the three tone curves of a matrix profile and
+/// clause 10.18 defines parametric functions 0 to 4. Without one the profile states no colour, and
+/// §8.6.5.5's Table 65 has `/Alternate` used; it was drawn with a straight curve in silence.
+#[test]
+fn a_profile_without_a_tone_curve_is_replaced_by_its_alternate_and_said() {
+    let absent: Vec<_> = straight_rgb()
+        .into_iter()
+        .filter(|(name, _)| name != b"rTRC")
+        .collect();
+    let mut unknown = straight_rgb();
+    unknown[4].1 = [b"para\0\0\0\0\0\x07\0\0".as_slice(), &[0; 28]].concat();
+    let mut short = straight_rgb();
+    short[5].1 = b"curv\0\0\0\0\0\0\0\x09\0\0".to_vec();
+    for tags in [absent, unknown, short] {
+        let data = profile(2, *b"mntr", *b"RGB ", &tags);
+        let document = painted(
+            "[/ICCBased 6 0 R]",
+            "0.6 0.6 0.6 sc",
+            &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+        );
+        let drawn = repaired(&document, "colour/icc-profile-unusable", object(6));
+        assert_eq!(drawn, GREY_OF_THE_DEVICE);
+    }
+}
+
+/// The same of a grey profile without `kTRC`, which has no `/Alternate`: the device space of `/N`.
+/// A second page over the same stream is told it too, from what the first reading kept.
+#[test]
+fn a_grey_profile_without_its_curve_is_the_grey_of_n_each_time_it_is_read() {
+    let data = profile(2, *b"mntr", *b"GRAY", &[(*b"wtpt", xyz(D50))]);
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "0.6 sc",
+        &profile_object("/N 1", &data),
+    );
+    let drawn = repaired(&document, "colour/icc-profile-unusable", object(6));
+    assert_eq!(drawn, GREY_OF_THE_DEVICE);
+    assert_eq!(said(&read(&document)), ["colour/icc-profile-unusable"]);
+}
+
+/// **Review 2344's I08.** Table 67 admits input, display, output and colour-space profiles. The
+/// tables of a device link, an abstract and a named-colour profile are other transforms.
+#[test]
+fn a_profile_of_a_class_table_67_does_not_admit_is_replaced_and_said() {
+    for class in [*b"link", *b"abst", *b"nmcl"] {
+        let data = profile(2, class, *b"RGB ", &straight_rgb());
+        let document = painted(
+            "[/ICCBased 6 0 R]",
+            "0.6 0.6 0.6 sc",
+            &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+        );
+        let drawn = repaired(&document, "colour/icc-profile-unusable", object(6));
+        assert_eq!(drawn, GREY_OF_THE_DEVICE);
+    }
+}
+
+/// A header naming no class at all says nothing against the tags: the profile is used, and said.
+#[test]
+fn a_profile_whose_header_names_no_class_is_used_and_said() {
+    let data = profile(2, [0; 4], *b"RGB ", &straight_rgb());
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "0.6 0.6 0.6 sc",
+        &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+    );
+    let drawn = repaired(&document, "colour/icc-device-class", object(6));
+    assert_eq!(drawn, GREY_OF_LIGHT);
+}
+
+/// §8.6.5.5: "A PDF processor shall substitute the alternate colour space for embedded profiles
+/// conforming to later ICC versions, if the PDF processor is not capable of properly processing the
+/// embedded ICC profile." That is the clause carried out, and nothing is repaired. The profile is a
+/// fifth version whose header states no D50 illuminant.
+#[test]
+fn a_profile_of_a_later_version_is_replaced_without_a_word() {
+    let data = profile(5, *b"mntr", *b"RGB ", &straight_rgb());
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "0.6 0.6 0.6 sc",
+        &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+    );
+    assert_eq!(sound(&document), GREY_OF_THE_DEVICE);
+}
+
+/// **Beside review 2344's I06.** Table 65: `/N` "shall match the number of components actually in
+/// the ICC profile". The profile states the space, so it is what draws, and the difference is said.
+#[test]
+fn a_profile_of_another_count_than_n_is_used_and_said() {
+    let data = profile(2, *b"mntr", *b"RGB ", &straight_rgb());
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "0.6 0.6 0.6 sc",
+        &profile_object("/N 4 /Alternate /DeviceCMYK", &data),
+    );
+    let drawn = repaired(&document, "colour/icc-components-mismatched", object(6));
+    assert_eq!(drawn, GREY_OF_LIGHT);
+}
+
+/// **Review 2344's I06.** The perceptual table takes four components of an RGB profile's three. It
+/// is passed over as an absent one is (ICC.1:2022 clause 8.10.2), the matrix draws, and it is said.
+#[test]
+fn an_intents_table_that_does_not_fit_is_passed_over_and_said() {
+    let mut tags = straight_rgb();
+    tags.push((
+        *b"A2B2",
+        [b"mft2\0\0\0\0\x04\x03\x02\0".as_slice(), &[0; 200]].concat(),
+    ));
+    let data = profile(2, *b"mntr", *b"RGB ", &tags);
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "/Saturation ri 0.6 0.6 0.6 sc",
+        &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+    );
+    let drawn = repaired(&document, "colour/icc-table-passed-over", object(6));
+    assert_eq!(drawn, GREY_OF_LIGHT);
+}
+
+/// **Review 2333's K04.** §8.6.6.4: the tint transform "shall return the corresponding colour
+/// component values" of the alternate space. Two values are no `DeviceRGB` colour, and neither are
+/// four: the space is refused and reported, where yellow was drawn in silence. A tint of 1.0 is "the
+/// darkest", so what stands in for the ink at full strength is black.
+#[test]
+fn a_tint_transform_that_does_not_fit_its_alternate_is_reported() {
+    let with = |zero: &str, one: &str| {
+        painted(
+            &format!(
+                "[/Separation /Spot /DeviceRGB << /FunctionType 2 /Domain [0 1] \
+                 /C0 [{zero}] /C1 [{one}] /N 1 >>]"
+            ),
+            "1 scn",
+            &[],
+        )
+    };
+    for (zero, one) in [("0 0", "1 1"), ("0 0 0 0", "1 1 0 0")] {
+        let page = read(&with(zero, one));
+        assert_eq!(page.unsupported.len(), 1, "{:?}", page.unsupported);
+        assert!(
+            format!("{:?}", page.unsupported).contains("/Cs1"),
+            "{:?}",
+            page.unsupported
+        );
+        assert_eq!(middle(&page), [0, 0, 0]);
+    }
+    assert_eq!(sound(&with("0 0 0", "1 1 0")), [255, 255, 0]);
+}
+
+/// The same of a `DeviceN` space, §8.6.6.5's *m* values.
+#[test]
+fn a_devicen_transform_that_does_not_fit_its_alternate_is_reported() {
+    let program = hostile_shapes::stream(
+        "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1]",
+        b"{ exch }",
+    );
+    let document = painted(
+        "[/DeviceN [/One /Two] /DeviceRGB 6 0 R]",
+        "1 0 scn",
+        &[program],
+    );
+    let page = read(&document);
+    assert!(
+        format!("{:?}", page.unsupported).contains("TintOutputs"),
+        "{:?}",
+        page.unsupported
+    );
+}
+
+/// **Review 2333's K03.** §8.6.6.3 has the table hold every entry up to *hival*. One that stops in
+/// its first entry's third byte states red, and 0.0 is read for what it does not state: said, on
+/// the page of an operator and of an image alike.
+#[test]
+fn a_colour_table_that_ends_early_is_said() {
+    let space = "[/Indexed /DeviceRGB 1 <FF0000>]";
+    let document = painted(space, "1 sc", &[]);
+    let drawn = repaired(&document, "colour/indexed-table-short", object(5));
+    assert_eq!(drawn, [0, 0, 0]);
+
+    let image = hostile_shapes::stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace 5 0 R",
+        &[0],
+    );
+    let document = drawing(space, "q 10 0 0 10 0 0 cm /Im1 Do Q", &[image]);
+    // An image's space reaches its reader without the reference that named it.
+    let drawn = repaired(&document, "colour/indexed-table-short", Site::WholeFile);
+    assert_eq!(drawn, [255, 0, 0]);
+}
+
+/// A table that is exact, and one that goes on past its last entry: every entry is the file's.
+#[test]
+fn a_colour_table_that_holds_every_entry_is_not_spoken_of() {
+    for table in ["FF000000FF00", "FF000000FF000A"] {
+        let space = format!("[/Indexed /DeviceRGB 1 <{table}>]");
+        assert_eq!(sound(&painted(&space, "1 sc", &[])), [0, 255, 0]);
+    }
+}
+
+/// §8.6.6.3: *hival* "shall be no greater than 255", and an index outside the range is "adjusted to
+/// the nearest value within that range", so index 300 of a table said to reach 400 is entry 255.
+#[test]
+fn a_hival_past_255_is_read_as_255_and_said() {
+    let table = "0000FF".repeat(256);
+    let space = format!("[/Indexed /DeviceRGB 400 <{table}>]");
+    let document = painted(&space, "300 sc", &[]);
+    let drawn = repaired(&document, "colour/indexed-hival-past-255", object(5));
+    assert_eq!(drawn, [0, 0, 255]);
+}
+
+/// §8.6.6.3: the base "shall not be a Pattern space or another Indexed space". It is refused as a
+/// `Pattern` base is.
+#[test]
+fn an_indexed_base_of_an_indexed_space_is_refused_and_reported() {
+    let document = painted(
+        "[/Indexed [/Indexed /DeviceRGB 0 <00FF00>] 0 <00>]",
+        "0 sc",
+        &[],
+    );
+    let page = read(&document);
+    assert_eq!(page.unsupported.len(), 1, "{:?}", page.unsupported);
+}
+
+/// **Review 2333's K05.** Tables 62 to 64 require `/WhitePoint`, its X and Z positive. D50 stands in
+/// where there is none, which leaves the white of the space white, and it is said for each family.
+#[test]
+fn a_white_point_that_is_missing_or_unusable_is_said() {
+    let matrix = "/Matrix [0.4361 0.2225 0.0139 0.3851 0.7169 0.0971 0.1431 0.0606 0.7139]";
+    for (space, paint) in [
+        ("[/CalGray << >>]".to_owned(), "1 sc"),
+        (format!("[/CalRGB << {matrix} >>]"), "1 1 1 sc"),
+        (
+            "[/Lab << /WhitePoint [0 1 0.8] >>]".to_owned(),
+            "100 0 0 sc",
+        ),
+        ("[/CalGray << /WhitePoint [0.9 1] >>]".to_owned(), "1 sc"),
+    ] {
+        let document = painted(&space, paint, &[]);
+        let drawn = repaired(&document, "colour/white-point-unusable", object(5));
+        assert_eq!(drawn, [255; 3], "{space}");
+    }
+}
+
+/// The same tables: Y "shall be equal to 1.0". One in percent, with its `/Matrix` in percent, is one
+/// space in other units: it is used as written, and said.
+#[test]
+fn a_white_point_in_percent_is_used_as_written_and_said() {
+    let document = painted(
+        "[/CalRGB << /WhitePoint [96.42 100 82.49] \
+         /Matrix [43.61 22.25 1.39 38.51 71.69 9.71 14.31 6.06 71.39] >>]",
+        "1 1 1 sc",
+        &[],
+    );
+    let drawn = repaired(&document, "colour/white-point-not-unit", object(5));
+    assert_eq!(drawn, [255; 3]);
+}
+
+/// A white point as the tables ask, named in its own object, says nothing; without one the class is
+/// recorded at the dictionary that lacks it.
+#[test]
+fn a_white_point_is_recorded_at_the_dictionary_that_lacks_it() {
+    let whole = b"<< /WhitePoint [0.9505 1.0 1.089] >>".to_vec();
+    assert_eq!(
+        sound(&painted("[/CalGray 6 0 R]", "1 sc", &[whole])),
+        [255; 3]
+    );
+    let lacking = b"<< /Gamma 1 >>".to_vec();
+    let document = painted("[/CalGray 6 0 R]", "1 sc", &[lacking]);
+    repaired(&document, "colour/white-point-unusable", object(6));
+}

@@ -22,18 +22,18 @@
 //! [`pdf_syntax::Document::derived`] is held beside (ADR 2448). So the profile a key names is the
 //! profile a second parse would make, and a stream that gave no profile gives none again: both
 //! answers are kept. A cut the first parse recorded is in the document's repair log already, which
-//! is document-wide, so a hit owes it nothing.
+//! is document-wide, so a hit owes it nothing; a hit still tells the page it is made for.
 //!
 //! # What it holds
 //!
-//! At most [`MOST_HELD`] bytes of profile, counted as the decoded bytes each profile carries (its
-//! parsed tables are drawn from them and are of their order); past that a profile is parsed and not
-//! kept, as `shading`'s parsed functions are past theirs.
+//! At most [`MOST_HELD`] bytes of profile, counted as each profile's decoded bytes and what it can
+//! parse them into ([`Profile::held_bytes`]); past that a profile is parsed and not kept, as
+//! `shading`'s parsed functions are past theirs.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use pdf_syntax::ObjectId;
+use pdf_syntax::{ObjectId, RepairClass};
 
 use crate::icc::{Overrun, Profile};
 
@@ -45,11 +45,13 @@ pub(super) struct ProfileRead {
     pub(super) profile: Option<Arc<Profile>>,
     /// The first of this reader's bounds the reading reached.
     pub(super) over: Option<Overrun>,
+    /// Where the stream departs from the specification, whether its profile is used or not.
+    pub(super) repaired: Vec<&'static RepairClass>,
 }
 
-/// The most bytes of profile one document keeps: four profiles at [`crate::icc::MAX_PROFILE`],
-/// which no page that names a handful of distinct profiles reaches, and a bound on a file that
-/// names thousands.
+/// The most bytes of profile one document keeps: 64 MiB, four times what the largest profile's
+/// stream may be. A press profile of a few megabytes with a table for every intent holds a few times
+/// its own size, so a page that names a handful keeps them, and a file that names thousands does not.
 const MOST_HELD: usize = 4 * crate::icc::MAX_PROFILE;
 
 /// The profiles one document's `ICCBased` streams were read as, by the stream's object.
@@ -81,11 +83,7 @@ impl Profiles {
         let Ok(mut held) = self.held.lock() else {
             return;
         };
-        let cost = answer
-            .profile
-            .as_deref()
-            .and_then(Profile::source)
-            .map_or(0, |source| source.len());
+        let cost = answer.profile.as_deref().map_or(0, Profile::held_bytes);
         let bytes = held.bytes.saturating_add(cost);
         if bytes > MOST_HELD {
             return;
@@ -155,6 +153,24 @@ mod tests {
             Some(ColourSpace::Icc { profile }) => profile,
             other => panic!("object {array} parsed to {other:?}, not the stream's profile"),
         }
+    }
+
+    /// Review 2344's I10: what a profile is parsed into is held as well as its bytes, and counted.
+    #[test]
+    fn a_kept_profile_is_charged_what_it_holds() {
+        let source: Arc<[u8]> = Arc::from(srgb_grey_profile());
+        let profile = crate::icc::Profile::parse(&source).expect("the fixture parses");
+        let profile = Arc::new(profile.with_source(Arc::clone(&source)));
+        assert!(profile.held_bytes() > source.len());
+        let profiles = super::Profiles::default();
+        let answer = super::ProfileRead {
+            profile: Some(Arc::clone(&profile)),
+            over: None,
+            repaired: Vec::new(),
+        };
+        profiles.keep(ObjectId::new(5, 0), &answer);
+        let held = profiles.held.lock().expect("not poisoned");
+        assert_eq!(held.bytes, profile.held_bytes());
     }
 
     #[test]

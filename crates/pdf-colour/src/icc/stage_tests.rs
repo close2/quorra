@@ -6,7 +6,9 @@
 //! byte, and the comment above each test names the clause that arithmetic is from. The ICC texts
 //! on this disk are read under a single-reader licence, so they are cited and not quoted.
 
-use super::fixtures::{Stages, black_only_clut, gamma_curve, mft2_tag, profile_of, v4_lut_tag};
+use super::fixtures::{
+    Stages, black_only_clut, gamma_curve, mft2_tag, profile_of, v4_lut_tag, xyz_tag,
+};
 use super::{A2b, Profile, Rendering};
 
 /// What one unit of a table's normalised output is in PCSXYZ: ICC.1:2022 clause 6.3.4.3 puts
@@ -389,4 +391,90 @@ fn a_later_version_profile_against_another_illuminant_is_not_read() {
         Profile::parse(&with_illuminant(4, [0.0; 3])).is_some(),
         "version 4's field"
     );
+}
+
+/// Clauses 10.10 to 10.13 give a table one input channel per component of the data colour space and
+/// one output per component of the connection space (Table 41). An `A2B1` of an RGB profile that
+/// takes four, or two, or that gives two or four, states no transform of an RGB colour, and the
+/// profile is refused so that ISO 32000-2 Table 65's `/Alternate` answers (review 2344's I06).
+#[test]
+fn a_to_cie_table_of_other_counts_than_the_header_is_no_transform() {
+    let parsed = |inputs: usize, outputs: usize| {
+        let clut = vec![0x4000u16; (1 << inputs) * outputs];
+        Profile::parse(&profile_of(
+            *b"RGB ",
+            *b"XYZ ",
+            2,
+            &[(*b"A2B1", mft2_tag(inputs, outputs, &clut))],
+        ))
+    };
+    assert!(parsed(3, 3).is_some(), "the counts the header states");
+    for (inputs, outputs) in [(4, 3), (2, 3), (3, 2), (3, 4)] {
+        assert!(
+            parsed(inputs, outputs).is_none(),
+            "{inputs} in and {outputs} out"
+        );
+    }
+}
+
+/// An RGB profile of colourants alone whose tone curves are clause 10.18's type 2, `(aX + b)^g + c`
+/// with a gamma of 2.2 and a constant of 0.05, so that its darkest colour is a twentieth of white
+/// and not zero. `white` is its media white point, as an output profile states it.
+fn lifted_matrix_profile(white: [f32; 3]) -> Profile {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the fixture's constants are written as the fixed-point values it encodes"
+    )]
+    let curve = || {
+        let mut tag = b"para\0\0\0\0\0\x02\0\0".to_vec();
+        for value in [2.2f32, 0.95, 0.0, 0.05] {
+            tag.extend_from_slice(&((value * 65536.0) as i32).to_be_bytes());
+        }
+        tag
+    };
+    Profile::parse(&profile_of(
+        *b"RGB ",
+        *b"XYZ ",
+        2,
+        &[
+            (*b"wtpt", xyz_tag(white)),
+            (*b"rXYZ", xyz_tag([0.4361, 0.2225, 0.0139])),
+            (*b"gXYZ", xyz_tag([0.3851, 0.7169, 0.0971])),
+            (*b"bXYZ", xyz_tag([0.1431, 0.0606, 0.7139])),
+            (*b"rTRC", curve()),
+            (*b"gTRC", curve()),
+            (*b"bTRC", curve()),
+        ],
+    ))
+    .expect("the assembled profile parses")
+}
+
+/// ISO 32000-2 §11.3.4 asks a blending space's profile for both directions, and a colour taken out
+/// and brought back is the colour it was, whichever of §8.6.5.9's compensation and §8.6.5.8's
+/// absolute intent the way out applied. A matrix profile's way back undid neither once: the
+/// compensation not at all (review 2344's I09), and the media white twice.
+#[test]
+fn a_matrix_profile_brings_back_the_colour_it_gave_under_every_rendering() {
+    let profile = lifted_matrix_profile([0.8, 0.85, 0.6]);
+    let compensating = profile.to_xyz_with(&[0.0; 3], Rendering::compensating());
+    assert!(
+        compensating.iter().all(|value| value.abs() < 1e-3),
+        "the fixture's black is compensated: {compensating:?}"
+    );
+    for rendering in [
+        no_compensation(),
+        Rendering::compensating(),
+        Rendering::new(A2b::Absolute, false),
+    ] {
+        for stated in [[0.5f32, 0.5, 0.5], [0.9, 0.4, 0.2], [0.3, 0.6, 1.0]] {
+            let back = profile
+                .to_device(profile.to_xyz_with(&stated, rendering), rendering)
+                .expect("a matrix profile converts both ways");
+            assert_close(
+                [back[0], back[1], back[2]],
+                stated,
+                &format!("{rendering:?}"),
+            );
+        }
+    }
 }

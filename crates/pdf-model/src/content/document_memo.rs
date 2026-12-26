@@ -70,7 +70,8 @@ use lent::Lent;
 /// that drew it holds, so while that page is on screen the entry costs nothing; the budget bounds
 /// what stays alive after the pages that drew it have gone. And it is charged per allocation the
 /// memo keeps: a raster by its samples (`Parts`' bytes) and its `/ColorSpace` entry, a profile by
-/// what it can hold under any intent (`icc::Profile::owned_bytes`).
+/// what it can hold under any intent and the bytes it was read from
+/// (`icc::Profile::held_bytes`).
 ///
 /// The owner's word on memory kept for speed is "1 GB is definitely too much, below 10 MB is
 /// definitely ok" (ADR 0256); one photograph of the size review 2327 names is 16 MB with its
@@ -182,7 +183,7 @@ pub(crate) struct ImageReports {
     pub(crate) details: [Option<String>; 4],
     /// What the colour layer refused reading its `/ColorSpace`, a function of the stream and of
     /// the resources' `/ColorSpace` entry as the sentences are (review 2495's L08, ADR 6009).
-    pub(crate) refused: Vec<crate::refusal::Refusal>,
+    pub(crate) refused: Vec<crate::refusal::Told>,
 }
 
 /// An image's reports, under the stream and the `/ColorSpace` entry they were read through.
@@ -407,7 +408,7 @@ impl DocumentMemo {
                 reports
                     .refused
                     .len()
-                    .saturating_mul(size_of::<crate::refusal::Refusal>()),
+                    .saturating_mul(size_of::<crate::refusal::Told>()),
             );
         let budget = self.budget();
         let mut held = self.held();
@@ -456,7 +457,7 @@ impl DocumentMemo {
         let ColourSpace::Icc { profile } = space else {
             return;
         };
-        let bytes = profile.owned_bytes();
+        let bytes = profile.held_bytes();
         let budget = self.budget();
         let mut held = self.held();
         held.bind(document);

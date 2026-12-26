@@ -25,6 +25,7 @@ mod hostile_shapes;
 
 mod contents_entry;
 mod damaged_char_procs;
+mod damaged_colour_spaces;
 mod damaged_page_dictionaries;
 mod deep_name_tree_spec_audit;
 mod deep_number_tree_spec_audit;

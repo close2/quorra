@@ -12,7 +12,7 @@ use crate::colour::{
     ColourSpace, Compositing, Conversion, ConversionContext, GreyReading, Reading, Separations,
 };
 use crate::icc::{A2b, Rendering};
-use crate::refusal::Refusals;
+use crate::refusal::{Refusals, Told};
 
 use super::document_memo::ProfileKey;
 use super::named_spaces::{NamedSpace, Under};
@@ -301,14 +301,14 @@ impl Interpreter<'_> {
         }
         let memo = self.across?.memo();
         let space = memo.profile(self.document, ProfileKey::Space(key.0, key.1))?;
-        self.icc_spaces.insert(key, space.clone());
+        self.icc_spaces.keep(key, space.clone());
         Some(space)
     }
 
     /// Holds `space` in [`Interpreter::icc_spaces`] under `key`, and in the open document's memo
     /// where its profile parsed.
     fn remember_space(&mut self, key: (ObjectId, Option<u128>), space: &ColourSpace) {
-        self.icc_spaces.insert(key, space.clone());
+        self.icc_spaces.keep(key, space.clone());
         if let Some(fonts) = self.across {
             fonts
                 .memo()
@@ -558,11 +558,8 @@ impl Interpreter<'_> {
         );
         let refusals = refusals.take();
         let named = || format!("/{}", String::from_utf8_lossy(name.as_bytes()));
-        for refusal in &refusals {
-            self.note(Unsupported::ColourSpace {
-                name: named(),
-                refusal: Some(*refusal),
-            });
+        if !refusals.is_empty() {
+            self.note_refused_named(&named(), &refusals);
         }
         let icc_based = stated.is_some_and(|stated| stated.is_icc_based(self.document));
         if let (Some(stated), Some(parsed)) = (stated, space.as_ref())
@@ -587,13 +584,16 @@ impl Interpreter<'_> {
             }
             (space, initial)
         } else {
-            if refusals.is_empty() {
+            if !refusals.iter().any(Told::is_refusal) {
                 self.note(Unsupported::ColourSpace {
                     name: named(),
                     refusal: None,
                 });
             }
-            (ColourSpace::Gray, ColourSpace::Gray.initial_colour())
+            let space =
+                ColourSpace::standing_in_for(self.document, &Object::Name(name.clone()), resources);
+            let initial = space.initial_colour();
+            (space, initial)
         };
 
         self.take_colour_space(space, &initial, state, fill, false);
@@ -605,12 +605,7 @@ impl Interpreter<'_> {
     ///
     /// Named by the resource name where the entry is one, which is the name a `cs` of the same
     /// space is noted under, and otherwise by `label`, the object that states it.
-    pub(super) fn note_refused_space(
-        &mut self,
-        holder: &Object,
-        label: &str,
-        refused: &[crate::refusal::Refusal],
-    ) {
+    pub(super) fn note_refused_space(&mut self, holder: &Object, label: &str, refused: &[Told]) {
         if refused.is_empty() {
             return;
         }
@@ -633,7 +628,7 @@ impl Interpreter<'_> {
         &mut self,
         stream: &std::sync::Arc<pdf_syntax::Stream>,
         (label, space_resource): (&str, Option<&Name>),
-        refused: &[crate::refusal::Refusal],
+        refused: &[Told],
     ) {
         match space_resource {
             Some(resource) => self.note_refused_named(
@@ -650,12 +645,19 @@ impl Interpreter<'_> {
 
     /// The same, under a name the caller already has: an inline image's resource, which its
     /// expanded dictionary no longer states (ADR 6174).
-    pub(super) fn note_refused_named(&mut self, name: &str, refused: &[crate::refusal::Refusal]) {
-        for refusal in refused {
-            self.note(Unsupported::ColourSpace {
-                name: name.to_owned(),
-                refusal: Some(*refusal),
-            });
+    ///
+    /// A repair is not a refusal: the space is drawn, and the class is said beside the page's
+    /// other tolerances ([`Interpreter::say_repair`]'s report half; the colour layer has put it on
+    /// the document's channel itself, ADR 10418).
+    pub(super) fn note_refused_named(&mut self, name: &str, refused: &[Told]) {
+        for told in refused {
+            match told {
+                Told::Refused(refusal) => self.note(Unsupported::ColourSpace {
+                    name: name.to_owned(),
+                    refusal: Some(*refusal),
+                }),
+                Told::Repaired(class) => self.unsupported.repair(class),
+            }
         }
     }
 

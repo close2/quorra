@@ -11,6 +11,8 @@
 
 use std::cell::RefCell;
 
+use pdf_syntax::RepairClass;
+
 /// What a colour space's reading refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Refused {
@@ -18,6 +20,9 @@ pub enum Refused {
     Profile,
     /// A `Separation` or `DeviceN` space's tint transform (§8.6.6.4, §8.6.6.5).
     TintTransform,
+    /// A `Separation` or `DeviceN` space's tint transform that was read, and gives another number
+    /// of values than the alternate space has components (§8.6.6.4, §8.6.6.5; ADR 10422).
+    TintOutputs,
 }
 
 /// What stood in for what was refused.
@@ -46,13 +51,31 @@ pub struct Refusal {
     pub fallback: Fallback,
 }
 
-/// Where a reading leaves the refusals it makes, for a caller with a report to read back.
+/// One thing a colour space's reading has to say to the page it is read for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Told {
+    /// The space was not read as stated, and something stood in for it.
+    Refused(Refusal),
+    /// The space departs from the standard and was read past the departure. The class is on the
+    /// document's channel too, at the object it was made in (ADR 10418).
+    Repaired(&'static RepairClass),
+}
+
+impl Told {
+    /// Whether this says that something stood in for the space.
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Self::Refused(_))
+    }
+}
+
+/// Where a reading leaves what it refuses and repairs, for a caller with a report to read back.
 ///
 /// A [`crate::colour::Reading`] is `Copy` and threads through every recursive parse, so it holds
 /// a shared reference to this rather than a vector of its own; the interior mutability is the
 /// price of reporting from inside a parse that returns only the space.
 #[derive(Debug, Default)]
-pub struct Refusals(RefCell<Vec<Refusal>>);
+pub struct Refusals(RefCell<Vec<Told>>);
 
 impl Refusals {
     /// No refusals yet.
@@ -61,13 +84,13 @@ impl Refusals {
         Self::default()
     }
 
-    /// Keeps `refusal`.
-    pub(crate) fn push(&self, refusal: Refusal) {
-        self.0.borrow_mut().push(refusal);
+    /// Keeps `told`.
+    pub(crate) fn push(&self, told: Told) {
+        self.0.borrow_mut().push(told);
     }
 
-    /// The refusals made since the last call, in the order they were made.
-    pub fn take(&self) -> Vec<Refusal> {
+    /// What was told since the last call, in order.
+    pub fn take(&self) -> Vec<Told> {
         std::mem::take(&mut *self.0.borrow_mut())
     }
 }

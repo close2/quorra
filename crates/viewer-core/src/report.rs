@@ -19,20 +19,27 @@ use pdf_model::Unsupported;
 fn colour_space(name: &str, refusal: Option<&pdf_model::refusal::Refusal>) -> String {
     use pdf_model::refusal::{Fallback, Refused};
     let Some(refusal) = refusal else {
-        return format!("the colour space {name} could not be read, and DeviceGray was drawn");
+        return format!(
+            "the colour space {name} could not be read, and a grey was drawn in its place"
+        );
     };
     let what = match refusal.refused {
         Refused::Profile => "its ICC profile",
-        Refused::TintTransform => "its tint transform",
+        Refused::TintTransform | Refused::TintOutputs => "its tint transform",
+    };
+    let unread = if refusal.refused == Refused::TintOutputs {
+        "does not give the components of its alternate space"
+    } else {
+        "is not one this reader reads"
     };
     let why = refusal.bound.map_or_else(
-        || "is not one this reader reads".to_owned(),
+        || unread.to_owned(),
         |bound| format!("passed this reader's bound {bound}"),
     );
     let instead = match refusal.fallback {
         Fallback::Alternate => "its /Alternate was drawn (§8.6.5.5)",
         Fallback::DeviceOfComponents => "the device space of its /N was drawn (§8.6.5.5)",
-        Fallback::Refused => "DeviceGray was drawn",
+        Fallback::Refused => "a grey was drawn in its place",
     };
     format!("the colour space {name}: {what} {why}, and {instead}")
 }

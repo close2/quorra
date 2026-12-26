@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
-use pdf_syntax::{Dictionary, Document, Name, Object};
+use pdf_syntax::{Dictionary, Document, Name, Object, Site};
 
+use super::Reading;
 use super::cie::D50;
 
 /// The colourant names a space carries, as [`Name`]s shared between its clones.
@@ -62,13 +63,30 @@ pub(super) fn numbers<const N: usize>(
 /// file to recover the intent from. D50 is the substitute because it is the connection
 /// space's own white, which makes the adaptation stage vanish and leaves the space's
 /// `Gamma` and `Matrix`, or a `Lab` space's `Range` — the parts the document *did* state —
-/// doing exactly what they say.
-pub(super) fn white_point(document: &Document, dict: Option<&Dictionary>) -> [f32; 3] {
-    numbers(document, dict, "WhitePoint")
-        // "The numbers X_W and Z_W shall be positive, and Y_W shall be equal to 1.0."
-        // A white point violating that would divide the adaptation by zero or invert it.
-        .filter(|white| white[0] > 0.0 && white[1] > 0.0 && white[2] > 0.0)
-        .unwrap_or(D50)
+/// doing exactly what they say. The substitution is a repair, told to `reading` at `at`, the
+/// space's own place (ADR 10423).
+///
+/// A Y that is positive and not 1.0 is used as written: the whole point is a scale, `CalGray` and
+/// `Lab` divide it out again, and a `CalRGB` space's `/Matrix` is stated in the same units as its
+/// white, so that a producer writing both in percent states one space. That too is told.
+pub(super) fn white_point(
+    document: &Document,
+    dict: Option<&Dictionary>,
+    (reading, at): (Reading<'_>, Site),
+) -> [f32; 3] {
+    // "The numbers X_W and Z_W shall be positive, and Y_W shall be equal to 1.0."
+    // A white point violating the first half would divide the adaptation by zero or invert it.
+    let stated = numbers(document, dict, "WhitePoint")
+        .filter(|white: &[f32; 3]| white.iter().all(|value| *value > 0.0 && value.is_finite()));
+    let Some(white) = stated else {
+        reading.repaired(document, &crate::repair::WHITE_POINT_UNUSABLE, at);
+        return D50;
+    };
+    // Half a unit of the fourth decimal, the precision white points are published to.
+    if (white[1] - 1.0).abs() > 0.000_05 {
+        reading.repaired(document, &crate::repair::WHITE_POINT_NOT_UNIT, at);
+    }
+    white
 }
 
 /// ISO 32000-2 §8.6.5.5 Table 65's `/Range`, read in pairs.

@@ -20,7 +20,7 @@
 use std::collections::BTreeSet;
 
 use crate::cff::{CHARSTRING_OPERATIONS, EVALUATOR_STACK, ProgramBudget, bias, small_operand};
-use crate::upstream_defect::{Defect, unimplemented_type2};
+use crate::upstream_defect::{Defect, type2_operands_missing, unimplemented_type2};
 
 /// How deep subroutine calls nest before the walk stops following: Adobe Technical Note #5177's
 /// Appendix B limit.
@@ -106,9 +106,10 @@ impl SubrIndex for skrifa::raw::ps::cff::index::Index<'_> {
 ///
 /// A subroutine is kept here only when it is *clean*: it calls nothing, declares no stem, holds no hint mask, no `endchar` and none of section 4.4 to 4.6's operators, ends at `return`
 /// or its last byte, and leaves the operand stack empty after a stack-clearing operator of its
-/// own. Such a subroutine finds no defect from any entry state, and its whole effect on the walk is
-/// an emptied stack — stems and the bytes a later mask holds are untouched — so a call to it is
-/// answered by emptying the stack.
+/// own, having been entered with an empty one. Entered so again it finds no defect, and its whole
+/// effect on the walk is an emptied stack — stems and the bytes a later mask holds are untouched —
+/// so such a call is answered by emptying the stack. One entered with operands its caller left is
+/// walked, since how many operands its first operator holds is then the caller's doing.
 #[derive(Debug, Default)]
 pub(crate) struct CleanSubrs {
     /// The Global Subr INDEX's clean leaves, by index.
@@ -314,7 +315,7 @@ impl<'a> Reached<'a> {
         let mut at = 0usize;
         // Whether this run is still a clean subroutine, and whether an operator of its own emptied the
         // stack.
-        let mut leaf = this.is_some() && self.clean.is_some();
+        let mut leaf = this.is_some() && self.clean.is_some() && machine.stack.is_empty();
         let mut cleared_here = false;
         while let Some(&b0) = code.get(at) {
             machine.operations = machine
@@ -331,6 +332,17 @@ impl<'a> Reached<'a> {
                 machine.stack.push(value);
                 at = next;
                 continue;
+            }
+            if let Some(name) = type2_operands_missing(
+                match b0 {
+                    // not a repair: an escape the bytes end after is refused just below.
+                    12 => 0x0c00 | u16::from(code.get(at).copied().unwrap_or(0)),
+                    _ => u16::from(b0),
+                },
+                machine.stack.len(),
+            ) {
+                self.defect.get_or_insert(Defect::Operands(name));
+                leaf = false;
             }
             match b0 {
                 // callsubr, callgsubr.
@@ -429,7 +441,7 @@ impl<'a> Reached<'a> {
     ) -> Result<(Flow, Option<(bool, usize)>), Walk> {
         let operand = machine.stack.pop().ok_or(Walk::Unfollowable)?;
         let index = self.index(operand, global).ok_or(Walk::Unfollowable)?;
-        if self.is_clean(global, index) {
+        if machine.stack.is_empty() && self.is_clean(global, index) {
             machine.stack.clear();
             machine.cleared = true;
             machine.drew = true;

@@ -217,12 +217,59 @@ impl ColourSpace {
                 return None;
             }
         };
+        // §8.6.6.4: the function "shall return the corresponding colour component values", whose
+        // number "shall depend on the alternate colour space", and §8.6.6.5 says the same of a
+        // `DeviceN`. One that gives another number names no colour in that space, whichever values
+        // were left out or filled in, so it is refused as one that cannot be read is (ADR 10422).
+        if transform
+            .outputs()
+            .is_some_and(|outputs| outputs != alternate.components())
+        {
+            reading.refused(Refusal {
+                refused: Refused::TintOutputs,
+                bound: None,
+                fallback: Fallback::Refused,
+            });
+            return None;
+        }
         Some(Self::Separation {
             inputs,
             names: named(&names),
             alternate: Box::new(alternate),
             tints: Tints::Transform(Box::new(transform)),
         })
+    }
+
+    /// The space an operator's colours are drawn in where `object` names one that was refused:
+    /// `DeviceGray`, but for a `Separation` the grey its tint says.
+    ///
+    /// The standard names no space for this, so the grey is a choice. Its direction is not:
+    /// §8.6.6.4 has a tint "always be treated as subtractive colours", 1.0 being "the darkest",
+    /// and says that is the opposite of `DeviceGray`'s convention (its NOTE 5). Read as a
+    /// `DeviceGray` value, text in a spot colour at full strength was white (ADR 10422).
+    #[must_use]
+    pub fn standing_in_for(document: &Document, object: &Object, resources: &Dictionary) -> Self {
+        let mut stated = document.resolve(object);
+        if let Some(name) = stated.as_name() {
+            let table = document.get_key(resources, "ColorSpace");
+            stated = table
+                .as_dict()
+                .and_then(|table| table.get_by_name(name))
+                .map_or(Object::Null, |entry| document.resolve(entry));
+        }
+        // not a repair: the space is refused and said already, and one that is no array has no family.
+        let items = stated.as_array().unwrap_or_default();
+        let family = items.first().map(|item| document.resolve(item));
+        let family = family.as_ref().and_then(Object::as_name);
+        if family.is_none_or(|family| family.as_bytes() != b"Separation") {
+            return Self::Gray;
+        }
+        Self::Separation {
+            inputs: 1,
+            names: named(&colourant_names(document, items.get(1), true)),
+            alternate: Box::new(Self::Gray),
+            tints: Tints::Transform(Box::new(Function::darkness_of_a_tint())),
+        }
     }
 
     /// Whether this is one of §8.6.6's special families — `Pattern`, `Indexed`, `Separation` or

@@ -77,6 +77,17 @@ pub enum CffError {
         "the CFF font program was not read whole: its Font DICTs locate Private DICTs that overlap, which come to many times the program's own bytes"
     )]
     PrivatesOverlap,
+    /// The Top DICT states a `CharstringType` other than 2 (Adobe Technical Note #5176, Table 9).
+    ///
+    /// The outline reader interprets Type 2 charstrings alone and does not read the entry, so a
+    /// program of another type would be drawn, wrong, as though it had stated 2 (ADR 10425).
+    #[error(
+        "the CFF font program states CharstringType {stated}, and only Type 2 charstrings are read from one"
+    )]
+    CharstringType {
+        /// The type stated.
+        stated: i64,
+    },
     /// The program parsed, but carries no charset.
     ///
     /// Without one there is no way to reach a glyph from a name or a CID, and the only
@@ -133,6 +144,7 @@ impl CodeToGlyph {
     /// See [`CffError`].
     pub fn read(data: &[u8]) -> Result<Self, CffError> {
         let font = open(data)?;
+        type2_charstrings(data)?;
         let charset = font.charset().ok_or(CffError::NoCharset)?;
         #[cfg(test)]
         crate::cost::add("charsets read", 1);
@@ -301,8 +313,10 @@ impl<'d> Drawer<'d> {
     ///
     /// See [`CffError`].
     pub fn open(data: &'d [u8]) -> Result<Self, CffError> {
+        let font = open(data)?;
+        type2_charstrings(data)?;
         Ok(Self {
-            font: open(data)?,
+            font,
             subfonts: Subfonts::default(),
         })
     }
@@ -346,7 +360,8 @@ impl Subfonts {
 
 /// Draws one glyph from a bare CFF font program, unless its charstring reaches a construction the
 /// dependency's interpreter evaluates against Adobe Technical Note #5177 — 2345-T02's arithmetic,
-/// storage and conditional operators, 2345-T04's `endchar` inside a subroutine — which is
+/// storage and conditional operators, 2345-T04's `endchar` inside a subroutine, 2345-T09's
+/// operator without its operands — which is
 /// returned instead, with nothing drawn, so that the glyph is refused by name rather than drawn
 /// wrong (ADR 4027).
 ///
@@ -358,7 +373,7 @@ impl Subfonts {
 /// See [`CffError`].
 ///
 /// `walked` is `None` for a face this program supplied in place of the document's: the shipped
-/// faces are proved free of the four defects once, by a test over their bytes
+/// faces are proved free of these defects once, by a test over their bytes
 /// (`upstream_defect::tests`), and are never walked at run time. Otherwise it is the font's table
 /// of subroutines already proven clean, which the walk reads and fills.
 pub(crate) fn draw_unless_defect(
@@ -397,6 +412,9 @@ pub(crate) fn draw_opentype(
 ) -> Result<bool, CffError> {
     let font =
         CffFontRef::new_cff(table, 0, units_per_em.map(i32::from)).map_err(|e| malformed(&e))?;
+    // Asked of each glyph, because a face whose `CFF ` table is refused at loading is still drawn
+    // through its `cmap`.
+    type2_charstrings(table)?;
     let id = GlyphId::from(glyph);
     if u32::from(glyph) >= font.num_glyphs() {
         return Ok(false);
@@ -456,23 +474,9 @@ fn defect_in(
     clean: Option<&Mutex<CleanSubrs>>,
 ) -> Option<crate::upstream_defect::Defect> {
     use skrifa::raw::ps::cff::index::Index;
+    // Every glyph is walked: an operator short of its operands (2345-T09) is any path operator, so
+    // no byte's absence rules it out. A glyph is walked once, when its outline is first built.
     let charstring = font.charstrings().get(usize::from(glyph))?;
-    // Answered without a walk where the bytes rule both defects out (ADR 4027). T04 needs a call,
-    // which a program with no subroutine cannot make, and otherwise a byte 10 or 29; T02 needs the
-    // escape byte 12 followed by one of the operators it names. Either pair may also be an
-    // operand's or a mask's bytes, which only sends the glyph to the walk; an unsubroutinised
-    // subset's glyphs almost never hold one, and this is what keeps the walk off a page of them.
-    let calls = font.global_subrs().count() > 0 || subfont.subrs_offset() != 0;
-    // `contains` on bytes is the standard library's word-at-a-time search, which is what makes
-    // the common answer — no such byte at all — cost a few instructions per eight bytes.
-    let may_call = calls && (charstring.contains(&10) || charstring.contains(&29));
-    let may_compute = charstring.contains(&12)
-        && charstring.windows(2).any(|pair| {
-            pair[0] == 12 && crate::upstream_defect::unimplemented_type2(pair[1]).is_some()
-        });
-    if !may_call && !may_compute {
-        return None;
-    }
     // not a repair: an offset past the address space is no INDEX, and no walk.
     let local_at = usize::try_from(subfont.subrs_offset()).ok()?;
     let local = match local_at {
@@ -785,6 +789,37 @@ fn open(data: &[u8]) -> Result<CffFontRef<'_>, CffError> {
     CffFontRef::new_cff(data, 0, None).map_err(|e| malformed(&e))
 }
 
+/// Refuses a program whose Top DICT states a `CharstringType` other than 2, which is Adobe
+/// Technical Note #5176 Table 9's default and the one type the outline reader interprets.
+fn type2_charstrings(data: &[u8]) -> Result<(), CffError> {
+    // not a repair: a Top DICT that does not read is refused by the reader that opened the program.
+    let Some(top) = Cff::read(data.into())
+        .ok()
+        .and_then(|cff| cff.top_dicts().get(0))
+    else {
+        return Ok(());
+    };
+    // The entry's two bytes, 12 6, found without reading the DICT where it states no such entry,
+    // as nearly none does: an OpenType face asks this of every glyph.
+    if !top.windows(2).any(|pair| pair == [12, 6]) {
+        return Ok(());
+    }
+    // not a repair: a Top DICT that is no DICT under section 4 states nothing this can read, and
+    // the writers refuse it by name (`Misstated`).
+    let entries = dict_entries(top).unwrap_or_default();
+    // The last statement is the one a reader that overwrites is left with.
+    let stated = entries
+        .iter()
+        .rfind(|(_, op)| *op == OP_CHARSTRING_TYPE)
+        .and_then(|(operands, _)| dict_int(operands));
+    match stated {
+        // not a repair: an entry stated otherwise than as one integer names no type, which leaves
+        // the table's default standing.
+        None | Some(2) => Ok(()),
+        Some(stated) => Err(CffError::CharstringType { stated }),
+    }
+}
+
 fn malformed(error: &skrifa::raw::ps::error::Error) -> CffError {
     CffError::Malformed {
         detail: format!("{error:?}"),
@@ -1028,6 +1063,7 @@ pub(crate) const OP_CHARSET: u16 = 15;
 pub(crate) const OP_ENCODING: u16 = 16;
 pub(crate) const OP_CHARSTRINGS: u16 = 17;
 pub(crate) const OP_PRIVATE: u16 = 18;
+const OP_CHARSTRING_TYPE: u16 = ESCAPE | 6;
 pub(crate) const OP_FD_ARRAY: u16 = ESCAPE | 0x24;
 pub(crate) const OP_FD_SELECT: u16 = ESCAPE | 0x25;
 

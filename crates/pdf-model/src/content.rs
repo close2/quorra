@@ -56,6 +56,7 @@ mod ext_gstate;
 mod font;
 pub mod grammar;
 mod guidelines;
+mod icc_spaces;
 mod image;
 pub mod ledger;
 mod list_budget;
@@ -1827,7 +1828,7 @@ impl<'a> Interpreter<'a> {
             page_resources: Arc::clone(&page.resources),
             shadings: crate::shading::Cache::default(),
             resource_tables: std::cell::RefCell::default(),
-            icc_spaces: BTreeMap::new(),
+            icc_spaces: icc_spaces::IccSpaces::default(),
             named_spaces: named_spaces::NamedSpaces::default(),
             image_masks: crate::image::MaskCache::default(),
             image_rasters: crate::image::RasterCache::default(),
@@ -3434,7 +3435,7 @@ struct Interpreter<'a> {
     /// Keyed by [`Interpreter::cmyk_group`]'s profile as well, for the one case the stream does
     /// not decide: a profile that does not parse is its `/Alternate`, which §11.7.2 can redefine
     /// (`Interpreter::cmyk_group_identity`).
-    icc_spaces: BTreeMap<(ObjectId, Option<u128>), ColourSpace>,
+    icc_spaces: icc_spaces::IccSpaces,
     /// Every other space a `cs` or `CS` names, by the resource dictionary it was named in; the
     /// module says what the key is and what it buys (ADR 10123).
     named_spaces: named_spaces::NamedSpaces,

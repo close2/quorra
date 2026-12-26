@@ -46,6 +46,38 @@ classes! {
     SHADING_MATRIX_MALFORMED = "colour/shading-matrix-malformed", "ISO 32000-2 §8.7.4.5.2",
         "a function-based shading's /Matrix that is not an array of six numbers was read as the \
          identity, the entry's default";
+    /// An `ICCBased` space's stream that states no transform this reader can take: no profile, a
+    /// damaged one, or one of a class Table 67 does not admit. A profile of a later version than
+    /// Table 66's is none of these: the clause has it replaced by the alternate.
+    ICC_PROFILE_UNUSABLE = "colour/icc-profile-unusable", "ISO 32000-2 §8.6.5.5",
+        "an ICC profile that is damaged, or is not of a kind Table 67 admits, was not used, and \
+         its /Alternate, or else the device space of /N, was drawn";
+    /// An `ICCBased` space whose `/N` is not its profile's number of components.
+    ICC_COMPONENTS_MISMATCHED = "colour/icc-components-mismatched", "ISO 32000-2 §8.6.5.5",
+        "an ICC profile was used by its own number of components, which is not the /N stated \
+         beside it";
+    /// A profile's table for a rendering intent, or into the profile's space, that does not run
+    /// between the profile's components and the connection space's three.
+    ICC_TABLE_PASSED_OVER = "colour/icc-table-passed-over", "ISO 32000-2 §8.6.5.5",
+        "a table of an ICC profile that does not fit the profile was passed over, as though the \
+         profile did not state it";
+    /// A profile whose header names no device class.
+    ICC_DEVICE_CLASS = "colour/icc-device-class", "ISO 32000-2 §8.6.5.5",
+        "an ICC profile whose header names no device class was read by what its tags are";
+    /// A `CalGray`, `CalRGB` or `Lab` space without a usable `/WhitePoint`.
+    WHITE_POINT_UNUSABLE = "colour/white-point-unusable", "ISO 32000-2 §8.6.5.3",
+        "a CIE-based colour space whose /WhitePoint is missing, or is not three positive numbers, \
+         was read against D50";
+    /// A `/WhitePoint` whose second number is not 1.0.
+    WHITE_POINT_NOT_UNIT = "colour/white-point-not-unit", "ISO 32000-2 §8.6.5.3",
+        "a /WhitePoint whose Y is not 1.0 was used as it is written";
+    /// An `Indexed` space's table that ends before its last entry.
+    INDEXED_TABLE_SHORT = "colour/indexed-table-short", "ISO 32000-2 §8.6.6.3",
+        "an Indexed colour space's table ends early, and 0.0 was read for each component it does \
+         not state";
+    /// An `Indexed` space's `hival` past 255.
+    INDEXED_HIVAL_PAST_255 = "colour/indexed-hival-past-255", "ISO 32000-2 §8.6.6.3",
+        "an Indexed colour space's largest index was read as 255";
 }
 
 #[cfg(test)]

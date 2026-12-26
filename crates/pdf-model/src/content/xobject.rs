@@ -542,8 +542,7 @@ struct ImportedFrame<'a> {
     document: &'a Document,
     across: Option<&'a super::FontCache>,
     fonts: std::collections::BTreeMap<super::FontKey, Option<super::Font>>,
-    icc_spaces:
-        std::collections::BTreeMap<(pdf_syntax::ObjectId, Option<u128>), super::ColourSpace>,
+    icc_spaces: super::icc_spaces::IccSpaces,
     named_spaces: super::named_spaces::NamedSpaces,
     shadings: crate::shading::Cache,
     resource_tables:
