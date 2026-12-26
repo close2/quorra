@@ -932,6 +932,9 @@ fn token(
 /// the certificate out speaks for others. Its entries are searched under section 5.3.3's
 /// attribution with every name of the certificate's issuer, the distinguished name and
 /// section 4.2.1.7's `issuerAltName` (ADR 4248), as the validation path searches them.
+/// Where `issuers` holds the key of the certificate's issuer, a list under that issuer's name is
+/// asked for its signature first, and one the key did not sign states no time (ADR 10345). An
+/// indirect list's signer is another authority, whose key this report does not look for.
 ///
 /// **A response states something about it where its `CertID` names it**, and RFC 6960 section
 /// 4.1.1 makes that the hashes of the issuer's name and of its key beside the serial number: two
@@ -958,7 +961,12 @@ fn revocation_times<'i>(
             // issuer is still reported, as one whose entries were not searched (below).
             Err(_) => list.issuer == certificate.issuer,
         };
-        if !about {
+        let is_the_issuers = list.issuer == certificate.issuer;
+        if !about
+            || is_the_issuers
+                && !issuers.is_empty()
+                && !revocation::listed_by_an_issuer(issuers, list)
+        {
             continue;
         }
         times.push(Timing {

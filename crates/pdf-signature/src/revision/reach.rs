@@ -46,6 +46,9 @@ pub(super) struct Ways {
     pub(super) drawn_with: bool,
     /// Through the catalog's `/DSS` (§12.8.4.3).
     pub(super) store: bool,
+    /// As what the document says of itself: the trailer's `/Info` (Table 15) or the catalog's
+    /// `/Metadata` (Table 29).
+    pub(super) properties: bool,
     /// Through anything that is none of the other ways.
     pub(super) elsewhere: bool,
     /// Through an entry, among those, that is not one the standard has an annotation or a field
@@ -70,12 +73,23 @@ pub(super) struct Ways {
 impl Ways {
     /// Whether nothing but `/AP` entries reaches the object.
     pub(super) fn only_appearances(&self) -> bool {
-        !self.drawn && !self.store && !self.elsewhere && !self.listed && !self.value
+        !self.drawn
+            && !self.store
+            && !self.properties
+            && !self.elsewhere
+            && !self.listed
+            && !self.value
+    }
+
+    /// Whether nothing but the trailer's `/Info` and the catalog's `/Metadata` reaches the object.
+    pub(super) fn only_the_properties(&self) -> bool {
+        !self.store && !self.listed && !self.otherwise && !self.value && !self.serves_the_document()
     }
 
     /// Whether nothing but the document security store reaches the object.
     pub(super) fn only_the_store(&self) -> bool {
         !self.drawn
+            && !self.properties
             && !self.elsewhere
             && !self.otherwise
             && !self.appearance
@@ -92,7 +106,12 @@ impl Ways {
     /// Whether nothing reaches the object but the page and form arrays that list annotations and
     /// fields, as a member of one or as the array itself, and the entries that name a member.
     pub(super) fn only_listed(&self) -> bool {
-        !self.drawn && !self.store && !self.otherwise && !self.appearance && !self.value
+        !self.drawn
+            && !self.store
+            && !self.properties
+            && !self.otherwise
+            && !self.appearance
+            && !self.value
     }
 
     /// Whether nothing draws with the object, so that its entries are what the standard gives a
@@ -109,6 +128,11 @@ impl Ways {
     /// Whether the revision names the object for anything but the place of an annotation or a
     /// field, a field's value, or the store.
     pub(super) fn for_another_use(&self) -> bool {
+        self.properties || self.serves_the_document()
+    }
+
+    /// [`Self::for_another_use`], but for what the document says of itself.
+    fn serves_the_document(&self) -> bool {
         self.drawn || self.elsewhere || self.appearance || self.annots || self.fields
     }
 }
@@ -273,8 +297,10 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> O
         ways.drawn = true;
     }
     for (key, value) in signed.trailer().iter() {
-        if key.as_bytes() != b"Root" {
-            walk.object(signed, value, Through::Elsewhere, 0);
+        match key.as_bytes() {
+            b"Root" => {}
+            b"Info" => walk.properties(signed, value, 0),
+            _ => walk.object(signed, value, Through::Elsewhere, 0),
         }
     }
     if let Ok(catalog) = signed.catalog() {
@@ -284,6 +310,7 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> O
                 b"Pages" => walk.object(signed, value, Through::PageTree, root),
                 b"DSS" => walk.object(signed, value, Through::Store, root),
                 b"AcroForm" => walk.object(signed, value, Through::Form, root),
+                b"Metadata" => walk.properties(signed, value, root),
                 _ => walk.object(signed, value, Through::Elsewhere, root),
             }
         }
@@ -318,7 +345,19 @@ pub(super) fn ways(signed: &Document, watched: &BTreeMap<u32, Option<u16>>) -> O
         {
             walk.found.of_the_form.insert(number);
         }
-        walk.object(document, &object, through, number);
+        // A signature's `/Data` names the catalog (Table 256), and its metadata is no more reached
+        // another way by that than its form is.
+        if number == root.number
+            && matches!(through, Through::Elsewhere | Through::Beside)
+            && let Object::Dictionary(mut catalog) = object
+        {
+            if let Some(metadata) = catalog.remove("Metadata") {
+                walk.properties(document, &metadata, number);
+            }
+            walk.dictionary(document, &catalog, through, number);
+        } else {
+            walk.object(document, &object, through, number);
+        }
     }
     // Where it did not open, the walk read the revision itself, which is asked in its own place.
     walk.found.is_doubtful |= reader.as_ref().is_ok_and(|reader| !has_one_answer(reader));
@@ -423,6 +462,18 @@ impl Walk<'_> {
         if self.entered.insert((number, through)) {
             self.waiting.push((number, through));
         }
+    }
+
+    /// Enters what the trailer's `/Info` or the catalog's `/Metadata` names, `holder` being the
+    /// object the entry stands in.
+    fn properties(&mut self, document: &Document, value: &Object, holder: u32) {
+        let Object::Reference(id) = value else {
+            return self.object(document, value, Through::Elsewhere, holder);
+        };
+        if let Some(ways) = self.ways_of(*id) {
+            ways.properties = true;
+        }
+        self.enter(id.number, Through::Elsewhere);
     }
 
     /// Everything `object` refers to, `holder` being the indirect object it stands in.

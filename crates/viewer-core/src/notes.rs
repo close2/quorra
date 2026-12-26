@@ -2830,7 +2830,7 @@ fn ranked_by_field_lock(
             ..
         } => format!(
             "every one of those changes is one the {} its field's /Lock states permits: \
-             {objects} object(s) ranked against §12.7.5.5's Table 236{}. That is a statement \
+             {objects} object(s) ranked against §12.7.5.5's Table 236{}{}. That is a statement \
              about objects and not a verdict on the signature",
             stated_level(level),
             if disregarded == 0 {
@@ -2840,7 +2840,8 @@ fn ranked_by_field_lock(
                     ", and {disregarded} more in update(s) that erratum #131 has Table 236 not \
                      count as changes to the document"
                 )
-            }
+            },
+            admitted_besides(comparison)
         ),
         Judgement::NotPermitted { objects, .. } => format!(
             "{objects} of those changes are ones the {} that signature's field /Lock states does \
@@ -3270,7 +3271,7 @@ fn ranked_by_level(
             ..
         } => format!(
             "every one of those changes is one §12.8.2.2's {} permits: {objects} object(s) \
-             ranked against Table 257's own operations{}. That is a statement about objects \
+             ranked against Table 257's own operations{}{}. That is a statement about objects \
              and not a verdict on the signature",
             stated_level(level),
             if disregarded == 0 {
@@ -3280,7 +3281,8 @@ fn ranked_by_level(
                     ", and {disregarded} more in update(s) Table 257 does not count as \
                      changes to the document at all"
                 )
-            }
+            },
+            admitted_besides(comparison)
         ),
         Judgement::NotPermitted { objects, .. } => format!(
             "{objects} of those changes are ones §12.8.2.2's {} does not permit, and Table \
@@ -3296,6 +3298,31 @@ fn ranked_by_level(
             numbers(ranking.unrankable.named())
         ),
     });
+}
+
+/// What the two tables that rank a change do not name and this program admits beside what they do
+/// (ADRs 10342 and 10343), said wherever everything that changed was permitted: a person who is told
+/// that an update held only what the tables allow is told what else it held.
+fn admitted_besides(comparison: &pdf_signature::revision::Comparison) -> String {
+    use pdf_signature::revision::Kind;
+
+    comparison
+        .kinds()
+        .iter()
+        .filter_map(|(kind, objects)| match kind {
+            Kind::ModificationDate => Some(format!(
+                ". {} of them only say when the document was last changed, which the table does not \
+                 name and this program admits, as a program that saves a permitted change writes it",
+                objects.count()
+            )),
+            Kind::ExtensionDeclared => Some(
+                ". The catalog also declares a developer extension beside the validation material, \
+                 which the table does not name and this program admits, as nothing shows it"
+                    .to_owned(),
+            ),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Table 258's sentences: how the changes after a usage rights signature rank against the rights
@@ -3411,6 +3438,13 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::AnnotationAppearance => "an annotation's appearance stream",
         Kind::ValidationMaterial => {
             "validation material or a document timestamp (§12.8.4, §12.8.5)"
+        }
+        Kind::ExtensionDeclared => {
+            "the document's catalog, declaring a developer extension beside that material (§7.12)"
+        }
+        Kind::ModificationDate => {
+            "objects that say when the document was last changed, and otherwise what was said before \
+             (§14.3.2, §14.3.3)"
         }
         Kind::CatalogReplaced => "the document's catalog, replaced by another",
         Kind::Unplaceable => "an object neither state's cross-reference table places",
@@ -5355,6 +5389,65 @@ mod tests {
             !said.contains("signature is valid") && !said.contains("signature is locally valid"),
             "{said}"
         );
+    }
+
+    /// What a level permits only because this program admits it is said to the person beside what the
+    /// table permits (ADRs 10342 and 10343): the date a save wrote, and the extension a store's
+    /// catalog declares. The same store without the declaration says neither.
+    #[test]
+    fn what_an_update_held_besides_is_said_where_all_of_it_is_permitted() {
+        let certification = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+             /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+             << /Type /TransformParams /P 2 >> >> ] \
+             /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+             /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = |more: &str| {
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                 /AcroForm << /Fields [5 0 R] /SigFlags 3 >> {more} >>"
+            )
+        };
+        let said = |more: &str, trailer: &str, information: Option<&str>| {
+            let mut bytes = signed_document(&catalog(""), certification);
+            let catalog = catalog(more);
+            let mut objects = vec![(1, catalog.as_str())];
+            objects.extend(information.map(|information| (6, information)));
+            objects.push((7, "<< /Type /DSS >>"));
+            append(&mut bytes, &objects);
+            let end = bytes.len();
+            let tail = String::from_utf8(bytes.split_off(end.saturating_sub(200))).expect("ascii");
+            bytes.extend(
+                tail.replace("/Prev", &format!("{trailer} /Prev"))
+                    .into_bytes(),
+            );
+            let document = Document::open(bytes).expect("a valid file");
+            about(&document, &crate::TrustPolicy::default())
+                .notes
+                .join("\n")
+        };
+        let permitted = "every one of those changes is one §12.8.2.2's /P 2 permits";
+
+        let dated = said("", "/Info 6 0 R", Some("<< /ModDate (D:20260202) >>"));
+        assert!(dated.contains(permitted), "{dated}");
+        assert!(
+            dated.contains("2 of them only say when the document was last changed"),
+            "{dated}"
+        );
+
+        let store = "/DSS 7 0 R";
+        let declared = "/Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >>";
+        let stored = said(&format!("{store} {declared}"), "", None);
+        assert!(stored.contains(permitted), "{stored}");
+        assert!(
+            stored.contains("also declares a developer extension"),
+            "{stored}"
+        );
+
+        let alone = said(store, "", None);
+        assert!(alone.contains(permitted), "{alone}");
+        for word in ["last changed", "extension beside"] {
+            assert!(!alone.contains(word), "{alone}");
+        }
     }
 
     /// §12.8.2.3's rights reach a person too, and the rights the ranking could not be about.

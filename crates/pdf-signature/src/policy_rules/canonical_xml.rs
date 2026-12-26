@@ -108,7 +108,7 @@ pub const EXC_C14N_WITH_COMMENTS: &str = "http://www.w3.org/2001/10/xml-exc-c14n
 pub const EXC_C14N_NAMESPACE: &str = EXC_C14N;
 
 /// The namespace the `xml` prefix is bound to by definition (XML Namespaces 1.0 section 3).
-const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
+pub(crate) const XML_NAMESPACE: &str = "http://www.w3.org/XML/1998/namespace";
 
 /// Whether comments are part of the canonical form: the one parameter section 2.1 gives the
 /// algorithm.
@@ -890,7 +890,7 @@ impl Writer<'_> {
 
 /// XML Namespaces 1.0 section 3's constraints on a declaration, and Canonical XML 1.0 section
 /// 2.1's note on a relative namespace URI.
-fn declaration_is_admitted(prefix: &str, uri: &str) -> Result<(), PolicyDocumentError> {
+pub(crate) fn declaration_is_admitted(prefix: &str, uri: &str) -> Result<(), PolicyDocumentError> {
     match prefix {
         "xmlns" => return Err(refused("the prefix xmlns is declared")),
         "xml" if uri != XML_NAMESPACE => {
@@ -925,19 +925,19 @@ fn is_absolute(uri: &str) -> bool {
 }
 
 /// XML 1.0 section 2.3's production \[3\], `S`: space, tab, carriage return and line feed.
-fn is_xml_space(c: char) -> bool {
+pub(crate) fn is_xml_space(c: char) -> bool {
     matches!(c, ' ' | '\t' | '\r' | '\n')
 }
 
 /// XML 1.0 section 2.11's line-end handling: each #xD #xA pair and each #xD alone become #xA.
-fn line_breaks(text: &str) -> String {
+pub(crate) fn line_breaks(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
 /// Raw character data or an attribute's raw value as the data model holds it: line breaks
 /// handled; in an attribute each white space character written literally made a space (XML 1.0
 /// section 3.3.3, every value CDATA without a declaration); and references replaced.
-fn normalised(raw: &str, attribute: bool) -> Result<String, PolicyDocumentError> {
+pub(crate) fn normalised(raw: &str, attribute: bool) -> Result<String, PolicyDocumentError> {
     let raw = line_breaks(raw);
     let mut out = String::with_capacity(raw.len());
     let mut rest = raw.as_str();

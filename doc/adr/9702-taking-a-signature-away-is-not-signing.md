@@ -1,5 +1,7 @@
 # 9702 — Taking a signature away is not signing
 
+> **Amended by ADR 10342**: an information dictionary that says another `/ModDate` and nothing else is permitted at levels 2 and 3.
+
 Status: accepted. Session 3210. Review 3201 finding T03. Clauses: ISO 32000-2 §12.8.2.2.2 Table 257, §12.8.2.3 Table 258.
 
 ## Context

@@ -334,6 +334,66 @@ fn an_array_many_changed_pages_share_is_read_as_far_as_the_allowance() {
     assert!(part + 4_000 < whole, "{part} entries read of {whole}");
 }
 
+/// **Resources that every added page and every template names are compared as far as the
+/// allowance.** Each page is held against each template, and the last template is the one all the
+/// pages are, so without a bound the file's three counts are multiplied.
+#[test]
+fn resources_added_pages_and_templates_share_are_compared_as_far_as_the_allowance() {
+    let count = 30_u32;
+    let size = usize::try_from(count).expect("a small count");
+    // 6 is the content, 7 the resources, 8 the name tree and the templates follow it.
+    let of = |more: &str| format!("/MediaBox [0 0 10 10] /Contents 6 0 R /Resources 7 0 R {more}");
+    let file = || {
+        let mut names = String::new();
+        let mut extra = vec![
+            "<< /Length 4 >>\nstream\n0 g \nendstream".to_owned(),
+            format!("<< /Font << {} >> >>", named(5_000, 200)),
+        ];
+        let mut templates = Vec::new();
+        for index in 0..count {
+            let _ = write!(names, "(t{index:03}) {} 0 R ", 9 + index);
+            // What only the last lacks sorts it apart after everything shared was compared.
+            let more = if index + 1 == count { "" } else { "/Zz 1" };
+            templates.push(format!("<< /Type /Template {} >>", of(more)));
+        }
+        extra.push(format!("<< /Names [{names}] >>"));
+        extra.extend(templates);
+        let catalog = CATALOG.replacen(
+            "/Pages 2 0 R",
+            "/Pages 2 0 R /Names << /Templates 8 0 R >>",
+            1,
+        );
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        let kids = format!(
+            "<< /Type /Pages /Count {} /Kids [3 0 R {}] >>",
+            count + 1,
+            references(100, count)
+        );
+        let mut objects = vec![(2, kids)];
+        objects.extend((100..).take(size).map(|number| {
+            (
+                number,
+                format!("<< /Type /Page /Parent 2 0 R {} >>", of("")),
+            )
+        }));
+        updated(signed(&catalog, page, &extra), &objects)
+    };
+    let (_, comparison) = counted(file());
+    assert!(matches!(
+        comparison.against(Modification::FormFilling),
+        Judgement::WithinWhatIsPermitted { .. }
+    ));
+    // One page beside thirty templates of two hundred resources is some six thousand entries.
+    let given = |units: u64| super::super::allowance::GIVEN.with(|given| given.replace(units));
+    let before = given(64 * 20_000);
+    let (_, comparison) = counted(file());
+    given(before);
+    assert!(matches!(
+        comparison.against(Modification::FormFilling),
+        Judgement::NotPermitted { .. }
+    ));
+}
+
 /// Many fields of the form that name one `/Kids` array of as many kids.
 #[test]
 fn a_kids_array_many_fields_of_the_form_share_is_read_once() {

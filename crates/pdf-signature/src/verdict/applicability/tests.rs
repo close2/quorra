@@ -1558,6 +1558,39 @@ fn another_authoritys_answer_for_the_same_serial_states_no_time() {
     assert_eq!(stated(late, &known), 0);
 }
 
+/// RFC 5280 section 6.3.3 (g) has the signature on a list validated before anything it states is
+/// taken. Where the issuer's key is at hand, a list under its name whose signature is not that
+/// key's states no time and no revocation; without the key nobody can ask, and it is reported as
+/// what a list states.
+#[test]
+fn a_list_its_issuer_did_not_sign_states_no_time() {
+    let leaf = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/leaf.der"
+    ))
+    .expect("the signer parses");
+    let ca = x509::parse(include_bytes!(
+        "../../../tests/fixtures/path_answers/ca.der"
+    ))
+    .expect("its authority parses");
+    let anchors = TrustAnchors::of(std::slice::from_ref(&ca));
+    let known = issuers_of(&leaf, &anchors, &[]);
+    assert_eq!(known.len(), 1);
+    let stated = |list: &[u8], issuers: &[revocation::Subject<'_>]| {
+        let material = Material::read(&[list], &[]);
+        assert!(material.refused.is_empty(), "{:?}", material.refused);
+        let mut times = Vec::new();
+        revocation_times(&leaf, issuers, &material, &mut times);
+        times.len()
+    };
+    let own = include_bytes!("../../../tests/fixtures/path_answers/leaf-compromised.crl");
+    let mut forged = own.to_vec();
+    *forged.last_mut().expect("a list has octets") ^= 1;
+    // When the list was issued, and when the certificate was revoked.
+    assert_eq!(stated(own, &known), 2);
+    assert_eq!(stated(&forged, &known), 0);
+    assert_eq!(stated(&forged, &[]), 2);
+}
+
 /// The signature RFC 6960 section 4.2.1 puts on a response is over all of its statuses, so who
 /// signed it is asked once, however many of them name the certificate.
 #[test]

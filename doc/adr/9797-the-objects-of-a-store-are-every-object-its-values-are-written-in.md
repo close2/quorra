@@ -1,5 +1,7 @@
 # 9797 — The objects of a store are every object its values are written in
 
+> **Amended by ADR 10343**: a developer extension declared with the store is part of adding it, where the catalog's `/Extensions` only gains entries.
+
 Status: accepted. Session 3231. Review 3223 finding T10. Clauses: ISO 32000-2 §7.3.10, §12.8.2.2.2 Table 257, §12.8.4.3,
 §12.8.4.4, §12.8.5.3. Extends ADRs 1049 and 2996.
 

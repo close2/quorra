@@ -50,8 +50,11 @@
 //! ADRs 1043 and 1049.
 
 mod allowance;
+mod dates;
+mod declared;
 mod defaults;
 mod form;
+mod packet;
 mod reach;
 mod reading;
 mod signing;
@@ -64,6 +67,7 @@ use pdf_syntax::xref::{self, Location, XrefTable};
 use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
 
 use allowance::Allowance;
+use dates::Dates;
 use defaults::{Defaults, Effect};
 use form::Form;
 use reach::{Reached, Ways};
@@ -440,6 +444,21 @@ pub enum Kind {
     /// therefore a judgement about a revision and not about an object, which is what
     /// `Disposition` carries.
     ValidationMaterial,
+    /// The catalog of an update that adds [`Kind::ValidationMaterial`], declaring a developer
+    /// extension it did not declare before (§7.12).
+    ///
+    /// The declaration says that the file uses the store, for a reader of an earlier version; no
+    /// reader shows it. The owner admits it where it gains entries and loses none
+    /// (`doc/questions/A2772`), and in no other update (ADR 10343).
+    ExtensionDeclared,
+    /// The date the document was last changed, in the information dictionary (§14.3.3) or in the
+    /// document's metadata stream (§14.3.2), and nothing else they say.
+    ///
+    /// Table 257 names it at no level, while §14.3.3 calls it "The date and time the document was
+    /// most recently modified", which is what every permitted change makes it. The owner admits it
+    /// at levels 2 and 3 (`doc/questions/A2770`, ADR 10342). An update that adds a store or a
+    /// timestamp and dates the document holds more than the data §12.8.2.2.2 sets apart.
+    ModificationDate,
     /// Table 15's `/Root` names a different object than the signed revision's trailer did.
     CatalogReplaced,
     /// Neither state places the object, so nothing is known about it — not even that it changed.
@@ -1697,6 +1716,8 @@ struct Named {
     elsewhere: BTreeSet<u32>,
     /// The changed objects that one of the store's names.
     in_the_store: BTreeSet<u32>,
+    /// The changed object that the catalog names as the document's metadata.
+    properties: BTreeSet<u32>,
     /// The page, form or catalog that names each added object as the array of its annotations or
     /// of its fields; `None` where two do.
     arrays: BTreeMap<u32, Option<u32>>,
@@ -1730,6 +1751,8 @@ struct Evidence<'a> {
     of_the_document: BTreeSet<u32>,
     /// The document timestamps the updates added.
     timestamps: Timestamps,
+    /// What the updates wrote only to date the document.
+    dates: Dates,
     /// The templates the signed revision kept.
     ///
     /// Read out of the **signed** revision, which is the whole of what makes the answer mean
@@ -1776,6 +1799,7 @@ impl<'a> Evidence<'a> {
             carriers: carriers(current),
             of_the_document: BTreeSet::new(),
             timestamps: Timestamps::default(),
+            dates: Dates::default(),
             templates: templates(signed, current),
             allowance: Allowance::default(),
         };
@@ -1795,6 +1819,7 @@ impl<'a> Evidence<'a> {
         }
         evidence.named = evidence.named();
         evidence.timestamps = evidence.timestamps();
+        evidence.dates = Dates::of(&evidence);
         Some(evidence)
     }
 
@@ -1864,6 +1889,9 @@ impl<'a> Evidence<'a> {
                         let key = key.as_bytes();
                         match value {
                             _ if is_the_catalog && key == b"DSS" => {}
+                            Object::Reference(id) if is_the_catalog && key == b"Metadata" => {
+                                named.properties.insert(id.number);
+                            }
                             Object::Reference(id) if lists(key) => arrays.push(id.number),
                             Object::Dictionary(form) if is_the_catalog && key == b"AcroForm" => {
                                 for (key, value) in form.iter() {
@@ -1916,6 +1944,7 @@ impl<'a> Evidence<'a> {
         self.ways(number).is_none()
             && !self.named.elsewhere.contains(&number)
             && !self.named.in_the_store.contains(&number)
+            && !self.named.properties.contains(&number)
             && !self.named.arrays.contains_key(&number)
     }
 
@@ -1925,6 +1954,7 @@ impl<'a> Evidence<'a> {
         self.material.contains(&number)
             && self.ways(number).is_none_or(Ways::only_the_store)
             && !self.named.elsewhere.contains(&number)
+            && !self.named.properties.contains(&number)
             && !self.named.arrays.contains_key(&number)
     }
 
@@ -2089,7 +2119,13 @@ fn classify(
     }
     if !changes.trailer_moved.is_empty() {
         // Named by the free list's head, as a catalog no object number names is.
-        kinds.insert(0, Kind::Unclassified);
+        let is_dated = evidence.dates.information && changes.trailer_moved == ["Info"];
+        let kind = if is_dated {
+            Kind::ModificationDate
+        } else {
+            Kind::Unclassified
+        };
+        kinds.insert(0, kind);
         exercises.insert(0, Exercise::Unrecognised);
     }
 
@@ -2113,7 +2149,7 @@ fn classify(
             .collect(),
         material: kinds
             .iter()
-            .filter(|(_, kind)| **kind == Kind::ValidationMaterial)
+            .filter(|(_, kind)| matches!(kind, Kind::ValidationMaterial | Kind::ExtensionDeclared))
             .map(|(number, _)| *number)
             .collect(),
         written_in_a_page: evidence.reached.written_in_a_page,
@@ -2332,7 +2368,7 @@ fn dispositions(
         };
         let entry = seen.entry(update).or_insert((false, false));
         match kind {
-            Kind::ValidationMaterial => entry.0 = true,
+            Kind::ValidationMaterial | Kind::ExtensionDeclared => entry.0 = true,
             Kind::CrossReferenceStream
             | Kind::ObjectStream
             | Kind::OutsideTheDocument
@@ -2404,6 +2440,10 @@ impl Evidence<'_> {
                 .is_none_or(|dict| name(dict, "Type").as_deref() != Some("Page"))
         {
             return (Kind::OutsideTheDocument, Exercise::Nothing);
+        }
+        if self.dates.objects.contains(&number) {
+            // Table 258 names no right for it.
+            return (Kind::ModificationDate, Exercise::Unrecognised);
         }
         // Asked before the object is asked to be a dictionary: an array of the store may be an
         // object of its own. One that reads as null is not data the store holds.
@@ -3238,8 +3278,25 @@ impl Evidence<'_> {
             return false;
         };
         let drawn_under = drawn_under(self.current, page);
+        // Pages and templates may share all of it, and each page is compared with each template:
+        // the comparison pays for what it reads, as it does for the arrays pages share.
+        let entries = page
+            .iter()
+            .filter(|(key, _)| !named_in(&A_PAGES_OWN, key.as_bytes()))
+            .map(|(key, _)| self.current.get_key_by_name(page, key))
+            .chain(drawn_under.iter().cloned())
+            .chain(page.get("Annots").cloned())
+            .fold(0_usize, |sum, object| {
+                sum.saturating_add(entries_in(&object))
+            });
+        if !self.allowance.members(entries) {
+            return false;
+        }
         self.templates.iter().any(|template| {
-            template.content == content
+            template.content.len() == content.len()
+                && self.allowance.bytes(content.len())
+                && self.allowance.members(entries)
+                && template.content == content
                 && template
                     .drawn_under
                     .iter()
@@ -3488,7 +3545,10 @@ fn drawn_with(current: &Document, roots: &BTreeSet<u32>, added: &BTreeSet<u32>) 
 /// changed only so, and such an array that is an object of its own, takes the weakest operation
 /// that covers every member it gained or lost ([`Registered::kind`]). A form loses no field that
 /// way, and what an array keeps it keeps in its order, which is the order annotations are drawn in.
-/// Anything else stays [`Kind::Unclassified`] (ADRs 3938, 9702 and 9962).
+/// A catalog may name another metadata stream beside any of these where that one only dates the
+/// document ([`Dates`]), and declare a developer extension where its own update adds nothing but
+/// validation material ([`validates`]).
+/// Anything else stays [`Kind::Unclassified`] (ADRs 3938, 9702, 9962, 10342 and 10343).
 ///
 /// The return is the containers whose other members earlier updates added, so that this one
 /// registered nothing but a store or a timestamp in them.
@@ -3513,19 +3573,38 @@ fn extend_containers(
         };
         let registered = holder.and_then(|holder| registered(evidence, holder));
         if let Some(registered) = registered
-            && let Some(kind) = registered.kind(evidence, kinds)
+            && let Some(mut kind) = registered.kind(evidence, kinds)
         {
+            let is_set_apart = registered.is_set_apart(evidence, number, kinds);
+            if registered.declares {
+                let registers_that_alone = kind == Kind::ValidationMaterial || is_set_apart;
+                if !registers_that_alone || !validates(evidence, number, kinds) {
+                    continue;
+                }
+                kind = Kind::ExtensionDeclared;
+            }
             raised.push((number, kind));
             if let Some(exercise) = registered.exercise(exercises) {
                 exercises.insert(number, exercise);
             }
-            if registered.is_set_apart(evidence, number, kinds) {
+            if is_set_apart {
                 set_apart.insert(number);
             }
         }
     }
     kinds.extend(raised);
     set_apart
+}
+
+/// Whether the update that defines catalog `number` adds validation material of its own, by the
+/// objects `kinds` has named so far: the store's and a timestamp's are named before any container is.
+fn validates(evidence: &Evidence<'_>, number: u32, kinds: &BTreeMap<u32, Kind>) -> bool {
+    let update = |number| update_of(evidence.current, number, evidence.tables);
+    let own = update(number);
+    own.is_some()
+        && kinds
+            .iter()
+            .any(|(&other, &kind)| kind == Kind::ValidationMaterial && update(other) == own)
 }
 
 /// What a page, a form or a catalog came to register, and what it no longer does.
@@ -3539,6 +3618,11 @@ struct Registered {
     store: bool,
     /// Whether the form's `/SigFlags` moved.
     flags: bool,
+    /// The metadata stream the catalog now names, where that is another than it named and says a
+    /// new date and nothing else.
+    dated: Option<u32>,
+    /// Whether the catalog declares a developer extension more ([`declared::only_gains`]).
+    declares: bool,
 }
 
 /// Which members two states of one array disagree about.
@@ -3598,6 +3682,7 @@ impl Evidence<'_> {
         if self.ways(number).is_some()
             || self.named.elsewhere.contains(&number)
             || self.named.in_the_store.contains(&number)
+            || self.named.properties.contains(&number)
             || !matches!(self.after(number), Object::Array(_))
         {
             return None;
@@ -3660,6 +3745,15 @@ fn registered(evidence: &Evidence<'_>, number: u32) -> Option<Registered> {
             }
             b"SigFlags" if is_the_form => found.flags = true,
             b"DSS" if is_the_catalog && now.get("DSS").is_some() => found.store = true,
+            b"Metadata" if is_the_catalog && evidence.dates.metadata.is_some() => {
+                found.dated = evidence.dates.metadata;
+            }
+            b"Extensions"
+                if is_the_catalog
+                    && declared::only_gains(was.get("Extensions"), now.get("Extensions")) =>
+            {
+                found.declares = true;
+            }
             // The interactive form dictionary written inside the catalog, held to the same two
             // entries.
             b"AcroForm" if is_the_catalog => {
@@ -3695,16 +3789,22 @@ impl Registered {
         }
         let gains = || self.annotations.gained.iter().chain(&self.fields.gained);
         if gains().next().is_none() && self.annotations.lost.is_empty() {
-            return if self.store {
-                Some(Kind::ValidationMaterial)
+            // The flags describe the signature fields, and move with a signature.
+            return if self.flags && !self.store {
+                Some(Kind::Signing)
+            } else if self.dated.is_some() {
+                Some(Kind::ModificationDate)
             } else {
-                // The flags describe the signature fields, and move with a signature.
-                self.flags.then_some(Kind::Signing)
+                (self.store || self.declares).then_some(Kind::ValidationMaterial)
             };
         }
         let stamps = |member: &ObjectId| evidence.timestamps.fields.contains(&member.number);
         if self.annotations.lost.is_empty() && gains().all(stamps) {
-            return Some(Kind::ValidationMaterial);
+            return Some(if self.dated.is_some() {
+                Kind::ModificationDate
+            } else {
+                Kind::ValidationMaterial
+            });
         }
         let current = evidence.current;
         // A signature's dictionary is a value and is signing too, but it is not what these arrays
@@ -3794,7 +3894,9 @@ impl Registered {
                 .is_some_and(|kind| matches!(kind, Kind::Signing | Kind::Annotation))
                 && update(member.number).is_some_and(|other| other < own)
         };
-        self.annotations.lost.is_empty()
+        self.dated
+            .is_none_or(|stream| update(stream).is_some_and(|other| other < own))
+            && self.annotations.lost.is_empty()
             && self
                 .annotations
                 .gained
@@ -3923,6 +4025,18 @@ fn same_value(before: Option<&Object>, after: Option<&Object>) -> bool {
     }
 }
 
+/// The entries `object` holds, at every depth it is written to; a reference is one.
+fn entries_in(object: &Object) -> usize {
+    steps::step();
+    let below: usize = match object {
+        Object::Array(array) => array.iter().map(entries_in).sum(),
+        Object::Dictionary(dict) => dict.iter().map(|(_, value)| entries_in(value)).sum(),
+        Object::Stream(stream) => stream.dict.iter().map(|(_, value)| entries_in(value)).sum(),
+        _ => 0,
+    };
+    below.saturating_add(1)
+}
+
 /// Whether a key's bytes are one of a list of names this source spells out.
 fn named_in(names: &[&str], key: &[u8]) -> bool {
     names.iter().any(|name| name.as_bytes() == key)
@@ -3979,7 +4093,8 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             Kind::FieldFilledIn
             | Kind::Signing
             | Kind::FieldAppearance
-            | Kind::TemplateInstantiated => Verdict::Permitted,
+            | Kind::TemplateInstantiated
+            | Kind::ModificationDate => Verdict::Permitted,
             Kind::Annotation
             | Kind::AnnotationAppearance
             | Kind::SignatureUndone
@@ -3995,7 +4110,8 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             | Kind::FieldAppearance
             | Kind::TemplateInstantiated
             | Kind::Annotation
-            | Kind::AnnotationAppearance => Verdict::Permitted,
+            | Kind::AnnotationAppearance
+            | Kind::ModificationDate => Verdict::Permitted,
             // **Table 257's lists are closed**: "other changes shall invalidate the signature".
             // A change this reader named as none of the operations either level lists is one the
             // level does not permit, not one it could not rank (review 2319 G05, ADR 3938). A
@@ -4023,6 +4139,8 @@ mod tests {
     mod what_a_change_was;
     #[path = "what_a_lock_covers.rs"]
     mod what_a_lock_covers;
+    #[path = "what_a_save_says_besides.rs"]
+    mod what_a_save_says_besides;
     #[path = "what_an_update_adds.rs"]
     mod what_an_update_adds;
     #[path = "what_people_do_to_a_signed_file.rs"]

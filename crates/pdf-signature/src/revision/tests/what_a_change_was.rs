@@ -961,14 +961,7 @@ fn what_the_store_does_not_hold_is_not_carved_out_with_it() {
         ),
         &[(1, &catalog), (6, "[0 0 90 90]"), (7, "<< /Certs 6 0 R >>")],
     );
-    // ISO 32000-2 §7.12.1 calls the developer extensions a catalog declares "optional", so naming
-    // one is not data the store needs (ADR 9797).
-    let declared = catalog.replace(
-        "/DSS 7 0 R",
-        "/DSS 7 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >>",
-    );
-    let declaring = after(signed_file(&[]), &[(1, &declared), (7, "<< /Certs [] >>")]);
-    for comparison in [beside, nothing, drawn, declaring] {
+    for comparison in [beside, nothing, drawn] {
         for level in LEVELS {
             assert!(
                 matches!(comparison.against(level), Judgement::NotClassified { .. }),

@@ -2611,6 +2611,24 @@ pub fn stated_retention(
     Ok(stated)
 }
 
+/// Whether the key of one of `subjects`' issuers signed `list`, asked as [`from_list`] asks it of
+/// the list a certificate's own issuer made: section 6.3.3 (f)'s `cRLSign` and (g)'s signature.
+pub(crate) fn listed_by_an_issuer(subjects: &[Subject<'_>], list: &CertificateList<'_>) -> bool {
+    subjects.iter().any(|subject| {
+        subject
+            .issuer_key_usage
+            .is_none_or(|usage| usage.crl_sign())
+            && crate::certificate_signature::verify(
+                list.tbs,
+                list.signature_algorithm,
+                list.signature_parameters,
+                list.signature,
+                subject.issuer_key,
+            )
+            .is_ok_and(|signed| signed)
+    })
+}
+
 /// Those of `subjects` for which one of section 4.2.2.2's responders signed `response`, asked only
 /// of a subject one of its statuses [`names`].
 ///
