@@ -43,6 +43,12 @@ use std::sync::{Arc, Mutex};
 
 use windows::Win32::Foundation::HGLOBAL;
 use windows::Win32::Graphics::Gdi::{DEVMODEA, DEVMODEW, DM_IN_BUFFER, DM_OUT_BUFFER};
+
+const _: () = {
+    assert!(size_of::<DEVMODEW>() == 220);
+    assert!(std::mem::offset_of!(DEVMODEW, dmDeviceName) == 0);
+    assert!(std::mem::offset_of!(DEVMODEW, dmFormName) == 102);
+};
 use windows::Win32::Graphics::Printing::PrintTicket::{
     PTCloseProvider, PTConvertDevModeToPrintTicket, PTGetPrintCapabilities, PTOpenProvider,
     kPTJobScope,

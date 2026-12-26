@@ -669,19 +669,223 @@ impl Confined {
     pub fn pipes(&mut self) -> (&mut PipeWriter, &mut PipeReader) {
         (&mut self.input, &mut self.output)
     }
+}
 
-    /// The job: `start` and `document` sent, each call the worker puts answered by `system`, and
-    /// its report read. The worker is then ended and waited for, inside its job object.
+/// What the broker permits a confined worker to ask of the print system in one run or step.
+#[derive(Debug, Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "three independent broker capability flags plus the one-shot spooled latch"
+)]
+pub struct Policy {
+    /// Queue pinned by the caller before the dialog runs; ignored once `may_choose` is granted.
+    pub pinned_printer: Option<String>,
+    /// Whether the worker may ask the broker to open the print dialog (`"choose"`).
+    pub may_choose: bool,
+    /// Whether the worker may ask the broker to put the confirmation question (`"ask"`).
+    pub may_ask: bool,
+    /// Whether the worker may send a job to `"spool"` or `"spool_bands"`.
+    pub may_spool: bool,
+    /// Maximum payload bytes allowed on `"spool"` or `"spool_bands"`.
+    pub max_spool: u64,
+    spooled: bool,
+    chosen_printer: Option<String>,
+    chosen_devmode: Option<Vec<u8>>,
+    known_printers: Option<Vec<String>>,
+}
+
+impl Policy {
+    /// Creates a broker policy with the given caller-authorized capabilities.
+    #[must_use]
+    pub fn new(
+        pinned_printer: Option<String>,
+        may_choose: bool,
+        may_ask: bool,
+        may_spool: bool,
+        spool_budget: u64,
+    ) -> Self {
+        Self {
+            pinned_printer,
+            may_choose,
+            may_ask,
+            may_spool,
+            max_spool: spool_budget,
+            spooled: false,
+            chosen_printer: None,
+            chosen_devmode: None,
+            known_printers: None,
+        }
+    }
+
+    /// Seeds the policy with the printer and `DEVMODE` returned by an earlier `"choose"` step.
+    pub(crate) fn with_choice(mut self, printer: Option<String>, devmode: Option<Vec<u8>>) -> Self {
+        self.chosen_printer = printer;
+        self.chosen_devmode = devmode;
+        self
+    }
+
+    fn is_unc(printer: &str) -> bool {
+        printer.starts_with(r"\\") || printer.starts_with("//")
+    }
+
+    fn check_printer(
+        &mut self,
+        printer: &str,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(), ConfinedError> {
+        if let Some(chosen) = &self.chosen_printer {
+            if printer != chosen {
+                return Err(ConfinedError::OutOfTurn(format!(
+                    "printer {printer:?} instead of the chosen {chosen:?}"
+                )));
+            }
+        } else if !self.may_choose
+            && let Some(pinned) = &self.pinned_printer
+            && printer != pinned
+        {
+            return Err(ConfinedError::OutOfTurn(format!(
+                "printer {printer:?} instead of the configured {pinned:?}"
+            )));
+        }
+        if self.known_printers.is_none()
+            && let Ok(known) = system.printers()
+        {
+            self.known_printers = Some(known);
+        }
+        match &self.known_printers {
+            Some(known) if !known.iter().any(|queue| queue == printer) => Err(
+                ConfinedError::OutOfTurn(format!("printer {printer:?} is not an installed queue")),
+            ),
+            None if Self::is_unc(printer) => Err(ConfinedError::OutOfTurn(format!(
+                "UNC printer path {printer:?} is not an installed queue"
+            ))),
+            _ => Ok(()),
+        }
+    }
+
+    fn check_devmode(&self, devmode: Option<&[u8]>) -> Result<(), ConfinedError> {
+        let Some(bytes) = devmode else {
+            return Ok(());
+        };
+        if self.chosen_devmode.as_deref() == Some(bytes) {
+            Ok(())
+        } else {
+            Err(ConfinedError::OutOfTurn(
+                "a DEVMODE the broker's dialog did not issue".to_owned(),
+            ))
+        }
+    }
+
+    /// Validates `frame` against this policy and dispatches it to `system`.
     ///
     /// # Errors
     ///
-    /// [`ConfinedError`] where a message does not read, comes out of turn, or the worker ends
-    /// before its report.
+    /// [`ConfinedError::OutOfTurn`] when the call, printer, `DEVMODE`, or payload violates policy;
+    /// [`ConfinedError::Wire`] when the frame does not decode.
+    pub fn answer(
+        &mut self,
+        frame: &Frame,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(Value, Vec<u8>), ConfinedError> {
+        let header = &frame.header;
+        let call = wire::text(header, "call").map_err(|_| {
+            ConfinedError::OutOfTurn(format!(
+                "a message that is neither a call nor done: {header}"
+            ))
+        })?;
+        match call {
+            "queue_defaults" | "input_bins" => {
+                self.check_printer(wire::text(header, "printer")?, system)?;
+            }
+            "takes_png" => {
+                if u64::try_from(frame.payload.len()).unwrap_or(u64::MAX) > CALL_LIMIT {
+                    return Err(ConfinedError::OutOfTurn(
+                        "a PNG sample past CALL_LIMIT".to_owned(),
+                    ));
+                }
+                self.check_printer(wire::text(header, "printer")?, system)?;
+            }
+            "device_papers" => {
+                self.check_printer(wire::text(header, "printer")?, system)?;
+                let devmode = devmode_of(header)?;
+                self.check_devmode(devmode.as_deref())?;
+            }
+            "choose" => {
+                if !self.may_choose {
+                    return Err(ConfinedError::OutOfTurn(
+                        "\"choose\" when the dialog was not requested".to_owned(),
+                    ));
+                }
+                let request = wire::request_from(&header["request"])?;
+                self.check_printer(&request.printer, system)?;
+                self.may_choose = false;
+                let answered = system.choose(&request);
+                if let Ok(dialog::Answer::Print(ref choice)) = answered {
+                    self.chosen_printer = Some(choice.printer.clone());
+                    self.chosen_devmode = Some(choice.devmode.clone());
+                }
+                return Ok(match answered {
+                    Ok(answer) => (json!({ "answer": wire::answer_to(&answer) }), Vec::new()),
+                    Err(error) => (json!({ "error": wire::error_to(&error) }), Vec::new()),
+                });
+            }
+            "ask" => {
+                if !self.may_ask {
+                    return Err(ConfinedError::OutOfTurn(
+                        "\"ask\" when interaction was not requested".to_owned(),
+                    ));
+                }
+            }
+            "spool" | "spool_bands" => {
+                if !self.may_spool || self.spooled {
+                    return Err(ConfinedError::OutOfTurn(format!(
+                        "{call:?} when spooling is not permitted"
+                    )));
+                }
+                if u64::try_from(frame.payload.len()).unwrap_or(u64::MAX) > self.max_spool {
+                    return Err(ConfinedError::OutOfTurn(format!(
+                        "{call:?} payload past the spool budget of {} bytes",
+                        self.max_spool
+                    )));
+                }
+                self.check_printer(wire::text(header, "printer")?, system)?;
+                let devmode = devmode_of(header)?;
+                self.check_devmode(devmode.as_deref())?;
+                self.spooled = true;
+            }
+            _ => {}
+        }
+        answer(frame, system)
+    }
+}
+
+impl Confined {
+    /// Runs `start` under a default non-interactive, non-spooling [`Policy`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::serve_with`].
     pub fn serve(
+        self,
+        start: &Start,
+        document: &[u8],
+        system: &mut dyn PrintSystem,
+    ) -> Result<Finished, ConfinedError> {
+        self.serve_with(start, document, system, &mut Policy::default())
+    }
+
+    /// Runs `start` and `document`, enforcing `policy` on every call the worker makes.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfinedError`] where a message does not read, violates `policy`, comes out of turn, or
+    /// the worker ends before its report.
+    pub fn serve_with(
         mut self,
         start: &Start,
         document: &[u8],
         system: &mut dyn PrintSystem,
+        policy: &mut Policy,
     ) -> Result<Finished, ConfinedError> {
         self.send_start(start, document)?;
         loop {
@@ -698,7 +902,7 @@ impl Confined {
                 drop(exit_of(&mut self.process, true));
                 return Ok(finished);
             }
-            let (answer, payload) = answer(&frame, system)?;
+            let (answer, payload) = policy.answer(&frame, system)?;
             if let Err(error) = wire::write(&mut self.input, &answer, &payload) {
                 return Err(self.ended(&error.to_string()));
             }

@@ -14,11 +14,12 @@ use std::process::Command;
 use std::path::{Path, PathBuf};
 
 use print_windows::confined::{
-    APP_CONTAINER, Confined, DOCUMENT_LIMIT, MEMORY_CEILING, Start, TokenAtStart, WORKER_PROGRAM,
-    Win32kAtStart, stepped,
+    APP_CONTAINER, Confined, DOCUMENT_LIMIT, MEMORY_CEILING, Policy, Start, TokenAtStart,
+    WORKER_PROGRAM, Win32kAtStart, stepped,
 };
-use print_windows::job::Status;
+use print_windows::job::{DEFAULT_MAX_SPOOL, Status};
 
+use crate::options::Options;
 use crate::run::Ran;
 
 /// The confinement line where no worker was started to be confined.
@@ -44,6 +45,7 @@ fn granted(worker: &Path) -> Result<(), String> {
 pub(crate) fn run(
     path: &str,
     bytes: &[u8],
+    options: &Options,
     password: Option<&viewer_core::Secret>,
 ) -> Result<Ran, (String, String)> {
     if u64::try_from(bytes.len()).map_or(true, |length| length > DOCUMENT_LIMIT) {
@@ -81,8 +83,20 @@ pub(crate) fn run(
     };
     let times = worker.start_times();
     let served = std::time::Instant::now();
+    let mut policy = Policy::new(
+        (!options.choose).then(|| options.printer.clone()).flatten(),
+        options.choose,
+        options.choose,
+        options.dry_run.is_none(),
+        options.max_spool.unwrap_or(DEFAULT_MAX_SPOOL).get(),
+    );
     let mut finished = worker
-        .serve(&start, bytes, &mut print_windows::system::ThisProcess)
+        .serve_with(
+            &start,
+            bytes,
+            &mut print_windows::system::ThisProcess,
+            &mut policy,
+        )
         .map_err(|error| (confinement.clone(), error.to_string()))?;
     // ADR 5198's measurement, in the report a caller reads with `--report json`.
     let mut worker_times = times.to_json();

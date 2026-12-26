@@ -167,6 +167,18 @@ impl PrintSystem for ThisProcess {
     fn spool_bands(&mut self, job: &BandJob<'_>) -> Result<Spooled, Error> {
         let stream =
             print_job::gdi::read(job.stream).map_err(|error| Error::Bands(error.to_string()))?;
+        if stream.sheets.len() != job.sheets.len() {
+            return Err(Error::Bands(format!(
+                "the band stream holds {} sheets, and {} were stated",
+                stream.sheets.len(),
+                job.sheets.len()
+            )));
+        }
+        let has_png = stream
+            .sheets
+            .iter()
+            .flat_map(|sheet| &sheet.strips)
+            .any(|strip| strip.format == print_job::gdi::StripFormat::Png);
         crate::spool_gdi(&GdiJob {
             printer: job.printer,
             name: job.name,
@@ -182,7 +194,7 @@ impl PrintSystem for ThisProcess {
                     sheet,
                 })
                 .collect(),
-            png: job.png,
+            png: job.png || has_png,
             wait: job.wait,
         })
     }

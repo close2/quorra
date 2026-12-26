@@ -26,7 +26,7 @@ use serde_json::Value;
 use super::wire::{self, Frame};
 use super::{
     ANY_PACKAGE, APP_CONTAINER, Confined, ConfinedError, DOCUMENT_LIMIT, MEMORY_CEILING,
-    PACKAGE_LIMIT, Start, TokenAtStart, Win32kAtStart, answer, container_may_run,
+    PACKAGE_LIMIT, Policy, Start, TokenAtStart, Win32kAtStart, container_may_run,
 };
 use crate::system::PrintSystem;
 
@@ -76,6 +76,8 @@ pub fn granted(worker: &Path) -> Result<(), String> {
 pub(crate) struct Stepped {
     worker: Confined,
     confinement: String,
+    chosen_printer: Option<String>,
+    chosen_devmode: Option<Vec<u8>>,
 }
 
 impl Stepped {
@@ -121,6 +123,8 @@ impl Stepped {
         Ok(Self {
             worker: confined,
             confinement,
+            chosen_printer: None,
+            chosen_devmode: None,
         })
     }
 
@@ -129,26 +133,39 @@ impl Stepped {
         &self.confinement
     }
 
-    /// `step` sent, each call the worker puts while it takes it answered by `system`, and the
-    /// state it left read.
+    /// Whether a `"choose"` step in this worker session returned a printer and `DEVMODE`.
+    pub(crate) fn has_chosen(&self) -> bool {
+        self.chosen_devmode.is_some()
+    }
+
+    /// `step` sent, each call the worker puts while it takes it answered by `system` under
+    /// `policy`, and the state it left read.
     ///
     /// # Errors
     ///
-    /// [`ConfinedError`] where a frame does not read, comes out of turn, or the worker ends.
+    /// [`ConfinedError`] where a frame does not read, violates `policy`, comes out of turn, or the
+    /// worker ends.
     pub(crate) fn step(
         &mut self,
         step: &Value,
+        policy: Policy,
         system: &mut dyn PrintSystem,
     ) -> Result<Frame, ConfinedError> {
+        let mut policy =
+            policy.with_choice(self.chosen_printer.clone(), self.chosen_devmode.clone());
         if let Err(error) = wire::write(&mut self.worker.input, step, &[]) {
             return Err(self.worker.ended(&error.to_string()));
         }
         loop {
             let frame = self.worker.next(PACKAGE_LIMIT)?;
             if frame.header.get("state").is_some() {
+                if policy.chosen_devmode.is_some() {
+                    self.chosen_printer = policy.chosen_printer;
+                    self.chosen_devmode = policy.chosen_devmode;
+                }
                 return Ok(frame);
             }
-            let (answer, payload) = answer(&frame, system)?;
+            let (answer, payload) = policy.answer(&frame, system)?;
             if let Err(error) = wire::write(&mut self.worker.input, &answer, &payload) {
                 return Err(self.worker.ended(&error.to_string()));
             }

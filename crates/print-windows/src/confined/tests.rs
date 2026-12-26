@@ -338,3 +338,180 @@ fn a_worker_starts_without_broker_secrets_and_is_ended_when_dropped() {
     let _ = std::fs::remove_file(&report);
     let _ = std::fs::remove_file(&hello_file);
 }
+
+/// A fake print system with two installed queues and a dialog returning a chosen `DEVMODE`.
+struct InstalledQueues {
+    printers: Vec<String>,
+    devmode: Vec<u8>,
+    spool_calls: usize,
+}
+
+impl PrintSystem for InstalledQueues {
+    fn printers(&mut self) -> Result<Vec<String>, Error> {
+        Ok(self.printers.clone())
+    }
+    fn default_printer(&mut self) -> Result<Option<String>, Error> {
+        Ok(self.printers.first().cloned())
+    }
+    fn queue_defaults(&mut self, _printer: &str) -> Result<QueueDefaults, Error> {
+        Ok(QueueDefaults {
+            devmode: Devmode::default(),
+            resolutions: Vec::new(),
+            xps_driver: Some(true),
+        })
+    }
+    fn input_bins(&mut self, _printer: &str) -> Result<Vec<InputBin>, Error> {
+        Ok(Vec::new())
+    }
+    fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
+        Ok(false)
+    }
+    fn device_papers(
+        &mut self,
+        _printer: &str,
+        _ticket: JobTicket<'_>,
+        _papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error> {
+        Ok(Vec::new())
+    }
+    fn choose(&mut self, request: &Request) -> Result<Answer, Error> {
+        Ok(Answer::Print(Choice {
+            printer: request.printer.clone(),
+            devmode: self.devmode.clone(),
+            fields: Devmode::default(),
+            ranges: None,
+            resolutions: Vec::new(),
+        }))
+    }
+    fn ask(&mut self, _title: &str, _question: &str, _detail: &str) -> Result<bool, Error> {
+        Ok(true)
+    }
+    fn spool(&mut self, _job: &Job<'_>) -> Result<Spooled, Error> {
+        self.spool_calls = self.spool_calls.saturating_add(1);
+        Ok(Spooled {
+            pages: 1,
+            target: crate::Transport::Package(crate::PackageTarget::OpenXps),
+            job: None,
+            waited: None,
+        })
+    }
+    fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, Error> {
+        self.spool_calls = self.spool_calls.saturating_add(1);
+        Ok(Spooled {
+            pages: 1,
+            target: crate::Transport::GdiBands { png: false },
+            job: None,
+            waited: None,
+        })
+    }
+}
+
+#[test]
+fn policy_blocks_unlisted_and_unc_printers_forged_devmodes_and_disallowed_calls() {
+    let mut valid_dm = vec![0_u8; 220];
+    valid_dm[68..70].copy_from_slice(&220_u16.to_le_bytes());
+    let mut forged_dm = valid_dm.clone();
+    forged_dm[219] = 1;
+
+    let mut system = InstalledQueues {
+        printers: vec!["Office".to_owned(), "Backup".to_owned()],
+        devmode: valid_dm.clone(),
+        spool_calls: 0,
+    };
+
+    // Disallows choose, ask, and spool when not granted.
+    let mut locked = super::Policy::new(Some("Office".to_owned()), false, false, false, 0);
+    let ask = wire::Frame {
+        header: json!({ "call": "ask", "title": "t", "question": "q", "detail": "d" }),
+        payload: Vec::new(),
+    };
+    assert!(matches!(
+        locked.answer(&ask, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+    let spool = wire::Frame {
+        header: json!({
+            "call": "spool", "printer": "Office", "name": "doc",
+            "ticket": { "markup": "<psf:PrintTicket/>" }, "wait_ms": null,
+        }),
+        payload: vec![1, 2, 3],
+    };
+    assert!(matches!(
+        locked.answer(&spool, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+    let choose = wire::Frame {
+        header: json!({ "call": "choose", "request": wire::request_to(&request()) }),
+        payload: Vec::new(),
+    };
+    assert!(matches!(
+        locked.answer(&choose, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+
+    // Rejects unlisted, unpinned, and UNC printer paths.
+    for bad in ["Unknown", "Backup", r"\\attacker\pipe"] {
+        let frame = wire::Frame {
+            header: json!({ "call": "queue_defaults", "printer": bad }),
+            payload: Vec::new(),
+        };
+        assert!(
+            matches!(
+                locked.answer(&frame, &mut system),
+                Err(super::ConfinedError::OutOfTurn(_))
+            ),
+            "{bad}"
+        );
+    }
+    let png_oversized = wire::Frame {
+        header: json!({ "call": "takes_png", "printer": "Office" }),
+        payload: vec![0_u8; usize::try_from(super::CALL_LIMIT).expect("fits in usize") + 1],
+    };
+    assert!(matches!(
+        locked.answer(&png_oversized, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+
+    // Allows choose once, remembers DEVMODE, rejects forged DEVMODE, caps spool size, allows spool once.
+    let mut interactive = super::Policy::new(None, true, true, true, 4);
+    assert!(interactive.answer(&choose, &mut system).is_ok());
+    assert!(matches!(
+        interactive.answer(&choose, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+    let forged = wire::Frame {
+        header: json!({
+            "call": "device_papers", "printer": "Office",
+            "ticket": { "devmode": forged_dm }, "papers": [],
+        }),
+        payload: Vec::new(),
+    };
+    assert!(matches!(
+        interactive.answer(&forged, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+    let too_big = wire::Frame {
+        header: json!({
+            "call": "spool", "printer": "Office", "name": "doc",
+            "ticket": { "devmode": valid_dm }, "wait_ms": null,
+        }),
+        payload: vec![0_u8; 5],
+    };
+    assert!(matches!(
+        interactive.answer(&too_big, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+    let ok_spool = wire::Frame {
+        header: json!({
+            "call": "spool", "printer": "Office", "name": "doc",
+            "ticket": { "devmode": valid_dm }, "wait_ms": null,
+        }),
+        payload: vec![1, 2, 3, 4],
+    };
+    assert!(interactive.answer(&ok_spool, &mut system).is_ok());
+    assert!(matches!(
+        interactive.answer(&ok_spool, &mut system),
+        Err(super::ConfinedError::OutOfTurn(_))
+    ));
+    assert_eq!(system.spool_calls, 1);
+}

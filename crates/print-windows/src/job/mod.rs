@@ -452,9 +452,33 @@ impl PrintJob {
     /// A worker that does not answer is a stop, and the job has no worker after it.
     fn stepped(&mut self, step: carried::Step) -> Option<Result<carried::Outcome, Stop>> {
         let carried = self.carried.as_mut()?;
+        let has_chosen = carried.worker.has_chosen();
+        let to_queue = self.settings.output == Output::Queue;
+        let max_spool = self.settings.max_spool().get();
+        let pinned = (!has_chosen)
+            .then(|| self.settings.printer.clone())
+            .flatten();
+        let policy = match step {
+            carried::Step::State | carried::Step::Prepare | carried::Step::Answer(_) => {
+                crate::confined::Policy::new(pinned, false, false, false, 0)
+            }
+            carried::Step::Choose => {
+                crate::confined::Policy::new(pinned, to_queue, false, false, 0)
+            }
+            carried::Step::Deliver => {
+                crate::confined::Policy::new(pinned, false, false, to_queue, max_spool)
+            }
+            carried::Step::Run => crate::confined::Policy::new(
+                pinned,
+                false,
+                self.settings.interactive || self.stage == Stage::Chosen || has_chosen,
+                to_queue,
+                max_spool,
+            ),
+        };
         let answered = carried::step_to(step, &self.settings)
             .map_err(crate::confined::ConfinedError::from)
-            .and_then(|header| carried.worker.step(&header, self.system.as_mut()));
+            .and_then(|header| carried.worker.step(&header, policy, self.system.as_mut()));
         let outcome = answered.and_then(|frame| {
             carried::take_state(self, step, &frame.header["state"], frame.payload)
                 .map_err(crate::confined::ConfinedError::from)

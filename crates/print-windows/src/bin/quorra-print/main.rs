@@ -173,7 +173,7 @@ fn job(
         }
     };
     let ran = if options.confined() {
-        match confined::run(path, &bytes, password) {
+        match confined::run(path, &bytes, options, password) {
             Ok(ran) => ran,
             Err((confinement, why)) => {
                 let lines = vec![
