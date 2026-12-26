@@ -74,7 +74,8 @@ The third answers the question a file cannot answer about itself — *is that ke
 only when a host has said whom to believe (stage 3, the certification path and the document's own
 revocation material). The fourth reads what the signer committed to beyond the bytes (stage 4, the
 signature policy). The fifth joins the answers into a verdict and words every answer for a person
-(stage 5).
+(stage 5). In a window all five run on a thread beside the document, and until they are done the
+window says that the signatures are not checked yet (ADR 10232).
 
 The first three are §12.8.1's own division. The standard writes them as one paragraph: the
 signer's certificate is to be determined and verified, and "[t]he digest shall be recomputed and
@@ -85,6 +86,7 @@ because questions 1 and 2 need no trust store and the whole clause used to be re
 ```mermaid
 flowchart TD
     ASK["the window presents its first frame<br/>viewer-host/src/report.rs::Due says the report is due: Command::Report"]
+    BESIDE["the signatures are still being checked<br/>the window's thread runs the Preparation<br/>viewer-core/src/open.rs, ADR 10232"]
     ONCE["Open::about: a OnceLock, worded once per trust policy<br/>viewer-core/src/open/deferred.rs<br/>ADR 1044"]
     FIND["stage 1: the field, the range, the digest<br/>pdf-signature/src/signature.rs<br/>ADR 0215, ADR 0812"]
     CMS["stage 2: the CMS container and the signer's key<br/>pdf-pki/src/der.rs, pdf-signature/src/cms.rs, pdf-pki/src/x509.rs<br/>ADR 0229, ADR 0532"]
@@ -93,7 +95,7 @@ flowchart TD
     VERDICT["stage 5: the verdict and the sentences<br/>pdf-signature/src/verdict.rs, viewer-core/src/notes.rs<br/>ADR 1076"]
     SAID["Event::Reported with no page<br/>the window prints each as a note line"]
 
-    ASK --> ONCE
+    ASK --> BESIDE --> ONCE
     ONCE -->|"notes::about, then signatures"| FIND
     FIND -->|"Integrity"| CMS
     CMS -->|"Authenticity"| VERDICT
@@ -107,7 +109,7 @@ flowchart TD
 **Maintenance note.** Depends on: `crates/viewer-host/src/report.rs`,
 `crates/viewer-ui/src/bin/quorra/surface.rs`, `crates/viewer-core/src/viewer/navigation.rs`, `crates/viewer-core/src/open/deferred.rs`,
 `crates/viewer-core/src/notes.rs`, `crates/pdf-signature/src/signature.rs`,
-`crates/pdf-signature/src/verdict.rs`, ADR 0215 and ADR 1044. Redraw it when the report moves onto
+`crates/pdf-signature/src/verdict.rs`, `crates/viewer-core/src/open.rs`, ADR 0215, ADR 1044 and ADR 10232. Redraw it when the report moves onto
 the open path, when a stage is added or two merge, or when the policy's findings stop deciding
 the verdict (`Verdict::under_policy` turns a `Valid` into a reservation for a broken constraint). The rule it draws — **only stage 5 may say *valid*, and
 only after stage 3 reached an anchor a host supplied** — is ADR 1076's, and it is the one to keep
@@ -701,10 +703,15 @@ or when a broken constraint stops withholding the verdict of stage 5.
    answered first, so the sentences are said once (`crates/viewer-core/src/viewer/scripts.rs::presented`,
    ADR 9942); and a confined window whose worker was replaced opens the same file with
    `Command::Reopened`, which says none of them again (ADR 9939). `crates/viewer-core/src/viewer/navigation.rs::report_the_document`
-   answers with `Event::Reported` with no page, where there is anything to say, built by
+   answers with `Event::Reported` with no page, where there is anything to say. In a window that
+   makes reports beside the document (`Viewer::reports_beside`, which every one here does) that
+   answer is first one sentence, that the signatures are still being checked: the report is made by a
+   `Preparation` on another thread and said when it is handed back, so no scroll or key waits for a
+   digest (ADR 10232). It is built by
    `crates/viewer-core/src/open/deferred.rs::about` — a `OnceLock`, so a second asking is free,
    which `forget_about` drops when `Command::Trust` changes whom the reader believes or a fetched
-   policy copy arrives, or revocation material that reads as its kind (ADR 8366). The `quorra` window prints each sentence as a `note:` line
+   policy copy arrives, or revocation material that reads as its kind (ADR 8366); a report that was being made under what has been dropped is dropped with it and made
+   again. The `quorra` window prints each sentence as a `note:` line
    (`crates/viewer-ui/src/bin/quorra/dispatch.rs`); the native windows show the same list
    (`crates/viewer-host/src/native_window.rs`).
 
@@ -760,7 +767,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942 and ADR 10160, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160 and ADR 10232, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.

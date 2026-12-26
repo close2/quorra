@@ -3,7 +3,6 @@
 //! Every parameter this program does not carry out is named in the returned sentences rather than
 //! dropped.
 
-use pdf_model::Pages;
 use pdf_model::action::ImportData;
 use pdf_model::fragment::{Fragment, Parameter};
 
@@ -370,7 +369,7 @@ impl Open {
             return;
         };
         let index = {
-            let pages = Pages::new(&self.document);
+            let pages = self.pages();
             destination.page_index(&self.document, &pages)
         };
         if let Some(index) = index.filter(|index| *index < self.page_count) {
@@ -393,7 +392,7 @@ impl Open {
         let index = pdf_model::structure::Tree::of(&self.document)
             .and_then(|tree| tree.element_by_id(&self.document, id))
             .and_then(|element| {
-                let pages = Pages::new(&self.document);
+                let pages = self.pages();
                 pdf_model::destination::structure_element_page(&self.document, &element, &pages)
             });
         if let Some(index) = index.filter(|index| *index < self.page_count) {

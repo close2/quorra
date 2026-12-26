@@ -115,7 +115,7 @@ impl ViewState {
                                     script: &script,
                                     value: &shown.text,
                                     selection: (at, at),
-                                    pages: crate::page::Pages::new(document).len(),
+                                    pages: self.pages_of(document).len(),
                                     view: self.window_view(document),
                                     ..ScriptEvent::at(ScriptSite::Field(Trigger::Format), &field)
                                 })
@@ -137,7 +137,7 @@ impl ViewState {
     ) -> &BTreeMap<ObjectId, usize> {
         self.scripting
             .pages
-            .get_or_insert_with(|| self.pages.indices(document))
+            .get_or_insert_with(|| self.pages.after(document).indices())
     }
 
     /// The zero-based page Table 166's `/P` names for a field's first widget: the page a person is
@@ -157,7 +157,7 @@ impl ViewState {
             .and_then(Object::as_reference)?;
         self.scripting
             .pages
-            .get_or_insert_with(|| self.pages.indices(document))
+            .get_or_insert_with(|| self.pages.after(document).indices())
             .get(&page)
             .copied()
     }
@@ -184,7 +184,7 @@ impl ViewState {
     /// document's own scripts, in a realm with no path out of the process, and leave the
     /// document for nobody (ADR 1762).
     pub(in crate::view::scripts) fn read_words(&mut self, document: &Document) {
-        let pages = crate::page::Pages::new(document);
+        let pages = self.pages_of(document);
         let count = pages.len();
         let started = Instant::now();
         let mut words = Vec::with_capacity(count.min(MAX_WORD_PAGES));

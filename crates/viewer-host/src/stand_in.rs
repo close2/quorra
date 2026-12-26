@@ -161,7 +161,7 @@ pub fn placed(
 /// `frame` with the extent [`placed`] gives it, `now` being what the arrangement says of its
 /// page: the page's extent now where the pixels are the same shape at another size, and their
 /// own size otherwise.
-fn scaled(frame: FrameView<'_>, now: Option<PageGeometry>) -> Placed<'_> {
+pub(crate) fn scaled(frame: FrameView<'_>, now: Option<PageGeometry>) -> Placed<'_> {
     let own = (frame.raster.width, frame.raster.height);
     let extent = now
         .map(|placed| (placed.width, placed.height))

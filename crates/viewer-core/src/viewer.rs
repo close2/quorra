@@ -57,6 +57,7 @@ use self::editing::{form_selection, opened_list};
 use self::layout::damage;
 pub(crate) use self::layout::px;
 pub(crate) use self::media::FormClock;
+pub use self::navigation::SIGNATURES_BEING_CHECKED;
 pub use self::read_ahead::{AheadRead, ReadAhead};
 
 /// Pixel budget for one rendered page.
@@ -224,7 +225,10 @@ pub struct Viewer {
     /// The whole of the policy ADR 1039 made a host's, supplied by [`Command::Trust`] and read
     /// when a document is asked what it says about itself. Defaults to no anchors at all, which is
     /// what every host in this tree supplied before the command existed.
-    trust: crate::TrustPolicy,
+    trust: Arc<crate::TrustPolicy>,
+    /// Whether the host makes a signed document's report on a thread of its own
+    /// ([`Self::reports_beside`]).
+    reports_beside: bool,
     /// §7.6.5.1's certificate and key, as [`Command::Recipient`] last supplied them, and none until
     /// a host does (ADR 2822). Read by an open only after the file has said it needs one.
     recipient: Option<crate::RecipientSecret>,
@@ -478,7 +482,8 @@ impl Viewer {
             holds_rasters: true,
             oversize: crate::Oversize::Refused,
             restrictions: crate::RestrictionPolicy::default(),
-            trust: crate::TrustPolicy::default(),
+            trust: Arc::default(),
+            reports_beside: false,
             scripting: crate::Scripting::Off,
             memo_budget: pdf_model::content::MEMO_BUDGET,
             sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,
@@ -540,6 +545,7 @@ impl Viewer {
         self.settle(&mut events);
         self.say_whether_the_files_moved(&mut events);
         self.say_whether_the_layers_moved(&mut events);
+        self.say_the_report_that_waited(&mut events);
         for open in self.documents.values_mut() {
             open.allowance.renew();
         }
@@ -747,7 +753,7 @@ impl Viewer {
             // `Open::about` is a `OnceLock` over exactly that function (ADR 1044), and forgetting
             // it is how "once" stays a property of the value rather than a stale answer.
             Command::Trust(policy) => {
-                self.trust = policy;
+                self.trust = Arc::new(policy);
                 for open in self.documents.values_mut() {
                     open.forget_about();
                 }
@@ -1043,12 +1049,7 @@ impl Viewer {
                 };
                 events.push(damage(viewport));
             }
-            Command::Report => {
-                self.report_the_document(events);
-                if let Some(open) = self.focused_mut() {
-                    open.report = crate::open::Report::Said;
-                }
-            }
+            Command::Report => self.report_the_document(events),
             Command::Find(find) => self.find(find, events),
             Command::Focused(move_to) => self.move_focus(move_to, events),
             Command::CommitField { field, by } => {

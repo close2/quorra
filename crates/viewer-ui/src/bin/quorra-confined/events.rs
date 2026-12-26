@@ -84,6 +84,10 @@ impl Host {
                 // one the worker had embedded in the document it showed.
                 let replaces = self.file.is_open();
                 let supplied = self.file.opened();
+                if replaces || supplied {
+                    // Another document's signatures, of which nothing has been asked.
+                    self.checking = false;
+                }
                 self.another_opened |= self
                     .kept
                     .opened(viewer_host::kept_edits::Shown::of(replaces, supplied));
@@ -453,6 +457,8 @@ impl Host {
                 );
             }
             Event::Reported { page, notes, .. } => {
+                self.checking = viewer_host::status::still_checking(self.checking, page, &notes);
+                self.retitle();
                 for note in notes {
                     match page {
                         Some(page) => {

@@ -532,9 +532,10 @@ pdf_syntax::bound_classes! {
         "the list of fields that would pass the allowance is not imported, and none after it: the \
          file's own list, or a template's";
     /// Bytes held by the values copied out of an FDF file, or out of a file of named pages an import
-    /// asked for (ADR 9862).
+    /// asked for (ADR 9862), or written for them by a save (ADR 10226).
     FDF_COPIED_BYTES = "model/fdf-copied-bytes",
-        "bytes held by the values copied out of it, per outermost FDF file and per supplied file",
+        "bytes held by the values copied out of it, or that a save would write for them, per \
+         outermost FDF file and per supplied file",
         "the values past the allowance are not copied, and what states them is not imported";
     /// Fields an FDF file yields, over its `/Fields`, its templates' and its embedded files'
     /// (review 2496, B03).

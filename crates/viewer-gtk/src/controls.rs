@@ -1229,12 +1229,42 @@ fn arrows_choose_rows(
 /// move *into* the box would not do either: GTK's Tab may already have put the keyboard in the
 /// entry, and a move forward from there leaves it, which is a commit. So the entry is named.
 /// Driven under Xvfb (ADR 1629).
+///
+/// **A control in a scroller is the scroller's child**, for the same reason: the keyboard on a
+/// `GtkScrolledWindow` is on neither the rows nor the text in it, and the arrows go on to the page.
+/// In a list it goes to the row selected, so that the first arrow moves from there.
 pub(crate) fn give_the_keyboard(control: &gtk4::Widget) {
+    if let Some(scroller) = control.downcast_ref::<gtk4::ScrolledWindow>()
+        && let Some(scrolled) = scroller.child()
+    {
+        let selected = scrolled
+            .downcast_ref::<gtk4::ListView>()
+            .and_then(selected_row);
+        selected.unwrap_or(scrolled).grab_focus();
+        return;
+    }
     let typed_into = control
         .downcast_ref::<gtk4::Box>()
         .and_then(WidgetExt::first_child)
         .unwrap_or_else(|| control.clone());
     typed_into.grab_focus();
+}
+
+/// The widget of the row `list` has selected, brought into view so that it has one: a `GtkListView`
+/// keeps widgets for the rows near what it shows and no others.
+fn selected_row(list: &gtk4::ListView) -> Option<gtk4::Widget> {
+    let rows = list.model()?;
+    let selected = (0..rows.n_items()).find(|row| rows.is_selected(*row))?;
+    list.activate_action("list.scroll-to-item", Some(&selected.to_variant()))
+        .ok()?;
+    let mut row = list.first_child();
+    while let Some(widget) = row {
+        if widget.state_flags().contains(gtk4::StateFlags::SELECTED) {
+            return Some(widget);
+        }
+        row = widget.next_sibling();
+    }
+    None
 }
 
 /// §12.7.5.4's list box, which the page draws nothing for.
@@ -1309,13 +1339,16 @@ fn list(
             suppress.set(false);
             return;
         }
+        // Read out of the model rather than accumulated from the signal's range: the signal says
+        // *which positions changed*, and what the edit needs is what is selected now. Read before
+        // the arrow is told, because every answer the window takes writes the controls back, and
+        // the field holds the row before this one until the edit is made.
+        let selected = chosen(selection);
         let arrows = arrow.get();
         if arrows {
             change(FieldChange::Arrows { held: true });
         }
-        // Read out of the model rather than accumulated from the signal's range: the signal says
-        // *which positions changed*, and what the edit needs is what is selected now.
-        selects(&*change, &name, chosen(selection), commits);
+        selects(&*change, &name, selected, commits);
         if arrows {
             change(FieldChange::Arrows { held: false });
         }

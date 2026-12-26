@@ -572,6 +572,13 @@ impl ScriptWorker {
             state.fields.insert(field.name.clone(), field.clone());
         }
         if let Some(document) = event.document {
+            // A new worker is told of the fields held here, so one that is gone leaves with the
+            // realm's (ADR 10229).
+            if let Some(names) = &document.fields {
+                let names: std::collections::BTreeSet<&str> =
+                    names.iter().map(String::as_str).collect();
+                state.fields.retain(|name, _| names.contains(name.as_str()));
+            }
             state.document = Some(document.clone());
             state.document_told = DocumentTold::Owed;
         }

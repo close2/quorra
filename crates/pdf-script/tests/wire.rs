@@ -189,6 +189,7 @@ fn request(site: ScriptSite) -> Request {
                 intent: vec!["View".to_owned(), "Design".to_owned()],
             }],
             outline: Some(outline()),
+            fields: Some(vec!["Total.Amount".to_owned(), "Ordre é".to_owned()]),
             ..DocumentState::default()
         }),
         view: WINDOW,

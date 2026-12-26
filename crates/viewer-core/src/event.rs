@@ -69,7 +69,8 @@ pub enum Event {
     },
     /// A document closed and everything derived from it was dropped.
     Closed(DocumentId),
-    /// The focused document is showing a different page.
+    /// The focused document is showing a different page, or the same one of another number of
+    /// pages, an import having added some or an undo taken them back (ADR 10228).
     ///
     /// Carries §12.4.2's label as well as the index, because "\[p]age labels and page indices
     /// need not coincide": a page of front matter is *iv*, and a host that showed only the

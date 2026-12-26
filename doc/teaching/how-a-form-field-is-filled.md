@@ -476,7 +476,8 @@ field as it was before the typing began, and the sentence reaches the person.
   report carries `Death::sentence`, naming the script and why, then that the next trigger starts
   another worker. Nothing is started at once. The next trigger finds no worker, starts one, and
   `ScriptWorker::restore` brings its realm back to where the last one was: it is told every field
-  the runner has heard of (`State::fields`), and every document-level script run so far
+  the runner has heard of that the document still names (`State::fields`; one that went with an added page an undo took is forgotten there and in the
+  realm, ADR 10229), and every document-level script run so far
   (`State::library`) is run in it again, in the order first run, its edits set aside because they
   were made the first time. Only that is rebuilt — whatever a field's own script left in the old
   realm is gone with it. A script that kills its worker kills it every time it runs, so after
@@ -532,7 +533,7 @@ flowchart TD
 `crates/viewer-host/src/policy.rs`, `crates/viewer-confined/src/window_runners.rs`,
 `doc/rfc/0008-a-script-is-a-document-acting-on-its-reader.md`, ADR 1579, ADR 1591, ADR 1602,
 ADR 1603, ADR 1608, ADR 1609, ADR 1616, ADR 1627, ADR 1904, ADR 5382, ADR 5397, ADR 5501,
-ADR 7253, ADR 7589, ADR 7590, ADR 7591, ADR 7653, ADR 7654 and ADR 9571.
+ADR 7253, ADR 7589, ADR 7590, ADR 7591, ADR 7653, ADR 7654, ADR 9571 and ADR 10229.
 Redraw it when the order of the commit's triggers changes, when a third tier appears, when the
 worker stops being a process of its own, when a lost worker's realm is rebuilt from anything but the
 fields and the document-level scripts, or when the default level changes.
@@ -686,7 +687,8 @@ to `crates/pdf-model/src/view/writing.rs::save`, then `/DS`.
    (`crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 6157), the values a renaming
    template's `/Fields` stated written onto those copies with appearances built from them (ADR
    6205); such a page of another file is written as the objects the document already stands with, its
-   widgets and fields among them (ADR 10082): `Written::appended_without` names what each was written without, and
+   widgets and fields among them (ADR 10082). What such pages, and the values and appearances of an import, may make the save write is
+   counted where they are taken in and refused there past its bound (ADR 10226): `Written::appended_without` names what each was written without, and
    `Written::unwritten_pages` counts a page the tree gave no place to. Where the form is a
    hybrid one, §K.2's "[t]he XFA field values shall be consistent with the corresponding V entries
    of the PDF field objects" makes the save replace the `datasets` packet's stream too, with each
@@ -751,7 +753,7 @@ flowchart TD
 `crates/viewer-host/src/saving.rs`, `crates/viewer-core/src/viewer/signed_revision.rs`,
 `crates/pdf-model/src/view/script_model.rs`, `crates/pdf-model/src/restriction.rs`,
 `crates/pdf-model/src/view/writing/template_widgets.rs`, ADR 0100, ADR 1159, ADR 2396, ADR 2763, ADR 3953,
-ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082 and ADR 10158. Redraw it when a save stops being an incremental update, when the appearance stops being
+ADR 3954, ADR 3992, ADR 4021, ADR 4031, ADR 6110, ADR 6157, ADR 6205, ADR 8245, ADR 8325, ADR 8415, ADR 9527, ADR 9568, ADR 10082, ADR 10158 and ADR 10226. Redraw it when a save stops being an incremental update, when the appearance stops being
 written as a new object beside the value, when the document scripts around a save move, or when a host's writing of
 `Event::Appended` changes.
 

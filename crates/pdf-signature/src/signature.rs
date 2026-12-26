@@ -130,6 +130,27 @@ const MAX_FIELD_DEPTH: usize = 32;
 /// whole, and ADR 0812 records what it printed.
 const SIGNED_WINDOW: usize = 64 * 1024;
 
+std::thread_local! {
+    /// [`signed_octets_read_here`]'s count.
+    static SIGNED_OCTETS_READ: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many octets of signed ranges the calling thread has read since it began: each octet is read
+/// to be digested, so this counts the work a signature costs the thread it is asked on.
+///
+/// For a test that holds that work to the thread it belongs on (ADR 10232): a count does not move
+/// with a machine's load, as a time does.
+#[must_use]
+pub fn signed_octets_read_here() -> u64 {
+    SIGNED_OCTETS_READ.get()
+}
+
+/// Counts `length` more octets for [`signed_octets_read_here`].
+fn count_the_read(length: usize) {
+    let length = u64::try_from(length).unwrap_or(u64::MAX);
+    SIGNED_OCTETS_READ.set(SIGNED_OCTETS_READ.get().saturating_add(length));
+}
+
 /// Most `(offset, length)` pairs a `/ByteRange` may state before it stops describing a file.
 ///
 /// §12.8.1 describes two — everything before the signature value and everything after it — and
@@ -1522,6 +1543,7 @@ impl Signature {
                 if bytes.len() != stop.saturating_sub(at) {
                     return Err(RangeProblem::NotReadable);
                 }
+                count_the_read(bytes.len());
                 feed(&bytes);
                 at = stop;
             }
@@ -1583,6 +1605,7 @@ impl Signature {
             if piece.len() != length {
                 return Err(RangeProblem::NotReadable);
             }
+            count_the_read(piece.len());
             pieces.push(piece);
         }
         Ok(pieces)

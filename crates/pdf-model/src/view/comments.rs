@@ -146,8 +146,7 @@ impl ViewState {
         if !at.iter().all(|coordinate| coordinate.is_finite()) {
             return None;
         }
-        let pages = crate::Pages::new(document);
-        let crop_box = self.page_named(document, &pages, page)?.crop_box;
+        let crop_box = self.page_named(document, page)?.crop_box;
         let size = crate::annotation::ICON_SIZE;
         let [x, y] = at;
         let rect = [x, y - size, x + size, y];
@@ -304,19 +303,15 @@ impl ViewState {
         Ok((page, rect))
     }
 
-    /// The page whose `/Annots` holds a reference to `annotation`, by a walk of the page tree and
-    /// of the pages a second file brought.
+    /// The page whose `/Annots` holds a reference to `annotation`, by a walk of the pages open.
     ///
     /// Table 166's `/P` is optional and a file's own may be wrong, so the array that *displays* the
     /// annotation is what decides its page. A walk, which a person's reply can afford and the
     /// launch path never pays.
     fn page_holding(&self, document: &Document, annotation: ObjectId) -> Option<ObjectId> {
-        let pages = crate::Pages::new(document);
-        let added = self.appended_pages().len();
-        (0..pages.len().saturating_add(added)).find_map(|index| {
-            let page = pages.get(index).or_else(|| {
-                self.appended_page(document, &pages, index.checked_sub(pages.len())?)
-            })?;
+        let pages = self.pages_of(document);
+        (0..pages.len()).find_map(|index| {
+            let page = pages.get(index)?;
             let annots = crate::annotation::page_annots(document, &page.dict);
             annots
                 .as_array()?
@@ -336,8 +331,7 @@ impl ViewState {
         author: &str,
         model: &str,
     ) -> ObjectId {
-        let pages = crate::Pages::new(document);
-        let Some(page) = self.page_named(document, &pages, page) else {
+        let Some(page) = self.page_named(document, page) else {
             return to;
         };
         let seen = self.seen_on(document, &page);
@@ -710,8 +704,7 @@ impl ViewState {
 
     /// The annotations of the page `page` names, as this session shows them.
     fn seen_on_page(&self, document: &Document, page: ObjectId) -> Vec<(ObjectId, Dictionary)> {
-        let pages = crate::Pages::new(document);
-        self.page_named(document, &pages, page)
+        self.page_named(document, page)
             .map_or_default(|page| self.seen_on(document, &page))
     }
 

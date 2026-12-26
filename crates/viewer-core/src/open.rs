@@ -61,6 +61,9 @@ const ZOOM_RANGE: (f32, f32) = (0.02, 64.0);
 pub(crate) enum Report {
     /// Not yet.
     Owed,
+    /// Asked for, and the person told that the signatures are being checked: it is said when it is
+    /// made (ADR 10232).
+    Waiting,
     /// By [`crate::Command::Report`], or in a viewer this one replaces.
     Said,
 }
@@ -537,6 +540,11 @@ pub(crate) struct Open {
     /// So [`crate::Command::Report`] is what asks, and this is what makes asking twice cost once.
     /// ADR 1044.
     pub(crate) about: OnceLock<crate::notes::About>,
+    /// How often what [`Self::about`] is judged under has changed, so that a report made beside the
+    /// document under an older policy is told from one made under this one (ADR 10232).
+    pub(crate) judged: u64,
+    /// The [`Preparation`]s that make the report and have not been handed back.
+    pub(crate) reporting: Arc<()>,
     /// The copies of its signatures' policy documents a host fetched and handed back, at most one
     /// for each copy [`crate::notes::About::published`] lists (ADR 2624).
     pub(crate) policy_copies: Vec<crate::notes::FetchedCopy>,
@@ -1675,6 +1683,8 @@ impl Open {
             repairs_said: std::collections::BTreeSet::new(),
             cuts_said: std::collections::BTreeSet::new(),
             about: OnceLock::new(),
+            judged: 0,
+            reporting: Arc::new(()),
             policy_copies: Vec::new(),
             revocation_fetched: Vec::new(),
             revocation_stored: false,
@@ -1863,14 +1873,61 @@ fn read(open: &Open, index: usize, view: &ViewState) -> Option<Read> {
 /// a handle to the immutable file is all it holds — and hands what comes back to
 /// [`crate::Viewer::prepared`]. A host that never asks loses nothing but the timing: the first
 /// use reads both, on the thread that asked (ADR 1543).
+///
+/// **Or the report of a signed document**, where a person waits for it: §12.8's digests read every
+/// signed octet and so cost what the file is long, which the outline is not made to wait for
+/// (ADR 10232). What it is judged under crosses with it: the reader's trust policy and what a host
+/// fetched, as they stood when this was taken.
 #[derive(Debug)]
 pub struct Preparation {
     /// The document this was taken for, so that an answer names its document (trap 104).
     pub(crate) id: crate::DocumentId,
     /// The file, shared with the [`Open`] it came from.
     pub(crate) document: Arc<Document>,
+    /// What the report is made from, where this makes a report and reads nothing else.
+    pub(crate) judging: Option<Judging>,
     /// Raised by a host that no longer wants the answer ([`Self::stopper`]).
     pub(crate) stop: PreparationStop,
+}
+
+/// What a document's report is made from, taken as it stood when a [`Preparation`] was.
+#[derive(Debug)]
+pub(crate) struct Judging {
+    /// [`Open::opened`].
+    pub(crate) opened: Arc<Document>,
+    /// Whom the reader believes.
+    pub(crate) trust: Arc<crate::TrustPolicy>,
+    /// [`Open::policy_copies`].
+    pub(crate) copies: Vec<crate::notes::FetchedCopy>,
+    /// [`Open::revocation_fetched`].
+    pub(crate) fetched: Vec<crate::notes::FetchedRevocation>,
+    /// [`Open::judged`].
+    pub(crate) judged: u64,
+    /// Held until the answer is handed back or lost, which is how the document knows that one is
+    /// coming ([`Open::reporting`]).
+    pub(crate) coming: Arc<()>,
+}
+
+impl Judging {
+    /// The report.
+    fn report(self) -> Reported {
+        Reported {
+            about: crate::notes::about(&self.opened, &self.trust, &self.copies, &self.fetched),
+            judged: self.judged,
+            _coming: self.coming,
+        }
+    }
+}
+
+/// A report a [`Preparation`] made.
+#[derive(Debug)]
+pub(crate) struct Reported {
+    /// What the document says about itself.
+    pub(crate) about: crate::notes::About,
+    /// The [`Open::judged`] it was made under.
+    pub(crate) judged: u64,
+    /// As [`Judging::coming`].
+    pub(crate) _coming: Arc<()>,
 }
 
 impl Preparation {
@@ -1885,9 +1942,18 @@ impl Preparation {
     /// number-tree pairs. What was
     /// read before the stop is still handed back, and [`crate::Viewer::prepared`] keeps it; the
     /// rest is read where it is first used, as for a host that never prepared.
+    ///
+    /// A report is one part, begun or not: its bound is the length of the file for each signature it
+    /// checks.
     #[must_use]
     pub fn run(self) -> Prepared {
         self.read_parts(|| {})
+    }
+
+    /// Whether this makes a signed document's report and reads nothing of its outline.
+    #[must_use]
+    pub const fn makes_a_report(&self) -> bool {
+        self.judging.is_some()
     }
 
     /// A handle that stops this preparation from another thread: the host's, once it has dropped
@@ -1900,6 +1966,17 @@ impl Preparation {
     /// [`Self::run`], calling `after_each` once each of the first three parts has ended — where a
     /// test raises the flag at a boundary of its choosing.
     fn read_parts(self, mut after_each: impl FnMut()) -> Prepared {
+        if let Some(judging) = self.judging {
+            return Prepared {
+                id: self.id,
+                document: self.document,
+                outline: None,
+                indices: None,
+                sections: None,
+                labels: None,
+                report: self.stop.wanted().then(|| judging.report()),
+            };
+        }
         let pages = Pages::new(&self.document);
         let outline = self
             .stop
@@ -1924,6 +2001,7 @@ impl Preparation {
             indices,
             sections,
             labels,
+            report: None,
         }
     }
 }
@@ -1975,6 +2053,8 @@ pub struct Prepared {
     pub(crate) sections: Option<Sections>,
     /// §12.4.2's labelling ranges, read whole (ADR 9351), unless the preparation was stopped first.
     pub(crate) labels: Option<PageLabels>,
+    /// The report, where the document is signed and the preparation was not stopped first.
+    pub(crate) report: Option<Reported>,
 }
 
 #[cfg(test)]

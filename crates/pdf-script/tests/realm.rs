@@ -869,3 +869,31 @@ fn an_engine_keeps_one_realm_across_its_runs() {
         assert_eq!(ran.value.as_deref(), Some(expected), "{ran:?}");
     }
 }
+
+/// A field that went with the page an import had added is no field of the document, and the realm
+/// is told so by the names there are (ADR 10229): a calculation that adds it in where it is there
+/// stops adding it, and one of the same name brought later is read with its own value.
+#[test]
+fn a_field_the_document_no_longer_names_is_forgotten() {
+    let sum = "event.value = this.numFields + ':' + \
+               (this.getField('order') ? this.getField('order').value : 0);";
+    let mut realm = Realm::new(Budget::FIELD_EVENT).expect("a realm");
+    let mut reads = |fields: Vec<FieldState>, names: Option<Vec<&str>>| {
+        let mut asks = request(ScriptSite::Field(Trigger::Calculate), "Total", sum, fields);
+        asks.document = names.map(|names| pdf_model::view::DocumentState {
+            fields: Some(names.into_iter().map(ToOwned::to_owned).collect()),
+            ..pdf_model::view::DocumentState::default()
+        });
+        realm.run(&asks).value
+    };
+    let brought = |value| vec![field("Total", ""), field("order", value)];
+    assert_eq!(reads(brought("5"), None).as_deref(), Some("2:5"));
+    assert_eq!(
+        reads(vec![field("Total", "")], Some(vec!["Total"])).as_deref(),
+        Some("1:0")
+    );
+    assert_eq!(
+        reads(brought("7"), Some(vec!["Total", "order"])).as_deref(),
+        Some("2:7")
+    );
+}

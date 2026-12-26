@@ -13,6 +13,15 @@ use crate::Command;
 use crate::command::PageTarget;
 use crate::event::Event;
 use crate::interact;
+use crate::open::Report;
+
+/// What a person is told of a signed document until its report is made (ADR 10232): that nothing is
+/// known of the signatures yet, which is neither that they hold nor that they do not.
+///
+/// Public because a window that hears it from the confined process has only the sentence to know the
+/// state by.
+pub const SIGNATURES_BEING_CHECKED: &str = "this document is signed, and its signatures are still being checked: \
+     whether they hold is not known yet";
 
 impl Viewer {
     /// Moves the log's cursor, which is what undo and redo are, by `by` steps.
@@ -56,12 +65,30 @@ impl Viewer {
             })
         };
         let before = files_among(open);
+        let (left, count) = (open.page_index, open.page_count);
         open.cursor = cursor;
         open.replay();
+        if open
+            .focus
+            .is_some_and(|widget| open.document.get(widget).is_null())
+        {
+            // It went with the page it was on, and what is gone has no `/Bl` to raise.
+            open.focus = None;
+        }
+        let turned = open.page_index != left;
+        let recounted = open.page_count != count;
         let attachments = before || files_among(open);
         super::editing::say_the_mark(id, open, events);
         if attachments {
             super::editing::say_the_files_moved(id, open, events);
+        }
+        if turned {
+            // The page the reader was on went, so the reader is on another: a turn, which raises
+            // what a turn raises (ADR 10228). The page left has no `/C` to perform, having gone
+            // with every object it named.
+            self.turned_from(left, false, Turn::Requested, events);
+        } else if recounted {
+            self.announce_page(events);
         }
     }
 
@@ -82,7 +109,43 @@ impl Viewer {
     /// it is where a host first learns that a copy of it is published, and it comes after the
     /// sentence saying which policy so that the question a host may put reads in that order (ADR
     /// 1738).
-    pub(super) fn report_the_document(&self, events: &mut Vec<Event>) {
+    ///
+    /// **A signed document's is not made here where the host makes it beside the document**
+    /// ([`Self::reports_beside`]): until it lands, what is said is that the signatures are being
+    /// checked, once (ADR 10232).
+    pub(super) fn report_the_document(&mut self, events: &mut Vec<Event>) {
+        let beside = self.reports_beside;
+        let (Some(id), Some(open)) = (self.focused, self.focused_mut()) else {
+            return;
+        };
+        if beside && open.about.get().is_none() && open.is_signed() {
+            if std::mem::replace(&mut open.report, Report::Waiting) != Report::Waiting {
+                events.push(Event::Reported {
+                    document: id,
+                    page: None,
+                    notes: vec![SIGNATURES_BEING_CHECKED.to_owned()],
+                });
+            }
+            return;
+        }
+        open.report = Report::Said;
+        self.say_the_report(events);
+    }
+
+    /// Says the report a person waits for, once it is made and its document is the one in front: a
+    /// window shows what is said as being about that one.
+    pub(super) fn say_the_report_that_waited(&mut self, events: &mut Vec<Event>) {
+        if let Some(open) = self.focused_mut()
+            && open.report == Report::Waiting
+            && open.about.get().is_some()
+        {
+            open.report = Report::Said;
+            self.say_the_report(events);
+        }
+    }
+
+    /// The sentences, and the servers the signatures name.
+    fn say_the_report(&self, events: &mut Vec<Event>) {
         let (Some(id), Some(open)) = (self.focused, self.focused()) else {
             return;
         };
@@ -308,6 +371,21 @@ impl Viewer {
         let left = open.page_index;
         open.retain_corner(viewport, scale);
         open.page_index = index;
+        // §12.4.4.2 makes random access forward — "[i]f the navigation request was forward, or if
+        // the navigation request was for random access (such as by clicking on a link)" — so only
+        // a request that names a page *behind* this one is backward.
+        let forward = !matches!(target, PageTarget::Previous)
+            && !matches!(target, PageTarget::Relative(delta) if delta < 0);
+        self.turned_from(left, forward, turn, events);
+    }
+
+    /// What a turn to the page now current owes, once and whatever turned it: the view at the
+    /// page's top, the word of it to the host, Table 198's and Table 197's events for page `left`
+    /// and for this one, and §12.4.4's arrival.
+    fn turned_from(&mut self, left: usize, forward: bool, turn: Turn, events: &mut Vec<Event>) {
+        let (Some(id), Some(open)) = (self.focused, self.focused_mut()) else {
+            return;
+        };
         // A new page starts at its top: carrying a scroll position across a page turn
         // would land a reader in the middle of a page they have not seen.
         open.scroll = (0.0, 0.0);
@@ -316,15 +394,7 @@ impl Viewer {
         // time has expired" doing the right thing without a second rule.
         open.shown_for = 0.0;
         self.announce_page(events);
-        let Some(id) = self.focused else {
-            return;
-        };
         self.page_events(id, Some(left), events);
-        // §12.4.4.2 makes random access forward — "[i]f the navigation request was forward, or if
-        // the navigation request was for random access (such as by clicking on a link)" — so only
-        // a request that names a page *behind* this one is backward.
-        let forward = !matches!(target, PageTarget::Previous)
-            && !matches!(target, PageTarget::Relative(delta) if delta < 0);
         self.arrive(id, forward, turn, events);
     }
 
@@ -381,7 +451,7 @@ impl Viewer {
         let (Some(id), Some(open)) = (self.focused, self.focused()) else {
             return;
         };
-        let pages = pdf_model::Pages::new(&open.document);
+        let pages = open.pages();
         let Some(page) = pages.get(open.page_index) else {
             return;
         };
@@ -643,7 +713,7 @@ impl Viewer {
             raised.push((lost, Trigger::Blur));
         }
         if let Some(open) = self.focused() {
-            let pages = pdf_model::Pages::new(&open.document);
+            let pages = open.pages();
             if let Some(index) = left.filter(|index| *index != open.page_index) {
                 closed = pages.get(index).map(|page| page.dict.clone());
                 for annotation in annotations_on(open, &pages, index) {
@@ -679,7 +749,7 @@ impl Viewer {
         }
         let mut raised: Vec<(ObjectId, Trigger)> = Vec::new();
         if let Some(open) = self.focused() {
-            let pages = pdf_model::Pages::new(&open.document);
+            let pages = open.pages();
             for annotation in annotations_on(open, &pages, open.page_index) {
                 raised.push((annotation, Trigger::PageOpen));
             }
@@ -768,7 +838,7 @@ impl Viewer {
         open.visible.retain(|page| !leaving.contains(page));
         open.visible.extend(&arriving);
         open.visible.sort_unstable();
-        let pages = pdf_model::Pages::new(&open.document);
+        let pages = open.pages();
         let mut raised: Vec<(ObjectId, Trigger)> = Vec::new();
         for page in &leaving {
             for annotation in annotations_on(open, &pages, *page) {
@@ -791,7 +861,7 @@ impl Viewer {
     /// that has just said it shows video ([`interact::posters`], ADR 3609).
     pub(super) fn posters_on_screen(&mut self, events: &mut Vec<Event>) {
         for (id, open) in &mut self.documents {
-            let pages = pdf_model::Pages::new(&open.document);
+            let pages = open.pages();
             let annotations: Vec<ObjectId> = open
                 .visible
                 .iter()

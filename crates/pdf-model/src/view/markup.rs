@@ -54,7 +54,7 @@ impl ViewState {
         if files.iter().all(|file| file.annotations.is_empty()) {
             return;
         }
-        let pages = crate::Pages::new(document);
+        let pages = self.pages_of(document);
         let mut named = Names::new();
         for file in files {
             self.place_file_annotations(document, &pages, &file.annotations, &mut named, outcome);
@@ -84,7 +84,7 @@ impl ViewState {
         document: &Document,
         data: &crate::forms_data::FormsData,
     ) -> Vec<Replacement> {
-        let pages = crate::Pages::new(document);
+        let pages = self.pages_of(document);
         let mut named = Names::new();
         let mut unsaid = Imported::default();
         data.files()

@@ -139,7 +139,8 @@ impl ViewState {
             return 0;
         }
         // The page shown, and no other: this runs as the document opens (ADR 1653 section 4).
-        let table = super::field_table_on_page(document, page);
+        let shown = self.pages_of(document).get(page);
+        let table = super::field_table_on_page(document, shown.as_ref());
         let started = Instant::now();
         let mut handed = 0_usize;
         let mut changed = false;
@@ -281,7 +282,10 @@ impl ViewState {
         }
         // Cheap where the turn holds no script, which is nearly every turn: the fields are read
         // only once one is found.
-        let held = page_turn_scripts(document, page, trigger);
+        let turned = self.pages_of(document).get(page);
+        let held = turned
+            .as_ref()
+            .map_or(0, |turned| page_turn_scripts(document, turned, trigger));
         if held == 0 {
             return ScriptsRan::default();
         }
@@ -297,7 +301,7 @@ impl ViewState {
             };
         }
         // The page turned to or from, and no other (ADR 1653 section 4).
-        let table = super::field_table_on_page(document, page);
+        let table = super::field_table_on_page(document, turned.as_ref());
         let ran = self.page_scripts(document, &table, page, trigger, false);
         self.finish(document, &table, ran)
     }
@@ -824,7 +828,7 @@ impl ViewState {
         trigger: PageTrigger,
         visible: bool,
     ) -> Ran {
-        let Some(found) = crate::page::Pages::new(document).get(page) else {
+        let Some(found) = self.pages_of(document).get(page) else {
             return Ran::default();
         };
         let annotations = page_annotations(document, &found.dict);
@@ -1020,12 +1024,9 @@ fn page_of(
 
 /// How many scripts a page turn's request would hand over: the page's own and its annotations' for
 /// one of Table 198's events.
-fn page_turn_scripts(document: &Document, page: usize, trigger: PageTrigger) -> usize {
-    let Some(found) = crate::page::Pages::new(document).get(page) else {
-        return 0;
-    };
-    let own = page_entry_scripts(document, &found.dict, trigger).held();
-    page_annotations(document, &found.dict)
+fn page_turn_scripts(document: &Document, page: &crate::page::Page, trigger: PageTrigger) -> usize {
+    let own = page_entry_scripts(document, &page.dict, trigger).held();
+    page_annotations(document, &page.dict)
         .into_iter()
         .filter_map(|annotation| document.get(annotation).as_dict().cloned())
         .flat_map(|dictionary| {

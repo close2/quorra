@@ -47,8 +47,9 @@ use crate::{
 /// group's intent, the pages' words, and a request to the host's console (ADR 1762); 14 the
 /// outline, the item an outline item's script runs at, and an item executed (ADR 1934); 15 a step
 /// along the window's history of views (ADR 2805); 16 a URL a script asks to have opened and a
-/// submit-form action it states (ADR 7253).
-pub const VERSION: u8 = 16;
+/// submit-form action it states (ADR 7253); 17 the name of every field there is, where some may
+/// have gone (ADR 10229).
+pub const VERSION: u8 = 17;
 
 /// The console's three requests, in the order their tag counts them (ADR 1762).
 const CONSOLE_COMMANDS: [ConsoleCommand; 3] = [
@@ -615,6 +616,16 @@ fn put_document(out: &mut Vec<u8>, document: &DocumentState) {
             put_len(out, items.len());
             for item in items {
                 put_bookmark(out, item);
+            }
+        }
+    }
+    match &document.fields {
+        None => put_u8(out, 0),
+        Some(names) => {
+            put_u8(out, 1);
+            put_len(out, names.len());
+            for name in names {
+                put_str(out, name);
             }
         }
     }
@@ -1435,12 +1446,25 @@ impl<'a> Reader<'a> {
             }
             _ => return Err(WireError::Invalid("outline")),
         };
+        let fields = match self.u8()? {
+            0 => None,
+            1 => {
+                let count = self.count()?;
+                let mut names = Vec::new();
+                for _ in 0..count {
+                    names.push(self.string()?);
+                }
+                Some(names)
+            }
+            _ => return Err(WireError::Invalid("field names")),
+        };
         Ok(DocumentState {
             info,
             layers,
             annotations,
             pages,
             outline,
+            fields,
         })
     }
 

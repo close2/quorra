@@ -1191,6 +1191,34 @@ fn a_library_run_again_does_not_write_over_what_the_person_typed() {
     assert_eq!(next.value.as_deref(), Some("typed1"), "{next:?}");
 }
 
+/// A field that went with the page an import had added is told to no worker that replaces one: the
+/// runner's own record of the form loses it as the realm does (ADR 10229).
+#[test]
+fn a_field_that_is_gone_is_gone_from_a_new_worker_too() {
+    let worker = ScriptWorker::with_program(WORKER);
+    let reads = "event.value = this.numFields + ':' + String(this.getField('order'));";
+    let form = [told_text("own", "1"), told_text("order", "5")];
+    let mut told = format_event("event.value = this.getField('order').value;");
+    told.fields = &form;
+    assert_eq!(worker.run(&told).value.as_deref(), Some("5"));
+    let left = DocumentState {
+        fields: Some(vec!["own".to_owned()]),
+        ..DocumentState::default()
+    };
+    let mut undone = format_event(reads);
+    undone.document = Some(&left);
+    assert_eq!(worker.run(&undone).value.as_deref(), Some("1:null"));
+    worker.run(&format_event(
+        "var a = new Array(100000).fill(0); \
+         a.map(function () { for (var i = 0; i < 99999; i++) {} return 0; });",
+    ));
+    assert_eq!(worker.deaths().len(), 1, "the worker is lost");
+    assert_eq!(
+        worker.run(&format_event(reads)).value.as_deref(),
+        Some("1:null")
+    );
+}
+
 /// The text a response question asks.
 fn asked(question: &pdf_script::Question) -> &str {
     match question {

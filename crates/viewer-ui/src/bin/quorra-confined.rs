@@ -188,6 +188,9 @@ struct Host {
     /// whose frames say so — which the title names (ADRs 2290, 2316); the sentences are the
     /// confined viewer's, said once per page and condition.
     declined: std::collections::BTreeSet<usize>,
+    /// Whether the document's signatures are still being checked, which the title names
+    /// (ADR 10232).
+    checking: bool,
     /// Whether the device has refused a frame of the pages the screen took last. A device frame
     /// that lands after a refusal draws the pages *beside* the ones handed to the processor, so it
     /// withdraws the sentence only when nothing since the last take was refused.
@@ -405,6 +408,7 @@ impl Host {
             stopped: None,
             on_the_processor: None,
             declined: std::collections::BTreeSet::new(),
+            checking: false,
             refused_since_take: false,
             window: None,
             presentation: None,

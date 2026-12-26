@@ -15,7 +15,24 @@ use pdf_syntax::ObjectId;
 
 use super::{Open, Preparation, Prepared};
 
+/// Whether §12.8 has anything in `document` to check: a signature a field holds, one the
+/// permissions dictionary names, or a form too large to be sure that it holds none. Digests nothing.
+pub(super) fn is_signed(document: &pdf_syntax::Document) -> bool {
+    use pdf_signature::signature;
+
+    let named = signature::permissions(document);
+    !signature::signatures(document).is_empty()
+        || signature::signature_walk_was_cut(document)
+        || named.usage_rights_signature.is_some()
+        || named.doc_mdp_signature.is_some()
+}
+
 impl Open {
+    /// Whether the document is one whose report digests what its signatures cover.
+    pub(crate) fn is_signed(&self) -> bool {
+        is_signed(&self.opened)
+    }
+
     /// Whether the document holds a `PAdES` signature, §12.8.3.4.5's `ETSI.CAdES.detached`.
     ///
     /// The clause's steps are owed "when the user opens a signed document or requests
@@ -95,6 +112,19 @@ impl Open {
     /// any moment.
     pub(crate) fn forget_about(&mut self) {
         self.about = OnceLock::new();
+        self.judged = self.judged.saturating_add(1);
+    }
+
+    /// Whether a [`Preparation`] that makes the report is out, its answer still to come.
+    fn a_report_is_coming(&self) -> bool {
+        Arc::strong_count(&self.reporting) > 1
+    }
+
+    /// Whether the person waits for the report and nothing is making it.
+    pub(crate) fn wants_its_report_made(&self) -> bool {
+        self.report == super::Report::Waiting
+            && self.about.get().is_none()
+            && !self.a_report_is_coming()
     }
 
     /// §12.4.2's label of page `index`, where the document states one.
@@ -115,13 +145,28 @@ impl Open {
     }
 
     /// The work [`Preparation`] carries, where it is still to do.
-    pub(crate) fn preparation(&self, id: crate::DocumentId) -> Option<Preparation> {
-        (self.outline.get().is_none()
+    ///
+    /// The outline and what is read with it first, and then the report, each a preparation of its
+    /// own, so that no title waits for a digest.
+    pub(crate) fn preparation(
+        &self,
+        id: crate::DocumentId,
+        trust: &Arc<crate::TrustPolicy>,
+    ) -> Option<Preparation> {
+        let unread = self.outline.get().is_none()
             || self.page_indices.get().is_none()
-            || self.labels.get().is_none())
-        .then(|| Preparation {
+            || self.labels.get().is_none();
+        (unread || self.wants_its_report_made()).then(|| Preparation {
             id,
             document: Arc::clone(&self.document),
+            judging: (!unread).then(|| super::Judging {
+                opened: Arc::clone(&self.opened),
+                trust: Arc::clone(trust),
+                copies: self.policy_copies.clone(),
+                fetched: self.revocation_fetched.clone(),
+                judged: self.judged,
+                coming: Arc::clone(&self.reporting),
+            }),
             stop: super::PreparationStop::default(),
         })
     }
@@ -141,8 +186,14 @@ impl Open {
             indices,
             sections,
             labels,
+            report,
             ..
         } = prepared;
+        // One judged under a policy or by material that has changed since says nothing about this
+        // one: it is dropped, and made again where a person waits for it.
+        if let Some(report) = report.filter(|report| report.judged == self.judged) {
+            self.about.get_or_init(|| report.about);
+        }
         // A part a stopped preparation did not reach stays to be read at first use.
         if let Some(outline) = outline {
             self.outline.get_or_init(|| outline);

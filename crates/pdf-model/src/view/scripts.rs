@@ -393,6 +393,9 @@ pub(super) struct Scripting {
     /// Every page's words as `getPageNthWord` reads them, once a script of the document has
     /// spelled either member: `None` per page past what the reading reached (ADR 1762).
     words: Option<Vec<Option<Vec<String>>>>,
+    /// Whether the pages an import added have changed since a realm was first told of the
+    /// document, so that a field it was told of may be gone (ADR 10229).
+    fields_moved: bool,
     /// The outline as a realm is told it, once a script has needed it, and the items scripts
     /// executed (ADR 1934).
     pub(super) bookmarks: super::script_bookmarks::Bookmarks,
@@ -500,6 +503,9 @@ struct Told {
     words: bool,
     /// Whether the outline had been read when the realm was told (ADR 1934).
     outline: bool,
+    /// The pages an import had added: with others, the realm is told of every field and page anew
+    /// and of the names of all the fields there are (ADR 10229).
+    pages: super::added_pages::Pages,
 }
 
 /// What applying one result's edits did, for the sequence that ran it.

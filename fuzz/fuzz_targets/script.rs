@@ -175,6 +175,13 @@ fn document() -> DocumentState {
                 colour: [0.0; 3],
             },
         ]),
+        // The names of the fields there are, as a realm is told them once an added page has gone
+        // (ADR 10229).
+        fields: Some(
+            ["Total", "Amount", "Agree", "Choice", "Send"]
+                .map(str::to_owned)
+                .to_vec(),
+        ),
     }
 }
 

@@ -4,13 +4,13 @@
 //! The pages and the objects are kept together because either without the other is false: a page
 //! whose fields no form lists, or fields on no page.
 
-use std::collections::BTreeMap;
 use std::ops::Deref;
 use std::sync::Arc;
 
 use pdf_syntax::{Document, ObjectId, Supplement};
 
 use super::{AppendedPage, ServedTemplate, ViewState};
+use crate::page::AddedPage;
 
 /// The pages added, as an undo compares and restores them.
 #[derive(Debug, Clone, Default)]
@@ -73,21 +73,20 @@ impl PartialEq for AddedPages {
 }
 
 impl Pages {
-    /// Every page's zero-based index by its object: the page tree's, then each page a second file
-    /// brought, in its place among the pages added.
-    pub(super) fn indices(&self, document: &Document) -> BTreeMap<ObjectId, usize> {
-        let tree = crate::page::Pages::new(document);
-        let mut indices: BTreeMap<ObjectId, usize> = tree.indices().into_iter().collect();
-        if let Some(supplement) = &self.supplement {
-            for (offset, page) in self.appended.iter().enumerate() {
-                if let AppendedPage::Named(id) = page
-                    && supplement.objects().contains_key(id)
-                {
-                    indices.insert(*id, tree.len().saturating_add(offset));
-                }
-            }
-        }
-        indices
+    /// The pages of `document` and these after them ([`ViewState::pages_of`]).
+    pub(super) fn after<'d>(&self, document: &'d Document) -> crate::page::Pages<'d> {
+        let added = self.appended.iter().map(|page| AddedPage {
+            itself: matches!(page, AppendedPage::Named(id) if self.supplies(*id)),
+            page: page.clone(),
+        });
+        crate::page::Pages::with_added(document, added.collect())
+    }
+
+    /// Whether `id` is an object a second file brought.
+    fn supplies(&self, id: ObjectId) -> bool {
+        self.supplement
+            .as_ref()
+            .is_some_and(|supplement| supplement.objects().contains_key(&id))
     }
 }
 
@@ -143,8 +142,35 @@ impl ViewState {
 
     /// Whether `id` is a page a second file brought.
     pub(super) fn is_supplied(&self, id: ObjectId) -> bool {
-        self.supplement()
-            .is_some_and(|supplement| supplement.objects().contains_key(&id))
+        self.pages.supplies(id)
+    }
+
+    /// **The pages a person has open**: `document`'s own, and after them each page an import added
+    /// ([`Self::appended_pages`]), under one numbering and one set of questions (ADR 10227).
+    ///
+    /// The one way to ask for a page of what is open. [`crate::Pages::new`] answers for the file,
+    /// which is what a save writes into, what a signature signs and what an outline is of, and to it
+    /// an added page is no page at all. `document` is the one this state's [`Self::supplement`]
+    /// stands with ([`Self::document_with_supplement`]).
+    ///
+    /// The answer borrows the document alone, so a caller may change this state while it holds
+    /// it, and then holds the pages as they were.
+    #[must_use]
+    pub fn pages_of<'d>(&self, document: &'d Document) -> crate::page::Pages<'d> {
+        self.pages.after(document)
+    }
+
+    /// The page object `id` names, whether the page tree holds it or a second file brought it.
+    ///
+    /// A template of this document is not the page it was added as, so its own identity names
+    /// none of the pages added.
+    pub(super) fn page_named(
+        &self,
+        document: &Document,
+        id: ObjectId,
+    ) -> Option<crate::page::Page> {
+        let pages = self.pages_of(document);
+        pages.get(pages.index_of(id)?)
     }
 
     /// `document` read with [`Self::supplement`], or `None` where it is already.

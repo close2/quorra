@@ -7,18 +7,38 @@ use std::sync::Arc;
 
 use pdf_model::{Page, Pages};
 use pdf_render::Size;
-use pdf_syntax::Document;
+use pdf_syntax::{Document, ObjectId};
 
 use super::Open;
 
 impl Open {
+    /// **The pages a person has open**: the file's own and, after them, each one an import added
+    /// (`ViewState::pages_of`, ADR 10227).
+    ///
+    /// What everything in this crate asks that wants a page of what is open. `Pages::new` answers
+    /// for a file, and is asked here only where the file is what is meant: as one opens, of one
+    /// that is not this one, and for what the file states of its own tree, as its outline does.
+    /// `tests/one_way_to_ask_for_a_page.rs` holds every other use out.
+    pub(crate) fn pages(&self) -> Pages<'_> {
+        self.view.pages_of(&self.document)
+    }
+
+    /// The index of the page object `id`: in the file's tree, placed once for the life of the
+    /// document, or among the pages an import added.
+    pub(crate) fn index_of(&self, id: ObjectId) -> Option<usize> {
+        self.page_indices()
+            .get(&id)
+            .copied()
+            .or_else(|| self.pages().index_of(id))
+    }
+
     /// The page at `index`, counting §12.7.8.3.3's imported template pages after the
     /// document's own.
     ///
     /// §12.7.7's template pages are objects of this document that the page *tree* does not
     /// reach — the clause puts them in a name tree precisely so that they are not displayed
     /// until something asks — so showing one means building it without the inheritance a tree
-    /// would have given it, which [`Pages::detached`] is. Their position is this program's
+    /// would have given it, which `ViewState::pages_of` does. Their position is this program's
     /// choice: §12.7.8.3.3 says a template page is added to the document and states no place,
     /// and after the document's own pages is the only order that leaves every existing page
     /// index meaning what it meant.
@@ -32,13 +52,7 @@ impl Open {
     /// consults `printing` instead: `ViewState` is where an operation says what it is producing
     /// and `Page::render_for_printing` is where that reaches a rectangle. ADR 1227.
     pub(crate) fn page(&self, index: usize) -> Option<Page> {
-        let pages = Pages::new(&self.document);
-        let mut page = if let Some(page) = pages.get(index) {
-            page
-        } else {
-            let appended = index.checked_sub(pages.len())?;
-            self.view.appended_page(&self.document, &pages, appended)?
-        };
+        let mut page = self.pages().get(index)?;
         if self.view.purpose() == pdf_model::optional_content::Purpose::Print {
             page.render_for_printing();
         }
@@ -116,8 +130,6 @@ impl Open {
 
     /// How many pages there are now, which §12.7.8.3.3's imported templates may have changed.
     pub(crate) fn recount(&mut self) {
-        self.page_count = Pages::new(&self.document)
-            .len()
-            .saturating_add(self.view.appended_pages().len());
+        self.page_count = self.pages().len();
     }
 }

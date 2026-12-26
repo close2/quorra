@@ -329,19 +329,25 @@ pub struct Look {
 
 impl Look {
     /// The look as a window that places page rasters shows it: at its own size, where the core
-    /// will place the first frame (ADR 1867).
+    /// will place the first frame (ADR 1867), until there is a document to say where the page is.
+    ///
+    /// `geometry` is `viewer_core::Query::PageGeometry`'s answer, and once it has one the look is
+    /// placed by it as every other stand-in is ([`crate::stand_in::placed`]): a page read is
+    /// zoomed and scrolled before its first frame is drawn, and its controls move with it (ADR 10231).
     #[must_use]
-    pub fn placed(&self) -> crate::stand_in::Placed<'_> {
-        crate::stand_in::Placed {
-            frame: viewer_core::FrameView {
+    pub fn placed(
+        &self,
+        geometry: impl FnOnce(usize) -> Option<viewer_core::PageGeometry>,
+    ) -> crate::stand_in::Placed<'_> {
+        let now = geometry(self.page);
+        crate::stand_in::scaled(
+            viewer_core::FrameView {
                 page: self.page,
                 raster: &self.raster,
-                origin: self.origin,
+                origin: now.map_or(self.origin, |placed| placed.origin),
             },
-            extent: (self.raster.width, self.raster.height),
-            retained: false,
-            held: false,
-        }
+            now,
+        )
     }
 }
 
@@ -1026,6 +1032,50 @@ mod tests {
         assert!(said.starts_with("page 2 could not be read ahead"), "{said}");
         assert!(said.contains("nothing is kept of it"), "{said}");
         assert!(said.ends_with("turning to it reads it again"), "{said}");
+    }
+
+    /// **A look follows the page once the document says where it is** (ADR 10231): at its own size
+    /// where the first frame is foreseen until then, and at the page's place and extent after a zoom.
+    #[test]
+    fn a_look_goes_where_its_page_is() {
+        let raster = pdf_render::Raster {
+            width: 60,
+            height: 80,
+            format: pdf_render::RasterFormat::Rgba8,
+            data: vec![255; 60 * 80 * 4],
+        };
+        let look = Look {
+            serial: 1,
+            raster: Arc::new(PagePixels::new(raster)),
+            target: TargetSpec {
+                width: 60,
+                height: 80,
+                transform: pdf_render::Transform::IDENTITY,
+            },
+            commands: 1,
+            page: 0,
+            origin: (20.0, 10.0),
+        };
+        let before = look.placed(|_| None);
+        assert_eq!(
+            (before.frame.origin, before.extent),
+            ((20.0, 10.0), (60, 80))
+        );
+        let zoomed = viewer_core::PageGeometry {
+            page: pdf_render::Size {
+                width: 60.0,
+                height: 80.0,
+            },
+            scale: 2.0,
+            width: 120,
+            height: 160,
+            origin: (-10.0, -30.0),
+        };
+        let after = look.placed(|_| Some(zoomed));
+        assert_eq!(
+            (after.frame.origin, after.extent),
+            ((-10.0, -30.0), (120, 160))
+        );
     }
 
     fn at(operators: u64, taken: u64, held: u64) -> Reading {

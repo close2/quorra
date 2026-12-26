@@ -50,6 +50,26 @@ pub fn on_screen(pages: &[PageReports<'_>]) -> String {
         .join(" · ")
 }
 
+/// What a title bar says while a signed document's signatures are being checked (ADR 10232): the
+/// window's name is what an assistive technology reads, and a window with no status line has no
+/// other place for it.
+pub const CHECKING_SIGNATURES: &str = "signatures not checked yet";
+
+/// Whether the signatures are still being checked after `Event::Reported` said `notes` of `page`,
+/// for a window whose viewer is in another process; `was` is what held before.
+///
+/// Every sentence about the document comes with the report, so the first that is not
+/// [`viewer_core::SIGNATURES_BEING_CHECKED`] ends the wait. A page's sentence says nothing of it.
+#[must_use]
+pub fn still_checking(was: bool, page: Option<usize>, notes: &[String]) -> bool {
+    if page.is_some() || notes.is_empty() {
+        return was;
+    }
+    notes
+        .iter()
+        .any(|note| note == viewer_core::SIGNATURES_BEING_CHECKED)
+}
+
 /// What a title bar says of the pages a draw of which left marks to the library's converter — the
 /// title's half of ADR 2290, beside ADR 1831's lane sentence; `None` where no page's did.
 ///

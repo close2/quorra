@@ -259,6 +259,13 @@ impl Host {
                 self.later_ask_what_it_owes();
             }
         }
+        if placements.is_empty() && !self.state.presented {
+            // Page one has neither a frame nor a picture at the size it now has, and one at the size
+            // it had is not where its controls are (ADR 10231).
+            for stale in &self.ui.pictures {
+                stale.set_visible(false);
+            }
+        }
         let fields = viewer_host::form::fields(&self.state.viewer);
         if self.leave_the_fields_gone(&fields) {
             return;

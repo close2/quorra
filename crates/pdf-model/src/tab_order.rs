@@ -127,12 +127,16 @@ impl Tabs {
 /// annotation a person deleted is not visited, one they moved or resized is placed where it now
 /// is, and one they added follows the page's own, as §12.5.5 paints it. A tab key that stopped on
 /// an annotation nobody can see would be focusing on nothing.
+///
+/// `page_id` is the page's own object, which only Table 31's structure order asks for. A page
+/// that is none — one an import made from a template of this document — is where no structure
+/// element has content, so there its order is the array's.
 #[must_use]
 pub fn order(
     document: &Document,
     view: &ViewState,
     page: &crate::Page,
-    page_id: ObjectId,
+    page_id: impl Into<Option<ObjectId>>,
 ) -> Vec<ObjectId> {
     let shown = annotations(document, view, page);
     if shown.len() <= 1 {
@@ -146,7 +150,10 @@ pub fn order(
         Tabs::Column => columns(document, &shown, rotate, box_, direction(document)),
         Tabs::Structure => {
             let ids: Vec<ObjectId> = shown.into_iter().map(|(id, _)| id).collect();
-            structure(document, &ids, page_id)
+            match page_id.into() {
+                Some(page_id) => structure(document, &ids, page_id),
+                None => ids,
+            }
         }
         Tabs::Widgets => {
             let (widgets, rest): (Vec<Shown>, Vec<Shown>) = shown

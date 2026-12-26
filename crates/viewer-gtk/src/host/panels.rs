@@ -28,7 +28,12 @@ impl Host {
             // Not while the launch document's outline is being read off this thread: asking here
             // would read it on GTK's, in front of page one. Its arrival builds this panel again.
             Tab::Contents
-                if self.state.preparing.is_some() && self.state.documents.focused() == DOCUMENT =>
+                if self
+                    .state
+                    .preparing
+                    .as_ref()
+                    .is_some_and(viewer_host::Preparing::reads_the_outline)
+                    && self.state.documents.focused() == DOCUMENT =>
             {
                 Panel::Rows(vec![panel::PanelRow::saying(READING_THE_OUTLINE)])
             }

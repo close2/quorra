@@ -661,7 +661,7 @@ fn fields_of_one_name_matched_to_many_widgets_are_priced_before_they_are_copied(
         let matched = pdf_model::forms_data::match_to_document(
             &data,
             &widgets,
-            &mut pdf_model::forms_data::Matching::new(),
+            &mut pdf_model::forms_data::Matching::of(&document),
         );
         assert!(matched.pairs.is_empty(), "no value is imported in part");
         assert_eq!(
@@ -690,7 +690,7 @@ fn a_field_matched_to_each_of_its_widgets_is_imported() {
     let matched = pdf_model::forms_data::match_to_document(
         &data,
         &widgets,
-        &mut pdf_model::forms_data::Matching::new(),
+        &mut pdf_model::forms_data::Matching::of(&document),
     );
     assert_eq!(matched.pairs.len(), 64);
     assert!(matched.cut.is_none());
@@ -778,7 +778,7 @@ fn the_lists_of_one_import_share_one_allowance() {
     )]
     .into_iter()
     .collect();
-    let mut held = Matching::new();
+    let mut held = Matching::of(&document);
     let first = match_fields(&data.fields, &widgets, &mut held);
     assert_eq!(first.pairs.len(), count * WIDGETS);
     assert!(first.cut.is_none() && !held.is_cut());

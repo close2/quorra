@@ -400,6 +400,71 @@ fn include_annotations_sends_an_added_one_with_its_author_name_and_dates() {
     }
 }
 
+/// The save Table 246 has performed first writes the pages an import added (§12.7.8.3.3), so bit
+/// 8's "all markup annotations in the underlying PDF document" are theirs too: the one the page
+/// came with and the one a person put on it, each with the ordinal the saved file gives the page.
+#[test]
+fn include_annotations_sends_those_of_a_page_an_import_added() {
+    let library = Document::open(pdf_syntax::FileBytes::from(assembled(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R \
+         /Names << /Templates << /Names [(extra) 4 0 R] >> >> >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n\
+         4 0 obj\n<< /Type /Template /MediaBox [0 0 200 200] /Annots [5 0 R] >>\nendobj\n\
+         5 0 obj\n<< /Type /Annot /Subtype /Text /Rect [20 20 40 40] /P 4 0 R \
+         /Contents (brought) >>\nendobj\n",
+    )))
+    .expect("the library parses");
+    let fdf = Document::open(pdf_syntax::FileBytes::from(
+        b"%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [ << /Templates [ << /TRef << /Name (extra) \
+          /F (lib.pdf) >> >> ] >> ] >> >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+            .to_vec(),
+    ))
+    .expect("the FDF parses");
+    let document = document();
+    let mut view = ViewState::of(&document);
+    view.import(&document, &FormsData::read(&fdf).expect("an FDF catalog"));
+    let supplied = view.supply_named_pages(&document, "lib.pdf", &library);
+    assert_eq!(supplied.pages, 1, "{:?}", supplied.refused);
+    let standing = view
+        .document_with_supplement(&document)
+        .expect("a page of a second file was supplied");
+    let page = view
+        .pages_of(&standing)
+        .get(1)
+        .and_then(|page| page.id)
+        .expect("the added page is an object");
+    view.add_note(&standing, page, [100.0, 100.0], "mine")
+        .expect("the note is added");
+
+    let sent = compose(&standing, &view, &action(128, ""), None).expect("it is composed");
+    let carried: Vec<(Option<usize>, Option<Vec<u8>>)> = fdf_data(&sent)
+        .annotations
+        .iter()
+        .map(|annotation| {
+            let contents = annotation
+                .dictionary
+                .as_ref()
+                .and_then(|dict| dict.get("Contents"))
+                .and_then(Object::as_string)
+                .map(<[u8]>::to_vec);
+            (annotation.page, contents)
+        })
+        .collect();
+    assert_eq!(
+        carried,
+        [
+            (Some(1), Some(b"brought".to_vec())),
+            (Some(1), Some(b"mine".to_vec()))
+        ]
+    );
+    assert!(
+        !sent.owed.iter().any(|owed| owed.contains("does not hold")),
+        "{:?}",
+        sent.owed
+    );
+}
+
 /// §12.7.6.2's Table 240 bit 11, which narrows bit 8 by a name this program cannot learn:
 ///
 /// > If set, it shall include only those markup annotations whose T entry … matches the name of

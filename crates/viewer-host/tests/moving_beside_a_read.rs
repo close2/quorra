@@ -19,7 +19,7 @@ use pdf_model::progress::{Parts, Progress};
 use pdf_model::viewer_preferences::PageLayout;
 use viewer_core::{
     Answer, Command, DocumentId, Edit, Entered, Event, Find, FindDirection, PageTarget,
-    PointerAction, Query, ReadOut, RenderRequest, Rendered, Viewer, Zoom,
+    PointerAction, Purpose, Query, ReadOut, RenderRequest, Rendered, Viewer, Zoom,
 };
 use viewer_host::loading::{
     Window, draws_beside_the_read, fields_changed_behind, holds_an_edit, holds_an_edit_up,
@@ -123,6 +123,26 @@ const FORM: Extra = Extra {
          >>",
     ],
 };
+
+/// [`FORM`] with a page `own` to be added (§12.7.7), and a link that asks for an FDF file.
+const IMPORTING: Extra = Extra {
+    catalog: "/AcroForm << /Fields [100 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv << /Type \
+              /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >> \
+              /Names << /Templates << /Names [(own) 101 0 R] >> >>",
+    resources: "",
+    widgets: "100 0 R 102 0 R",
+    marks: "",
+    objects: &[
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (a) /DA (/Helv 12 Tf 0 g) /Rect [20 20 220 50] \
+         >>",
+        "<< /Type /Template /MediaBox [0 0 600 800] >>",
+        "<< /Type /Annot /Subtype /Link /Rect [300 20 340 50] /A << /S /ImportData /F (d.fdf) >> >>",
+    ],
+};
+
+/// The FDF file that adds the page `own`.
+const ADDS_A_PAGE: &[u8] = b"%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [ << /Templates [ << /TRef << \
+    /Name (own) >> >> ] >> ] >> >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n";
 
 /// [`pages_of`], with `extra`.
 fn pages_with(pages: usize, annotation: &str, extra: &Extra) -> Vec<u8> {
@@ -1179,4 +1199,84 @@ fn a_box_turned_beside_a_read_waits_for_nothing() {
     desk.dispatch(command);
     assert_eq!(desk.behind.len(), 2, "behind a turn it keeps its place");
     desk.settle();
+}
+
+/// A page added after the last one, and an undo that takes it back, leave the reader's page where it
+/// is (ADR 10228): beside a read neither holds the scroll or a key up. The page on the screen is read
+/// once for the step, as for a key, and the pages handed out are the ones that would have been.
+#[test]
+fn a_page_added_beside_a_read_waits_for_nothing_and_is_one_edit() {
+    let pages = |desk: &Desk| match desk.viewer.query(Query::PageCount) {
+        Answer::Count(pages) => pages,
+        other => panic!("a document is open: {other:?}"),
+    };
+    let add = |desk: &mut Desk| {
+        desk.dispatch(Command::Supply {
+            purpose: Purpose::ImportData,
+            bytes: Some(ADDS_A_PAGE.to_vec()),
+        });
+        assert_eq!(pages(desk), 7);
+    };
+    let take_back = |desk: &mut Desk| {
+        desk.dispatch(Command::Undo);
+        assert_eq!(pages(desk), 6);
+    };
+    // The pages read, in order, and what is on the screen at the end: with the step beside the first
+    // of the reads, or without it.
+    let run = |undoing: bool, stepping: bool| {
+        let mut desk = Desk::on(pages_with(6, PLAIN, &IMPORTING));
+        if undoing || stepping {
+            desk.dispatch(Command::Activate(pdf_syntax::ObjectId::new(102, 0)));
+            desk.settle();
+        }
+        if undoing {
+            add(&mut desk);
+            desk.settle();
+        }
+        desk.scroll_to_a_read(40.0);
+        desk.read_here = 0;
+        if stepping && undoing {
+            take_back(&mut desk);
+        } else if stepping {
+            add(&mut desk);
+        }
+        assert!(desk.behind.is_empty() && desk.out.is_some());
+        let for_the_step = std::mem::take(&mut desk.read_here);
+        let was = desk.origin(0).expect("page one");
+        desk.dispatch(tick(20.0));
+        let now = desk.origin(0).expect("page one");
+        assert!(now.1 < was.1, "the scroll goes on");
+        assert_eq!(desk.read_here, 0, "a page was read for the scroll");
+        desk.key('x');
+        assert_eq!(desk.value(), "x", "the key is in the field");
+        let for_the_key = std::mem::take(&mut desk.read_here);
+        if stepping {
+            assert_eq!(
+                for_the_step, for_the_key,
+                "the step is read for as a key is"
+            );
+        }
+        let mut read = Vec::new();
+        for _ in 0..12 {
+            while let Some(out) = &desk.out {
+                read.push(out.page());
+                desk.land();
+            }
+            desk.dispatch(tick(40.0));
+        }
+        while let Some(out) = &desk.out {
+            read.push(out.page());
+            desk.land();
+        }
+        assert_eq!(desk.read_here, 0, "a page was read on the answering thread");
+        assert_eq!(desk.value(), "x", "the key is still in the field");
+        (read, desk.origin(1), desk.shown())
+    };
+    for undoing in [false, true] {
+        assert_eq!(
+            run(undoing, true),
+            run(undoing, false),
+            "undoing: {undoing}"
+        );
+    }
 }

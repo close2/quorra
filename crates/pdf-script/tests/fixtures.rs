@@ -567,6 +567,7 @@ fn every_refused_member_throws_not_allowed_error_by_name() {
                 annotations: Vec::new(),
                 pages: Vec::new(),
                 outline: None,
+                fields: None,
             });
             let ran = outcome(&asked);
             assert_eq!(ran.ending, Ending::Finished, "{spelled}: {:?}", ran.ending);

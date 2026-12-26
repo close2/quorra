@@ -161,5 +161,5 @@ pub use pdf_syntax::write::{Appended, Prefix};
 pub use select::find_in_text;
 pub use viewer::{
     AheadRead, Anticipated, Anticipating, DocumentId, Foreseen, MAX_PIXELS, ReadAhead, ReadOut,
-    Reader, RenderToken, Viewer,
+    Reader, RenderToken, SIGNATURES_BEING_CHECKED, Viewer,
 };

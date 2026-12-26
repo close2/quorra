@@ -96,6 +96,39 @@ fn opened() -> (Confined, Vec<Event>) {
     (confined, events)
 }
 
+/// **A signed document's report crosses in two exchanges** (ISO 32000-2 §12.8.3.4.5, ADR 10232): the
+/// one that asks is answered at once with the state in between, and the `Presented` every host sends
+/// behind it with the report, which is the one an unconfined viewer makes of the same file.
+#[test]
+fn a_signed_documents_report_comes_behind_the_sentence_that_it_is_being_made() {
+    let signed = include_bytes!("../../viewer-core/tests/fixtures/current_crl_report/current.pdf");
+    let open = || Command::Open {
+        id: DOCUMENT,
+        bytes: signed.to_vec().into(),
+        password: None,
+        fragment: None,
+    };
+    let said = |events: Vec<Event>| -> Vec<String> {
+        let of_the_document = events.into_iter().filter_map(|event| match event {
+            Event::Reported {
+                page: None, notes, ..
+            } => Some(notes),
+            _ => None,
+        });
+        of_the_document.flatten().collect()
+    };
+    let mut confined = Confined::start().expect("a confined viewer starts");
+    confined.handle(&open()).expect("an open crosses");
+    let asked = said(confined.handle(&Command::Report).expect("it crosses"));
+    assert_eq!(asked, [viewer_core::SIGNATURES_BEING_CHECKED]);
+    let landed = said(confined.handle(&Command::Presented).expect("it crosses"));
+    let mut here = Viewer::new(500, 700, 1.0);
+    here.handle(open()).for_each(drop);
+    let whole = said(here.handle(Command::Report).collect());
+    assert!(whole.iter().any(|note| note.contains("verifies under")));
+    assert_eq!(landed, whole);
+}
+
 /// The same document, opened and drawn in *this* process by the same two crates.
 ///
 /// This is the comparison's other side and it is deliberately the whole loop rather than a

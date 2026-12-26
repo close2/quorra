@@ -94,10 +94,13 @@ pub(crate) enum Omitted<'a> {
     Listed,
 }
 
-/// The field table for page `page` of the document by its zero-based index: [`Omitted::OnPage`]
-/// for that page, and [`Omitted::Listed`] where the document has no such page.
-pub(crate) fn field_table_on_page(document: &Document, page: usize) -> FieldTable {
-    match crate::page::Pages::new(document).get(page) {
+/// The field table for `page` of what is open, as [`super::ViewState::pages_of`] answers it:
+/// [`Omitted::OnPage`] for that page, and [`Omitted::Listed`] where there is no such page.
+pub(crate) fn field_table_on_page(
+    document: &Document,
+    page: Option<&crate::page::Page>,
+) -> FieldTable {
+    match page {
         Some(page) => field_table(document, Omitted::OnPage(&page.dict)),
         None => field_table(document, Omitted::Listed),
     }

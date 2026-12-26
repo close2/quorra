@@ -21,6 +21,7 @@ mod replaced_file;
 #[path = "../../../../tools/conformance/test-support/runs_and_replaces.rs"]
 mod runs_and_replaces;
 mod shown_here;
+mod signature_report;
 mod trusted_lists_shift_t;
 mod turned_controls;
 mod two_questions;

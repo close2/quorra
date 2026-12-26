@@ -24,10 +24,57 @@ impl Viewer {
     /// calls [`crate::Preparation::run`] on any thread, and hands the result to
     /// [`Self::prepared`]; the core spawns nothing and blocks on nothing (rule 4). `None` where
     /// there is nothing to read: no document, or both already read.
+    ///
+    /// The document in front, or one behind it that waits for its report
+    /// ([`Self::wants_a_preparation`]).
     #[must_use]
     pub fn preparation(&self) -> Option<crate::Preparation> {
-        let id = self.focused?;
-        self.documents.get(&id)?.preparation(id)
+        let of = |id: DocumentId| self.documents.get(&id)?.preparation(id, &self.trust);
+        self.focused.and_then(of).or_else(|| {
+            let waits =
+                |(id, open): (&DocumentId, &Open)| open.wants_its_report_made().then_some(*id);
+            self.documents.iter().find_map(waits).and_then(of)
+        })
+    }
+
+    /// Whether this host makes a signed document's report on a thread of its own, by running a
+    /// [`Self::preparation`] whenever [`Self::wants_a_preparation`] says one is wanted (ADR 10232).
+    ///
+    /// Off until a host says so, and then [`Command::Report`] and [`Command::Presented`] digest what
+    /// the signatures cover before they answer, as a first use does with whatever no preparation
+    /// has brought. On, neither digests anything: each says that the signatures are being checked,
+    /// and the report is said when it lands, or once its document is in front again.
+    pub const fn reports_beside(&mut self, beside: bool) {
+        self.reports_beside = beside;
+    }
+
+    /// Whether a person waits for a document's report and nothing is making it: a document opened
+    /// after the first, or one whose report was made under a trust policy that has changed since.
+    /// A host asks after every command, and runs a [`Self::preparation`] where none of its own is out.
+    #[must_use]
+    pub fn wants_a_preparation(&self) -> bool {
+        self.documents.values().any(Open::wants_its_report_made)
+    }
+
+    /// Whether the person was told that the front document's signatures are being checked and has
+    /// not been told more: what a host that answers in turns waits for before it answers the next.
+    #[must_use]
+    pub fn report_waits(&self) -> bool {
+        self.focused()
+            .is_some_and(|open| open.report == crate::open::Report::Waiting)
+    }
+
+    /// Makes here every report a person waits for and nothing is making, for a host that could get
+    /// no thread or whose thread ended without an answer; what a first use does with the rest.
+    pub fn report_in_place(&mut self) -> impl Iterator<Item = Event> + use<> {
+        let mut events = Vec::new();
+        for open in self.documents.values() {
+            if open.wants_its_report_made() {
+                let _ = open.about(&self.trust);
+            }
+        }
+        self.say_the_report_that_waited(&mut events);
+        events.into_iter()
     }
 
     /// Takes in what a [`crate::Preparation`] read, and says the page again with its section.
@@ -50,6 +97,7 @@ impl Viewer {
         {
             self.announce_page_reading(false, &mut events);
         }
+        self.say_the_report_that_waited(&mut events);
         events.into_iter()
     }
 

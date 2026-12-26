@@ -112,7 +112,8 @@ impl Viewer {
             // `/Collection`, and a read at launch would walk a folder tree that is never there.
             Query::Collection => collection(open),
             Query::PageLabel(index) => label(open, index).map_or(Answer::None, Answer::Label),
-            Query::Thumbnail(index) => pdf_model::Pages::new(&open.document)
+            Query::Thumbnail(index) => open
+                .pages()
                 .get(index)
                 .and_then(|page| pdf_model::thumbnail::read(&open.document, &page.dict))
                 .and_then(Result::ok)

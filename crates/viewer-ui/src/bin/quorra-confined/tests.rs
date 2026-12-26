@@ -1078,6 +1078,26 @@ fn control_and_the_wheel_zoom_and_a_notch_scrolls_the_shared_distance() {
     ));
 }
 
+/// **The title names the wait for a signed document's report** (ADR 10232), from the sentence that
+/// nothing is known yet to the first sentence of the report; a page's own sentences end no wait.
+#[test]
+fn the_title_names_signatures_still_being_checked() {
+    use viewer_host::status::CHECKING_SIGNATURES;
+    let mut host = a_host();
+    let mut heard = |page, note: &str| {
+        host.event(Event::Reported {
+            document: DocumentId(0),
+            page,
+            notes: vec![note.to_owned()],
+        });
+        host.title().contains(CHECKING_SIGNATURES)
+    };
+    assert!(!heard(Some(0), "a mark was not drawn"));
+    assert!(heard(None, viewer_core::SIGNATURES_BEING_CHECKED));
+    assert!(heard(Some(0), "a mark was not drawn"));
+    assert!(!heard(None, "that signature verifies under its key"));
+}
+
 /// Review 2394's U09: an edit no save has written marks the title, and a close while it is on is
 /// said; a save that took the mark off leaves both as they were.
 #[test]

@@ -1051,7 +1051,7 @@ impl Viewer {
             crate::command::FocusMove::Previous => false,
             crate::command::FocusMove::Next => true,
         };
-        let pages = pdf_model::Pages::new(&open.document);
+        let pages = open.pages();
         let here = open.page_index;
         let order = stops(open, &pages, here);
         let edge = if forward { order.last() } else { order.first() };
@@ -1083,7 +1083,7 @@ impl Viewer {
         if open.page_index != index {
             return;
         }
-        let there = stops(open, &pdf_model::Pages::new(&open.document), index);
+        let there = stops(open, &open.pages(), index);
         let wants = if forward {
             there.first().copied()
         } else {
@@ -1253,7 +1253,7 @@ impl Viewer {
             return None;
         }
         let tree = pdf_model::structure::Tree::of(&open.document)?;
-        let pages = pdf_model::Pages::new(&open.document);
+        let pages = open.pages();
         let mut ordered: Vec<String> = Vec::with_capacity(spans.len());
         for (index, range) in spans {
             let readback = open.readback(index)?;
@@ -2327,9 +2327,8 @@ fn next_page_with_a_stop(
                 .checked_rem(count)
         }
     };
-    let stops_on = |page: &pdf_model::Page| {
-        page.id.is_some() && pdf_model::tab_order::has_stop(&open.document, &open.view, page)
-    };
+    let stops_on =
+        |page: &pdf_model::Page| pdf_model::tab_order::has_stop(&open.document, &open.view, page);
     if count < 2 {
         return None;
     }
@@ -2356,10 +2355,7 @@ fn stops(open: &Open, pages: &pdf_model::Pages, index: usize) -> Vec<ObjectId> {
     let Some(page) = pages.get(index) else {
         return Vec::new();
     };
-    let Some(page_id) = page.id else {
-        return Vec::new();
-    };
-    let mut order = pdf_model::tab_order::order(&open.document, &open.view, &page, page_id);
+    let mut order = pdf_model::tab_order::order(&open.document, &open.view, &page, page.id);
     order.retain(|annotation| {
         pdf_model::tab_order::takes_focus(&open.document, &open.view, *annotation)
     });

@@ -1809,9 +1809,11 @@ impl Carried {
 /// the submission takes place", so by the time this FDF names the document, the document contains
 /// them. Leaving them out would submit a marked-up file beside an FDF that says it is unmarked.
 /// For the same reason one a person deleted is not here, and one they moved or rewrote is here as
-/// it is now ([`ViewState::as_saved`], ADR 10036).
+/// it is now ([`ViewState::as_saved`], ADR 10036). And the pages are those the save writes, the ones
+/// an import added after the document's own ([`ViewState::pages_of`]), whose fields go with the
+/// form's.
 fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) -> Vec<Object> {
-    let pages = crate::page::Pages::new(document);
+    let pages = view.pages_of(document);
     let mut ordinals: BTreeMap<ObjectId, usize> = BTreeMap::new();
     let mut out = Vec::new();
     let mut dropped = BTreeSet::new();
@@ -1851,8 +1853,8 @@ fn annotations(document: &Document, view: &ViewState, owed: &mut Vec<String>) ->
         }
         let Some(&ordinal) = ordinals.get(&added.page) else {
             owed.push(
-                "Table 240 bit 8: an annotation this reader added belongs to a page the page tree \
-                 does not reach, so §12.7.8.3.4's required /Page could not be stated for it and \
+                "Table 240 bit 8: an annotation this reader added belongs to a page this document \
+                 does not hold, so §12.7.8.3.4's required /Page could not be stated for it and \
                  it is not written"
                     .to_owned(),
             );

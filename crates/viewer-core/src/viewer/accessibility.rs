@@ -231,11 +231,9 @@ impl Viewer {
         fields: &PageFields,
         named: &BTreeSet<ObjectId>,
     ) -> Vec<crate::AccessibilityNode> {
-        let Some(page_id) = on_screen.object.id else {
-            return Vec::new();
-        };
+        let page = &on_screen.object;
         let left_out: Vec<ObjectId> =
-            pdf_model::tab_order::order(&open.document, &open.view, &on_screen.object, page_id)
+            pdf_model::tab_order::order(&open.document, &open.view, page, page.id)
                 .into_iter()
                 .filter(|annotation| {
                     !named.contains(annotation)
@@ -283,7 +281,7 @@ impl Viewer {
                         let named = Naming {
                             link,
                             covered: &covered,
-                            page: page_id,
+                            page: page.id,
                         };
                         self.annotation_node(open, on_screen.page, &referenced, &named, annotation)
                     })?;
@@ -684,8 +682,8 @@ struct Naming<'a> {
     link: Option<&'a pdf_model::link::Link>,
     /// The page's text a link covers where the page shows it ([`PlacedText::inside_link`]).
     covered: &'a dyn Fn(&pdf_model::link::Link, [f32; 4]) -> Option<String>,
-    /// The page's own object.
-    page: ObjectId,
+    /// The page's own object, where it has one: a page made of an own template has none.
+    page: Option<ObjectId>,
 }
 
 /// A page's glyphs by where they are, for the text each of its links covers.
@@ -767,7 +765,7 @@ impl<'a> PlacedText<'a> {
 }
 
 /// Table 166's `/Subtype` of an annotation of the page, one this session added included.
-fn subtype(open: &Open, page: ObjectId, annotation: ObjectId) -> Option<String> {
+fn subtype(open: &Open, page: Option<ObjectId>, annotation: ObjectId) -> Option<String> {
     let of = |dict: &pdf_syntax::Dictionary| {
         open.document
             .get_key(dict, "Subtype")
@@ -775,7 +773,7 @@ fn subtype(open: &Open, page: ObjectId, annotation: ObjectId) -> Option<String> 
             .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
     };
     open.view
-        .added_on(Some(page))
+        .added_on(page)
         .find(|added| added.id == annotation)
         .map_or_else(
             || open.document.get(annotation).as_dict().and_then(of),

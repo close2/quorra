@@ -1792,7 +1792,7 @@ impl App {
     ///
     /// Part of every title [`Self::retitle`] writes, because a warning erased by the next page
     /// turn would be a window offering a key it has stopped naming.
-    fn said_about_the_drawing(&self) -> String {
+    pub(crate) fn said_about_the_drawing(&self) -> String {
         let mut drawing = self
             .still_drawing
             .as_ref()
@@ -1814,6 +1814,10 @@ impl App {
         if self.uncentred {
             drawing.push_str(" — ");
             drawing.push_str(viewer_host::native_window::NOT_CENTRED_TITLE);
+        }
+        if self.viewer.report_waits() {
+            drawing.push_str(" — ");
+            drawing.push_str(viewer_host::status::CHECKING_SIGNATURES);
         }
         if let Some(said) = viewer_host::status::function_shadings(&self.function_refusals) {
             drawing.push_str(" — ");
@@ -2033,7 +2037,11 @@ impl App {
         // Not while the launch document's outline is being read off this thread: asking here
         // would read it on the thread that draws, in front of page one (ADR 1543). The answer's
         // arrival asks again.
-        let reading = self.preparing.is_some() && self.documents.focused() == crate::DOCUMENT;
+        let reading = self
+            .preparing
+            .as_ref()
+            .is_some_and(viewer_host::Preparing::reads_the_outline)
+            && self.documents.focused() == crate::DOCUMENT;
         // Until then the panel has no outline, rather than that of the tab last in front.
         if reading {
             self.outline = pdf_model::outline::Outline::default();

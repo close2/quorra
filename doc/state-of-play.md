@@ -857,7 +857,8 @@ the worker interpreting page one with no viewport. What page one does not need t
 and §7.7.3's placed page tree, which the caption's section needs, are read on a thread each host
 hands them after the join — in the confined window, on the worker's own, inside its confinement —
 and the C ABI hands a caller the same handle to run where it likes (`Viewer::preparation`, ADRs
-1543, 1553). What each step of that timeline
+1543, 1553). A signed document's report, whose digest reads the whole file, is made on the same kind of thread once page one is shown, and
+until it lands every window says that the signatures are not checked yet (`Viewer::reports_beside`, ADR 10232). What each step of that timeline
 costs is [`doc/performance.md`](performance.md)'s first section, and the open half is
 [todo 42](todo/42-the-launch-path.md).
 

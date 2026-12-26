@@ -217,7 +217,8 @@ impl Realm {
 
     /// Runs one request's script in this realm.
     ///
-    /// The request's fields replace the realm's record of each by name first; then a fresh `event`
+    /// The request's fields replace the realm's record of each by name first, and a field the
+    /// request's document does not name where it names them all is forgotten; then a fresh `event`
     /// is installed and the script evaluated under the budget. Never panics on any input.
     pub fn run(&mut self, request: &Request) -> Outcome {
         self.clock.set(request.moment);
@@ -714,6 +715,13 @@ impl State {
             table.dirty = request.dirty;
             table.view = request.view;
             if let Some(document) = &request.document {
+                // A field that went with the page an import added is no field of the document
+                // any more, whatever this realm was told of it (ADR 10229).
+                if let Some(names) = &document.fields {
+                    let names: std::collections::BTreeSet<&str> =
+                        names.iter().map(String::as_str).collect();
+                    table.fields.retain(|name, _| names.contains(name.as_str()));
+                }
                 table.document.clone_from(document);
                 table.annotation_at = None;
                 table.layer_at = None;

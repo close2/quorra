@@ -93,6 +93,8 @@ pub(crate) struct Outcome {
     pub(crate) locked: Option<Box<Locked>>,
     /// Whether what is on the screen has to be drawn again.
     pub(crate) redraw: bool,
+    /// Whether pages were added, so that a host's count of them is owed again.
+    pub(crate) pages_added: bool,
 }
 
 /// Whether this dictionary is one of §12.5.6.14's popup annotations, or one whose clause has it
@@ -910,7 +912,8 @@ fn resolve(
 
     // §12.6.2: the requests are folded in the chain's order, so the page a chain ends on is the
     // last one it named and a named action counts from the page the one before it reached.
-    let pages = Pages::new(&open.document);
+    // Of the view and the document apart, since the walk below changes the view as it reads them.
+    let pages = open.view.pages_of(&open.document);
     let mut jump = Jump::default();
     if let Some(destination) = destination.as_ref() {
         jump.take(&open.document, &pages, destination);
@@ -1490,6 +1493,7 @@ pub(crate) fn apply_import(open: &mut Open, held: &HeldImport, outcome: &mut Out
         // moves — which is the one thing an action in this program has ever changed about how
         // many pages there are.
         open.recount();
+        outcome.pages_added = true;
         outcome.notes.push(format!(
             "{word}: {} template page(s) added; the document now has {}",
             applied.pages, open.page_count
@@ -2132,6 +2136,7 @@ pub(crate) fn apply_named_pages(open: &mut Open, arrived: &ArrivedPages) -> Outc
     if applied.pages > 0 {
         open.restand();
         open.recount();
+        outcome.pages_added = true;
         outcome.notes.push(format!(
             "named page: the document now has {} page(s)",
             open.page_count

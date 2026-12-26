@@ -1482,6 +1482,10 @@ pub struct SubsetNames {
     /// Every subset-tagged font name the document being written stated before this write, once
     /// read; `None` until a subset needs them, and empty where no document is beside the write.
     stated: Option<BTreeSet<Vec<u8>>>,
+    /// Each stream of an imported appearance named so far, by the address of the one it was made
+    /// of, which is held beside it and so stays that stream's: the widgets of one field share one
+    /// stream, and share the one it becomes (ADR 10226).
+    imported: BTreeMap<usize, [std::sync::Arc<pdf_syntax::Stream>; 2]>,
 }
 
 impl SubsetNames {

@@ -640,7 +640,7 @@ pub struct Page {
     /// twice is one dictionary drawn twice, its widgets the same objects on both, and the values
     /// a renaming template's `/Fields` state belong to one appended page's copies and not to the
     /// other's — so this, and not [`Self::id`], is what tells the interpreter whose they are
-    /// (ADR 6205). Set by `ViewState::appended_page`, the one place an appended page is built.
+    /// (ADR 6205). Set by [`Pages::get`], the one place an added page is built.
     pub appended: Option<usize>,
     /// The page dictionary.
     pub dict: Dictionary,
@@ -869,7 +869,23 @@ impl Page {
     }
 }
 
+/// A page beside the tree: one an import added to what a person has open (ISO 32000-2
+/// §12.7.8.3.3), which [`crate::view::ViewState::pages_of`] puts after the tree's own.
+#[derive(Debug, Clone)]
+pub(crate) struct AddedPage {
+    /// What it is made of.
+    pub(crate) page: crate::view::AppendedPage,
+    /// Whether the object it names is itself the page added, as one a second file brought is, and
+    /// not a template of this document that the page is a copy of.
+    pub(crate) itself: bool,
+}
+
 /// The pages of a document, resolved on demand.
+///
+/// [`Self::new`] answers the pages of the **file**, which is its page tree's. What a person has
+/// open may hold more, once an import added some, and
+/// [`crate::view::ViewState::pages_of`] answers those: the same questions of the same type, so
+/// whoever takes a `&Pages` answers for an added page without knowing of one (ADR 10227).
 #[derive(Debug)]
 pub struct Pages<'a> {
     document: &'a Document,
@@ -911,6 +927,8 @@ pub struct Pages<'a> {
     searches: AtomicUsize,
     /// What the document's one page tree has cost so far, which [`Self::nodes_visited`] answers.
     read: Arc<PageTreeRead>,
+    /// The pages after the tree's, none of a file read alone.
+    added: Vec<AddedPage>,
 }
 
 impl<'a> Pages<'a> {
@@ -938,6 +956,15 @@ impl<'a> Pages<'a> {
             scanned: Arc::clone(&read.scanned),
             searches: AtomicUsize::new(0),
             read: Arc::clone(&shared),
+            added: Vec::new(),
+        }
+    }
+
+    /// The same with `added` after the pages of the tree.
+    pub(crate) fn with_added(document: &'a Document, added: Vec<AddedPage>) -> Self {
+        Self {
+            added,
+            ..Self::new(document)
         }
     }
 }
@@ -1152,13 +1179,13 @@ impl Pages<'_> {
     /// Returns the number of pages.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.count
+        self.count.saturating_add(self.added.len())
     }
 
     /// Returns `true` if the document has no pages.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.len() == 0
     }
 
     /// How many pages were found by scanning, where the page tree yielded none; `None` where
@@ -1181,6 +1208,53 @@ impl Pages<'_> {
     /// Returns the page at a zero-based index.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Page> {
+        match index.checked_sub(self.count) {
+            Some(offset) if offset < self.added.len() => self.added_page(offset),
+            _ => self.page_of_the_tree(index),
+        }
+    }
+
+    /// Added page `offset`: §12.7.7's detached page, marked as the added page it is so that the
+    /// values a renaming template stated for that page's copies are the ones drawn
+    /// (`Page::appended`, ADR 6205).
+    ///
+    /// Neither a template page of this document nor one a second file brought is in the page tree,
+    /// so both are read as a detached page and neither needs a `/Parent`. A page §12.7.7's
+    /// `/Pages` tree names does have one, and takes §7.7.3.4's four entries from it here as it does
+    /// where it stands and where the save writes it (ADR 9694).
+    fn added_page(&self, offset: usize) -> Option<Page> {
+        let added = self.added.get(offset)?;
+        let mut page = match &added.page {
+            crate::view::AppendedPage::Named(id) => {
+                let mut dict = self.document.get(*id).as_dict()?.clone();
+                for (key, value) in crate::page_tree_edit::inheritance(self.document, &dict).taken {
+                    dict.insert(pdf_syntax::Name::new(key.as_bytes()), value);
+                }
+                let mut page = self.detached(&dict);
+                page.id = added.itself.then_some(*id);
+                page
+            }
+            crate::view::AppendedPage::Carried(dict) => self.detached(dict),
+        };
+        page.appended = Some(offset);
+        Some(page)
+    }
+
+    /// The added pages that are objects of their own, each with its index.
+    fn added_objects(&self) -> impl Iterator<Item = (ObjectId, usize)> + '_ {
+        self.added
+            .iter()
+            .enumerate()
+            .filter_map(|(offset, added)| match added.page {
+                crate::view::AppendedPage::Named(id) if added.itself => {
+                    Some((id, self.count.saturating_add(offset)))
+                }
+                _ => None,
+            })
+    }
+
+    /// [`Self::get`] for a page of the file.
+    fn page_of_the_tree(&self, index: usize) -> Option<Page> {
         // The recovered list, in ascending object number — the only order a scan has, and a
         // documented choice rather than a claim about what the producer meant. §7.7.3.2's tree is
         // where page order lives, and a file whose tree is gone has not stated one.
@@ -1286,7 +1360,7 @@ impl Pages<'_> {
         self.read.visited.load(Ordering::Relaxed)
     }
 
-    /// Every page the tree holds, in order, from one walk of the tree instead of one walk per page.
+    /// Every page, in order, the tree's from one walk of it instead of one walk per page.
     ///
     /// [`Self::get`] descends from the root for each page it is asked for, and reads again what its
     /// notes hold no answer for. The validator enumerates every page of a document several times, and
@@ -1305,6 +1379,17 @@ impl Pages<'_> {
     /// scanned pages by them too.
     #[must_use]
     pub fn every(&self) -> Vec<Option<Page>> {
+        let mut every = self.every_of_the_tree();
+        if !self.added.is_empty() {
+            // Added pages stand after as many as the document counts, whatever the walk found.
+            every.resize_with(self.count, || None);
+            every.extend((0..self.added.len()).map(|offset| self.added_page(offset)));
+        }
+        every
+    }
+
+    /// [`Self::every`] for the pages of the file.
+    fn every_of_the_tree(&self) -> Vec<Option<Page>> {
         if self.scanned.is_empty()
             && let Some(root) = self.root.as_ref()
         {
@@ -1324,7 +1409,9 @@ impl Pages<'_> {
                 return every.pages.into_iter().map(Some).collect();
             }
         }
-        (0..self.count).map(|at| self.get(at)).collect()
+        (0..self.count)
+            .map(|at| self.page_of_the_tree(at))
+            .collect()
     }
 
     /// Builds a page from a dictionary that is **not** in the page tree.
@@ -1374,6 +1461,11 @@ impl Pages<'_> {
     /// it costs the walk as far as their page, which is page one for most of them.
     #[must_use]
     pub fn index_of(&self, id: ObjectId) -> Option<usize> {
+        // Asked first, being a list in hand: no node of the tree has the number of an added page.
+        let added = self.added_objects().find(|(added, _)| *added == id);
+        if let Some((_, index)) = added {
+            return Some(index);
+        }
         let root = self.root.as_ref()?;
         self.searches.fetch_add(1, Ordering::Relaxed);
         let mut counted = 0usize;
@@ -1406,6 +1498,13 @@ impl Pages<'_> {
     /// [`Self::get`] uses, because the tree that would have stated an order is gone.
     #[must_use]
     pub fn indices(&self) -> BTreeMap<ObjectId, usize> {
+        let mut indices = self.indices_of_the_tree();
+        indices.extend(self.added_objects());
+        indices
+    }
+
+    /// [`Self::indices`] for the pages of the file.
+    fn indices_of_the_tree(&self) -> BTreeMap<ObjectId, usize> {
         self.searches.fetch_add(1, Ordering::Relaxed);
         let mut out = BTreeMap::new();
         if !self.scanned.is_empty() {

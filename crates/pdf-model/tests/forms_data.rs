@@ -863,10 +863,11 @@ fn a_template_appended_twice_keeps_each_pages_value() {
     let outcome = view.import(&document, &data);
     assert!(outcome.refused.is_empty(), "{:?}", outcome.refused);
     assert_eq!(outcome.widgets, 2, "one copy's widget per appended page");
-    let pages = pdf_model::Pages::new(&document);
+    let pages = view.pages_of(&document);
+    let file = pdf_model::Pages::new(&document).len();
     let shown = |offset: usize| {
-        let page = view
-            .appended_page(&document, &pages, offset)
+        let page = pages
+            .get(file.saturating_add(offset))
             .expect("an appended page");
         pdf_model::content::interpret_with(&document, &page, &view).text
     };
@@ -1011,8 +1012,10 @@ fn a_template_in_another_file_is_supplied_and_added() {
     assert!(standing.get(*page).as_dict().is_some());
 
     // The marks are the other producer's, drawn through the page this import added.
-    let pages = pdf_model::Pages::new(&standing);
-    let built = view.appended_page(&standing, &pages, 0).expect("the page");
+    let built = view
+        .pages_of(&standing)
+        .get(pdf_model::Pages::new(&standing).len())
+        .expect("the page");
     let interpretation = pdf_model::content::interpret_with(&standing, &built, &view);
     assert!(
         interpretation.text.contains("elsewhere"),
@@ -1107,7 +1110,8 @@ fn standing(document: &Document, view: &ViewState) -> Document {
 fn drawn_and_saved(document: &Document, view: &ViewState) -> [pdf_model::page::Page; 2] {
     let standing = document.supplemented(view.supplement().cloned());
     let drawn = view
-        .appended_page(&standing, &pdf_model::Pages::new(&standing), 0)
+        .pages_of(&standing)
+        .get(pdf_model::Pages::new(&standing).len())
         .expect("the page is drawn");
     let written = view.save(document).expect("the fixture can take an update");
     assert_eq!(written.unwritten_pages, 0);
@@ -1846,6 +1850,83 @@ fn a_save_beyond_the_granted_usage_rights_withdraws_the_signature() {
     // And the value the person typed is in the file that came back.
     let (after, _) = drawn(&reopened, &ViewState::of(&reopened));
     assert!(after.contains("typed"), "{after:?}");
+}
+
+/// Table 258's `/Form` `SpawnTemplate` "\[p]ermits new pages to be instantiated from named page
+/// templates", and `Add` "\[p]ermits the user to add form fields to the document", so a save that
+/// adds a page needs the first, and the second where the page holds a field. Its other annotations
+/// are created on a page the document did not have, which `/Annots` `Create` permits (ADR 10230).
+#[test]
+fn a_page_added_beyond_the_granted_usage_rights_withdraws_the_signature() {
+    let stands = |granted: &str, annotation: Option<&str>| {
+        // The template takes numbers 8 to 11 as in [`template_with_a_widget`], and the signature
+        // the two after them.
+        let form = String::from_utf8(form_with_a_template()).expect("the fixture is ASCII");
+        let form = form
+            .replace(
+                "<< /Type /Catalog /Pages 2 0 R /AcroForm",
+                "<< /Type /Catalog /Perms << /UR3 11 0 R >> /Pages 2 0 R /AcroForm",
+            )
+            .replace(
+                "<< /Type /Template /MediaBox [0 0 300 150]",
+                if annotation.is_some() {
+                    "<< /Type /Template /MediaBox [0 0 300 150] /Annots [10 0 R]"
+                } else {
+                    "<< /Type /Template /MediaBox [0 0 300 150]"
+                },
+            );
+        assert!(form.contains("/UR3"), "the fixture states a catalog");
+        let objects = format!(
+            "10 0 obj\n<< /Type /Annot {} /Rect [0 0 10 10] /P 8 0 R /AP << /N 13 0 R >> >>\n\
+             endobj\n\
+             11 0 obj\n<< /Type /Sig /Reference [12 0 R] >>\nendobj\n\
+             12 0 obj\n<< /Type /SigRef /TransformMethod /UR3 \
+             /TransformParams << /Type /TransformParams /V /2.2 /P true \
+             /Document [/FullSave] {granted} >> >>\nendobj\n\
+             13 0 obj\n<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length 0 >>\nstream\n\
+             \nendstream\nendobj\n",
+            // not a repair: a template with no annotation names none, and the object is unused.
+            annotation.unwrap_or("/Subtype /Link")
+        );
+        let document = Document::open(rebuild(&form, &objects)).expect("a valid PDF");
+        assert!(
+            pdf_signature::signature::permissions(&document)
+                .usage_rights
+                .is_some(),
+            "the fixture grants rights"
+        );
+        let reread = imported_and_saved(
+            &document,
+            "<< /Pages [ << /Templates [ << /TRef << /Name (blank) >> >> ] >> ] >>",
+        );
+        assert_eq!(pdf_model::Pages::new(&reread).len(), 2, "the page is added");
+        pdf_signature::signature::permissions(&reread)
+            .usage_rights
+            .is_some()
+    };
+    let field = Some("/Subtype /Widget /FT /Tx /T (stamped) /V (kept) /DA (/Helv 0 Tf 0 g)");
+    let link = Some("/Subtype /Link");
+    assert!(!stands("/Form [/FillIn]", None), "no right to add a page");
+    assert!(
+        stands("/Form [/FillIn /SpawnTemplate]", None),
+        "a right to it"
+    );
+    assert!(
+        !stands("/Form [/FillIn /SpawnTemplate]", field),
+        "a right to the page and none to the field it brings"
+    );
+    assert!(
+        stands("/Form [/FillIn /SpawnTemplate /Add]", field),
+        "rights to both"
+    );
+    assert!(
+        !stands("/Form [/FillIn /SpawnTemplate /Add]", link),
+        "a right to the page and none to the link it brings"
+    );
+    assert!(
+        stands("/Form [/FillIn /SpawnTemplate] /Annots [/Create]", link),
+        "rights to both"
+    );
 }
 
 /// §12.8.2.2's `/P` says which operation an author forbade, and it is stated rather than obeyed.

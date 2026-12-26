@@ -892,6 +892,11 @@ pub enum Command {
     /// the point it acknowledges the first frame. Asking again is cheap and answers the same
     /// sentences — the work is kept — which is what a window that cleared its status bar needs,
     /// exactly as [`crate::Query::Reports`] is for the page's own sentences. ADR 1044.
+    ///
+    /// **A signed document's is made on the host's thread where it has one**
+    /// ([`crate::Viewer::reports_beside`]): the answer is then
+    /// [`crate::SIGNATURES_BEING_CHECKED`], once, and the report comes out of
+    /// [`crate::Viewer::prepared`] (ADR 10232).
     Report,
     /// Select something, or stop selecting.
     ///
@@ -1007,7 +1012,9 @@ pub enum Command {
     /// — with no runner supplied, that no document-level script ran. A document holding a
     /// `PAdES` signature is verified here too, §12.8.3.4.5's open, and its report arrives as
     /// [`Command::Report`]'s does (ADR 2969) — unless that report was asked for already, which
-    /// is not said a second time.
+    /// is not said a second time. A host that makes reports beside the document
+    /// ([`crate::Viewer::reports_beside`]) is told here that the signatures are being checked, and
+    /// the report when it has been made (ADR 10232).
     Presented,
     /// `document`, just opened, is one the host showed before in a viewer that has ended, so what
     /// was settled there holds here: a host sends it behind [`Self::Open`] and ahead of whatever

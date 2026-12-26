@@ -514,6 +514,9 @@ pub struct ConfinedWindow {
     poll: Option<glib::SourceId>,
     /// The sentence the title carries about a long draw or a stopped one.
     drawing_said: Option<String>,
+    /// Whether the document's signatures are still being checked, which the title names
+    /// (ADR 10232).
+    checking: bool,
     /// §12.5.1's tab walk was sent and where it came to is not yet answered.
     walked: bool,
     /// How many pages have crossed as pixels and as marks, in that order: what the window tests
@@ -630,10 +633,9 @@ impl ConfinedWindow {
         overlay.connect_get_child_position(move |_, child| filling::position_of(&placing, child));
         let find = crate::host::find_bar();
         let mut side = panels::Side::new();
-        let beside = side.beside(&overlay);
         let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
         column.append(&find.0);
-        column.append(&beside);
+        column.append(&side.beside(&overlay));
         let this = Rc::new_cyclic(|me| {
             RefCell::new(Self {
                 file: OpenFile::at(path.to_owned(), embedded),
@@ -696,6 +698,7 @@ impl ConfinedWindow {
                 said: None,
                 poll: None,
                 drawing_said: None,
+                checking: false,
                 walked: false,
                 crossed: [0, 0],
                 bytes: 0,
@@ -1811,6 +1814,8 @@ impl ConfinedWindow {
             // Another document's pages: what this one's looked like stands in for none of them.
             self.slots.clear();
             self.place_controls_afresh();
+            // Nothing has been asked of its signatures either.
+            self.checking = false;
         }
         if afresh {
             // Another file's objects are not the ones held, so its page starts with nothing held.
@@ -1894,6 +1899,8 @@ impl ConfinedWindow {
             Event::Reported { page, notes, .. } => {
                 #[cfg(test)]
                 self.reported.extend(notes.iter().cloned());
+                self.checking = viewer_host::status::still_checking(self.checking, page, &notes);
+                self.retitle();
                 print_the_report(page, notes);
             }
             Event::Copied {
@@ -2272,6 +2279,10 @@ impl ConfinedWindow {
         if let Some(said) = self.drawing_said.as_ref().or(self.stopped.as_ref()) {
             title.push_str(" — ");
             title.push_str(said);
+        }
+        if self.checking && self.stopped.is_none() {
+            title.push_str(" — ");
+            title.push_str(viewer_host::status::CHECKING_SIGNATURES);
         }
         if let Some(lost) = self.edits.note() {
             title.push_str(" — ");

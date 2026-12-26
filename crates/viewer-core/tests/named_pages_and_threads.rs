@@ -15,7 +15,13 @@
 //! asked rather than from the one that arrived, an appearance left standing after a decline, a
 //! thread resolved against the source's own `/Threads`.
 
-use viewer_core::{Command, DocumentId, Event, Purpose, Viewer};
+use std::sync::Arc;
+
+use pdf_model::view::{ScriptEdit, ScriptEvent, ScriptResult, ScriptRunner};
+use viewer_core::{
+    Answer, Command, DocumentId, Event, FocusMove, PageTarget, Purpose, Query, ScriptRunners,
+    Scripting, Viewer,
+};
 
 /// The document under test.
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -715,25 +721,12 @@ fn a_thread_file_whose_password_is_not_given_declines_the_link_with_the_reason()
 
 /// A second file whose template holds a text field, for a form that comes with its page.
 fn library_with_a_field() -> Vec<u8> {
-    assembled(&[
-        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] \
-          /DR << /Font << /Helv 6 0 R >> >> /DA (/Helv 12 Tf 0 g) >> \
-          /Names << /Templates << /Names [(stamp) 4 0 R] >> >> >>"
-            .to_vec(),
-        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
-        b"<< /Type /Template /MediaBox [0 0 160 30] /Annots [5 0 R] >>".to_vec(),
-        b"<< /Type /Annot /Subtype /Widget /Rect [5 5 150 25] /F 4 /P 4 0 R /FT /Tx /T (order) \
-          /V (stated) >>"
-            .to_vec(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
-            .to_vec(),
-    ])
+    library_whose_field_states("")
 }
 
 /// What the page shown says of its fields.
 fn fields(viewer: &Viewer) -> Vec<(String, Option<String>)> {
-    let viewer_core::Answer::Fields(fields) = viewer.query(viewer_core::Query::Fields) else {
+    let Answer::Fields(fields) = viewer.query(Query::Fields) else {
         return Vec::new();
     };
     fields
@@ -748,7 +741,7 @@ fn fields(viewer: &Viewer) -> Vec<(String, Option<String>)> {
 }
 
 fn pages(viewer: &Viewer) -> usize {
-    let viewer_core::Answer::Count(pages) = viewer.query(viewer_core::Query::PageCount) else {
+    let Answer::Count(pages) = viewer.query(Query::PageCount) else {
         return 0;
     };
     pages
@@ -779,7 +772,7 @@ fn a_page_of_a_second_file_is_filled_undone_and_saved() {
             purpose: Purpose::NamedPage,
             bytes: Some(library_with_a_field()),
         },
-        Command::GoTo(viewer_core::PageTarget::Last),
+        Command::GoTo(PageTarget::Last),
     ] {
         viewer.handle(command).for_each(drop);
     }
@@ -809,7 +802,7 @@ fn a_page_of_a_second_file_is_filled_undone_and_saved() {
     viewer.handle(Command::Redo).for_each(drop);
     viewer.handle(Command::Redo).for_each(drop);
     viewer
-        .handle(Command::GoTo(viewer_core::PageTarget::Last))
+        .handle(Command::GoTo(PageTarget::Last))
         .for_each(drop);
     assert_eq!((pages(&viewer), fields(&viewer)), (2, order("typed")));
 
@@ -829,8 +822,248 @@ fn a_page_of_a_second_file_is_filled_undone_and_saved() {
             fragment: None,
         })
         .for_each(drop);
-    again
-        .handle(Command::GoTo(viewer_core::PageTarget::Last))
-        .for_each(drop);
+    again.handle(Command::GoTo(PageTarget::Last)).for_each(drop);
     assert_eq!((pages(&again), fields(&again)), (2, order("typed")));
+}
+
+/// The document a page is brought into: a text field `own`, a link that imports, a button whose
+/// script asks for the focus on `order`, and on the page itself the reset of `own` as it opens.
+fn receiving() -> Vec<u8> {
+    assembled(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 7 0 R] \
+          /DR << /Font << /Helv 6 0 R >> >> /DA (/Helv 12 Tf 0 g) >> >>"
+            .to_vec(),
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Annots [5 0 R 7 0 R 4 0 R] \
+          /AA << /O << /S /ResetForm /Fields [(own)] >> >> >>"
+            .to_vec(),
+        b"<< /Type /Annot /Subtype /Widget /Rect [20 40 180 70] /F 4 /FT /Tx /T (own) \
+          /V (first) /DV (first) >>"
+            .to_vec(),
+        b"<< /Type /Annot /Subtype /Link /Rect [0 0 20 20] \
+          /A << /Type /Action /S /ImportData /F (data.fdf) >> >>"
+            .to_vec(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
+        b"<< /Type /Annot /Subtype /Widget /Rect [100 0 180 20] /F 4 /FT /Btn /Ff 65536 \
+          /T (there) /A << /S /JavaScript /JS (focus) >> >>"
+            .to_vec(),
+    ])
+}
+
+/// The same with `entries` more in the field.
+fn library_whose_field_states(entries: &str) -> Vec<u8> {
+    assembled(&[
+        b"<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] \
+          /DR << /Font << /Helv 6 0 R >> >> /DA (/Helv 12 Tf 0 g) >> \
+          /Names << /Templates << /Names [(stamp) 4 0 R] >> >> >>"
+            .to_vec(),
+        b"<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] >>".to_vec(),
+        b"<< /Type /Template /MediaBox [0 0 160 30] /Annots [5 0 R] >>".to_vec(),
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Rect [5 5 150 25] /F 4 /P 4 0 R /FT /Tx \
+             /T (order) /V (stated) /DV (stated) {entries} >>"
+        )
+        .into_bytes(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+            .to_vec(),
+    ])
+}
+
+/// Carries out `command` and answers what it said.
+fn does(viewer: &mut Viewer, command: Command) -> Vec<Event> {
+    viewer.handle(command).collect()
+}
+
+/// Imports into the document open the page of `library`, and answers what the last supply said.
+fn brings(viewer: &mut Viewer, library: Vec<u8>) -> Vec<Event> {
+    does(viewer, Command::Activate(pdf_syntax::ObjectId::new(5, 0)));
+    let fdf = b"%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [ << /Templates [ \
+        << /TRef << /Name (stamp) /F (library.pdf) >> >> ] >> ] >> >>\nendobj\n\
+        trailer\n<< /Root 1 0 R >>\n%%EOF\n";
+    does(
+        viewer,
+        Command::Supply {
+            purpose: Purpose::ImportData,
+            bytes: Some(fdf.to_vec()),
+        },
+    );
+    does(
+        viewer,
+        Command::Supply {
+            purpose: Purpose::NamedPage,
+            bytes: Some(library),
+        },
+    )
+}
+
+/// [`receiving`] open under `scripting`.
+fn received(scripting: Option<Scripting>) -> Viewer {
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    if let Some(scripting) = scripting {
+        does(&mut viewer, Command::Scripts(scripting));
+    }
+    does(
+        &mut viewer,
+        Command::Open {
+            id: DOCUMENT,
+            bytes: receiving().into(),
+            password: None,
+            fragment: None,
+        },
+    );
+    does(&mut viewer, Command::Presented);
+    viewer
+}
+
+fn types(viewer: &mut Viewer, field: &str, text: &str) {
+    does(
+        viewer,
+        Command::Edit(viewer_core::Edit::SetField {
+            field: field.into(),
+            value: viewer_core::Entered::Text(text.to_owned()),
+        }),
+    );
+}
+
+/// The value a field of the page shown holds.
+fn holds(viewer: &Viewer, field: &str) -> Option<String> {
+    fields(viewer)
+        .into_iter()
+        .find(|(name, _)| name == field)
+        .and_then(|(_, value)| value)
+}
+
+/// Each page the events say the reader is on now, and of how many.
+fn announced(events: &[Event]) -> Vec<(usize, usize)> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::PageChanged { index, of, .. } => Some((*index, *of)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The widget with the focus, where it is one of the file brought: its objects are numbered after
+/// this document's seven (ADR 10082).
+fn focus_is_brought(viewer: &Viewer) -> bool {
+    matches!(viewer.query(Query::Focus), Answer::Focus { object, .. } if object.number > 7)
+}
+
+/// ISO 32000-2 Table 31's `/Tabs` is "the tab order that shall be used for annotations on the
+/// page", and an added page is one: the tab key reaches its field there and from the page before
+/// it (ADR 10227).
+#[test]
+fn the_tab_key_reaches_the_field_of_an_added_page() {
+    let mut viewer = received(None);
+    brings(&mut viewer, library_with_a_field());
+    does(&mut viewer, Command::GoTo(PageTarget::Last));
+    does(&mut viewer, Command::Focused(FocusMove::Next));
+    assert!(focus_is_brought(&viewer), "on the page itself");
+
+    does(&mut viewer, Command::Focused(FocusMove::None));
+    does(&mut viewer, Command::GoTo(PageTarget::First));
+    let mut turned = Vec::new();
+    // Page one has three annotations, so the fourth stop is the next page's.
+    for _ in 0..4 {
+        turned.extend(announced(&does(
+            &mut viewer,
+            Command::Focused(FocusMove::Next),
+        )));
+    }
+    assert_eq!(turned, [(1, 2)], "from the page before it");
+    assert!(focus_is_brought(&viewer));
+}
+
+/// Table 197's `/PO` is "\[a]n action that shall be performed when the page containing the
+/// annotation is opened", and the page containing it may be an added one.
+#[test]
+fn the_actions_of_a_brought_field_are_performed_as_its_page_opens() {
+    let mut viewer = received(None);
+    brings(
+        &mut viewer,
+        library_whose_field_states("/AA << /PO << /S /ResetForm /Fields [(order)] >> >>"),
+    );
+    does(&mut viewer, Command::GoTo(PageTarget::Last));
+    types(&mut viewer, "order", "typed");
+    assert_eq!(holds(&viewer, "order").as_deref(), Some("typed"));
+    does(&mut viewer, Command::GoTo(PageTarget::First));
+    does(&mut viewer, Command::GoTo(PageTarget::Last));
+    assert_eq!(holds(&viewer, "order").as_deref(), Some("stated"));
+}
+
+/// A runner that answers the button's script by asking for the focus on `order`.
+#[derive(Debug)]
+struct Focusing;
+
+impl ScriptRunner for Focusing {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let edits = if event.script == "focus" {
+            vec![ScriptEdit::Focus {
+                field: "order".to_owned(),
+                widget: None,
+            }]
+        } else {
+            Vec::new()
+        };
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits,
+            report: Vec::new(),
+        }
+    }
+}
+
+impl ScriptRunners for Focusing {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Self)
+    }
+}
+
+/// A script's `setFocus` on a field of an added page turns to the page, as on any other.
+#[test]
+fn a_script_that_focuses_a_brought_field_turns_to_its_page() {
+    let mut viewer = received(Some(Scripting::Run(Arc::new(Focusing))));
+    brings(&mut viewer, library_with_a_field());
+    let events = does(
+        &mut viewer,
+        Command::Activate(pdf_syntax::ObjectId::new(7, 0)),
+    );
+    assert_eq!(announced(&events), [(1, 2)], "{events:?}");
+    assert!(focus_is_brought(&viewer));
+}
+
+/// Pages added and taken back are told to the host as they come and go, and an undo that takes
+/// the page being read turns the reader to another: Table 198's `/O` is "\[a]n action that shall
+/// be performed when the page is opened", whatever opened it, and once (ADR 10228).
+#[test]
+fn an_undo_that_takes_the_page_being_read_is_a_turn() {
+    let mut viewer = received(None);
+    types(&mut viewer, "own", "typed");
+    let supplied = brings(&mut viewer, library_with_a_field());
+    assert_eq!(announced(&supplied), [(0, 2)], "the count is told");
+    assert_eq!(holds(&viewer, "own").as_deref(), Some("typed"));
+
+    does(&mut viewer, Command::GoTo(PageTarget::Last));
+    let undone = does(&mut viewer, Command::Undo);
+    assert_eq!(announced(&undone), [(0, 1)], "{undone:?}");
+    assert_eq!(
+        holds(&viewer, "own").as_deref(),
+        Some("first"),
+        "the page arrived at reset it as it opened"
+    );
+
+    // The reader stays where they are, on a document of one page more, and then of one less.
+    let redone = does(&mut viewer, Command::Redo);
+    assert_eq!(announced(&redone), [(0, 2)], "{redone:?}");
+    let undone = does(&mut viewer, Command::Undo);
+    assert_eq!(announced(&undone), [(0, 1)], "{undone:?}");
+
+    // The same file again, after the first was taken back, is a page like the first.
+    let again = brings(&mut viewer, library_with_a_field());
+    assert_eq!(announced(&again), [(0, 2)], "{again:?}");
 }

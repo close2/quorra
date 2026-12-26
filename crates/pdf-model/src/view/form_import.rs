@@ -82,6 +82,9 @@ pub(super) struct FormImport<'t> {
     standing: BTreeMap<ObjectId, Standing>,
     /// The widgets whose value, stated here before, a value of a field above did not reach.
     kept: BTreeSet<ObjectId>,
+    /// How many of the pages an import added hold a copy of each widget, of this document's own
+    /// templates.
+    copied: BTreeMap<ObjectId, usize>,
 }
 
 impl<'t> FormImport<'t> {
@@ -101,7 +104,46 @@ impl<'t> FormImport<'t> {
             held,
             standing: BTreeMap::new(),
             kept: BTreeSet::new(),
+            copied: BTreeMap::new(),
         }
+    }
+
+    /// Counts one more page a save makes copies of `annotations` for.
+    pub(super) fn copy(&mut self, annotations: impl IntoIterator<Item = ObjectId>) {
+        for annotation in annotations {
+            let pages = self.copied.entry(annotation).or_default();
+            *pages = pages.saturating_add(1);
+        }
+    }
+
+    /// Whether a save may write `taken`, which is then charged: each import in the widget that
+    /// takes it and in every copy of that widget (ADR 10226).
+    ///
+    /// All of the list or none of it, as [`crate::forms_data::match_to_document`] refuses one:
+    /// half a form's values is no statement the file made. `outcome` says that it was refused.
+    pub(super) fn may_write(
+        &mut self,
+        document: &Document,
+        taken: &[Taken],
+        outcome: &mut Imported,
+    ) -> bool {
+        for Taken { widget, import, .. } in taken {
+            // not a repair: a widget no added page has a copy of is written where it is alone.
+            let copies = self.copied.get(widget).copied().unwrap_or(0);
+            let bytes = import
+                .written_length()
+                .saturating_mul(copies.saturating_add(1));
+            if self.held.copies().write_bytes(document, bytes).is_none() {
+                outcome.refused.push(
+                    "the field values were not imported: written into each widget that shows \
+                     them they would pass this reader's allowance for what one import adds to \
+                     the saved file"
+                        .to_owned(),
+                );
+                return false;
+            }
+        }
+        true
     }
 
     /// The form's name table.

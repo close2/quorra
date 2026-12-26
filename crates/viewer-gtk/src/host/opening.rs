@@ -109,7 +109,10 @@ impl Host {
     /// The thread holds a handle to the immutable file and nothing of the core's, and GTK's main
     /// loop looks for its answer at [`viewer_host::drawing::POLL`] — the interval chosen for a
     /// page's own latency, here for the caption's — and stops looking once it has one.
+    ///
+    /// Or a signed document's report, where a person waits for it (ADR 10232).
     pub(super) fn prepare(&mut self) {
+        self.state.viewer.reports_beside(true);
         let Some(preparation) = self.state.viewer.preparation() else {
             return;
         };
@@ -144,24 +147,35 @@ impl Host {
             Ok(prepared) => prepared,
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                // The thread ended without an answer; the first use reads it instead.
+                // The thread ended without an answer; the first use reads it instead, and a report
+                // a person waits for is made here.
                 self.state.preparing = None;
+                let events: Vec<Event> = self.state.viewer.report_in_place().collect();
+                let mut queue = VecDeque::new();
+                for event in events {
+                    self.react(event, &mut queue);
+                }
+                self.pump(queue);
                 self.rebuild_panel(Tab::Contents);
                 return;
             }
         };
+        let outline = preparing.reads_the_outline();
         self.state.preparing = None;
-        self.state
-            .trace
-            .say(Topic::Launch, format_args!("outline and page tree read"));
+        if outline {
+            self.state
+                .trace
+                .say(Topic::Launch, format_args!("outline and page tree read"));
+        }
         let events: Vec<Event> = self.state.viewer.prepared(prepared).collect();
         let mut queue = VecDeque::new();
         for event in events {
             self.react(event, &mut queue);
         }
         self.pump(queue);
-        if self.state.documents.focused() == DOCUMENT {
+        if outline && self.state.documents.focused() == DOCUMENT {
             self.rebuild_panel(Tab::Contents);
         }
+        self.prepare_what_waits();
     }
 }

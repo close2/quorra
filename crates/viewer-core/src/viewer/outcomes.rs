@@ -745,6 +745,9 @@ impl Viewer {
             // §12.4.4.2 names this one: "the navigation request was for random access (such as by
             // clicking on a link)", which the clause treats as forward.
             self.arrive(id, true, Turn::Requested, events);
+        } else if outcome.pages_added && self.focused == Some(id) {
+            // The page is the one it was and is one of more, which the turn above says of itself.
+            self.announce_page(events);
         }
     }
 

@@ -91,6 +91,8 @@ mod revocation_tests;
 mod search_tests;
 mod shown;
 #[cfg(test)]
+mod signature_report_tests;
+#[cfg(test)]
 mod trusted_list_tests;
 #[cfg(test)]
 mod turn_tests;
@@ -1076,7 +1078,7 @@ impl Window {
             && (self.state.anticipated.is_some() || self.state.drawing_interval().is_some())
             && let Some(look) = self.state.read_look.as_ref()
         {
-            return vec![look.placed()];
+            return vec![look.placed(geometry)];
         }
         self.state.oversized.place(
             self.state.retained.fill(
@@ -1234,16 +1236,21 @@ impl Window {
             // The thread ended without an answer; the first use reads it instead.
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
+        let outline = preparing.reads_the_outline();
         self.state.preparing = None;
         let mut queue = VecDeque::new();
-        if let Some(prepared) = prepared {
-            let events: Vec<Event> = self.state.viewer.prepared(prepared).collect();
-            for event in events {
-                self.react(event, &mut queue);
-            }
+        let events: Vec<Event> = match prepared {
+            Some(prepared) => self.state.viewer.prepared(prepared).collect(),
+            None => self.state.viewer.report_in_place().collect(),
+        };
+        for event in events {
+            self.react(event, &mut queue);
         }
-        self.state.panels.owe(viewer_host::Tab::Contents);
+        if outline {
+            self.state.panels.owe(viewer_host::Tab::Contents);
+        }
         self.drain(queue);
+        self.prepare_what_waits();
     }
 
     /// A document that arrived under a name this window was holding out gets a tab of its own,
@@ -1765,6 +1772,7 @@ impl NativeWindow for Window {
     }
 
     fn prepare(&mut self) {
+        self.state.viewer.reports_beside(true);
         self.state.preparing = self
             .state
             .viewer

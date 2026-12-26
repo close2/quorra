@@ -83,8 +83,9 @@ impl ViewState {
         data: &crate::forms_data::FormsData,
     ) -> Imported {
         let table = widgets_by_field_name(document);
-        let mut held = crate::forms_data::Matching::new();
+        let mut held = crate::forms_data::Matching::of(document);
         let mut form = FormImport::new(&table, &mut held);
+        self.count_copies(document, &mut form);
         let mut outcome = Imported::default();
         let matched = form.match_file(data, &mut outcome);
         let mut named = NamedPageAppearances::default();
@@ -131,7 +132,7 @@ impl ViewState {
         let matched = form.taken(document, matched, outcome, |widget| {
             self.standing(document, widget)
         });
-        if matched.is_empty() {
+        if matched.is_empty() || !form.may_write(document, &matched, outcome) {
             return;
         }
         let changed: BTreeSet<ObjectId> = matched
@@ -166,7 +167,7 @@ impl ViewState {
                 widget,
                 form.siblings(widget),
                 import,
-                (appearances, outcome, awaiting),
+                (appearances, form.held(), outcome, awaiting),
             );
             self.import_options(document, widget, import.options.as_deref());
             let import = self.under_the_import(document, widget, import, earlier.get(&widget));
@@ -185,8 +186,9 @@ impl ViewState {
         widget: ObjectId,
         siblings: &[ObjectId],
         mut import: crate::forms_data::Import,
-        (appearances, outcome, awaiting): (
+        (appearances, held, outcome, awaiting): (
             &mut NamedPageAppearances<'a>,
+            &mut crate::forms_data::Matching,
             &mut Imported,
             &mut Vec<super::AwaitedPage>,
         ),
@@ -196,7 +198,13 @@ impl ViewState {
             .take()
             .map(|value| in_the_fields_terms(document, widget, siblings, value));
         import.value = held_to_max_len(document, widget, self.script_char_limit(widget), stated);
-        appearances.resolve(document, widget, &mut import, outcome, awaiting);
+        appearances.resolve(
+            (document, widget),
+            &mut import,
+            held.copies(),
+            outcome,
+            awaiting,
+        );
         import
     }
 

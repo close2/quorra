@@ -66,8 +66,8 @@ impl ViewState {
         }
         let named = crate::named_page::NamedPages::read(document);
         let tree = crate::page::Pages::new(document);
-        // What the pages several templates share copy of the first one's geometry, over them all.
-        let mut layered = crate::forms_data::Copies::new();
+        let mut weights: BTreeMap<ObjectId, WrittenAgain> = BTreeMap::new();
+        let mut layers = Layers::default();
         let mut appearances = NamedPageAppearances::default();
         for page in pages {
             // Table 251: one FDF page dictionary is one page, and its `/Templates` are "the named
@@ -96,12 +96,12 @@ impl ViewState {
                     });
                     continue;
                 }
-                let Some(id) = named.lookup(&reference.name) else {
-                    outcome.refused.push(format!(
-                        "this document names no page {}, in either §12.7.7 tree",
-                        reference.name
-                    ));
-                    continue;
+                let id = match self.admitted(document, &named, reference, &mut weights, form) {
+                    Ok(id) => id,
+                    Err(why) => {
+                        outcome.refused.push(why);
+                        continue;
+                    }
                 };
                 serving.push(id);
                 let values = if template.rename {
@@ -142,7 +142,8 @@ impl ViewState {
                 [] => None,
                 [one] => Some(AppendedPage::Named(*one)),
                 several => {
-                    layered_page(document, &tree, several, &mut layered).map(AppendedPage::Carried)
+                    layered_page(document, &tree, several, &mut layers, form.held().copies())
+                        .map(AppendedPage::Carried)
                 }
             };
             match added {
@@ -152,8 +153,8 @@ impl ViewState {
                 }
                 None if serving.len() > 1 => outcome.refused.push(format!(
                     "an FDF page's {} templates could not be read as one page: a part of a \
-                     template's /Contents did not decode, or a box of the first is past what \
-                     this reader copies",
+                     template's /Contents did not decode, or the page is past what this reader \
+                     copies",
                     serving.len()
                 )),
                 None => {}
@@ -161,68 +162,60 @@ impl ViewState {
         }
     }
 
+    /// The template of this document `reference` names, once what a save writes for one more page
+    /// of it is charged, or the sentence that says why no page is made of it.
+    fn admitted(
+        &self,
+        document: &Document,
+        named: &crate::named_page::NamedPages,
+        reference: &crate::named_page::Reference,
+        weights: &mut BTreeMap<ObjectId, WrittenAgain>,
+        form: &mut FormImport<'_>,
+    ) -> Result<ObjectId, String> {
+        let id = named.lookup(&reference.name).ok_or_else(|| {
+            format!(
+                "this document names no page {}, in either §12.7.7 tree",
+                reference.name
+            )
+        })?;
+        let weight = weights
+            .entry(id)
+            .or_insert_with(|| WrittenAgain::of(document, id));
+        let bytes = weight.with(&self.imported);
+        form.held()
+            .copies()
+            .write_bytes(document, bytes)
+            .ok_or_else(|| {
+                format!(
+                    "the page {} is not added: it and those before it would pass this reader's \
+                     allowance for what one import adds to the saved file",
+                    reference.name
+                )
+            })?;
+        form.copy(weight.annotations.iter().copied());
+        Ok(id)
+    }
+
+    /// Tells `form` how many of the pages added so far hold a copy of each widget.
+    pub(super) fn count_copies(&self, document: &Document, form: &mut FormImport<'_>) {
+        let mut lists: BTreeMap<ObjectId, Vec<ObjectId>> = BTreeMap::new();
+        for template in self.pages.served.iter().flatten() {
+            let listed = lists
+                .entry(template.page)
+                .or_insert_with(|| annotations_of(document, template.page));
+            form.copy(listed.iter().copied());
+        }
+    }
+
     /// The pages §12.7.8.3.3's imported templates have added, in the order they were added.
     ///
     /// Empty for every document until an import-data action names an FDF file with a `/Pages`
-    /// entry. A caller showing them puts them after the document's own, which is the only order
-    /// the clause's "add … to the document" leaves available: §12.7.8.3.3 states no position.
+    /// entry. A caller showing them puts them after the document's own, as [`Self::pages_of`]
+    /// answers them, which is the only order the clause's "add … to the document" leaves available:
+    /// §12.7.8.3.3 states no position.
     #[must_use]
     pub fn appended_pages(&self) -> &[AppendedPage] {
         &self.pages.appended
-    }
-
-    /// Page `offset` of [`Self::appended_pages`] as the interpreter draws it: §12.7.7's detached
-    /// page, marked as the appended page it is so that the values a renaming template stated for
-    /// that page's copies are the ones drawn (`Page::appended`, ADR 6205).
-    ///
-    /// Neither a template page of this document nor one a second file brought is in the page tree,
-    /// so both are read as a detached page and neither needs a `/Parent`. `document` is the one
-    /// this state's [`Self::supplement`] stands with. A page §12.7.7's `/Pages` tree names does have one, and takes
-    /// §7.7.3.4's four entries from it here as it does where it stands and where the save writes
-    /// it (ADR 9694).
-    #[must_use]
-    pub fn appended_page(
-        &self,
-        document: &Document,
-        pages: &crate::page::Pages<'_>,
-        offset: usize,
-    ) -> Option<crate::page::Page> {
-        let mut page = match self.pages.appended.get(offset)? {
-            AppendedPage::Named(id) => {
-                let mut dict = document.get(*id).as_dict()?.clone();
-                for (key, value) in crate::page_tree_edit::inheritance(document, &dict).taken {
-                    dict.insert(Name::new(key.as_bytes()), value);
-                }
-                let mut page = pages.detached(&dict);
-                // A page of a second file is itself the page added, and not one it is made of.
-                page.id = self.is_supplied(*id).then_some(*id);
-                page
-            }
-            AppendedPage::Carried(dict) => pages.detached(dict),
-        };
-        page.appended = Some(offset);
-        Some(page)
-    }
-
-    /// The page object `id` names, whether the page tree holds it or a second file brought it.
-    pub(super) fn page_named(
-        &self,
-        document: &Document,
-        pages: &crate::page::Pages<'_>,
-        id: ObjectId,
-    ) -> Option<crate::page::Page> {
-        if let Some(index) = pages.index_of(id) {
-            return pages.get(index);
-        }
-        // A template of this document is not the page it was added as, so its own identity names
-        // none of the pages added.
-        self.is_supplied(id).then_some(())?;
-        let offset = self
-            .pages
-            .appended
-            .iter()
-            .position(|page| *page == AppendedPage::Named(id))?;
-        self.appended_page(document, pages, offset)
     }
 
     /// The file §12.7.8's import is waiting for, or `None` where it is waiting for none.
@@ -290,7 +283,7 @@ impl ViewState {
         let document = before.as_ref().unwrap_or(document);
         let named = crate::named_page::NamedPages::read(source);
         let pages = crate::page::Pages::new(source);
-        let mut carried = CarriedPages::default();
+        let mut carried = CarriedPages::of(source);
         let tree = crate::page::Pages::new(document);
         let mut templates = Vec::new();
         for awaited in mine {
@@ -421,8 +414,9 @@ impl ViewState {
             return;
         }
         let widgets = widgets_by_field_name(document);
-        let mut held = crate::forms_data::Matching::new();
+        let mut held = crate::forms_data::Matching::of(document);
         let mut form = FormImport::new(&widgets, &mut held);
+        self.count_copies(document, &mut form);
         let mut appearances = NamedPageAppearances::default();
         let matched_before = outcome.widgets;
         let mut names = NamesOnPages::new();
@@ -538,12 +532,16 @@ impl ViewState {
         let mut matching = Imported::default();
         let matched = copies.match_list(fields, &mut matching);
         let matched = copies.taken(document, matched, &mut matching, |_| Standing::default());
+        let within = copies.may_write(document, &matched, &mut matching);
         outcome.refused.append(&mut matching.refused);
         for field in matching.unmatched {
             outcome.refused.push(format!(
                 "the template {name}'s Table 252 /Rename is true, so its /Fields describe the \
                  fields it brings, and it brings no field named {field}: not imported"
             ));
+        }
+        if !within {
+            return values;
         }
         for Taken { widget, import, .. } in matched {
             let mut awaiting = Vec::new();
@@ -552,7 +550,7 @@ impl ViewState {
                 widget,
                 copies.siblings(widget),
                 import,
-                (appearances, outcome, &mut awaiting),
+                (appearances, copies.held(), outcome, &mut awaiting),
             );
             if !awaiting.is_empty() {
                 outcome.refused.push(format!(
@@ -716,16 +714,15 @@ struct CarriedPages {
     forms: BTreeMap<ObjectId, Option<Object>>,
 }
 
-impl Default for CarriedPages {
-    fn default() -> Self {
+impl CarriedPages {
+    /// Nothing copied yet out of `source`.
+    fn of(source: &Document) -> Self {
         Self {
-            copies: crate::forms_data::Copies::new(),
+            copies: crate::forms_data::Copies::of(source),
             forms: BTreeMap::new(),
         }
     }
-}
 
-impl CarriedPages {
     /// Page `id` as the form an `/APRef` makes a widget's appearance of.
     fn form(
         &mut self,
@@ -742,7 +739,10 @@ impl CarriedPages {
                 let page = crate::named_page::page_under(pages, id, dict);
                 let content = supplied_content(source, &page, copies)?;
                 let form = crate::named_page::form_showing(&page, dict, content)?;
-                crate::forms_data::carried(source, &form, copies)
+                let form = crate::forms_data::carried(source, &form, copies)?;
+                // One object of the saved file, whichever widgets it is the appearance of.
+                copies.write(source, &form)?;
+                Some(form)
             })
             .clone()
     }
@@ -795,9 +795,9 @@ impl<'a> NamedPageAppearances<'a> {
     /// file is on `awaiting`, which is a question a host can still answer (ADR 1239).
     pub(super) fn resolve(
         &mut self,
-        document: &'a Document,
-        widget: ObjectId,
+        (document, widget): (&'a Document, ObjectId),
         import: &mut Import,
+        copies: &mut crate::forms_data::Copies,
         outcome: &mut Imported,
         awaiting: &mut Vec<AwaitedPage>,
     ) {
@@ -842,11 +842,21 @@ impl<'a> NamedPageAppearances<'a> {
             };
             let form = forms
                 .entry(id)
-                .or_insert_with(|| crate::named_page::page_as_form(document, pages, id))
+                .or_insert_with(|| {
+                    // Refused where the allowance is already cut.
+                    copies.hold(document, 0)?;
+                    let form = crate::named_page::page_as_form(document, pages, id)?;
+                    copies.hold(document, form.as_stream().map_or(0, |form| form.data.len()))?;
+                    // One object of the saved file, whichever widgets it is the appearance of.
+                    copies.write(document, &form)?;
+                    Some(form)
+                })
                 .clone();
             let Some(form) = form else {
                 outcome.refused.push(format!(
-                    "/APRef /{state}: the page {} is not a dictionary, or a part of its                      /Contents did not decode, so the appearance would be short of the marks the                      document states",
+                    "/APRef /{state}: the page {} is not a dictionary, or a part of its \
+                     /Contents did not decode, so the appearance would be short of the marks the \
+                     document states, or copying it would pass this reader's allowance",
                     reference.name
                 ));
                 unresolved.push((state, reference));
@@ -881,29 +891,15 @@ impl<'a> NamedPageAppearances<'a> {
 /// template's own content stream, decoded and joined; the page's own content does
 /// nothing but paint the forms, and its `/Annots` are the templates' own, which are objects of
 /// this document. `None` where a part of a template's `/Contents` did not decode (trap 5), or where
-/// the first one's geometry is past what `copies` still holds.
+/// the first one's geometry or the page a save writes is past what `copies` still holds.
 fn layered_page(
     document: &Document,
     pages: &crate::page::Pages<'_>,
     ids: &[ObjectId],
+    layers: &mut Layers,
     copies: &mut crate::forms_data::Copies,
 ) -> Option<Dictionary> {
     let name = |bytes: &[u8]| Name::new(bytes);
-    let rectangle = |edges: [f32; 4]| {
-        Object::Array(
-            edges
-                .iter()
-                .map(|edge| Object::Real(f64::from(*edge)))
-                .collect(),
-        )
-    };
-    let stream = |dict: Dictionary, data: Vec<u8>| {
-        Object::Stream(std::sync::Arc::new(pdf_syntax::Stream {
-            dict,
-            data: data.into(),
-            decryption_failed: false,
-        }))
-    };
     let mut forms = Dictionary::new();
     let mut painting = Vec::new();
     let mut annotations = Vec::new();
@@ -917,28 +913,13 @@ fn layered_page(
             // not a repair: a page not in the page tree is read as a detached page of this
             //   program's own, not a value the file states.
             .unwrap_or_else(|| pages.detached(dict));
-        let (content, issues) = page.content_with_report(document);
-        if !issues.is_empty() {
-            return None;
-        }
-        let mut form = Dictionary::new();
-        form.insert(name(b"Type"), Object::Name(name(b"XObject")));
-        form.insert(name(b"Subtype"), Object::Name(name(b"Form")));
-        form.insert(name(b"BBox"), rectangle(page.crop_box));
-        form.insert(
-            name(b"Resources"),
-            Object::Dictionary((*page.resources).clone()),
-        );
-        if let Some(group) = dict.get("Group") {
-            form.insert(name(b"Group"), group.clone());
-        }
-        form.insert(
-            name(b"Length"),
-            // not a repair: the length of content this program holds, not a value the file states.
-            Object::Integer(i64::try_from(content.len()).ok()?),
-        );
+        let form = layers
+            .0
+            .entry(*id)
+            .or_insert_with(|| layer(document, &page, dict, copies))
+            .clone()?;
         let key = format!("T{index}");
-        forms.insert(name(key.as_bytes()), stream(form, content));
+        forms.insert(name(key.as_bytes()), form);
         painting.extend_from_slice(format!("q /{key} Do Q\n").as_bytes());
         if let Some(listed) = crate::annotation::page_annots(document, dict).as_array() {
             annotations.extend(listed.iter().cloned());
@@ -968,11 +949,144 @@ fn layered_page(
         out.insert(name(b"Group"), group);
     }
     out.insert(name(b"Resources"), Object::Dictionary(resources));
+    let painted = painting.len();
     out.insert(name(b"Contents"), stream(contents, painting));
     if !annotations.is_empty() {
         out.insert(name(b"Annots"), Object::Array(annotations.into()));
     }
+    let bytes = crate::forms_data::written_beside_its_streams(&Object::Dictionary(out.clone()));
+    copies.write_bytes(document, bytes.saturating_add(painted))?;
     Some(out)
+}
+
+/// The templates of this document already made layers of a page, each once however many pages and
+/// however often one page draws it: `None` for one that cannot be read whole or is past the
+/// allowance.
+///
+/// Each layer is one object of memory and one of the saved file, and is charged as both as it is
+/// made: the content of a template is decoded, so an import may ask for far more of it than the
+/// file holds (ADR 10226).
+#[derive(Default)]
+struct Layers(BTreeMap<ObjectId, Option<Object>>);
+
+/// Template `page`, whose dictionary is `dict`, as the form one layer of a page draws.
+fn layer(
+    document: &Document,
+    page: &crate::page::Page,
+    dict: &Dictionary,
+    copies: &mut crate::forms_data::Copies,
+) -> Option<Object> {
+    let name = |bytes: &[u8]| Name::new(bytes);
+    let content = supplied_content(document, page, copies)?;
+    let mut form = Dictionary::new();
+    form.insert(name(b"Type"), Object::Name(name(b"XObject")));
+    form.insert(name(b"Subtype"), Object::Name(name(b"Form")));
+    form.insert(name(b"BBox"), rectangle(page.crop_box));
+    form.insert(
+        name(b"Resources"),
+        Object::Dictionary((*page.resources).clone()),
+    );
+    if let Some(group) = dict.get("Group") {
+        form.insert(name(b"Group"), group.clone());
+    }
+    form.insert(
+        name(b"Length"),
+        // not a repair: the length of content this program holds, not a value the file states.
+        Object::Integer(i64::try_from(content.len()).ok()?),
+    );
+    let form = stream(form, content);
+    copies.write(document, &form)?;
+    Some(form)
+}
+
+/// A rectangle as the array §7.9.5 writes it in.
+fn rectangle(edges: [f32; 4]) -> Object {
+    Object::Array(
+        edges
+            .iter()
+            .map(|edge| Object::Real(f64::from(*edge)))
+            .collect(),
+    )
+}
+
+/// `data` as a stream under `dict`.
+fn stream(dict: Dictionary, data: Vec<u8>) -> Object {
+    Object::Stream(std::sync::Arc::new(pdf_syntax::Stream {
+        dict,
+        data: data.into(),
+        decryption_failed: false,
+    }))
+}
+
+/// What a save writes for a template of this document each time it is added as a page: the page's
+/// dictionary with what it inherits, and copies of its annotations and of the fields above its
+/// widgets (ADR 6157). Its streams are the document's own, and are named rather than written again.
+struct WrittenAgain {
+    /// What the file states of them.
+    stated: usize,
+    /// The annotations copied, each once.
+    annotations: BTreeSet<ObjectId>,
+}
+
+impl WrittenAgain {
+    /// What the file states of template `id`.
+    fn of(document: &Document, id: ObjectId) -> Self {
+        use super::writing::template_widgets::{chain_of, is_widget};
+
+        let length = |object: &Object| pdf_syntax::write::written_length(object, usize::MAX);
+        let object = document.get(id);
+        let mut stated = length(&object);
+        let Some(page) = object.as_dict() else {
+            return Self {
+                stated,
+                annotations: BTreeSet::new(),
+            };
+        };
+        // §7.7.3.4's entries, which the save states on the page itself, since the page's new place
+        // in the tree is not its old one.
+        for (key, value) in crate::page_tree_edit::inheritance(document, page).taken {
+            stated = stated
+                .saturating_add(key.len())
+                .saturating_add(length(&value));
+        }
+        stated = stated.saturating_add(length(&crate::annotation::page_annots(document, page)));
+        let annotations: BTreeSet<ObjectId> = annotations_of(document, id).into_iter().collect();
+        let fields: BTreeSet<ObjectId> = annotations
+            .iter()
+            .filter(|annotation| is_widget(document, **annotation))
+            .flat_map(|widget| chain_of(document, *widget))
+            .collect();
+        for copied in annotations.union(&fields) {
+            stated = stated.saturating_add(length(&document.get(*copied)));
+        }
+        Self {
+            stated,
+            annotations,
+        }
+    }
+
+    /// The whole of it, with what `imported` states of the widgets by now: a save writes an
+    /// import's values first and copies the widgets with them.
+    fn with(&self, imported: &BTreeMap<ObjectId, Import>) -> usize {
+        self.annotations
+            .iter()
+            .filter_map(|annotation| imported.get(annotation))
+            .map(Import::written_length)
+            .fold(self.stated, usize::saturating_add)
+    }
+}
+
+/// The annotations the page `id` names, by reference.
+fn annotations_of(document: &Document, id: ObjectId) -> Vec<ObjectId> {
+    let object = document.get(id);
+    object.as_dict().map_or_default(|page| {
+        crate::annotation::page_annots(document, page)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Object::as_reference)
+            .collect()
+    })
 }
 
 /// The whole `/Contents` of a page of a supplied file, decoded and so held beside the file's own

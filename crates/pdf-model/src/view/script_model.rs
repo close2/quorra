@@ -306,6 +306,13 @@ pub struct DocumentState {
     /// [`MAX_BOOKMARKS`]: `None` where it was not read, because no script of the document has
     /// spelled `bookmarkRoot` and no outline item's script has run (ADR 1934).
     pub outline: Option<Vec<BookmarkState>>,
+    /// The name of every field there is, where fields a realm was told of may have gone since: a
+    /// realm keeps no field that is not among them (ADR 10229). `None` where none can have gone,
+    /// which is until an import's pages are taken back.
+    ///
+    /// Every name there is rather than the names gone, so that the list is as true told twice or
+    /// told to a new realm, which is what a runner does with this state once a worker is lost.
+    pub fields: Option<Vec<String>>,
 }
 
 /// One page as a document's realm holds it: what Adobe's `getPageLabel`, `getPageBox` and
@@ -1750,7 +1757,7 @@ impl ViewState {
                 state.info.push(InfoEntry { key, text, moment });
             }
         }
-        state.pages = page_states(document);
+        state.pages = page_states(document, &self.pages_of(document));
         for (index, page) in state.pages.iter_mut().enumerate() {
             page.words = self.words_of(index);
         }
@@ -1814,8 +1821,7 @@ impl ViewState {
 /// A page the tree lists and [`crate::page::Pages::get`] cannot build is told as the empty page
 /// with no label, so that the realm's page numbers stay the document's; such a page is already
 /// reported by everything that draws it.
-fn page_states(document: &Document) -> Vec<PageState> {
-    let pages = crate::page::Pages::new(document);
+fn page_states(document: &Document, pages: &crate::page::Pages<'_>) -> Vec<PageState> {
     let labels = crate::page_label::PageLabels::read(document);
     (0..pages.len().min(MAX_PAGES))
         .map(|index| {

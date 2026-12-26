@@ -133,6 +133,10 @@ impl Host {
             drawn.push_str(" — ");
             drawn.push_str(&spoken);
         }
+        if self.checking && self.stopped.is_none() {
+            drawn.push_str(" — ");
+            drawn.push_str(viewer_host::status::CHECKING_SIGNATURES);
+        }
         if let Some(shadings) = viewer_host::status::function_shadings(&self.function_refusals) {
             drawn.push_str(" — ");
             drawn.push_str(&shadings);

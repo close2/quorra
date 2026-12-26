@@ -253,6 +253,7 @@ pub fn serve() -> Result<(), std::io::Error> {
     output.flush()?;
 
     let mut viewer = Viewer::new(INITIAL_VIEWPORT.0, INITIAL_VIEWPORT.1, 1.0);
+    viewer.reports_beside(true);
     let mut rasterizer = CpuRasterizer::new().with_strips(limits.strips);
     // **How far a page has got, told to the host as it goes** (ADR 1811): every command is
     // performed under a figure that relays a reading every `RELAY_EVERY` operators as a notice the
@@ -451,8 +452,9 @@ fn answer(
                 Ok(query) => {
                     // The outline is what the thread is reading: waiting for it costs less than
                     // reading it a second time here, since that thread started first.
-                    if matches!(query.as_query(), viewer_core::Query::Outline) {
-                        preparing.wait(viewer);
+                    if matches!(query.as_query(), viewer_core::Query::Outline) && !preparing.report
+                    {
+                        let _ = preparing.wait(viewer);
                     }
                     let mut sent = std::mem::take(&mut marks.sent);
                     let encoded = protocol::encode_answer_after(
@@ -511,6 +513,11 @@ fn perform(
     (marks, preparing, turning): (&mut protocol::Marks, &mut Preparing, &mut Turning),
     command: Command,
 ) -> (u8, Vec<u8>) {
+    if matches!(command, Command::Presented)
+        || matches!(command, Command::Report) && viewer.report_waits()
+    {
+        preparing.finish_the_report(viewer);
+    }
     // What the preparation said since the last events frame goes first: it is about the page as
     // it stood before this command.
     let mut outgoing = std::mem::take(&mut preparing.owed);
@@ -885,6 +892,8 @@ struct Preparing {
     answer: Option<std::sync::mpsc::Receiver<viewer_core::Prepared>>,
     /// The thread reading, until another start finds it finished and joins it.
     running: Option<std::thread::JoinHandle<()>>,
+    /// Whether what is out makes a signed document's report and reads no outline.
+    report: bool,
     /// The running preparation's flag, raised when its answer is dropped (ADR 6805).
     stop: Option<viewer_core::PreparationStop>,
     /// Whether a start found the earlier thread still reading, so that the document then in front
@@ -931,6 +940,7 @@ impl Preparing {
         let Some(preparation) = viewer.preparation() else {
             return;
         };
+        self.report = preparation.makes_a_report();
         if self
             .running
             .as_ref()
@@ -1021,12 +1031,36 @@ impl Preparing {
         }
     }
 
-    /// Waits for the answer, for a question whose answer is what the thread is reading.
-    fn wait(&mut self, viewer: &mut Viewer) {
-        if let Some(answer) = self.answer.take()
-            && let Ok(prepared) = answer.recv()
-        {
-            self.owed.extend(viewer.prepared(prepared));
+    /// Waits for the answer, for a question whose answer is what the thread is reading: whether
+    /// there was one.
+    fn wait(&mut self, viewer: &mut Viewer) -> bool {
+        let Some(prepared) = self.answer.take().and_then(|answer| answer.recv().ok()) else {
+            return false;
+        };
+        self.owed.extend(viewer.prepared(prepared));
+        // It has answered, so what is left of it is its exit, and the next may start at once.
+        if let Some(ended) = self.running.take() {
+            let _ = ended.join();
+        }
+        true
+    }
+
+    /// Makes the report the person waits for, on the thread beside this one, and waits for it
+    /// (ADR 10232).
+    ///
+    /// **In the exchange after the one that asked**, since this process speaks only when it is spoken
+    /// to: the first has already told the host that the signatures are being checked, and every host
+    /// sends [`Command::Presented`] behind [`Command::Report`] (`viewer_host::report::owed`). Made in
+    /// place where there is no thread for it, or it ended without an answer.
+    fn finish_the_report(&mut self, viewer: &mut Viewer) {
+        while viewer.report_waits() {
+            if self.answer.is_none() {
+                self.start(viewer);
+            }
+            if !self.wait(viewer) {
+                self.owed.extend(viewer.report_in_place());
+                return;
+            }
         }
     }
 }

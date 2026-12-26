@@ -205,6 +205,92 @@ pub fn object(value: &Object, out: &mut Vec<u8>) -> Result<(), NonFinite> {
     Ok(())
 }
 
+/// What §7.6.3's ciphers add to one string or stream at most: the initialisation vector of the AES
+/// ones, and a whole block of padding.
+const CIPHER_ADDS: usize = 32;
+
+/// How many bytes a save writes for `value`: [`object`]'s, with what an encrypted file's cipher
+/// may add to each string and stream in it whether or not the file is encrypted.
+///
+/// For a caller that puts one value in many places and has to know what that comes to **before**
+/// it does. The bytes of a string or a stream are shared by every place that holds them and are
+/// written out in each, a string's twice over ([`object`] writes it in hexadecimal), so what a
+/// value costs in memory says nothing of what it costs in a file (ADR 10226).
+///
+/// The count stops once it is past `most`, and is then only known to be more: what it costs is the
+/// size of `value`, or `most`, and never the bytes of one long name for each place that names it.
+#[must_use]
+pub fn written_length(value: &Object, most: usize) -> usize {
+    let mut length = 0;
+    count(value, most, &mut length);
+    length
+}
+
+/// Adds [`written_length`] of `value` to `length`, stopping past `most`.
+fn count(value: &Object, most: usize, length: &mut usize) {
+    if *length > most {
+        return;
+    }
+    let mut add = |bytes: usize| *length = length.saturating_add(bytes);
+    match value {
+        Object::Null | Object::Boolean(true) => add(4),
+        Object::Boolean(false) => add(5),
+        Object::Integer(value) => add(value.to_string().len()),
+        // not a repair: a real with no spelling is refused by [`object`], which writes nothing.
+        Object::Real(value) => add(real_number(*value).map_or(0, |text| text.len())),
+        Object::String(bytes) => {
+            add(bytes
+                .len()
+                .saturating_add(CIPHER_ADDS)
+                .saturating_mul(2)
+                .saturating_add(2));
+        }
+        Object::Name(name) => count_name(name, most, length),
+        Object::Array(items) => {
+            add(items.len().saturating_add(2));
+            for item in items.iter() {
+                count(item, most, length);
+            }
+        }
+        Object::Dictionary(dict) => count_dictionary(dict, most, length),
+        Object::Stream(stream) => {
+            // The keywords with their line ends, and a `/Length` of the writer's own.
+            const AROUND: usize = b"\nstream\n\nendstream /Length ".len() + 20;
+            add(stream
+                .data
+                .len()
+                .saturating_add(CIPHER_ADDS)
+                .saturating_add(AROUND));
+            count_dictionary(&stream.dict, most, length);
+        }
+        Object::Reference(id) => {
+            add(format!("{} {} R", id.number, id.generation).len());
+        }
+    }
+}
+
+/// [`count`] for a dictionary, or a stream's.
+fn count_dictionary(dict: &Dictionary, most: usize, length: &mut usize) {
+    *length = length.saturating_add(b"<< >>".len());
+    for (key, value) in dict.iter() {
+        *length = length.saturating_add(2);
+        count_name(key, most, length);
+        count(value, most, length);
+    }
+}
+
+/// [`count`] for a name, which is read through only where its own bytes still fit.
+fn count_name(name: &Name, most: usize, length: &mut usize) {
+    let least = name.as_bytes().len().saturating_add(1);
+    if length.saturating_add(least) > most {
+        *length = length.saturating_add(least);
+        return;
+    }
+    *length = length
+        .saturating_add(name.escaped().len())
+        .saturating_add(1);
+}
+
 /// §7.3.7's dictionary: `<<` key value … `>>`.
 fn dictionary(dict: &Dictionary, out: &mut Vec<u8>) -> Result<(), NonFinite> {
     out.extend_from_slice(b"<<");

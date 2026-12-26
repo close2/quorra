@@ -418,12 +418,18 @@ pub(in crate::view) fn partial_name(document: &Document, id: ObjectId) -> Option
 
 /// Whether `id` is a widget annotation.
 pub(in crate::view) fn is_widget(document: &Document, id: ObjectId) -> bool {
-    document.get(id).as_dict().is_some_and(|dict| {
-        document
-            .get_key(dict, "Subtype")
-            .as_name()
-            .is_some_and(|subtype| subtype.as_bytes() == b"Widget")
-    })
+    let object = document.get(id);
+    object
+        .as_dict()
+        .is_some_and(|dict| is_a_widget(document, dict))
+}
+
+/// Whether `dict` is a widget annotation's.
+pub(in crate::view) fn is_a_widget(document: &Document, dict: &Dictionary) -> bool {
+    document
+        .get_key(dict, "Subtype")
+        .as_name()
+        .is_some_and(|subtype| subtype.as_bytes() == b"Widget")
 }
 
 /// What an object says now, as the save has it.

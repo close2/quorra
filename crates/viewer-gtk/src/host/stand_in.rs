@@ -60,7 +60,7 @@ impl Host {
                     && (self.state.anticipated.is_some()
                         || self.state.drawing_interval().is_some()) =>
             {
-                vec![look.placed()]
+                vec![look.placed(geometry)]
             }
             // A page zoomed past its window shown over them from what that drew (ADRs 1892,
             // 1930).

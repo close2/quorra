@@ -1217,6 +1217,14 @@ impl App {
         // placed page tree, which the open no longer reads, on a thread of their own while
         // this one draws. Taken before `receive`, so that the panel's lists do not ask for
         // the outline on this thread first.
+        self.prepare();
+        self.receive(events);
+    }
+
+    /// Starts the thread that reads what page one does not need, or makes a signed document's report
+    /// where a person waits for it (ADR 10232).
+    pub(super) fn prepare(&mut self) {
+        self.viewer.reports_beside(true);
         self.preparing = self.viewer.preparation().map(|preparation| {
             let waker = self.waker.clone();
             viewer_host::Preparing::start(preparation, move || {
@@ -1225,7 +1233,6 @@ impl App {
                 }
             })
         });
-        self.receive(events);
     }
 
     /// The opening thread ended in a panic, whose own words the panic hook has already put on the

@@ -76,7 +76,7 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&id) else {
             return;
         };
-        let pages = pdf_model::Pages::new(&open.document);
+        let pages = open.pages();
         let current = super::geometry::annotations_on(open, &pages, open.page_index);
         let visible: Vec<pdf_syntax::ObjectId> = open
             .visible
@@ -246,7 +246,7 @@ impl Viewer {
                         .get("P")
                         .and_then(pdf_syntax::Object::as_reference)
                 })
-                .and_then(|page| open.page_indices().get(&page).copied());
+                .and_then(|page| open.index_of(page));
             if let Some(page) = page
                 && page != open.page_index
             {

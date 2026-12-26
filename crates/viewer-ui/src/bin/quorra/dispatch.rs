@@ -338,27 +338,39 @@ impl App {
             return;
         };
         let prepared = match preparing.try_take() {
-            Ok(prepared) => prepared,
+            Ok(prepared) => Some(prepared),
             Err(std::sync::mpsc::TryRecvError::Empty) => return,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                // The thread ended without an answer; the first use reads it instead.
-                self.preparing = None;
-                return;
-            }
+            // The thread ended without an answer; the first use reads it instead, and a report a
+            // person waits for is made here.
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
+        let outline = prepared.is_some() && preparing.reads_the_outline();
         self.preparing = None;
-        let events: Vec<Event> = self.viewer.prepared(prepared).collect();
+        let events: Vec<Event> = match prepared {
+            Some(prepared) => self.viewer.prepared(prepared).collect(),
+            None => self.viewer.report_in_place().collect(),
+        };
         let mut queue = VecDeque::new();
         for event in events {
             self.react(event, &mut queue);
         }
         self.pump(queue);
         // The other lists were taken when the document opened; only the outline waited.
-        if self.documents.focused() == crate::DOCUMENT
+        if outline
+            && self.documents.focused() == crate::DOCUMENT
             && let Answer::Outline(outline) = self.viewer.query(Query::Outline)
         {
             self.outline = outline;
             self.say_what_the_panel_holds();
+        }
+        self.prepare_what_waits();
+    }
+
+    /// Starts the thread for a report a person waits for, where the window has none out
+    /// (ADR 10232).
+    fn prepare_what_waits(&mut self) {
+        if self.preparing.is_none() && self.viewer.wants_a_preparation() {
+            self.prepare();
         }
     }
 
@@ -450,6 +462,7 @@ impl App {
             } else {
                 self.viewer.handle(command).collect()
             };
+            self.prepare_what_waits();
             if let Some(described) = described {
                 self.trace.say(
                     topic,
@@ -1280,13 +1293,11 @@ answers in two places"
                     println!("note: this document has unsaved changes");
                 }
             }
-            Event::Reported { page, notes, .. } => {
+            Event::Reported { notes, .. } => {
                 for note in &notes {
                     println!("note: {}", crate::said(note));
                 }
-                if page.is_some() {
-                    self.retitle();
-                }
+                self.retitle();
             }
             Event::Refused { notes, .. } => Self::say_refused(&notes),
             // The other two of `CLAUDE.md`'s four levels (ADR 0814). *Warn* is a sentence after an

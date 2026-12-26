@@ -74,7 +74,10 @@ impl Host {
     ///
     /// The thread holds a handle to the immutable file and nothing of the core's. Its answer is
     /// looked for on the drawing timer, which [`Host::drawing_wait`] keeps running until it lands.
+    ///
+    /// Or a signed document's report, where a person waits for it (ADR 10232).
     pub(super) fn prepare(&mut self) {
+        self.state.viewer.reports_beside(true);
         self.state.preparing = self
             .state
             .viewer
@@ -96,18 +99,23 @@ impl Host {
             // The thread ended without an answer; the first use reads it instead.
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
+        let outline = preparing.reads_the_outline();
         self.state.preparing = None;
         let mut queue = VecDeque::new();
-        if let Some(prepared) = prepared {
-            self.state
-                .trace
-                .say(Topic::Launch, format_args!("outline and page tree read"));
-            let events: Vec<Event> = self.state.viewer.prepared(prepared).collect();
-            for event in events {
-                self.react(event, &mut queue);
+        let events: Vec<Event> = if let Some(prepared) = prepared {
+            if outline {
+                self.state
+                    .trace
+                    .say(Topic::Launch, format_args!("outline and page tree read"));
             }
+            self.state.viewer.prepared(prepared).collect()
+        } else {
+            self.state.viewer.report_in_place().collect()
+        };
+        for event in events {
+            self.react(event, &mut queue);
         }
-        if self.state.documents.focused() == DOCUMENT {
+        if outline && self.state.documents.focused() == DOCUMENT {
             let rows = flatten(&self.panel_of(Tab::Contents));
             if let Some(tree) = self.trees.get_mut(Tab::Contents.index()) {
                 *tree = rows;
@@ -115,5 +123,6 @@ impl Host {
             }
         }
         self.drain(queue);
+        self.prepare_what_waits();
     }
 }

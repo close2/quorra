@@ -190,6 +190,9 @@ pub const MAX_MATCHED_BYTES: u64 = 4 * MAX_TEXT_BYTES;
 /// copy is charged before it is made. [`MAX_MATCHED_BYTES`]'s figure, for the same kind of
 /// product: past two and a half million elements, where an artwork's resources or an ink stroke
 /// states thousands. A choice of this program's, not a figure the standard states.
+///
+/// It is also what a save may write for those copies beyond the length of the file they came out of
+/// ([`Copied`]).
 const MAX_COPIED_BYTES: u64 = MAX_MATCHED_BYTES;
 
 /// Most FDF files read out of Table 246's `/EmbeddedFDFs`, counted over the whole nesting.
@@ -923,7 +926,7 @@ impl FormsData {
     /// [`FormsDataError::NotFormsData`] where that dictionary has no `/FDF` — which is how a PDF
     /// handed to this function identifies itself as one.
     pub fn read(document: &Document) -> Result<Self, FormsDataError> {
-        Self::read_within(document, &mut Budget::new(), 0)
+        Self::read_within(document, &mut Budget::of(document), 0)
     }
 
     /// The same, under the budget Table 246's `/EmbeddedFDFs` nesting is read within.
@@ -1127,8 +1130,8 @@ struct Budget {
     entries: Counted,
     /// Bytes of names and options decoded.
     text: Counted,
-    /// Bytes held by the values copied out of the files.
-    copies: Counted,
+    /// What the values copied out of the files hold, and what a save writes for them.
+    copies: Copied,
     /// Table 251 pages read.
     pages: Counted,
     /// Table 252 templates read.
@@ -1136,8 +1139,8 @@ struct Budget {
 }
 
 impl Budget {
-    /// A whole nesting's allowance, as the `MAX_` figures above state it.
-    const fn new() -> Self {
+    /// The allowance of `document` and its whole nesting, as the `MAX_` figures above state it.
+    fn of(document: &Document) -> Self {
         Self {
             files: Allowance::new(&repair::FDF_EMBEDDED_FILES, MAX_EMBEDDED_FILES),
             bytes: Allowance::new(&repair::FDF_EMBEDDED_BYTES, MAX_EMBEDDED_BYTES),
@@ -1146,7 +1149,7 @@ impl Budget {
             fields: Counted::new(&repair::FDF_FIELDS, MAX_FIELDS as u64),
             entries: Counted::new(&repair::FDF_FIELD_TREE_ENTRIES, MAX_FIELD_TREE_ENTRIES),
             text: Counted::new(&repair::FDF_TEXT_BYTES, MAX_TEXT_BYTES),
-            copies: Counted::new(&repair::FDF_COPIED_BYTES, MAX_COPIED_BYTES),
+            copies: Copied::of(document),
             pages: Counted::new(&repair::FDF_PAGES, MAX_PAGES),
             templates: Counted::new(&repair::FDF_TEMPLATES, MAX_TEMPLATES),
         }
@@ -1189,6 +1192,7 @@ fn decoded_within_what_is_left(
 /// One of a [`Budget`]'s allowances that a reading stops at: its first refusal is recorded on the
 /// file's channel and named on `owed` (trap 5), and every charge after it is refused, so a cut is
 /// said once and what follows it is not read piecemeal.
+#[derive(Debug)]
 struct Counted {
     /// What is left.
     allowance: Allowance,
@@ -1225,6 +1229,80 @@ impl Counted {
                 false
             }
         }
+    }
+}
+
+/// What the values copied out of one file may come to, in the two places they come to anything: in
+/// memory, and in the file a save writes.
+///
+/// **They are two counts because what is shared in memory is not shared in a file** (ADR 10226). A
+/// string, a name and a stream's data are held once however many copies there are, and are written
+/// out in each; so an array naming one string of a mebibyte ten thousand times holds the places
+/// and is written as twenty gigabytes. The first count is charged before an element is copied, the
+/// second when the copy is whole and before anything takes it, so a save is never asked to write
+/// what the import did not admit: past it the import refuses the entry by name, and nobody's work
+/// is in a file that cannot be written.
+///
+/// What may be written is the length of the file and [`MAX_COPIED_BYTES`] beside it. A file whose
+/// values are each used once therefore always fits, whatever its images weigh, and what is left is
+/// for what it uses more often.
+///
+/// One cut stops both: what follows it is refused without being read.
+#[derive(Debug)]
+struct Copied {
+    /// What the copies hold.
+    held: Counted,
+    /// What a save writes for them.
+    written: Counted,
+}
+
+impl Copied {
+    /// What may be copied out of `document`.
+    fn of(document: &Document) -> Self {
+        // not a repair: a length past `u64` does not exist on any target this builds for.
+        let length = u64::try_from(document.bytes().len()).unwrap_or(u64::MAX);
+        Self {
+            held: Counted::new(&repair::FDF_COPIED_BYTES, MAX_COPIED_BYTES),
+            written: Counted::new(
+                &repair::FDF_COPIED_BYTES,
+                MAX_COPIED_BYTES.saturating_add(length),
+            ),
+        }
+    }
+
+    /// Whether a charge of either count has been refused.
+    const fn is_cut(&self) -> bool {
+        self.held.cut || self.written.cut
+    }
+
+    /// Charges `bytes` about to be held.
+    fn hold(
+        &mut self,
+        bytes: u64,
+        at: Site,
+        document: &Document,
+        owed: &mut Vec<&'static str>,
+    ) -> bool {
+        !self.is_cut() && self.held.charge(bytes, at, document, owed)
+    }
+
+    /// The most a value may take in the saved file and still be admitted.
+    fn left_to_write(&self) -> usize {
+        // not a repair: a figure past what this machine can address bounds nothing it could hold.
+        usize::try_from(self.written.allowance.remaining()).unwrap_or(usize::MAX)
+    }
+
+    /// Charges `bytes` a save will write.
+    fn write(
+        &mut self,
+        bytes: usize,
+        at: Site,
+        document: &Document,
+        owed: &mut Vec<&'static str>,
+    ) -> bool {
+        // not a repair: a length past `u64` is priced at the most a price can be, and refused.
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        !self.is_cut() && self.written.charge(bytes, at, document, owed)
     }
 }
 
@@ -1404,8 +1482,8 @@ struct Carried<'a> {
     references: usize,
     /// How many more bytes of stream data may be brought across.
     bytes: usize,
-    /// What the copies of the whole file may hold, which every element of this one is charged to.
-    held: &'a mut Counted,
+    /// What the copies of the whole file may come to, which every element of this one is charged to.
+    held: &'a mut Copied,
     /// Where a cut of that allowance is named.
     owed: &'a mut Vec<&'static str>,
     /// What states the entry.
@@ -1415,7 +1493,7 @@ struct Carried<'a> {
 impl<'a> Carried<'a> {
     /// One entry's allowance, as [`MAX_CARRIED_REFERENCES`] and [`MAX_CARRIED_BYTES`] state it,
     /// over what is left of `held`.
-    const fn new(held: &'a mut Counted, owed: &'a mut Vec<&'static str>, at: Site) -> Self {
+    const fn new(held: &'a mut Copied, owed: &'a mut Vec<&'static str>, at: Site) -> Self {
         Self {
             references: MAX_CARRIED_REFERENCES,
             bytes: MAX_CARRIED_BYTES,
@@ -1437,25 +1515,38 @@ impl<'a> Carried<'a> {
         // refuses; no value of the file is substituted.
         let bytes = u64::try_from(count.saturating_mul(each)).unwrap_or(u64::MAX);
         self.held
-            .charge(bytes, self.at, document, self.owed)
+            .hold(bytes, self.at, document, self.owed)
+            .then_some(())
+    }
+
+    /// Charges what a save writes for `copy`, whole, before anything takes it; `None` where the
+    /// file's copies may not come to that much.
+    fn write(&mut self, document: &Document, copy: &Object) -> Option<()> {
+        let bytes = pdf_syntax::write::written_length(copy, self.held.left_to_write());
+        self.held
+            .write(bytes, self.at, document, self.owed)
             .then_some(())
     }
 }
 
-/// What the pages of one supplied file (Table 253's `/F`) may hold once copied: the allowance
-/// [`carried`] charges, over every page one supply brings across (ADR 9862).
+/// What the pages of one supplied file (Table 253's `/F`) may come to once copied: the allowance
+/// [`carried`] charges, over every page one supply brings across (ADRs 9862 and 10226).
+///
+/// The pages an import makes of this document's own templates are charged to one as well, for what
+/// a save writes of them again.
+#[derive(Debug)]
 pub(crate) struct Copies {
     /// What is left of it.
-    held: Counted,
+    copied: Copied,
     /// The cut's own sentence, once. Each refused page is named by the caller, which knows it.
     owed: Vec<&'static str>,
 }
 
 impl Copies {
-    /// A whole supply's allowance.
-    pub(crate) const fn new() -> Self {
+    /// The whole allowance of a supply out of `source`.
+    pub(crate) fn of(source: &Document) -> Self {
         Self {
-            held: Counted::new(&repair::FDF_COPIED_BYTES, MAX_COPIED_BYTES),
+            copied: Copied::of(source),
             owed: Vec::new(),
         }
     }
@@ -1463,7 +1554,20 @@ impl Copies {
     /// Charges `bytes` a caller holds beside its copies, decoded page content; `None` where they
     /// are past the allowance.
     pub(crate) fn hold(&mut self, document: &Document, bytes: usize) -> Option<()> {
-        Carried::new(&mut self.held, &mut self.owed, Site::WholeFile).hold(document, bytes, 1)
+        Carried::new(&mut self.copied, &mut self.owed, Site::WholeFile).hold(document, bytes, 1)
+    }
+
+    /// Charges what a save writes for `object` where the caller puts it, once for each place;
+    /// `None` where it is past the allowance, and then nothing may take the object.
+    pub(crate) fn write(&mut self, document: &Document, object: &Object) -> Option<()> {
+        Carried::new(&mut self.copied, &mut self.owed, Site::WholeFile).write(document, object)
+    }
+
+    /// Charges `bytes` a save writes, which the caller has counted.
+    pub(crate) fn write_bytes(&mut self, document: &Document, bytes: usize) -> Option<()> {
+        self.copied
+            .write(bytes, Site::WholeFile, document, &mut self.owed)
+            .then_some(())
     }
 }
 
@@ -1485,8 +1589,9 @@ impl Copies {
 ///
 /// **Every element is charged before it is copied**, to one allowance of the whole file: an object
 /// two fields name is copied twice, so what a file may ask for is a product of its fields and its
-/// values, and no bound on one entry bounds it (ADR 9862). What is shared is not charged: a
-/// string's, a name's and a stream's own bytes.
+/// values, and no bound on one entry bounds it (ADR 9862). A string's, a name's and a stream's own
+/// bytes are shared and cost no memory, but a save writes them in every place, so who takes the
+/// whole copy charges that first ([`Carried::write`], ADR 10226).
 ///
 /// `None` where the copy would exceed [`Carried::new`]'s allowance or [`MAX_CARRY_DEPTH`], which
 /// is a refusal of the **whole** entry rather than half of it: half an appearance is a button
@@ -1549,9 +1654,11 @@ fn carry(
 /// this function names nothing of it. The references and stream bytes are [`Carried::new`]'s whole
 /// allowance, because the unit that doc comment names is *one entry that crosses* — one
 /// push-button's artwork, or one template page — and refusing one while carrying the next is the
-/// honest answer (ADR 1239). What the copies hold is the supply's, `copies`.
+/// honest answer (ADR 1239). What the copies hold is the supply's, `copies`; what a save writes for
+/// them is charged by the caller, who knows how often the value is put somewhere
+/// ([`Copies::write`]).
 pub(crate) fn carried(document: &Document, value: &Object, copies: &mut Copies) -> Option<Object> {
-    let mut budget = Carried::new(&mut copies.held, &mut copies.owed, Site::WholeFile);
+    let mut budget = Carried::new(&mut copies.copied, &mut copies.owed, Site::WholeFile);
     carry(document, value, &mut budget, 0)
 }
 
@@ -1808,7 +1915,7 @@ fn read_field(
                 }
             }
         }
-        if !references.is_null() && reading.budget.copies.cut {
+        if !references.is_null() && reading.budget.copies.is_cut() {
             push_once(
                 &mut owed,
                 "/APRef: a page's name past what this reader copies out of an FDF file",
@@ -1854,14 +1961,18 @@ fn rich_value(
     if stated.is_null() {
         return None;
     }
-    if reading.budget.copies.cut {
+    if reading.budget.copies.is_cut() {
         owed.push(PAST);
         return None;
     }
     let text = match &stated {
         Object::String(bytes) => copied_text(reading, bytes, at),
         Object::Stream(stream) => {
-            match decoded_within_what_is_left(document, stream, &reading.budget.copies.allowance) {
+            match decoded_within_what_is_left(
+                document,
+                stream,
+                &reading.budget.copies.held.allowance,
+            ) {
                 Within::Decoded(bytes) => copied_text(reading, &bytes, at),
                 Within::Past(length) => {
                     // Refused, and the cut recorded with the figure that passed.
@@ -1920,10 +2031,13 @@ fn page_reference(
 /// an entry of the target document with. A reference left in an array would name whatever object
 /// has that number there.
 ///
-/// `None` where the copy is past what [`carry`] admits.
+/// `None` where the copy is past what [`carry`] admits, or what a save may write for it.
 fn own_value(reading: &mut Reading<'_>, stated: &Object, at: Site) -> Option<Object> {
     let document = reading.document;
-    carry(document, stated, &mut Carried::of(reading, at), 0)
+    let mut budget = Carried::of(reading, at);
+    let own = carry(document, stated, &mut budget, 0)?;
+    budget.write(document, &own)?;
+    Some(own)
 }
 
 /// Table 249's `/IF`, holding Table 250's four entries as values of their own ([`own_value`]).
@@ -2113,7 +2227,7 @@ fn read_template(reading: &mut Reading<'_>, item: &Object) -> Option<FdfTemplate
 fn read_annotations(
     document: &Document,
     entry: &Object,
-    copies: &mut Counted,
+    copies: &mut Copied,
     owed: &mut Vec<&'static str>,
 ) -> Vec<FdfAnnotation> {
     let resolved = document.resolve(entry);
@@ -2190,7 +2304,7 @@ fn read_annotation(
     document: &Document,
     stated: &Dictionary,
     at: Site,
-    copies: &mut Counted,
+    copies: &mut Copied,
     owed: &mut Vec<&'static str>,
 ) -> FdfAnnotation {
     let mut left_out = vec!["Popup", "Parent"];
@@ -2204,6 +2318,12 @@ fn read_annotation(
             owed.push(why);
         }
     }
+    let mut budget = Carried::new(copies, owed, at);
+    let dictionary = carry_dictionary(document, stated, &left_out, &mut budget, 0).filter(|copy| {
+        budget
+            .write(document, &Object::Dictionary(copy.clone()))
+            .is_some()
+    });
     FdfAnnotation {
         // not a repair: a `/Page` absent, of another type or negative names no page, and
         // `FormsData::read` names every such annotation in `owed` (Table 254).
@@ -2214,13 +2334,7 @@ fn read_annotation(
             .get_key(stated, "Subtype")
             .as_name()
             .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned()),
-        dictionary: carry_dictionary(
-            document,
-            stated,
-            &left_out,
-            &mut Carried::new(copies, owed, at),
-            0,
-        ),
+        dictionary,
         popup: None,
         parent: None,
     }
@@ -2306,7 +2420,51 @@ pub(crate) struct Above {
     pub(crate) flags: usize,
 }
 
+/// `value` as a save writes it where it stands: a stream in it is an object of its own
+/// (§7.3.8.1), which its place names.
+fn beside_its_streams(value: &Object) -> Object {
+    match value {
+        Object::Stream(_) => Object::Reference(ObjectId::new(u32::MAX, 0)),
+        Object::Array(items) => Object::Array(items.iter().map(beside_its_streams).collect()),
+        Object::Dictionary(dict) => {
+            let mut out = Dictionary::new();
+            for (key, value) in dict.iter() {
+                out.insert(key.clone(), beside_its_streams(value));
+            }
+            Object::Dictionary(out)
+        }
+        other => other.clone(),
+    }
+}
+
+/// How many bytes a save writes for `value` where it stands, its streams apart.
+pub(crate) fn written_beside_its_streams(value: &Object) -> usize {
+    pdf_syntax::write::written_length(&beside_its_streams(value), usize::MAX)
+}
+
 impl Import {
+    /// How many bytes a save writes for this import in **each** widget that takes it: the value,
+    /// which the widget's appearance shows even where one field keeps it for all of them, the
+    /// options, and the appearance dictionary. The streams of the appearance are written once,
+    /// however many widgets show them, and were counted as they were read.
+    pub(crate) fn written_length(&self) -> usize {
+        let text = |text: &String| {
+            written_beside_its_streams(&Object::String(
+                pdf_syntax::text_string::encode_text_string(text).into(),
+            ))
+        };
+        let value = self.value.as_ref().map_or(0, written_beside_its_streams);
+        let rich = self.rich_value.as_ref().map_or(0, text);
+        let options = self.options.iter().flatten().map(text);
+        let appearance = self.appearance.as_ref().map_or(0, |appearance| {
+            written_beside_its_streams(&Object::Dictionary(appearance.clone()))
+        });
+        options.fold(
+            value.saturating_add(rich).saturating_add(appearance),
+            usize::saturating_add,
+        )
+    }
+
     /// What `field` states, for a widget of the field it names.
     fn of(field: &FdfField) -> Self {
         Self {
@@ -2423,22 +2581,25 @@ pub struct Matching {
     /// Whether a list has been refused. No list after it is matched: pricing one costs a step for
     /// each widget it reaches, and an import that lost some of its fields has said so.
     cut: bool,
-}
-
-impl Default for Matching {
-    fn default() -> Self {
-        Self::new()
-    }
+    /// What a save may write for the import: its values in every widget and every copy of one, and
+    /// the pages it adds (ADR 10226).
+    copies: Copies,
 }
 
 impl Matching {
-    /// A whole import's allowance.
+    /// The whole allowance of an import into `target`.
     #[must_use]
-    pub const fn new() -> Self {
+    pub fn of(target: &Document) -> Self {
         Self {
             held: Allowance::new(&repair::FDF_MATCHED_BYTES, MAX_MATCHED_BYTES),
             cut: false,
+            copies: Copies::of(target),
         }
+    }
+
+    /// What a save may still write for the import.
+    pub(crate) const fn copies(&mut self) -> &mut Copies {
+        &mut self.copies
     }
 
     /// Whether a list of fields has been refused, so that none after it is matched.
@@ -3225,7 +3386,7 @@ mod tests {
             unmatched,
             refused,
             cut,
-        } = match_to_document(&data, &widgets, &mut Matching::new());
+        } = match_to_document(&data, &widgets, &mut Matching::of(&document));
         assert!(unmatched.is_empty(), "{unmatched:?}");
         assert!(refused.is_empty(), "{refused:?}");
         assert!(cut.is_none(), "{cut:?}");
@@ -3345,7 +3506,7 @@ mod tests {
         let widgets: crate::view::FieldTable = [("logo".to_owned(), vec![ObjectId::new(7, 0)])]
             .into_iter()
             .collect();
-        let matched = match_to_document(&data, &widgets, &mut Matching::new()).pairs;
+        let matched = match_to_document(&data, &widgets, &mut Matching::of(&document)).pairs;
         assert_eq!(
             matched[0]
                 .1

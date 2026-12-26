@@ -82,7 +82,7 @@ impl Host {
             && (self.state.anticipated.is_some() || self.state.drawing_interval().is_some())
             && let Some(look) = self.state.read_look.as_ref()
         {
-            return vec![look.placed()];
+            return vec![look.placed(geometry)];
         }
         // And a page with no frame at all shown from its retained picture (ADR 1866), with a page
         // zoomed past its window shown over it from what that drew (ADRs 1892, 1930).

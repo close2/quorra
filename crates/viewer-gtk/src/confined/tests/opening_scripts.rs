@@ -130,6 +130,13 @@ fn the_signatures_report_is_said_once() {
     });
     settled(&window);
     assert_eq!(verified(&window.borrow()), 1);
+    // Until then nothing was known of them, which was said first and is no longer in the title
+    // (ADR 10232).
+    assert_eq!(
+        window.borrow().reported.first().map(String::as_str),
+        Some(viewer_core::SIGNATURES_BEING_CHECKED)
+    );
+    assert!(!window.borrow().checking);
     let killed = |window: &Rc<RefCell<ConfinedWindow>>| {
         super::losing::kill_the_worker_with(window, viewer_core::Command::Copy);
     };

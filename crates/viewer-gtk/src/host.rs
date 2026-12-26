@@ -61,9 +61,13 @@ mod archive_in_the_worker;
 mod archiving;
 pub(crate) use archiving::archive_choice;
 #[cfg(test)]
+mod choice_rows_tests;
+#[cfg(test)]
 mod chrome_tests;
 mod commands;
 mod drawing;
+#[cfg(test)]
+mod early_zoom_tests;
 mod observation;
 #[cfg(test)]
 mod opening_panel_tests;
@@ -71,6 +75,8 @@ mod opening_panel_tests;
 mod print_losses_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod signature_report_tests;
 #[cfg(test)]
 mod turned_controls_tests;
 /// The check a test makes before it spawns another package's worker program (trap 10, ADR 4750).

@@ -174,7 +174,7 @@ impl ViewState {
                 applied.values = true;
             }
             ScriptEdit::GoTo { page } => {
-                let pages = crate::page::Pages::new(document).len();
+                let pages = self.pages_of(document).len();
                 match usize::try_from(*page) {
                     Ok(page) if page < pages => self.scripting.page = Some(page),
                     _ => self.report(format!(
@@ -245,7 +245,7 @@ impl ViewState {
     /// its own kind, so the last zoom a script asked for is the one that stands.
     fn ask_view(&mut self, document: &Document, change: ViewChange) {
         if let ViewChange::Scroll { page, .. } | ViewChange::Destination { page, .. } = change {
-            let pages = crate::page::Pages::new(document).len();
+            let pages = self.pages_of(document).len();
             if usize::try_from(page).map_or(true, |page| page >= pages) {
                 self.report(format!(
                     "a script asked for a view of page {}, and this document has {pages}, so the \
@@ -325,7 +325,7 @@ impl ViewState {
     /// [`ViewChange::Destination`], so the host shows the place as it shows a link's (ADR 1751).
     fn go_to_named(&mut self, document: &Document, name: &str) {
         let key = Object::String(name.as_bytes().to_vec().into());
-        let pages = crate::page::Pages::new(document);
+        let pages = self.pages_of(document);
         let Some(destination) = crate::destination::Destination::read(document, &key) else {
             self.report(format!(
                 "a script asked for the named destination {name:?}, which this document does not \

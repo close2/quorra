@@ -148,15 +148,15 @@ how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/pointer.rs	7
 how-a-form-field-is-filled.md	Stage 3	crates/viewer-core/src/viewer/signed_revision.rs	a8873a390e25a3f6
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/aform/mod.rs	7ee949d1eaadc39a
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/aform/site.rs	0e17a7b23b08a1a2
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/fields.rs	973fbae16a923334
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts.rs	31ce37d31b790a74
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/fields.rs	ff1cbb87c01636a1
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts.rs	c44c846b0a869d03
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/calculation.rs	cd178d59fdca9289
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/commit.rs	93477aefff6702e5
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-model/src/view/scripts/keystroke.rs	fb9ced20dc7c64ec
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-script-worker/src/client.rs	e6043e916ea4bbff
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-script-worker/src/client.rs	4df45ead921c9ab0
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script-worker/src/worker.rs	09616d97e006bc12
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/engine/bridge.rs	81038764bf5e2313
-how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/engine/mod.rs	3093f7e96f192c0f
+how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/engine/mod.rs	cc25a725355873b3
 how-a-form-field-is-filled.md	Stage 4	crates/pdf-script/src/lib.rs	993fda368b92e9fe
 how-a-form-field-is-filled.md	Stage 4	crates/viewer-confined/src/window_runners.rs	34e2f1fcf422c42f
 how-a-form-field-is-filled.md	Stage 4	crates/viewer-host/src/policy.rs	ea7e575099ec3d20
@@ -173,26 +173,26 @@ how-a-form-field-is-filled.md	Stage 5	crates/pdf-model/src/view/annotations.rs	e
 how-a-form-field-is-filled.md	Stage 5	crates/viewer-core/src/open/interpretation.rs	ca4227c6b3987e34
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/appearance.rs	ac31c9863bdfd6ee
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/restriction.rs	74889b14f13f0be7
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	2fb7470e5ee7d5bc
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	f76270f96e68e46d
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/template_widgets.rs	82c58d0ed1170a86
-how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	5d64cd638c709fd3
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/script_model.rs	96bb5b682dccb48f
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing.rs	cda3fbdcfaf1b4ae
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-model/src/view/writing/template_widgets.rs	2cefb6f061b1d450
+how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/write.rs	c99f5f4c4c781570
 how-a-form-field-is-filled.md	Stage 6	crates/pdf-syntax/src/xref.rs	bdfa0ea1c7896e6d
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	3e6b99b0e54d7c37
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/editing.rs	f8bd896380e3e9c3
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-core/src/viewer/signed_revision.rs	a8873a390e25a3f6
-how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	7c79e70154561fc5
+how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/native_window.rs	7bbac9a1f4030e34
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-host/src/saving.rs	4f03ea060b77b2b8
 how-a-form-field-is-filled.md	Stage 6	crates/viewer-ui/src/bin/quorra/files.rs	10e1e3a719825b61
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/appearance.rs	ac31c9863bdfd6ee
 how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/form.rs	bd5ab131f7925e6e
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/variable_text.rs	7e221ae00253021d
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/field_tree.rs	2b1036f34fb393b9
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/fields.rs	973fbae16a923334
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/scripts.rs	31ce37d31b790a74
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/writing.rs	f76270f96e68e46d
-how-a-form-field-is-filled.md	The whole walk	crates/pdf-syntax/src/write.rs	5d64cd638c709fd3
-how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/command.rs	6000c2bd66132697
-how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/open.rs	3ef88e095966018a
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/variable_text.rs	f9f6f3404f4dd212
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/field_tree.rs	5aaaf5b422d47c15
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/fields.rs	ff1cbb87c01636a1
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/scripts.rs	c44c846b0a869d03
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-model/src/view/writing.rs	cda3fbdcfaf1b4ae
+how-a-form-field-is-filled.md	The whole walk	crates/pdf-syntax/src/write.rs	c99f5f4c4c781570
+how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/command.rs	a02ef051926863c0
+how-a-form-field-is-filled.md	The whole walk	crates/viewer-core/src/open.rs	69325bb7d3e47fcd
 how-a-form-field-is-filled.md	The whole walk	doc/crate-map.md	d028fcdca286fcb7
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/cmap.rs	8bbcfef70cc6717d
 how-a-glyph-reaches-the-screen.md	Stage 1	crates/pdf-font/src/composite.rs	815bdc57349ad53a
@@ -379,7 +379,7 @@ how-a-page-lands-on-the-screen.md	The whole walk	crates/viewer-core/src/lib.rs	c
 how-a-page-lands-on-the-screen.md	The whole walk	doc/crate-map.md	d028fcdca286fcb7
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/cms.rs	181606e6a7423475
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/eddsa.rs	54a5a13a8486743a
-how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/signature.rs	cf30e3a92575f284
+how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/signature.rs	5604a9a819d924f6
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/src/verdict/binding.rs	09031d9de341bbb6
 how-a-signature-is-verified.md	Stage 1	crates/pdf-signature/tests/signatures.rs	765eb079ab9d308e
 how-a-signature-is-verified.md	Stage 1	crates/viewer-core/src/notes.rs	342a2e78591b6ad6
@@ -395,11 +395,11 @@ how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/eddsa.rs	54a5a13
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/ess.rs	7e603d7a342e0d11
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/pkcs1.rs	c701c95797fe3f5b
 how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/pss.rs	65fc75527ea96d71
-how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/signature.rs	cf30e3a92575f284
+how-a-signature-is-verified.md	Stage 2	crates/pdf-signature/src/signature.rs	5604a9a819d924f6
 how-a-signature-is-verified.md	Stage 2	crates/viewer-core/src/notes.rs	342a2e78591b6ad6
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/certificate_signature.rs	3fb9637506539b35
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/revocation.rs	0e15154f9094501c
-how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/signature.rs	cf30e3a92575f284
+how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/signature.rs	5604a9a819d924f6
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/signature/security_store.rs	3c514ef886ac93fc
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/timestamp.rs	871dd226f4bc7305
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trust.rs	82870a7dd5ec260c
@@ -407,9 +407,9 @@ how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trust/names.rs	8
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trust/policies.rs	88dbbf2699c00326
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/trusted_list.rs	766d3ab125fa2c74
 how-a-signature-is-verified.md	Stage 3	crates/pdf-signature/src/verdict.rs	5ae1853bc0ad0028
-how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/command.rs	6000c2bd66132697
+how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/command.rs	a02ef051926863c0
 how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/notes.rs	342a2e78591b6ad6
-how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/viewer/navigation.rs	62d01255c06d8cf7
+how-a-signature-is-verified.md	Stage 3	crates/viewer-core/src/viewer/navigation.rs	323812e9029aaaf7
 how-a-signature-is-verified.md	Stage 3	crates/viewer-host/src/policy.rs	ea7e575099ec3d20
 how-a-signature-is-verified.md	Stage 3	crates/viewer-host/src/revocation_fetch.rs	c4fcf7f6d8d09cb0
 how-a-signature-is-verified.md	Stage 4	crates/pdf-pki/src/der.rs	71b0f1d95721cbb3
@@ -421,11 +421,11 @@ how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/rev
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/signer_attributes.rs	9ae1e11ef125dccd
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/ts_119_172_2.rs	8532634c2c3bc1c6
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/policy_rules/ts_119_172_3.rs	2c56c8a6ede208fa
-how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/signature.rs	cf30e3a92575f284
+how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/signature.rs	5604a9a819d924f6
 how-a-signature-is-verified.md	Stage 4	crates/pdf-signature/src/trust.rs	82870a7dd5ec260c
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	6000c2bd66132697
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/command.rs	a02ef051926863c0
 how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/notes.rs	342a2e78591b6ad6
-how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	62d01255c06d8cf7
+how-a-signature-is-verified.md	Stage 4	crates/viewer-core/src/viewer/navigation.rs	323812e9029aaaf7
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision.rs	55782f72e088d0b4
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/revision/reach.rs	5e695fc72456d7ac
 how-a-signature-is-verified.md	Stage 5	crates/pdf-signature/src/signature.rs	cf30e3a92575f284

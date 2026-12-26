@@ -305,7 +305,7 @@ impl ViewState {
         }
         if !update.is_empty()
             && let Some((id, catalog)) =
-                withdrawn_usage_rights(document, &update, &self.annotation_operations())
+                withdrawn_usage_rights(document, &update, &self.operations(document))
         {
             update.put(id, Object::Dictionary(catalog));
         }
@@ -444,11 +444,19 @@ impl ViewState {
         crate::pdfua::settle_update(document, &because, &mut update.replacements)
     }
 
-    /// Table 258's `/Annots` operations a save of this log carries out: `Create` where a person
-    /// added an annotation, and `Modify` where one retyped or moved an annotation the file states,
-    /// an import replaced the primary of its group, or a script rewrote one ([`Self::write_scripted_annotations`]), for
-    /// [`withdrawn_usage_rights`] to ask of a usage rights signature.
-    fn annotation_operations(&self) -> Vec<Operation> {
+    /// Table 258's operations a save of this log carries out beside filling in and saving.
+    ///
+    /// Of its `/Annots`: `Create` where a person added an annotation, or a page added holds one that
+    /// is no field's widget; and `Modify` where one retyped or moved an annotation the file states,
+    /// an import replaced the primary of its group, or a script rewrote one ([`Self::write_scripted_annotations`]).
+    ///
+    /// Of its `/Form`: `SpawnTemplate` where an import added a page, which "\[p]ermits new pages to
+    /// be instantiated from named page templates", and `Add` where a page added holds a widget,
+    /// which is then of a field the saved form did not have: "\[p]ermits the user to add form
+    /// fields to the document" (ADR 10230).
+    ///
+    /// For [`withdrawn_usage_rights`] to ask of a usage rights signature.
+    fn operations(&self, document: &Document) -> Vec<Operation> {
         let mut operations = Vec::new();
         if !self.added.is_empty() {
             operations.push(Operation::AnnotationCreated);
@@ -462,6 +470,27 @@ impl ViewState {
         }
         if !self.removed.is_empty() {
             operations.push(Operation::AnnotationDeleted);
+        }
+        if !self.appended_pages().is_empty() {
+            use template_widgets::is_a_widget;
+
+            operations.push(Operation::PageTemplateSpawned);
+            let pages = self.pages_of(document);
+            let own = pages.len().saturating_sub(self.appended_pages().len());
+            for page in (own..pages.len()).filter_map(|index| pages.get(index)) {
+                let listed = crate::annotation::page_annots(document, &page.dict);
+                for annotation in listed.as_array().into_iter().flatten() {
+                    let annotation = document.resolve(annotation);
+                    let Some(dict) = annotation.as_dict() else {
+                        continue;
+                    };
+                    operations.push(if is_a_widget(document, dict) {
+                        Operation::FormFieldAdded
+                    } else {
+                        Operation::AnnotationCreated
+                    });
+                }
+            }
         }
         operations
     }
@@ -1140,7 +1169,7 @@ impl ViewState {
                     }
                 }
             };
-            // §7.7.3.4's four, as the window showed them ([`ViewState::appended_page`]): what the
+            // §7.7.3.4's four, as the window showed them ([`ViewState::pages_of`]): what the
             // page takes from the node it stood under, and the defaults it was left with where the
             // node it joins states something else.
             let inherits = crate::page_tree_edit::inheritance(document, &dict);
@@ -1750,6 +1779,10 @@ pub(super) struct Update {
     /// The fonts this update writes around the shipped face for a field's unembedded `/DA` font,
     /// once each (ADR 5118), when every appearance is built.
     shipped: shipped_faces::ShippedFaces,
+    /// The object each stream was given, by the stream's address, which stays its own because the
+    /// stream is held here: one that several widgets show is one object of the file
+    /// ([`promote_streams`], ADR 10226).
+    promoted: BTreeMap<usize, (std::sync::Arc<pdf_syntax::Stream>, ObjectId)>,
 }
 
 impl Update {
@@ -1767,6 +1800,7 @@ impl Update {
             unshown: Vec::new(),
             claims_accessibility: None,
             shipped: shipped_faces::ShippedFaces::default(),
+            promoted: BTreeMap::new(),
         }
     }
 
@@ -2391,12 +2425,11 @@ fn inheriting_fields(document: &Document, owner: &Dictionary) -> Vec<ObjectId> {
 ///
 /// A `should`, and the only clause in §12.8 that binds this program because it *writes* rather
 /// than because it reads. What it modifies is a form field's value, the annotations a person
-/// added or retyped, and then the file itself, so the rights to check are Table 258's
-/// `/Form /FillIn` and `/Document /FullSave`, and `/Annots /Create` and `/Annots /Modify` for
-/// each of the two annotation operations the save carries out (`annotations`, from
-/// [`ViewState::annotation_operations`]); where any is withheld, the signature stops applying to
-/// the file this program is about to produce, and leaving it there would leave a statement about
-/// bytes nobody signed (ADR 2995).
+/// added or retyped, the pages an import added, and then the file itself, so the rights to check
+/// are Table 258's `/Form /FillIn` and `/Document /FullSave`, and the right that names each other
+/// operation the save carries out (`operations`, from [`ViewState::operations`]); where any is
+/// withheld, the signature stops applying to the file this program is about to produce, and
+/// leaving it there would leave a statement about bytes nobody signed (ADRs 2995, 10230).
 ///
 /// # What "remove that signature" is, in a file that may only be appended to
 ///
@@ -2426,14 +2459,14 @@ fn inheriting_fields(document: &Document, owner: &Dictionary) -> Vec<ObjectId> {
 fn withdrawn_usage_rights(
     document: &Document,
     update: &Update,
-    annotations: &[Operation],
+    operations: &[Operation],
 ) -> Option<(ObjectId, Dictionary)> {
     use pdf_signature::signature::Right;
 
     let rights = pdf_signature::signature::permissions(document).usage_rights?;
     if rights.grants(Right::FillInForm)
         && rights.grants(Right::FullSave)
-        && annotations
+        && operations
             .iter()
             .all(|operation| rights.permits(*operation))
     {
@@ -2665,6 +2698,10 @@ fn named_page_written(
 fn promote_streams(update: &mut Update, value: Object) -> Object {
     match value {
         Object::Stream(stream) => {
+            let at = std::sync::Arc::as_ptr(&stream).addr();
+            if let Some((_, id)) = update.promoted.get(&at) {
+                return Object::Reference(*id);
+            }
             let dict = match promote_streams(update, Object::Dictionary(stream.dict.clone())) {
                 Object::Dictionary(dict) => dict,
                 // `promote_streams` of a dictionary answers a dictionary; this arm cannot be
@@ -2680,6 +2717,7 @@ fn promote_streams(update: &mut Update, value: Object) -> Object {
                     decryption_failed: false,
                 })),
             );
+            update.promoted.insert(at, (stream, id));
             Object::Reference(id)
         }
         Object::Dictionary(dict) => {

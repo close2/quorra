@@ -1260,6 +1260,14 @@ pub trait NativeWindow {
     /// §7.7.3's page tree, placed, which the open no longer reads (ADRs 1543, 1553).
     fn prepare(&mut self);
 
+    /// Starts the thread for a report a person waits for, where the window has none out
+    /// (ADR 10232): asked after each command, and once an answer has been taken in.
+    fn prepare_what_waits(&mut self) {
+        if self.state().preparing.is_none() && self.state().viewer.wants_a_preparation() {
+            self.prepare();
+        }
+    }
+
     /// Puts how far page one has got on the status line, while the document is still opening.
     fn show_the_opening(&mut self);
 
@@ -2821,11 +2829,13 @@ pub trait NativeWindow {
         }
         // While a read is out no second one is handed out, so what comes past the test above is
         // handled whole and what it uncovers waits for `Self::take_the_turn`.
-        Some(if !out && crate::loading::may_turn(&command) {
+        let events = if !out && crate::loading::may_turn(&command) {
             self.turn(command)
         } else {
             self.state_mut().viewer.handle(command).collect()
-        })
+        };
+        self.prepare_what_waits();
+        Some(events)
     }
 
     /// A page turn, with the page it brings on read on a thread of its own and drawn while it is

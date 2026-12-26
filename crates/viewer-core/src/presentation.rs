@@ -52,7 +52,7 @@ use crate::open::Open;
 /// page-tree walk per navigation request in presentation mode, which is a key press rather than
 /// the per-item loop ADR 0124 was about.
 fn nodes(open: &Open) -> Vec<Node> {
-    let pages = pdf_model::Pages::new(&open.document);
+    let pages = open.pages();
     pages
         .get(open.page_index)
         .map_or_default(|page| pdf_model::navigation::steps(&open.document, &page.dict))

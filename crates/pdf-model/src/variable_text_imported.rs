@@ -10,6 +10,8 @@
 //! is taken, given the next tag — in its dictionaries and in its program (ADR 2862). The marks are
 //! untouched: a tag is a name, and the glyphs the stream shows are the producer's.
 
+use std::sync::Arc;
+
 use pdf_syntax::{Dictionary, Document, Object};
 
 use super::SubsetNames;
@@ -42,9 +44,15 @@ impl SubsetNames {
                 Object::Dictionary(self.imported_dict(document, &dict, depth))
             }
             Object::Stream(stream) => {
-                let mut stream = (*stream).clone();
-                stream.dict = self.imported_dict(document, &stream.dict, depth);
-                Object::Stream(std::sync::Arc::new(stream))
+                let at = Arc::as_ptr(&stream).addr();
+                if let Some([_, named]) = self.imported.get(&at) {
+                    return Object::Stream(Arc::clone(named));
+                }
+                let mut named = (*stream).clone();
+                named.dict = self.imported_dict(document, &stream.dict, depth);
+                let named = Arc::new(named);
+                self.imported.insert(at, [stream, Arc::clone(&named)]);
+                Object::Stream(named)
             }
             Object::Array(items) => Object::Array(
                 items

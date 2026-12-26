@@ -65,6 +65,14 @@ impl ViewState {
         event: ScriptEvent<'_>,
     ) -> Option<(ScriptResult, Applied)> {
         let runner = self.runner.0.clone()?;
+        if self.pages_moved_since_told() {
+            // Another document to the realm: its pages, its fields and their names are told anew.
+            self.scripting.told = None;
+            self.scripting.fields_moved = true;
+            if self.scripting.words.is_some() {
+                self.read_words(document);
+            }
+        }
         if self.scripting.words.is_none() && spells_words(event.script) {
             self.read_words(document);
         }
@@ -97,7 +105,7 @@ impl ViewState {
         let result = runner.run(&ScriptEvent {
             fields: &fields,
             page,
-            pages: crate::page::Pages::new(document).len(),
+            pages: self.pages_of(document).len(),
             dirty: self.unsaved(),
             document: whole.as_ref(),
             view: self.window_view(document),
@@ -119,13 +127,35 @@ impl ViewState {
         Some((result, applied))
     }
 
+    /// Whether the pages an import added are others than the realm was last told of.
+    fn pages_moved_since_told(&self) -> bool {
+        self.scripting
+            .told
+            .as_deref()
+            .is_some_and(|told| told.pages != *self.pages)
+    }
+
     /// Every field whose state differs from what the realm was last told, read now, and the
     /// document as a whole where it differs too; the realm counted as told of both.
+    ///
+    /// Where the pages an import added have moved, `table` may be one page's and says nothing of
+    /// a field it lacks, so the whole form is read once: every field of it is told, and the names
+    /// of all of them, by which the realm drops a field that went with its page (ADR 10229). The
+    /// names are told with the document from then on, since a runner keeps the last document it
+    /// was told and no other.
     fn tell(
         &mut self,
         document: &Document,
         table: &crate::view::FieldTable,
     ) -> (Vec<FieldState>, Option<DocumentState>) {
+        let every = self
+            .scripting
+            .fields_moved
+            .then(|| crate::view::widgets_by_field_name(document));
+        let table = match (&every, &self.scripting.told) {
+            (Some(every), None) => every,
+            _ => table,
+        };
         let annotations = self.annotation_states(document);
         let words = self.scripting.words.is_some();
         let outline = self.outline_read();
@@ -140,6 +170,9 @@ impl ViewState {
             }
             _ => Some(DocumentState {
                 annotations: annotations.clone(),
+                fields: every
+                    .as_ref()
+                    .map(|every| every.keys().map(ToString::to_string).collect()),
                 ..self.document_state(document)
             }),
         };
@@ -177,7 +210,7 @@ impl ViewState {
         let pages = self
             .scripting
             .pages
-            .get_or_insert_with(|| self.pages.indices(document))
+            .get_or_insert_with(|| self.pages.after(document).indices())
             .clone();
         let mut told_names = self
             .scripting
@@ -204,6 +237,7 @@ impl ViewState {
             names: told_names,
             words,
             outline,
+            pages: (*self.pages).clone(),
         }));
         (states, whole)
     }

@@ -20,8 +20,10 @@
 //! **What the other file states is not trusted**: every object and every element is charged to one
 //! allowance ([`Copies`]) before it is copied, a direct structure is followed no deeper than any
 //! other entry that crosses, and objects are copied from a list rather than by recursion, so a
-//! chain of references costs its length and no stack. A template that does not fit is refused
-//! whole, and takes what it had copied with it.
+//! chain of references costs its length and no stack. What a save will write for each object is
+//! charged as the object is filed ([`Supplying::keep`]): a string or a name stated by reference is
+//! written out in every place that names it, though the places share its bytes here (ADR 10226). A
+//! template that does not fit is refused whole, and takes what it had copied with it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -217,13 +219,13 @@ impl<'a> Supplying<'a> {
         for node in nodes {
             let id = node.id;
             let dict = self.node(node, &mut placement)?;
-            self.objects.insert(id, Object::Dictionary(dict));
+            self.keep(id, Object::Dictionary(dict))?;
         }
         self.drain(&mut placement)?;
         if !listed.is_empty() {
             page.insert(name("Annots"), Object::Array(listed.into()));
         }
-        self.objects.insert(new, Object::Dictionary(page));
+        self.keep(new, Object::Dictionary(page))?;
         let order = source.get_key(&self.source_form, "CO");
         // not a repair: a form with no `/CO` calculates nothing (Table 224).
         let order = order.as_array().unwrap_or_default();
@@ -560,7 +562,7 @@ impl<'a> Supplying<'a> {
             } else {
                 self.copy(&value, placement, true, 0)?
             };
-            self.objects.insert(id, copied);
+            self.keep(id, copied)?;
             self.resources.insert((category, named.clone()), id);
         }
         self.renamed.insert(key, (named.clone(), decided));
@@ -636,14 +638,14 @@ impl<'a> Supplying<'a> {
             Object::Integer(i64::try_from(content.len()).ok()?),
         );
         let contents = self.allocate()?;
-        self.objects.insert(
+        self.keep(
             contents,
             Object::Stream(Arc::new(Stream {
                 dict: stream,
                 data: content.into(),
                 decryption_failed: false,
             })),
-        );
+        )?;
         out.insert(name("Contents"), Object::Reference(contents));
         self.pages.insert(id, out.clone());
         Some(out)
@@ -655,6 +657,15 @@ impl<'a> Supplying<'a> {
         let id = ObjectId::new(self.next, 0);
         self.next = self.next.checked_add(1)?;
         Some(id)
+    }
+
+    /// Files `object` under `id`, once what a save writes for it is charged: the one way an object
+    /// of the second file becomes one of this document, so that none is written that was not
+    /// counted.
+    fn keep(&mut self, id: ObjectId, object: Object) -> Option<()> {
+        self.copies.write(self.source, &object)?;
+        self.objects.insert(id, object);
+        Some(())
     }
 
     fn charge_items(&mut self, count: usize) -> Option<()> {
@@ -719,7 +730,8 @@ impl<'a> Supplying<'a> {
             Object::Stream(_) => true,
             Object::Dictionary(dict) if says(self.source, dict, "Type", "Font") => true,
             Object::Dictionary(_) | Object::Array(_) => shared,
-            // A number, a name or a string is stated where it is used.
+            // A number, a name or a string is stated where it is used, and counted there by
+            // [`Self::keep`].
             other => return Some(other.clone()),
         };
         if shared && let Some(copy) = self.shared.get(&id) {
@@ -752,7 +764,7 @@ impl<'a> Supplying<'a> {
                 }
                 other => self.copy(other, placement, shared, 0)?,
             };
-            self.objects.insert(copy, copied);
+            self.keep(copy, copied)?;
         }
         Some(())
     }
@@ -898,7 +910,7 @@ impl<'a> Supplying<'a> {
                         let copy = self.allocate()?;
                         self.shared.insert(*id, copy);
                         let font = self.font(font)?;
-                        self.objects.insert(copy, font);
+                        self.keep(copy, font)?;
                         Object::Reference(copy)
                     }
                     None => continue,
@@ -950,14 +962,14 @@ impl<'a> Supplying<'a> {
                 let id = self.allocate()?;
                 let dict = dictionary(self, &stream.dict)?;
                 let dict = pdf_syntax::serialize::carried_stream_dictionary(self.source, &dict);
-                self.objects.insert(
+                self.keep(
                     id,
                     Object::Stream(Arc::new(Stream {
                         dict,
                         data: stream.data.clone(),
                         decryption_failed: false,
                     })),
-                );
+                )?;
                 Some(Object::Reference(id))
             }
             other => Some(other.clone()),
