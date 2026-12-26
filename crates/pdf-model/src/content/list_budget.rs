@@ -75,7 +75,7 @@ use std::mem::size_of;
 
 use pdf_render::display_list::Clip;
 use pdf_render::geom::PathCommand;
-use pdf_render::{ClipId, Command, Paint};
+use pdf_render::{ClipId, Command, JoinedCell, Paint};
 
 use super::Interpreter;
 use super::report::Unsupported;
@@ -336,6 +336,18 @@ pub(super) const fn held_bytes(path: usize, clip: usize, composited: usize) -> u
     ))
 }
 
+/// The page's memory as it would stand with some bytes more ([`Interpreter::list_with`]).
+struct ListWith {
+    /// What the presses and the shadings' meshes hold beside the list.
+    presses: usize,
+    /// The page's whole resident account.
+    lines: super::resident::ResidentLines,
+    /// Whether the list's own bound is passed.
+    past_the_list: bool,
+    /// Whether the account's total is.
+    past_the_account: bool,
+}
+
 /// `count` elements of `size` bytes each.
 const fn elements(count: usize, size: usize) -> usize {
     count.saturating_mul(size)
@@ -400,6 +412,21 @@ impl Interpreter<'_> {
     /// path, since each is drawn wherever the path is kept (ADR 10202).
     pub(super) const fn joined_bytes(segments: usize) -> usize {
         elements(segments, size_of::<PathCommand>())
+    }
+
+    /// The most that laying `sites` sites of `joined` in at most `blocks` blocks adds to the charge.
+    ///
+    /// The sites' segments ([`Self::joined_bytes`]), and what the list is then found to have
+    /// gained: a block's commands, its clips and the paths those own. An image is counted a
+    /// command a site, which is what a block the fill's edge crosses lays.
+    pub(super) fn laid_bytes(joined: &JoinedCell, sites: usize, blocks: usize) -> usize {
+        let holds = joined.holds();
+        let segments = joined.segments().max(1).saturating_add(holds.clip_segments);
+        let a_block = elements(holds.commands, COMMAND_BYTES)
+            .saturating_add(elements(holds.clips, size_of::<Clip>()));
+        Self::joined_bytes(sites.saturating_mul(segments))
+            .saturating_add(elements(sites.saturating_mul(holds.images), COMMAND_BYTES))
+            .saturating_add(blocks.saturating_mul(a_block))
     }
 
     /// Charges the sites a tiling is about to state as joined paths ([`Self::joined_bytes`]).
@@ -556,10 +583,9 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Whether `more` bytes on top of what is charged would pass [`MAX_LIST_BYTES`] — asked
-    /// before a tiling's next copy, so the copy that would cross the bound is not made.
-    pub(super) fn list_past(&mut self, more: usize) -> bool {
-        let budget = self.list_budget;
+    /// What the page would hold with `more` bytes on top of what is charged, and which of its two
+    /// bounds that passes.
+    fn list_with(&self, more: usize) -> ListWith {
         // The presses this page has named are held beside its list and are charged to the same
         // bound (ADR 2532). A table the presses poisoned is read as holding nothing: the poison
         // is reported by the colour paths that meet it, and a figure that cannot be read must
@@ -578,9 +604,33 @@ impl Interpreter<'_> {
         // list's line here is this piece's own charge (ADR 1880).
         let lines = self
             .resident
-            .own_lines(budget.charged.saturating_add(more), presses);
-        let list_spent = budget.passes(presses, more);
-        if !list_spent && !self.resident.passes(lines) {
+            .own_lines(self.list_budget.charged.saturating_add(more), presses);
+        ListWith {
+            presses,
+            lines,
+            past_the_list: self.list_budget.passes(presses, more),
+            past_the_account: self.resident.passes(lines),
+        }
+    }
+
+    /// Whether [`Self::list_past`] would refuse `more` bytes, asked without spending the page: a
+    /// joined tiling asks it row by row for how many rows there is room for.
+    pub(super) fn list_would_pass(&self, more: usize) -> bool {
+        let with = self.list_with(more);
+        with.past_the_list || with.past_the_account
+    }
+
+    /// Whether `more` bytes on top of what is charged would pass [`MAX_LIST_BYTES`] — asked
+    /// before a tiling's next copy, so the copy that would cross the bound is not made.
+    pub(super) fn list_past(&mut self, more: usize) -> bool {
+        let budget = self.list_budget;
+        let ListWith {
+            presses,
+            lines,
+            past_the_list,
+            past_the_account,
+        } = self.list_with(more);
+        if !past_the_list && !past_the_account {
             return false;
         }
         // Spent stays spent: every operator after this one, in this stream and in every stream
@@ -588,7 +638,7 @@ impl Interpreter<'_> {
         self.list_budget.next_check = 0;
         if !budget.reported {
             self.list_budget.reported = true;
-            if list_spent {
+            if past_the_list {
                 self.note(Unsupported::ListBytes {
                     charged: budget.charged.saturating_add(presses).saturating_add(more),
                     bound: bound(),

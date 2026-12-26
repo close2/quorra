@@ -65,6 +65,7 @@ mod binds;
 mod bound;
 mod construct;
 mod damage;
+mod kept_images;
 mod pending;
 mod present;
 mod ramp;
@@ -194,6 +195,9 @@ pub struct Device {
     /// cell reduced once for the device's life, on the first frame that samples it
     /// (ADR 1493), and released with the image.
     reduced_textures: HashMap<(u32, u32, u32), textures::PaintTexture>,
+    /// The bindings of the image placements lately drawn, which a frame drawn again uses
+    /// again (ADR 10254).
+    kept_image_binds: kept_images::KeptImageBinds,
     ramp_textures: HashMap<u32, (wgpu::Texture, wgpu::TextureView)>,
     mesh_textures: HashMap<u32, (wgpu::Texture, wgpu::TextureView)>,
     /// The one filtering sampler (clamp-to-edge linear), for `ImageFilter::Linear`.

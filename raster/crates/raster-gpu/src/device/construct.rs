@@ -349,6 +349,7 @@ impl Device {
             kept_meets: crate::encode::KeptMeets::default(),
             atlas_texture: None,
             image_textures: HashMap::new(),
+            kept_image_binds: super::kept_images::KeptImageBinds::default(),
             ramp_textures: HashMap::new(),
             mesh_textures: HashMap::new(),
             linear_sampler,

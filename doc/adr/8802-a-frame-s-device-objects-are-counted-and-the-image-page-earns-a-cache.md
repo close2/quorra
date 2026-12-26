@@ -2,7 +2,7 @@
 
 Session 3075. Status: **accepted; the instrument is built** (`raster-gpu`'s `device_objects`, every
 `create_buffer`, `create_bind_group` and `create_texture` of the crate through it; the test
-`device_objects_per_frame`), **the cache is not built yet**. Audit 2327 finding H07; ADRs 0040, 7885.
+`device_objects_per_frame`), **and the cache is ADR 10254**. Audit 2327 finding H07; ADRs 0040, 7885.
 
 ## The instrument
 

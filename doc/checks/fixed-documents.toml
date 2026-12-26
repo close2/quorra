@@ -179,8 +179,8 @@ path = "corpus-cache/safedocs/cc-main-2021-31/2022/2022430.pdf"
 page = 1
 session = 619
 reports = []
-ink = 44.346 .. 46.346
-why = "refused for /Columns 896 against /Width 892, the same padding"
+ink = 45.353 .. 47.353
+why = "refused for /Columns 896 against /Width 892, the same padding. Ink was 45.380 until 96e5393b3 took DeviceCMYK's sixteen corners from the shipped press: §10.3.2 leaves the press to the processor and A2260 chose it, and the page's own marks are where they were (ADRs 6517, 10255, 10.3.2)"
 
 [[document]]
 path = "corpus-cache/safedocs/cc-main-2021-31/3498/3498460.pdf"
@@ -251,8 +251,8 @@ path = "corpus-cache/safedocs/cc-main-2021-31/5589/5589519.pdf"
 page = 1
 session = 621
 reports = []
-ink = 80.479 .. 82.479
-why = "a photograph washed green under a luminosity mask whose group paints a shading pattern: build_soft_mask ran the group without swapping the interpreter's base (ADR 0456, 8.7.2, 11.6.5.1)"
+ink = 83.185 .. 85.185
+why = "a photograph washed green under a luminosity mask whose group paints a shading pattern: build_soft_mask ran the group without swapping the interpreter's base (ADR 0456, 8.7.2, 11.6.5.1). Ink was 81.432 until 96e5393b3 took DeviceCMYK's sixteen corners from the shipped press: §10.3.2 leaves the press to the processor and A2260 chose it, and the page's own marks are where they were (ADRs 6517, 10255, 10.3.2)"
 
 
 [[document]]
@@ -363,8 +363,8 @@ path = "corpus-cache/safedocs/cc-main-2021-31/4605/4605705.pdf"
 page = 1
 session = 653
 reports = ["NoninvertibleMatrix", "Damaged", "Operator", "UndefinedCurrentPoint", "OperandShortfall"]
-ink = 145.204 .. 147.204
-why = "a page refused whole — no raster at all, and the 282 commands that did draw lost with it — because one cm among eight damaged content streams has no inverse and all three backends turned that into an error about the target; §8.3.4's NOTE 3 makes only the mark undefined. The reports are what a noise stream says: 8 damaged parts, 2194 operators nobody wrote, and the 97 marks the six-hundred-and-fifty-third round named (ADR 0482, 8.3.4, 10.7.4). The fourth name arrived in the seven-hundred-and-second: 99 of those noise operators are §8.5.2.1 segments with no current point, which used to be drawn from the origin of user space and are now refused and counted, and the ink band holds because they were an edge at the left margin rather than a mark anybody reads (ADR 0563, 8.5.2.1)"
+ink = 101.044 .. 103.044
+why = "a page refused whole — no raster at all, and the 282 commands that did draw lost with it — because one cm among eight damaged content streams has no inverse and all three backends turned that into an error about the target; §8.3.4's NOTE 3 makes only the mark undefined. The reports are what a noise stream says: 8 damaged parts, 2194 operators nobody wrote, and the 97 marks the six-hundred-and-fifty-third round named (ADR 0482, 8.3.4, 10.7.4). The fourth name arrived in the seven-hundred-and-second: 99 of those noise operators are §8.5.2.1 segments with no current point, which used to be drawn from the origin of user space and are now refused and counted, and the ink band holds because they were an edge at the left margin rather than a mark anybody reads (ADR 0563, 8.5.2.1). Ink was 146.043 until fa009a5a7, for want of one mark: a white nonzero fill whose corners reach 2 x 10^15 points, which the library's converter dropped whole. Its winding number, taken at every pixel centre in 60 digits, is other than zero over 84 471 of the page's 199 456 pixels, and those are the ones now white where nothing later covers them, so §8.5.3.3.2 paints the bands a reader sees cut through the cover (ADRs 5767, 10255, 8.5.3.3.2)"
 
 [[document]]
 path = "corpus-cache/safedocs/cc-main-2021-31/0546/0546320.pdf"
@@ -387,8 +387,8 @@ path = "corpus-cache/safedocs/cc-main-2021-31/2883/2883540.pdf"
 page = 1
 session = 653
 reports = []
-ink = 157.277 .. 159.277
-why = "the same refusal on a page of 192 commands with two such marks, which is the smallest denominator of the four and the one that says the cost is not proportional to anything (ADR 0482, 8.3.4). The report left in session 1261: both marks are white 0.25 w strokes of a horizontal rule under a matrix whose a, b and c are zero, so the rule is one point of the vertical line x = e and the stroke is its own width there, 0.25 units of it; §10.7.4 draws that image, left of the page at x = -30.3 and -29.1, so no pixel changes and ink is 158.293, inside the band (ADR 1360, 10.7.4)"
+ink = 160.439 .. 162.439
+why = "the same refusal on a page of 192 commands with two such marks, which is the smallest denominator of the four and the one that says the cost is not proportional to anything (ADR 0482, 8.3.4). The report left in session 1261: both marks are white 0.25 w strokes of a horizontal rule under a matrix whose a, b and c are zero, so the rule is one point of the vertical line x = e and the stroke is its own width there, 0.25 units of it; §10.7.4 draws that image, left of the page at x = -30.3 and -29.1, so no pixel changes and ink is 158.293, inside the band (ADR 1360, 10.7.4). Ink was 158.219 until 96e5393b3 took DeviceCMYK's sixteen corners from the shipped press: §10.3.2 leaves the press to the processor and A2260 chose it, and the page's own marks are where they were (ADRs 6517, 10255, 10.3.2)"
 
 [[document]]
 path = "corpus-cache/safedocs/cc-main-2021-31/7803/7803534.pdf"
@@ -578,8 +578,8 @@ reports = ["/DR does not define", "is outside the seven names"]
 # border effect one that "shall be applied", and this sheet states fourteen `/BE` dictionaries
 # and no `/AP`, so its square, circle, polygon and callout carry scallops that were refused
 # before. mupdf draws the square's cloud too; the ink rose by the clouds and by nothing else.
-ink = 11.820 .. 12.020
-why = "thirteen markup annotations with no /AP and a /Rect written as a point — six Underline, two Squiggly, two Highlight, a StrikeOut, a Line and a PolyLine, each with its /QuadPoints, /L or /Vertices whole — were dropped before any appearance was constructed, drawn nowhere and reported nowhere; §12.5.5's scale onto no extent is a stored stream's arithmetic and those six subtypes state their marks in default user space (ADR 0825, 12.5.6.10). The band is a tenth rather than a level because the twelve marks it stands for are worth 0.693 of one on an A4 sheet"
+ink = 11.944 .. 12.144
+why = "thirteen markup annotations with no /AP and a /Rect written as a point — six Underline, two Squiggly, two Highlight, a StrikeOut, a Line and a PolyLine, each with its /QuadPoints, /L or /Vertices whole — were dropped before any appearance was constructed, drawn nowhere and reported nowhere; §12.5.5's scale onto no extent is a stored stream's arithmetic and those six subtypes state their marks in default user space (ADR 0825, 12.5.6.10). The band is a tenth rather than a level because the twelve marks it stands for are worth 0.693 of one on an A4 sheet. The ink read 11.988 until ADR 8713 had a free text's text begin inside its border, which wraps this sheet's to a narrower measure, and reads 12.044 since (ADR 10255, 12.5.6.6, 12.5.4)"
 
 [[document]]
 path = "corpus-cache/safedocs/cc-main-2021-31/2760/2760154.pdf"

@@ -27,8 +27,8 @@ use std::sync::Arc;
 use pdf_render::display_list::Clip;
 use pdf_render::{
     BlendMode, Cell, ClipId, Color, Command, DisplayList, FillRule, Image, ImageSource, JoinedCell,
-    Mark, Paint, Path, PathCommand, Point, Raster, Rasterizer, SampleAlpha, SampleLayout, Size,
-    Stroke, TargetSpec, Transform,
+    LineCap, Mark, Paint, Path, PathCommand, Point, Raster, Rasterizer, SampleAlpha, SampleLayout,
+    Size, Stroke, TargetSpec, Transform,
 };
 use render_raster::QuorraRasterizer;
 
@@ -103,8 +103,30 @@ struct Figure {
     stride: (u32, u32),
 }
 
+/// A slanted line that enters the cell's box at its side and ends inside it, under `clip`.
+///
+/// Its first end is past the box and its second is not, so a cap is drawn and a side is cut.
+fn line_past_the_box(cap: LineCap, clip: Option<ClipId>) -> Command {
+    Command::Stroke {
+        path: Arc::new(path(&[
+            PathCommand::MoveTo(Point::new(-5.0, 3.0)),
+            PathCommand::LineTo(Point::new(4.5, 4.6)),
+        ])),
+        transform: Transform::IDENTITY,
+        stroke: Stroke {
+            width: 1.4,
+            cap,
+            ..Stroke::default()
+        },
+        paint: colour(0.4, 0.0, 0.0, 1.0),
+        clip,
+        mask: None,
+        blend: BlendMode::Normal,
+    }
+}
+
 /// The cells: one for each way a site could be got wrong by being joined.
-const FIGURES: [Figure; 9] = [
+const FIGURES: [Figure; 11] = [
     Figure {
         name: "one filled polygon",
         boxed: None,
@@ -226,23 +248,20 @@ const FIGURES: [Figure; 9] = [
     Figure {
         name: "a stroke the cell's box cuts",
         boxed: Some([0.0, 0.0, 6.0, 8.0]),
-        draw: |clip| {
-            vec![Command::Stroke {
-                path: Arc::new(path(&[
-                    PathCommand::MoveTo(Point::new(-3.0, 3.0)),
-                    PathCommand::LineTo(Point::new(9.0, 5.0)),
-                ])),
-                transform: Transform::IDENTITY,
-                stroke: Stroke {
-                    width: 1.4,
-                    ..Stroke::default()
-                },
-                paint: colour(0.4, 0.0, 0.0, 1.0),
-                clip,
-                mask: None,
-                blend: BlendMode::Normal,
-            }]
-        },
+        draw: |clip| vec![line_past_the_box(LineCap::Butt, clip)],
+        stride: (1, 1),
+    },
+    Figure {
+        name: "a stroke with square caps the cell's box cuts",
+        boxed: Some([0.0, 0.0, 6.0, 8.0]),
+        draw: |clip| vec![line_past_the_box(LineCap::Square, clip)],
+        stride: (1, 1),
+    },
+    // A round cap's outline is curved, so the box stays a clip and the stroke's reach counts.
+    Figure {
+        name: "a stroke with round caps the cell's box cuts",
+        boxed: Some([0.0, 0.0, 6.0, 8.0]),
+        draw: |clip| vec![line_past_the_box(LineCap::Round, clip)],
         stride: (2, 1),
     },
     // Four samples a side over eight units, of four greys no neighbour shares.

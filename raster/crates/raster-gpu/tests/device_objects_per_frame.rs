@@ -9,7 +9,8 @@
 //! of the frame rather than from the number of sites.
 //!
 //! The count is a function of the scene and the device's state: the same scene drawn again on
-//! the same device makes the same objects, which is what the test holds.
+//! the same device makes the same objects, which is what the test holds, and a page of images
+//! drawn again makes no more of them than a page of none (ADR 10254).
 
 // Test-file lint policy as in m1.rs.
 #![allow(
@@ -121,7 +122,7 @@ fn frame(device: &mut Device, scene: &Scene) -> (Census, Duration, Duration) {
     (device_objects::read().since(&before), wall, host)
 }
 
-fn census_of(name: &str, device: &mut Device, scene: &Scene) {
+fn census_of(name: &str, device: &mut Device, scene: &Scene) -> Census {
     let (first, first_wall, first_host) = frame(device, scene);
     let (repeat, repeat_wall, repeat_host) = frame(device, scene);
     let (again, again_wall, _) = frame(device, scene);
@@ -154,6 +155,7 @@ fn census_of(name: &str, device: &mut Device, scene: &Scene) {
         (again.buffers, again.bind_groups, again.textures),
         "{name}: the same scene on a settled device makes the same objects"
     );
+    repeat
 }
 
 #[test]
@@ -168,8 +170,15 @@ fn a_frame_counts_the_device_objects_it_creates() {
         scene(shape, &outlines, image).expect("an archetype builds")
     };
     let median = uploaded(&mut device, &MEDIAN_PAGE);
-    census_of("median page", &mut device, &median);
+    let plain = census_of("median page", &mut device, &median);
     let image = uploaded(&mut device, &IMAGE_PAGE);
-    census_of("image page", &mut device, &image);
+    let images = census_of("image page", &mut device, &image);
+    // Thirty-two placements, and none of them makes an object the second time (ADR 10254): what
+    // is left is what a page of no images makes.
+    assert_eq!(
+        (images.buffers, images.bind_groups),
+        (plain.buffers, plain.bind_groups),
+        "a repeated frame makes its image placements' bindings again"
+    );
     census_of("layered", &mut device, &layered());
 }

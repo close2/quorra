@@ -57,6 +57,18 @@ struct Band {
     wanted: Vec<Vec<(i32, i32)>>,
 }
 
+/// The bound the next lattice row does not fit in.
+#[derive(Debug, Clone, Copy)]
+enum Over {
+    /// The tiling's own, in segments.
+    Segments,
+    /// The page's, in bytes.
+    Bytes {
+        /// How many sites that row wants.
+        row: usize,
+    },
+}
+
 /// How a class's sites are cut into blocks.
 #[derive(Debug, Clone, Copy)]
 struct Cut {
@@ -108,16 +120,22 @@ impl Interpreter<'_> {
     ///
     /// [`Self::MAX_JOINED_SEGMENTS`] for the tiling and `MAX_LIST_BYTES` for the page, both in
     /// path segments: each block is charged as though its path were its own, because a segment
-    /// costs its drawing wherever the path is kept. What is over is refused by whole lattice rows,
-    /// so the prefix has a straight edge (ADR 0477).
+    /// costs its drawing wherever the path is kept. Both are asked row by row before a band is
+    /// laid, so that what is over is refused by whole lattice rows and the prefix has a straight
+    /// edge (ADR 0477), and so that a band that does not fit whole is laid as far as it does.
     pub(super) fn lay_joined(
         &mut self,
         joined: &JoinedCell,
         tiling: &Tiling,
         sites: Sites<'_>,
     ) -> bool {
+        // A cell whose box leaves nothing of it paints nothing at any number of sites.
+        if joined.is_empty() {
+            return true;
+        }
         let segments = joined.segments().max(1);
         let cut = Cut::of(joined);
+        let blocks = cut.most_in_a_band(sites.columns);
         let mut shared: Option<Block> = None;
         // not a repair: an arithmetic guard on this reader's own segment budget, not a value the file
         // states.
@@ -133,7 +151,7 @@ impl Interpreter<'_> {
                 first,
                 wanted: Vec::new(),
             };
-            let mut refused = false;
+            let mut refused = None;
             let mut count = 0_usize;
             for row in first..=last {
                 let wanted = self.columns_wanted(sites, row);
@@ -142,29 +160,43 @@ impl Interpreter<'_> {
                     .map(|&(low, high)| super::lattice::extent(low, high))
                     .sum::<usize>();
                 if more > left {
-                    refused = true;
+                    refused = Some(Over::Segments);
+                    break;
+                }
+                if self.list_would_pass(Self::laid_bytes(
+                    joined,
+                    count.saturating_add(more),
+                    blocks,
+                )) {
+                    refused = Some(Over::Bytes { row: more });
                     break;
                 }
                 left = left.saturating_sub(more);
                 count = count.saturating_add(more);
                 band.wanted.push(wanted);
             }
-            if refused && !any && count == 0 {
+            if refused.is_some() && !any && count == 0 {
                 return false;
-            }
-            if self.list_past(Self::joined_bytes(count.saturating_mul(segments))) {
-                return true;
             }
             self.charge_joined(count.saturating_mul(segments));
             if !self.lay_band(joined, tiling, sites, cut, &band, &mut shared) {
                 return true;
             }
             any |= count > 0;
-            if refused {
-                self.note(Unsupported::LimitReached {
-                    limit: "MAX_JOINED_SEGMENTS",
-                });
-                return true;
+            match refused {
+                None => {}
+                Some(Over::Segments) => {
+                    self.note(Unsupported::LimitReached {
+                        limit: "MAX_JOINED_SEGMENTS",
+                    });
+                    return true;
+                }
+                Some(Over::Bytes { row }) => {
+                    // The rows laid are charged by now, and no more than they were asked as, so
+                    // the row that had no room beside them has none after them and is said.
+                    self.list_past(Self::laid_bytes(joined, row, blocks));
+                    return true;
+                }
             }
             let Some(next) = last.checked_add(1) else {
                 break;
@@ -278,6 +310,18 @@ impl Cut {
     /// Whether `wanted` is every site a block holds.
     fn is_whole(self, wanted: &[(u32, u32)]) -> bool {
         u32::try_from(wanted.len()) == Ok(self.side.saturating_mul(self.side).get())
+    }
+
+    /// The most blocks one band of `columns` is cut into, over every class.
+    fn most_in_a_band(self, columns: (i32, i32)) -> usize {
+        let across = columns
+            .0
+            .abs_diff(columns.1)
+            .checked_div(self.width().get())
+            .map_or(u32::MAX, |whole| whole.saturating_add(1));
+        let classes = self.stride.0.saturating_mul(self.stride.1).get();
+        // not a repair: a `u32` a `usize` cannot hold is more blocks than any budget has.
+        usize::try_from(across.saturating_mul(classes)).unwrap_or(usize::MAX)
     }
 
     /// How many lattice columns a block of a class reaches across.

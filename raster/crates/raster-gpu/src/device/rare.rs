@@ -26,7 +26,11 @@ use crate::mask::MaskPlacement;
 
 impl Device {
     /// The image quad's uniform + bind group for one `ImageOp` (ISO 32000-2
-    /// §8.9.5; layout mirrored in `image.wgsl`'s `Params`).
+    /// §8.9.5; layout mirrored in `image.wgsl`'s `Params`), the one an earlier frame made
+    /// where it made one of the same placement (ADR 10254).
+    ///
+    /// `mask` and `scratch` are what `op` names: the caller passes the dummy for the one it
+    /// does not read, which is what makes such a binding the device's to keep.
     pub(crate) fn image_bind(
         &self,
         op: &ImageOp,
@@ -45,13 +49,30 @@ impl Device {
                 image: ImageId(op.image),
             });
         };
-        let image_view = &texture.view;
-        let uniform = self.quad_uniform(
-            "raster image params",
-            &image_params_bytes(op, region, mask.1, texture.texels),
-        );
+        let params = image_params_bytes(op, region, mask.1, texture.texels);
+        let make = || self.make_image_bind(&texture.view, &params, mask.0, scratch);
+        // The two textures a binding could not outlive its frame with; without them it is a
+        // function of the view and the numbers (`super::kept_images`).
+        if op.mask.is_none() && op.residue_origin.is_none() {
+            return Ok(self
+                .kept_image_binds
+                .get_or_make(&texture.view, params, make));
+        }
+        Ok(make())
+    }
+
+    /// The uniform holding `params`, and the bind group that carries it beside the image, the
+    /// soft mask and the scratch.
+    fn make_image_bind(
+        &self,
+        image: &wgpu::TextureView,
+        params: &[u8; IMAGE_PARAMS_BYTES],
+        mask: &wgpu::TextureView,
+        scratch: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let uniform = self.quad_uniform("raster image params", params);
         let layout = self.pipelines.image_layout();
-        Ok(crate::device_objects::bind_group(
+        crate::device_objects::bind_group(
             &self.gpu,
             &wgpu::BindGroupDescriptor {
                 label: Some("raster image"),
@@ -63,7 +84,7 @@ impl Device {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::TextureView(image_view),
+                        resource: wgpu::BindingResource::TextureView(image),
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
@@ -71,7 +92,7 @@ impl Device {
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::TextureView(mask.0),
+                        resource: wgpu::BindingResource::TextureView(mask),
                     },
                     wgpu::BindGroupEntry {
                         binding: 4,
@@ -79,7 +100,7 @@ impl Device {
                     },
                 ],
             },
-        ))
+        )
     }
 
     /// The shading quad's bind group for every `ShadedOp` of one pass that reads `paint`
@@ -172,6 +193,9 @@ impl Device {
     }
 }
 
+/// The size of `image.wgsl`'s `Params`.
+pub(super) const IMAGE_PARAMS_BYTES: usize = 160;
+
 /// The 160 bytes `image.wgsl`'s `Params` reads, in its order (ISO 32000-2 §8.9.5).
 #[expect(clippy::arithmetic_side_effects)] // fixed-layout offsets in a 160-byte array
 #[expect(clippy::cast_precision_loss)] // target sizes are far below 2^24
@@ -180,8 +204,8 @@ fn image_params_bytes(
     region: Region,
     mask: MaskPlacement,
     texels: ImageTexels,
-) -> [u8; 160] {
-    let mut bytes = [0_u8; 160];
+) -> [u8; IMAGE_PARAMS_BYTES] {
+    let mut bytes = [0_u8; IMAGE_PARAMS_BYTES];
     let mut put = |at: usize, v: f32| bytes[at..at + 4].copy_from_slice(&v.to_le_bytes());
     for (i, v) in op.texel.iter().enumerate() {
         put(i * 4, *v); // texel0 then texel1.xy

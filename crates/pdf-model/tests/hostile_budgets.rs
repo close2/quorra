@@ -375,14 +375,71 @@ fn a_tiling_over_its_budget_keeps_whole_rows() {
     assert_eq!(laid / 6402, 1048, "as many as the budget affords");
 }
 
+/// …and a cell whose every mark lies past its box paints nothing, at any number of sites.
+#[test]
+fn a_tiling_whose_box_leaves_no_mark_lays_nothing_and_refuses_nothing() {
+    let cell = "2 0 1 1 re f";
+    let pattern = format!(
+        "5 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 0.125 0.125] \
+         /XStep 0.125 /YStep 0.125 /Resources << >> /Length {} >>\nstream\n{cell}\nendstream\nendobj\n",
+        cell.len()
+    );
+    let document = page(
+        "/Pattern cs /P0 scn 0 0 64 64 re f",
+        "<< /Pattern << /P0 5 0 R >> >>",
+        &pattern,
+    );
+    assert_eq!(reported(&document), "[]", "nothing is wanted and missing");
+    assert_eq!(rectangles(&document), 0, "and nothing is laid");
+}
+
+/// …and one past the *page's* bytes keeps the whole rows that fit, inside a block's height too
+/// (3337-C06).
+///
+/// Cells of 1/8 over 600 by 8 units are rows of 4802 sites, 24 010 segments, and a block is 32
+/// rows. The list is lowered to a bound that holds some rows of the first block and not all.
+#[test]
+fn a_tiling_past_the_pages_bytes_keeps_the_rows_that_fit() {
+    let cell = "0 0 0.125 0.125 re f";
+    let pattern = format!(
+        "5 0 obj\n<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 0.125 0.125] \
+         /XStep 0.125 /YStep 0.125 /Resources << >> /Length {} >>\nstream\n{cell}\nendstream\nendobj\n",
+        cell.len()
+    );
+    let document = page(
+        "/Pattern cs /P0 scn 0 0 600 8 re f",
+        "<< /Pattern << /P0 5 0 R >> >>",
+        &pattern,
+    );
+    let sites_a_row = 4802;
+    let row_bytes = sites_a_row * 5 * size_of::<pdf_render::PathCommand>();
+    for rows in [3, 5, 20] {
+        // Half a row over: room for the blocks' own commands and not for another row.
+        let interpretation = interpreted_under(row_bytes * rows + row_bytes / 2, &document);
+        assert!(
+            refused_by_the_list(&interpretation),
+            "the rows left out are said: {:?}",
+            interpretation.unsupported
+        );
+        assert_eq!(
+            rectangles_of(&interpretation.display_list),
+            sites_a_row * rows,
+            "{rows} whole rows fit and are laid"
+        );
+    }
+}
+
 /// The rectangles the page's commands hold between them, a joined path's every one counted.
 fn rectangles(document: &Document) -> usize {
     let page = pdf_model::Pages::new(document)
         .get(0)
         .expect("the fixture has a page");
-    pdf_model::interpret(document, &page)
-        .display_list
-        .commands()
+    rectangles_of(&pdf_model::interpret(document, &page).display_list)
+}
+
+/// As [`rectangles`], of a list already made.
+fn rectangles_of(list: &pdf_render::DisplayList) -> usize {
+    list.commands()
         .iter()
         .filter_map(pdf_render::Command::path)
         .map(|path| path.commands().len() / 5)
@@ -2737,10 +2794,15 @@ const LOWERED: usize = 32 << 20;
 
 /// Interprets page one of `document`, whole, under [`LOWERED`].
 fn interpreted_under_a_lowered_bound(document: &Document) -> pdf_model::Interpretation {
+    interpreted_under(LOWERED, document)
+}
+
+/// Interprets page one of `document`, whole, under a list bound of `bytes`.
+fn interpreted_under(bytes: usize, document: &Document) -> pdf_model::Interpretation {
     let page = pdf_model::Pages::new(document)
         .get(0)
         .expect("the fixture has a page");
-    pdf_model::content::ListBound(LOWERED).during(|| {
+    pdf_model::content::ListBound(bytes).during(|| {
         pdf_model::content::divide::Division::NEVER.during(|| pdf_model::interpret(document, &page))
     })
 }

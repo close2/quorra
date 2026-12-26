@@ -138,9 +138,15 @@ impl Device {
             // Every reduction of it as well: ids are never reissued, so a reduction left
             // behind could never be asked for again and would only hold device memory.
             ResourceId::Image(ImageId(raw)) => {
-                self.image_textures.remove(&raw);
-                self.reduced_textures
-                    .retain(|&(image, _, _), _| image != raw);
+                if let Some(texture) = self.image_textures.remove(&raw) {
+                    self.kept_image_binds.forget(&texture.view);
+                }
+                for (_, texture) in self
+                    .reduced_textures
+                    .extract_if(|&(image, _, _), _| image == raw)
+                {
+                    self.kept_image_binds.forget(&texture.view);
+                }
             }
             ResourceId::Ramp(RampId(raw)) => {
                 self.ramp_textures.remove(&raw);
@@ -342,6 +348,7 @@ impl Device {
     /// The ids were validated during encode; a miss here still refuses by name
     /// rather than trusting that invariant silently.
     pub(super) fn ensure_paint_textures(&mut self, encoded: &Encoded) -> Result<u64, RenderError> {
+        self.kept_image_binds.begin_frame();
         let mut bytes = 0_u64;
         let ops = std::iter::once(&encoded.root)
             .chain(&encoded.layers)

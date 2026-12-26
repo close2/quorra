@@ -1,6 +1,6 @@
 # 10202 — A lattice too fine for a copy a site is laid as blocks of joined sites
 
-Status: accepted. 2026-12-25. Clauses: ISO 32000-2 §8.7.3.1, §11.6.2, §11.6.7. Amends ADR 0828 (its
+Status: accepted, amended by ADRs 10256 and 10257. 2026-12-25. Clauses: ISO 32000-2 §8.7.3.1, §11.6.2, §11.6.7. Amends ADR 0828 (its
 close) and ADR 0810 (what happens past `MAX_TILE_COPIES`).
 Code: `crates/pdf-render/src/joined_sites.rs`, `crates/pdf-model/src/content/pattern/joined.rs`,
 `crates/pdf-model/src/content/pattern/repeat.rs`, `crates/pdf-model/src/content/list_budget.rs`.
@@ -80,9 +80,7 @@ copy drawn; the rest is the shares along the images' edges, which add.
 
 ## What stays open
 
-- **A stroke keeps its clip.** What a stroke covers is the backend's to compute, so its box is not cut into it. Lines
-  every half point cost 316 MB, 1.8 s on the processor and five to six on the device's first frame; every point,
-  0.8 s and 0.9.
+- **A stroke keeps its clip**, but for one straight line, which ADR 10256 cuts to its box: that is every plain hatch.
 - **Not joined**: any other image, a group, a shading, a soft mask, a cell of more than 320 commands, and a cell that
   reaches past sixteen steps. Those keep the copies and the report.
 - **Finer than a pixel, two blocks still composite in the pixels their common edge crosses**, as copies did in every

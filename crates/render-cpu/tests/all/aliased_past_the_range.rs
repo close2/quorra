@@ -471,3 +471,56 @@ fn a_path_flattened_inside_the_bound_on_its_edges_is_drawn() {
     list.push(fill(far_curves(25), FillRule::NonZero, INK, None));
     assert_eq!(refusal(&list), None);
 }
+
+/// Two wedges between the lines `x = y / 2` and `x = 2 y`, meeting at the page's first corner, whose
+/// far corners stand 2^41 pixels off the page on both sides of it, with a square wound against the
+/// one on the page cut out of its middle.
+///
+/// §8.5.3.3 says which points are inside, under either rule and by hand: those strictly between the
+/// two lines and out of the square, where the two windings cancel. §10.7.4 says which pixels that
+/// paints — every one whose square region the shape meets, "no matter how small the intersection
+/// is" — so a pixel is painted where its nearest corner to each line is on the inner side of it. The
+/// far corners are powers of two, so the lines the path states are the lines meant. An extent past
+/// 2^31 on both sides is what a converter that keeps it in 32 bits drops the whole fill for.
+#[test]
+fn a_fill_whose_corners_are_past_any_page_paints_the_page_s_share_of_it() {
+    const SIDE: u32 = 100;
+    let far = 2.0_f32.powi(41);
+    let mut path = Path::new();
+    for corners in [
+        [
+            (-far / 2.0, -far),
+            (far / 2.0, far),
+            (far, far / 2.0),
+            (-far, -far / 2.0),
+        ],
+        [(40.0, 40.0), (60.0, 40.0), (60.0, 60.0), (40.0, 60.0)],
+    ] {
+        path.extend(polygon(&corners, true).commands());
+    }
+    for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+        let mut list = DisplayList::new(Size::new(SIDE as f32, SIDE as f32));
+        list.push(fill(Arc::new(path.clone()), rule, INK, None));
+        let page = rasterizer(true)
+            .rasterize(
+                &list,
+                TargetSpec {
+                    width: SIDE,
+                    height: SIDE,
+                    transform: Transform::IDENTITY,
+                },
+            )
+            .expect("the page draws");
+        let wrong = (0..SIDE)
+            .flat_map(|y| (0..SIDE).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                let (left, top) = (x as f32, y as f32);
+                let square = |at: u32| (40..60).contains(&at);
+                let inside =
+                    left + 1.0 > top / 2.0 && left < 2.0 * (top + 1.0) && !(square(x) && square(y));
+                (pixel(&page, x, y) != [255; 4]) != inside
+            })
+            .count();
+        assert_eq!(wrong, 0, "{rule:?}: pixels on the wrong side of the path");
+    }
+}

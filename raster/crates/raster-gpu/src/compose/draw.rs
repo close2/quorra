@@ -351,7 +351,12 @@ impl Executor<'_> {
                         },
                     );
                     let mask = self.mask_for(image.mask);
-                    let scratch = self.scratch_view.as_ref().unwrap_or(&self.dummy_view);
+                    // The scratch only where a residue clip is read from it, so that every
+                    // other placement's binding holds nothing of this frame's.
+                    let scratch = match image.residue_origin {
+                        Some(_) => self.scratch_view.as_ref().unwrap_or(&self.dummy_view),
+                        None => &self.dummy_view,
+                    };
                     let bind = self.device.image_bind(image, self.region, mask, scratch)?;
                     let pipelines = self.lane_pipelines(kinds, format)?;
                     ready.push(Ready::Single { pipelines, bind });

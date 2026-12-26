@@ -53,11 +53,20 @@ fn one_step(step: f32) -> String {
     format!("/PaintType 1 /BBox [0 0 {step} {step}]")
 }
 
-const TILINGS: [Tiling; 10] = [
+const TILINGS: [Tiling; 11] = [
     Tiling {
         name: "a rectangle over half the cell",
         entries: one_step,
         cell: |s| format!("0 g 0 0 {} {s} re f", s / 2.0),
+        content: WHOLE_PAGE,
+        finest: 0.5,
+        ink: (0.5, 0.5),
+    },
+    // Table 74's box leaves nothing of the second mark, whatever the page holds past it.
+    Tiling {
+        name: "a rectangle over half the cell and one past its box",
+        entries: one_step,
+        cell: |s| format!("0 g 0 0 {} {s} re f {} 0 {s} {s} re f", s / 2.0, s * 2.0),
         content: WHOLE_PAGE,
         finest: 0.5,
         ink: (0.5, 0.5),

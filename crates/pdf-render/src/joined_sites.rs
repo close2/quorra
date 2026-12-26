@@ -52,7 +52,13 @@
 //! say how the shapes lie inside one pixel: boxes finer than a pixel would let in ink that falls
 //! between them. So where a fill is made of straight lines and its clip is a rectangle, the
 //! polygon is cut to the rectangle here, once, and needs no clip — and its sites are then no
-//! further apart than their boxes. A stroke and a curve keep the clip.
+//! further apart than their boxes. A curve keeps the clip.
+//!
+//! A stroke of one straight line is such a polygon too, wherever §8.4.3 states its outline in the
+//! line's own space: a rectangle as long as the line and as wide as the stroke (`outlined`).
+//! That is every plain hatch, whose lines run from edge to edge of the box; a clip for each site
+//! is most of what those cost a device (ADR 10256). Every other stroke keeps the clip, because
+//! its outline is a curve, or depends on the device, or covers a pixel twice.
 //!
 //! # An image that fills its site
 //!
@@ -72,7 +78,7 @@ use std::sync::Arc;
 use crate::display_list::{Clip, ClipId, Command, DisplayList, DisplayListError};
 use crate::geom::{Path, PathCommand, Point, Rect, Transform};
 use crate::outline::marked_bounds;
-use crate::paint::{Image, ImageSource, Paint};
+use crate::paint::{FillRule, Image, ImageSource, LineCap, Paint};
 use crate::repeat::Cell;
 
 /// Most steps apart, along one axis, that two sites of one class may have to be.
@@ -134,6 +140,19 @@ struct Joinable<T> {
     inwards: Transform,
 }
 
+/// What a block puts in a list beside its commands' paths, for a caller that has a budget to ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Holds {
+    /// Its commands.
+    pub commands: usize,
+    /// How many of them are images, which a block that is not whole states once a site.
+    pub images: usize,
+    /// Its clips.
+    pub clips: usize,
+    /// What one site adds to those clips' paths, in segments.
+    pub clip_segments: usize,
+}
+
 /// One block of a class's sites: the cell's commands and clips with every site in each path.
 #[derive(Debug, Clone)]
 pub struct Block {
@@ -169,6 +188,10 @@ impl JoinedCell {
         let mut needed = Apart::default();
         for command in cell.commands() {
             let command = &cut_to_its_clips(command, cell, list);
+            // The box left nothing of this one, at this site and so at every other.
+            if matches!(command, Command::Fill { path, .. } if path.commands().is_empty()) {
+                continue;
+            }
             let mark = Statement::of(command, to_pattern, step)?;
             // The mark's own extent and that of every clip the cell put on it: what the command
             // paints lies in all of them, and each is repeated with the site.
@@ -187,12 +210,16 @@ impl JoinedCell {
             needed.keep_apart(&regions)?;
             marks.push(mark);
         }
-        if marks.is_empty() {
-            return None;
-        }
-        let stride = needed.stride(step)?;
         // Images abut only where every site is of one class.
         let alone = (NonZeroU32::MIN, NonZeroU32::MIN);
+        if marks.is_empty() {
+            return (!cell.is_empty()).then_some(Self {
+                stride: alone,
+                marks,
+                clips,
+            });
+        }
+        let stride = needed.stride(step)?;
         if stride != alone && marks.iter().any(|mark| matches!(mark, Statement::Image(_))) {
             return None;
         }
@@ -209,6 +236,32 @@ impl JoinedCell {
         self.stride
     }
 
+    /// Whether the cell's box leaves nothing of it, so that no site of it paints anything.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.marks.is_empty()
+    }
+
+    /// What a block of this cell puts in a list, beside its commands' paths.
+    #[must_use]
+    pub fn holds(&self) -> Holds {
+        let clip_segments = self
+            .clips
+            .iter()
+            .map(|(_, clip)| clip.stated.path.commands().len())
+            .sum();
+        Holds {
+            commands: self.marks.len(),
+            images: self
+                .marks
+                .iter()
+                .filter(|mark| matches!(mark, Statement::Image(_)))
+                .count(),
+            clips: self.clips.len(),
+            clip_segments,
+        }
+    }
+
     /// What one site adds to a block, in path segments, over all its commands and clips.
     #[must_use]
     pub fn segments(&self) -> usize {
@@ -216,11 +269,9 @@ impl JoinedCell {
             Statement::Path(mark) => mark.stated.path().map_or(0, |path| path.commands().len()),
             Statement::Image(_) => SEGMENTS_AN_IMAGE,
         });
-        let clips = self
-            .clips
-            .iter()
-            .map(|(_, clip)| clip.stated.path.commands().len());
-        marks.chain(clips).sum()
+        marks
+            .sum::<usize>()
+            .saturating_add(self.holds().clip_segments)
     }
 
     /// How many samples one site adds to a whole block's largest raster, and zero without images.
@@ -499,13 +550,15 @@ impl Joinable<Clip> {
 /// `command` with every rectangular clip the cell put on it, from the innermost out, taken off it:
 /// cut into its path where it is a fill, and dropped where an image fills no more than it.
 fn cut_to_its_clips(command: &Command, cell: &Cell, list: &DisplayList) -> Command {
-    let mut command = command.clone();
-    while let Some(clip) = command
+    let mut cut = command.clone();
+    while let Some(clip) = cut
         .clip()
         .filter(|id| cell.built_clip(list, *id))
         .and_then(|id| list.clip(id))
     {
-        let (Command::Fill { transform, .. } | Command::Image { transform, .. }) = &command else {
+        // Kept only where the cut below is made: a stroke that keeps its clip stays a stroke.
+        let mut inside = outlined(&cut).unwrap_or_else(|| cut.clone());
+        let (Command::Fill { transform, .. } | Command::Image { transform, .. }) = &inside else {
             break;
         };
         let Some(corners) = transform
@@ -514,17 +567,85 @@ fn cut_to_its_clips(command: &Command, cell: &Cell, list: &DisplayList) -> Comma
         else {
             break;
         };
-        if let Command::Fill { path, .. } = &mut command {
-            let Some(cut) = cut_to(path, corners) else {
+        if let Command::Fill { path, .. } = &mut inside {
+            let Some(part) = cut_to(path, corners) else {
                 break;
             };
-            *path = Arc::new(cut);
+            *path = Arc::new(part);
         } else if !holds_the_unit_square(corners) {
             break;
         }
-        command.set_clip(clip.parent);
+        inside.set_clip(clip.parent);
+        cut = inside;
     }
-    command
+    cut
+}
+
+/// The fill that paints what a stroke of one straight line paints, or `None` for another command.
+///
+/// §8.4.3.3's Table 53 ends a butt cap "at the endpoint of the path" and carries a projecting
+/// square one half the line width past it, so either outline is a rectangle in the space the
+/// width is stated in. `None` where the outline is not one polygon that any device agrees on:
+///
+/// - a round cap or a curve, whose outline is curved;
+/// - a dash or a second line, whose pieces may cover one pixel twice where they meet;
+/// - a width of zero and §10.7.5's adjustment, which are a device pixel's to say;
+/// - a line of no length, which has no direction to be wide across.
+fn outlined(command: &Command) -> Option<Command> {
+    let Command::Stroke {
+        path,
+        transform,
+        stroke,
+        paint,
+        clip,
+        mask,
+        blend,
+    } = command
+    else {
+        return None;
+    };
+    let [PathCommand::MoveTo(from), PathCommand::LineTo(to)] = *path.commands() else {
+        return None;
+    };
+    if stroke.adjust || stroke.width <= 0.0 || !stroke.dash_array.is_empty() {
+        return None;
+    }
+    let half = stroke.width / 2.0;
+    let past_the_end = match stroke.cap {
+        LineCap::Butt => 0.0,
+        LineCap::Square => half,
+        LineCap::Round => return None,
+    };
+    let (across, up) = (to.x - from.x, to.y - from.y);
+    let length = across.hypot(up);
+    if !(length.is_finite() && length > 0.0) {
+        return None;
+    }
+    let (across, up) = (across / length, up / length);
+    // A corner `along` the line from `end` and `aside` to its left.
+    let corner = |end: Point, along: f32, aside: f32| {
+        Point::new(
+            across.mul_add(along, end.x) - up * aside,
+            up.mul_add(along, end.y) + across * aside,
+        )
+    };
+    let mut outline = Path::new();
+    outline.extend(&[
+        PathCommand::MoveTo(corner(from, -past_the_end, -half)),
+        PathCommand::LineTo(corner(to, past_the_end, -half)),
+        PathCommand::LineTo(corner(to, past_the_end, half)),
+        PathCommand::LineTo(corner(from, -past_the_end, half)),
+        PathCommand::Close,
+    ]);
+    Some(Command::Fill {
+        path: Arc::new(outline),
+        transform: *transform,
+        fill_rule: FillRule::NonZero,
+        paint: paint.clone(),
+        clip: *clip,
+        mask: *mask,
+        blend: *blend,
+    })
 }
 
 /// Whether the unit square an image fills lies within `corners`, to within [`TOUCHING`].
@@ -609,6 +730,9 @@ fn cut_to(path: &Path, corners: [Point; 4]) -> Option<Path> {
     for mut points in subpaths {
         for (from, to) in [(a, b), (b, c), (c, d), (d, a)] {
             points = left_part(&points, from, to);
+        }
+        if points.is_empty() {
+            continue;
         }
         let mut part = Path::new();
         for (at, point) in points.into_iter().enumerate() {
