@@ -37,7 +37,7 @@ impl Viewer {
         })
     }
 
-    /// Whether this host makes a signed document's report on a thread of its own, by running a
+    /// Whether this host makes the report of a document that is signed, or may have been, on a thread of its own, by running a
     /// [`Self::preparation`] whenever [`Self::wants_a_preparation`] says one is wanted (ADR 10232).
     ///
     /// Off until a host says so, and then [`Command::Report`] and [`Command::Presented`] digest what
@@ -56,12 +56,15 @@ impl Viewer {
         self.documents.values().any(Open::wants_its_report_made)
     }
 
-    /// Whether the person was told that the front document's signatures are being checked and has
-    /// not been told more: what a host that answers in turns waits for before it answers the next.
+    /// Whether the front document's report was asked for and is still to be said: what a host that
+    /// answers in turns waits for before it answers the next.
+    ///
+    /// The person was told that its signatures are being checked, unless it names none and an earlier
+    /// revision of its file is being asked for one (ADR 10466).
     #[must_use]
     pub fn report_waits(&self) -> bool {
         self.focused()
-            .is_some_and(|open| open.report == crate::open::Report::Waiting)
+            .is_some_and(|open| open.report.waits())
     }
 
     /// Makes here every report a person waits for and nothing is making, for a host that could get

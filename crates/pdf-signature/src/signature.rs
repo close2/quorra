@@ -100,7 +100,7 @@ use crate::pkcs1::{self, Pkcs1Error};
 use crate::pss;
 use crate::trust::{self, Trust, TrustAnchors};
 use crate::x509::{self, Instant, X509Error};
-use pdf_syntax::{Dictionary, Document, FileBytes, Object, ObjectId};
+use pdf_syntax::{Dictionary, Document, FileBytes, Lexer, Location, Object, ObjectId, Token};
 
 /// Most signatures read from one document.
 ///
@@ -4101,7 +4101,7 @@ fn dictionary_of_signature(document: &Document, signature: &Signature) -> Option
         .xref()
         .object_numbers()
         .filter_map(|number| match document.xref().location(number)? {
-            pdf_syntax::xref::Location::Offset(at) if at <= hole => Some((at, number)),
+            Location::Offset(at) if at <= hole => Some((at, number)),
             _ => None,
         })
         .max()?
@@ -4382,16 +4382,23 @@ const A_SIGNATURE_READ: usize = 16;
 /// ([`unlinked`]): an update whose trailer leaves out `/Prev`, or names an older section than the last,
 /// hides a revision from the chain and not from the file (ADR 10439).
 ///
-/// **What it costs**: one look through the file for end-of-file markers, one walk of the
-/// cross-reference chain (`Document::each_revision`) and the form of each revision, up to a bound over
-/// all of them ([`EarlierSignatures::cut`]). Nothing on the launch path asks.
+/// **What it costs is what the file says of itself** ([`states_an_earlier_revision`]): a file of one
+/// revision is asked nothing but the few kilobytes that function reads, whatever its length (ADR
+/// 10466). One with an update costs a walk of the chain (`Document::each_revision`) and the form of
+/// each revision, up to a bound over all of them; and only one that holds a revision its chain does
+/// not come to is looked through, once and up to [`MAX_LOOKED_THROUGH`]
+/// ([`EarlierSignatures::cut`]). Nothing on the launch path asks.
 #[must_use]
 pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
     let mut named = signatures(document);
     named.extend(permissions(document).doc_mdp_signature);
     let mut found = EarlierSignatures::default();
     let (mut walked, mut octets) = (0_usize, 0_usize);
-    let hidden = unlinked(document);
+    let hidden = if passes_a_revision_by(document) {
+        unlinked(document)
+    } else {
+        Unlinked::default()
+    };
     found.cut = hidden.cut;
     let mut look = |revision: &Document, found: &mut EarlierSignatures| {
         if walked > MAX_EARLIER_FIELDS || octets > MAX_SIGNATURE_OCTETS {
@@ -4436,8 +4443,81 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
             }
         });
     }
-    document.each_revision(|revision| look(revision, &mut found));
+    if leads_to_an_earlier_revision(document) {
+        document.each_revision(|revision| look(revision, &mut found));
+    }
     found
+}
+
+/// Whether `document`'s file says that it holds an earlier revision, so that [`earlier_signatures`]
+/// has more to read than the file as it stands.
+///
+/// Asked before a report is made where commands are answered: it reads at most three times
+/// [`BESIDE_A_SECTION`] octets, next to what opening the file read (ADR 10466).
+#[must_use]
+pub fn states_an_earlier_revision(document: &Document) -> bool {
+    leads_to_an_earlier_revision(document) || passes_a_revision_by(document)
+}
+
+/// Whether the cross-reference chain of `document` comes to a revision before its last.
+///
+/// ISO 32000-2 §7.5.6 has an update's section "appended to the end of the file", so a section that
+/// `/Prev` leads to is an earlier revision's where it stands before the one that names it. Of a
+/// linearised file's two the one named stands after (§F.3.4), and both are one revision's.
+fn leads_to_an_earlier_revision(document: &Document) -> bool {
+    let sections = document.xref().section_offsets();
+    // One rebuilt by a scan keeps no section, and what is left of its chain may still be walked.
+    sections.is_empty()
+        || sections
+            .windows(2)
+            .any(|pair| matches!(pair, [newer, older] if newer > older))
+}
+
+/// How many octets are read before the end of the file, its last section and its catalog for the end
+/// of a revision that the chain does not come to: `pdf_syntax`'s own first look for a `startxref`.
+const BESIDE_A_SECTION: usize = 2048;
+
+/// Whether `document`'s file shows, where it was read to be opened, that it holds a revision its
+/// cross-reference chain does not come to.
+///
+/// Four things show it. A chain that names a section and does not reach it, and a table rebuilt by
+/// scanning, are departures the parser met. The other two are what §7.5.5 has at the end of every
+/// revision, a `startxref` and an offset, where the chain knows no section at that offset: at the end
+/// of the file, or just before the newest section or the catalog. An update that takes a
+/// certification out writes a catalog, so one of the three has the end of the revision before it.
+///
+/// **An update made to hide a revision can keep clear of all four**, and is not looked for: telling it
+/// from a file of one revision takes reading every octet of every file, and the same hand could write
+/// the document anew and leave no trace at all (ADR 10466). A file that shows nothing is not one that
+/// was never signed, and no sentence says so.
+fn passes_a_revision_by(document: &Document) -> bool {
+    let (file, table) = (document.bytes(), document.xref());
+    if table.recovered_by_scan() || table.chain_cut() {
+        return true;
+    }
+    let sections = table.section_offsets();
+    let catalog = document
+        .trailer()
+        .get("Root")
+        .and_then(Object::as_reference)
+        .and_then(|root| match table.location(root.number)? {
+            Location::InStream { stream, .. } => table.location(stream),
+            stated => Some(stated),
+        })
+        .and_then(|location| match location {
+            Location::Offset(at) => Some(at),
+            _ => None,
+        });
+    [Some(file.len()), sections.first().copied(), catalog]
+        .into_iter()
+        .flatten()
+        .any(|end| {
+            let window = file.read(end.saturating_sub(BESIDE_A_SECTION)..end);
+            RevisionEnd::all_in(&window).any(|(_, stated)| {
+                let section = stated.section.saturating_add(document.offset_origin());
+                !sections.contains(&section) && is_a_section(file, section)
+            })
+        })
 }
 
 /// The revisions of a file that its cross-reference chain does not lead through.
@@ -4445,49 +4525,57 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
 struct Unlinked {
     /// Where each ends, the oldest first.
     ends: Vec<usize>,
-    /// Whether there are more end-of-file markers than were followed.
+    /// Whether there is more of the file, or are more ends of revisions in it, than was followed.
     cut: bool,
 }
 
-/// How many end-of-file markers [`unlinked`] keeps to ask, the last of the file.
-const MAX_MARKERS: usize = 4096;
+/// How many ends of revisions [`unlinked`] keeps to ask, the last of the file.
+const MAX_ENDS: usize = 4096;
 
 /// How many revisions outside the chain are opened. Each may be as long as the file.
 const MAX_UNLINKED: usize = 64;
 
+/// How many octets of a file [`unlinked`] looks through, the last of it.
+const MAX_LOOKED_THROUGH: usize = 1 << 28;
+
 /// Finds the end of each revision of `document`'s file that the chain of `/Prev` entries from its last
 /// section passes by.
 ///
-/// ISO 32000-2 §7.5.6 has every added trailer be "terminated by its own end-of-file (%%EOF)
-/// marker", and an update leaves the bytes before it "intact". So a revision that a later one does not
-/// lead back to still ends where it ended, its marker after the offset of its section (§7.5.5), and
-/// what a signature there covers is as its signer left it.
+/// ISO 32000-2 §7.5.6 has an update leave the bytes before it "intact", so a revision that a later one
+/// does not lead back to still ends where it ended, with the offset of its section (§7.5.5), and what
+/// a signature there covers is as its signer left it. Whatever a later update writes or leaves out,
+/// that end is among the octets signed and is not the update's to change (ADR 10467).
 ///
-/// Not every marker ends a revision. A linearised file has one after its first page's section, whose
-/// `startxref` says 0 (§F.3.4), and a PDF file embedded without a filter holds its own; neither
-/// states an offset at which this file has a section. A revision whose own section is unreadable is not
-/// among these: a signature over it covers a file nobody could open but by a scan, and is compared
-/// with nothing ([`crate::revision::NotComparable::RecoveredByScan`]).
+/// **The keyword `startxref` and an offset at which this file has a section are what end a revision**,
+/// and not the end-of-file marker behind them, which readers do not ask for and a file may lack.
+/// Offsets count from the header (§7.5.2). A linearised file's first section has a `startxref` that
+/// says 0 (§F.3.4), and a PDF file embedded without a filter holds its own; neither states an offset
+/// at which this file has a section. A revision whose own section is unreadable is not among these: a
+/// signature over it covers a file nobody could open but by a scan, and is compared with nothing
+/// ([`crate::revision::NotComparable::RecoveredByScan`]).
 fn unlinked(document: &Document) -> Unlinked {
     let (file, limits) = (document.bytes(), document.limits());
     let sections = pdf_syntax::xref::sections(file, limits);
-    let newest = sections.first().map(|section| section.offset);
     let mut known: std::collections::BTreeSet<usize> =
         sections.iter().map(|section| section.offset).collect();
-    let markers = Markers::of(file);
-    // §7.5.5 counts an offset "from the beginning of the PDF file", which is the header's where bytes
-    // stand before it.
-    let origin = newest
-        .zip(markers.last.back())
-        .and_then(|(newest, last)| newest.checked_sub(last.section))
-        .unwrap_or(0);
+    known.extend(document.xref().section_offsets());
+    let origin = if document.xref().recovered_by_scan() {
+        // A table rebuilt by a scan counted from nowhere, and the revisions before it did not.
+        file.read(0..1024)
+            .windows(5)
+            .position(|start| start == b"%PDF-")
+            .unwrap_or(0)
+    } else {
+        document.offset_origin()
+    };
+    let ends = RevisionEnds::of(file);
     let mut found = Unlinked {
         ends: Vec::new(),
-        cut: markers.cut,
+        cut: ends.cut,
     };
     let mut asked = 0_usize;
-    for marker in markers.last.iter().rev() {
-        let section = marker.section.saturating_add(origin);
+    for end in ends.last.iter().rev() {
+        let section = end.section.saturating_add(origin);
         if known.contains(&section) || !is_a_section(file, section) {
             continue;
         }
@@ -4496,7 +4584,7 @@ fn unlinked(document: &Document) -> Unlinked {
             break;
         }
         asked = asked.saturating_add(1);
-        let Ok(prefix) = file.prefix(marker.end) else {
+        let Ok(prefix) = file.prefix(end.at) else {
             found.cut = true;
             continue;
         };
@@ -4505,7 +4593,7 @@ fn unlinked(document: &Document) -> Unlinked {
             continue;
         }
         known.extend(sections.iter().map(|section| section.offset));
-        found.ends.push(marker.end);
+        found.ends.push(end.at);
     }
     found.ends.reverse();
     found
@@ -4527,85 +4615,114 @@ fn is_a_section(file: &FileBytes, offset: usize) -> bool {
     here.starts_with(b"xref") || here.first().is_some_and(u8::is_ascii_digit)
 }
 
-/// An end-of-file marker after a `startxref` and its offset (§7.5.5).
+/// Where a revision ends by its own word: a `startxref`, its offset, and the end-of-file marker where
+/// one follows (§7.5.5).
 #[derive(Debug, Clone, Copy)]
-struct Marker {
-    /// Where the revision it ends stops, its end-of-line marker included.
-    end: usize,
+struct RevisionEnd {
+    /// Where the revision stops, its last end-of-line marker included.
+    at: usize,
     /// The offset stated.
     section: usize,
 }
 
-/// The markers of a file.
-#[derive(Debug, Default)]
-struct Markers {
-    /// The last [`MAX_MARKERS`], in the file's order.
-    last: std::collections::VecDeque<Marker>,
-    /// Whether there were more.
-    cut: bool,
-}
+impl RevisionEnd {
+    /// The keyword.
+    const KEYWORD: &'static [u8] = b"startxref";
+    /// How far past the keyword its offset, the marker and their line ends are looked for.
+    const BEHIND: usize = 256;
 
-impl Markers {
-    /// Reads `file` once, a window at a time, so that one held on disk is never held whole.
-    fn of(file: &FileBytes) -> Self {
-        /// The window read at a time.
-        const WINDOW: usize = 1 << 18;
-        /// How far before a marker its `startxref` may begin, and how far after it its line ends.
-        const BEFORE: usize = 64;
-        const MARKER: &[u8] = b"%%EOF";
-        let mut found = Self::default();
+    /// Every end `window` holds with a non-zero offset, each with where its keyword stands in it.
+    fn all_in(window: &[u8]) -> impl Iterator<Item = (usize, Self)> {
         let mut from = 0_usize;
-        while from < file.len() {
-            let start = from.saturating_sub(BEFORE);
-            // A marker belongs to the window it begins in, and is read to the end of its line.
-            let until = from.saturating_add(WINDOW);
-            let window = file.read(start..until.saturating_add(MARKER.len()).saturating_add(2));
-            let mut at = from.saturating_sub(start);
-            while let Some(next) = window
-                .get(at..)
-                .and_then(|rest| rest.iter().position(|&byte| byte == b'%'))
-            {
-                let here = at.saturating_add(next);
-                at = here.saturating_add(1);
-                let is_a_marker = window
-                    .get(here..)
-                    .is_some_and(|rest| rest.starts_with(MARKER));
-                if !is_a_marker || start.saturating_add(here) >= until {
-                    continue;
+        std::iter::from_fn(move || {
+            loop {
+                let rest = window.get(from..)?;
+                let here = from.saturating_add(rest.iter().position(|&byte| byte == b's')?);
+                from = here.saturating_add(1);
+                if let Some(end) = Self::at(window, here) {
+                    return Some((here, end));
                 }
-                let before = &window[here.saturating_sub(BEFORE)..here];
-                let Some(section) = stated_before(before).filter(|&section| section > 0) else {
-                    continue;
-                };
-                let after = here.saturating_add(MARKER.len());
-                let line = match window.get(after..).unwrap_or_default() {
-                    [b'\r', b'\n', ..] => 2,
-                    [b'\r' | b'\n', ..] => 1,
-                    _ => 0,
-                };
-                if found.last.len() >= MAX_MARKERS {
-                    found.last.pop_front();
-                    found.cut = true;
-                }
-                found.last.push_back(Marker {
-                    end: start.saturating_add(after).saturating_add(line),
-                    section,
-                });
             }
-            from = until;
-        }
-        found
+        })
+    }
+
+    /// The end whose keyword stands at `here`, read as the reader of a file's last one reads it.
+    fn at(window: &[u8], here: usize) -> Option<Self> {
+        const MARKER: &[u8] = b"%%EOF";
+        let behind = window.get(here..)?.strip_prefix(Self::KEYWORD)?;
+        let behind = behind.get(..Self::BEHIND).unwrap_or(behind);
+        let mut lexer = Lexer::new(behind);
+        let Some(Token::Integer(section)) = lexer.next_token() else {
+            return None;
+        };
+        let section = usize::try_from(section).ok().filter(|&offset| offset > 0)?;
+        let stated = lexer.position();
+        let next = behind.get(stated..)?;
+        // The marker, unless another revision's end comes first.
+        let own = next
+            .windows(Self::KEYWORD.len())
+            .position(|word| word == Self::KEYWORD)
+            .and_then(|other| next.get(..other))
+            .unwrap_or(next);
+        let last = own
+            .windows(MARKER.len())
+            .position(|word| word == MARKER)
+            .map_or(stated, |marker| {
+                stated.saturating_add(marker).saturating_add(MARKER.len())
+            });
+        let line = match behind.get(last..).unwrap_or_default() {
+            [b'\r', b'\n', ..] => 2,
+            [b'\r' | b'\n', ..] => 1,
+            _ => 0,
+        };
+        Some(Self {
+            at: here
+                .saturating_add(Self::KEYWORD.len())
+                .saturating_add(last)
+                .saturating_add(line),
+            section,
+        })
     }
 }
 
-/// The offset that a `startxref` ending `text` states, with nothing but white space around it.
-fn stated_before(text: &[u8]) -> Option<usize> {
-    const KEYWORD: &[u8] = b"startxref";
-    let at = text
-        .windows(KEYWORD.len())
-        .rposition(|word| word == KEYWORD)?;
-    let digits = text.get(at.saturating_add(KEYWORD.len())..)?.trim_ascii();
-    std::str::from_utf8(digits).ok()?.parse().ok()
+/// The ends of revisions in a file.
+#[derive(Debug, Default)]
+struct RevisionEnds {
+    /// The last [`MAX_ENDS`], in the file's order.
+    last: std::collections::VecDeque<RevisionEnd>,
+    /// Whether there were more, or the file is longer than was looked through.
+    cut: bool,
+}
+
+impl RevisionEnds {
+    /// Reads the last [`MAX_LOOKED_THROUGH`] octets of `file` once, a window at a time, so that one
+    /// held on disk is never held whole.
+    fn of(file: &FileBytes) -> Self {
+        /// The window read at a time.
+        const WINDOW: usize = 1 << 18;
+        const OVER: usize = RevisionEnd::KEYWORD.len() + RevisionEnd::BEHIND;
+        let mut from = file.len().saturating_sub(MAX_LOOKED_THROUGH);
+        let mut found = Self {
+            cut: from > 0,
+            ..Self::default()
+        };
+        while from < file.len() {
+            // An end belongs to the window its keyword begins in, and is read past it.
+            let window = file.read(from..from.saturating_add(WINDOW).saturating_add(OVER));
+            for (_, end) in RevisionEnd::all_in(&window).take_while(|&(here, _)| here < WINDOW) {
+                if found.last.len() >= MAX_ENDS {
+                    found.last.pop_front();
+                    found.cut = true;
+                }
+                found.last.push_back(RevisionEnd {
+                    at: from.saturating_add(end.at),
+                    ..end
+                });
+            }
+            from = from.saturating_add(WINDOW);
+        }
+        found
+    }
 }
 
 /// Every `/UR3` usage rights signature a revision of `document` names in its permissions
@@ -4637,6 +4754,9 @@ pub fn usage_rights_signatures(document: &Document) -> Vec<Signature> {
         }
     };
     keep(document);
+    if !leads_to_an_earlier_revision(document) {
+        return found;
+    }
     let file = document.bytes();
     // The newest section is the current revision, read above; a file recovered by scanning
     // states no sections.

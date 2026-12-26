@@ -64,8 +64,18 @@ pub(crate) enum Report {
     /// Asked for, and the person told that the signatures are being checked: it is said when it is
     /// made (ADR 10232).
     Waiting,
+    /// Asked for of a document that names no signature and holds an earlier revision that may: it is
+    /// said when it is made, and nothing until then (ADR 10466).
+    WaitingUntold,
     /// By [`crate::Command::Report`], or in a viewer this one replaces.
     Said,
+}
+
+impl Report {
+    /// Whether it was asked for and has not been said.
+    pub(crate) const fn waits(self) -> bool {
+        matches!(self, Self::Waiting | Self::WaitingUntold)
+    }
 }
 
 /// How a document came to be opened (ADR 9987).
@@ -549,6 +559,9 @@ pub(crate) struct Open {
     /// So [`crate::Command::Report`] is what asks, and this is what makes asking twice cost once.
     /// ADR 1044.
     pub(crate) about: OnceLock<crate::notes::About>,
+    /// The signatures that earlier revisions of the file name, once looked for: a function of the
+    /// file alone, so a report judged anew under another policy does not look again (ADR 10466).
+    pub(crate) earlier: Arc<OnceLock<pdf_signature::signature::EarlierSignatures>>,
     /// How often what [`Self::about`] is judged under has changed, so that a report made beside the
     /// document under an older policy is told from one made under this one (ADR 10232).
     pub(crate) judged: u64,
@@ -1706,6 +1719,7 @@ impl Open {
             repairs_said: std::collections::BTreeSet::new(),
             cuts_said: std::collections::BTreeSet::new(),
             about: OnceLock::new(),
+            earlier: Arc::default(),
             judged: 0,
             reporting: Arc::new(()),
             policy_copies: Vec::new(),
@@ -1898,9 +1912,9 @@ fn read(open: &Open, index: usize, view: &ViewState) -> Option<Read> {
 /// [`crate::Viewer::prepared`]. A host that never asks loses nothing but the timing: the first
 /// use reads both, on the thread that asked (ADR 1543).
 ///
-/// **Or the report of a signed document**, where a person waits for it: §12.8's digests read every
-/// signed octet and so cost what the file is long, which the outline is not made to wait for
-/// (ADR 10232). What it is judged under crosses with it: the reader's trust policy and what a host
+/// **Or the report of a signed document**, or of one that may have been, where a person waits for it:
+/// §12.8's digests read every signed octet and so cost what the file is long, which the outline is
+/// not made to wait for (ADRs 10232, 10466). What it is judged under crosses with it: the reader's trust policy and what a host
 /// fetched, as they stood when this was taken.
 #[derive(Debug)]
 pub struct Preparation {
@@ -1919,6 +1933,8 @@ pub struct Preparation {
 pub(crate) struct Judging {
     /// [`Open::opened`].
     pub(crate) opened: Arc<Document>,
+    /// [`Open::earlier`].
+    pub(crate) earlier: Arc<OnceLock<pdf_signature::signature::EarlierSignatures>>,
     /// Whom the reader believes.
     pub(crate) trust: Arc<crate::TrustPolicy>,
     /// [`Open::policy_copies`].
@@ -1936,7 +1952,13 @@ impl Judging {
     /// The report.
     fn report(self) -> Reported {
         Reported {
-            about: crate::notes::about(&self.opened, &self.trust, &self.copies, &self.fetched),
+            about: crate::notes::about(
+                &self.opened,
+                &self.earlier,
+                &self.trust,
+                &self.copies,
+                &self.fetched,
+            ),
             judged: self.judged,
             _coming: self.coming,
         }
