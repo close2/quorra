@@ -88,8 +88,10 @@ pub(super) fn rooted(view: &ViewState, document: &Document) -> Option<Rooted> {
         .get("Root")
         .and_then(Object::as_reference)
         .filter(|id| !objects.contains_key(id))
+        // not a repair: a file that states no catalog that reads gets the copy's own, as above.
         .zip(document.catalog().ok().filter(is_a_catalog));
     let made = stated.is_none();
+    // not a repair: the copy's own catalog, which `made` has the person told of (ADR 10241).
     let (id, mut catalog) = stated.unwrap_or_else(|| (number(), Dictionary::new()));
     catalog.insert(name("Type"), Object::Name(name("Catalog")));
     catalog.insert(name("Pages"), Object::Reference(node));

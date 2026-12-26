@@ -21,7 +21,7 @@ enum Reach {
 }
 
 /// The object that holds what `value` leads to, where `value` is a reference: what every element
-/// and page of the source is known by here, whatever chain names it ([`Document::place_of`], ADR
+/// and page of the source is known by here, whatever chain names it ([`pdf_syntax::Document::place_of`], ADR
 /// 10362).
 pub(super) fn element_named(host: &dyn Host, at: usize, value: &Object) -> Option<ObjectId> {
     let named = value.as_reference()?;

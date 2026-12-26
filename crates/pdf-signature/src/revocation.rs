@@ -2627,11 +2627,7 @@ pub(crate) enum Vouched {
 /// the list a certificate's own issuer made: section 6.3.3 (f)'s `cRLSign` and (g)'s signature.
 pub(crate) fn listed_by_an_issuer(subjects: &[Subject<'_>], list: &CertificateList<'_>) -> Vouched {
     let mut found = Vouched::ByNobodyKnown;
-    let may_sign = |subject: &&Subject<'_>| {
-        subject
-            .issuer_key_usage
-            .is_none_or(KeyUsage::crl_sign)
-    };
+    let may_sign = |subject: &&Subject<'_>| subject.issuer_key_usage.is_none_or(KeyUsage::crl_sign);
     for subject in subjects.iter().filter(may_sign) {
         match crate::certificate_signature::verify(
             list.tbs,

@@ -32,9 +32,9 @@ fn signed_over(contents: &str, streams: &[&str]) -> Vec<u8> {
 /// **A stream that names a file is that file's content**, and the octets between its `stream` and
 /// `endstream` are none of it.
 ///
-/// > If this entry is present, the bytes between stream and endstream shall be ignored.
+/// ISO 32000-2 §7.3.8.2, Table 5, `/F`:
 ///
-/// (ISO 32000-2 §7.3.8.2, Table 5, `/F`.)
+/// > If this entry is present, the bytes between stream and endstream shall be ignored.
 #[test]
 fn a_copy_that_names_an_external_file_is_not_the_templates_content() {
     let drawn = "0 0 10 10";

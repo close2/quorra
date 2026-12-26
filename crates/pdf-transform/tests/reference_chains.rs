@@ -296,6 +296,19 @@ fn difference(direct: &str, chained: &str) -> String {
     )
 }
 
+/// The optimisation every verb list ends with, writing to `names`.
+fn optimize(names: pdf_transform::pattern::Pattern) -> Plan {
+    Plan::Optimize(OptimizePlan {
+        source: 0,
+        names,
+        prune: true,
+        object_streams: ObjectStreams::DEFAULT,
+        streams: Streams::DEFAULT,
+        linearize: false,
+        images: None,
+    })
+}
+
 fn plans() -> Vec<(&'static str, Plan)> {
     let names = || "out-%d.pdf".parse().expect("a pattern");
     let pages = |text: &str| text.parse().expect("a selection");
@@ -387,18 +400,7 @@ fn plans() -> Vec<(&'static str, Plan)> {
                 names: names(),
             }),
         ),
-        (
-            "optimize",
-            Plan::Optimize(OptimizePlan {
-                source: 0,
-                names: names(),
-                prune: true,
-                object_streams: ObjectStreams::DEFAULT,
-                streams: Streams::DEFAULT,
-                linearize: false,
-                images: None,
-            }),
-        ),
+        ("optimize", optimize(names())),
     ]
 }
 

@@ -1754,16 +1754,7 @@ pub(super) fn elements(
             .copies_split(&found, &subtree, dict)
             .filter(|_| next < u32::MAX);
         let Some(split_from) = split else {
-            let mut keys: Vec<&'static [u8]> = ELEMENT_DESCRIBING.to_vec();
-            keys.push(b"T");
-            want(
-                &mut wanted,
-                place,
-                &keys,
-                Some((marks.whole == marks.items, &marks.copies)),
-            );
-            want_removed(&mut wanted, place, &marks.gone_at);
-            want_ancestors(&mut wanted, &parents, place);
+            want_described(&mut wanted, &parents, place, marks);
             continue;
         };
         for member in &subtree {
@@ -1806,6 +1797,26 @@ pub(super) fn elements(
         (wanted, &found, &pruned),
         (new_elements, moved),
     ))
+}
+
+/// An element that lost content and is not split: what describes it, and its ancestors, in words
+/// is to be written out of it, and what was taken out of its `/K` with it.
+fn want_described(
+    wanted: &mut Vec<Restatement>,
+    parents: &HashMap<Place, Place>,
+    place: &Place,
+    marks: &Marks,
+) {
+    let mut keys: Vec<&'static [u8]> = ELEMENT_DESCRIBING.to_vec();
+    keys.push(b"T");
+    want(
+        wanted,
+        place,
+        &keys,
+        Some((marks.whole == marks.items, &marks.copies)),
+    );
+    want_removed(wanted, place, &marks.gone_at);
+    want_ancestors(wanted, parents, place);
 }
 
 /// Where `pruned` says the walk's element `at` was emptied, marks it at `place` to be taken out

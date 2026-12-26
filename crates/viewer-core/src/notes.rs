@@ -3310,18 +3310,17 @@ fn ranked_by_level(
 fn admitted_besides(comparison: &pdf_signature::revision::Comparison) -> String {
     use pdf_signature::revision::Kind;
 
-    let mut said: String = comparison
+    let mut said = comparison
         .kinds()
         .iter()
-        .filter(|(kind, _)| *kind == Kind::ModificationDate)
-        .map(|(_, objects)| {
+        .find(|(kind, _)| *kind == Kind::ModificationDate)
+        .map_or_else(String::new, |(_, objects)| {
             format!(
                 ". {} of them only say when the document was last changed, which the table does not \
                  name and this program admits, as a program that saves a permitted change writes it",
                 objects.count()
             )
-        })
-        .collect();
+        });
     if comparison.declares_an_extension() {
         said.push_str(
             ". The catalog also declares a developer extension beside the validation material, \

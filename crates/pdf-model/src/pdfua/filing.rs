@@ -60,6 +60,28 @@ pub enum Unfiled {
     NotAnAnnotation,
 }
 
+/// The catalog, and the structure tree root it states: the object that holds the root and the
+/// dictionary there (ISO 32000-2 §14.7.2).
+fn structure_tree_of(
+    document: &Document,
+    dict_of: &dyn Fn(ObjectId) -> Option<Dictionary>,
+    place: &dyn Fn(ObjectId) -> ObjectId,
+) -> Result<(Dictionary, ObjectId, Dictionary), Unfiled> {
+    let catalog = document
+        .trailer()
+        .get("Root")
+        .and_then(Object::as_reference)
+        .and_then(dict_of)
+        .ok_or(Unfiled::NoStructureTree)?;
+    let root_id = match catalog.get("StructTreeRoot") {
+        Some(Object::Reference(id)) => place(*id),
+        Some(_) => return Err(Unfiled::Direct("structure tree root")),
+        None => return Err(Unfiled::NoStructureTree),
+    };
+    let root = dict_of(root_id).ok_or(Unfiled::NoStructureTree)?;
+    Ok((catalog, root_id, root))
+}
+
 /// Files `annotation`, on `page`, into the structure tree, writing every object it changes into
 /// `replacements`; `next` is the update's next free object number.
 ///
@@ -107,18 +129,7 @@ pub fn file_annotation(
     if annot.get("StructParent").is_some() {
         return Ok(());
     }
-    let catalog = document
-        .trailer()
-        .get("Root")
-        .and_then(Object::as_reference)
-        .and_then(dict_of)
-        .ok_or(Unfiled::NoStructureTree)?;
-    let root_id = match catalog.get("StructTreeRoot") {
-        Some(Object::Reference(id)) => place(*id),
-        Some(_) => return Err(Unfiled::Direct("structure tree root")),
-        None => return Err(Unfiled::NoStructureTree),
-    };
-    let mut root = dict_of(root_id).ok_or(Unfiled::NoStructureTree)?;
+    let (catalog, root_id, mut root) = structure_tree_of(document, &dict_of, &place)?;
     let (parent_tree_id, mut parent_tree) = match root.get("ParentTree") {
         Some(Object::Reference(id)) => {
             (Some(place(*id)), dict_of(*id).ok_or(Unfiled::NoParentTree)?)

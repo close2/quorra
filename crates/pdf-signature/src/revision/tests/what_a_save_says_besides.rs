@@ -812,5 +812,10 @@ fn with_the_last_root(bytes: &[u8], root: &str) -> Vec<u8> {
         .windows(ROOT.len())
         .rposition(|window| window == ROOT)
         .expect("a trailer that names the catalog");
-    [&bytes[..at], root.as_bytes(), &bytes[at + ROOT.len()..]].concat()
+    [
+        &bytes[..at],
+        root.as_bytes(),
+        &bytes[at.saturating_add(ROOT.len())..],
+    ]
+    .concat()
 }

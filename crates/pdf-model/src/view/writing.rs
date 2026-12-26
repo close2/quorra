@@ -278,19 +278,14 @@ impl ViewState {
         said
     }
 
-    /// Everything a person changed, gathered into one set of replacements and freed objects and
-    /// handed to `write`.
-    fn write_edits(
+    /// What a person typed or chose, written as each field's `/V` and drawn on its widget; a
+    /// value the field may not store is named into `withheld` instead.
+    fn write_typed_values(
         &self,
         document: &Document,
-        write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, SaveError>,
-    ) -> Result<Written, SaveError> {
-        let mut update = Update::beside(document, self.next_number(document), self.modified);
-        let mut withheld = Vec::new();
-        let (mut freed, still_reached) = self.write_filings(document, &mut update);
-        let (mut unappeared, pages_in_part) = self.write_additions(document, &mut update);
-        self.write_imported_appearances(document, &mut update);
-        unappeared.extend(self.write_retypings(document, &mut update));
+        update: &mut Update,
+        withheld: &mut Vec<String>,
+    ) {
         for (widget, entered) in &*self.edited {
             let widget = *widget;
             let Some(dict) = document.value_of(widget).as_dict().cloned() else {
@@ -343,7 +338,7 @@ impl ViewState {
                 self.displayed(widget),
                 self.scripted(widget),
             );
-            self.speak_typed_value(document, widget, &dict, &mut update);
+            self.speak_typed_value(document, widget, &dict, update);
             if toggling {
                 update.write_state(document, widget, &dict, value, entered.value.as_ref());
             }
@@ -351,6 +346,22 @@ impl ViewState {
             // whichever ancestor §12.7.4.1 keeps the value on.
             update.stamp_annotation(widget);
         }
+    }
+
+    /// Everything a person changed, gathered into one set of replacements and freed objects and
+    /// handed to `write`.
+    fn write_edits(
+        &self,
+        document: &Document,
+        write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, SaveError>,
+    ) -> Result<Written, SaveError> {
+        let mut update = Update::beside(document, self.next_number(document), self.modified);
+        let mut withheld = Vec::new();
+        let (mut freed, still_reached) = self.write_filings(document, &mut update);
+        let (mut unappeared, pages_in_part) = self.write_additions(document, &mut update);
+        self.write_imported_appearances(document, &mut update);
+        unappeared.extend(self.write_retypings(document, &mut update));
+        self.write_typed_values(document, &mut update, &mut withheld);
         let (pages_written, appended_without) =
             self.write_logs(document, &mut update, &mut withheld);
         // After every `write_*` above, because each of them can write a `/V`, and §K.2's rule

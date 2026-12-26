@@ -390,6 +390,8 @@ impl XrefTable {
         self.trailer
             .get("Size")
             .and_then(Object::as_integer)
+            // not a repair: a `/Size` that is no number an object may have is none stated, and the
+            // stated entries decide.
             .and_then(|size| u32::try_from(size).ok())
     }
 

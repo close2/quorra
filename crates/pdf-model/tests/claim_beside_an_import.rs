@@ -97,16 +97,17 @@ fn owner_of(saved: &Document, key: i64) -> Dictionary {
             .flatten()
             .filter_map(|kid| saved.resolve(kid).as_dict().cloned()),
     );
-    for node in nodes {
-        let nums = saved.get_key(&node, "Nums");
-        for pair in nums.as_array().unwrap_or_default().chunks_exact(2) {
-            if saved.resolve(&pair[0]).as_integer() == Some(key) {
-                let element = saved.resolve(&pair[1]);
-                return element.as_dict().expect("an element").clone();
-            }
-        }
-    }
-    panic!("nothing is filed under {key}")
+    nodes
+        .iter()
+        .find_map(|node| {
+            let nums = saved.get_key(node, "Nums");
+            let pairs = nums.as_array().unwrap_or_default().as_chunks::<2>().0;
+            let pair = pairs
+                .iter()
+                .find(|pair| saved.resolve(&pair[0]).as_integer() == Some(key))?;
+            saved.resolve(&pair[1]).as_dict().cloned()
+        })
+        .expect("an element is filed under the key")
 }
 
 /// ISO 14289-1 section 7.1 asks that a file's content be marked, as an artifact or in the

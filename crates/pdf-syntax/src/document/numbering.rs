@@ -65,7 +65,7 @@ impl Document {
     /// state 4294967295, and every new object would be given that one number.
     ///
     /// Where the file states or names numbers so high that none is left after them for an object a
-    /// reader may be expected to hold ([`MAX_XREF_ENTRIES`]), the number is the first of a row that is
+    /// reader may be expected to hold (`MAX_XREF_ENTRIES`), the number is the first of a row that is
     /// free further down.
     #[must_use]
     pub fn next_object_number(&self) -> u32 {
@@ -222,6 +222,7 @@ fn past(stated: &XrefTable, written: &[u32]) -> u32 {
 
 /// Whether a row of [`ROOM`] numbers from `next` on is one a reader's table holds.
 fn leaves_room(next: u32) -> bool {
+    // not a repair: a bound of this reader's own, a constant, and no value the file states.
     let most = u32::try_from(MAX_XREF_ENTRIES).unwrap_or(u32::MAX);
     next <= most.saturating_sub(ROOM)
 }
@@ -235,6 +236,7 @@ fn unused_number(stated: &XrefTable, named: &Named, written: &[u32]) -> u32 {
         next = next.saturating_add(ROOM);
     }
     let after = named.numbers.partition_point(|&number| number < next);
+    // not a repair: `after` is a partition point of this list, so the tail is always there.
     for &number in named.numbers.get(after..).unwrap_or_default() {
         if number.saturating_sub(next) >= ROOM {
             break;
@@ -273,6 +275,7 @@ fn free_row(stated: &XrefTable, named: &Named, written: &[u32]) -> u32 {
         }
         at = at.max(end);
     }
+    // not a repair: a row starts below the taken number that ends it, which an object may have.
     u32::try_from(longest.1).unwrap_or(u32::MAX)
 }
 

@@ -142,6 +142,8 @@ fn saved_tree(document: &Document, update: &Update) -> Option<crate::attachment:
         .get("Root")
         .and_then(Object::as_reference)
         .and_then(|root| update.current(root))
+        // not a repair: §7.5.6's most recent copy, the file's where the update rewrote none; a
+        // file with no catalog has no tree to compare.
         .or_else(|| document.catalog().ok())?;
     Some(crate::attachment::filing::Tree::read(
         document,
@@ -152,11 +154,6 @@ fn saved_tree(document: &Document, update: &Update) -> Option<crate::attachment:
 
 #[cfg(test)]
 mod tests {
-    #![expect(
-        clippy::expect_used,
-        reason = "a fixture that does not open stops the test"
-    )]
-
     use pdf_syntax::{Dictionary, Name, Object, ObjectId};
 
     use super::{Document, Update, ViewState};
