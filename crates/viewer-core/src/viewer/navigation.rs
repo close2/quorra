@@ -70,9 +70,12 @@ impl Viewer {
         open.replay();
         if open
             .focus
-            .is_some_and(|widget| open.document.get(widget).is_null())
+            .is_some_and(|annotation| !super::editing::on_an_open_page(open, annotation))
         {
-            // It went with the page it was on, and what is gone has no `/Bl` to raise.
+            // It went with the page it was on, or was itself what was undone, and what is gone
+            // has no `/Bl` to raise. An annotation a person added has no object in the document,
+            // and the widget of a page made from the document's own template keeps its object
+            // when the page goes, so the pages are asked and not the objects (ADR 10330).
             open.focus = None;
         }
         let turned = open.page_index != left;

@@ -912,12 +912,29 @@ pub enum FreshCopyError {
     /// The randomness source refused the copy's first file identifier.
     #[error("the copy's file identifier could not be drawn, because the randomness source refused")]
     Entropy,
+    /// The copy would not hold what it was asked to: nothing the copy's catalog or information
+    /// dictionary leads to names these objects, each an object an edit replaces or one the caller
+    /// said the copy is to hold (ADR 10327).
+    #[error("the copy would be written without {}, which nothing in it leads to", named(.objects))]
+    Unreached {
+        /// The objects, in the source's numbering and in order.
+        objects: Vec<ObjectId>,
+    },
     /// The copy's object table could not take an object.
     #[error("the copy could not be assembled: {0}")]
     Assembly(#[from] crate::AssemblyError),
     /// The whole-file writer refused the copy.
     #[error("the copy could not be written: {0}")]
     Serialize(#[from] crate::SerializeError),
+}
+
+/// `objects` as a sentence names them.
+fn named(objects: &[ObjectId]) -> String {
+    let each: Vec<String> = objects
+        .iter()
+        .map(|id| format!("object {} {}", id.number, id.generation))
+        .collect();
+    each.join(", ")
 }
 
 /// Why [`fresh_copy`] could not make the encryption dictionary direct for the copy (ADR 8413).
@@ -991,7 +1008,15 @@ pub struct FreshCopy {
 /// source's numbering, `freed` objects, `additions` to the trailer — and writes the object
 /// closure of the catalog and of the information dictionary, each edit standing in for the object
 /// it replaces ([`crate::serialize::copy_closure_with`]). A freed object is written by no one,
-/// and a reference to it is §7.3.10's null.
+/// and a reference to it is §7.3.10's null. A `/Root` in `additions` is the copy's catalog in
+/// place of the one the source's trailer names.
+///
+/// **Nothing asked for is left out in silence** (ADR 10327). A copy holds what its catalog leads
+/// to, and an update holds every object it is given, so the same edits can be in one and not in
+/// the other. An object `replacements` states in place of one the source defines, and every object
+/// in `held`, is in the copy or the copy is [`FreshCopyError::Unreached`]. A *new* object nothing
+/// refers to is left out without a word unless `held` names it: an edit made over an earlier one
+/// leaves such objects behind.
 ///
 /// **Under [`CopyEncryption::Carried`] an encrypted document stays encrypted, under its own
 /// handler**, and the copy states a new
@@ -1027,6 +1052,7 @@ pub fn fresh_copy(
     document: &crate::Document,
     replacements: &BTreeMap<ObjectId, Object>,
     freed: &[ObjectId],
+    held: &[ObjectId],
     additions: &Dictionary,
     encryption: CopyEncryption<'_>,
     entropy: &mut dyn crate::Entropy,
@@ -1035,9 +1061,9 @@ pub fn fresh_copy(
         Assembly, Form, Options, Protected, Unsigning, copy_closure_with, place_edits,
     };
 
-    let root = document
-        .trailer()
+    let root = additions
         .get("Root")
+        .or_else(|| document.trailer().get("Root"))
         .and_then(Object::as_reference)
         .ok_or(FreshCopyError::NoRoot)?;
     let mut edits = replacements.clone();
@@ -1081,6 +1107,11 @@ pub fn fresh_copy(
         }
         _ => {}
     }
+    // A freed object, and one replaced by null, is written by no one.
+    let written = replacements
+        .keys()
+        .filter(|id| edits.get(*id) != Some(&Object::Null) && document.get(**id) != Object::Null);
+    nothing_left_out(&assembly, written.chain(held))?;
     place_edits(&mut assembly, &edits)?;
 
     let first = match crate::serialize::permanent_identifier(document) {
@@ -1132,6 +1163,23 @@ pub fn fresh_copy(
         bytes,
         written,
         unsigning,
+    })
+}
+
+/// Whether the copy in `assembly` has each of `wanted`, or the error that names those it lacks.
+fn nothing_left_out<'a>(
+    assembly: &crate::serialize::Assembly<'_>,
+    wanted: impl Iterator<Item = &'a ObjectId>,
+) -> Result<(), FreshCopyError> {
+    let lacking: std::collections::BTreeSet<ObjectId> = wanted
+        .filter(|id| assembly.copied(0, **id).is_none())
+        .copied()
+        .collect();
+    if lacking.is_empty() {
+        return Ok(());
+    }
+    Err(FreshCopyError::Unreached {
+        objects: lacking.into_iter().collect(),
     })
 }
 

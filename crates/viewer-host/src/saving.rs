@@ -478,6 +478,24 @@ pub struct FreshCopyQuestion {
     pub revision6: String,
 }
 
+impl FreshCopyQuestion {
+    /// The same on a window's question card, which has two answers and no field to type a password
+    /// in: the default copy, or none.
+    #[must_use]
+    pub fn on_a_card(self) -> crate::Question {
+        crate::Question {
+            reasons: self.words,
+            choice: format!(
+                "\"{}\": {}. \"{}\" leaves the document unsaved. A copy under new passwords is \
+                 offered by the GTK, Qt and Windows windows.",
+                crate::restriction::GO_AHEAD,
+                self.carried,
+                crate::restriction::DO_NOT
+            ),
+        }
+    }
+}
+
 /// [`FreshCopyQuestion`] for a refused update's `refusal`, offering the copy under `carried`, the
 /// document's own cipher, beside revision 6 (ADR 4331).
 #[must_use]

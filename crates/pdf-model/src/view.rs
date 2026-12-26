@@ -1424,6 +1424,8 @@ impl ViewState {
         document
             .xref()
             .next_object_number()
+            // A page read from a dictionary that stops part-way has a number no table names.
+            .max(crate::page::Pages::new(document).past_the_pages_found())
             .saturating_add(self.allocated)
     }
 
@@ -1512,6 +1514,18 @@ pub enum SaveError {
     /// The whole copy was refused.
     #[error(transparent)]
     FreshCopy(pdf_syntax::write::FreshCopyError),
+    /// The whole copy would lack something this state shows or holds, so none was written
+    /// (ADR 10327).
+    #[error(
+        "a copy would be written without {}, which nothing in this file's catalog leads to (ISO \
+         32000-2 \u{a7}7.7.2), so no copy was written",
+        .what.join(", ")
+    )]
+    Lacking {
+        /// What it would lack, each as a person knows it: a page by its number, a field by its
+        /// name.
+        what: Vec<String>,
+    },
 }
 
 impl SaveError {
@@ -1533,15 +1547,28 @@ impl SaveError {
 
     /// The refusal as the offer of a copy states it: this error's own sentence and, for a file whose
     /// table was rebuilt, what a copy of it holds, which a person has to know before asking for one.
+    /// Where `document`'s page tree leads to no page, that is the order of the copy's pages as well
+    /// (ADR 10326).
     #[must_use]
-    pub fn refusal_beside_the_offer(&self) -> String {
-        match self {
+    pub fn refusal_beside_the_offer(&self, document: &Document) -> String {
+        let refusal = match self {
             Self::Update(pdf_syntax::write::UpdateError::Recovered) => format!(
                 "{self} (ISO 32000-2 \u{a7}7.5.6). A copy holds what this program found by \
                  searching the file for its objects, which may not be all its producer wrote"
             ),
             _ => self.to_string(),
+        };
+        if crate::page::Pages::new(document)
+            .found_by_scanning()
+            .is_none()
+        {
+            return refusal;
         }
+        format!(
+            "{refusal}. This file's page tree leads to no page (\u{a7}7.7.3), so a copy states one \
+             over the pages found, in the order they are shown here, which is not an order the \
+             file states"
+        )
     }
 }
 
@@ -1641,6 +1668,14 @@ pub struct Written {
     /// copy crosses every signed field without its `/V` and the catalog without `/Perms` (ADR
     /// 4236). `None` for §7.5.6's update, which keeps the bytes a signature covers.
     pub unsigned_copy: Option<pdf_syntax::serialize::Unsigning>,
+    /// For a whole copy of a file whose page tree leads to no page, the tree this program wrote
+    /// over the pages it found (ADR 10326); `None` where the producer's tree crossed, and for
+    /// every update, which leaves the file's own objects where they are.
+    pub page_tree: Option<PageTreeWritten>,
+    /// The pages, by index, that an annotation was added to and whose dictionary the file states
+    /// only in part: each is written again as the entries that could be read, with the annotation
+    /// (ADR 10328).
+    pub pages_in_part: Vec<usize>,
     /// What became of the document's PDF/UA claim (ISO 14289's clause 5, ADR 4346).
     ///
     /// Asked once, in `crate::pdfua`, like every writer of this tree asks it: an annotation a
@@ -1660,6 +1695,22 @@ pub struct Written {
     /// written inline in its parent is entered, and its reference taken out by writing the nearest
     /// numbered object again (ADR 8325). Empty for every save that deletes no such annotation.
     pub structure_unsearched: Vec<ObjectId>,
+}
+
+/// The page tree a whole copy states over pages that were found by searching ([`Written::page_tree`]).
+///
+/// The pages are the file's; which pages there are and in what order is this program's reading, so
+/// a host that writes the copy says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageTreeWritten {
+    /// How many pages it names, in the order they were shown.
+    pub pages: usize,
+    /// Whether the catalog is this program's as well, because the file's `/Root` names none: it
+    /// holds the page tree and nothing else.
+    pub catalog: bool,
+    /// The pages, by index, whose dictionary the file states only in part, each written as the
+    /// entries that could be read.
+    pub in_part: Vec<usize>,
 }
 
 /// What a field says now, and whether saying it was Table 231 bit 14's substitution.

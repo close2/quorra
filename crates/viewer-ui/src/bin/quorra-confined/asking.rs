@@ -9,13 +9,14 @@
 //! over whatever the screen holds — and which key is the answer. Both acts are this side's: the
 //! handler a link is given to runs out here, and the file a document named is read out here and
 //! crosses to the worker as bytes inside `Command::SupplyFor`, which the confinement then parses as it
-//! parses the document it was started with. A form is sent from out here too, and what the server
+//! parses the document it was started with. The offer of a whole copy in place of a save (ADR 10331)
+//! stands on the same card, and its bytes are written out here. A form is sent from out here too, and what the server
 //! answered crosses inside `Command::Respond` for the same reason (`sending`).
 
 use std::path::{Path, PathBuf};
 
 use pdf_model::submission::Submission;
-use viewer_core::{Command, DocumentId, Event, Purpose, QuestionNumber, Wanted};
+use viewer_core::{Command, CopyProtection, DocumentId, Event, Purpose, QuestionNumber, Wanted};
 use viewer_ui::chrome::Chrome;
 use winit::keyboard::{Key, NamedKey};
 
@@ -86,6 +87,12 @@ pub(crate) enum Asked {
         /// Which of the viewer's questions it is.
         number: QuestionNumber,
     },
+    /// The whole copy offered in place of a save the file cannot take, which a `yes` has the worker
+    /// write (ADRs 4219, 10331).
+    FreshCopy {
+        /// The document the offer named, which the copy is of whichever is asked about later.
+        document: DocumentId,
+    },
 }
 
 impl Asked {
@@ -104,7 +111,8 @@ impl Asked {
             Self::Remote { .. }
             | Self::Launched { .. }
             | Self::Media { .. }
-            | Self::Fetch { .. } => true,
+            | Self::Fetch { .. }
+            | Self::FreshCopy { .. } => true,
         }
     }
 }
@@ -261,6 +269,10 @@ impl Host {
                 };
                 self.dispatch(answer.in_answer_to(number));
             }
+            Asked::FreshCopy { .. } => eprintln!(
+                "note: no copy was offered — {why}; your changes are still unsaved, and the next \
+                 save offers it again"
+            ),
         }
     }
 
@@ -350,6 +362,16 @@ impl Host {
                     eprintln!("note: {}", viewer_host::declined(operation));
                 }
                 self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
+            }
+            Asked::FreshCopy { document } if proceed => {
+                self.owed.asked_for_a_copy();
+                self.dispatch(Command::SaveFreshCopy {
+                    document,
+                    protection: CopyProtection::Carried,
+                });
+            }
+            Asked::FreshCopy { .. } => {
+                eprintln!("note: no copy was written, and your changes are still unsaved");
             }
         }
     }

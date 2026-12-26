@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 const ASKED: [&str; 3] = ["viewer-core/src", "viewer-host/src", "pdf-model/src/view"];
 
 /// The files that ask the page tree of a file, how often, and why the file is meant.
-const OF_THE_FILE: [(&str, usize, &str); 9] = [
+const OF_THE_FILE: [(&str, usize, &str); 10] = [
     (
         "viewer-core/src/open.rs",
         2,
@@ -65,6 +65,12 @@ const OF_THE_FILE: [(&str, usize, &str); 9] = [
         "pdf-model/src/view/writing.rs",
         1,
         "the page tree a save writes the added pages into",
+    ),
+    (
+        "pdf-model/src/view/writing/found_pages.rs",
+        1,
+        "the pages found where the file's tree leads to none, which a copy gets a tree over; the \
+         added pages join it after",
     ),
 ];
 

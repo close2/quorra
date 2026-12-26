@@ -258,6 +258,11 @@ impl Viewer {
                     written.unwritten_pages,
                     written.appended_without,
                 ));
+                events.extend(page_tree_written(
+                    id,
+                    written.page_tree.as_ref(),
+                    &written.pages_in_part,
+                ));
                 events.extend(xfa_unkept(id, written.xfa_unkept));
                 events.extend(xfa_invalid(id, written.xfa_invalid));
                 for (name, homes) in written.still_reached {
@@ -275,21 +280,7 @@ impl Viewer {
                 // ISO 14289's claim, settled once in `pdf_model::pdfua` (ADR 4346): a save that
                 // took it out says which part went and why.
                 events.extend(accessibility_loss(id, &written.accessibility));
-                // §7.5.4 gives a section "one or more cross-reference subsections", so a save with
-                // nothing to write appends nothing, and the host is handed the file as it was
-                // opened; a save-as still has a file to write, and the person is told why it is
-                // the same one (ADR 4021).
-                if written.unchanged {
-                    events.push(Event::Reported {
-                        document: id,
-                        page: None,
-                        notes: vec![
-                            "there was nothing to save, so the file is written as it was opened, \
-                             with no update appended (ISO 32000-2 §7.5.4)"
-                                .to_owned(),
-                        ],
-                    });
-                }
+                events.extend(nothing_to_save(id, written.unchanged));
                 // Before the bytes, because the host may answer them with `Command::Written`,
                 // whose word about the mark is the later one.
                 say_the_mark(id, open, events);
@@ -307,7 +298,7 @@ impl Viewer {
             // person for it and for a file to hold it (ADRs 4219 and 10241).
             Err(error) if error.offers_fresh_copy() => events.push(Event::FreshCopyOffered {
                 document: id,
-                refusal: error.refusal_beside_the_offer(),
+                refusal: error.refusal_beside_the_offer(&open.document),
                 carried: open.document.handler_cipher(),
             }),
             // Trap 5 on the one path where a *file* can refuse to be written: a save that
@@ -1336,6 +1327,64 @@ fn appended_pages(id: DocumentId, unwritten: usize, without: Vec<String>) -> Vec
     events
 }
 
+/// What a save with nothing to write says. §7.5.4 gives a section "one or more cross-reference
+/// subsections", so it appends nothing, and the host is handed the file as it was opened; a save-as
+/// still has a file to write, and the person is told why it is the same one (ADR 4021).
+fn nothing_to_save(id: DocumentId, unchanged: bool) -> Option<Event> {
+    unchanged.then(|| Event::Reported {
+        document: id,
+        page: None,
+        notes: vec![
+            "there was nothing to save, so the file is written as it was opened, with no update \
+             appended (ISO 32000-2 §7.5.4)"
+                .to_owned(),
+        ],
+    })
+}
+
+/// What a save wrote of the document's structure in place of its producer's: the page tree over
+/// pages found by searching (ADR 10326), and each page the file states only in part, written as
+/// the entries that could be read (ADR 10328).
+fn page_tree_written(
+    id: DocumentId,
+    tree: Option<&pdf_model::view::PageTreeWritten>,
+    in_part: &[usize],
+) -> Option<Event> {
+    let mut notes = Vec::new();
+    if let Some(tree) = tree {
+        notes.push(format!(
+            "this file's page tree leads to no page, so the copy states one this program wrote \
+             over the {} page(s) it found by searching, in the order they are shown here and not \
+             one the file states (ISO 32000-2 §7.7.3)",
+            tree.pages
+        ));
+        if tree.catalog {
+            notes.push(
+                "this file's /Root names no document catalog, so the copy's is this program's as \
+                 well and holds the page tree alone (ISO 32000-2 §7.7.2)"
+                    .to_owned(),
+            );
+        }
+    }
+    let of_the_tree = tree.map_or(&[][..], |tree| &tree.in_part);
+    let numbers: std::collections::BTreeSet<usize> = of_the_tree
+        .iter()
+        .chain(in_part)
+        .map(|index| index.saturating_add(1))
+        .collect();
+    notes.extend(numbers.into_iter().map(|number| {
+        format!(
+            "this file states only part of the dictionary of page {number}, and the page was \
+             written as the entries that could be read (ISO 32000-2 §7.3.7)"
+        )
+    }));
+    (!notes.is_empty()).then_some(Event::Reported {
+        document: id,
+        page: None,
+        notes,
+    })
+}
+
 /// One report per field a save wrote to `/V` and not to the XFA form's `datasets` packet.
 ///
 /// §K.2's writer rule — "The XFA field values shall be consistent with the corresponding V
@@ -2039,6 +2088,10 @@ fn written_with_scripts(
         if open.view.activate_form_after_save(&open.document) || ran.changed {
             open.stale();
         }
+    } else {
+        // A copy may be offered in its place, and a save of that copy is another, with a
+        // `preSave` and a `postSave` of its own.
+        not_written(open);
     }
     saved
 }
@@ -2180,8 +2233,8 @@ fn capitalised(words: &str) -> String {
     })
 }
 
-/// A save the reader's level did not write: XFA 3.3 page 400's cleanup fires the `postSave` its
-/// `preSave` pushed — "pre-events push their matching post-events onto a last-in first-out stack.
+/// A save that wrote nothing, because the reader's level kept it or the writer refused it: XFA 3.3
+/// page 400's cleanup fires the `postSave` its `preSave` pushed — "pre-events push their matching post-events onto a last-in first-out stack.
 /// The cleanup process pops stacked post-events and fires them" — while Table 200's `/DS`, "after
 /// saving a document", does not run, since nothing was saved (ADR 2763).
 pub(super) fn not_written(open: &mut Open) {
@@ -2346,6 +2399,17 @@ fn next_page_with_a_stop(
             .and_then(Option::as_ref)
             .is_some_and(stops_on)
     })
+}
+
+/// Whether `annotation` is on a page of what is open: the file's, an added page's, or one a person
+/// put on either. The page being read is asked first, where the focus nearly always is.
+pub(super) fn on_an_open_page(open: &Open, annotation: ObjectId) -> bool {
+    let pages = open.pages();
+    let holds = |page: &pdf_model::Page| {
+        pdf_model::tab_order::order(&open.document, &open.view, page, page.id).contains(&annotation)
+    };
+    pages.get(open.page_index).as_ref().is_some_and(holds)
+        || pages.every().iter().flatten().any(holds)
 }
 
 /// The annotations on page `index` the keyboard's focus stops at, in §12.5.1's order: Table 31's

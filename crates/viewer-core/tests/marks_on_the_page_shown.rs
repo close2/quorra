@@ -275,6 +275,101 @@ fn the_keyboard_reaches_a_note_added_this_session() {
     assert_ne!(reached.get(1), Some(&MARK), "the added note is a stop");
 }
 
+/// What the keyboard's focus is on.
+fn focused(viewer: &Viewer) -> Option<ObjectId> {
+    match viewer.query(Query::Focus) {
+        Answer::Focus { object, .. } => Some(object),
+        _ => None,
+    }
+}
+
+/// An undo takes the focus off nothing but what went: an annotation a person added keeps it while
+/// the annotation added after it is taken back and put there again, and loses it with its own
+/// undoing (3348-C02, ADR 10330).
+#[test]
+fn an_undo_leaves_the_focus_on_an_added_annotation_that_is_still_there() {
+    let mut viewer = opened(one_page("/Subtype /Popup /Rect [0 0 1 1]", ""), 400, 400);
+    for (x, text) in [(100.0, "first"), (200.0, "second")] {
+        let place = at(&viewer, 0, (x, 200.0));
+        viewer
+            .handle(Command::Edit(Edit::Note {
+                at: place,
+                text: text.to_owned(),
+            }))
+            .for_each(drop);
+    }
+    viewer
+        .handle(Command::Focused(FocusMove::Next))
+        .for_each(drop);
+    let first = focused(&viewer).expect("the first note is a stop");
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(focused(&viewer), Some(first), "the second note was undone");
+    viewer.handle(Command::Redo).for_each(drop);
+    assert_eq!(focused(&viewer), Some(first), "and done again");
+    viewer.handle(Command::Undo).for_each(drop);
+    viewer.handle(Command::Undo).for_each(drop);
+    assert_eq!(focused(&viewer), None, "the first note is gone");
+    viewer.handle(Command::Redo).for_each(drop);
+    assert_eq!(focused(&viewer), None, "and nobody put the focus back");
+}
+
+/// The other half: the field of a page made from the document's own template (ISO 32000-2
+/// §12.7.8.3.3) is an object of the document whether the page is there or not, so an undo that
+/// takes the page takes the focus off it.
+#[test]
+fn an_undo_takes_the_focus_off_a_field_whose_page_went() {
+    let widget = ObjectId::new(6, 0);
+    let mut viewer = opened(
+        assembled(
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [] >> \
+             /Names << /Templates << /Names [(stamp) 5 0 R] >> >> >>\nendobj\n\
+             2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+             3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << >> \
+             /Annots [4 0 R] >>\nendobj\n\
+             4 0 obj\n<< /Type /Annot /Subtype /Link /Rect [5 5 30 30] /F 4 \
+             /A << /S /ImportData /F (pages.fdf) >> >>\nendobj\n\
+             5 0 obj\n<< /Type /Template /MediaBox [0 0 400 400] /Resources << >> \
+             /Annots [6 0 R] >>\nendobj\n\
+             6 0 obj\n<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /Rect [50 50 150 80] \
+             /F 4 /DA (/Helv 12 Tf 0 g) \
+             /AA << /Bl << /S /URI /URI (http://left.example/) >> >> >>\nendobj\n",
+        ),
+        400,
+        400,
+    );
+    viewer.handle(Command::Activate(MARK)).for_each(drop);
+    viewer
+        .handle(Command::Supply {
+            purpose: viewer_core::Purpose::ImportData,
+            bytes: Some(
+                b"%FDF-1.2\n1 0 obj\n<< /FDF << /Pages [<< /Templates [<< /TRef \
+                  << /Name (stamp) >> >>] >>] >> >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+                    .to_vec(),
+            ),
+        })
+        .for_each(drop);
+    assert!(matches!(viewer.query(Query::PageCount), Answer::Count(2)));
+    viewer
+        .handle(Command::GoTo(viewer_core::PageTarget::Index(1)))
+        .for_each(drop);
+    viewer
+        .handle(Command::Focused(FocusMove::Next))
+        .for_each(drop);
+    assert_eq!(focused(&viewer), Some(widget));
+    let undone: Vec<Event> = viewer.handle(Command::Undo).collect();
+    assert!(
+        matches!(viewer.query(Query::PageCount), Answer::Count(1)),
+        "{undone:?}"
+    );
+    let left: Vec<Event> = viewer.handle(Command::Focused(FocusMove::Next)).collect();
+    assert_eq!(focused(&viewer), Some(MARK));
+    // Table 197's `/Bl` is for a widget that loses the focus, and this one lost its page.
+    for events in [undone, left] {
+        let performed = format!("{events:?}");
+        assert!(!performed.contains("left.example"), "{performed}");
+    }
+}
+
 /// The focus ring is drawn round the annotation where the page shows it, which is where the
 /// handles of the same annotation are.
 #[test]

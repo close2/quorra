@@ -102,7 +102,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use pdf_model::content::interpret_with_fonts;
+use pdf_model::content::{Unsupported, interpret_with_fonts};
 use pdf_model::restriction::{self, Operation, Restriction};
 use pdf_model::view::{Entered, SaveError, Saving, ViewState};
 use pdf_model::{FontCache, Interpretation, Pages};
@@ -589,6 +589,8 @@ struct Performed {
     copy: Option<String>,
     /// The edits as they stood when the file was written, which is what a copy is judged against.
     view: ViewState,
+    /// The pages the save said it wrote from the part of their dictionary that could be read.
+    in_part: Vec<usize>,
 }
 
 /// Applies the permitted edits and saves, or says why not.
@@ -660,6 +662,8 @@ fn perform(
             (copy, Some(refused.to_string()))
         }
     };
+    let mut in_part = written.pages_in_part;
+    in_part.extend(written.page_tree.into_iter().flat_map(|tree| tree.in_part));
     Ok(Performed {
         free_text,
         field,
@@ -668,6 +672,7 @@ fn perform(
         written: written.bytes,
         copy,
         view,
+        in_part,
     })
 }
 
@@ -681,7 +686,16 @@ const COMPARED_PIXELS: u64 = 64 << 20;
 /// The two sides are the source under the view that was saved and the copy under a view of its own.
 /// Their display lists are compared as text first; a list may differ by an object's number, which a
 /// copy gives anew, so lists that differ are drawn and the pictures compared byte for byte.
-fn copy_as_before(document: &Document, view: &ViewState, saved: &Document) -> Result<(), String> {
+///
+/// A page in `in_part` is whole in the copy, which holds what could be read of its dictionary, so
+/// there the source's report that its dictionary stops part way has nothing to be about; the save
+/// said it instead (ADR 10328).
+fn copy_as_before(
+    document: &Document,
+    view: &ViewState,
+    in_part: &[usize],
+    saved: &Document,
+) -> Result<(), String> {
     if saved.xref().recovered_by_scan() {
         return Err("the copy's own table is not read".to_owned());
     }
@@ -706,7 +720,11 @@ fn copy_as_before(document: &Document, view: &ViewState, saved: &Document) -> Re
             }
             continue;
         };
-        let was = interpret_with_fonts(document, &was, view, &fonts_before);
+        let mut was = interpret_with_fonts(document, &was, view, &fonts_before);
+        if in_part.contains(&index) {
+            was.unsupported
+                .retain(|report| !matches!(report, Unsupported::PageDictionary { .. }));
+        }
         let is = interpret_with_fonts(saved, &is, &saved_view, &fonts_after);
         if let Err(why) = same_page(&was, &is) {
             differing.push(format!("page {}: {why}", index.saturating_add(1)));
@@ -806,7 +824,7 @@ fn judge_copy(
 ) -> Result<ObjectId, String> {
     let saved = Document::open_with_password(performed.written.clone(), Limits::DEFAULT, password)
         .map_err(|error| format!("the copy does not re-open: {error}"))?;
-    copy_as_before(document, &performed.view, &saved)?;
+    copy_as_before(document, &performed.view, &performed.in_part, &saved)?;
     let page_id = Pages::new(&saved)
         .get(0)
         .and_then(|page| page.id)
@@ -1540,10 +1558,8 @@ const NOTHING_TO_SAVE_ON: &[&str] = &[
     "xfa_filled_imm1344e.pdf",
 ];
 
-/// The one save nothing can be written for, neither an update nor a copy: the file's only `/Root`
-/// names an object that is no catalog dictionary, which Table 15 has it be, and a copy that stated
-/// it would be a file no reader need open.
-const SAVE_REFUSED_ON: &[&str] = &["poppler-742-0-fuzzed.pdf"];
+/// The saves nothing can be written for, neither an update nor a copy: none.
+const SAVE_REFUSED_ON: &[&str] = &[];
 
 /// The saves written as a whole copy, by name: each document's cross-reference table was rebuilt by
 /// scanning, so there is no section for §7.5.6's update to chain to, and the copy states a table of
@@ -1572,6 +1588,9 @@ const COPIED_ON: &[&str] = &[
     "mesh_shading_empty.pdf",
     "named_dest_collision_for_editor.pdf",
     "outlines_for_editor.pdf",
+    // Its `/Root` names no catalog and its one page's dictionary stops part way: the copy states
+    // a catalog and a page tree over the page found (ADRs 10326, 10328).
+    "poppler-742-0-fuzzed.pdf",
     "xref_command_missing.pdf",
 ];
 

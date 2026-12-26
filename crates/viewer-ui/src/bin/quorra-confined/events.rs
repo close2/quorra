@@ -310,20 +310,21 @@ impl Host {
             Event::Appended { document, update } => {
                 say!("{}", self.write_appended(document, &update));
             }
-            // ADR 4219's offer answers the save this window asked for, and is said: this window
-            // has no dialogue to put the save chooser in.
-            Event::FreshCopyOffered { refusal, .. } => {
+            // ADR 4219's offer answers the save this window asked for, and is put on the card with
+            // the one answer the card can give: the copy under the document's own handler, since
+            // it has no field for new passwords (ADR 10331).
+            Event::FreshCopyOffered {
+                document,
+                refusal,
+                carried,
+            } => {
                 self.owed.answered_with_an_offer();
-                say!(
-                    "note: {refusal}; this window offers no copy, and the GTK, Qt and Windows \
-                     windows do"
-                );
+                let refusal = said_of_the_worker(&refusal);
+                let words = viewer_host::saving::fresh_copy_question(&refusal, carried).on_a_card();
+                self.put_the_question(crate::asking::Asked::FreshCopy { document }, &words);
             }
-            // This window asks for no copy, so none is ever owed.
-            Event::FreshCopy { bytes, .. } => {
-                if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
-                    say!("note: {refusal}");
-                }
+            Event::FreshCopy { document, bytes } => {
+                say!("{}", self.write_fresh_copy(document, &bytes));
             }
             Event::Extracted { .. } => {
                 say!("note: the confined viewer sent bytes this window never asked for");

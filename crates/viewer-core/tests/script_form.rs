@@ -1384,6 +1384,33 @@ fn a_pre_save_cancel_action_is_asked_at_the_reader_s_level_for_save() {
     }
 }
 
+/// The same cleanup where it is the writer that refused: a form whose cross-reference table is
+/// broken takes no update, the save ends in the offer of a copy, and page 400's `postSave` has
+/// fired by then, whichever way the offer is answered. A copy taken is a save of its own, with a
+/// `preSave` and a `postSave` of its own (ADR 10329).
+#[test]
+fn a_save_that_ends_in_the_offer_of_a_copy_runs_the_post_save_event() {
+    let fields = "<field name=\"Total\"><ui><textEdit/></ui><value><text/></value>\
+                  <event activity=\"postSave\" ref=\"$host\"><script>9</script></event></field>";
+    let mut bytes = hybrid(fields, "<Total/>");
+    let table = bytes
+        .windows(6)
+        .rposition(|window| window == b"\nxref\n")
+        .expect("a table");
+    bytes[table..table + 6].copy_from_slice(b"\nxerf\n");
+    let mut viewer = opened_on(Scripting::Run(Arc::new(Calculators::default())), bytes);
+    viewer.handle(Command::Presented).for_each(drop);
+    assert_eq!(value(&viewer, "Total"), "");
+    let events: Vec<Event> = viewer.handle(Command::Save).collect();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::FreshCopyOffered { .. })),
+        "{events:?}"
+    );
+    assert_eq!(value(&viewer, "Total"), "9", "the cleanup fires postSave");
+}
+
 /// A sheet of A4 at 300 dots per inch, the one every print here asks for.
 fn a4() -> viewer_core::Sheet {
     viewer_core::Sheet {

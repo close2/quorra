@@ -1,5 +1,7 @@
 # 10241 — A file whose table was rebuilt is saved as a whole copy
 
+> **Amended by ADR 10326**: a file whose `/Root` names no catalog is copied under a catalog of the copy's own, which holds the page tree and nothing else.
+
 Status: accepted, 2026-12-25. ISO 32000-2 §7.5.4, §7.5.5 (Table 15), §7.5.6, §12.8.1; the owner's `doc/questions/A2805` (option 1 of
 Q2805). Amends ADRs 4172, 5933 and 10116; extends ADR 4219. Code: `SaveError::offers_fresh_copy` in `crates/pdf-model/src/view.rs`,
 `crates/viewer-core/src/viewer/editing.rs`, `crates/viewer-host/src/saving.rs`. Tests: `crates/viewer-core/tests/fresh_copy.rs`,

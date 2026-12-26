@@ -423,13 +423,17 @@ fn a_document_only_recovery_reads_is_refused_by_name_rather_than_reported_as_an_
 /// `poppler-91414-0-53.pdf`'s page tree, written with a cross-reference table so that nothing but
 /// the node is wrong: the root's `/Count` names a stream.
 fn a_count_that_names_a_stream() -> Vec<u8> {
-    use std::fmt::Write as _;
-    let objects = [
+    four_objects([
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [ 4 0 R ] /Count 3 0 R >>",
         "<< /Length 1 >>\nstream\n2\nendstream",
         "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 100 100 ] >>",
-    ];
+    ])
+}
+
+/// `objects`, numbered from 1, as a file with §7.5.4's table whose catalog is the first.
+fn four_objects(objects: [&str; 4]) -> Vec<u8> {
+    use std::fmt::Write as _;
     let mut out = String::from("%PDF-1.7\n");
     let mut offsets = Vec::new();
     for (index, object) in objects.iter().enumerate() {
@@ -475,4 +479,29 @@ fn a_page_tree_node_no_reader_can_count_is_refused_by_name() {
         refusal.to_string().contains("7.7.3.2") && refusal.to_string().contains("/Count"),
         "{refusal}"
     );
+}
+
+/// A page tree that agrees with itself and reaches no page: its `/Count` of 0 counts its empty
+/// `/Kids`, so no node is wrong, and the reader finds the page by its own `/Type /Page`. The copy
+/// would hold no page, so it is refused by name (ADR 10327, 3348-C01's silence in this verb).
+#[test]
+fn a_page_tree_that_reaches_none_of_the_pages_drawn_is_refused_by_name() {
+    let bytes = four_objects([
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [] /Count 0 >>",
+        "null",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [ 0 0 100 100 ] >>",
+    ]);
+    let document = Document::open_with_limits(bytes.clone(), Limits::DEFAULT).expect("it opens");
+    assert_eq!(Pages::new(&document).found_by_scanning(), Some(1));
+    let refusal = apply(
+        &Plan::Optimize(default_plan()),
+        &[Source::new(bytes)],
+        &MemorySinks::new(),
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect_err("no file without its page is written");
+    assert!(matches!(refusal, Refusal::Reconstructed(_)), "{refusal}");
+    assert!(refusal.to_string().contains("7.7.3.1"), "{refusal}");
 }

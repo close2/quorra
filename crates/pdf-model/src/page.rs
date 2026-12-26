@@ -1205,6 +1205,13 @@ impl Pages<'_> {
         (!self.scanned.is_empty()).then_some(self.scanned.len())
     }
 
+    /// The first object number past every page found by scanning, and nought where none was.
+    pub(crate) fn past_the_pages_found(&self) -> u32 {
+        self.scanned
+            .last()
+            .map_or(0, |found| found.id.number.saturating_add(1))
+    }
+
     /// Returns the page at a zero-based index.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Page> {

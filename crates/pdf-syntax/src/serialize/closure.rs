@@ -154,7 +154,9 @@ pub fn copy_references_of(
 }
 
 /// Fills the slot each edit reserved, its references restated in the output's numbering. An
-/// edit the walk never reached takes no slot, since nothing in the output refers to it.
+/// edit the walk never reached takes no slot, since nothing in the output refers to it; a caller
+/// whose edits are a person's asks [`Assembly::copied`] about each first, as
+/// [`crate::write::fresh_copy`] does.
 ///
 /// # Errors
 ///

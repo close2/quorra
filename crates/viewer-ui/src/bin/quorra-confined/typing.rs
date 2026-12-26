@@ -303,6 +303,20 @@ impl Host {
         })
     }
 
+    /// The whole copy the person accepted, written beside the document by
+    /// [`viewer_host::saving::fresh_copy`] and never over it, only while one is owed (ADR 10331).
+    pub(crate) fn write_fresh_copy(
+        &mut self,
+        document: viewer_core::DocumentId,
+        bytes: &[u8],
+    ) -> String {
+        if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
+            return format!("note: {refusal}");
+        }
+        let said = viewer_host::saving::fresh_copy(self.file.path(), bytes);
+        self.put_down(document, said)
+    }
+
     /// The save the reader asked for and the worker answered with `length` bytes, written by
     /// `write` from the document's path and the file the worker was handed.
     fn write_owed(
@@ -319,7 +333,17 @@ impl Host {
                     nothing was written"
                 .to_owned();
         };
-        match write(self.file.path(), handed) {
+        let said = write(self.file.path(), handed);
+        self.put_down(document, said)
+    }
+
+    /// What a write said, and the worker told where the bytes are on disk.
+    fn put_down(
+        &mut self,
+        document: viewer_core::DocumentId,
+        said: Result<String, String>,
+    ) -> String {
+        match said {
             Ok(said) => {
                 self.kept.saved();
                 self.dispatch(Command::Written { document });

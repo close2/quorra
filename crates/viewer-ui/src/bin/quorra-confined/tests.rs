@@ -922,6 +922,47 @@ fn a_restriction_at_ask_is_put_on_the_card() {
     assert!(host.asked.is_none(), "and nothing is still asked");
 }
 
+/// The whole copy offered for a save the file cannot take is put on the card: Escape writes
+/// nothing, Enter has it written beside the original under a name of its own, and one the person
+/// did not ask for is not written (ADR 10331).
+#[test]
+fn the_offer_of_a_copy_is_put_on_the_card_and_a_yes_writes_it() {
+    let directory = beside("fresh-copy");
+    let source = directory.join("form.pdf");
+    let copy = directory.join("form.fresh-copy.pdf");
+    std::fs::write(&source, b"%PDF-1.7 original").expect("write source fixture");
+    let mut host = a_host();
+    holds(&mut host, &source);
+    let written = || Event::FreshCopy {
+        document: DocumentId(0),
+        bytes: b"%PDF-1.7 the copy".to_vec(),
+    };
+    for (key, expected) in [(NamedKey::Escape, false), (NamedKey::Enter, true)] {
+        host.ask_to_save();
+        host.event(Event::FreshCopyOffered {
+            document: DocumentId(0),
+            refusal: "this file cannot take an update".to_owned(),
+            carried: None,
+        });
+        assert!(host.question.shown, "the offer is on the card");
+        host.press(&Key::Named(key));
+        assert!(!host.question.shown, "the card came down");
+        host.event(written());
+        assert_eq!(copy.exists(), expected, "{key:?}");
+    }
+    assert_eq!(
+        std::fs::read(&copy).expect("the copy"),
+        b"%PDF-1.7 the copy"
+    );
+    assert_eq!(
+        std::fs::read(&source).expect("the original"),
+        b"%PDF-1.7 original"
+    );
+    host.event(written());
+    assert!(!directory.join("form.fresh-copy (2).pdf").exists());
+    std::fs::remove_dir_all(&directory).expect("remove temporary directory");
+}
+
 /// The worker's words reach the reader's terminal escaped and bounded, whichever event carries
 /// them (review 2466 B03; review 2385 W02, ADR 4040).
 ///

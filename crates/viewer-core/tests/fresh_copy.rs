@@ -420,3 +420,243 @@ fn a_rebuilt_encrypted_file_is_copied_with_its_encryption() {
         assert_eq!(first_annotation(&copy), b"FreeText");
     }
 }
+
+/// `objects` with no cross-reference table, so that a reader searches for them.
+fn untabled(objects: &[(u32, &str)], root: u32) -> Vec<u8> {
+    let mut out = String::from("%PDF-1.7\n");
+    for (number, object) in objects {
+        writeln!(out, "{number} 0 obj\n{object}\nendobj").expect("a string takes it");
+    }
+    writeln!(out, "trailer\n<< /Size 20 /Root {root} 0 R >>\n%%EOF").expect("a string takes it");
+    out.into_bytes()
+}
+
+/// The catalog names a page tree the file does not hold. A node that is still there states what its
+/// two pages leave to it.
+fn without_its_page_tree() -> Vec<u8> {
+    untabled(
+        &[
+            (1, "<< /Type /Catalog /Pages 9 0 R /Lang (en) >>"),
+            (
+                2,
+                "<< /Type /Pages /Kids [5 0 R 3 0 R] /Count 2 /MediaBox [0 0 300 400] /Rotate 90 >>",
+            ),
+            (3, "<< /Type /Page /Parent 2 0 R /Resources << >> >>"),
+            (
+                5,
+                "<< /Type /Page /Parent 2 0 R /Rotate 0 /Resources << >> >>",
+            ),
+        ],
+        1,
+    )
+}
+
+/// The copy taken after the offer, and every note said while it was made.
+fn copied_and_said(viewer: &mut Viewer) -> (Option<Vec<u8>>, Vec<String>) {
+    let events: Vec<Event> = viewer
+        .handle(Command::SaveFreshCopy {
+            document: DOCUMENT,
+            protection: CopyProtection::Carried,
+        })
+        .collect();
+    let mut copy = None;
+    let mut said = Vec::new();
+    for event in events {
+        match event {
+            Event::FreshCopy { bytes, .. } => copy = Some(bytes),
+            Event::Reported { notes, .. } => said.extend(notes),
+            _ => {}
+        }
+    }
+    (copy, said)
+}
+
+/// ISO 32000-2 §7.7.3.1's tree is how a document's pages are reached, and here the catalog leads to
+/// none of them: the window shows the pages it found by their own `/Type /Page`. A copy of that
+/// catalog would hold no page and no edit, so it states a page tree over the pages shown, in the
+/// order shown, each with what §7.7.3.4 had it take from the node it named. Both the offer and the
+/// copy say whose order it is (ADR 10326).
+#[test]
+fn a_copy_of_a_file_whose_catalog_leads_to_no_page_holds_the_pages_shown_and_the_edit() {
+    let source = Document::open(without_its_page_tree()).expect("it opens");
+    assert_eq!(
+        pdf_model::Pages::new(&source).found_by_scanning(),
+        Some(2),
+        "the pages are found by searching"
+    );
+    let mut viewer =
+        refused_with_an_edit_to(without_its_page_tree(), "leads to no page (§7.7.3)", None);
+    let (copy, said) = copied_and_said(&mut viewer);
+    let copy = Document::open(copy.expect("a copy is written")).expect("it opens");
+    assert!(
+        said.iter()
+            .any(|note| note.contains("not one the file states")),
+        "{said:?}"
+    );
+    let pages = pdf_model::Pages::new(&copy);
+    assert_eq!(pages.found_by_scanning(), None, "a tree leads to them");
+    let of = |pages: &pdf_model::Pages<'_>| -> Vec<([f32; 4], u16)> {
+        pages
+            .every()
+            .into_iter()
+            .map(|page| page.expect("a page"))
+            .map(|page| (page.media_box, page.rotate))
+            .collect()
+    };
+    assert_eq!(
+        of(&pages),
+        [
+            ([0.0, 0.0, 300.0, 400.0], 90),
+            ([0.0, 0.0, 300.0, 400.0], 0)
+        ]
+    );
+    assert_eq!(of(&pages), of(&pdf_model::Pages::new(&source)));
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+    let catalog = copy.catalog().expect("a catalog");
+    assert_eq!(
+        copy.get_key(&catalog, "Lang").as_string(),
+        Some(&b"en"[..]),
+        "the catalog is the producer's but for its page tree"
+    );
+}
+
+/// The review's own shape (3348-C01): the page names a node that is gone as well.
+#[test]
+fn a_copy_of_a_file_that_lost_its_page_tree_node_holds_the_page() {
+    let bytes = untabled(
+        &[
+            (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+            (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"),
+        ],
+        1,
+    );
+    let mut viewer = refused_with_an_edit_to(bytes, REBUILT, None);
+    let copy = Document::open(copied(&mut viewer, CopyProtection::Carried)).expect("it opens");
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+}
+
+/// A `/Root` that names no catalog: the page is copied under a catalog of this program's own,
+/// which is said (ADR 10326).
+#[test]
+fn a_copy_of_a_file_whose_root_is_no_catalog_states_one() {
+    let bytes = untabled(
+        &[
+            (3, "<< /Type /Page /MediaBox [0 0 612 792] >>"),
+            (5, "<< /Creator (somebody) >>"),
+        ],
+        5,
+    );
+    let mut viewer = refused_with_an_edit_to(bytes, REBUILT, None);
+    let (copy, said) = copied_and_said(&mut viewer);
+    let copy = Document::open(copy.expect("a copy is written")).expect("it opens");
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+    assert!(
+        said.iter().any(|note| note.contains("§7.7.2")),
+        "the catalog is said to be this program's: {said:?}"
+    );
+}
+
+/// An edit the copy cannot hold: a file attached to a document whose `/Root` is no catalog has no
+/// name tree to be listed in. The copy is refused by the file's name, nothing is handed over, and
+/// the unsaved mark stays (ADR 10327).
+#[test]
+fn a_copy_that_would_lack_an_edit_is_refused_by_name_and_the_edits_stay_unsaved() {
+    let bytes = untabled(
+        &[
+            (3, "<< /Type /Page /MediaBox [0 0 612 792] >>"),
+            (5, "<< /Creator (somebody) >>"),
+        ],
+        5,
+    );
+    let mut viewer = refused_with_an_edit_to(bytes, REBUILT, None);
+    let attached: Vec<Event> = viewer
+        .handle(Command::Edit(Edit::Attach {
+            name: "ledger.txt".to_owned(),
+            bytes: b"kept".to_vec().into(),
+            mime: None,
+            description: None,
+            home: viewer_core::AttachHome::Document,
+        }))
+        .collect();
+    offered_a_copy(&mut viewer, REBUILT, None);
+    let (copy, said) = copied_and_said(&mut viewer);
+    assert!(copy.is_none(), "no copy lacks an edit: {attached:?}");
+    assert!(
+        said.iter().any(|note| note.contains("ledger.txt")),
+        "what it would lack is named: {said:?}"
+    );
+    let written: Vec<Event> = viewer
+        .handle(Command::Written { document: DOCUMENT })
+        .collect();
+    assert!(
+        !written
+            .iter()
+            .any(|event| matches!(event, Event::Dirty { dirty: false, .. })),
+        "the mark stays: {written:?}"
+    );
+}
+
+/// A page whose dictionary stops part-way is shown as the entries that could be read, and an
+/// annotation added to it needs a page that names it: the page is written as those entries, in a
+/// copy (ADR 10326) and in an update (ADR 10328), and that is said.
+#[test]
+fn an_annotation_on_a_page_read_in_part_is_saved() {
+    let page = "<< /Type /Page /MediaBox [0 0 612 792] /Rotate 90 /Metadata (never closed ";
+    let catalog = "<< /Type /Catalog /Pages 2 0 R >>";
+    let mut viewer =
+        refused_with_an_edit_to(untabled(&[(1, catalog), (3, page)], 1), REBUILT, None);
+    let (copy, said) = copied_and_said(&mut viewer);
+    let copy = Document::open(copy.expect("a copy is written")).expect("it opens");
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+    assert!(said.iter().any(|note| note.contains("part of")), "{said:?}");
+
+    let mut file = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (number, object) in [
+        (1, catalog),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, page),
+    ] {
+        offsets.push(file.len());
+        writeln!(file, "{number} 0 obj\n{object}\nendobj").expect("a string takes it");
+    }
+    let table = file.len();
+    file.push_str("xref\n0 4\n0000000000 65535 f \n");
+    for offset in offsets {
+        writeln!(file, "{offset:010} 00000 n ").expect("a string takes it");
+    }
+    writeln!(
+        file,
+        "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF"
+    )
+    .expect("a string takes it");
+    let source = Document::open(file.clone().into_bytes()).expect("it opens");
+    assert!(!source.xref().recovered_by_scan(), "its own table is read");
+    let mut viewer = Viewer::new(800, 1000, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: file.into_bytes().into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    annotate(&mut viewer, (300.0, 300.0));
+    let events: Vec<Event> = viewer.handle(Command::Save).collect();
+    let saved = events
+        .iter()
+        .find_map(|event| match event {
+            Event::Saved { bytes, .. } => Some(bytes.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("an update is written: {events:?}"));
+    let saved = Document::open(saved).expect("it opens");
+    assert_eq!(annotations(&saved), [b"FreeText"]);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Reported { notes, .. }
+            if notes.iter().any(|note| note.contains("part of")))),
+        "{events:?}"
+    );
+}

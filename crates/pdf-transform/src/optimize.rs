@@ -510,17 +510,19 @@ pub fn catalog_of(document: &Document) -> Result<ObjectId, Refusal> {
 /// What a verb carrying the producer's objects as they stand refuses before it writes: a
 /// structure only this reader's recovery reads, and a page tree §7.7.3.2's Table 30 makes unwalkable or
 /// uncountable, which this verb's closure copy would carry into a file that does not open
-/// (`doc/adr/2457`). `redact` asks the same.
+/// (`doc/adr/2457`); and a page tree that agrees with itself and reaches none of the pages drawn,
+/// whose copy would hold no page and say nothing (ADR 10327). `redact` asks the same.
 ///
 /// # Errors
 ///
-/// [`Refusal::Reconstructed`], from either refusal, naming the clause and the object.
+/// [`Refusal::Reconstructed`], from whichever refusal, naming the clause and the object.
 pub(crate) fn refuse_a_source_a_copy_would_carry_broken(
     document: &Document,
     root: ObjectId,
 ) -> Result<(), Refusal> {
     refuse_a_document_only_recovery_reads(document, root)?;
-    crate::page_tree::refuse_a_page_tree_no_reader_can_walk(document, root)
+    crate::page_tree::refuse_a_page_tree_no_reader_can_walk(document, root)?;
+    crate::page_tree::refuse_a_page_tree_reaching_none_of_the_pages_drawn(document)
 }
 
 /// Refuses a document whose structure this program reaches only by this reader's recovery.

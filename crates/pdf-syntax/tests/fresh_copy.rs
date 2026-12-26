@@ -93,6 +93,7 @@ fn a_fresh_copy_of_a_signed_document_states_no_signature() {
         &document,
         &edits,
         &[],
+        &[],
         &Dictionary::new(),
         pdf_syntax::write::CopyEncryption::Carried,
         &mut Counting(0),
@@ -207,6 +208,7 @@ fn a_fresh_copy_of_an_unsigned_document_removes_nothing() {
         &document,
         &BTreeMap::new(),
         &[],
+        &[],
         &Dictionary::new(),
         pdf_syntax::write::CopyEncryption::Carried,
         &mut Counting(0),
@@ -245,6 +247,7 @@ fn a_fresh_copy_states_object_zero_as_the_whole_free_list() {
         &source,
         &BTreeMap::new(),
         &[],
+        &[],
         &Dictionary::new(),
         pdf_syntax::write::CopyEncryption::Carried,
         &mut Counting(0),
@@ -253,4 +256,89 @@ fn a_fresh_copy_states_object_zero_as_the_whole_free_list() {
     let text = String::from_utf8_lossy(&copy.bytes);
     let free: Vec<&str> = text.lines().filter(|line| line.ends_with(" f ")).collect();
     assert_eq!(free, ["0000000000 65535 f "], "{text}");
+}
+
+/// A copy holds what its catalog leads to, where an update holds every object it is given. So an
+/// edit of an object the catalog does not lead to, and an object the caller says the copy is to
+/// hold, are refused by number and not left out in silence (ADR 10327). A freed object is asked to
+/// be gone, and a new object nothing refers to was given up by a later edit: neither is refused.
+#[test]
+fn a_fresh_copy_that_would_lack_an_edit_is_refused_and_names_the_object() {
+    let bytes = assemble(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+            b"<< /Type /Page /MediaBox [0 0 200 200] >>",
+            b"(left behind)",
+        ],
+        "/Root 1 0 R",
+    );
+    let document = Document::open(bytes).expect("the document opens");
+    let copy = |edits: &[(u32, Object)], freed: &[ObjectId], held: &[ObjectId]| {
+        pdf_syntax::write::fresh_copy(
+            &document,
+            &edits
+                .iter()
+                .map(|(number, object)| (id(*number), object.clone()))
+                .collect(),
+            freed,
+            held,
+            &Dictionary::new(),
+            pdf_syntax::write::CopyEncryption::Carried,
+            &mut Counting(0),
+        )
+    };
+    let lacking = |refused: Result<pdf_syntax::write::FreshCopy, _>| match refused {
+        Err(pdf_syntax::write::FreshCopyError::Unreached { objects }) => objects,
+        other => panic!("refused for what it lacks: {other:?}"),
+    };
+    let edited = [
+        (4, Object::Dictionary(Dictionary::new())),
+        (5, Object::Null),
+    ];
+    assert_eq!(lacking(copy(&edited, &[], &[])), [id(4)]);
+    assert_eq!(lacking(copy(&[], &[], &[id(3), id(4)])), [id(4)]);
+    let refused = copy(&edited, &[], &[])
+        .expect_err("it is refused")
+        .to_string();
+    assert!(refused.contains("object 4 0"), "{refused}");
+    assert!(copy(&[(9, Object::Integer(1))], &[id(5)], &[id(3)]).is_ok());
+}
+
+/// A `/Root` among the additions is the copy's catalog, for a caller whose document names none.
+#[test]
+fn a_fresh_copy_names_the_catalog_it_is_given() {
+    let bytes = assemble(
+        &[
+            b"<< /Creator (somebody) >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ],
+        "/Root 1 0 R",
+    );
+    let document = Document::open(bytes).expect("the document opens");
+    let mut catalog = Dictionary::new();
+    catalog.insert(
+        Name::new(&b"Type"[..]),
+        Object::Name(Name::new(&b"Catalog"[..])),
+    );
+    catalog.insert(Name::new(&b"Pages"[..]), Object::Reference(id(2)));
+    let mut additions = Dictionary::new();
+    additions.insert(Name::new(&b"Root"[..]), Object::Reference(id(4)));
+    let copy = pdf_syntax::write::fresh_copy(
+        &document,
+        &BTreeMap::from([(id(4), Object::Dictionary(catalog))]),
+        &[],
+        &[id(3)],
+        &additions,
+        pdf_syntax::write::CopyEncryption::Carried,
+        &mut Counting(0),
+    )
+    .expect("a whole copy is written");
+    let copy = Document::open(copy.bytes).expect("the copy opens");
+    let catalog = copy.catalog().expect("a catalog");
+    let pages = copy.get_key(&catalog, "Pages");
+    let kids = copy.get_key(pages.as_dict().expect("a node"), "Kids");
+    assert_eq!(kids.as_array().map(<[Object]>::len), Some(1));
 }

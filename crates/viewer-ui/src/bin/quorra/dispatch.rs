@@ -2432,7 +2432,6 @@ impl App {
         refusal: &str,
         carried: Option<viewer_core::HandlerCipher>,
     ) {
-        let offer = viewer_host::saving::fresh_copy_question(refusal, carried);
         if self.asked.is_some() {
             println!(
                 "note: {refusal}; no copy was offered — another question was already waiting for \
@@ -2440,16 +2439,7 @@ impl App {
             );
             return;
         }
-        let words = viewer_host::Question {
-            reasons: offer.words,
-            choice: format!(
-                "\"{}\": {}. \"{}\" leaves the document unsaved. A copy under new passwords is \
-                 offered by the GTK, Qt and Windows windows.",
-                viewer_host::restriction::GO_AHEAD,
-                offer.carried,
-                viewer_host::restriction::DO_NOT
-            ),
-        };
+        let words = viewer_host::saving::fresh_copy_question(refusal, carried).on_a_card();
         self.put_a_question(crate::app::Pending::FreshCopy { document }, &words);
     }
 

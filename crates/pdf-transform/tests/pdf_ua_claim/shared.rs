@@ -186,6 +186,7 @@ pub(crate) fn fresh_copy(bytes: &[u8]) -> Result<Vec<u8>, String> {
         &document,
         &BTreeMap::new(),
         &[],
+        &[],
         &pdf_syntax::object::Dictionary::new(),
         pdf_syntax::write::CopyEncryption::Carried,
         &mut pdf_syntax::SystemEntropy,

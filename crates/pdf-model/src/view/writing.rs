@@ -19,6 +19,7 @@ use super::{
 };
 use crate::inheritance::Ancestors;
 
+mod found_pages;
 mod shipped_faces;
 pub(super) mod template_widgets;
 
@@ -146,7 +147,12 @@ impl ViewState {
     /// derives the key anew from it. The producer's bytes are not under the copy's objects, as
     /// they are under an update's, so this is asked for by the person saving and never chosen
     /// here. Everything [`Written`] reports of an update it reports of the copy, and
-    /// [`Written::unsigned_copy`] besides.
+    /// [`Written::unsigned_copy`] and [`Written::page_tree`] besides.
+    ///
+    /// **A copy holds every page this state shows and every edit, or there is none**: an update
+    /// follows the producer's objects, and a copy holds only what its catalog leads to. So the
+    /// pages of a file whose tree leads to none get one (ADR 10326), and what is still not reached
+    /// is [`SaveError::Lacking`], which names it (ADR 10327).
     ///
     /// # Errors
     ///
@@ -167,27 +173,105 @@ impl ViewState {
             Saving::FreshCopy {
                 encryption,
                 entropy,
-            } => self
-                .write_edits(document, |replacements, freed| {
-                    pdf_syntax::write::fresh_copy(
-                        document,
-                        replacements,
-                        freed,
-                        &Dictionary::new(),
-                        encryption,
-                        entropy,
-                    )
-                    .map(|copy| File {
-                        unsigned: Some(copy.unsigning),
-                        ..File::whole(copy.bytes)
-                    })
-                    .map_err(SaveError::FreshCopy)
-                })
-                .map(|written| Written {
-                    unchanged: false,
-                    ..written
-                }),
+            } => self.write_copy(document, encryption, entropy),
         }
+    }
+
+    /// [`Self::save_with`]'s whole copy.
+    fn write_copy(
+        &self,
+        document: &Document,
+        encryption: pdf_syntax::write::CopyEncryption<'_>,
+        entropy: &mut dyn pdf_syntax::Entropy,
+    ) -> Result<Written, SaveError> {
+        use pdf_syntax::write::FreshCopyError;
+
+        let rooted = found_pages::rooted(self, document);
+        let document = rooted.as_ref().map_or(document, |rooted| &rooted.document);
+        let mut additions = Dictionary::new();
+        if let Some(catalog) = rooted.as_ref().and_then(|rooted| rooted.catalog) {
+            additions.insert(Name::new(&b"Root"[..]), Object::Reference(catalog));
+        }
+        let held = self.held_by_a_copy(document);
+        let mut written = self.write_edits(document, |replacements, freed| {
+            pdf_syntax::write::fresh_copy(
+                document,
+                replacements,
+                freed,
+                &held,
+                &additions,
+                encryption,
+                entropy,
+            )
+            .map(|copy| File {
+                unsigned: Some(copy.unsigning),
+                ..File::whole(copy.bytes)
+            })
+            .map_err(|error| match error {
+                FreshCopyError::Unreached { objects } => SaveError::Lacking {
+                    what: self.shown_as(document, &objects),
+                },
+                other => SaveError::FreshCopy(other),
+            })
+        })?;
+        if written.unwritten_pages > 0 {
+            return Err(SaveError::Lacking {
+                what: vec![format!(
+                    "{} page(s) the imported form data added",
+                    written.unwritten_pages
+                )],
+            });
+        }
+        written.unchanged = false;
+        written.page_tree = rooted.map(|rooted| rooted.written);
+        Ok(written)
+    }
+
+    /// The objects a copy is to hold whether an edit replaces them or not: every page shown, every
+    /// annotation added and every file attached.
+    fn held_by_a_copy(&self, document: &Document) -> Vec<ObjectId> {
+        let pages = self.pages_of(document).every();
+        pages
+            .into_iter()
+            .flatten()
+            .filter_map(|page| page.id)
+            .chain(self.added.iter().map(|added| added.id))
+            .chain(self.filed.iter().map(|filed| filed.specification))
+            .collect()
+    }
+
+    /// `objects` as a person knows them, each once: a page by its number, a field by its name, an
+    /// annotation and a file by what they are, and anything else as the object it is.
+    fn shown_as(&self, document: &Document, objects: &[ObjectId]) -> Vec<String> {
+        let indices = self.pages_of(document).indices();
+        let page = |id: &ObjectId| indices.get(id).map(|index| index.saturating_add(1));
+        let subtype = |dict: &Dictionary| {
+            dict.get("Subtype")
+                .and_then(Object::as_name)
+                .map(|name| String::from_utf8_lossy(name.as_bytes()).into_owned())
+        };
+        let mut said = Vec::new();
+        for id in objects {
+            let one = if let Some(number) = page(id) {
+                format!("page {number}")
+            } else if let Some(added) = self.added.iter().find(|added| added.id == *id) {
+                let kind = subtype(&added.dict).unwrap_or_default();
+                match page(&added.page) {
+                    Some(number) => format!("the {kind} annotation added to page {number}"),
+                    None => format!("the {kind} annotation added here"),
+                }
+            } else if let Some(filed) = self.filed.iter().find(|filed| filed.specification == *id) {
+                format!("the attached file {:?}", filed.filing.name)
+            } else if super::field_of_widget(document, *id).is_some() {
+                format!("the field {}", field_name_of(document, *id))
+            } else {
+                format!("the change to object {} {}", id.number, id.generation)
+            };
+            if !said.contains(&one) {
+                said.push(one);
+            }
+        }
+        said
     }
 
     /// Everything a person changed, gathered into one set of replacements and freed objects and
@@ -200,7 +284,7 @@ impl ViewState {
         let mut update = Update::beside(self.next_number(document), self.modified);
         let mut withheld = Vec::new();
         let (mut freed, still_reached) = self.write_filings(document, &mut update);
-        let mut unappeared = self.write_additions(document, &mut update);
+        let (mut unappeared, pages_in_part) = self.write_additions(document, &mut update);
         self.write_imported_appearances(document, &mut update);
         unappeared.extend(self.write_retypings(document, &mut update));
         for (widget, entered) in &*self.edited {
@@ -245,31 +329,7 @@ impl ViewState {
             }
             // Table 231 bit 26's `/RV`, beside the `/V` it specifies (ADR 1635).
             crate::rich_text::write_beside(document, &dict, entered.value.as_ref(), &mut field);
-            // Table 234's `/I` is written for a single selection too, because it is the only
-            // entry that says *which* `/Opt` element was chosen where two of them carry the same
-            // label, and Errata Collection 3 opens the entry to choice fields at large rather than
-            // to multiple-selection ones (Issue #468). `doc/md/` still prints the wording the
-            // erratum struck, so the reading is ADR 0253's and `doc/errata-read.md`'s row for
-            // Table 234. An edit that named no options takes it out: an `/I` left standing beside
-            // a `/V` it does not describe is a file contradicting itself, and §12.7.5.4's
-            // tie-break would then be arbitrating a disagreement this program wrote.
-            match entered.indices.as_ref() {
-                Some(indices) => {
-                    // "sorted in ascending order", which `set_field` established, and every index
-                    // is a position in the `/Opt` array it bounded them by — so what is converted
-                    // here is a `Vec` position and the filter drops nothing on any target this
-                    // builds for.
-                    let entries: Vec<Object> = indices
-                        .iter()
-                        .filter_map(|index| i64::try_from(*index).ok())
-                        .map(Object::Integer)
-                        .collect();
-                    field.insert(Name::new(&b"I"[..]), Object::Array(entries.into()));
-                }
-                None => {
-                    field.remove("I");
-                }
-            }
+            state_the_options_chosen(&mut field, entered.indices.as_deref());
             update.put(id, Object::Dictionary(field));
             update.write_appearance(
                 document,
@@ -335,6 +395,8 @@ impl ViewState {
             xfa_invalid,
             unchanged: update.replacements.is_empty() && freed.is_empty(),
             unsigned_copy: file.unsigned,
+            page_tree: None,
+            pages_in_part,
             accessibility,
             structure_unsearched,
         })
@@ -1243,8 +1305,18 @@ impl ViewState {
     /// may write covers it — the same shortfall [`Written::unappeared`] already names for a retyped
     /// note. A face whose licence forbids embedding it is never the one a person's text is set in
     /// (ADR 2548), so a licence is not among the causes.
-    fn write_additions(&self, document: &Document, update: &mut Update) -> Vec<ObjectId> {
+    ///
+    /// Beside them, the index of every page the file states only in part
+    /// ([`crate::page::Page::damaged_dictionary`]) that an annotation was added to: the page is
+    /// written as the entries that could be read, since the annotation needs a page that names it
+    /// ([`Written::pages_in_part`], ADR 10328).
+    fn write_additions(
+        &self,
+        document: &Document,
+        update: &mut Update,
+    ) -> (Vec<ObjectId>, Vec<usize>) {
         let mut unappeared = Vec::new();
+        let mut in_part = Vec::new();
         // §12.7.4.3's `shall` about the `/DA` [`ViewState::add_free_text`] writes, met by the
         // writing rather than left to the next reader to recover from.
         if self.added.iter().any(|added| {
@@ -1275,7 +1347,12 @@ impl ViewState {
             }
             update.put(added.id, Object::Dictionary(dict));
 
-            let Some(mut page) = update.current(document, added.page) else {
+            let read = update.current(document, added.page).or_else(|| {
+                let shown = self.page_named(document, added.page)?;
+                in_part.extend(self.pages_of(document).index_of(added.page));
+                Some(shown.dict)
+            });
+            let Some(mut page) = read else {
                 continue;
             };
             // **Where the array is matters.** `/Annots` may be written inline or as a reference
@@ -1304,7 +1381,7 @@ impl ViewState {
             }
         }
         self.file_additions(document, update);
-        unappeared
+        (unappeared, in_part)
     }
 
     /// What the save states of an annotation added this session: its dictionary, and the entries that
@@ -2735,6 +2812,36 @@ fn promote_streams(update: &mut Update, value: Object) -> Object {
                 .collect(),
         ),
         other => other,
+    }
+}
+
+/// Table 234's `/I`: `indices` as the entry, or no entry.
+///
+/// It is written for a single selection too, because it is the only
+/// entry that says *which* `/Opt` element was chosen where two of them carry the same
+/// label, and Errata Collection 3 opens the entry to choice fields at large rather than
+/// to multiple-selection ones (Issue #468). `doc/md/` still prints the wording the
+/// erratum struck, so the reading is ADR 0253's and `doc/errata-read.md`'s row for
+/// Table 234. An edit that named no options takes it out: an `/I` left standing beside
+/// a `/V` it does not describe is a file contradicting itself, and §12.7.5.4's
+/// tie-break would then be arbitrating a disagreement this program wrote.
+fn state_the_options_chosen(field: &mut Dictionary, indices: Option<&[usize]>) {
+    match indices {
+        Some(indices) => {
+            // "sorted in ascending order", which `set_field` established, and every index
+            // is a position in the `/Opt` array it bounded them by — so what is converted
+            // here is a `Vec` position and the filter drops nothing on any target this
+            // builds for.
+            let entries: Vec<Object> = indices
+                .iter()
+                .filter_map(|index| i64::try_from(*index).ok())
+                .map(Object::Integer)
+                .collect();
+            field.insert(Name::new(&b"I"[..]), Object::Array(entries.into()));
+        }
+        None => {
+            field.remove("I");
+        }
     }
 }
 
