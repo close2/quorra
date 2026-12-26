@@ -428,3 +428,34 @@ fn a_confined_file_past_document_limit_is_refused_without_reading_it() {
         "{report}"
     );
 }
+
+#[test]
+fn a_confined_job_handles_a_filename_shaped_like_a_flag() {
+    let directory = scratch("flag-name");
+    let document = directory.join("--confined.pdf");
+    std::fs::write(&document, fixtures::vector_page()).expect("writes fixture");
+    let doc = document.to_string_lossy();
+    let here = directory.join("here.xps");
+    let there = directory.join("there.xps");
+    let (status, report, errors) = run(&[
+        "--unconfined",
+        "--dry-run",
+        &here.to_string_lossy(),
+        "--",
+        &doc,
+    ]);
+    assert_eq!(status, 0, "{report}{errors}");
+    let (confined_status, confined_report, confined_errors) = run(&[
+        "--confined",
+        "--dry-run",
+        &there.to_string_lossy(),
+        "--",
+        &doc,
+    ]);
+    assert_eq!(confined_status, 0, "{confined_report}{confined_errors}");
+    assert_eq!(but_confinement(&confined_report), but_confinement(&report));
+    assert_eq!(
+        std::fs::read(&there).expect("reads confined package"),
+        std::fs::read(&here).expect("reads unconfined package"),
+    );
+}

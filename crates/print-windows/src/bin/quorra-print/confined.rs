@@ -71,12 +71,7 @@ pub(crate) fn run(
     let start = Start {
         path: path.to_owned(),
         name: crate::run::job_name(path),
-        // The command line as given, but for the switch that made this process the broker: the
-        // worker reads its options with the same parser, and opens none of the files it names.
-        arguments: std::env::args()
-            .skip(1)
-            .filter(|argument| argument != "--confined" && argument != "--unconfined")
-            .collect(),
+        arguments: options.worker_arguments(path),
         password: password.map(|password| password.reveal().to_owned()),
         confinement: confinement.clone(),
         steps: false,

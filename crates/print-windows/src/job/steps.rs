@@ -12,12 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use pdf_model::restriction::Operation;
-use pdf_render::Rasterizer as _;
 use pdf_render::{BackendError, TargetSpec};
 use print_job::capabilities::{self, InputBin};
 use print_job::job::{Decision, Level, Loss, Mode};
 use print_job::ticket::Tray;
-use render_cpu::CpuRasterizer;
 use viewer_core::{
     Answer, Command, DocumentId, Event, PrintPage, Printing, Query, Rendered, RestrictionLevel,
     RestrictionPolicy, RestrictionScope, Secret, Sheet, Viewer,
@@ -2140,21 +2138,17 @@ fn restriction_level(level: Level) -> RestrictionLevel {
     }
 }
 
-/// Answers whatever renders the events asked for, so that the viewer holds a frame.
+/// Answers each render request as presented without rasterizing a screen frame, since print
+/// interpretation reads pages via `Query::PrintPage`.
 fn settle(viewer: &mut Viewer, events: Vec<Event>) {
     for event in events {
         let Event::NeedsRender(request) = event else {
             continue;
         };
-        // A page the processor cannot draw leaves the viewer without that frame, which the print
-        // interpretation does not need: it is asked for by `Query::PrintPage`, not drawn here.
-        let Ok(raster) = CpuRasterizer::new().rasterize(&request.list, request.target) else {
-            continue;
-        };
         let more: Vec<Event> = viewer
             .handle(Command::RenderReady {
                 token: request.token,
-                rendered: Rendered::Raster(raster),
+                rendered: Rendered::Presented,
             })
             .collect();
         settle(viewer, more);

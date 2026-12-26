@@ -4,10 +4,10 @@ use std::num::NonZeroU64;
 use std::time::Duration;
 
 use pdf_model::restriction::Operation;
-use print_windows::job::RASTER_REFUSES_NOTHING;
 use print_windows::job::{
-    DPI_RANGE, Level, PagesPerSheet, Route, Scaling, TrayAsked, page_ranges, pages_per_sheet,
-    paper_named, route_named, scaling_named, spool_size, tray_asked,
+    DPI_RANGE, GDI_IS_A_RASTER, Level, PagesPerSheet, RASTER_REFUSES_NOTHING, Route, Scaling, Tray,
+    TrayAsked, page_ranges, pages_per_sheet, paper_named, route_named, scaling_named, spool_size,
+    tray_asked,
 };
 use print_windows::wait::DEFAULT_CEILING;
 use print_windows::{Duplex, Paper};
@@ -30,7 +30,7 @@ pub(crate) const USAGE: &str = "usage: quorra-print [--printer NAME] [--choose] 
      quorra-print-worker.exe, once, after unpacking.";
 
 /// What the command line asked for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is one flag RFC 0017 section 4.2's command line states, read once"
@@ -118,6 +118,135 @@ impl Options {
             Reading::AsDefault => cfg!(windows),
         }
     }
+
+    /// Serializes these options canonically as `--key=value` and boolean flags followed by `--`
+    /// and `path`, so option values or paths equal to `--confined` or `--unconfined` cannot
+    /// corrupt worker argument parsing.
+    pub(crate) fn worker_arguments(&self, path: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        self.push_selection_args(&mut out);
+        self.push_output_args(&mut out);
+        out.push("--".to_owned());
+        out.push(path.to_owned());
+        out
+    }
+
+    fn push_selection_args(&self, out: &mut Vec<String>) {
+        if let Some(printer) = &self.printer {
+            out.push(format!("--printer={printer}"));
+        }
+        if let Some(copies) = self.copies {
+            out.push(format!("--copies={copies}"));
+        }
+        if let Some(duplex) = self.duplex {
+            let word = match duplex {
+                Duplex::Simplex => "none",
+                Duplex::FlipLongEdge => "long",
+                Duplex::FlipShortEdge => "short",
+            };
+            out.push(format!("--duplex={word}"));
+        }
+        if let Some(pages) = &self.pages {
+            let ranges: Vec<String> = pages
+                .iter()
+                .map(|&(first, last)| {
+                    if first == last {
+                        first.to_string()
+                    } else {
+                        format!("{first}-{last}")
+                    }
+                })
+                .collect();
+            out.push(format!("--pages={}", ranges.join(",")));
+        }
+        if let Some(paper) = self.paper {
+            out.push(format!("--paper={paper:?}"));
+        } else if self.paper_by_page {
+            out.push("--paper=auto".to_owned());
+        }
+        if self.collate {
+            out.push("--collate".to_owned());
+        }
+        if let Some(tray) = &self.tray {
+            let word = match tray {
+                TrayAsked::Keyword(Tray::Auto) => "auto",
+                TrayAsked::Keyword(Tray::Manual) => "manual",
+                TrayAsked::Keyword(Tray::Cassette) => "cassette",
+                TrayAsked::Keyword(Tray::Tractor) => "tractor",
+                TrayAsked::Keyword(Tray::SheetFeeder) => "sheet-feeder",
+                TrayAsked::Keyword(Tray::Offered(bin)) => bin.name.as_str(),
+                TrayAsked::Queue(name) => name.as_str(),
+            };
+            out.push(format!("--tray={word}"));
+        }
+        if let Some(scaling) = self.scaling {
+            let word = match scaling {
+                Scaling::FitToPage => "fit",
+                Scaling::ActualSize => "actual",
+                Scaling::ShrinkToFit => "shrink",
+            };
+            out.push(format!("--scale={word}"));
+        }
+        if self.per_sheet != PagesPerSheet::One {
+            out.push(format!("--n-up={}", self.per_sheet.count()));
+        }
+        if let Some(dpi) = self.dpi {
+            out.push(format!("--dpi={dpi}"));
+        }
+    }
+
+    fn push_output_args(&self, out: &mut Vec<String>) {
+        if self.jpeg_passthrough {
+            out.push("--jpeg-passthrough".to_owned());
+        }
+        if self.native_colour {
+            out.push("--native-colour".to_owned());
+        }
+        if !self.operations.is_empty() || self.losses.is_some() {
+            let level_word = |level: Level| match level {
+                Level::Off => "off",
+                Level::Warn => "warn",
+                Level::Ask => "ask",
+                Level::On => "on",
+            };
+            let mut entries: Vec<String> = self
+                .operations
+                .iter()
+                .map(|&(operation, level)| format!("{}:{}", operation.word(), level_word(level)))
+                .collect();
+            if let Some(losses) = self.losses {
+                entries.push(format!("{LOSSES}:{}", level_word(losses)));
+            }
+            out.push(format!("--restrictions={}", entries.join(",")));
+        }
+        if let Some(dry_run) = &self.dry_run {
+            out.push(format!("--dry-run={dry_run}"));
+        }
+        if self.choose {
+            out.push("--choose".to_owned());
+        }
+        if let Some(wait) = self.wait {
+            out.push(format!("--wait={}", wait.as_secs()));
+        }
+        if let Some(max_spool) = self.max_spool {
+            out.push(format!("--max-spool={}", max_spool.get()));
+        }
+        if self.no_fallback {
+            out.push("--no-fallback".to_owned());
+        }
+        if self.raster {
+            out.push("--raster".to_owned());
+        }
+        if self.route != Route::Xps {
+            out.push(format!("--route={}", self.route.word()));
+        }
+        if self.json {
+            out.push("--report=json".to_owned());
+        }
+        if self.password_stdin {
+            out.push("--password-stdin".to_owned());
+        }
+    }
 }
 
 /// Why the command line is not a job.
@@ -158,6 +287,10 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Refusal> {
     let mut options = Options::default();
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
+        if argument == "--" {
+            options.files.extend(rest.cloned());
+            break;
+        }
         if !argument.starts_with("--") {
             options.files.push(argument.clone());
             continue;
@@ -332,6 +465,9 @@ fn consistent(options: Options) -> Result<Options, Refusal> {
     if options.raster && options.no_fallback {
         return Err(Refusal::Usage(RASTER_REFUSES_NOTHING.to_owned()));
     }
+    if options.route == Route::Gdi && !options.raster {
+        return Err(Refusal::Usage(GDI_IS_A_RASTER.to_owned()));
+    }
     if options.dry_run.is_some() && options.files.len() > 1 {
         return Err(Refusal::Usage(
             "--dry-run writes one package, so it takes one document".to_owned(),
@@ -407,8 +543,8 @@ fn flag(name: &str, inline: Option<&str>, options: &mut Options) -> Result<bool,
             );
         }
         (
-            "--jpeg-passthrough" | "--native-colour" | "--choose" | "--password-stdin"
-            | "--confined" | "--unconfined" | "--no-fallback" | "--raster",
+            "--jpeg-passthrough" | "--native-colour" | "--collate" | "--choose"
+            | "--password-stdin" | "--confined" | "--unconfined" | "--no-fallback" | "--raster",
             Some(_),
         ) => {
             return Err(Refusal::Usage(format!("{name} takes no value")));
@@ -732,5 +868,62 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn collate_takes_no_value_and_route_gdi_requires_raster() {
+        assert_eq!(
+            parse(&words("--collate=yes a.pdf")).err(),
+            Some(Refusal::Usage("--collate takes no value".to_owned()))
+        );
+        assert_eq!(
+            parse(&words("--route=gdi a.pdf")).err(),
+            Some(Refusal::Usage(GDI_IS_A_RASTER.to_owned()))
+        );
+    }
+
+    #[test]
+    fn end_of_options_and_worker_arguments_preserve_flag_shaped_values() {
+        let parsed = parse(&[
+            "--printer=--confined".to_owned(),
+            "--tray=--unconfined".to_owned(),
+            "--copies=3".to_owned(),
+            "--duplex=short".to_owned(),
+            "--pages=1-2,5".to_owned(),
+            "--paper=A4".to_owned(),
+            "--collate".to_owned(),
+            "--scale=fit".to_owned(),
+            "--n-up=2".to_owned(),
+            "--dpi=300".to_owned(),
+            "--jpeg-passthrough".to_owned(),
+            "--native-colour".to_owned(),
+            "--restrictions=print:warn,losses:ask".to_owned(),
+            "--dry-run=--confined.xps".to_owned(),
+            "--max-spool=1000000".to_owned(),
+            "--raster".to_owned(),
+            "--route=gdi".to_owned(),
+            "--report=json".to_owned(),
+            "--password-stdin".to_owned(),
+            "--".to_owned(),
+            "--unconfined.pdf".to_owned(),
+        ])
+        .expect("parses adversarial options");
+        assert_eq!(parsed.printer.as_deref(), Some("--confined"));
+        assert_eq!(
+            parsed.tray,
+            Some(TrayAsked::Queue("--unconfined".to_owned()))
+        );
+        assert_eq!(parsed.dry_run.as_deref(), Some("--confined.xps"));
+        assert_eq!(parsed.files, vec!["--unconfined.pdf".to_owned()]);
+
+        let forwarded = parsed.worker_arguments("--unconfined.pdf");
+        let reparsed = parse(&forwarded).expect("worker arguments round-trip");
+        assert_eq!(reparsed, parsed);
+
+        let choosing =
+            parse(&words("--choose --wait=45 -- --confined.pdf")).expect("parses choose options");
+        let reparsed = parse(&choosing.worker_arguments("--confined.pdf"))
+            .expect("choose worker arguments round-trip");
+        assert_eq!(reparsed, choosing);
     }
 }
