@@ -1,0 +1,62 @@
+[
+ {
+  "id": "3350-C01",
+  "kind": "data-loss",
+  "severity": "high",
+  "principle": "Principle 1, no silent loss; ISO 32000-2 §7.3.10, §7.5.5 Table 15, §12.5.2",
+  "summary": "In the whole copy of a file cut short, the person's new objects take numbers that the kept part of the file still refers to. Where the page's /Annots names the lost object with the annotation's number, the save writes the array over the annotation: the note is gone from the copy, nothing says so, and the unsaved mark comes off. Where another reference names it, the copy gives the producer's reference a meaning: a lost page in /Kids becomes the annotation, a lost piece of /Contents becomes the annotation's appearance and is drawn as page content, and a lost /AcroForm, which the save has just made anew for a text box, is overwritten by the text box itself.",
+  "code": "crates/pdf-model/src/view.rs:1423 (next_number), crates/pdf-syntax/src/xref.rs:375 (next_object_number), crates/pdf-model/src/view/writing.rs:1355-1380 (write_additions, the arm where /Annots is a reference), crates/pdf-model/src/view/writing.rs:1970-2037 (state_default_font, which puts a new form under the number the catalog names), crates/pdf-syntax/src/serialize/closure.rs:253 (an edit is asked before the source), crates/pdf-model/src/view/writing/found_pages.rs:44",
+  "source": "Read; not run. A file cut short has no trailer, so the table is rebuilt by scanning and states no /Size; the next number is the highest object found and one. Lost objects of a file numbered in order begin at exactly that number. Walked: 3 0 obj is the page with /Annots 4 0 R and the file ends; the annotation is 4 0; update.put(4, annotation); current_object(4) is that dictionary and no array, so entries is empty; put(4, [4 0 R]). Object 4 is reached, so nothing_left_out finds nothing missing. §7.3.10: a reference to an undefined object \"shall be treated as a reference to the null object\". Refutation tried: whether /Size of an earlier trailer covers it (it does in a linearised file and in one cut inside an update, and not otherwise); whether past_the_pages_found covers it (only a damaged page's own number); whether the fixtures would see it (each states /Size 20 or ends in a trailer); whether the update route meets it (it refuses a rebuilt table, and meets it only where a file with a sound table names a number past its own /Size).",
+  "failing_test": "crates/viewer-core/tests/fresh_copy.rs: a file of 1 catalog, 2 /Pages with /Kids [3 0 R 4 0 R], 3 the page with /Annots 4 0 R, and no more. Drag a free text on the page, take the offer, open the copy. Expected: one page (§7.7.3.3, the second kid is null) whose /Annots holds one FreeText dictionary (§12.5.2: \"an array of annotation dictionaries\"). A second case with /Contents naming the appearance's number: the page's content draws nothing the file did not state.",
+  "change": "Number new objects past every number the file refers to, not only past those it defines: for a rebuilt table, take the highest number any kept object or damaged header names. Or give each reference the source does not define the null it means before the edits are placed. Beside it, write_additions should not take an object of the update that is no array for an empty /Annots.",
+  "fix_group": "G1-numbers-of-a-copy: crates/pdf-syntax/src/xref.rs, crates/pdf-model/src/view.rs, crates/pdf-model/src/view/writing.rs, crates/viewer-core/tests/fresh_copy.rs"
+ },
+ {
+  "id": "3350-C02",
+  "kind": "refusal",
+  "severity": "medium",
+  "principle": "Principle 1; ISO 32000-2 §12.8.2.3; ADRs 4236, 10327",
+  "summary": "A file whose usage rights signature does not grant the edit, and whose table was rebuilt, can no longer be saved at all. The save takes /UR3 out of the indirect /Perms object, the copy then drops /Perms from the catalog, nothing reaches the changed object, and the new check refuses the copy for \"the change to object N 0\". The update is refused already. Before 3349 the copy was written.",
+  "code": "crates/pdf-model/src/view/writing.rs:2536 (withdrawn_usage_rights), crates/pdf-syntax/src/write.rs:1051 (fresh_copy extends the edits with Unsigning's objects), crates/pdf-syntax/src/serialize/closure.rs (nothing_left_out)",
+  "source": "Read; not run. Needs /Perms as an indirect object, which is how producers commonly write it. Refutation tried: whether freed or null replacements are excepted (this one is a dictionary); whether another object names /Perms (Table 29 gives it to the catalog alone); whether a direct /Perms meets it (no, the catalog itself is replaced). A file encrypted without an /ID takes the same route.",
+  "failing_test": "crates/viewer-core/tests/fresh_copy.rs: plain() with /Perms 6 0 R, 6 holding /UR3 to a signature whose /Reference has /TransformParams << /P true /Form [/FillIn] >>, the table spelled wrong. Drag a free text, take the offer. Expected: a copy with the annotation and with no /Perms (§12.8.2.3: such a processor \"should remove that signature\").",
+  "change": "Leave out of the check what the unsigning itself cut off, or do not withdraw rights in a save that will write a copy.",
+  "fix_group": "G1-numbers-of-a-copy: crates/pdf-model/src/view/writing.rs, crates/pdf-syntax/src/write.rs, crates/viewer-core/tests/fresh_copy.rs"
+ },
+ {
+  "id": "3350-C03",
+  "kind": "false-report",
+  "severity": "low",
+  "principle": "Principle 1; ADR 10328",
+  "summary": "An update to a page read only in part, whose readable entries give /Annots as a reference, writes the array and not the page, and says that the page was written as the entries that could be read. The saved file keeps the damaged page.",
+  "code": "crates/pdf-model/src/view/writing.rs:1355-1380 (write_additions)",
+  "source": "Read; not run. ADR 10328 says that the save writes the page. Refutation tried: whether a later step writes it (none does unless another edit touches the page). A copy, whose pages are rooted first, is not affected.",
+  "failing_test": "The update half of an_annotation_on_a_page_read_in_part_is_saved in crates/viewer-core/tests/fresh_copy.rs, with /Annots 4 0 R ahead of the damage. Expected: object 3 of the saved file parses and states what was read of it.",
+  "change": "Put the page in that arm too where it was read in part.",
+  "fix_group": "G1-numbers-of-a-copy: crates/pdf-model/src/view/writing.rs"
+ },
+ {
+  "id": "3350-C04",
+  "kind": "silent-loss",
+  "severity": "medium",
+  "principle": "Principle 1, no silent error swallowing; ADR 10227",
+  "summary": "On a page an import made from one of the document's own templates, a note, a text box, a markup or an attached file is dropped and nothing says so. The page is shown, numbered and can be drawn on, but has no object of its own until the save, so the edit resolves to nothing and the command returns with no event. The text a person typed into a note is lost with it. A markup over a selection that crosses such a page and an ordinary one is dropped on both. An annotation of an FDF file for such a page is refused with a false sentence: it names a page \"which this document has not got\".",
+  "code": "crates/viewer-core/src/open/edits.rs:116, 163, 174 and 224 (page.id?), crates/viewer-core/src/viewer/editing.rs:474-476 (resolve answers None and the function returns), crates/pdf-model/src/view/markup.rs:255-264",
+  "source": "Read; not run. Refutation tried: whether an earlier step speaks (changes_nothing has no arm for it, mapped speaks only of points off the pages or on two); whether a host does (none looks at the answer of these edits; viewer-host's kept_edits.rs records the act as sent); whether the doc comment of resolve decides it (it says that adding nothing is better than an empty annotation, and not that nobody is told). A page a second file brought has an object and takes every one of these. ADR 10227 names the missing identity for the tab order and the focus, and not for this.",
+  "failing_test": "crates/viewer-core/tests/named_pages_and_threads.rs: a one-page document with a named template, an FDF whose /Pages names it with no /F; import it, turn to page 2, send Edit::Note { at, text }. Expected: a Reported sentence that no note was added and why, or the note. A second case: select across pages 1 and 2, send Edit::Markup; expected: page 1's mark is added and the sentence names page 2. A third: an FDF annotation with /Page 1 is refused for the true reason.",
+  "change": "Answer in changes_nothing for a point or a drag on a page with no object, name the pages a markup left out and keep the others, and give the FDF refusal its own sentence. Giving such a page an object when it is added would remove the case, and is the larger change.",
+  "fix_group": "G2-edits-on-an-added-page: crates/viewer-core/src/open/edits.rs, crates/viewer-core/src/viewer/editing.rs, crates/pdf-model/src/view/markup.rs, crates/viewer-core/tests/named_pages_and_threads.rs"
+ },
+ {
+  "id": "3350-C05",
+  "kind": "wrong-output",
+  "severity": "medium",
+  "principle": "Principle 1; ISO 32000-2 §7.3.10; the cause of 3350-C01 in the archive verb",
+  "summary": "The converter numbers the objects it adds in the source's numbering, from the same next number, and its walk asks its own additions before the source. In a file cut short whose catalog and page tree still read, a producer's reference to a lost object therefore names an object this program made: a profile, a font program, an appearance. A name in /Resources, a part of /Contents or an entry of a page that meant null then means that object in the archive.",
+  "code": "crates/pdf-archive-convert/src/prepare.rs:4735-4756 (Spare::of and take: a number the document resolves to null is free), crates/pdf-archive-convert/src/rewrite.rs:3181-3194 (enter), :3328-3332 (renumber)",
+  "source": "Read; not run. Spare::take accepts a number because the document resolves it to null, which is what a lost object the file still names does. Refutation tried: whether such a source is rebuilt first, which would write the nulls out (rebuild_a_declined_structure asks only for a catalog, a page tree node with children and a page, and a file cut in its later objects has all three); whether the walk tells a producer's reference from its own (it does not). What the reader sees depends on which object comes first: some cases the check of the output will refuse, as a profile read as page content, and there a file that could be archived is not. That part was not followed to its end.",
+  "failing_test": "crates/pdf-archive-convert/tests/archive.rs: a file with no trailer, objects 1 to 4 a catalog, a tree, a page and its content, the page's /Resources naming an /XObject 5 0 R the file does not hold and its content painting it; convert it so that an output intent is added. Expected: the entry is absent or null in the archive (§7.3.10), and no object the conversion made is named by the page's /XObject.",
+  "change": "The same change as for 3350-C01: number past every object the source refers to. Mended in next_object_number, it holds for this verb too.",
+  "fix_group": "G1-numbers-of-a-copy: crates/pdf-syntax/src/xref.rs, crates/pdf-archive-convert/src/prepare.rs"
+ }
+]
