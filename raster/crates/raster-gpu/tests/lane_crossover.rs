@@ -255,6 +255,7 @@ fn table(sharing: Sharing, atlas: u64) {
 }
 
 /// The four tables ADR 0028's criterion was read off.
+// not a gate: it prints four tables a person reads and asserts nothing (ADR 0028).
 #[test]
 #[ignore = "a wall clock is a measurement here, not a gate; see the module comment"]
 fn lane_crossover_table() {

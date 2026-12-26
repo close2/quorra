@@ -9,9 +9,6 @@
 //! test exists to keep it honest in both directions: it is *not* a validity verdict, and a
 //! document whose range covers everything is not thereby verified.
 
-// not a gate: its two ignored tests read the SafeDocs crawl under corpus-cache, which is
-// machine-local and no checkout fetches; a machine that holds it runs them with --run-ignored.
-
 use std::path::{Path, PathBuf};
 
 use pdf_signature::revision::{Comparison, Judgement};

@@ -5,8 +5,8 @@
 //!
 //! 1. **Throughput, with a floor.** `render` of pages 1–200 at 150 dpi to PNG **through the
 //!    program the build produced** (`CARGO_BIN_EXE_quorra-transform`, so a stale binary in another
-//!    directory cannot be what is measured — trap 16), timed by the wall clock and held above
-//!    [`PAGES_PER_SECOND_FLOOR`]. The number measured is printed, because a floor is only a
+//!    directory cannot be what is measured — trap 16), timed by the wall clock and, where
+//!    [`CLOCKS`] asks for it, held above [`PAGES_PER_SECOND_FLOOR`]. The number measured is printed, because a floor is only a
 //!    floor: the baseline is in ADR 0801 and the
 //!    module comment of `src/render.rs`, not here (`CLAUDE.md`'s "a fact that can be counted is
 //!    not written down").
@@ -59,6 +59,10 @@ const PAGE_COUNT: f64 = 200.0;
 /// (trap 16's second rule).
 const PAGES_PER_SECOND_FLOOR: f64 = 40.0;
 
+/// The variable that asks for the pages a second. Beside other work the machine decides them, so a
+/// merge leaves them out and `tools/daily-clocks.sh` takes them on a quiet one (ADRs 9366, 10316).
+const CLOCKS: &str = "PDFVIEWER_TRANSFORM_CLOCKS";
+
 /// The page held to the oracle, counted from 1: a page with text in several fonts and a
 /// figure, which is what the shared font cache and the rasteriser both touch.
 const ORACLE_PAGE: usize = 100;
@@ -89,13 +93,14 @@ fn the_transform_gate() {
     let path = support::committed("ISO_32000-2_sponsored_EC3.pdf");
     let bytes = std::fs::read(&path).expect("the specification's own PDF is committed");
     let dir = scratch();
-    throughput(&path, &dir);
+    let pages_per_second = throughput(&path, &dir);
     pixels(&bytes, &dir);
     inventories(&bytes);
+    judge(pages_per_second);
 }
 
-/// 1. Throughput, through the program, against the floor.
-fn throughput(path: &Path, dir: &Path) {
+/// 1. Throughput, through the program: the pages a second, and the pages left in `dir`.
+fn throughput(path: &Path, dir: &Path) -> f64 {
     let started = Instant::now();
     let output = Command::new(env!("CARGO_BIN_EXE_quorra-transform"))
         .args([
@@ -122,8 +127,25 @@ fn throughput(path: &Path, dir: &Path) {
         took.as_secs_f64(),
         rayon::current_num_threads()
     );
+    pages_per_second
+}
+
+/// Holds the pages a second to the floor, where the run was asked for its clock.
+fn judge(pages_per_second: f64) {
+    if std::env::var_os(CLOCKS).is_none() {
+        println!(
+            "NO CLOCK ROW JUDGED: {CLOCKS} is not set, so the pages a second are printed alone"
+        );
+        return;
+    }
+    let held = pages_per_second >= PAGES_PER_SECOND_FLOOR;
+    println!(
+        "clock row: | transform_gate | pages a second | {pages_per_second:.1} | {PAGES_PER_SECOND_FLOOR} or more | {} |",
+        if held { "inside" } else { "OUTSIDE" }
+    );
+    println!("clock rows printed: 1");
     assert!(
-        pages_per_second >= PAGES_PER_SECOND_FLOOR,
+        held,
         "render fell to {pages_per_second:.1} pages/s, under the floor of {PAGES_PER_SECOND_FLOOR}"
     );
 }

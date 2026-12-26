@@ -128,7 +128,8 @@ const WHOLE_FIGURES: Figures = Figures {
     population: "the census population",
     threw: 9_315,
     unparsed: 8,
-    runs: 21_166,
+    // Two documents re-enter a value longer than their `/MaxLen` and change nothing (ADR 10315).
+    runs: 21_164,
 };
 
 /// The figures over the documents Tier 0's held file names, which
@@ -137,7 +138,8 @@ const HELD_ONLY_FIGURES: Figures = Figures {
     population: "the held documents",
     threw: 9_315,
     unparsed: 8,
-    runs: 21_166,
+    // Two documents re-enter a value longer than their `/MaxLen` and change nothing (ADR 10315).
+    runs: 21_164,
 };
 
 /// Most runs that may finish having been refused a call: none, since a write to `this.pageNum` —

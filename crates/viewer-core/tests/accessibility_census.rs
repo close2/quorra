@@ -341,6 +341,10 @@ struct Census {
     /// by Table 226's `/TU` or its §12.7.4.2 name, in §12.5.1's tab order.
     untagged_with_widgets: usize,
     untagged_widgets: usize,
+    /// ADR 10055's capability: the links and notes an untagged page publishes beside its widgets,
+    /// and those a tagged page publishes because no element names them.
+    untagged_others: usize,
+    tagged_unreached_others: usize,
     /// Tagged pages publishing at least one widget no element names, and how many in all.
     ///
     /// ADR 1381's capability: Table 368's `Form` element per widget binds the producer, and a
@@ -363,6 +367,8 @@ struct Census {
     /// page as anything but untagged, a tagged document's as untagged, or a list that disagrees
     /// with the answer beside it (ADR 1393's decision, broken).
     mistagged: Vec<(String, String)>,
+    /// A page the page tree counts and the file does not have.
+    no_page: Vec<String>,
     /// Pages of a tagged document answered before they were read, which the sweep turns to and
     /// so should not see: printed, because the class would mean the census measured nothing there.
     unread: Vec<(String, String)>,
@@ -455,6 +461,14 @@ impl Census {
         self.unreached_drawn = self.unreached_drawn.saturating_add(from.unreached_drawn);
     }
 
+    /// [`Self::absorb`]'s share for the links and notes no element names (ADR 10055).
+    fn absorb_others(&mut self, from: &Self) {
+        self.untagged_others = self.untagged_others.saturating_add(from.untagged_others);
+        self.tagged_unreached_others = self
+            .tagged_unreached_others
+            .saturating_add(from.tagged_unreached_others);
+    }
+
     /// A page's text in drawing order, counted, and checked for the two ways it could be wrong:
     /// text on a page the document's structure reaches, which would put a second order beside the
     /// author's, and a line whose characters and text disagree (ADRs 3993 and 4464).
@@ -510,6 +524,7 @@ impl Census {
     /// Folds one document's census into the population's.
     fn absorb(&mut self, from: Self) {
         self.absorb_drawn(&from);
+        self.absorb_others(&from);
         self.documents = self.documents.saturating_add(from.documents);
         self.refused_open.extend(from.refused_open);
         self.with_structure = self.with_structure.saturating_add(from.with_structure);
@@ -580,6 +595,7 @@ impl Census {
         self.unreached_pages = self.unreached_pages.saturating_add(from.unreached_pages);
         self.unreached_marked = self.unreached_marked.saturating_add(from.unreached_marked);
         self.mistagged.extend(from.mistagged);
+        self.no_page.extend(from.no_page);
         self.unread.extend(from.unread);
         self.forms = self.forms.saturating_add(from.forms);
         self.forms_unnamed.extend(from.forms_unnamed);
@@ -609,7 +625,22 @@ impl Census {
     }
 
     /// Classifies one page's `viewer_core::Tagging` against the file and the list beside it.
-    fn tagging(&mut self, taggings: &[Tagging], structured: bool, empty: bool, where_: &str) {
+    ///
+    /// `exists` is whether the file has the page at all, read beside the boundary: a page the file
+    /// does not have is answered with no entry, which is the one answer that claims nothing of it.
+    fn tagging(
+        &mut self,
+        taggings: &[Tagging],
+        (exists, structured): (bool, bool),
+        empty: bool,
+        where_: &str,
+    ) {
+        if !exists {
+            self.no_page.push(where_.to_owned());
+            if taggings.is_empty() {
+                return;
+            }
+        }
         let [tagging] = taggings else {
             self.mistagged.push((
                 where_.to_owned(),
@@ -1194,9 +1225,21 @@ fn sweep(
                     (nodes, widgets)
                 },
             );
-        let widgets = published.len();
+        let widgets = published.iter().filter(|node| node.role == "Form").count();
+        let others = published.len().saturating_sub(widgets);
+        let beside = if tree.is_some() {
+            &mut census.tagged_unreached_others
+        } else {
+            &mut census.untagged_others
+        };
+        *beside = beside.saturating_add(others);
         let where_ = format!("{name} p{}", index.saturating_add(1));
-        census.tagging(&taggings, tree.is_some(), nodes.is_empty(), &where_);
+        census.tagging(
+            &taggings,
+            (pages.get(index).is_some(), tree.is_some()),
+            nodes.is_empty(),
+            &where_,
+        );
         census.named_forms(&nodes, &published, &where_);
         census.titles(&nodes);
         census.drawn(&drawn, tree.is_some(), !nodes.is_empty(), &where_);
@@ -1663,6 +1706,19 @@ const REFUSED_OPEN: [&str; 1] = [
     "PDFBOX-4352-0.pdf",
 ];
 
+/// Every document whose first page the standard defines to be missing, so that nothing of it is on
+/// the screen and a screen reader is answered no page.
+///
+/// `issue15716.pdf` states `/Size 8` and its one page is object 10. ISO 32000-2 §7.5.5, Table 15:
+///
+/// > Any object in a cross-reference section whose number is greater than this value shall be
+/// > ignored and defined to be missing by a PDF reader.
+///
+/// The root's `/Kids` therefore names §7.3.10's null object, and `pdf-model`'s corpus gate names the
+/// document for the same reason (ADR 5933, `doc/questions/A2196`). Held in both directions: a page
+/// that goes missing from another document, and an answer for this one, each fail by name.
+const NO_PAGE: [&str; 1] = ["issue15716.pdf p1"];
+
 /// The instrument. Ignored: minutes over every document this project holds, every page of the
 /// tagged ones — run it deliberately, under the gates profile or in release.
 #[test]
@@ -1742,6 +1798,10 @@ fn what_a_screen_reader_is_told_about_every_document() {
         "a widget was published both as an element and in the list: {:?}",
         census.widgets_twice
     );
+    assert_eq!(
+        census.no_page, NO_PAGE,
+        "the pages the page tree counts and Table 15's /Size defines to be missing (ADR 5933)"
+    );
     // ADR 1393's decision, asserted rather than counted: an empty list is three sentences, and a
     // tagged document's page answered as untagged would say the false one.
     assert!(
@@ -1784,6 +1844,21 @@ fn what_a_screen_reader_is_told_about_every_document() {
         &tracked_census,
         files.iter().filter(|path| tracked(path)).count(),
         &specifications,
+    );
+}
+
+/// The floors under the links and notes published beside a page's widgets, over the pages
+/// `population` names.
+fn links_and_notes_floors(census: &Census, population: &str, untagged: usize, tagged: usize) {
+    gate_ratchet::floor(
+        &format!("links and notes published on untagged pages{population}"),
+        census.untagged_others,
+        untagged,
+    );
+    gate_ratchet::floor(
+        &format!("links and notes no element names, published on tagged pages{population}"),
+        census.tagged_unreached_others,
+        tagged,
     );
 }
 
@@ -1832,13 +1907,13 @@ fn whole_population_floors(census: &Census, specifications: &[String]) {
             census.answered_pages,
             3724,
         );
-        gate_ratchet::floor("elements reached, whole population", census.nodes, 382_993);
+        gate_ratchet::floor("elements reached, whole population", census.nodes, 383_002);
         gate_ratchet::floor(
             "§14.9.3's /Alt carried, whole population",
             census.substituted,
             688,
         );
-        gate_ratchet::floor("elements placed, whole population", census.placed, 19_524);
+        gate_ratchet::floor("elements placed, whole population", census.placed, 19_533);
         // ADR 2334: the same two elements of `issue17147.pdf`, counted here in the whole population.
         gate_ratchet::floor(
             "elements placed by their own marks, whole population",
@@ -1859,11 +1934,11 @@ fn whole_population_floors(census: &Census, specifications: &[String]) {
             census.header_associations,
             41_254,
         );
-        gate_ratchet::floor("§12.7.5's controls, whole population", census.controls, 272);
+        gate_ratchet::floor("§12.7.5's controls, whole population", census.controls, 281);
         gate_ratchet::floor(
             "elements that are annotations, whole population",
             census.annotations,
-            18_511,
+            18_520,
         );
         // ADR 1490: the readback's word gaps measured in text space, A/B on one build, gave 269
         // more elements a line of their own text, 260 more lines and 5 more characters. ADR 1515:
@@ -1880,7 +1955,9 @@ fn whole_population_floors(census: &Census, specifications: &[String]) {
         // `Well-Tagged-PDF-WTPDF-1.0.pdf`, which states the entry 1 101 times, most of them a single
         // space, reads 56 fewer lines and 92 fewer characters. A/B'd per document against 7471eeff;
         // no other document's characters moved.
-        gate_ratchet::floor("lines, whole population", census.lines, 348_214);
+        // 348 214 → 343 504 with ADR 9764, the same characters: 3 335 of them are the turned table
+        // headings of `ITU-T-H.264-202606.pdf`, which were a line a letter.
+        gate_ratchet::floor("lines, whole population", census.lines, 343_504);
         // ADR 2086: a code whose span is the span of the line's last character is that character,
         // so §14.9.4's replacement is spoken once rather than once per code it covers — 126 fewer
         // characters over the population, the same lines and elements. ADR 2976, above: 92 fewer.
@@ -1904,10 +1981,11 @@ fn whole_population_floors(census: &Census, specifications: &[String]) {
         );
         // ADR 3993's count, new with it: the untagged pages whose text crosses in drawing order.
         // The rest of the 902 draw no text a caret could stand on.
+        // 598 → 597 with ADR 7149: all the text of `issue11144_reduced.pdf` stands on a layer that is off.
         gate_ratchet::floor(
             "untagged pages publishing their text in drawing order, whole population",
             census.untagged_drawn,
-            598,
+            597,
         );
         // ADR 1369's two counts, new with it, over the whole population.
         gate_ratchet::floor(
@@ -1932,6 +2010,8 @@ fn whole_population_floors(census: &Census, specifications: &[String]) {
             census.tagged_unreached_widgets,
             123,
         );
+        // ADR 10055's two counts, over the whole population.
+        links_and_notes_floors(census, ", whole population", 402, 6400);
         // ADR 1393's two counts, new with it, over the whole population.
         gate_ratchet::floor(
             "tagged pages whose structure reaches none of their content, whole population",
@@ -2132,6 +2212,8 @@ fn widget_floors(tracked_census: &Census) {
         tracked_census.tagged_unreached_widgets,
         85,
     );
+    // ADR 10055's two counts, over the same pages.
+    links_and_notes_floors(tracked_census, "", 401, 4160);
     // ADR 1393's two counts, new with it: a tagged document's page its structure reaches nothing
     // on says so instead of calling the document untagged. No existing floor moved: the honest
     // untagged count reads documents with no `/StructTreeRoot`, which this does not touch.
@@ -2147,7 +2229,7 @@ fn widget_floors(tracked_census: &Census) {
     );
     // ADR 1394's population: every one of these is named now, and every one crossed with an empty
     // name before it (272 of 272), which `forms_unnamed` holds at zero.
-    gate_ratchet::floor("Form elements naming a widget", tracked_census.forms, 272);
+    gate_ratchet::floor("Form elements naming a widget", tracked_census.forms, 281);
     // ADR 1405's population, new with that decision: every one of these crossed with an empty name
     // before it, because `/T` was read for a `Form` alone. Measured as 5 `Part`, 10 `TOCI`, 2 `TOC`
     // and 3 `Formula`; no corpus `Sect` states a title over no text of its own, so the region it
@@ -2158,7 +2240,7 @@ fn widget_floors(tracked_census: &Census) {
     // crossed with no value before it, so a screen reader was told the field was empty.
     // Measured at 545, 80 of them holding characters: most fields of the population are empty.
     // 545 → 548 with ADR 1653: the fields of a root `/AcroForm /Fields` omits are published too.
-    gate_ratchet::floor("fields with a value published", tracked_census.valued, 548);
+    gate_ratchet::floor("fields with a value published", tracked_census.valued, 557);
     // ADR 1501's population, new with that decision: a character of a field's value with the box
     // §12.7.4.3's layout gave its glyph, which is what AT-SPI's `GetCharacterExtents` answers with.
     // Every one crossed with no place before it. Measured at 1571. The node carries the value as
@@ -2254,9 +2336,9 @@ fn ratchet(
     // `/Annots` does not list, is not counted: it is placeless because `annotation_rectangles`
     // holds the page's annotations and not that one, and outside the page's subtree because
     // §14.7.5.4's parent tree is read (ADR 1151).
-    gate_ratchet::floor("elements reached", tracked_census.nodes, 4059);
+    gate_ratchet::floor("elements reached", tracked_census.nodes, 4068);
     gate_ratchet::floor("§14.9.3's /Alt carried", tracked_census.substituted, 21);
-    gate_ratchet::floor("elements placed", tracked_census.placed, 437);
+    gate_ratchet::floor("elements placed", tracked_census.placed, 446);
     // ADR 2334: two elements whose only marks were glyph contours at a single point, which draw
     // nothing on any rasteriser, stopped being placed by them when ADR 2330 made such a glyph the
     // blank glyph; a mark that draws nothing is not a content rectangle (§14.8.3.3).
@@ -2271,11 +2353,11 @@ fn ratchet(
         tracked_census.header_associations,
         72,
     );
-    gate_ratchet::floor("§12.7.5's controls", tracked_census.controls, 272);
+    gate_ratchet::floor("§12.7.5's controls", tracked_census.controls, 281);
     gate_ratchet::floor(
         "elements that are annotations",
         tracked_census.annotations,
-        415,
+        424,
     );
     // ADR 1515: a code inside §14.9.4's replacement reads back as the whole replacement, A/B'd on
     // one build — two more elements a line of their own text, one more line, three characters.
@@ -2284,7 +2366,10 @@ fn ratchet(
     // holding content from both sides of a child is two lines in the tree — 19 more lines, the
     // same characters, A/B'd per document against 7471eeff (`bug1997343.pdf` 15, `bug2009627.pdf`,
     // `bug1937438_from_word.pdf` 1 each, `bug1937438_af_from_latex.pdf` 2).
-    gate_ratchet::floor("lines", tracked_census.lines, 2502);
+    // 2502 → 2326 with ADR 9764: a line runs in any direction, so text turned on the page is a line
+    // and no longer one line a character: 112 of the 176 are `issue14497.pdf`'s and 53
+    // `pr20043.pdf`'s. The same characters and the same elements.
+    gate_ratchet::floor("lines", tracked_census.lines, 2326);
     gate_ratchet::floor("characters", tracked_census.characters, 31_436);
     // §7.6.6's `/AuthEvent` is read against Table 25, whose next sentence is "if authorization
     // fails, the event shall fail". `encrypted-attachment.pdf` states no `/AuthEvent`, so Table

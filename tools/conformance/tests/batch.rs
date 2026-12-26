@@ -1126,6 +1126,11 @@ fn every_gate_line_runs_at_least_one_test_of_the_file_it_names() {
         };
         let text = std::fs::read_to_string(&path).expect("a test file is readable");
         let (ignored_tests, run_tests) = test_shape(&text);
+        // A suite keeps its tests in modules of its own, so its root file shows none of them;
+        // `ignored_tests.rs` follows the modules and asks the same of every such line.
+        if *ignored && ignored_tests == 0 && text.lines().any(|line| line.starts_with("mod ")) {
+            continue;
+        }
         let selected = if *ignored { ignored_tests } else { run_tests };
         if selected == 0 {
             wrong.push(format!(

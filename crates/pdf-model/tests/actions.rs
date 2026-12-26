@@ -504,9 +504,10 @@ fn an_embedded_go_to_opens_the_document_inside_this_one() {
 
     // Every embedded go-to in the document, found the way a link would find one.
     let mut actions: Vec<EmbeddedGoTo> = Vec::new();
-    let count = u32::try_from(document.xref().len()).unwrap_or(u32::MAX);
-    for number in 1..=count {
-        let object = document.get(ObjectId::new(number, 0));
+    // The numbers the table holds, each at its own generation (§7.3.10, ADR 10313).
+    let numbers: Vec<u32> = document.xref().object_numbers().collect();
+    for number in numbers {
+        let object = document.get(document.defined_id(number));
         let Some(dict) = object.as_dict() else {
             continue;
         };
@@ -606,9 +607,10 @@ fn the_corpus_states_these_page_scoped_triggers() {
             continue;
         };
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let count = u32::try_from(document.xref().len()).unwrap_or(u32::MAX);
-        for number in 1..=count {
-            let object = document.get(ObjectId::new(number, 0));
+        // The numbers the table holds, each at its own generation (§7.3.10, ADR 10313).
+        let numbers: Vec<u32> = document.xref().object_numbers().collect();
+        for number in numbers {
+            let object = document.get(document.defined_id(number));
             let Some(dict) = object.as_dict() else {
                 continue;
             };

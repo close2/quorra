@@ -128,10 +128,14 @@ its `tools/state.sh --round <session> <section>` runs it: under the wrapper, in 
 declares, with the sandbox worker it spawns built for its own profile as the wrapper's `--build`
 inside the hold — Cargo does not build another package's binary for a test (trap 10), and a build
 before the lock is as old as the moment the walk stopped queueing (trap 109, ADR 1710). The block's
-first line is that shape; the lines after it are what goes after its `--`. At the merge,
-`tools/batch.sh gates` runs every line of this block and of tier 3 but the three windows' launches
-below, after building the programs a
-gate spawns from another package. **`launch_path` and `turn_path` are two of them, and the merge
+first line is that shape; the lines after it are what goes after its `--`. **At the merge one
+command runs what is owed: `tools/batch.sh gates --train`.** It reads what changed since each walk was
+last green on this machine, runs the walks that can see it, says of each other one why it is left
+out, and ends 0 only when nothing is owed (ADR 10310); `--list` prints that plan and runs nothing.
+Its list is `gates()` in `tools/batch.sh`, which holds more than these two blocks do, and a test
+fails for an ignored test that stands in no list (ADR 10312). `gates --merge` runs every line of it
+whatever changed, but the three windows' launches
+below. Both build the programs a gate spawns from another package first. **`launch_path` and `turn_path` are two of them, and the merge
 runs their counted half and takes no clock** (ADR 9366, ADR 9415): without `PDFVIEWER_LAUNCH_CLOCKS`
 and `PDFVIEWER_TURN_CLOCKS` the walks skip every clock measurement and judge the instructions, the
 bytes and read calls, the counted MiB and the command-count witnesses, at any load. A turn page's
@@ -140,7 +144,7 @@ interpretation is counted in instructions as well (ADR 9609).
 merge does not run them, and its log says that it judged no clock row** (ADR 9782); a run of one on a
 busy machine ends `NOT JUDGED`, a failure and not a pass.
 `tools/batch.sh gates --merge --clocks` asks for the clocks too, on a machine drained for it.
-**The clock rows are `tools/daily-clocks.sh`'s, of all five walks**: once a day, on `main`, after the orchestrator has
+**The clock rows are `tools/daily-clocks.sh`'s, of all six walks**: once a day, on `main`, after the orchestrator has
 drained the lanes, on the processors no other account's cpuset reaches (ADR 9805), one walk at a time, into a dated record under `doc/checks/clock-runs/`; a red row
 is bisected within the day's merges, which the script prints. It is judged by the bands of those processors, which are taken
 from its own runs with `tools/bands.sh retake --days` and never the whole machine's; until three days
@@ -159,7 +163,7 @@ cargo test  --profile gates -p pdf-script --features engine --test script_corpus
 cargo test  --profile gates -p pdf-model      --test dates           -- --ignored --nocapture
 cargo test  --profile gates -p pdf-model      --test xmp             -- --ignored --nocapture
 cargo test  --profile gates -p pdf-model      --test jpeg2000        -- --nocapture
-cargo test  --profile gates -p quorra-transform --test gate            -- --ignored --nocapture   # RFC 0002 section 12's floor
+cargo test  --profile gates -p quorra-transform --test gate            -- --ignored --nocapture   # RFC 0002 section 12's pages and inventories; its floor is a clock, judged with PDFVIEWER_TRANSFORM_CLOCKS=1 (ADR 10316)
 cargo test  --profile gates -p pdf-syntax     --test on_disk         -- --ignored --nocapture   # every corpus document read from disk and from memory, object for object (ADR 0809)
 cargo test  --release       -p viewer-ui      --test launch_path    -- --ignored --nocapture   # principle 2's numbers, the counted half (tools/daily-clocks.sh and doc/verify.md run the clocks, with PDFVIEWER_LAUNCH_CLOCKS=1); `--release` on purpose, see below; a `--clock`, whose script stage's worker is a second `--build` beside the sandbox's (ADR 1620; doc/checks/launch-path.toml spells both)
 cargo test  --release       -p viewer-qt      --test launch_path    -- --ignored --nocapture   # the Qt window's launch on both lanes, banded in doc/checks/toolkit-launch.toml (ADR 2125); tools/daily-clocks.sh judges it, and the merge only under --clocks (ADR 9782)
@@ -170,8 +174,10 @@ tools/batch.sh raster-examples   # ci.yml's fourteen raster examples, each with 
 ```
 
 **Tier 3 — the merge, on `main`, and every line of it.** These are the corpus-scale walks. An
-ordinary round does not run them; the round that merges a worktree into `main` runs all of them,
-and so does every fifth round (rule 4) and any round whose own subject *is* one of these walks —
+ordinary round does not run them; the round that merges a worktree into `main` runs those of them
+its tree owes, with `tools/batch.sh gates --train`. The two whole `script_corpus` walks are the
+exception: a merge runs their held form, and `tools/batch.sh gates --week` runs them whole once a week
+(ADR 10311). All of them are run by every fifth round (rule 4) and any round whose own subject *is* one of these walks —
 a change to `pdf-transform`'s writers, to `pdf-archive`'s validator or to `pdf-vfs` is a change to
 what these lines assert, and the map says so. Each line runs as tier 2's do, its section's lane and
 its worker's `--build` inside the hold.

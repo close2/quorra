@@ -109,24 +109,21 @@ fn the_pack_answers_a_collections_font_as_the_named_loss_machine_face() {
     let pack = CjkPack::new(Arc::new(Directory(Some(directory.into()))));
     let source = a_japanese_font_not_embedded();
 
-    // `as-shown`'s yardstick: the window drew another face, so the loss is not admitted. Where
-    // the window drew a face of this machine's, that face goes in ahead of the pack instead
-    // (`doc/adr/2807`, `machine_cid.rs`), so the stop is asked only of a machine without one.
+    // A face of this machine's would go in ahead of the pack (`doc/adr/10018`, `machine_cid.rs`).
+    super::no_face_of_this_machine();
+    // `as-shown`'s yardstick: the window drew another face, so the loss is not admitted.
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.cjk_pack = Some(pack.clone());
-    if !super::machine_cid::drawn_from_a_machine_face(&source) {
-        let (report, output) = convert_with_plan(&source, &plan);
-        assert!(
-            output.is_none(),
-            "the loss nobody authorised stops the conversion"
-        );
-        let Decision::Unauthorised { losses, .. } =
-            decision(&report, "fonts/font-programs-embedded")
-        else {
-            panic!("the pack's face is a loss to authorise, not a refusal");
-        };
-        assert!(losses.iter().any(|loss| loss == Loss::MachineFace));
-    }
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert!(
+        output.is_none(),
+        "the loss nobody authorised stops the conversion"
+    );
+    let Decision::Unauthorised { losses, .. } = decision(&report, "fonts/font-programs-embedded")
+    else {
+        panic!("the pack's face is a loss to authorise, not a refusal");
+    };
+    assert!(losses.iter().any(|loss| loss == Loss::MachineFace));
 
     // `at-least-a-scan`'s: the loss is discarded, and the font is given the pack's program.
     let mut authorised = Authorisations::default();

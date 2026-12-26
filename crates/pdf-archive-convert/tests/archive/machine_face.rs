@@ -175,9 +175,9 @@ fn where_the_profile_authorises_the_loss_the_machines_face_still_goes_in() {
 /// 19005-4 section 6.2.10.4.1 are met by the embedding; section 6.2.11.5 by the advance, which the
 /// scale does not touch, so the file's width stands. The expected outline is the window's: each
 /// x times the scale, within one unit of the face's 1000-unit em (a point's rounding to the
-/// integer a charstring states, ADR 2769's unit), each y the same. The plant: authorising the
-/// loss embeds the face unmodified (ADR 2770), whose `A` is wider than the window's by more than
-/// the unit.
+/// integer a charstring states, ADR 2769's unit), each y the same. A profile that
+/// accepts the loss gets the same face with the same fitting (ADR 10018). The plant: the face's own
+/// `A`, at its own width, is wider than the window's by more than the unit.
 #[test]
 #[ignore = "needs NimbusSans-Regular (fonts-urw-base35), a CFF face CI does not install; run with \
             --run-ignored where it is installed"]
@@ -220,27 +220,22 @@ fn a_machines_cff_face_fitted_horizontally_is_embedded_with_its_fitting() {
                 "{subtype} {target}: the output does not draw the window's A"
             );
         }
-        let unfitted = Authorisations {
+        let accepting = Authorisations {
             substitute_stretch: true,
             ..Authorisations::default()
         };
-        let (report, output) = convert(&source, Target::Two(Level::B), unfitted);
+        let (report, output) = convert(&source, Target::Two(Level::B), accepting);
         let output = written(&report, output);
         let font = conversion(&report)
             .substituted
             .first()
             .cloned()
             .expect("one font");
-        assert_eq!(
-            font.losses,
-            Losses::one(Loss::SubstituteStretch),
-            "{subtype}"
-        );
-        assert!(!drawn_alike(
-            &a_outline(&source),
-            &a_outline(&output),
-            within
-        ));
+        assert_eq!(font.losses, Losses::default(), "{subtype}");
+        let drawn = a_outline(&output);
+        assert!(drawn_alike(&a_outline(&source), &drawn, within));
+        let unfitted = a_outline(&a_font_named_at(subtype, "NimbusSans-Regular", "667"));
+        assert!(!drawn_alike(&unfitted, &drawn, within));
     }
 }
 

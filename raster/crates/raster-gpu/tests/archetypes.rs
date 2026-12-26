@@ -310,6 +310,8 @@ fn the_generator_builds_the_shape_the_profile_states() {
 /// nearly the same work to no effect, which is what makes the two look comparable when
 /// they are not. The same run at load average 380 read artwork at **605 ms**, four times
 /// the quiet figure, which is the whole argument for `#[ignore]`.
+// not a gate: a wall clock, which a loaded machine moves fourfold; the doc comment above says how a
+// person reads it.
 #[test]
 #[ignore = "a wall clock is a measurement here, not a gate; see the doc comment"]
 fn no_archetype_takes_absurdly_long() {

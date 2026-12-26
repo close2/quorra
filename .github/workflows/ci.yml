@@ -1843,15 +1843,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y fonts-dejavu-core fonts-droid-fallback
 
-      # Both of the pack's tests: the digests `pack.rs` carries against the built files, and the
-      # conversion that embeds from the pack, which nothing else runs.
+      # Every test that reads the pack: the digests `pack.rs` carries against the built files, and the
+      # conversions that embed from the pack. `tools/conformance/tests/ignored_tests.rs` holds each to
+      # a line here or in the merge's list.
       - name: The built pack against the digests the converter carries
         env:
           QUORRA_CJK_PACK: ${{ runner.temp }}/cjk-pack
         run: |
           cargo test -p pdf-archive-convert --lib -- --ignored --exact \
             fonts::pack::tests::a_built_pack_holds_the_programs_whose_digests_this_file_carries
-          cargo test -p pdf-archive-convert --test archive -- --ignored cjk_pack
+          cargo test -p pdf-archive-convert --test archive -- --ignored cjk_pack rekeyed font_names
 
       # `SHA256SUMS` beside the zip is the pack's own list -- the five programs' digests and the
       # licence's, the ones `pack.rs` carries -- readable before the zip is downloaded; the zip's own
@@ -1920,7 +1921,7 @@ jobs:
         run: |
           cargo test -p pdf-archive-convert --lib -- --ignored --exact \
             fonts::lgc_pack::tests::a_built_pack_holds_the_programs_whose_digests_this_file_carries
-          cargo test -p pdf-archive-convert --test archive -- --ignored lgc_pack
+          cargo test -p pdf-archive-convert --test archive -- --ignored lgc_pack constructed_appearance_fonts
 
       - name: Package
         working-directory: lgc-pack-release

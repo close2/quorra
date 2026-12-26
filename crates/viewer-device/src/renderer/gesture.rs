@@ -487,6 +487,7 @@ fn a_frame_that_waited_behind_another_is_charged_only_its_own_drawing() {
     );
 }
 
+// not a gate: it prints what a gesture put up on this machine's card and judges nothing.
 #[test]
 #[ignore = "a measurement on the real adapter; prints what a gesture's refreshes put up"]
 #[expect(

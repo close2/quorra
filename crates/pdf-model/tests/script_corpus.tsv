@@ -209,8 +209,8 @@ corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4249-0.pdf	1	0	1	1	0	686dfa
 corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4256-1.pdf	123	28	1	0	2	cc44c7cbdfa329e3
 corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4303-1.pdf	12	4	0	0	0	82d5f39c207dc788
 corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4323-0.pdf	1418	66	116	50	0	23e8465e4271c7a5
-corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4399-2.pdf	40	0	5	1	0	94753ec3b11903b9
-corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4496-0.pdf	40	0	5	1	0	94753ec3b11903b9
+corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4399-2.pdf	40	0	5	1	0	e55fc46bb8ed550e
+corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4496-0.pdf	40	0	5	1	0	e55fc46bb8ed550e
 corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4631-0.pdf	75	0	10	0	0	5c57470bcf2c2d7f
 corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4725-0.pdf	6	2	0	0	0	08c1d61c1d24cab3
 corpus-cache/tika-issue-tracker/batch1/PDFBOX/PDFBOX-4725-1.pdf	6	2	0	0	0	08c1d61c1d24cab3
@@ -335,8 +335,8 @@ corpus-cache/tika-issue-tracker/batch5/poppler/poppler-88988-3.pdf	59	66	6	7	0	f
 corpus-cache/tika-issue-tracker/batch5/poppler/poppler-88990-0.pdf	59	66	6	7	0	f545295c18cf9d7c
 corpus-cache/tika-issue-tracker/batch5/poppler/poppler-91004-0.pdf	33	2	0	0	0	8b0c5baa5785f60d
 corpus-cache/tika-issue-tracker/batch5/poppler/poppler-95371-0.pdf	5	2	0	0	0	792fad631a73fad9
-corpus-cache/tika-issue-tracker/batch5/poppler/poppler-95371-1.pdf	5	2	0	0	0	67e81e2a58e83342
-corpus-cache/tika-issue-tracker/batch5/poppler/poppler-95391-0.pdf	35	6	0	0	0	275e73aac5a5ef9a
+corpus-cache/tika-issue-tracker/batch5/poppler/poppler-95371-1.pdf	5	2	0	0	0	edf8e0b1815f4d24
+corpus-cache/tika-issue-tracker/batch5/poppler/poppler-95391-0.pdf	35	6	0	0	0	77664ee40e55dbcd
 corpus-cache/tika-issue-tracker/batch5/qpdf/qpdf-363-0.pdf	58	2	0	0	0	0a341eabecdf2eda
 corpus-cache/tika-issue-tracker/batch5/qpdf/qpdf-LINK-384-0.pdf	21	0	13	0	0	a6b1d4d68186cc79
 corpus-cache/tika-issue-tracker/batch5/sumatrapdf/sumatrapdf-1649-0.pdf	10	2	0	0	1	870b5ce4ae3ac2e4

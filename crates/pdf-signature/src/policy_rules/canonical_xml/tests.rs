@@ -249,9 +249,9 @@ fn the_three_budgets_hold_at_their_bounds_and_refuse_past_them() {
 }
 
 /// The memory probe's population, ignored by the ordinary run: documents the reader's budgets
-/// admit, each canonicalised whole a hundred times — `xml` attributes filling an ancestor, the
-/// same split between the ancestor and the apex, the entry budget spent on declarations, the
-/// depth budget with every level re-declaring, one start tag of attributes filling the bytes,
+/// admit, each canonicalised whole a hundred times — the entry budget spent on an ancestor's `xml`
+/// attributes, the same split between the ancestor and the apex, the budget spent on declarations,
+/// the depth budget with every level re-declaring, the budget spent on one start tag's attributes,
 /// the depth budget with every level using each prefix it declares, and an `xml:base` on every
 /// ancestor of an apex at the depth budget — each under all three methods.
 #[test]
@@ -274,12 +274,12 @@ fn hostile_documents_are_canonicalised_within_their_budgets() {
     };
     let ancestor = format!(
         "<r xmlns=\"urn:d\"{}><P/></r>",
-        xml_attributes("a", room / 15)
+        xml_attributes("a", MAX_ENTRIES - 3)
     );
     let split = format!(
         "<r xmlns=\"urn:d\"{}><P{}/></r>",
-        xml_attributes("a", room / 30),
-        xml_attributes("b", room / 30)
+        xml_attributes("a", MAX_ENTRIES / 2 - 2),
+        xml_attributes("b", MAX_ENTRIES / 2 - 2)
     );
     let declared = repeated(MAX_ENTRIES - 3, &|out, n| {
         let _ = write!(out, " xmlns:p{n}=\"urn:{n}\"");
@@ -296,7 +296,7 @@ fn hostile_documents_are_canonicalised_within_their_budgets() {
     }
     deep.push_str(&"</P>".repeat(usize::from(der::MAX_DEPTH) - 1));
     deep.push_str("</r>");
-    let attributes = repeated(room / 12, &|out, n| {
+    let attributes = repeated(MAX_ENTRIES - 3, &|out, n| {
         let _ = write!(out, " a{n}=\"\"");
     });
     let wide = format!("<r xmlns=\"urn:d\"><P{attributes}/></r>");
@@ -305,7 +305,8 @@ fn hostile_documents_are_canonicalised_within_their_budgets() {
     let mut utilized = "<r xmlns=\"urn:d\">".to_owned();
     for level in 1..usize::from(der::MAX_DEPTH) {
         utilized.push_str("<P");
-        for n in 0..per_level {
+        // Two attributes a prefix, its declaration and its use, and each is an entry.
+        for n in 0..per_level / 2 {
             let _ = write!(utilized, " xmlns:p{n}=\"urn:{level}.{n}\" p{n}:a=\"\"");
         }
         utilized.push('>');

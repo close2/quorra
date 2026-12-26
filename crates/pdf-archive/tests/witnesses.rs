@@ -110,9 +110,6 @@ static WITNESSES: &[Witness] = &[
 ];
 
 #[test]
-// not a gate: the witnesses are documents under doc/corpora and doc/pdf.js, which no checkout
-// carries; the list is run by hand when a checker row changes its reading, beside the veraPDF
-// comparison (ADRs 2582, 2583).
 #[ignore = "needs doc/corpora and doc/pdf.js, which are not part of a checkout"]
 fn each_witness_fails_the_row_its_gap_belonged_to() {
     let documents = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc");

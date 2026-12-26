@@ -544,7 +544,7 @@ section_fixed() {
 section_transform() {
     run "the transform suite (RFC 0002 section 12's floor, and inventories held to the document)" \
         '^transform:' \
-        walk clock -- cargo test --profile gates -p quorra-transform --test gate -- --ignored --nocapture
+        walk clock -- env PDFVIEWER_TRANSFORM_CLOCKS=1 cargo test --profile gates -p quorra-transform --test gate -- --ignored --nocapture
 }
 
 # RFC 0002 section 9's walk for the writer: every corpus document the suite opens, a file

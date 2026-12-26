@@ -16,6 +16,10 @@
 # same every batch, so the second batch finds it warm and a cold build is paid once.
 #
 #   tools/batch.sh open  batch-1038-1043   # worktree at $BATCH_WORKTREE, guard on
+#   tools/batch.sh gates --train           # ONE command for the clerk of a train: every walk its tree owes, each owed
+#                                          # until it is green; exit 0 only where none is red, held or due (ADR 10310)
+#   tools/batch.sh gates --list            # what `--train` would run and what it would leave out, with the reasons
+#   tools/batch.sh gates --week            # the walks of hours whose last green is a week old, and nothing else
 #   tools/batch.sh gates --merge           # the merge's tiers 2 and 3, one line per gate, into batch-gates.log
 #   tools/batch.sh gates --merge --clocks  # the same, with every clock row taken: launch_path's, turn_path's and the
 #                                          # windows' own launches, which a merge otherwise does not run (ADRs 9366, 9782)
@@ -324,12 +328,111 @@ arms_at_open() {
 # (`doc/todo/02` section 2, "Run the sequence on a quiet machine") — so it takes both of the lock's
 # lanes and runs alone. Every other gate is a large walk, under the 12 GiB ceiling the gates were
 # always run under, on the first lane (ADR 1684).
+device_gates="t2-turn_path t2-launch_path t2-raster_examples t3-render_raster t3-raster_adapters"
+# The two walks over every document of the crawl that holds a script, which take over an hour each
+# because they open ninety thousand files to find them. Their short form, `t2-script_held` and
+# `t2-script_held_engine`, walks the documents found the last time and answers for a merge; the whole
+# walk, which alone can find a new one, is owed once a week (`--week`, ADR 10311).
+weekly_gates="t2-script_corpus t2-script_corpus_engine"
 clock_gates="t2-transform-gate t2-turn_path t2-launch_path t2-toolkit_launch t2-window_stages t3-oracle t3-text_extract t3-render_raster t3-foreign_corpus"
+#
+# `run` is the door: every line of `gates()` goes through it, and what it does with the line is the
+# mode's. Under `--plan` it writes the line down and runs nothing, so that the list the owed walks are
+# chosen from is this file's own; with a plan made (`--train`, `--week`) it runs the line only where
+# the plan says so; and otherwise it runs it.
 run() {
-    local name=$1; shift; local out rc asked ended wall clock=
-    [[ " $clock_gates " == *" $name "* ]] && clock=1
+    local name=$1 verdict size why
+    if [ -n "$planning" ]; then
+        shift; printf '%s\t%s\n' "$name" "$(gate_words "$@")" >> "$planning"; return 0
+    fi
+    [ -n "$plan" ] || { run_gate "$@"; return 0; }
+    if [[ "$name" == build-* ]]; then shift; pending_builds+=("$name $*"); return 0; fi
+    IFS=$'\t' read -r verdict size why < <(awk -F'\t' -v n="$name" '$1 == n { print $2 "\t" $3 "\t" $4 }' "$plan")
+    [ "$verdict" = due ] && [ "$owed_mode" = --week ] && verdict=run
+    [ "$verdict" = run ] && [ "$owed_mode" = --week ] && [[ " $weekly_gates " != *" $name "* ]] && return 0
+    # A gate that would open the graphics card while the marker of its last hang stands is stopped by
+    # `gpu_lock.rs` anyway; not started, it is said to be owed rather than red (ADR 2665).
+    if [ "$verdict" = run ] && [[ " $device_gates " == *" $name "* ]] &&
+        [ -n "$PDF_VIEWER_GPU_LOCK" ] && [ -e "$PDF_VIEWER_GPU_LOCK.pdf-viewer-hung" ]; then
+        verdict=held why="$PDF_VIEWER_GPU_LOCK.pdf-viewer-hung stands; run this command again once it is gone"
+    fi
+    if [ "$verdict" != run ]; then
+        printf '%-24s %-9s %s\n' "$name" "$verdict" "$why" >> "$log"
+        return 0
+    fi
+    build_what_it_starts "$@"
+    gate_tree=$size run_gate "$@"
+}
+
+# A gate's command as the standing file keys it: its words, with no worktree's path in them, so that
+# a green in one lane's worktree is the same gate's green in another's.
+gate_words() { local said="$*"; printf '%s' "${said//"$wt/"/}"; }
+
+# The programs a gate starts are built when the first gate of their profile is about to run, not
+# where `gates()` lists them: a train that owes no `--release` walk does not pay three release builds.
+build_what_it_starts() {
+    local each words later=() release=
+    [[ " $* " == *" --release "* ]] && release=1
+    for each in "${pending_builds[@]}"; do
+        if [ "$([[ "$each " == *" --release "* ]] && echo 1)" = "$release" ]; then
+            # A `gates` build fits the ceiling a second lane may take; a `--release` link does not.
+            read -ra words <<< "$each"; gate_tree=$([ -n "$release" ] && echo 12 || echo 6) run_gate "${words[@]}"
+        else
+            later+=("$each")
+        fi
+    done
+    pending_builds=("${later[@]}")
+}
+
+# What stands in the worktree now, as a git tree object: HEAD with every change and every new file
+# that no ignore pattern hides. A submodule keeps HEAD's own link, because a lane's worktree holds a
+# symbolic link where it stands, and `scratchpad/` is the rounds' own.
+tree_now() {
+    local index path leave=(':(exclude)scratchpad')
+    index=$(mktemp -u) || return 1
+    while IFS= read -r path; do leave+=(":(exclude)$path"); done \
+        < <(git -C "$wt" ls-tree -r HEAD | sed -n 's/^160000 [^\t]*\t//p')
+    GIT_INDEX_FILE=$index git -C "$wt" read-tree HEAD &&
+        GIT_INDEX_FILE=$index git -C "$wt" add -A -- . "${leave[@]}" 2> /dev/null &&
+        GIT_INDEX_FILE=$index git -C "$wt" write-tree
+    local rc=$?
+    rm -f "$index"
+    return "$rc"
+}
+
+# The plan `--train`, `--week` and `--list` work from: the gate list as `gates --plan` writes it, put
+# to `tools/owed-walks.py` with what each walk last came to on this machine.
+make_the_plan() {
+    local commands weekly=() each
+    owed_tree=$(tree_now) || { echo "gates: $wt's tree could not be read, so what it owes is not known"; return 2; }
+    commands=$(mktemp); plan=$(mktemp)
+    planning=$commands gates --plan
+    for each in $weekly_gates; do weekly+=(--weekly "$each"); done
+    PYTHONDONTWRITEBYTECODE=1 python3 "$wt/tools/owed-walks.py" --root "$wt" --commands "$commands" \
+        --standing "$WALK_STANDING" --tree "$owed_tree" "${weekly[@]}" > "$plan" ||
+        { rm -f "$commands" "$plan"; echo "gates: no plan was made, so nothing was run"; return 2; }
+    rm -f "$commands"
+}
+
+# One line for what a gate came to, in the file every lane's `--train` reads. A run is on record only
+# for the tree it began with: a file edited under a walk leaves its green to nothing that stands.
+record_standing() {
+    local name=$1 rc=$2 wall=$3 peak=$4 tree; shift 4
+    [[ "$name" == build-* ]] && return 0
+    tree=$(tree_now) || return 0
+    [ "$tree" = "$gate_began_on" ] || { echo "$name: the tree changed under it, so its result is on record for no tree" >> "$log"; return 0; }
+    printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "$name" "$rc" "$tree" \
+        "$(gate_words "$@" | tr -s ' \t' '  ' | sed 's/^ //; s/ $//' | tr -d '\n' | sha256sum | cut -c1-16)" "$wall" "${peak:--}" >> "$WALK_STANDING"
+}
+
+run_gate() {
+    local name=$1; shift; local out rc asked ended wall clock= gate_began_on
+    # A train's walks take no clock, as no walk outside the day's own run does (ADR 9366): the four
+    # below that hold a reference program to a budget refuse to judge a run the load decided.
+    [[ " $clock_gates " == *" $name "* ]] && [ -z "$plan" ] && clock=1
+    gate_began_on=$(tree_now) || gate_began_on=
     asked=$(date +%s)
-    out=$(RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-4}" "$wt/tools/bounded.sh" --lock ${clock:+--clock} --tree 12 \
+    out=$(RAYON_NUM_THREADS="${RAYON_NUM_THREADS:-4}" "$wt/tools/bounded.sh" --lock ${clock:+--clock} --tree "${gate_tree:-12}" \
         --round "$merge_round" --nice 0 -- "$@" 2>&1) && rc=0 || rc=$?
     ended=$(date +%s)
     wall=$(printf '%s\n' "$out" | sed -n 's/^bounded: .* after \([0-9][0-9]*\)s.*/\1/p' | tail -1)
@@ -364,6 +467,8 @@ run() {
     printf '%-24s exit=%-4s wall=%-6s wait=%-6s %s\n' "$name" "$rc" \
         "${wall}s" "$((ended - asked - wall))s" "$(printf '%s\n' "$out" | gate_summary "$name")" >> "$log"
     [ "$rc" -ne 0 ] && printf '%s\n' "$out" | tail -30 > "$log.fail.$name"
+    record_standing "$name" "$rc" "$wall" \
+        "$(printf '%s\n' "$out" | sed -n 's/^bounded: .* peak \([0-9.]*\) GiB.*/\1/p' | tail -1)" "$@"
     return 0
 }
 
@@ -399,12 +504,25 @@ gates() {
     # a merge run on a machine drained for it. The windows' launches hold no counted row, so without
     # `--clocks` they are not run at all: beside four lanes they printed NOT JUDGED and passed,
     # which read as a window nobody had slowed (ADR 9782). The log says that none was judged.
-    local launch_clocks=() turn_clocks=() clocks=
+    local launch_clocks=() turn_clocks=() transform_clocks=() clocks=
     if [ "${1:-}" = --clocks ]; then
         launch_clocks=(PDFVIEWER_LAUNCH_CLOCKS=1) turn_clocks=(PDFVIEWER_TURN_CLOCKS=1)
+        transform_clocks=(PDFVIEWER_TRANSFORM_CLOCKS=1)
         clocks=1
     fi
-    cd "$wt"; : > "$log"; rm -f "$log".fail.* 2>/dev/null || true
+    local owed_mode= owed_tree= pending_builds=()
+    if [ "${1:-}" != --plan ]; then
+        local planning= plan= rc=0
+        case "${1:-}" in
+            --train | --week | --list)
+                owed_mode=$1
+                make_the_plan || return
+                if [ "$1" = --list ]; then
+                    awk -F'\t' '{ printf "%-26s %-5s %s\n", $1, $2, $4 }' "$plan"; rm -f "$plan"; return 0
+                fi ;;
+        esac
+        cd "$wt"; : > "$log"; rm -f "$log".fail.* 2>/dev/null || true
+    fi
     merge_round=$(git -C "$wt" rev-parse --abbrev-ref HEAD)
     # `tools/batch.sh gates > <the log>` makes this script's standard output the log itself at
     # offset nought, so the summary printed last lands over the first gate's line and that gate is
@@ -431,8 +549,16 @@ gates() {
     # and the walk is ninety thousand documents of them (ADR 1625).
     run t2-script_corpus_engine tools/bounded.sh --data 8 --tree 12 -- \
         cargo test --profile gates -p pdf-script --features engine --test script_corpus -- --ignored --nocapture
+    # The two walks' short form: the documents the held file names, minutes where the whole walk takes
+    # over an hour a form (ADR 3471). `--train` answers for a merge with these and leaves the whole
+    # walks, and the confined worker's own, to the week (ADR 10311).
+    run t2-script_held    env PDFVIEWER_SCRIPT_CORPUS_HELD=1 \
+        cargo test --profile gates -p pdf-model --test script_corpus -- --ignored --nocapture
+    run t2-script_held_engine env PDFVIEWER_SCRIPT_CORPUS_HELD=1 tools/bounded.sh --data 8 --tree 12 -- \
+        cargo test --profile gates -p pdf-script --features engine --test script_corpus -- --ignored --nocapture
     run t2-jpeg2000       cargo test --profile gates -p pdf-model --test jpeg2000 -- --nocapture
-    run t2-transform-gate cargo test --profile gates -p quorra-transform --test gate -- --ignored --nocapture
+    run t2-transform-gate env "${transform_clocks[@]}" \
+        cargo test --profile gates -p quorra-transform --test gate -- --ignored --nocapture
     run t2-on_disk        cargo test --profile gates -p pdf-syntax --test on_disk -- --ignored --nocapture
     # The script engine's own tests and its worker's, which no member's default features compile: the
     # workspace's test run builds each of their files to nothing. CI's own line (ADR 4519), and in
@@ -469,7 +595,8 @@ gates() {
         run t2-toolkit_launch cargo test --release --no-fail-fast -p viewer-qt -p viewer-gtk --test launch_path -- --ignored --nocapture
         run t2-window_stages cargo test --release -p viewer-ui --test window_stages -- --ignored --nocapture
     else
-        echo "NO CLOCK ROW JUDGED by this merge: toolkit_launch and window_stages were not run, and" \
+        [ -n "$planning" ] ||
+            echo "NO CLOCK ROW JUDGED by this merge: toolkit_launch and window_stages were not run, and" \
             "launch_path and turn_path were held to their counted rows. tools/daily-clocks.sh judges" \
             "the clocks of all of them once a day (ADRs 9366, 9782)" >> "$log"
     fi
@@ -481,24 +608,70 @@ gates() {
     run t3-text_extract   cargo test --profile gates -p pdf-model --test text_extraction -- --ignored --nocapture
     run t3-selection      cargo test --profile gates -p viewer-core --test selection_census -- --ignored --nocapture
     run t3-accessibility  cargo test --profile gates -p viewer-core --test accessibility_census -- --ignored --nocapture
-    run t3-save_round     cargo test --profile gates -p pdf-model --test save_round_trip -- --ignored --nocapture
+    run t3-save_round     env GI_TYPELIB_PATH="$PDF_VIEWER_POPPLER_GIR/girepository-1.0" LD_LIBRARY_PATH="$PDF_VIEWER_POPPLER_GIR" \
+        cargo test --profile gates -p pdf-model --test save_round_trip -- --ignored --nocapture
     run t3-actions        cargo test --profile gates -p pdf-model --test actions -- --ignored --nocapture
     run t3-render_raster  cargo test --profile gates -p render-raster --test corpus -- --ignored --nocapture
+    # A frame of the compositor across two adapters, which needs the card (ADR 9302).
+    run t3-raster_adapters cargo test --profile gates -p raster-gpu --test m6 -- --ignored --nocapture
     run t3-fixed_docs     cargo test --profile gates -p pdf-model --test fixed_documents -- --ignored --nocapture
     for t in writer_corpus split_corpus merge_corpus pages_corpus optimize_corpus foreign_corpus; do
         run "t3-$t" cargo test --profile gates -p pdf-transform --test "$t" -- --ignored --nocapture; done
     run t3-archive_corpus cargo test --profile gates -p pdf-archive-convert --test archive_corpus -- --ignored --nocapture
     run t3-archive_held   cargo test --profile gates -p pdf-archive-convert --test archive_held_face_corpus -- --ignored --nocapture
     run t3-archive-val    cargo test --profile gates -p pdf-archive --test corpus -- --ignored --nocapture
+    # Below here to the `vfs` pair, walks that stood in no list a merge ran, each found by
+    # `tests/ignored_tests.rs` (ADR 10312): the two over the PDF/UA samples, which `doc/todo/02` named
+    # and this did not, and the ignored tests of a suite or of a crate's own unit tests, which no
+    # `--test` line reaches under their file's name. The two font packs are built by hand, by
+    # `tools/cjk-pack.py` and `tools/lgc-pack.py`; without one its tests fail and say which.
+    run t3-pdf_ua_transform cargo test --profile gates -p pdf-transform --test pdf_ua_claim -- --ignored --nocapture
+    run t3-pdf_ua_archive cargo test --profile gates -p pdf-archive-convert --test pdf_ua_claim -- --ignored --nocapture
+    run t3-archive_cases  env QUORRA_CJK_PACK="$QUORRA_CJK_PACK" QUORRA_LGC_PACK="$QUORRA_LGC_PACK" \
+        cargo test --profile gates -p pdf-archive-convert --test archive -- --ignored --nocapture --skip machine_face:: --skip beside_a_machine_face --skip a_glyph_only_a_field_shows
+    # Those that need a face of this machine, in a process of their own: tests of the line above take
+    # the machine's faces from theirs, for good.
+    run t3-archive_faces  env QUORRA_CJK_PACK="$QUORRA_CJK_PACK" QUORRA_LGC_PACK="$QUORRA_LGC_PACK" \
+        cargo test --profile gates -p pdf-archive-convert --test archive -- --ignored --nocapture machine_face:: beside_a_machine_face a_glyph_only_a_field_shows
+    run t3-archive_packs  env QUORRA_CJK_PACK="$QUORRA_CJK_PACK" QUORRA_LGC_PACK="$QUORRA_LGC_PACK" \
+        cargo test --profile gates -p pdf-archive-convert --lib -- --ignored --nocapture
+    run t3-archive_witnesses cargo test --profile gates -p pdf-archive --test witnesses -- --ignored --nocapture
+    run t3-archive_reads  cargo test --profile gates -p pdf-archive --lib -- --ignored --nocapture
+    run t3-font_faces     cargo test --profile gates -p pdf-font --lib -- --ignored --nocapture
+    run t3-signature_bounds cargo test --profile gates -p pdf-signature --lib -- --ignored --nocapture hostile
+    run t3-signature_crawl cargo test --profile gates -p pdf-signature --test signatures -- --ignored --nocapture
     run t3-cross-check    cargo test --profile gates -p pdf-archive --test cross_check -- --ignored --nocapture
     run t3-vfs_write      cargo test --profile gates -p pdf-vfs --test write_corpus -- --ignored --nocapture
     run t3-vfs_read       cargo test --profile gates -p pdf-vfs --test read_corpus -- --ignored --nocapture
     run t3-awkward        cargo test --profile gates -p viewer-confined --test awkward_classes -- --ignored --nocapture
+    [ -z "$planning" ] || return 0
+    if [ -n "$plan" ]; then rm -f "$plan"; the_trains_verdict; return; fi
     echo "ALL GATES DONE — $(grep -c 'exit=0' "$log") of $(grep -cE 'exit=' "$log") green," \
         "$(awk '{ for (i = 1; i <= NF; i++) if ($i ~ /^wall=/) { sub(/^wall=/, "", $i); sub(/s$/, "", $i); t += $i } }
                 END { print t + 0 }' "$log") s of gate wall time;" \
         "$([ -n "$clocks" ] && echo 'clock rows asked for' || echo 'no clock row judged (tools/daily-clocks.sh)')" >> "$log"
     [ -n "$onto_the_log" ] || tail -1 "$log"
+}
+
+# What a train's walks came to, and the exit status its clerk reads: 1 where one is red, 3 where none
+# is and one is still owed (held by the graphics card's marker, or a walk of the week that is due), 0
+# where the tree owes nothing. Every line that is not green is printed, because a clerk who reads a
+# count reads past the walk it left out, which is how five walks went red unseen (ADR 10310).
+the_trains_verdict() {
+    local red owed left
+    red=$(grep -E ' exit=([1-9]|-)' "$log" || true)
+    owed=$(grep -E '^[a-z0-9_-]+ +(held|due) ' "$log" || true)
+    left=$(grep -cE '^[a-z0-9_-]+ +left ' "$log" || true)
+    {
+        [ -z "$red" ] || printf 'RED, a landing waits for each:\n%s\n' "$red"
+        [ -z "$owed" ] || printf 'STILL OWED (%s):\n%s\n' "\`tools/batch.sh gates --week\` runs what is due, this command again what is held" "$owed"
+        printf 'THE TRAIN OWES: %s red, %s still owed, %s green, %s left out with a reason; every line: %s\n' \
+            "$(printf '%s' "$red" | grep -c . || true)" "$(printf '%s' "$owed" | grep -c . || true)" \
+            "$(grep -c ' exit=0 ' "$log" || true)" "$left" "$log"
+    } | tee -a "$log.verdict.part"
+    cat "$log.verdict.part" >> "$log"; rm -f "$log.verdict.part"
+    [ -z "$red" ] || return 1
+    [ -z "$owed" ] || return 3
 }
 
 # The examples `.github/workflows/ci.yml` runs with `--check`, read out of that step's `for` loop
@@ -1275,10 +1448,15 @@ case "${1:-}" in
     # for a list of the gates cut the merge's log short, so the run is asked for by the one caller
     # it is for, and anyone else is pointed at the lists (trap 270, ADR 2387).
     gates)
+        case "${2:-}" in
+            --train | --week | --list)
+                [ -z "${3:-}" ] || { echo "tools/batch.sh gates $2 takes no further word, not ${3}" >&2; exit 2; }
+                gates "$2"; exit ;;
+        esac
         if [ "${2:-}" != --merge ]; then
             printf '%s\n' "tools/batch.sh gates is the merge's whole gate run, and its first act empties $log." \
                 "A round runs a gate by its own command: doc/todo/02 section 2's map and tools/round.sh <kind> name them (trap 270)." \
-                "The merge runs it as: tools/batch.sh gates --merge" >&2
+                "The merge runs it as: tools/batch.sh gates --train, which runs what its tree owes, or gates --merge, which runs all" >&2
             exit 2
         fi
         case "${3:-}" in

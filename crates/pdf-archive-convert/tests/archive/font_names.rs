@@ -60,6 +60,8 @@ impl PackFiles for Directory {
 #[ignore = "needs the CJK pack, a second download that is not part of a checkout: \
             QUORRA_CJK_PACK=<dir> names it (doc/cjk-pack.md)"]
 fn a_font_name_in_gbk_is_restated_as_the_name_of_the_program_embedded_for_it() {
+    // A face of this machine's would go in ahead of the pack (`doc/adr/10018`).
+    super::no_face_of_this_machine();
     let source = a_font_named_in_gbk();
     assert!(
         matches!(

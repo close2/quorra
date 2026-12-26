@@ -423,6 +423,7 @@ walks=(
     "toolkit_launch_qt - -p viewer-qt --test launch_path"
     "toolkit_launch_gtk - -p viewer-gtk --test launch_path"
     "window_stages - -p viewer-ui --test window_stages"
+    "transform_gate PDFVIEWER_TRANSFORM_CLOCKS -p quorra-transform --test gate"
 )
 
 run() {

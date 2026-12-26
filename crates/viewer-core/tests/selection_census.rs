@@ -19,7 +19,7 @@
 //! |---|---|---|
 //! | **the drag** | a drag across poppler's word box selects that word | `pdftotext -bbox -cropbox` |
 //! | **the find** | [`Command::Find`] for a word poppler states once leaves that word selected | `pdftotext -bbox -cropbox` |
-//! | **the readback** | [`Selection::All`]'s text is [`pdf_model::Interpretation::text`], byte for byte | the interpreter, read beside the boundary |
+//! | **the readback** | [`Selection::All`]'s text is [`pdf_model::Interpretation::text`], byte for byte, less the codes optional content hides | the interpreter, read beside the boundary |
 //! | **the caret** | [`Query::Offset`] of [`Query::Caret`]'s own point is that offset again | itself: the pair is documented as inverse |
 //!
 //! **The find is here because a search ends in a selection**, which is not an aside: §O.2.2's
@@ -42,7 +42,10 @@
 //! §12.7.4.3's field layout, and inventing one to disagree with would be curve-fitting with
 //! extra steps. What they pin is a *relation* — that the selection path hands back the
 //! interpreter's own bytes rather than a tidied copy of them, which is the byte-for-byte
-//! discipline `pdf-retrieve`'s default answer is held to (ADR 0257); and that a click into a
+//! discipline `pdf-retrieve`'s default answer is held to (ADR 0257), and that it leaves out what
+//! ISO 32000-2 §8.11.3.1 lets an interactive processor leave out, the text of a layer that is off,
+//! and nothing more (ADR 7125): [`HIDDEN`] names every document where the two differ, with both
+//! lengths; and that a click into a
 //! value can put the caret where the click was, which is the whole of what a person means by
 //! clicking into a word (ADR 0225).
 //!
@@ -195,6 +198,9 @@ struct Census {
     /// One where the two differ, which is the selection path putting itself between a host and
     /// the readback.
     readback_differs: Vec<(String, String)>,
+    /// A document whose first page holds text §8.11 hides: its name, the bytes *select all* handed
+    /// over, and the bytes of the whole readback.
+    hidden: Vec<(String, usize, usize)>,
 
     /// §12.7 text fields whose caret was walked, and the offsets asked of each.
     fields: usize,
@@ -230,6 +236,7 @@ impl Census {
         self.find_hits = self.find_hits.saturating_add(from.find_hits);
         self.reinterpreted.extend(from.reinterpreted);
         self.readbacks = self.readbacks.saturating_add(from.readbacks);
+        self.hidden.extend(from.hidden);
         self.readback_differs.extend(from.readback_differs);
         self.fields = self.fields.saturating_add(from.fields);
         self.offsets = self.offsets.saturating_add(from.offsets);
@@ -349,6 +356,53 @@ fn without_whitespace(text: &str) -> String {
     text.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
+/// The documents of the population whose first page holds text a layer that is off hides, with the
+/// bytes *select all* hands over and the bytes of the whole readback.
+///
+/// ISO 32000-2 §8.11.3.1 makes the hidden section invisible and says of what a person does beyond
+/// looking that a processor "may choose whether to use the document's current state of optional
+/// content groups"; this one uses it, for a pointer, a copy and a search (ADR 7125). Named with both
+/// figures, and held in both directions: a document that starts hiding text and one that stops are
+/// each a change to what a person can copy.
+const HIDDEN: [(&str, usize, usize); 4] = [
+    ("issue11144_reduced.pdf", 0, 41),
+    ("issue18823.pdf", 69, 77),
+    ("issue269_2.pdf", 1, 223),
+    ("visibility_expressions.pdf", 76, 95),
+];
+
+/// The readback less every code §8.11 hides, and less the white space that stood before one, which
+/// the interpreter wrote to set the hidden string off from what came before it (ADR 7125).
+///
+/// Built up from the codes in the readback's order rather than by cutting ranges out of it, so that
+/// it is a second statement of the rule and not the library's own.
+fn shown_text(interpretation: &pdf_model::Interpretation) -> String {
+    let text = &interpretation.text;
+    let mut codes: Vec<_> = interpretation
+        .text_layer
+        .iter()
+        .map(|code| {
+            let hidden = code.presence == pdf_model::content::Presence::HiddenByOptionalContent;
+            (code.span.start, code.span.end, hidden)
+        })
+        .collect();
+    codes.sort_by_key(|&(start, _, _)| start);
+    let mut shown = String::with_capacity(text.len());
+    let mut read = 0;
+    for (start, end, hidden) in codes {
+        let before = text.get(read..start).unwrap_or_default();
+        if !hidden || !before.chars().all(char::is_whitespace) {
+            shown.push_str(before);
+        }
+        if !hidden {
+            shown.push_str(text.get(read.max(start)..end).unwrap_or_default());
+        }
+        read = read.max(end);
+    }
+    shown.push_str(text.get(read..).unwrap_or_default());
+    shown
+}
+
 /// One document: opened at the boundary, asked at the boundary, and read beside it.
 #[expect(
     clippy::too_many_lines,
@@ -411,19 +465,26 @@ fn examine(path: &Path, cache: &ExtractionCache, work_dir: &Path) -> Census {
         .handle(Command::Select(Selection::All))
         .for_each(drop);
     census.readbacks = 1;
+    let shown = shown_text(&interpretation);
+    if shown.len() != interpretation.text.len() {
+        census
+            .hidden
+            .push((name.clone(), shown.len(), interpretation.text.len()));
+    }
     match viewer.query(Query::Selection) {
-        Answer::Selected(selection) if selection.text == interpretation.text => {}
+        Answer::Selected(selection) if selection.text == shown => {}
         Answer::Selected(selection) => census.readback_differs.push((
             name.clone(),
             format!(
-                "the selection is {} byte(s) and the interpretation {}",
+                "the selection is {} byte(s), and the interpretation's {} hold {} that are shown",
                 selection.text.len(),
-                interpretation.text.len()
+                interpretation.text.len(),
+                shown.len()
             ),
         )),
         // A page with no text at all selects nothing, and the interpreter reads back nothing:
         // the two agree, and there is no string to compare.
-        _ if interpretation.text.is_empty() => {}
+        _ if shown.is_empty() => {}
         other => census.readback_differs.push((
             name.clone(),
             format!("selecting everything answered {other:?} over a non-empty readback"),
@@ -994,9 +1055,20 @@ fn what_a_drag_selects_agrees_with_poppler_and_with_the_page() {
     // properties rather than counted: a selection that is not the readback is a host being handed
     // something the interpreter did not produce, and a caret whose own point names a different
     // offset puts a click somewhere a person did not press.
+    let mut hidden: Vec<(&str, usize, usize)> = census
+        .hidden
+        .iter()
+        .map(|(name, shown, whole)| (name.as_str(), *shown, *whole))
+        .collect();
+    hidden.sort_unstable();
+    assert_eq!(
+        hidden, HIDDEN,
+        "the documents whose first page holds text a layer that is off hides, with what is copied \
+         of it and what it holds (ISO 32000-2 §8.11.3.1, ADR 7125)"
+    );
     assert!(
         census.readback_differs.is_empty(),
-        "Selection::All is not Interpretation::text on {} document(s): {:?}",
+        "Selection::All is not Interpretation::text less what §8.11 hides on {} document(s): {:?}",
         census.readback_differs.len(),
         census.readback_differs
     );

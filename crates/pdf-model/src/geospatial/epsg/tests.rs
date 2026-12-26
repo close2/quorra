@@ -692,6 +692,8 @@ fn the_polar_aspect_of_lambert_azimuthal_equal_area_returns_from_its_own_forward
 /// Ignored by default because it downloads that release (about 50 MB) into
 /// `$PDF_VIEWER_SCRATCH/epsg/` when it is not there; run it with `--ignored` after changing the
 /// generator or the pin (ADR 3821).
+// not a gate: what it compares are the committed table, its generator and the pinned release, and
+// nothing a merge changes but those moves its answer; a change to one of the three runs it.
 #[test]
 #[ignore = "downloads the pinned PROJ release"]
 fn the_table_is_what_the_generator_writes_from_the_pinned_release() {

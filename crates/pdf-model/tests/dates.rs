@@ -19,23 +19,25 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use pdf_syntax::{Date, Document, Object, ObjectId};
+use pdf_syntax::{Date, Document, Object};
 
 /// The lowest number of conforming date strings this corpus may yield.
 ///
 /// A ratchet in one direction only, like every other count in this tree: it rises when the
 /// parser learns something the clause permits, and a fall is a regression. It is not the *total*
 /// — see `MAX_NON_CONFORMING` for the other end.
-const MIN_CONFORMING: usize = 1514;
+const MIN_CONFORMING: usize = 1642;
 
 /// The most date-shaped strings this corpus may hold that are not §7.9.4 dates.
 ///
-/// Measured at 31 over 22 distinct strings, out of 1545 date-shaped strings, every one of them a producer breaking a rule the
-/// clause states in as many words. The list is in the test's own output; the four kinds are:
-/// an offset minute outside `mm (00-59)` — `+00'112'` and four other values, 26 of the 31, and
-/// plainly one broken producer; two strings with no `D:` prefix at all; a month of `00`; and a
-/// thirteen-digit numeric part, which no prefix of the layout can be.
-const MAX_NON_CONFORMING: usize = 31;
+/// Measured at 32 over 23 distinct strings, out of 1674 date-shaped strings, every one of them a
+/// producer breaking a rule the clause states in as many words. The list is in the test's own
+/// output; the five kinds are: an offset minute outside `mm (00-59)` — `+00'112'` and four other
+/// values, 26 of the 32, and plainly one broken producer; two strings with no `D:` prefix at all;
+/// a month of `00`; a thirteen-digit numeric part, which no prefix of the layout can be; and
+/// `inks.pdf`'s `D:-001-1-1-1-1-1-00'30'`, whose fields are the number minus one and not digits
+/// (ADR 10313).
+const MAX_NON_CONFORMING: usize = 32;
 
 /// The pdf.js corpus, or `None` when the submodule is not checked out.
 fn corpus() -> Option<Vec<PathBuf>> {
@@ -82,9 +84,12 @@ fn every_date_string_in_the_corpus_is_measured_against_the_clause() {
         let Ok(document) = Document::open(bytes) else {
             continue;
         };
-        let count = u32::try_from(document.xref().len()).unwrap_or(u32::MAX);
-        for number in 1..=count {
-            let object = document.get(ObjectId::new(number, 0));
+        // The numbers the table holds, not one to its length, because a file may leave gaps; and
+        // each at the generation the file defines it at, because at any other it is null (§7.3.10,
+        // ADR 10313).
+        let numbers: Vec<u32> = document.xref().object_numbers().collect();
+        for number in numbers {
+            let object = document.get(document.defined_id(number));
             let dict = match &object {
                 Object::Dictionary(dict) => dict.clone(),
                 Object::Stream(stream) => stream.dict.clone(),
@@ -118,7 +123,7 @@ fn every_date_string_in_the_corpus_is_measured_against_the_clause() {
     }
     let non_conforming = total.saturating_sub(conforming);
     // Per ten thousand and then printed with a decimal point, so the share needs no float and
-    // no cast: 1514 of 1545 is 9799, shown as 97.99%.
+    // no cast: 1642 of 1674 is 9808, shown as 98.08%.
     let share = conforming
         .saturating_mul(10_000)
         .checked_div(total)

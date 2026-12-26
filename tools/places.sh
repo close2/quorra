@@ -46,6 +46,9 @@
 : "${BATCH_EXPORT_TARGET_ROOT:=$PDF_VIEWER_BUILDS}"
 : "${BATCH_ARMS_ROOT:=$PDF_VIEWER_AGENT}"
 : "${BATCH_GATES_LOG:=$PDF_VIEWER_AGENT/batch-gates.log}"
+# What each of the merge's walks last came to, on which tree: every lane's `tools/batch.sh gates`
+# writes it and reads it, so one green serves them all (ADR 10310).
+: "${WALK_STANDING:=$PDF_VIEWER_AGENT/walks-standing.tsv}"
 
 # Where a batch's brief is, as `batch-<first>-brief.md` (`tools/round.sh`; `ROUND_BRIEF` names one
 # file instead).
@@ -70,6 +73,16 @@
 # (`doc/gwg-output-suite-provenance.md`, ADR 2728). The default is the tree's own doc/corpora/,
 # git-ignored, so it is derived from this file's place rather than from `$HOME`.
 : "${PDF_VIEWER_GWG:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/doc/corpora/gwg-output-suite}"
+
+# The two font packs the converter embeds from, each built by its script (`tools/cjk-pack.py`,
+# `tools/lgc-pack.py`) and in no checkout: the merge's walks over them read these
+# (`tools/batch.sh`'s `gates()`, `doc/cjk-pack.md`, `doc/lgc-pack.md`).
+: "${QUORRA_CJK_PACK:=$PDF_VIEWER_AGENT/cjk-pack}"
+: "${QUORRA_LGC_PACK:=$PDF_VIEWER_AGENT/lgc-pack}"
+
+# poppler-glib's introspection data (Debian's gir1.2-poppler-0.18), unpacked where nobody installed
+# it: one of the three readers that judge a saved file (`crates/pdf-model/tests/save_round_trip.rs`).
+: "${PDF_VIEWER_POPPLER_GIR:=$PDF_VIEWER_AGENT/poppler-gir}"
 
 # The PDF/UA samples `doc/todo/81`'s corpus gate walks: the PDF Association's PDF/UA reference
 # suite, its techniques-for-accessible-pdf repository and the veraPDF corpus's PDF_UA-1 and PDF_UA-2

@@ -754,7 +754,7 @@ fn a_run_stopped_between_its_walks_records_the_rows_it_took() {
     assert!(
         record.contains(
             "Not walked, because the machine was busy again before them: turn_path \
-             toolkit_launch_qt toolkit_launch_gtk window_stages."
+             toolkit_launch_qt toolkit_launch_gtk window_stages transform_gate."
         ),
         "{record}"
     );
@@ -836,7 +836,7 @@ fn a_tree_that_moved_is_recorded_at_the_commit_the_run_began_at() {
         assert!(
             record.contains(
                 "Not walked, because the tree had moved before them: turn_path \
-                 toolkit_launch_qt toolkit_launch_gtk window_stages."
+                 toolkit_launch_qt toolkit_launch_gtk window_stages transform_gate."
             ),
             "{record}\n{said}"
         );
