@@ -177,18 +177,13 @@ fn a_turn_onto_the_page_read_ahead_interprets_nothing() {
     );
 }
 
-/// Any command cancels the read out, and what it then returns is dropped.
+/// A command that changes what the page draws cancels the read out, and what it then returns is
+/// dropped; which commands let the read run is `tests/scroll_reads_ahead.rs`'s.
 #[test]
-fn any_command_cancels_the_read_ahead_and_its_read_is_dropped() {
+fn a_change_of_ink_cancels_the_read_ahead_and_its_read_is_dropped() {
     let (mut viewer, _) = presenting();
     let ahead = viewer.read_ahead().expect("page two");
-    viewer
-        .handle(Command::Resize {
-            width: 600,
-            height: 800,
-            scale: 1.0,
-        })
-        .for_each(drop);
+    viewer.handle(Command::Separations(true)).for_each(drop);
     let read = ahead.read();
     assert!(read.cancelled(), "a command came in and the read ran on");
     assert!(!viewer.read_ahead_done(read));

@@ -1,30 +1,42 @@
 //! The next page read while the reader looks at this one, and the page just left kept, so that a
-//! turn either way finds its page read (`doc/questions/A1203`, ADRs 4227 and 4228).
+//! turn either way, or a scroll, finds its page read (`doc/questions/A1203` and `A2806`, ADRs 4227,
+//! 4228 and 10246).
 //!
 //! **The owner's conditions, each a line below.** The read starts only after the page in front
 //! has been presented ([`Viewer::read_ahead`] hands nothing out before), so page one pays nothing
-//! of it. It runs on a thread of the host's — the core spawns nothing (rule 4). Any command
-//! cancels it ([`Viewer::handle`]), at the interpreter's next periodic check
+//! of it. It runs on a thread of the host's — the core spawns nothing (rule 4) — and there is one
+//! at a time. A command that leaves its page wanted lets it run, and any other cancels it
+//! ([`spares_the_read`], [`still_wanted`]), at the interpreter's next periodic check
 //! ([`pdf_model::progress::Speculation`]). What it reads is kept within the document memo's budget
 //! and behind the page just left ([`crate::open::kept`]), and its claim on the memo evicts nothing
 //! ([`pdf_model::progress::Speculation`]'s second rule).
 
 use std::sync::Arc;
 
-use pdf_model::progress::Speculation;
+use pdf_model::progress::{Parts, Speculation};
 
+use super::anticipation::{Anticipated, Foreseen, Out, ReadUnder};
 use super::{DocumentId, Viewer};
+use crate::command::Command;
 use crate::event::Event;
 use crate::open::kept::{Held, KeptPage};
-use crate::open::{OnScreen, Open};
+use crate::open::{OnScreen, Open, Travel};
 
 /// The read a host has out ([`Viewer::read_ahead`]): which page, and the handle that cancels it.
 #[derive(Debug)]
 pub(super) struct AheadOut {
-    /// Its serial, which the read carries back.
-    serial: u64,
+    /// The document it is of, and the file open under that id when it was handed out.
+    id: DocumentId,
+    document: Arc<pdf_syntax::Document>,
+    /// The page it reads.
+    page: usize,
+    /// What it reads the page under, its serial among it.
+    under: ReadUnder,
     /// The cancel shared with the read.
     speculation: Speculation,
+    /// Where the read hands its list over as it builds it, for a drawing begun beside it once the
+    /// page is on the screen ([`Viewer::read_ahead_arrived`]).
+    parts: Parts,
 }
 
 impl AheadOut {
@@ -34,7 +46,161 @@ impl AheadOut {
     }
 }
 
-/// The page after the arrangement, to be read on a thread of the host's while nothing is asked
+/// Whether `command` lets a read ahead run on where the view it leaves still wants the page
+/// ([`still_wanted`]); every other command cancels the read before it is carried out
+/// (`doc/questions/A2806`, ADR 10246).
+///
+/// **Every command is named, so that a new one has to be placed.** One belongs in the first arm
+/// only where all it can do to the read is seen in what [`still_wanted`] compares: the document in
+/// front, the ink, the magnification and the pages on the screen. A command of which that is in
+/// doubt cancels, which costs a read begun again and never a wrong page.
+///
+/// A turn, a link followed and a click are in the first arm because what they come to is not known
+/// until they have been carried out: a turn onto the page being read wants it more than before, and
+/// one elsewhere is found out afterwards. A step of a search cancels, because it reads pages itself
+/// on the same cores.
+const fn spares_the_read(command: &Command) -> bool {
+    match command {
+        // The view moved, or did not.
+        Command::Scroll { .. }
+        | Command::GoTo(_)
+        | Command::View(_)
+        | Command::History(_)
+        | Command::Zoom { .. }
+        | Command::Resize { .. }
+        | Command::Layout(_)
+        | Command::Focus(_)
+        // What a person does with the page they look at.
+        | Command::Pointer { .. }
+        | Command::Activate(_)
+        | Command::Select(_)
+        | Command::Copy
+        | Command::Focused(_)
+        | Command::Keys(_)
+        // Time, a frame answered, and what a window says of itself.
+        | Command::Tick { .. }
+        | Command::RenderReady { .. }
+        | Command::Declined { .. }
+        | Command::Presented
+        | Command::Report => true,
+        // The document, or which one there is.
+        Command::Open { .. }
+        | Command::Close(_)
+        | Command::Reopened { .. }
+        | Command::OpenSignedRevision { .. }
+        | Command::Edit(_)
+        | Command::Undo
+        | Command::Redo
+        | Command::CommitField { .. }
+        | Command::CancelField { .. }
+        | Command::OpeningList { .. }
+        | Command::OpenedList { .. }
+        | Command::Supply { .. }
+        | Command::SupplyFor { .. }
+        | Command::Respond { .. }
+        | Command::Unanswered { .. }
+        | Command::References(_)
+        // What a page draws, and who may do what with it.
+        | Command::SetGroup { .. }
+        | Command::Audience(_)
+        | Command::Separations(_)
+        | Command::Guidelines(_)
+        | Command::NullFontSubstitute(_)
+        | Command::Delegate(_)
+        | Command::Oversize(_)
+        | Command::Restrict(_)
+        | Command::PlayingIn { .. }
+        | Command::InHand { .. }
+        | Command::Present(_)
+        // What a script may do, and the answers one waits for.
+        | Command::Scripts(_)
+        | Command::SequenceBudget(_)
+        | Command::AnswerScripts { .. }
+        | Command::AnswerScript { .. }
+        | Command::InAnswerTo { .. }
+        | Command::Answer { .. }
+        // Work that wants the cores or the memory itself.
+        | Command::Find(_)
+        | Command::Print(_)
+        | Command::Archive(_)
+        | Command::Extract { .. }
+        | Command::Save
+        | Command::SaveRevocation
+        | Command::SaveFreshCopy { .. }
+        | Command::Written { .. }
+        | Command::OnDisk { .. }
+        | Command::MemoBudget(_)
+        // Settings, which nobody changes many times a second.
+        | Command::Trust(_)
+        | Command::Recipient(_)
+        | Command::Clock(_)
+        | Command::Author(_)
+        | Command::TypingLanguage(_)
+        | Command::PlaysHere(_)
+        | Command::ShowsVideoHere(_)
+        | Command::OpensMediaWindows(_)
+        | Command::Beside(_)
+        | Command::PolicyCopy { .. }
+        | Command::RevocationMaterial { .. } => false,
+    }
+}
+
+/// How a command moves the view, for whether a scroll goes on after it ([`Open::travel`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Moves {
+    /// It is a scroll, which says the way itself.
+    Scroll,
+    /// It lays the pages out again, so that what was scrolled over is no longer there.
+    Lays,
+    /// Any other, with the page the view stood at before it: a turn, a link or a script may have
+    /// taken the view elsewhere.
+    From(Option<usize>),
+}
+
+impl Moves {
+    /// How `command` moves the view, which stands at `open`.
+    pub(super) fn by(command: &Command, open: Option<&Open>) -> Self {
+        match command {
+            Command::Scroll { .. } => Self::Scroll,
+            Command::Zoom { .. } | Command::Layout(_) => Self::Lays,
+            _ => Self::From(open.map(|open| open.page_index)),
+        }
+    }
+
+    /// Whether a scroll that moved `open` is over once the command has been carried out.
+    fn ends_a_scroll(self, open: &Open) -> bool {
+        match self {
+            Self::Scroll => false,
+            Self::Lays => true,
+            Self::From(page) => page != Some(open.page_index),
+        }
+    }
+}
+
+/// Whether the read of `ahead` would run beside a read made in place, for nothing: `open`, the
+/// document `id` whose pages are about to be read there, has its page among them or no longer wants
+/// it.
+pub(super) fn runs_beside(ahead: &AheadOut, id: DocumentId, open: &Open) -> bool {
+    open.on(ahead.page).is_some() || !still_wanted(ahead, Some(id), Some(open))
+}
+
+/// Whether the read of `ahead` is still a read of the page as it would be read now, and that page
+/// one the reader is about to need: on the screen and waiting for its read, or among those
+/// [`Viewer::wanted_ahead`] names.
+fn still_wanted(ahead: &AheadOut, focused: Option<DocumentId>, open: Option<&Open>) -> bool {
+    open.is_some_and(|open| {
+        focused == Some(ahead.id)
+            && Arc::ptr_eq(&open.document, &ahead.document)
+            && open.ink == ahead.under.ink
+            && open.view.magnification() == ahead.under.magnification
+            && open.on(ahead.page).map_or_else(
+                || Viewer::wanted_ahead(open).contains(&ahead.page),
+                |on_screen| on_screen.interpreted.is_none(),
+            )
+    })
+}
+
+/// The page the reader comes to next, to be read on a thread of the host's
 /// ([`Viewer::read_ahead`]).
 #[derive(Debug)]
 pub struct ReadAhead {
@@ -45,9 +211,22 @@ pub struct ReadAhead {
     view: pdf_model::view::ViewState,
     fonts: Arc<pdf_model::FontCache>,
     references: Arc<pdf_model::reference::Supply>,
-    ink: u64,
-    serial: u64,
+    under: ReadUnder,
     speculation: Speculation,
+    parts: Parts,
+}
+
+/// The page of a read ahead, come onto the screen before the read has ended
+/// ([`Viewer::read_ahead_arrived`]).
+#[derive(Debug)]
+pub struct Arrived {
+    /// Which page it is, counted from zero.
+    pub page: usize,
+    /// Where its first frame will be drawn, as [`crate::ReadOut::foreseen`] foretells a turn's.
+    pub foreseen: Option<Foreseen>,
+    /// The list as far as it is read, and the rest as it comes: what a drawing beside the read is
+    /// made from, and what [`Viewer::anticipated`] is told the finished list by.
+    pub parts: Parts,
 }
 
 /// What a [`ReadAhead`] read, for [`Viewer::read_ahead_done`].
@@ -56,9 +235,7 @@ pub struct AheadRead {
     page: usize,
     document: Arc<pdf_syntax::Document>,
     read: crate::open::Read,
-    ink: u64,
-    magnification: Option<f32>,
-    serial: u64,
+    under: ReadUnder,
     speculation: Speculation,
 }
 
@@ -74,29 +251,35 @@ impl std::fmt::Debug for AheadRead {
 }
 
 impl ReadAhead {
-    /// Reads the page, on whatever thread the host runs this on, under the speculation the next
-    /// command cancels.
+    /// Reads the page, on whatever thread the host runs this on, under the speculation a command
+    /// that no longer wants the page cancels.
     #[must_use]
     pub fn read(&self) -> AheadRead {
         let read = self.speculation.during(|| {
-            crate::open::first_read(
-                &self.document,
-                self.object.clone(),
-                &self.view,
-                &self.fonts,
-                &self.references,
-            )
+            self.parts.during(|| {
+                crate::open::first_read(
+                    &self.document,
+                    self.object.clone(),
+                    &self.view,
+                    &self.fonts,
+                    &self.references,
+                )
+            })
         });
         AheadRead {
             id: self.id,
             page: self.page,
             document: Arc::clone(&self.document),
             read,
-            ink: self.ink,
-            magnification: self.view.magnification(),
-            serial: self.serial,
+            under: self.under,
             speculation: self.speculation.clone(),
         }
+    }
+
+    /// Whether the read was cancelled, so that what it returns is dropped.
+    #[must_use]
+    pub fn cancelled(&self) -> bool {
+        self.speculation.is_cancelled()
     }
 
     /// The page it reads, from zero.
@@ -118,17 +301,27 @@ impl AheadRead {
     pub const fn page(&self) -> usize {
         self.page
     }
+
+    /// The read as one the screen waits for, for [`Viewer::anticipated`]: what a host makes of it
+    /// once [`Viewer::read_ahead_arrived`] has answered.
+    #[must_use]
+    pub fn arrived(self) -> Anticipated {
+        Anticipated::of_a_read_ahead(self.id, self.page, self.document, self.read, self.under)
+    }
 }
 
 impl Viewer {
-    /// The page after the focused document's arrangement, handed out to be read on a thread of
-    /// the host's while the reader looks at this one (`doc/questions/A1203`, ADR 4227).
+    /// The page the reader of the focused document comes to next, handed out to be read on a
+    /// thread of the host's while the reader looks at this one (`doc/questions/A1203` and `A2806`,
+    /// ADRs 4227 and 10246): the page after the arrangement, or the page before it where a scroll
+    /// up a continuous one is what moved the view last.
     ///
-    /// **Asked when the host is idle, and only then.** A host calls this once nothing is queued
-    /// and the frame in front has gone up; it runs [`ReadAhead::read`] on a thread of its own and
-    /// hands the result to [`Self::read_ahead_done`]. The next [`Self::handle`] cancels the read,
-    /// whatever the command, and its result is then dropped: a person's input never waits behind
-    /// a page nobody asked for.
+    /// **Asked when the host is idle, and while it scrolls** ([`Self::is_scrolling`]). A host calls
+    /// this once nothing is queued and the frame in front has gone up, and after each frame of a
+    /// scroll; it runs [`ReadAhead::read`] on a thread of its own and hands the result to
+    /// [`Self::read_ahead_done`]. A command that leaves the page wanted lets the read run; any other
+    /// cancels it, and its result is then dropped. Where the view reaches the page before the read
+    /// has ended, [`Self::read_ahead_arrived`] makes it the read the screen waits for.
     ///
     /// `None` — nothing to read — where:
     /// - **a page of the arrangement has not been presented**: every page on the screen is
@@ -138,7 +331,8 @@ impl Viewer {
     /// - the document memo's budget is zero (`Command::MemoBudget`): the host keeps nothing
     ///   across pages, and a page read ahead is a page kept;
     /// - the arrangement shows the last page, or every page of the next spread is already kept and
-    ///   current.
+    ///   current;
+    /// - the page was read ahead beside these same pages and did not fit the budget.
     ///
     /// **One page at a time, of the next spread.** Under a one-page arrangement that is the next
     /// page; under Table 29's two-page arrangements it is the first page of the next spread not
@@ -160,12 +354,15 @@ impl Viewer {
         if !presented || open.fonts.memo_budget() == 0 {
             return None;
         }
-        let page = Self::next_spread(open)
+        let page = Self::wanted_ahead(open)
             .into_iter()
-            .find(|&page| !open.kept.holds(page, open.ink, open.view.magnification()))?;
+            .find(|&page| !open.kept.holds(page, open.ink, open.view.magnification()))
+            .filter(|&page| !open.kept.had_no_room_for(page))?;
         let object = open.page(page)?;
         let serial = self.next_out;
+        let under = ReadUnder::now(open, serial);
         let speculation = Speculation::new();
+        let parts = Parts::new();
         let read = ReadAhead {
             id,
             page,
@@ -174,37 +371,109 @@ impl Viewer {
             view: open.view.clone(),
             fonts: Arc::clone(&open.fonts),
             references: Arc::clone(&open.references),
-            ink: open.ink,
-            serial,
+            under,
             speculation: speculation.clone(),
+            parts: parts.clone(),
         };
-        self.next_out = serial.wrapping_add(1);
         self.ahead = Some(AheadOut {
-            serial,
+            id,
+            document: Arc::clone(&open.document),
+            page,
+            under,
             speculation,
+            parts,
         });
+        self.next_out = serial.wrapping_add(1);
         Some(read)
+    }
+
+    /// Whether a scroll over a continuous arrangement is what moved the view last: when a host asks
+    /// for the next [`Self::read_ahead`] without waiting for its loop to rest (`doc/questions/A2806`).
+    #[must_use]
+    pub fn is_scrolling(&self) -> bool {
+        self.focused()
+            .is_some_and(|open| open.travel.is_some() && crate::layout::continuous(open.layout))
+    }
+
+    /// Makes the read ahead that is out the read the screen waits for, where the view has reached its
+    /// page before it ended: a [`Self::handle_unread`] turned to the page or scrolled onto it
+    /// (`doc/questions/A2806`, ADR 10247).
+    ///
+    /// **From here it is a read [`Self::read_out`] handed out**: no command cancels it, no `settle`
+    /// reads its page a second time, and the host gives what it reads to [`Self::anticipated`], as
+    /// [`AheadRead::arrived`]. Stopping it to begin the same page again would cost the person the part
+    /// that is already read. `viewport` and `scale` are [`Self::read_out`]'s, for the frame foretold.
+    ///
+    /// `None` where no read ahead is out, where its page is not on the screen or is read already, and
+    /// where another read is out; the host then asks [`Self::read_out`], which cancels a read ahead a
+    /// host has lost, so that two never run at once.
+    pub fn read_ahead_arrived(&mut self, viewport: (u32, u32), scale: f32) -> Option<Arrived> {
+        if self.out.is_some() {
+            return None;
+        }
+        let budget = self.raster_budget();
+        let (page, foreseen) = {
+            let ahead = self.ahead.as_ref()?;
+            let open = self.focused()?;
+            if open.on(ahead.page).is_none() || !still_wanted(ahead, self.focused, Some(open)) {
+                return None;
+            }
+            (
+                ahead.page,
+                Foreseen::of(open, ahead.page, (viewport, scale), budget),
+            )
+        };
+        let ahead = self.ahead.take()?;
+        self.out = Some(Out::of(ahead.id, vec![page], ahead.under));
+        Some(Arrived {
+            page,
+            foreseen,
+            parts: ahead.parts,
+        })
+    }
+
+    /// Cancels the read ahead that is out where `command` does not spare it, before the command is
+    /// carried out.
+    pub(super) fn mind_the_read_ahead_before(&mut self, command: &Command) {
+        if !spares_the_read(command) {
+            self.cancel_read_ahead();
+        }
+    }
+
+    /// Forgets which way a scroll went, where the command just carried out moved the view another
+    /// way (`moves`), and cancels the read ahead that is out where the view as it now stands does not
+    /// want it.
+    pub(super) fn mind_the_read_ahead(&mut self, moves: Moves) {
+        if let Some(open) = self.focused_mut()
+            && moves.ends_a_scroll(open)
+        {
+            open.travel = None;
+        }
+        if let Some(ahead) = &self.ahead
+            && !still_wanted(ahead, self.focused, self.documents.get(&ahead.id))
+        {
+            self.cancel_read_ahead();
+        }
     }
 
     /// Stops the read ahead that is out, without a command, and says whether one was: what it
     /// returns is then dropped by [`Self::read_ahead_done`]. For a host that has a reason to stop
     /// it other than input — the confined worker's host, whose cancel crosses as a message of its
-    /// own (ADR 4244). Any command stops it as well ([`Self::handle`]).
+    /// own (ADR 4244). A command that no longer wants the page stops it as well ([`Self::handle`]).
     pub fn cancel_read_ahead(&mut self) -> bool {
         self.ahead.take().inspect(AheadOut::cancel).is_some()
     }
 
     /// Takes in what a [`ReadAhead`] read, and says whether the page is now kept.
     ///
-    /// Dropped — `false` — where a command came in since it was handed out (the command cancelled
-    /// it), where the document is no longer the one it read or its ink has moved, where the page
-    /// has arrived on the screen meanwhile, and where it does not fit the memo's budget beside the
-    /// page just left (ADR 4228).
+    /// Dropped — `false` — where a command cancelled it since it was handed out, where the document
+    /// is no longer the one it read or its ink has moved, where the page has arrived on the screen
+    /// meanwhile, and where it does not fit the memo's budget beside the page just left (ADR 4228).
     pub fn read_ahead_done(&mut self, read: AheadRead) -> bool {
         if self
             .ahead
             .as_ref()
-            .is_none_or(|out| out.serial != read.serial)
+            .is_none_or(|out| out.under.serial != read.under.serial)
         {
             return false;
         }
@@ -216,33 +485,51 @@ impl Viewer {
             return false;
         };
         if !Arc::ptr_eq(&open.document, &read.document)
-            || open.ink != read.ink
+            || open.ink != read.under.ink
             || open.on(read.page).is_some()
         {
             return false;
         }
         let budget = open.kept_budget();
-        let spread = Self::next_spread(open);
+        let spread = Self::wanted_ahead(open);
         open.kept.read_ahead(
-            KeptPage::ahead(read.page, read.read, read.ink, read.magnification),
+            KeptPage::ahead(
+                read.page,
+                read.read,
+                read.under.ink,
+                read.under.magnification,
+            ),
             &spread,
             budget,
         )
     }
 
-    /// The pages of the row after the last page on the screen: what a turn forward brings on.
-    fn next_spread(open: &Open) -> Vec<usize> {
-        open.on_screen
-            .iter()
-            .map(|on_screen| on_screen.page)
+    /// The pages the reader comes to next, which is what a read ahead is of: the row after the last
+    /// page on the screen, or the row before the first where a scroll up a continuous arrangement
+    /// moved the view last (`doc/questions/A2806`).
+    ///
+    /// **Where that row above was left and is still kept, the row below again**, so that somebody who
+    /// scrolls back a little has the page after this one read as ADR 4227 has it. Where the row above
+    /// was itself read ahead, nothing more: one page is read ahead of the reader at a time.
+    fn wanted_ahead(open: &Open) -> Vec<usize> {
+        let pages = || open.on_screen.iter().map(|on_screen| on_screen.page);
+        let row = |page: usize| crate::layout::row_of(open.layout, page);
+        let pages_in = |row: usize| crate::layout::pages_in(open.layout, row, open.page_count);
+        if open.travel == Some(Travel::Up)
+            && crate::layout::continuous(open.layout)
+            && let Some(above) = pages().min().and_then(|first| row(first).checked_sub(1))
+        {
+            let above = pages_in(above);
+            if above.iter().any(|&page| {
+                open.kept.holds_ahead(page)
+                    || !open.kept.holds(page, open.ink, open.view.magnification())
+            }) {
+                return above;
+            }
+        }
+        pages()
             .max()
-            .map_or_default(|last| {
-                crate::layout::pages_in(
-                    open.layout,
-                    crate::layout::row_of(open.layout, last).saturating_add(1),
-                    open.page_count,
-                )
-            })
+            .map_or_default(|last| pages_in(row(last).saturating_add(1)))
     }
 
     /// Gives the memo the room a page just read has taken in it, from the pages left before the

@@ -328,6 +328,9 @@ impl Viewer {
             serial,
             put_off: false,
         });
+        // The screen's own read is the one that runs: a read ahead still out is of a page the view
+        // has no use for yet, or one its host has lost, and two never run at once (ADR 10246).
+        self.cancel_read_ahead();
         Some(read_out)
     }
 
@@ -649,17 +652,50 @@ pub struct Anticipated {
     more: Vec<(usize, crate::open::Read)>,
 }
 
-/// What a [`ReadOut`]'s pages were read under.
+impl Anticipated {
+    /// What a read ahead read of a page that has come onto the screen since
+    /// ([`Viewer::read_ahead_arrived`]).
+    pub(super) fn of_a_read_ahead(
+        id: DocumentId,
+        page: usize,
+        document: Arc<pdf_syntax::Document>,
+        read: crate::open::Read,
+        under: ReadUnder,
+    ) -> Self {
+        Self {
+            id,
+            page,
+            document,
+            read: Some(read),
+            out: Some(under),
+            more: Vec::new(),
+        }
+    }
+}
+
+/// What the pages of a [`ReadOut`] or a [`crate::ReadAhead`] were read under.
 #[derive(Debug, Clone, Copy)]
-struct ReadUnder {
+pub(super) struct ReadUnder {
     /// The read's serial.
-    serial: u64,
+    pub(super) serial: u64,
     /// [`Open::ink`] when it was handed out.
-    ink: u64,
+    pub(super) ink: u64,
     /// The magnification its view stated.
-    magnification: Option<f32>,
+    pub(super) magnification: Option<f32>,
     /// [`Open::layers_by_zoom`] when it was handed out.
     layers: u64,
+}
+
+impl ReadUnder {
+    /// What a page of `open` handed out now, as `serial`, is read under.
+    pub(super) fn now(open: &Open, serial: u64) -> Self {
+        Self {
+            serial,
+            ink: open.ink,
+            magnification: open.view.magnification(),
+            layers: open.layers_by_zoom,
+        }
+    }
 }
 
 /// A page turn's read, owned, for a thread of the host's choosing while the viewer goes on
@@ -695,6 +731,18 @@ pub(super) struct Out {
     serial: u64,
     /// Whether no read is running: the host does other work first ([`Viewer::put_off_the_read`]).
     put_off: bool,
+}
+
+impl Out {
+    /// The read of `pages` that runs under `under`.
+    pub(super) fn of(document: DocumentId, pages: Vec<usize>, under: ReadUnder) -> Self {
+        Self {
+            document,
+            pages,
+            serial: under.serial,
+            put_off: false,
+        }
+    }
 }
 
 impl ReadOut {
@@ -797,13 +845,24 @@ impl<'a> Anticipating<'a> {
     /// differ.
     #[must_use]
     pub fn foresee(&self, viewport: (u32, u32), scale: f32) -> Option<Foreseen> {
-        let magnification = self.open.magnification(viewport, scale)?;
-        let page = self.reader.page;
-        let size = self.open.page_size(page)?;
-        let target =
-            TargetSpec::for_page(&DisplayList::new(size), magnification, self.budget).ok()?;
-        let origin = crate::layout::origin_of(self.open, page, viewport, scale, magnification)?;
-        Some(Foreseen {
+        Foreseen::of(self.open, self.reader.page, (viewport, scale), self.budget)
+    }
+}
+
+impl Foreseen {
+    /// [`Anticipating::foresee`] for `page` of `open`, in a window of a viewport and a scale, where a
+    /// page's raster may hold `budget` pixels.
+    pub(super) fn of(
+        open: &Open,
+        page: usize,
+        (viewport, scale): ((u32, u32), f32),
+        budget: u64,
+    ) -> Option<Self> {
+        let magnification = open.magnification(viewport, scale)?;
+        let size = open.page_size(page)?;
+        let target = TargetSpec::for_page(&DisplayList::new(size), magnification, budget).ok()?;
+        let origin = crate::layout::origin_of(open, page, viewport, scale, magnification)?;
+        Some(Self {
             target,
             origin,
             page,

@@ -1,8 +1,8 @@
 //! The pages an open document keeps off the screen: those the reader has just left, and those
-//! read ahead of the reader while the screen was still (`doc/questions/A1203`, ADRs 4227, 4228,
-//! 4245, 10138).
+//! read ahead of the reader (`doc/questions/A1203` and `A2806`, ADRs 4227, 4228, 4245, 10138,
+//! 10246).
 //!
-//! **Which these are.** The owner's answer to Q1203 names two: the next page read in idle time
+//! **Which these are.** The owner's answer to Q1203 names two: the next page read ahead
 //! so that a turn forward finds it read, and "the page just left as well, so that a turn back is
 //! free". Under Table 29's two-page arrangements a turn brings a spread, so both are a spread:
 //! up to two pages each, and one under every other arrangement (ADR 4245). Behind the spread just
@@ -149,6 +149,9 @@ pub(crate) struct Kept {
     behind: Vec<KeptPage>,
     /// The pages of the next spread read ahead, in the order they were read.
     ahead: Vec<KeptPage>,
+    /// The page read ahead that did not fit beside the others, until one of them goes: reading it
+    /// again before that would read it for nothing, once for every frame of a scroll.
+    no_room_for: Option<usize>,
 }
 
 /// What `kept` is charged, together.
@@ -190,11 +193,22 @@ impl Kept {
             .any(|kept| kept.page == page && kept.answers(ink, magnification))
     }
 
+    /// Whether `page` is one read ahead and not one left.
+    pub(crate) fn holds_ahead(&self, page: usize) -> bool {
+        self.ahead.iter().any(|kept| kept.page == page)
+    }
+
+    /// Whether `page` was read ahead beside the pages kept now and found no room.
+    pub(crate) fn had_no_room_for(&self, page: usize) -> bool {
+        self.no_room_for == Some(page)
+    }
+
     /// Keeps the pages just left. The last `width` of them in page order, `width` being the
     /// arrangement's pages to a row, stand as the spread just left, as many as fit `budget` alone;
     /// the rest of them, and the spread left before, join the pages left earlier. What no longer
     /// fits beside the spread just left is let go ([`Self::fit`]).
     pub(crate) fn leave(&mut self, mut left: Vec<KeptPage>, width: usize, budget: usize) {
+        self.no_room_for = None;
         left.sort_by_key(|kept| kept.page);
         for kept in [&mut self.earlier, &mut self.behind, &mut self.ahead] {
             kept.retain(|kept| left.iter().all(|left| left.page != kept.page));
@@ -224,6 +238,7 @@ impl Kept {
                 .saturating_add(ahead.bytes)
                 > budget
         {
+            self.no_room_for = Some(ahead.page);
             return false;
         }
         for kept in [&mut self.ahead, &mut self.earlier] {
@@ -251,6 +266,7 @@ impl Kept {
     /// ([`Self::fit_earlier`]), then the pages read ahead, the last read first, then the spread
     /// just left, the first in page order first.
     pub(crate) fn fit(&mut self, budget: usize) {
+        self.no_room_for = None;
         self.fit_earlier(budget);
         while charged(&self.behind).saturating_add(charged(&self.ahead)) > budget
             && self.ahead.pop().is_some()
@@ -290,6 +306,7 @@ impl Kept {
     /// Lets go of every page kept: what the screen's own interpretations were dropped for drops
     /// these.
     pub(crate) fn clear(&mut self) {
+        self.no_room_for = None;
         self.earlier.clear();
         self.behind.clear();
         self.ahead.clear();

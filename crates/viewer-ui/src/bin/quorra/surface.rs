@@ -198,7 +198,6 @@ impl App {
         stages.presented = stages.approximated.is_some()
             || matches!(outcome, Some(Rendered::Presented | Rendered::Raster(_)));
         if stages.presented {
-            self.presents = self.presents.wrapping_add(1);
             self.cadence.presented(std::time::Instant::now());
             self.settle_cadence();
         }

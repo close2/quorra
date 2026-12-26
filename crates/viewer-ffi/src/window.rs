@@ -398,7 +398,7 @@ impl Window {
         self.settle();
     }
 
-    /// The caller's loop has nothing left to do: the page after the screen's is read on a thread
+    /// The caller's loop has nothing left to do: the page the reader comes to next is read on a thread
     /// of its own, and [`Self::tick`] takes it in when [`Self::interval`] says (ADR 4243). The
     /// toolkit windows do this at the end of their own pump; this window's pump is its caller's
     /// loop, so the caller says when it rests.
@@ -1104,10 +1104,15 @@ impl Window {
     }
 
     /// What every entry point does before it returns: the next document waiting starts, once the
-    /// call that made it due has finished, which is `viewer-qt`'s flag read on the next drain.
+    /// call that made it due has finished, which is `viewer-qt`'s flag read on the next drain, and
+    /// while a scroll goes on the page it moves toward is read, because a caller's loop that is
+    /// scrolling is not idle ([`Self::idle`], ADR 10246).
     fn settle(&mut self) {
         while std::mem::take(&mut self.arrival_due) {
             self.open_the_next();
+        }
+        if self.state.viewer.is_scrolling() {
+            self.read_ahead_at_rest();
         }
         let now = std::time::Instant::now();
         self.presentation_at = self

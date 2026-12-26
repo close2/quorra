@@ -10,7 +10,7 @@ use super::{DocumentId, MAX_PIXELS, RenderToken, Turn, Viewer};
 use crate::Rendered;
 use crate::command::{PageTarget, Viewing, Zoom};
 use crate::event::{Event, RenderRequest};
-use crate::open::{Open, Pending};
+use crate::open::{Open, Pending, Travel};
 
 impl Viewer {
     /// Moves the page under the viewport, clamped to the raster the host is holding.
@@ -31,6 +31,11 @@ impl Viewer {
             return;
         };
         open.scroll = (open.scroll.0 + dx, open.scroll.1 + dy);
+        if dy > 0.0 {
+            open.travel = Some(Travel::Down);
+        } else if dy < 0.0 {
+            open.travel = Some(Travel::Up);
+        }
         // Clamped — and, under a continuous arrangement, carried across the row boundary — in
         // `settle`, which is where the magnification the arrangement is measured in is known.
         events.push(damage(viewport));
@@ -403,6 +408,14 @@ impl Viewer {
         }
 
         if !unread {
+            // What is read here is read on this thread, and a read ahead no longer wanted, or of a
+            // page about to be read here, does not run beside it (ADR 10246).
+            if let Some(ahead) = &self.ahead
+                && super::read_ahead::runs_beside(ahead, id, open)
+            {
+                ahead.cancel();
+                self.ahead = None;
+            }
             Self::interpret_arranged(open, id, out.as_deref(), events);
         }
     }

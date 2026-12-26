@@ -910,16 +910,10 @@ pub(crate) struct App {
     pub(crate) moved_beside_the_read: bool,
     /// Whether what a person types still goes where they are typing.
     pub(crate) keyboard: crate::typing::Keyboard,
-    /// The page after this one, counted from zero, and its read on a thread of its own while the
-    /// window rests, until the loop takes it in (`doc/questions/A1203`, ADR 4227):
-    /// `App::read_ahead_while_idle`.
-    pub(crate) reading_ahead: Option<(usize, std::thread::JoinHandle<viewer_core::AheadRead>)>,
-    /// How many frames the window had put up when it last handed a read ahead out, so that one is
-    /// started once per frame presented and a read a command cancelled is not started again until
-    /// the next frame goes up.
-    pub(crate) read_ahead_at: Option<u64>,
-    /// How many frames the window has put up.
-    pub(crate) presents: u64,
+    /// The page the reader comes to next, read on a thread of its own while the window rests or
+    /// scrolls, until the loop takes it in (`doc/questions/A1203`, ADRs 4227 and 10246):
+    /// `App::read_ahead`.
+    pub(crate) reading_ahead: Option<viewer_host::loading::ReadingAhead>,
     /// The commands that came behind a turn whose read is out — a second turn, and every command
     /// after it — handed on in order once the read is in (ADR 2344).
     pub(crate) behind_the_turn: std::collections::VecDeque<viewer_host::in_order::Behind>,
@@ -1198,8 +1192,6 @@ impl App {
             moved_beside_the_read: false,
             keyboard: crate::typing::Keyboard::default(),
             reading_ahead: None,
-            read_ahead_at: None,
-            presents: 0,
             behind_the_turn: std::collections::VecDeque::new(),
             read_shown: false,
             loading: None,

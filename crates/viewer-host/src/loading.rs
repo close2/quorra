@@ -494,26 +494,75 @@ impl Ahead {
         }
     }
 
+    /// The read ahead of a page that has come onto the screen before its read ended, as the read a
+    /// turn hands out: the page drawn beside what is left of it, taken in with [`Turning::land`]
+    /// (`doc/questions/A2806`, ADR 10247). `arrived` is [`Viewer::read_ahead_arrived`]'s answer, which
+    /// a window asks for where it holds `reading`, and `ended` is [`Self::read_out`]'s.
+    ///
+    /// The page goes on being read on the one thread that read it from the start; the thread begun
+    /// here only waits for that one and draws.
+    ///
+    /// # Panics
+    ///
+    /// Where the operating system refuses a thread, as `std::thread::spawn` does.
+    #[must_use]
+    pub fn take_over(
+        self,
+        reading: ReadingAhead,
+        arrived: viewer_core::Arrived,
+        ended: impl FnOnce() + Send + 'static,
+    ) -> Turning {
+        let ahead = self.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let ends = Ends(Arc::clone(&done), Some(ended));
+        let (page, foreseen, parts) = (arrived.page, arrived.foreseen, arrived.parts);
+        let thread = std::thread::spawn(move || {
+            let _ends = ends;
+            let (read, drawn) = ahead.drawn_beside(foreseen, &parts, || reading.thread.join());
+            match read {
+                Ok(read) => (read.arrived(), parts, drawn),
+                Err(panic) => std::panic::resume_unwind(panic),
+            }
+        });
+        Turning {
+            thread,
+            done,
+            ahead: self,
+            page,
+            began: Instant::now(),
+        }
+    }
+
     /// [`Self::read_out`]'s thread: the read here, the drawing on a thread beside it, exactly as
     /// [`Self::anticipate`] arranges the two.
     fn read_beside(&self, read_out: &ReadOut) -> (Anticipated, Parts, Option<Underway>) {
         let parts = Parts::new();
+        let (read, drawn) =
+            self.drawn_beside(read_out.foreseen(), &parts, || read_out.read(&parts));
+        (read, parts, drawn)
+    }
+
+    /// What `read` answers, run on this thread, and the page as far as a drawer beside it drew it
+    /// from `parts`, at the place foretold for it.
+    fn drawn_beside<T>(
+        &self,
+        foreseen: Option<Foreseen>,
+        parts: &Parts,
+        read: impl FnOnce() -> T,
+    ) -> (T, Option<Underway>) {
         let (tell, ended) = channel();
-        let foreseen = read_out.foreseen();
         let (read, drawn) = std::thread::scope(|scope| {
-            let handing = &parts;
-            let drawer = scope.spawn(move || self.draw_beside(|_| foreseen, handing, &ended));
+            let drawer = scope.spawn(move || self.draw_beside(|_| foreseen, parts, &ended));
             let read = {
                 let _ended = Ended(tell);
-                read_out.read(&parts)
+                read()
             };
             (read, drawer.join())
         });
-        let drawn = match drawn {
-            Ok(drawn) => drawn,
+        match drawn {
+            Ok(drawn) => (read, drawn),
             Err(panic) => std::panic::resume_unwind(panic),
-        };
-        (read, parts, drawn)
+        }
     }
 
     /// The drawer's side: waits for the read to have run [`GLIMPSE_AFTER`] and for the window's
@@ -673,12 +722,13 @@ impl<F: FnOnce()> Drop for Ends<F> {
 /// **Four milliseconds, a quarter of a 60 Hz frame**, rather than [`crate::drawing::POLL`]'s one:
 /// nobody waits on this read, so taking it in a few milliseconds late costs nothing a reader sees,
 /// while a window looking every millisecond through a read of a hundred and more would wake its
-/// toolkit a hundred times for it. A turn that comes before the look finds the page unread and
-/// reads it, as it always did — the turn's command cancels the read.
+/// toolkit a hundred times for it. A command that comes before the look has the read taken in first.
 pub const READ_AHEAD_POLL: Duration = Duration::from_millis(4);
 
-/// The page after the screen's, read on a thread of its own while the window rests, until the
-/// window takes it in (`doc/questions/A1203`, ADRs 4227 and 4243) — [`Self::spawn`]'s answer.
+/// The page the reader comes to next, read on a thread of its own while the window rests or scrolls,
+/// until the window takes it in (`doc/questions/A1203` and `A2806`, ADRs 4227, 4243 and 10246) —
+/// [`Self::spawn`]'s answer. Where the view reaches the page first, [`Ahead::take_over`] makes it the
+/// read the screen waits for.
 #[derive(Debug)]
 pub struct ReadingAhead {
     /// The thread reading, until the window joins it.

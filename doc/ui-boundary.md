@@ -151,7 +151,9 @@ What follows is why each later addition passed the test.
   retypes (ADR 1726).
 - The read ahead crosses as two frame kinds of the confined wire's own, `FRAME_READ_AHEAD` and
   `FRAME_CANCEL_READ_AHEAD`, rather than as commands: the core hands it out by a method, because
-  its thread is the host's, and in the confined pair that host is the worker (ADR 4244).
+  its thread is the host's, and in the confined pair that host is the worker (ADR 4244), which begins the
+  next read itself while its host scrolls (ADR 10246). `Viewer::read_ahead_arrived` makes it the
+  screen's own read where the view reaches the page first (ADR 10247).
 - Page one's interpretation before a viewport, `Viewer::anticipate`, crosses as a frame kind of the
   same sort, `FRAME_ANTICIPATE`, asked for after the open so that the open's answer does not wait
   for the page and the page asks its host for anything inside an exchange (ADR 4271).

@@ -21,10 +21,12 @@ use viewer_core::{
     Answer, Command, DocumentId, Edit, Entered, Event, Find, FindDirection, PageTarget,
     PointerAction, Purpose, Query, ReadOut, RenderRequest, Rendered, Viewer, Zoom,
 };
+use viewer_host::Ahead;
 use viewer_host::in_order::{Behind, next_due};
 use viewer_host::loading::{
-    Window, documents_with_an_edit, draws_beside_the_read, fields_changed_behind, holds_an_edit_up,
-    may_turn, read_again, read_on, turned, turns_whatever_it_meets, uncovers, waits,
+    ReadingAhead, Window, documents_with_an_edit, draws_beside_the_read, fields_changed_behind,
+    holds_an_edit_up, may_turn, read_again, read_on, turned, turns_whatever_it_meets, uncovers,
+    waits,
 };
 
 /// The one document these tests open.
@@ -1289,4 +1291,81 @@ fn a_page_added_beside_a_read_waits_for_nothing_and_is_one_edit() {
             "undoing: {undoing}"
         );
     }
+}
+
+/// A scroll that comes to the page being read ahead waits for the rest of that read, on the thread
+/// that began it, and the window takes it in as it takes a turn's: the page it then asks for is the
+/// page a viewer that read it in place asks for (`doc/questions/A2806`, ADR 10247). The read is held
+/// at its end until the test lets it go.
+#[test]
+fn a_page_reached_while_it_is_read_ahead_is_taken_in_as_a_turn_s_read_is() {
+    let opened = || {
+        let mut viewer = Viewer::new(WINDOW.width, WINDOW.height, WINDOW.scale);
+        for command in [
+            Command::Open {
+                id: DOCUMENT,
+                bytes: pages_of(4, "null").into(),
+                password: None,
+                fragment: None,
+            },
+            Command::Layout(PageLayout::OneColumn),
+        ] {
+            let mut owed: Vec<Event> = viewer.handle(command).collect();
+            while let Some(event) = owed.pop() {
+                if let Event::NeedsRender(request) = event {
+                    owed.extend(viewer.handle(Command::RenderReady {
+                        token: request.token,
+                        rendered: Rendered::Presented,
+                    }));
+                }
+            }
+        }
+        viewer
+    };
+    let asked = |events: Vec<Event>| -> RenderRequest {
+        let mut asked = events.into_iter().filter_map(|event| match event {
+            Event::NeedsRender(request) => Some(request),
+            _ => None,
+        });
+        let request = asked.next().expect("the page is asked for");
+        assert!(asked.next().is_none(), "and nothing else is");
+        request
+    };
+    let scroll = || Command::Scroll { dx: 0.0, dy: 100.0 };
+
+    let mut viewer = opened();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    let reading = ReadingAhead::spawn(viewer.read_ahead().expect("page two"), move || {
+        // Dropped by the test, or sent to: either lets the thread end.
+        let _ = held.recv();
+    })
+    .expect("a thread");
+    viewer.handle_unread(scroll()).for_each(drop);
+    let arrived = viewer
+        .read_ahead_arrived(WINDOW.viewport(), WINDOW.scale)
+        .expect("page two is on the screen, and its read is out");
+    let ahead = Ahead::page_sized();
+    ahead.window_is(WINDOW);
+    let turning = ahead.take_over(reading, arrived, || ());
+    assert_eq!(turning.page(), 1);
+    assert!(!turning.ended(), "the read has not ended");
+    assert!(
+        viewer.view_moves_beside_the_read(),
+        "the view goes on moving over the page that is read"
+    );
+    go_on.send(()).expect("the reading thread waits");
+    while !turning.ended() {
+        std::thread::yield_now();
+    }
+    let (mut events, _) = turning.land(&mut viewer);
+    events.extend(viewer.read_the_rest());
+    let request = asked(events);
+
+    let in_place = asked(opened().handle(scroll()).collect());
+    assert_eq!((request.page, request.target), (1, in_place.target));
+    assert_eq!(
+        format!("{:?}", request.list),
+        format!("{:?}", in_place.list),
+        "the page read ahead draws what the page read in place draws"
+    );
 }
