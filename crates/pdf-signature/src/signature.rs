@@ -4383,18 +4383,23 @@ const A_SIGNATURE_READ: usize = 16;
 /// hides a revision from the chain and not from the file (ADR 10439).
 ///
 /// **What it costs is what the file says of itself** ([`states_an_earlier_revision`]): a file of one
-/// revision is asked nothing but the few kilobytes that function reads, whatever its length (ADR
-/// 10466). One with an update costs a walk of the chain (`Document::each_revision`) and the form of
-/// each revision, up to a bound over all of them; and only one that holds a revision its chain does
-/// not come to is looked through, once and up to [`MAX_LOOKED_THROUGH`]
-/// ([`EarlierSignatures::cut`]). Nothing on the launch path asks.
+/// revision that names no signature is asked nothing but the few kilobytes that function reads,
+/// whatever its length (ADR 10466). One with an update costs a walk of the chain
+/// (`Document::each_revision`) and the form of each revision, up to a bound over all of them. One that
+/// shows a revision its chain does not come to is looked through, once and up to
+/// [`MAX_LOOKED_THROUGH`] ([`EarlierSignatures::cut`]); and so is one that names a signature, whose
+/// every octet signed is digested for the same report. Nothing on the launch path asks.
 #[must_use]
 pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
     let mut named = signatures(document);
-    named.extend(permissions(document).doc_mdp_signature);
+    let permissions_now = permissions(document);
+    let is_signed = !named.is_empty()
+        || permissions_now.doc_mdp_signature.is_some()
+        || permissions_now.usage_rights_signature.is_some();
+    named.extend(permissions_now.doc_mdp_signature);
     let mut found = EarlierSignatures::default();
     let (mut walked, mut octets) = (0_usize, 0_usize);
-    let hidden = if passes_a_revision_by(document) {
+    let hidden = if is_signed || passes_a_revision_by(document) {
         unlinked(document)
     } else {
         Unlinked::default()
@@ -4452,8 +4457,8 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
 /// Whether `document`'s file says that it holds an earlier revision, so that [`earlier_signatures`]
 /// has more to read than the file as it stands.
 ///
-/// Asked before a report is made where commands are answered: it reads at most three times
-/// [`BESIDE_A_SECTION`] octets, next to what opening the file read (ADR 10466).
+/// Asked before a report is made where commands are answered: it reads the form, `/Perms` and at most
+/// [`MAX_BESIDE`] times [`BESIDE_A_SECTION`] octets, next to what opening the file read (ADR 10466).
 #[must_use]
 pub fn states_an_earlier_revision(document: &Document) -> bool {
     leads_to_an_earlier_revision(document) || passes_a_revision_by(document)
@@ -4473,51 +4478,133 @@ fn leads_to_an_earlier_revision(document: &Document) -> bool {
             .any(|pair| matches!(pair, [newer, older] if newer > older))
 }
 
-/// How many octets are read before the end of the file, its last section and its catalog for the end
-/// of a revision that the chain does not come to: `pdf_syntax`'s own first look for a `startxref`.
+/// How many octets are read before the end of the file, its last section and each object that names a
+/// signature ([`beside`]) for the end of a revision that the chain does not come to: `pdf_syntax`'s own
+/// first look for a `startxref`.
 const BESIDE_A_SECTION: usize = 2048;
+
+/// Before how many places in the file that is read.
+const MAX_BESIDE: usize = 24;
+
+/// How many of the fields that a form lists itself are asked whether they are for a signature.
+const MAX_FIELDS_BESIDE: usize = 1024;
 
 /// Whether `document`'s file shows, where it was read to be opened, that it holds a revision its
 /// cross-reference chain does not come to.
 ///
-/// Four things show it. A chain that names a section and does not reach it, and a table rebuilt by
-/// scanning, are departures the parser met. The other two are what §7.5.5 has at the end of every
-/// revision, a `startxref` and an offset, where the chain knows no section at that offset: at the end
-/// of the file, or just before the newest section or the catalog. An update that takes a
-/// certification out writes a catalog, so one of the three has the end of the revision before it.
+/// Three things show it (ADR 10466):
 ///
-/// **An update made to hide a revision can keep clear of all four**, and is not looked for: telling it
-/// from a file of one revision takes reading every octet of every file, and the same hand could write
-/// the document anew and leave no trace at all (ADR 10466). A file that shows nothing is not one that
-/// was never signed, and no sentence says so.
+/// - a departure that the parser met: a chain that names a section and does not reach it, or a table
+///   rebuilt by scanning;
+/// - a document that says it is signed and names no signature ([`misses_a_signature`]);
+/// - what §7.5.5 has at the end of every revision, a `startxref` and an offset, where the chain knows no
+///   section at that offset: at the end of the file, just before the newest section, or just before one
+///   of the objects by which a document names its signatures. An update that takes a signature out
+///   writes one of those.
+///
+/// **An update made to hide a revision can keep clear of all three**, and is not looked for: telling it
+/// from a file of one revision takes reading every octet of every file. A file that shows nothing is
+/// not one that was never signed, and no sentence says so.
 fn passes_a_revision_by(document: &Document) -> bool {
     let (file, table) = (document.bytes(), document.xref());
-    if table.recovered_by_scan() || table.chain_cut() {
+    if table.recovered_by_scan() || table.chain_cut() || misses_a_signature(document) {
         return true;
     }
     let sections = table.section_offsets();
-    let catalog = document
-        .trailer()
-        .get("Root")
-        .and_then(Object::as_reference)
-        .and_then(|root| match table.location(root.number)? {
-            Location::InStream { stream, .. } => table.location(stream),
-            stated => Some(stated),
-        })
-        .and_then(|location| match location {
+    let objects = beside(document).into_iter().filter_map(|number| {
+        let stated = match table.location(number)? {
+            Location::InStream { stream, .. } => table.location(stream)?,
+            stated => stated,
+        };
+        match stated {
             Location::Offset(at) => Some(at),
             _ => None,
-        });
-    [Some(file.len()), sections.first().copied(), catalog]
+        }
+    });
+    let ends: std::collections::BTreeSet<usize> = [Some(file.len()), sections.first().copied()]
         .into_iter()
         .flatten()
-        .any(|end| {
-            let window = file.read(end.saturating_sub(BESIDE_A_SECTION)..end);
-            RevisionEnd::all_in(&window).any(|(_, stated)| {
-                let section = stated.section.saturating_add(document.offset_origin());
-                !sections.contains(&section) && is_a_section(file, section)
-            })
+        .chain(objects)
+        .collect();
+    // The last of the file first: that is where an update stands.
+    ends.into_iter().rev().take(MAX_BESIDE).any(|end| {
+        let window = file.read(end.saturating_sub(BESIDE_A_SECTION)..end);
+        RevisionEnd::all_in(&window).any(|(_, stated)| {
+            let section = stated.section.saturating_add(document.offset_origin());
+            !sections.contains(&section) && is_a_section(file, section)
         })
+    })
+}
+
+/// Whether `document` says that it is signed, by an entry of its permissions dictionary (Table 263) or
+/// by Table 225's `AppendOnly`, bit 2 of the form's `/SigFlags`, and no signature is found by either.
+///
+/// Such an entry is a reference, so an update that writes nothing but the object it names takes the
+/// signature out and leaves the catalog as its signer wrote it.
+fn misses_a_signature(document: &Document) -> bool {
+    /// Table 225: "the document contains signatures that may be invalidated if the PDF file is saved".
+    const APPEND_ONLY: i64 = 1 << 1;
+    let Ok(catalog) = document.catalog() else {
+        return false;
+    };
+    let named = permissions(document);
+    let perms = document.get_key(&catalog, "Perms");
+    let states = |key: &str| {
+        perms
+            .as_dict()
+            .and_then(|perms| perms.get(key))
+            .is_some_and(|entry| !entry.is_null())
+    };
+    let form = document.get_key(&catalog, "AcroForm");
+    let flags = form
+        .as_dict()
+        .map_or(Object::Null, |form| document.get_key(form, "SigFlags"));
+    states("DocMDP") && named.doc_mdp_signature.is_none()
+        || states("UR3") && named.usage_rights_signature.is_none()
+        || flags.as_integer().unwrap_or(0) & APPEND_ONLY != 0
+            && named.doc_mdp_signature.is_none()
+            && signatures(document).is_empty()
+}
+
+/// The objects by which `document` names its signatures, or would: its catalog, its permissions
+/// dictionary with what that names, its form, and the signature fields that the form lists itself.
+fn beside(document: &Document) -> std::collections::BTreeSet<u32> {
+    let mut found = std::collections::BTreeSet::new();
+    let mut note = |entry: Option<&Object>| {
+        found.extend(entry.and_then(Object::as_reference).map(|id| id.number));
+    };
+    note(document.trailer().get("Root"));
+    let Ok(catalog) = document.catalog() else {
+        return found;
+    };
+    for key in ["Perms", "AcroForm"] {
+        note(catalog.get(key));
+    }
+    if let Some(perms) = document.get_key(&catalog, "Perms").as_dict() {
+        for key in ["DocMDP", "UR3"] {
+            note(perms.get(key));
+        }
+    }
+    let form = document.get_key(&catalog, "AcroForm");
+    let fields = form
+        .as_dict()
+        .map_or(Object::Null, |form| document.get_key(form, "Fields"));
+    let is_for_a_signature = |field: &&Object| {
+        document.resolve(field).as_dict().is_some_and(|field| {
+            matches!(document.get_key(field, "FT"), Object::Name(kind) if kind.as_bytes() == b"Sig")
+        })
+    };
+    for field in fields
+        .as_array()
+        .unwrap_or_default()
+        .iter()
+        .take(MAX_FIELDS_BESIDE)
+        .filter(is_for_a_signature)
+        .take(MAX_BESIDE)
+    {
+        note(Some(field));
+    }
+    found
 }
 
 /// The revisions of a file that its cross-reference chain does not lead through.
@@ -4621,7 +4708,7 @@ fn is_a_section(file: &FileBytes, offset: usize) -> bool {
 struct RevisionEnd {
     /// Where the revision stops, its last end-of-line marker included.
     at: usize,
-    /// The offset stated.
+    /// The offset stated; 0 in a linearised file's first section (§F.3.4).
     section: usize,
 }
 
@@ -4630,8 +4717,10 @@ impl RevisionEnd {
     const KEYWORD: &'static [u8] = b"startxref";
     /// How far past the keyword its offset, the marker and their line ends are looked for.
     const BEHIND: usize = 256;
+    /// Both: how far an end reaches.
+    const LONGEST: usize = Self::KEYWORD.len() + Self::BEHIND;
 
-    /// Every end `window` holds with a non-zero offset, each with where its keyword stands in it.
+    /// Every end `window` holds, each with where its keyword stands in it.
     fn all_in(window: &[u8]) -> impl Iterator<Item = (usize, Self)> {
         let mut from = 0_usize;
         std::iter::from_fn(move || {
@@ -4655,7 +4744,7 @@ impl RevisionEnd {
         let Some(Token::Integer(section)) = lexer.next_token() else {
             return None;
         };
-        let section = usize::try_from(section).ok().filter(|&offset| offset > 0)?;
+        let section = usize::try_from(section).ok()?;
         let stated = lexer.position();
         let next = behind.get(stated..)?;
         // The marker, unless another revision's end comes first.
@@ -4700,7 +4789,6 @@ impl RevisionEnds {
     fn of(file: &FileBytes) -> Self {
         /// The window read at a time.
         const WINDOW: usize = 1 << 18;
-        const OVER: usize = RevisionEnd::KEYWORD.len() + RevisionEnd::BEHIND;
         let mut from = file.len().saturating_sub(MAX_LOOKED_THROUGH);
         let mut found = Self {
             cut: from > 0,
@@ -4708,7 +4796,11 @@ impl RevisionEnds {
         };
         while from < file.len() {
             // An end belongs to the window its keyword begins in, and is read past it.
-            let window = file.read(from..from.saturating_add(WINDOW).saturating_add(OVER));
+            let window = file.read(
+                from..from
+                    .saturating_add(WINDOW)
+                    .saturating_add(RevisionEnd::LONGEST),
+            );
             for (_, end) in RevisionEnd::all_in(&window).take_while(|&(here, _)| here < WINDOW) {
                 if found.last.len() >= MAX_ENDS {
                     found.last.pop_front();
@@ -4804,45 +4896,30 @@ pub fn usage_rights_of(document: &Document, signature: &Signature) -> Option<Usa
         .flatten()
 }
 
-/// Where the revision whose cross-reference section begins at `section` ends: after the first
-/// `%%EOF` past the `startxref` that follows the section, and its optional EOL (§7.5.5, §7.2.3).
+/// Where the revision whose cross-reference section begins at `section` ends: with the first
+/// [`RevisionEnd`] after it, its marker included where it has one (§7.5.5, ADR 10467).
 ///
 /// Read a window at a time, as [`Signature::signed_end`] reads, so that a file held on disk is
 /// never held whole (ADR 0812). A section is a table or a stream and the trailer follows it, so
-/// the first marker after it is the one that ends its revision; a stream's bytes that happen to
-/// spell the marker end the prefix early, and a prefix that is no document is skipped by
-/// [`usage_rights_signatures`].
+/// the first end after it is its own revision's; a stream's bytes that happen to spell one end the
+/// prefix early, and a prefix that is no document is skipped by [`usage_rights_signatures`].
 pub(crate) fn revision_end(file: &FileBytes, section: usize) -> Option<usize> {
     /// The window read at a time.
     const WINDOW: usize = 64 * 1024;
-    /// §7.5.5's keyword, then its end-of-file marker.
-    const MARKERS: [&[u8]; 2] = [b"startxref", b"%%EOF"];
     let mut from = section;
-    for marker in MARKERS {
-        loop {
-            if from >= file.len() {
-                return None;
-            }
-            let window = file.read(from..from.saturating_add(WINDOW).min(file.len()));
-            if let Some(at) = window
-                .windows(marker.len())
-                .position(|candidate| candidate == marker)
-            {
-                from = from.saturating_add(at).saturating_add(marker.len());
-                break;
-            }
-            // The marker may straddle two windows, so the next starts short of this one's end.
-            let advance = window.len().saturating_sub(marker.len()).max(1);
-            from = from.saturating_add(advance);
+    while from < file.len() {
+        // An end belongs to the window its keyword begins in, and is read past it.
+        let window = file.read(
+            from..from
+                .saturating_add(WINDOW)
+                .saturating_add(RevisionEnd::LONGEST),
+        );
+        if let Some((_, end)) = RevisionEnd::all_in(&window).find(|&(here, _)| here < WINDOW) {
+            return Some(from.saturating_add(end.at));
         }
+        from = from.saturating_add(WINDOW);
     }
-    let after = file.read(from..from.saturating_add(2).min(file.len()));
-    let eol = match after.as_ref() {
-        [b'\r', b'\n', ..] => 2,
-        [b'\r' | b'\n', ..] => 1,
-        _ => 0,
-    };
-    Some(from.saturating_add(eol))
+    None
 }
 
 /// Table 258's parameters, found through the signature's `/Reference` chain.
@@ -5205,6 +5282,9 @@ fn changes(document: &Document, dict: &Dictionary) -> Option<[i64; 3]> {
         document.resolve(filled).as_integer()?,
     ])
 }
+
+#[cfg(test)]
+mod earlier_tests;
 
 #[cfg(test)]
 mod tests {

@@ -1,6 +1,7 @@
 # 10467 — A revision ends at its `startxref`
 
-Status: accepted. Session 3383. Finding 3382-C02. Clauses: ISO 32000-2 §7.5.2, §7.5.5, §7.5.6, §7.5.8. Amends ADR 10439.
+Status: accepted. Session 3383. Findings 3382-C02 and 3387-C05. Clauses: ISO 32000-2 §7.5.2, §7.5.5, §7.5.6, §7.5.8.
+Amends ADR 10439.
 
 ## Context
 
@@ -17,4 +18,8 @@ revision "known". A certified document read as one nobody signed.
 3. **What a later update writes or leaves out changes neither.** The end of a signed revision is among the octets its signer covered,
    and an update that touched them has broken the digest, which is said.
 
-Test: `notes::tests::a_certification_behind_an_update_that_leads_back_to_nothing_is_reported`, eight ways to end the update.
+4. **A revision of the chain ends so too** (`signature::revision_end`): the first end after its section is its own, so one without a
+   marker is not opened as the revision after it.
+
+Tests: `notes::tests::a_certification_behind_an_update_that_leads_back_to_nothing_is_reported`, eight ways to end the update;
+`signature::earlier_tests::a_revision_without_its_marker_is_read_as_it_ended`.
