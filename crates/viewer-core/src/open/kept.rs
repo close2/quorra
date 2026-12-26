@@ -14,7 +14,9 @@
 //! screen is dropped by [`super::Open::stale`] — the ink moved: an edit, a layer, a field, a
 //! widget policy — and by [`super::Open::reinterpret`] where §12.5.3's `NoZoom` makes the page a
 //! function of the magnification. A kept page carries the ink and the magnification it was read
-//! under and is used only where neither has moved for it; `stale` empties this outright.
+//! under and is used only where neither has moved for it, or where only its annotations are to be
+//! placed again and it holds what they are placed from ([`KeptPage::is_placed_again`], ADR 10405);
+//! `stale` empties this outright.
 //!
 //! **What they may hold is the memo's budget, and the pages left come first.** All are charged
 //! what their interpretation charged its list and readback (`Interpretation::list_bytes`) against
@@ -134,8 +136,30 @@ impl KeptPage {
 
     /// Whether reading the page now, under `ink` and `magnification`, would read what it holds:
     /// the rule a page on the screen keeps its interpretation by.
-    fn answers(&self, ink: u64, magnification: Option<f32>) -> bool {
+    pub(crate) fn answers(&self, ink: u64, magnification: Option<f32>) -> bool {
         self.ink == ink && (!self.view_dependent || self.magnification == magnification)
+    }
+
+    /// Whether, under the ink it was read under, the page at any magnification is made from what is
+    /// held here without its content being read: §12.5.3's annotations are placed again over it
+    /// ([`Replaceable`]), as they are for a page on the screen when it is zoomed.
+    fn is_placed_again(&self) -> bool {
+        match &self.held {
+            Held::Ahead(read) => read.replaceable.is_some(),
+            Held::Left { replaceable, .. } => replaceable.is_some(),
+        }
+    }
+
+    /// The page object, and what its annotations are placed again from, where it holds that.
+    pub(crate) fn into_placed_again(self) -> Option<(Page, Replaceable)> {
+        match self.held {
+            Held::Ahead(read) => Some((read.object, read.replaceable?)),
+            Held::Left {
+                replaceable,
+                object,
+                ..
+            } => Some((object, replaceable?)),
+        }
     }
 }
 
@@ -167,8 +191,9 @@ fn charged_whole(kept: &[KeptPage]) -> usize {
 }
 
 impl Kept {
-    /// Takes page `page` out, where it is kept and still answers for `ink` and `magnification`.
-    /// A kept page that no longer answers is dropped here.
+    /// Takes page `page` out, where it is kept and still answers for `ink` and `magnification`, or is
+    /// to be placed again for them ([`KeptPage::into_placed_again`]). A kept page that is of no more use
+    /// is dropped here.
     pub(crate) fn take(
         &mut self,
         page: usize,
@@ -177,20 +202,31 @@ impl Kept {
     ) -> Option<KeptPage> {
         for kept in [&mut self.behind, &mut self.ahead, &mut self.earlier] {
             if let Some(at) = kept.iter().position(|kept| kept.page == page) {
-                return Some(kept.remove(at)).filter(|kept| kept.answers(ink, magnification));
+                return Some(kept.remove(at)).filter(|kept| {
+                    kept.answers(ink, magnification) || (kept.ink == ink && kept.is_placed_again())
+                });
             }
         }
         None
     }
 
-    /// Whether page `page` is kept and answers for `ink` and `magnification`, so that reading it
-    /// ahead would be reading it twice.
-    pub(crate) fn holds(&self, page: usize, ink: u64, magnification: Option<f32>) -> bool {
+    /// Whether page `page` is kept and of use under `ink` ([`Self::take`]) at the magnification
+    /// `reached_at` answers, so that reading it ahead would be reading it twice. `reached_at` is asked
+    /// only where a kept page depends on it.
+    pub(crate) fn holds(
+        &self,
+        page: usize,
+        ink: u64,
+        reached_at: impl Fn() -> Option<f32>,
+    ) -> bool {
         self.behind
             .iter()
             .chain(&self.ahead)
             .chain(&self.earlier)
-            .any(|kept| kept.page == page && kept.answers(ink, magnification))
+            .filter(|kept| kept.page == page && kept.ink == ink)
+            .any(|kept| {
+                !kept.view_dependent || kept.is_placed_again() || kept.magnification == reached_at()
+            })
     }
 
     /// Whether `page` is one read ahead and not one left.
@@ -230,18 +266,22 @@ impl Kept {
     /// Keeps a page read ahead beside those of `spread` already read, where it fits beside them
     /// and the spread just left; the pages left earlier make room for it, and a page read ahead of
     /// another spread is let go. Says whether it was kept.
+    ///
+    /// **It takes the place of the same page read before, one just left among them** (ADR 10405): a
+    /// page is read ahead only where what is kept of it is of no more use ([`Self::holds`]), so the
+    /// older reading buys no turn back.
     pub(crate) fn read_ahead(&mut self, ahead: KeptPage, spread: &[usize], budget: usize) -> bool {
         self.ahead.retain(|kept| spread.contains(&kept.page));
-        if self.behind.iter().any(|behind| behind.page == ahead.page)
-            || charged(&self.behind)
-                .saturating_add(charged(&self.ahead))
-                .saturating_add(ahead.bytes)
-                > budget
-        {
+        let beside = [&self.behind, &self.ahead]
+            .into_iter()
+            .flatten()
+            .filter(|kept| kept.page != ahead.page)
+            .fold(ahead.bytes, |sum, kept| sum.saturating_add(kept.bytes));
+        if beside > budget {
             self.no_room_for = Some(ahead.page);
             return false;
         }
-        for kept in [&mut self.ahead, &mut self.earlier] {
+        for kept in [&mut self.behind, &mut self.ahead, &mut self.earlier] {
             kept.retain(|kept| kept.page != ahead.page);
         }
         self.ahead.push(ahead);

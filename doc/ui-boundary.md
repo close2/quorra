@@ -153,7 +153,9 @@ What follows is why each later addition passed the test.
   `FRAME_CANCEL_READ_AHEAD`, rather than as commands: the core hands it out by a method, because
   its thread is the host's, and in the confined pair that host is the worker (ADR 4244), which begins the
   next read itself while its host scrolls (ADR 10246). `Viewer::read_ahead_arrived` makes it the
-  screen's own read where the view reaches the page first (ADR 10247).
+  screen's own read where the view reaches the page first (ADR 10247). A page that ended a worker is
+  left out by `Viewer::read_nothing_ahead_of`; the worker says which page it reads as a notice, and
+  `viewer_confined::Resuming::memory` carries that from one worker to the next (ADR 10406).
 - Page one's interpretation before a viewport, `Viewer::anticipate`, crosses as a frame kind of the
   same sort, `FRAME_ANTICIPATE`, asked for after the open so that the open's answer does not wait
   for the page and the page asks its host for anything inside an exchange (ADR 4271).
@@ -167,9 +169,10 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF39`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a page
-that is the one last sent began to be named in place of being sent (ADR 10210); it moved before that when a
+does: it is `PDFVCF40`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when the
+message that says the window rests began to carry the pages not to be read ahead (ADR 10406); it moved before that when a page
+that is the one last sent began to be named in place of being sent (ADR 10210), and before that when a
 button turned without a pointer became one edit with its activation (ADR 10147), and before that when a save
 of a document on disk began to cross as the bytes its update appends, with the length and the digest of the
 file they follow, in place of the whole file (ADR 10158), and before that when the

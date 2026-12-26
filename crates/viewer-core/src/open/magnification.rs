@@ -15,7 +15,27 @@ impl Open {
     /// `None` for a page that cannot be read or has no extent — a zero-sized crop box, which
     /// Table 30 does not forbid and a fuzzer produces immediately.
     pub(crate) fn magnification(&self, viewport: (u32, u32), scale: f32) -> Option<f32> {
-        let size = self.page_size(self.page_index)?;
+        self.magnification_at(self.page_index, viewport, scale)
+    }
+
+    /// [`Self::magnification`] as it will be once `page` is the page showing, under the zoom the
+    /// view stands at.
+    pub(crate) fn magnification_at(
+        &self,
+        page: usize,
+        viewport: (u32, u32),
+        scale: f32,
+    ) -> Option<f32> {
+        self.magnification_of(self.page_size(page)?, viewport, scale)
+    }
+
+    /// [`Self::magnification_at`] for a page of `size`, which a caller that asks often holds.
+    pub(crate) fn magnification_of(
+        &self,
+        size: Size,
+        viewport: (u32, u32),
+        scale: f32,
+    ) -> Option<f32> {
         if size.width <= 0.0 || size.height <= 0.0 || scale <= 0.0 {
             return None;
         }

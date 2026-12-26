@@ -25,9 +25,9 @@
 //! worker, how many are enough, and what a resume goes back to.** [`Resuming`] is that, it is
 //! pure, and its tests need no pipe.
 
-use viewer_core::Viewing;
+use viewer_core::{Command, Viewing};
 
-use crate::ConfinedError;
+use crate::{ConfinedError, Memory};
 
 /// How many workers a host starts in a row before it stops trying.
 ///
@@ -81,6 +81,8 @@ pub struct Resuming {
     spent: usize,
     /// The view the last frame arrived for.
     view: Viewing,
+    /// What the workers of this document are remembered by, which each of them is given.
+    memory: Memory,
 }
 
 impl Default for Resuming {
@@ -99,6 +101,7 @@ impl Default for Resuming {
                 zoom: viewer_core::Zoom::FitPage,
                 scroll: (0.0, 0.0),
             },
+            memory: Memory::default(),
         }
     }
 }
@@ -124,6 +127,26 @@ impl Resuming {
     pub fn showing(&mut self, view: Viewing) {
         self.spent = 0;
         self.view = view;
+        self.memory.shown();
+    }
+
+    /// What this document's workers are remembered by, for [`crate::Confined::remember_in`]: a host
+    /// gives it to every worker it starts for the document.
+    #[must_use]
+    pub fn memory(&self) -> Memory {
+        self.memory.clone()
+    }
+
+    /// What the person did after the last frame that went with the worker for no fault of its own, to
+    /// be sent once the view [`Reopen::view`] states has been: scrolls, zooms and turns, in order
+    /// (ADR 10406).
+    ///
+    /// Empty where the worker was reading a page the view had come to, or nothing: what the person
+    /// did last may then be what ended it. Taken once, so that a death on the way back is answered by
+    /// the view alone.
+    #[must_use]
+    pub fn again(&self) -> Vec<Command> {
+        self.memory.again()
     }
 
     /// What to do about `problem`, and the spending of a start if that is the answer.
@@ -153,6 +176,7 @@ impl Resuming {
     pub fn after(&mut self, problem: &ConfinedError) -> Resume {
         match problem {
             ConfinedError::WorkerDied { .. } => {
+                self.memory.died();
                 if self.spent >= RESTARTS {
                     return Resume::Stop;
                 }

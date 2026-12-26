@@ -139,6 +139,16 @@ impl Viewer {
         }
     }
 
+    /// Whether the page in front is drawn at another size than the one its pages were last laid out
+    /// at, which a scroll that crossed into a page of another size leaves behind it.
+    pub(super) fn came_to_another_size(&self) -> bool {
+        self.focused().is_some_and(|open| {
+            open.magnification(self.viewport, self.scale)
+                .map(|device| device / self.scale)
+                != open.view.magnification()
+        })
+    }
+
     /// Works out whether what is on the screen is what should be, and asks for a render if not.
     ///
     /// The one place a render is scheduled. Interpretation happens here too, which is what makes
@@ -189,15 +199,13 @@ impl Viewer {
         // is of something else and `stale` is owed rather than `reinterpret` — which is why
         // `set_magnification` answers with `Magnified` rather than a `bool`. Nothing in the corpus
         // reaches it (`examples/oc_usage_census`), so the ordinary zoom keeps the paragraph above.
-        let magnification = open
-            .magnification(viewport, scale)
-            .map(|device| device / scale);
-        let magnified = open.view.set_magnification(magnification);
-        open.view.set_window_view(crate::scripting::window_view(
-            open.zoom,
-            open.layout,
+        let magnification = open.magnification(viewport, scale);
+        let magnified = tell_the_size(
+            &mut open.view,
+            (open.zoom, open.layout),
             magnification,
-        ));
+            scale,
+        );
         if magnified.supersedes_ink() {
             open.stale_by_zoom();
         } else if magnified.needs_interpreting() {
@@ -411,7 +419,7 @@ impl Viewer {
             // What is read here is read on this thread, and a read ahead no longer wanted, or of a
             // page about to be read here, does not run beside it (ADR 10246).
             if let Some(ahead) = &self.ahead
-                && super::read_ahead::runs_beside(ahead, id, open)
+                && super::read_ahead::runs_beside(ahead, id, open, (viewport, scale))
             {
                 ahead.cancel();
                 self.ahead = None;
@@ -604,6 +612,23 @@ pub(crate) fn px(value: u32) -> f32 {
     )]
     let value = value as f32;
     value
+}
+
+/// Tells `view` how large its pages are drawn: `magnification` in device pixels per user space unit
+/// on a display of `scale`, which the clauses that read it take in logical ones, and what a script
+/// reads of the zoom and the arrangement.
+///
+/// The one description of a view at a size, for the page in front ([`Viewer::settle`]) and for one
+/// read before it is there ([`Viewer::read_ahead`], ADR 10404).
+pub(super) fn tell_the_size(
+    view: &mut pdf_model::view::ViewState,
+    (zoom, layout): (Zoom, pdf_model::viewer_preferences::PageLayout),
+    magnification: Option<f32>,
+    scale: f32,
+) -> pdf_model::view::Magnified {
+    let logical = magnification.map(|device| device / scale);
+    view.set_window_view(crate::scripting::window_view(zoom, layout, logical));
+    view.set_magnification(logical)
 }
 
 /// Turns a [`PageTarget`] into an index, clamped to the document.

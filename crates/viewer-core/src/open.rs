@@ -566,6 +566,8 @@ pub(crate) struct Open {
     pub(crate) revocation_stored: bool,
     /// The pages kept off the screen: the one just left and the one read ahead (ADRs 4227, 4228).
     pub(crate) kept: kept::Kept,
+    /// The pages a host said are not to be read ahead ([`crate::Viewer::read_nothing_ahead_of`]).
+    pub(crate) not_ahead: Vec<usize>,
 }
 
 /// Which way a scroll moves the view over a continuous arrangement ([`Open::travel`]).
@@ -1710,6 +1712,7 @@ impl Open {
             revocation_fetched: Vec::new(),
             revocation_stored: false,
             kept: kept::Kept::default(),
+            not_ahead: Vec::new(),
         }
     }
 }

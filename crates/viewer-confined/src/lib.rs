@@ -107,6 +107,7 @@
 // Landlock through safe wrappers, and everything else in this crate is bytes and pipes.
 
 mod answering;
+mod memory;
 mod notice;
 mod printing;
 mod protocol;
@@ -115,6 +116,7 @@ mod resume;
 mod window_runners;
 mod worker;
 
+pub use memory::Memory;
 pub use printing::{CrossedPage, PageLoss};
 pub use protocol::display_list::{Crossing, RasterReason, Uncodable};
 pub use protocol::{ProtocolError, Uncarried};
@@ -966,6 +968,12 @@ pub struct Confined {
     /// The runners the reader's level made, which answer the worker's relays inside the exchange
     /// of the command whose trigger called them (ADRs 5382, 5397).
     scripts: window_runners::WindowRunners,
+    /// Where the worker's figure for the page it reads goes ([`Self::report_progress_to`]).
+    progress: Option<pdf_model::progress::Progress>,
+    /// What outlives this worker ([`Self::remember_in`]).
+    memory: Memory,
+    /// Whether this worker has been sent a document, so that another is another's pages.
+    opened: bool,
 }
 
 impl Confined {
@@ -1010,6 +1018,9 @@ impl Confined {
             )?,
             held: protocol::HeldLists::default(),
             scripts: window_runners::WindowRunners::default(),
+            progress: None,
+            memory: Memory::default(),
+            opened: false,
         })
     }
 
@@ -1041,11 +1052,45 @@ impl Confined {
     /// inside whichever exchange the page is being interpreted in, on the thread that holds this
     /// viewer, so the figure moves while that thread is blocked and a window's thread reads it.
     pub fn report_progress_to(&mut self, progress: pdf_model::progress::Progress) {
-        self.host.listen(Box::new(move |payload| {
-            if let Some(reading) = notice::decode(payload) {
-                progress.store(reading);
-            }
-        }));
+        self.progress = Some(progress);
+        self.listen();
+    }
+
+    /// Remembers in `memory` what a worker started after this one is to know (ADR 10406): which page
+    /// this one was reading when it died, and what the person did that no frame had shown them. The
+    /// pages `memory` already holds are left out of this worker's reads ahead.
+    ///
+    /// A host gives every worker of a document [`Resuming::memory`], before it sends the first
+    /// command. One that never does restarts a worker as it would without this: the page the person
+    /// comes to next is read ahead whatever it did to the worker before.
+    pub fn remember_in(&mut self, memory: Memory) {
+        self.memory = memory;
+        self.listen();
+    }
+
+    /// Hears the worker's notices, each for whoever asked for it.
+    fn listen(&mut self) {
+        let (progress, memory) = (self.progress.clone(), self.memory.clone());
+        self.host
+            .listen(Box::new(move |payload| match notice::decode(payload) {
+                Some(notice::Notice::Progress(reading)) => {
+                    if let Some(progress) = &progress {
+                        progress.store(reading);
+                    }
+                }
+                Some(notice::Notice::Reads(reads)) => memory.reads(reads),
+                None => {}
+            }));
+    }
+
+    /// What is noted of `command` on this side before it is sent.
+    fn told(&mut self, command: &Command) {
+        self.held.told(command);
+        self.scripts.told(command);
+        if matches!(command, Command::Open { .. }) && std::mem::replace(&mut self.opened, true) {
+            self.memory.another_document();
+        }
+        self.memory.sending(command);
     }
 
     /// A handle another thread can end this viewer with.
@@ -1085,8 +1130,7 @@ impl Confined {
     /// [`viewer_core::Command::RenderReady`], which the confined process answers itself.
     pub fn handle(&mut self, command: &Command) -> Result<Vec<Event>, ConfinedError> {
         let payload = protocol::encode_command(command)?;
-        self.held.told(command);
-        self.scripts.told(command);
+        self.told(command);
         let (kind, payload) = self.exchange(
             protocol::FRAME_COMMAND,
             &payload,
@@ -1136,8 +1180,7 @@ impl Confined {
             .map(protocol::encode_command)
             .collect::<Result<Vec<_>, _>>()?;
         for (command, payload) in commands.iter().zip(&encoded) {
-            self.held.told(command);
-            self.scripts.told(command);
+            self.told(command);
             self.host.send(
                 protocol::FRAME_COMMAND,
                 payload,
@@ -1205,6 +1248,7 @@ impl Confined {
         loop {
             let (kind, payload) = self.host.receive()?;
             if kind != protocol::FRAME_SCRIPT {
+                self.memory.answered();
                 return Ok((kind, payload));
             }
             let mut form = window_runners::AskedForm::over(&mut self.host);
@@ -1242,7 +1286,7 @@ impl Confined {
     /// finds its page read; a command that no longer wants the page cancels a read still running, and
     /// one that comes to it first waits for the rest of it (ADR 10247). From the first call on, the
     /// worker begins the next read itself while a scroll goes on, when this host does not rest
-    /// (ADR 10246).
+    /// (ADR 10246). A page that ended an earlier worker is not read ([`Self::remember_in`]).
     ///
     /// A host calls it where `quorra` asks [`viewer_core::Viewer::read_ahead`]: once its frames are
     /// up and nothing is owed. It answers at once — the read runs beside the worker's loop.
@@ -1251,7 +1295,8 @@ impl Confined {
     ///
     /// See [`ConfinedError`].
     pub fn read_ahead(&mut self) -> Result<Ahead, ConfinedError> {
-        let (kind, payload) = self.exchange(protocol::FRAME_READ_AHEAD, &[], None)?;
+        let but = protocol::encode_not_ahead(&self.memory.not_ahead());
+        let (kind, payload) = self.exchange(protocol::FRAME_READ_AHEAD, &but, None)?;
         match kind {
             protocol::FRAME_READ_AHEAD => Ok(protocol::decode_ahead_state(&payload)?),
             protocol::FRAME_REFUSAL => Err(refusal(&payload)),

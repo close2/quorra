@@ -569,6 +569,12 @@ impl Viewer {
         self.end_the_act();
         self.say_unsaved_marks(&mut events);
         self.settle(&mut events);
+        // A scroll into a page of another size changes how large every page is drawn once it has been
+        // laid out, and that may bring another page on. Where the host reads the pages, it learns of
+        // that one now, and not from the `settle` that would read it in place (ADR 10404).
+        if self.unread && self.came_to_another_size() {
+            self.settle(&mut events);
+        }
         self.say_whether_the_files_moved(&mut events);
         self.say_whether_the_layers_moved(&mut events);
         self.say_the_report_that_waited(&mut events);

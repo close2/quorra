@@ -1629,3 +1629,30 @@ fn a_page_is_named_only_to_a_host_that_took_the_last_answer() {
     assert_eq!(ask(&one, 3), named);
     assert_eq!(ask(&other, 4), whole);
 }
+
+/// The pages a host leaves out of the read ahead cross whole, and a list that is cut short, claims
+/// more than it holds or is followed by something is refused (ADR 10406).
+#[test]
+fn the_pages_not_to_be_read_ahead_cross_whole() {
+    for pages in [&[][..], &[1], &[7, 0, 70_000]] {
+        assert_eq!(
+            decode_not_ahead(&encode_not_ahead(pages)).ok().as_deref(),
+            Some(pages)
+        );
+    }
+    let crossed = encode_not_ahead(&[1, 2]);
+    assert!(matches!(
+        decode_not_ahead(&crossed[..12]),
+        Err(ProtocolError::Truncated { .. })
+    ));
+    assert!(matches!(
+        decode_not_ahead(&u64::MAX.to_be_bytes()),
+        Err(ProtocolError::Overlong { .. })
+    ));
+    let mut longer = crossed;
+    longer.push(0);
+    assert!(matches!(
+        decode_not_ahead(&longer),
+        Err(ProtocolError::Trailing { .. })
+    ));
+}
