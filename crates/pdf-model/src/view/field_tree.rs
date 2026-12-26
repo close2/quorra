@@ -146,13 +146,7 @@ pub(crate) fn field_table(document: &Document, omitted: Omitted<'_>) -> FieldTab
                 .every_page
                 .get_or_init(|| {
                     let pages = crate::page::Pages::new(document);
-                    let mut in_order: Vec<(usize, ObjectId)> = pages
-                        .indices()
-                        .into_iter()
-                        .map(|(id, index)| (index, id))
-                        .collect();
-                    in_order.sort_unstable();
-                    for (_, id) in in_order {
+                    for (_, id) in crate::page::once_each(document, &pages.indices()) {
                         let object = document.value_of(id);
                         if let Some(page) = object.as_dict() {
                             recover_omitted(document, page, &mut walked);

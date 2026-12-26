@@ -64,8 +64,7 @@ const OF_THE_FILE: [(&str, usize, &str); 10] = [
     (
         "pdf-model/src/view/writing.rs",
         2,
-        "the page tree a save writes the added pages into, and whether it leads to none, where they \
-         have no place",
+        "the page tree a save writes the added pages into, and whether it leads to a page at all",
     ),
     (
         "pdf-model/src/view/writing/found_pages.rs",

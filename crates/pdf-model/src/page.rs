@@ -1461,13 +1461,17 @@ impl Pages<'_> {
         if let Some((_, index)) = added {
             return Some(index);
         }
+        if !self.scanned.is_empty() {
+            return index_in(self.document, &self.indices_of_the_tree(), id);
+        }
         let root = self.root.as_ref()?;
+        let place = self.document.place_of(id).0;
         self.searches.fetch_add(1, Ordering::Relaxed);
         let mut counted = 0usize;
         locate(
             self.document,
             Node::Direct(root, self.root_id),
-            id,
+            (id, place),
             &mut counted,
             &mut Walk::default(),
             0,
@@ -1491,6 +1495,11 @@ impl Pages<'_> {
     /// A recovered document — one whose tree was unusable and whose pages were found by
     /// scanning — answers from that list, in the same ascending-object-number order
     /// [`Self::get`] uses, because the tree that would have stated an order is gone.
+    ///
+    /// A page the tree names through a chain of references (§7.3.10) is here twice, by the object
+    /// `/Kids` names and by the one that holds the page, so a caller that wants each page once
+    /// reads the values. One that looks an object up asks [`index_in`], which finds the page by
+    /// any other chain as well (ADR 10399).
     #[must_use]
     pub fn indices(&self) -> BTreeMap<ObjectId, usize> {
         let mut indices = self.indices_of_the_tree();
@@ -1792,11 +1801,43 @@ fn collect_named(
     }
 }
 
+/// The index `indices` ([`Pages::indices`]) gives the page a reference to `id` leads to: by `id`
+/// itself, and otherwise by the object that holds the value, so that a page is found by whatever
+/// chain of references names it (§7.3.10, ADR 10399).
+#[must_use]
+pub fn index_in(
+    document: &Document,
+    indices: &BTreeMap<ObjectId, usize>,
+    id: ObjectId,
+) -> Option<usize> {
+    indices
+        .get(&id)
+        .or_else(|| indices.get(&document.place_of(id).0))
+        .copied()
+}
+
+/// Each page of `indices` ([`Pages::indices`]) once, in page order, by the object that holds it.
+pub(crate) fn once_each(
+    document: &Document,
+    indices: &BTreeMap<ObjectId, usize>,
+) -> Vec<(usize, ObjectId)> {
+    let mut pages: Vec<(usize, ObjectId)> = indices
+        .iter()
+        .filter(|(page, _)| document.place_of(**page).0 == **page)
+        .map(|(page, index)| (*index, *page))
+        .collect();
+    pages.sort_unstable();
+    pages
+}
+
 /// Walks the tree in page order looking for `id`; see [`Pages::index_of`].
+///
+/// `id` is the object asked for and the one that holds its value, and a kid is the one asked for
+/// where it is the first or leads to the second.
 fn locate(
     document: &Document,
     node: Node<'_>,
-    id: ObjectId,
+    id: (ObjectId, ObjectId),
     counted: &mut usize,
     walk: &mut Walk,
     depth: usize,
@@ -1822,7 +1863,10 @@ fn locate(
     };
 
     for entry in kids {
-        if entry.as_reference() == Some(id) {
+        if entry
+            .as_reference()
+            .is_some_and(|kid| kid == id.0 || document.place_of(kid).0 == id.1)
+        {
             return Some(*counted);
         }
         let Some(kid) = Node::kid(document, node, entry) else {
@@ -1875,6 +1919,8 @@ fn collect(
     // at it and matches only what a `/Kids` states — cannot answer for it either.
     if let Some(id) = node.id() {
         out.entry(id).or_insert(*counted);
+        let place = document.place_of(id).0;
+        out.entry(place).or_insert(*counted);
     }
 
     let Some(kids) = kids.as_array() else {

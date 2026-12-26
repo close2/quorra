@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 use pdf_syntax::{Document, Object, ObjectId};
 
 use super::{FilingHome, Update, ViewState};
+use crate::attachment::filing::Tree;
 
 impl ViewState {
     /// Every edit of this state's that `update` over `document` does not hold where a reader would
@@ -43,9 +44,11 @@ impl ViewState {
                 None => return false,
             };
             entries.as_array().is_some_and(|entries| {
-                entries
-                    .iter()
-                    .any(|entry| entry.as_reference() == Some(annotation))
+                entries.iter().any(|entry| {
+                    entry
+                        .as_reference()
+                        .is_some_and(|entry| document.same_object(entry, annotation))
+                })
             })
         };
         let mut lost: Vec<ObjectId> = self
@@ -91,20 +94,38 @@ impl ViewState {
         said
     }
 
-    /// The name of every file taken out of the document that the name tree still names, and that
-    /// none attached since is filed under.
+    /// The name of every file taken out of the document that the name tree still names: more often
+    /// than the file's own entries less those taken out, and those attached since, account for.
     fn files_still_in_the_tree(&self, document: &Document, update: &Update) -> Vec<String> {
         if self.unfiled.is_empty() {
             return Vec::new();
         }
-        let tree = saved_tree(document, update);
-        self.unfiled
-            .iter()
-            .filter(|key| tree.as_ref().is_some_and(|tree| tree.holds(key)))
+        // Counted, since a damaged file may state one key twice and a person take out one of the two.
+        let count = |tree: Option<&Tree>, key: &Vec<u8>| {
+            tree.map_or(0, |tree| {
+                tree.entries.iter().filter(|(one, _)| one == key).count()
+            })
+        };
+        // not a repair: a document with no catalog has no tree, and no file was taken out of it.
+        let read = document
+            .catalog()
+            .ok()
+            .map(|catalog| Tree::read(document, &catalog, &|id| document.get(id)));
+        let saved = saved_tree(document, update);
+        let keys: BTreeSet<&Vec<u8>> = self.unfiled.iter().collect();
+        keys.into_iter()
             .filter(|key| {
-                !self.filed.iter().any(|filed| {
-                    filed.key == **key && matches!(filed.filing.home, FilingHome::Document)
-                })
+                let taken = self.unfiled.iter().filter(|one| one == key).count();
+                let added = self
+                    .filed
+                    .iter()
+                    .filter(|filed| matches!(filed.filing.home, FilingHome::Document))
+                    .filter(|filed| filed.key == **key)
+                    .count();
+                count(saved.as_ref(), key)
+                    > count(read.as_ref(), key)
+                        .saturating_sub(taken)
+                        .saturating_add(added)
             })
             .map(|key| {
                 format!(
@@ -136,20 +157,16 @@ impl ViewState {
 }
 
 /// The document's name tree of embedded files as a reader of the saved file reads it.
-fn saved_tree(document: &Document, update: &Update) -> Option<crate::attachment::filing::Tree> {
+fn saved_tree(document: &Document, update: &Update) -> Option<Tree> {
     let catalog = document
         .trailer()
         .get("Root")
         .and_then(Object::as_reference)
         .and_then(|root| update.current(root))
-        // not a repair: §7.5.6's most recent copy, the file's where the update rewrote none; a
-        // file with no catalog has no tree to compare.
+        // not a repair: the update's catalog where it writes one, else the file's; with neither there
+        // is no tree to ask.
         .or_else(|| document.catalog().ok())?;
-    Some(crate::attachment::filing::Tree::read(
-        document,
-        &catalog,
-        &|id| update.stated(id),
-    ))
+    Some(Tree::read(document, &catalog, &|id| update.stated(id)))
 }
 
 #[cfg(test)]

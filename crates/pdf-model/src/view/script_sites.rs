@@ -996,17 +996,15 @@ fn page_of(
     annotation: &Dictionary,
 ) -> usize {
     if let Some(stated) = annotation.get("P") {
-        match stated.as_reference().and_then(|page| indices.get(&page)) {
-            Some(index) => return *index,
+        match stated
+            .as_reference()
+            .and_then(|page| crate::page::index_in(document, indices, page))
+        {
+            Some(index) => return index,
             None => crate::annotation::annotation_entry_unusable(document),
         }
     }
-    let mut ordered: Vec<(usize, ObjectId)> = indices
-        .iter()
-        .map(|(page, index)| (*index, *page))
-        .collect();
-    ordered.sort_unstable();
-    ordered
+    crate::page::once_each(document, indices)
         .into_iter()
         .find(|(_, page)| {
             document.value_of(*page).as_dict().is_some_and(|page| {

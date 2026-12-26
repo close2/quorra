@@ -177,10 +177,8 @@ impl NamedPages {
         let mut out = Vec::new();
         let indices = (!self.pages.is_empty()).then(|| pages.indices());
         for (name, id) in &self.pages {
-            if !indices
-                .as_ref()
-                .is_some_and(|indices| indices.contains_key(id))
-            {
+            let place = |indices| crate::page::index_in(document, indices, *id);
+            if indices.as_ref().and_then(place).is_none() {
                 out.push(Disagreement {
                     name: name.clone(),
                     detail: "named in /Pages and not in the page tree, which §12.7.7 requires \
@@ -189,7 +187,7 @@ impl NamedPages {
             }
         }
         for (name, id) in &self.templates {
-            let object = document.get(*id);
+            let object = document.value_of(*id);
             let Some(dict) = object.as_dict() else {
                 out.push(Disagreement {
                     name: name.clone(),

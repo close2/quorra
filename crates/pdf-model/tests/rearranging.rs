@@ -531,3 +531,38 @@ fn an_import_that_replaces_a_member_leaves_the_others_of_its_group() {
         "its primary is not deleted: {left:?}"
     );
 }
+
+/// §7.3.10's NOTE lets an object consist of a reference alone, so a page's `/Annots` may name an
+/// annotation by one object and a structure element's object reference by another. The annotation
+/// deleted is the one both name: the element loses its reference to it (§14.7.5.3, Table 358's
+/// `/Obj` "shall be an indirect reference" to an object there is), and nothing of it stays in use.
+#[test]
+fn a_deleted_annotation_leaves_the_structure_tree_whichever_object_names_it() {
+    for (listed, named) in [(6, 4), (4, 6), (6, 7), (4, 4)] {
+        for keyed in ["", "/StructParent 0"] {
+            let original = assembled(&format!(
+                "1 0 obj << /Type /Catalog /Pages 2 0 R /StructTreeRoot 5 0 R >> endobj\n\
+                 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n\
+                 3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Annots [{listed} 0 R] >> \
+                 endobj\n\
+                 4 0 obj << /Type /Annot /Subtype /Square /Rect [1 1 5 5] {keyed} >> endobj\n\
+                 5 0 obj << /Type /StructTreeRoot /K 8 0 R /ParentTree << /Nums [0 8 0 R] >> >> \
+                 endobj\n\
+                 6 0 obj 4 0 R endobj\n\
+                 7 0 obj 4 0 R endobj\n\
+                 8 0 obj << /Type /StructElem /S /Annot /P 5 0 R /Pg 3 0 R \
+                 /K << /Type /OBJR /Obj {named} 0 R >> >> endobj\n"
+            ));
+            let document = Document::open(original.clone()).expect("the fixture opens");
+            let mut view = ViewState::of(&document);
+            view.remove_annotation(&document, id(listed))
+                .expect("the annotation is on the page");
+            let after = saved(&document, &view, &original);
+            let element = after.get(id(8));
+            let kids = element.as_dict().and_then(|element| element.get("K"));
+            assert_eq!(kids, None, "listed as {listed}, named as {named}, {keyed}");
+            assert_eq!(after.get(id(4)), Object::Null, "listed as {listed}");
+            assert_eq!(annots(&after), [] as [ObjectId; 0]);
+        }
+    }
+}

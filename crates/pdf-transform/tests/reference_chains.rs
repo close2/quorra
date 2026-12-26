@@ -468,8 +468,9 @@ fn a_redaction_takes_what_a_chain_leads_to() {
     assert!(differing.is_empty(), "{}", differing.join("\n\n"));
 }
 
-/// What the page's content draws by name is taken as well, or the redaction is refused: a file that
-/// still shows the region is written in neither case (§12.5.6.23).
+/// What the page's content draws by name is taken as well, whatever chain names it: the image's samples,
+/// the form's text, and the program of a font nothing else shows text in, each out of the file whole
+/// (§12.5.6.23).
 #[test]
 fn a_redaction_never_leaves_what_a_chain_of_references_draws() {
     let resources = "/Resources << /Font << /F1 6 0 R >> >>";
@@ -481,42 +482,198 @@ fn a_redaction_never_leaves_what_a_chain_of_references_draws() {
     );
     let image = "<< /Type /XObject /Subtype /Image /Width 5 /Height 1 /BitsPerComponent 8 \
                  /ColorSpace /DeviceGray /Length 5 >>\nstream\nzebra\nendstream";
-    for (content, drawn) in [
-        ("/Fm Do", form),
-        ("q 80 0 0 40 20 110 cm /Fm Do Q", image.to_owned()),
+    // An image masked by another, whose samples are the same picture's outline.
+    let masked = image.replace("/Length", "/SMask 32 0 R /Length");
+    let font = "<< /Type /Font /Subtype /TrueType /BaseFont /ABCDEF+Hidden /FirstChar 97 /LastChar 98 \
+                /Widths [600 600] /FontDescriptor 32 0 R >>";
+    let descriptor = "<< /Type /FontDescriptor /FontName /ABCDEF+Hidden /Flags 32 \
+                      /FontBBox [0 0 600 600] /ItalicAngle 0 /Ascent 600 /Descent 0 /CapHeight 600 \
+                      /StemV 80 /FontFile2 33 0 R >>";
+    let program = "<< /Length 5 >>\nstream\nzebra\nendstream";
+    let shown = "BT /Fm 12 Tf 20 150 Td (ab) Tj ET";
+    let placed = "q 80 0 0 40 20 110 cm /Fm Do Q";
+    for (what, category, content, drawn) in [
+        ("a form", "XObject", "/Fm Do", vec![form.as_str()]),
+        ("an image", "XObject", placed, vec![image]),
+        (
+            "an image and its mask",
+            "XObject",
+            placed,
+            vec![masked.as_str(), image],
+        ),
+        ("a font", "Font", shown, vec![font, descriptor, program]),
     ] {
         let mut objects = objects(
             "<< /Type /Annot /Subtype /Redact /Rect [10 100 120 170] \
              /QuadPoints [10 170 120 170 10 100 120 100] >>",
         );
-        objects[2] = objects[2].replace(resources, "/Resources << /XObject << /Fm 31 0 R >> >>");
+        let named = format!("/Resources << /{category} << /Fm 31 0 R >> >>");
+        objects[2] = objects[2].replace(resources, &named);
         objects[4] = format!(
             "<< /Length {} >>\nstream\n{content}\nendstream",
             content.len()
         );
-        objects.push(drawn);
+        objects.extend(drawn.into_iter().map(str::to_owned));
         // The other page shows none of it.
         objects[3] = objects[3].replace("/Contents 5 0 R", "");
-        for chained in [false, true] {
-            let plan = Plan::Redact(RedactPlan {
+        let plan = || {
+            Plan::Redact(RedactPlan {
                 source: 0,
                 names: "out-%d.pdf".parse().expect("a pattern"),
                 image_samples: None,
                 on_refusal: OnRefusal::WriteNothing,
-            });
+            })
+        };
+        for chained in [false, true] {
             let source = file(&objects, chained);
-            match done(&plan, &[source.clone(), source]) {
-                Ok(made) => {
-                    let left = made.iter().find_map(|one| one.split_once("zebra"));
-                    let before = left.map(|(before, _)| before.lines().rev().take(12));
-                    assert!(
-                        before.is_none(),
-                        "{content}, chained {chained}: {:?}",
-                        before.map(Iterator::collect::<Vec<_>>)
-                    );
-                }
-                Err(refusal) => assert!(chained, "{content} named directly: {refusal}"),
+            let sinks = MemorySinks::new();
+            apply(
+                &plan(),
+                &[Source::new(source)],
+                &sinks,
+                &Policy::default(),
+                &Budget::default(),
+            )
+            .unwrap_or_else(|refusal| panic!("{what}, chained {chained}: {refusal}"));
+            let (_, written) = sinks.into_outputs().remove(0);
+            // Every object of the file, reached from its trailer or not.
+            let read = Document::open(written).expect("the output opens");
+            for number in read.xref().object_numbers() {
+                let held = read.get(read.defined_id(number));
+                let data = held
+                    .as_stream()
+                    .and_then(|stream| read.decoded_stream_data(stream));
+                let text = data.map(|data| String::from_utf8_lossy(&data).into_owned());
+                assert!(
+                    !text.is_some_and(|text| text.contains("zebra")),
+                    "{what}, chained {chained}: object {number} still holds it"
+                );
             }
         }
+        let differing = differing(&objects, &[("redact", plan())]);
+        assert!(differing.is_empty(), "{what}: {}", differing.join("\n\n"));
     }
+}
+
+/// An image placed twice is not the redacted page's alone, whichever objects name it: the other
+/// page keeps the picture, and the redacted one's copy loses what the region covered.
+#[test]
+fn a_redaction_leaves_the_picture_another_page_names_through_a_chain() {
+    let resources = "/Resources << /Font << /F1 6 0 R >> >>";
+    let mut objects = objects(
+        "<< /Type /Annot /Subtype /Redact /Rect [10 100 120 170] \
+         /QuadPoints [10 170 120 170 10 100 120 100] >>",
+    );
+    let named = "/Resources << /XObject << /Fm 31 0 R >> >>";
+    for page in [2, 3] {
+        objects[page] = objects[page].replace(resources, named);
+    }
+    let content = "q 80 0 0 40 20 110 cm /Fm Do Q";
+    objects[4] = format!(
+        "<< /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    );
+    objects.push(
+        "<< /Type /XObject /Subtype /Image /Width 5 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray /Length 5 >>\nstream\nzebra\nendstream"
+            .to_owned(),
+    );
+    let plan = Plan::Redact(RedactPlan {
+        source: 0,
+        names: "out-%d.pdf".parse().expect("a pattern"),
+        image_samples: None,
+        on_refusal: OnRefusal::WriteNothing,
+    });
+    let source = file(&objects, true);
+    let made = done(&plan, &[source.clone(), source]).expect("it is done");
+    assert!(
+        made[0].contains("zebra"),
+        "the second page keeps its picture"
+    );
+    let differing = differing(&objects, &[("redact", plan)]);
+    assert!(differing.is_empty(), "{}", differing.join("\n\n"));
+}
+
+/// The node a page leaves empty goes out of its own parent's `/Kids` whichever object names it
+/// there (§7.7.3.2: "\[a]n array of indirect references to the immediate children of this node").
+#[test]
+fn a_node_left_empty_leaves_its_parent_by_whatever_object_names_it() {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [6 0 R 5 0 R] >>",
+        "<< /Type /Page /Parent 4 0 R /MediaBox [0 0 9 9] >>",
+        "<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>",
+        "4 0 R",
+        "<< /Title (before) >>",
+    ];
+    let mut objects: Vec<String> = objects.iter().map(ToString::to_string).collect();
+    objects.resize(29, "null".to_owned());
+    let plan = Plan::Update(UpdatePlan {
+        source: 0,
+        edit: Edit::DeletePage { page: 1 },
+        names: "out-%d.pdf".parse().expect("a pattern"),
+    });
+    let sinks = MemorySinks::new();
+    apply(
+        &plan,
+        &[Source::new(file(&objects, false))],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("the page is taken out");
+    let (_, written) = sinks.into_outputs().remove(0);
+    let read = Document::open(written).expect("the output opens");
+    let root = read.get(ObjectId::new(2, 0));
+    let kids = read.get_key(root.as_dict().expect("the root"), "Kids");
+    let kids: Vec<Option<ObjectId>> = kids
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(Object::as_reference)
+        .collect();
+    assert_eq!(kids, [Some(ObjectId::new(5, 0))]);
+    assert_eq!(read.get(ObjectId::new(4, 0)), Object::Null);
+}
+
+/// A page listed twice, once by its own object and once by a reference to it, is taken out of the
+/// one place asked about, and keeps its object for the other.
+#[test]
+fn a_page_listed_twice_by_two_objects_keeps_its_object() {
+    let mut objects: Vec<String> = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 3 /Kids [3 0 R 4 0 R 5 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>",
+        "3 0 R",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] >>",
+        "null",
+        "<< /Title (before) >>",
+    ]
+    .iter()
+    .map(ToString::to_string)
+    .collect();
+    objects.resize(29, "null".to_owned());
+    let plan = Plan::Update(UpdatePlan {
+        source: 0,
+        edit: Edit::DeletePage { page: 1 },
+        names: "out-%d.pdf".parse().expect("a pattern"),
+    });
+    let sinks = MemorySinks::new();
+    apply(
+        &plan,
+        &[Source::new(file(&objects, false))],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("the page is taken out");
+    let (_, written) = sinks.into_outputs().remove(0);
+    let read = Document::open(written).expect("the output opens");
+    let pages = pdf_model::Pages::new(&read);
+    let left: Vec<Option<ObjectId>> = (0..pages.len())
+        .map(|index| pages.get(index).and_then(|page| page.id))
+        .collect();
+    assert_eq!(left, [Some(ObjectId::new(4, 0)), Some(ObjectId::new(5, 0))]);
+    assert!(read.value_of(ObjectId::new(4, 0)).as_dict().is_some());
 }

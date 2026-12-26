@@ -558,8 +558,8 @@ it is the order the shapes are in — and a person pasting the page wants the se
    bounded by `MAX_DEPTH`, by `MAX_ELEMENTS` and, one `/K` array at a time, by `MAX_CHILDREN`
    (`bounded_children`), and marked `truncated` where a bound stopped it. A truncated walk answers
    no logical range at all, so its copy is the page order's. A
-   marked-content item is matched to the readback by its page and `/MCID` — the identifier
-   `MarkedSpan` recorded in stage 2. `crates/pdf-model/src/structure/logical.rs::logical_text` is
+   marked-content item is matched to the readback by its page, whichever object names it
+   (ADR 10399), and `/MCID` — the identifier `MarkedSpan` recorded in stage 2. `crates/pdf-model/src/structure/logical.rs::logical_text` is
    the same order for a whole page; the structure's module comment says which concern is in which
    file (ADR 2046).
 2. **A range becomes pieces.** `crates/pdf-model/src/structure.rs::logical_range` takes the range
@@ -636,7 +636,7 @@ flowchart TD
 `crates/pdf-model/src/structure/logical.rs`, `crates/viewer-core/src/viewer/editing.rs`,
 `crates/viewer-core/src/viewer/answers.rs`, `crates/viewer-core/src/select.rs`,
 `crates/viewer-core/src/open/interpretation.rs`, `crates/pdf-model/src/content/report.rs`, ADR 1948,
-ADR 1970, ADR 2042, ADR 2046 and ADR 3625. Redraw it when `logical_range` moves out of the structure's root,
+ADR 1970, ADR 2042, ADR 2046, ADR 3625 and ADR 10399. Redraw it when `logical_range` moves out of the structure's root,
 when it starts answering for a range it only partly reaches, when an element's boundary changes, or
 when an inferred artifact starts counting as accounted for.
 

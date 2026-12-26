@@ -707,3 +707,54 @@ fn a_file_refused_by_a_tree_read_short_is_said_to_the_person() {
         "{detached:?}"
     );
 }
+
+/// ADRs 10396 and 10397: a damaged file files two files under one name, one of them in UTF-16BE, and
+/// the page's `/AF` names the first. Taking the name out takes one and says that another is there;
+/// taking it out again takes that one too; and the save says what still names the first.
+#[test]
+fn of_two_files_of_one_name_the_person_is_told_of_the_one_that_is_left() {
+    let [first, first_stream] = file("old.txt", 5, "one");
+    let [second, second_stream] = file("old.txt", 7, "two");
+    let mut viewer = open_bytes(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles << /Names [(old.txt) 4 0 R \
+         <FEFF006F006C0064002E007400780074> 6 0 R] >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /AF [4 0 R] >>".to_owned(),
+        first,
+        first_stream,
+        second,
+        second_stream,
+    ]));
+    let mut said = |command: Command| -> Vec<String> {
+        viewer
+            .handle(command)
+            .flat_map(|event| match event {
+                Event::Reported { notes, .. } => notes,
+                _ => Vec::new(),
+            })
+            .collect()
+    };
+    let detach = || {
+        Command::Edit(viewer_core::Edit::Detach {
+            name: "old.txt".to_owned(),
+        })
+    };
+    let first_time = said(detach());
+    assert!(
+        matches!(first_time.as_slice(), [one] if one.ends_with("still holds one of that name")),
+        "{first_time:?}"
+    );
+    let twice = said(detach());
+    assert!(
+        !twice.iter().any(|one| one.contains("nothing was")),
+        "{twice:?}"
+    );
+    let saved = said(Command::Save);
+    assert!(
+        saved
+            .iter()
+            .any(|one| one.contains("still named by page 1's /AF")),
+        "{saved:?}"
+    );
+}

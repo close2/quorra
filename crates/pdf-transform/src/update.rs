@@ -614,7 +614,8 @@ fn the_document_parts_survive(
     let names_it = leaf.as_ref().and_then(Object::as_dict).is_some_and(|leaf| {
         ["Start", "End"]
             .iter()
-            .any(|bound| leaf.get(bound).and_then(Object::as_reference) == Some(victim))
+            .filter_map(|bound| leaf.get(bound).and_then(Object::as_reference))
+            .any(|bound| document.same_object(bound, victim))
     });
     if names_it {
         return Err(Refusal::Assembly(format!(
@@ -642,24 +643,39 @@ fn take_out(
     replacements: &mut BTreeMap<ObjectId, Object>,
     freed: &mut Vec<ObjectId>,
 ) {
-    let mut removing = Some(Object::Reference(victim));
+    let mut removing = Some(victim);
     for (height, node) in chain.iter().enumerate() {
         let mut kids = kids_of(document, *node);
-        if let Some(reference) = removing.as_ref() {
+        if let Some(gone) = removing {
+            // By the object it leads to: a child's `/Parent` and its parent's `/Kids` may name one
+            // node by two objects (§7.3.10, ADR 10398).
             let position = if height == 0 {
                 Some(at)
             } else {
-                kids.iter().position(|kid| kid == reference)
+                kids.iter().position(|kid| {
+                    kid.as_reference()
+                        .is_some_and(|kid| document.same_object(kid, gone))
+                })
             };
             if let Some(position) = position.filter(|position| *position < kids.len()) {
-                kids.remove(position);
+                let named = kids.remove(position).as_reference();
+                // A page the tree lists elsewhere too is not the caller's to free, nor this one's.
+                let goes = height > 0 || freed.contains(&gone);
+                for id in named
+                    .into_iter()
+                    .chain([gone, document.place_of(gone).0])
+                    .filter(|_| goes)
+                {
+                    if !freed.contains(&id) {
+                        freed.push(id);
+                    }
+                }
             }
         }
         let leaves = count_of(document, *node).saturating_sub(1);
         let (place, _) = document.place_of(*node);
         if kids.is_empty() && Some(place) != tree_root {
-            freed.push(*node);
-            removing = Some(Object::Reference(*node));
+            removing = Some(*node);
             continue;
         }
         replacements.insert(place, node_with(document, *node, kids, leaves));

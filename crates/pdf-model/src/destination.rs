@@ -406,7 +406,7 @@ impl Destination {
         document: &Document,
         indices: &BTreeMap<ObjectId, usize>,
     ) -> Option<usize> {
-        self.resolve(document, &|id| indices.get(&id).copied())
+        self.resolve(document, &|id| crate::page::index_in(document, indices, id))
     }
 
     /// The page this destination names, however the caller can place a page object.
@@ -423,7 +423,7 @@ impl Destination {
         if let Some(index) = locate(id) {
             return Some(index);
         }
-        let element = document.get(id);
+        let element = document.value_of(id);
         let element = element.as_dict()?;
         structure_page(document, element).and_then(locate).or({
             // §12.3.2.3: "In the case where no page content is identified, then the page

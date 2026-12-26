@@ -1808,11 +1808,13 @@ fn ratchet(tally: &Tally, population: usize) {
         tally.with_text_field,
         80,
     );
-    gate_ratchet::floor("saved under Restrict(On)", tally.on.saved, 957);
+    // `poppler-742-0-fuzzed.pdf` is among the saved, with its free text: its `/Root` names an
+    // object that is no catalog, and the whole copy is written with one of its own (ADR 10241).
+    gate_ratchet::floor("saved under Restrict(On)", tally.on.saved, 958);
     gate_ratchet::floor(
         "free texts checked under Restrict(On)",
         tally.on.free_texts_checked,
-        955,
+        956,
     );
     gate_ratchet::floor(
         "field values checked under Restrict(On)",

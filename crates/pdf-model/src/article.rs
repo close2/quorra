@@ -266,13 +266,17 @@ impl Articles {
     ///
     /// Answered from the threads rather than from the page's own `/B`, because §12.4.3 states
     /// the thread's order in one sentence and the two clauses that describe `/B` disagree about
-    /// its own — see the module comment.
+    /// its own — see the module comment. The page is compared by the object that holds it, since a
+    /// bead may name it through a chain of references (§7.3.10, ADR 10399).
     #[must_use]
-    pub fn beads_on_page(&self, page: ObjectId) -> Vec<&Bead> {
+    pub fn beads_on_page(&self, document: &Document, page: ObjectId) -> Vec<&Bead> {
         self.threads
             .iter()
             .flat_map(|thread| thread.beads.iter())
-            .filter(|bead| bead.page == Some(page))
+            .filter(|bead| {
+                bead.page
+                    .is_some_and(|named| document.same_object(named, page))
+            })
             .collect()
     }
 
@@ -281,10 +285,14 @@ impl Articles {
     /// The order the amended clauses ask for is derivable from the threads only where the
     /// answer is one: a thread's chain is its article's reading order, while two articles
     /// sharing a page are not placed relative to each other by anything either clause says.
-    fn threads_on_page(&self, page: ObjectId) -> usize {
+    fn threads_on_page(&self, document: &Document, page: ObjectId) -> usize {
+        let on_it = |bead: &Bead| {
+            bead.page
+                .is_some_and(|named| document.same_object(named, page))
+        };
         self.threads
             .iter()
-            .filter(|thread| thread.beads.iter().any(|bead| bead.page == Some(page)))
+            .filter(|thread| thread.beads.iter().any(on_it))
             .count()
     }
 
@@ -316,11 +324,11 @@ impl Articles {
         let stated = stated.as_array()?;
         let stated: Vec<ObjectId> = stated.iter().filter_map(Object::as_reference).collect();
         let found: Vec<ObjectId> = self
-            .beads_on_page(id)
+            .beads_on_page(document, id)
             .into_iter()
             .map(|bead| bead.id)
             .collect();
-        if self.threads_on_page(id) > 1 {
+        if self.threads_on_page(document, id) > 1 {
             let stated: BTreeSet<ObjectId> = stated.into_iter().collect();
             let found: BTreeSet<ObjectId> = found.into_iter().collect();
             return Some(stated == found);

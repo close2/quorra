@@ -17,6 +17,7 @@ use super::{
     AnnotationView, Displayed, FieldValue, FilingHome, Property, SaveError, Saving, ViewState,
     Written,
 };
+use crate::attachment::filing::Entry;
 use crate::inheritance::Ancestors;
 
 mod found_pages;
@@ -248,7 +249,9 @@ impl ViewState {
     /// annotation and a file by what they are, and anything else as the object it is.
     fn shown_as(&self, document: &Document, objects: &[ObjectId]) -> Vec<String> {
         let indices = self.pages_of(document).indices();
-        let page = |id: &ObjectId| indices.get(id).map(|index| index.saturating_add(1));
+        let page = |id: &ObjectId| {
+            crate::page::index_in(document, &indices, *id).map(|index| index.saturating_add(1))
+        };
         let subtype = |dict: &Dictionary| {
             dict.get("Subtype")
                 .and_then(Object::as_name)
@@ -357,7 +360,8 @@ impl ViewState {
     ) -> Result<Written, SaveError> {
         let mut update = Update::beside(document, self.next_number(document), self.modified);
         let mut withheld = Vec::new();
-        let (mut freed, still_reached) = self.write_filings(document, &mut update);
+        let (unfiled, left) = self.write_filings(document, &mut update);
+        let mut freed = Vec::new();
         let (mut unappeared, pages_in_part) = self.write_additions(document, &mut update);
         self.write_imported_appearances(document, &mut update);
         unappeared.extend(self.write_retypings(document, &mut update));
@@ -370,6 +374,9 @@ impl ViewState {
         // Last of the annotation writers, so that a move translates whatever a retyping wrote and
         // nothing written above survives for an object this frees.
         let structure_unsearched = self.write_rearrangements(document, &mut update, &mut freed);
+        // After every writer that takes something out, so that a file only a deleted annotation
+        // still named goes with it.
+        let still_reached = let_go_of(document, &update, (&unfiled, &left), &mut freed);
         // Table 224's flag is written only for what this program could not write itself. §12.7.2
         // states what setting it admits — "[i]f such an object defines an appearance stream, the
         // appearance shall be consistent with the object's current value as a field" — so a
@@ -384,13 +391,7 @@ impl ViewState {
         {
             update.put(id, Object::Dictionary(catalog));
         }
-        // Named by field rather than by widget, because that is what a person typed into: a
-        // field §12.7.4.1 spreads over two widgets is one name and one sentence.
-        let mut unconstructed: Vec<String> = update
-            .owed
-            .iter()
-            .map(|widget| field_name_of(document, *widget))
-            .collect();
+        let unconstructed = fields_owed(document, &update);
         let accessibility = Self::settle_claim(document, &mut update);
         let file = write(&update.replacements, &freed)?;
         // A tree that leads to no page has no place for one more, and a copy, which states a tree
@@ -410,8 +411,6 @@ impl ViewState {
         }
         withheld.sort_unstable();
         withheld.dedup();
-        unconstructed.sort_unstable();
-        unconstructed.dedup();
         Ok(Written {
             bytes: file.bytes,
             onto: file.onto,
@@ -943,11 +942,8 @@ impl ViewState {
     /// Three objects per file attached to the document — §7.11.4's stream, §7.11.3's
     /// specification and the tree that names them — and two per file attached to a page, whose
     /// annotation [`Self::write_additions`] writes with the rest. The tree is rewritten once,
-    /// holding the document's entries less the detached ones plus the attached ones, and the
-    /// objects a detached entry alone reached are the answer's first half: §7.5.6, "\[d]eleted
-    /// objects shall be left unchanged in the PDF file, but shall be marked as deleted by means
-    /// of their cross-reference entries". The second half names every detached file whose stream
-    /// another home still reaches, and which therefore stays in use.
+    /// holding the document's entries less the detached ones plus the attached ones. The answer is
+    /// the entries taken out and those left, for [`let_go_of`] to ask what becomes of the files.
     ///
     /// The tree read here is whole: [`Self::attach`] and [`Self::detach`] refuse to edit one
     /// that was read only as far as a bound (ADR 9894).
@@ -955,15 +951,9 @@ impl ViewState {
     /// **First in the update, and through `Update::current`**, because the catalog is a holder
     /// this may rewrite and [`withdrawn_usage_rights`] may rewrite it after: two rewrites of one
     /// object compose only if the second reads the first.
-    fn write_filings(
-        &self,
-        document: &Document,
-        update: &mut Update,
-    ) -> (Vec<ObjectId>, Vec<(String, String)>) {
+    fn write_filings(&self, document: &Document, update: &mut Update) -> (Vec<Entry>, Vec<Entry>) {
         use crate::attachment::filing;
 
-        let mut freed = Vec::new();
-        let mut still_reached = Vec::new();
         for filed in &self.filed {
             update.put(
                 filed.stream,
@@ -999,7 +989,7 @@ impl ViewState {
             .iter()
             .any(|filed| matches!(filed.filing.home, FilingHome::Document));
         if !tree_changes && self.unfiled.is_empty() {
-            return (freed, still_reached);
+            return (Vec::new(), Vec::new());
         }
         let (Ok(catalog), Some(root_id)) = (
             document.catalog(),
@@ -1010,21 +1000,12 @@ impl ViewState {
         ) else {
             // A document with no catalog or no `/Root` is one `incremental_update` refuses by
             // name, so nothing is lost by writing no tree for it.
-            return (freed, still_reached);
+            return (Vec::new(), Vec::new());
         };
         let catalog = update.current(root_id).unwrap_or(catalog);
         let tree = filing::Tree::read(document, &catalog, &|id| update.stated(id));
-        let mut entries = tree.entries;
-        for key in &self.unfiled {
-            let Some(at) = entries.iter().position(|(existing, _)| existing == key) else {
-                continue;
-            };
-            let (_, value) = entries.remove(at);
-            match filing::freed_by_removing(document, &value) {
-                Ok(objects) => freed.extend(objects),
-                Err(homes) => still_reached.push((pdf_syntax::text_string(key), homes)),
-            }
-        }
+        let (unfiled, left) = filing::split(tree.entries, &self.unfiled);
+        let mut entries = left.clone();
         for filed in &self.filed {
             if matches!(filed.filing.home, FilingHome::Document) {
                 entries.push((filed.key.clone(), Object::Reference(filed.specification)));
@@ -1044,10 +1025,7 @@ impl ViewState {
                 tree_entry: tree.tree_entry,
             },
         );
-        // The old root is what the holder rewrite reuses where the tree was indirect, so it is
-        // never both replaced and freed.
-        freed.retain(|id| !update.replacements.contains_key(id));
-        (freed, still_reached)
+        (unfiled, left)
     }
 
     /// Writes every free text annotation and text note of the file's own that a person retyped.
@@ -1605,7 +1583,7 @@ impl ViewState {
                         .filter(|entry| {
                             entry
                                 .as_reference()
-                                .is_none_or(|reference| !gone.contains(&reference))
+                                .is_none_or(|entry| !names_one_of(document, entry, &gone))
                         })
                         .collect(),
                 )
@@ -1628,12 +1606,14 @@ impl ViewState {
         }
         let (references, unsearched) = unreferenced_in_structure(document, update, &freed);
         freed.extend(references);
-        for annotation in &freed {
-            let (place, _) = update.place_of(*annotation);
-            update.replacements.remove(&place);
-            update.replacements.remove(annotation);
+        // The object that holds the value goes with the one the page names it by (ADR 10398).
+        let places: Vec<ObjectId> = freed.iter().map(|id| document.place_of(*id).0).collect();
+        for id in freed.into_iter().chain(places) {
+            update.replacements.remove(&id);
+            if !freed_out.contains(&id) {
+                freed_out.push(id);
+            }
         }
-        freed_out.extend(freed);
         unsearched
     }
 
@@ -3276,6 +3256,51 @@ fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
     }))
 }
 
+/// The fields whose appearance the update leaves to the next reader, each once.
+///
+/// Named by field rather than by widget, because that is what a person typed into: a field
+/// §12.7.4.1 spreads over two widgets is one name and one sentence.
+fn fields_owed(document: &Document, update: &Update) -> Vec<String> {
+    let mut names: Vec<String> = update
+        .owed
+        .iter()
+        .map(|widget| field_name_of(document, *widget))
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
+/// Whether a reference to `id` leads to the object one of `objects` leads to.
+fn names_one_of(document: &Document, id: ObjectId, objects: &[ObjectId]) -> bool {
+    objects.iter().any(|one| document.same_object(id, *one))
+}
+
+/// What becomes of the files whose entries the update took out of the tree, asked of the document
+/// as the update leaves it: what nothing names any more joins `freed`, and what something does is
+/// answered with what names it ([`crate::attachment::filing::let_go`]).
+fn let_go_of(
+    document: &Document,
+    update: &Update,
+    (unfiled, left): (&[Entry], &[Entry]),
+    freed: &mut Vec<ObjectId>,
+) -> Vec<(String, String)> {
+    let gone: BTreeSet<ObjectId> = freed.iter().copied().collect();
+    let stated = |id: ObjectId| {
+        if gone.contains(&id) {
+            Object::Null
+        } else {
+            update.stated(id)
+        }
+    };
+    let answer = crate::attachment::filing::let_go(document, &stated, unfiled, left);
+    freed.extend(answer.freed.into_iter().filter(|id| {
+        // An object this update writes is in use.
+        !gone.contains(id) && !update.replacements.contains_key(id)
+    }));
+    answer.still_named
+}
+
 /// Takes each deleted annotation's §14.7.5.3 object reference out of the structure element that
 /// holds it, in the same update, and answers the references that were objects of their own, for
 /// the caller to free with the annotation, and the deleted annotations a reference to which may be
@@ -3309,14 +3334,13 @@ fn unreferenced_in_structure(
     let Some(tree) = crate::structure::Tree::of(document) else {
         return (Vec::new(), Vec::new());
     };
-    let gone: BTreeSet<ObjectId> = freed.iter().copied().collect();
     let naming = |kid: &Object| {
         let resolved = document.resolve(kid);
         resolved.as_dict().is_some_and(|reference| {
             reference
                 .get("Obj")
                 .and_then(Object::as_reference)
-                .is_some_and(|object| gone.contains(&object))
+                .is_some_and(|object| names_one_of(document, object, freed))
         })
     };
     let kids_of = |element: &Dictionary| stated_kids(document, element).0;
@@ -3337,7 +3361,7 @@ fn unreferenced_in_structure(
                             .as_dict()
                             .and_then(|reference| reference.get("Obj"))
                             .and_then(Object::as_reference)
-                            == Some(*annotation)
+                            .is_some_and(|object| document.same_object(object, *annotation))
                     })
                 })
         });

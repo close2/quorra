@@ -278,6 +278,7 @@ mod paths_again;
 mod regions;
 mod selected;
 mod shading;
+mod straight;
 mod text;
 mod tiling;
 mod traces;
@@ -444,6 +445,10 @@ pub(crate) fn run(
                 .to_owned(),
         ));
     }
+
+    let straight = straight::straightened(document);
+    let document = straight.as_ref().unwrap_or(document);
+    let root = document.place_of(root).0;
 
     // The single-referrer guard on image clearing (see `owns`) reads how many
     // times each object is referenced across the whole document. It is counted once here rather

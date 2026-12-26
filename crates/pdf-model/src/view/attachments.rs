@@ -66,20 +66,24 @@ impl ViewState {
     ///
     /// A file this session attached is simply forgotten — its annotation too, where it had one.
     /// A file the document's own tree names is left out of the tree the next save writes, and
-    /// what that entry alone reached is marked free then; the decision about what "alone" means
-    /// is `crate::attachment::filing::freed_by_removing`'s and the same one the transform makes.
+    /// what nothing else names is marked free then; that decision is
+    /// `crate::attachment::filing::let_go`'s and the same one the transform makes.
+    ///
+    /// The name is compared as text, however the tree encodes it (§7.9.2.2), and one entry goes for
+    /// one call: a damaged file that files two under one name keeps the second, which
+    /// [`Self::attachments`] goes on listing (ADR 10397).
     pub fn detach(&mut self, document: &Document, name: &str) -> Detached {
-        let key = pdf_syntax::text_string::encode_text_string(name);
-        if let Some(at) = self.filed.iter().position(|filed| filed.key == key) {
+        if let Some(at) = self
+            .filed
+            .iter()
+            .position(|filed| filed.filing.name == name)
+        {
             let filed = self.filed.remove(at);
             if let Some(annotation) = filed.annotation {
                 self.added.retain(|added| added.id != annotation);
             }
             self.release_numbers_if_nothing_is_held();
             return Detached::Filed;
-        }
-        if self.unfiled.contains(&key) {
-            return Detached::Nothing;
         }
         let Ok(catalog) = document.catalog() else {
             return Detached::Nothing;
@@ -90,11 +94,11 @@ impl ViewState {
             document.record_cut(cut);
             return Detached::TreeCut(TreeReadShort(cut));
         }
-        if tree.holds(&key) {
-            self.unfiled.push(key);
-            return Detached::Unfiled;
-        }
-        Detached::Nothing
+        let Some(key) = tree.key_reading_as(name, &self.unfiled) else {
+            return Detached::Nothing;
+        };
+        self.unfiled.push(key.to_vec());
+        Detached::Unfiled
     }
 
     /// Whether the document's own `/EmbeddedFiles` tree was read to its end, which is what
@@ -119,19 +123,16 @@ impl ViewState {
     }
 
     /// Whether anything — the document's tree less what was detached, or this viewing session —
-    /// files a file under this name.
+    /// files a file under this name, compared as text (§7.9.2.2).
     #[must_use]
     pub fn attachment_named(&self, document: &Document, name: &str) -> bool {
-        let key = pdf_syntax::text_string::encode_text_string(name);
-        if self.filed.iter().any(|filed| filed.key == key) {
+        if self.filed.iter().any(|filed| filed.filing.name == name) {
             return true;
-        }
-        if self.unfiled.contains(&key) {
-            return false;
         }
         document.catalog().is_ok_and(|catalog| {
             crate::attachment::filing::Tree::read(document, &catalog, &|id| document.get(id))
-                .holds(&key)
+                .key_reading_as(name, &self.unfiled)
+                .is_some()
         })
     }
 
@@ -149,13 +150,7 @@ impl ViewState {
     /// objects a save writes — the same stream, so that extracting it decodes the same bytes.
     #[must_use]
     pub fn attachments(&self, document: &Document) -> Vec<crate::attachment::Attachment> {
-        let mut out: Vec<crate::attachment::Attachment> = crate::attachment::attachments(document)
-            .into_iter()
-            .filter(|attachment| {
-                let key = pdf_syntax::text_string::encode_text_string(&attachment.name);
-                !self.unfiled.contains(&key)
-            })
-            .collect();
+        let mut out = crate::attachment::listed(document, &self.unfiled);
         for filed in &self.filed {
             if !matches!(filed.filing.home, FilingHome::Document) {
                 continue;

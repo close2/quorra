@@ -309,6 +309,14 @@ impl Document {
         place_of(named, |id| self.get(id))
     }
 
+    /// Whether references to `one` and to `other` lead to one object: the question of every
+    /// comparison of two names of an object, since §7.3.10 lets either be a chain of references.
+    /// Two objects that lead to nothing are one only where they are the same number.
+    #[must_use]
+    pub fn same_object(&self, one: ObjectId, other: ObjectId) -> bool {
+        one == other || self.place_of(one).0 == self.place_of(other).0
+    }
+
     /// The value a reference to `id` leads to: [`Self::resolve`], for a caller that holds an object's
     /// number and not the reference that named it.
     #[must_use]
