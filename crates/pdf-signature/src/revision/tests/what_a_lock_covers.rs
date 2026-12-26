@@ -1,7 +1,9 @@
 //! What reaches a field a signature locked without being the field (ISO 32000-2 §12.8.2.4): the
 //! entries the form states for all of them, and what a later timestamp adds beside them.
 
-use super::what_a_change_was::{SECOND_VALUE, TIMESTAMP, after, total_locked};
+use super::what_a_change_was::{
+    SECOND_VALUE, TIMESTAMP, after, compared, locked_total, total_locked,
+};
 use super::*;
 
 /// A catalog whose form is object 8 and holds the signature field and objects 6 and 7.
@@ -156,6 +158,115 @@ fn a_locked_field_whose_page_left_the_document_is_changed() {
     assert!(is_broken(&judged("3 0 R 9 0 R")));
     assert!(stands(&judged("3 0 R 8 0 R")));
     assert!(stands(&judged("9 0 R 8 0 R 3 0 R")));
+}
+
+/// **The same where the update leaves the signed page tree alone and names another**: the catalog of
+/// the new trailer states the same form over a tree without the page.
+#[test]
+fn a_locked_field_whose_page_another_tree_leaves_out_is_changed() {
+    let page = |annots: &str| {
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Annots [{annots}] >>")
+    };
+    let catalog = |tree: u32| {
+        format!(
+            "<< /Type /Catalog /Pages {tree} 0 R /Perms << /DocMDP 4 0 R >> \
+             /AcroForm << /Fields [5 0 R 6 0 R 7 0 R] /SigFlags 3 >> >>"
+        )
+    };
+    let judged = |kids: &str| {
+        let mut bytes = signed_file_over(
+            &catalog(2),
+            "<< /Type /Pages /Count 3 /Kids [3 0 R 8 0 R 9 0 R] >>",
+            SIGNATURE,
+            &[OTHER, &total(""), &page("7 0 R"), &page("")],
+        );
+        let node = format!("<< /Type /Pages /Count 2 /Kids [{kids}] >>");
+        update(&mut bytes, &[(20, &catalog(21)), (21, &node)], &[], 20);
+        locked_total(&compared(bytes))
+    };
+    assert!(is_broken(&judged("3 0 R 9 0 R")));
+    assert!(stands(&judged("3 0 R 8 0 R 9 0 R")));
+    // Which page one written in the array itself is, nobody can say.
+    let direct = format!("3 0 R 8 0 R {}", page(""));
+    assert!(matches!(
+        judged(&direct),
+        FieldJudgement::NotClassified { .. }
+    ));
+}
+
+/// **What a locked field does is the field's**, in the field or in an object of its own: the script
+/// its trigger names, and the action after that one. What an action acts on is not.
+#[test]
+fn a_locked_field_whose_script_changed_is_changed() {
+    let script = |code: &str, more: &str| format!("<< /S /JavaScript /JS ({code}) {more} >>");
+    let judged = |field: &str, was: [&str; 2], now: &[(u32, &str)]| {
+        let signed = signed_file_under(
+            CATALOG,
+            &[
+                OTHER,
+                &total(field),
+                FORM,
+                HELVETICA,
+                HELVETICA,
+                was[0],
+                was[1],
+            ],
+        );
+        total_locked(signed, now)
+    };
+    let (first, second) = (script("a", "/Next 12 0 R"), script("b", ""));
+    let was = [first.as_str(), second.as_str()];
+    let other = script("paid", "");
+    for field in ["/AA << /C 11 0 R >>", "/A 11 0 R"] {
+        assert!(is_broken(&judged(field, was, &[(11, &other)])), "{field}");
+        assert!(is_broken(&judged(field, was, &[(12, &other)])), "{field}");
+    }
+    assert!(stands(&judged("", was, &[(11, &other)])));
+    let filled = OTHER.replace("free", "filled in");
+    for target in ["/Fields [6 0 R]", "/T 6 0 R", "/D [6 0 R /Fit]"] {
+        let action = format!("/A << /S /Hide {target} >>");
+        assert!(stands(&judged(&action, was, &[(6, &filled)])), "{target}");
+    }
+}
+
+/// **A layer's state is said by what `/AS` names as well** (§8.11.4.4, Table 101): rewritten in an
+/// object of its own, it may switch a locked field off and touches neither the configuration nor the
+/// group. The usage of the field's own group is a part of what the field shows.
+#[test]
+fn a_locked_field_whose_layers_are_applied_otherwise_is_undecided() {
+    let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> /AcroForm 8 0 R \
+                   /OCProperties << /OCGs [12 0 R 13 0 R] /D << /AS [16 0 R] >> >> >>";
+    let group = |usage: u32| format!("<< /Type /OCG /Name (a layer) /Usage {usage} 0 R >>");
+    let usage = |state: &str| format!("<< /View << /ViewState /{state} >> >>");
+    let applied = |event: &str| format!("<< /Event /{event} /Category [/View] /OCGs [12 0 R] >>");
+    let judged = |now: &[(u32, &str)]| {
+        let signed = signed_file_under(
+            catalog,
+            &[
+                OTHER,
+                &total("/OC 12 0 R"),
+                FORM,
+                HELVETICA,
+                HELVETICA,
+                SHOWS,
+                &group(14),
+                &group(15),
+                &usage("ON"),
+                &usage("ON"),
+                &applied("Print"),
+            ],
+        );
+        total_locked(signed, now)
+    };
+    let (off, view) = (usage("OFF"), applied("View"));
+    assert!(is_broken(&judged(&[(14, &off)])));
+    let applied_otherwise = judged(&[(16, &view)]);
+    assert!(
+        matches!(applied_otherwise, FieldJudgement::NotClassified { .. }),
+        "{applied_otherwise:?}"
+    );
+    // Another layer's usage says nothing of this one.
+    assert!(stands(&judged(&[(15, &off)])));
 }
 
 /// What the lock says of `field` once an update sets the configuration of layers 12 and 13 to

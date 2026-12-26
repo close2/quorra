@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Document, Object, ObjectId};
 
-use super::{MAX_FIELD_ANCESTRY, field_type, same_value, steps};
+use super::{MAX_FIELD_ANCESTRY, field_type, named_in, same_value, steps};
 
 /// How many fields and widgets of one revision's interactive form are walked.
 ///
@@ -445,14 +445,14 @@ impl Parts {
             .iter()
             .map(|&number| Led {
                 to: number,
-                drawn: false,
+                within: Within::Field,
             })
             .collect();
         while let Some(at) = waiting.pop() {
             let mut names = Vec::new();
             leads_to(
                 &document.get(document.defined_id(at.to)),
-                at.drawn,
+                at.within,
                 &mut names,
             );
             for next in names {
@@ -494,44 +494,84 @@ fn same_dictionary(one: Option<&Dictionary>, other: Option<&Dictionary>) -> bool
     }
 }
 
+/// What a part of a field is part of, which decides what its entries are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Within {
+    /// The field, its widget, its value and what they state.
+    Field,
+    /// An appearance, whose keys are names the file chose.
+    Appearance,
+    /// An action the field runs (Tables 191, 197 and 199).
+    Action,
+}
+
 /// One reference a field's parts hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Led {
     /// The object it names.
     to: u32,
-    /// Whether it is part of an appearance, whose keys are names the file chose.
-    drawn: bool,
+    /// What the reference stands in.
+    within: Within,
 }
+
+/// The entries of an action that say what it acts on: a destination, another annotation or field, a
+/// layer, an article, a page (Tables 202 to 222, 239 and 241).
+const WHAT_IS_ACTED_ON: [&str; 13] = [
+    "D",
+    "SD",
+    "SE",
+    "B",
+    "T",
+    "TA",
+    "AN",
+    "Annotation",
+    "Fields",
+    "State",
+    "Dest",
+    "P",
+    "Parent",
+];
 
 /// What a field, or a part of one, refers to.
 ///
 /// Not followed outside an appearance are the entries that name another part of the document
 /// rather than a part of the field: the field and page above it, its kids, which are walked as
-/// fields, what its actions act on, and Table 256's `/Data`, which from a signature field's value
-/// leads to the whole document. In an appearance the same letters are resource and state names,
+/// fields, and Table 256's `/Data`, which from a signature field's value leads to the whole document.
+/// Of an action that is what it acts on; its script, the file it names and the action after it are
+/// what the field does (ADR 10383). In an appearance the same letters are resource and state names,
 /// and all of them are followed.
-fn leads_to(object: &Object, drawn: bool, out: &mut Vec<Led>) {
+fn leads_to(object: &Object, within: Within, out: &mut Vec<Led>) {
     match object {
         Object::Reference(id) => out.push(Led {
             to: id.number,
-            drawn,
+            within,
         }),
-        Object::Array(items) => items.iter().for_each(|item| leads_to(item, drawn, out)),
+        Object::Array(items) => items.iter().for_each(|item| leads_to(item, within, out)),
         Object::Dictionary(dict) => {
             for (key, value) in dict.iter() {
-                match key.as_bytes() {
-                    b"Parent" | b"P" | b"Kids" | b"A" | b"AA" | b"Dest" | b"Popup" | b"IRT"
-                    | b"Data" | b"Pg"
-                        if !drawn => {}
-                    b"AP" => leads_to(value, true, out),
-                    _ => leads_to(value, drawn, out),
+                let key = key.as_bytes();
+                match (within, key) {
+                    (
+                        Within::Field,
+                        b"Parent" | b"P" | b"Kids" | b"Dest" | b"Popup" | b"IRT" | b"Data" | b"Pg",
+                    ) => {}
+                    (Within::Field, b"A" | b"AA") => leads_to(value, Within::Action, out),
+                    (Within::Field, b"AP") => leads_to(value, Within::Appearance, out),
+                    (Within::Action, key) if named_in(&WHAT_IS_ACTED_ON, key) => {}
+                    _ => leads_to(value, within, out),
                 }
             }
         }
-        Object::Stream(stream) => stream
-            .dict
-            .iter()
-            .for_each(|(_, value)| leads_to(value, true, out)),
+        Object::Stream(stream) => {
+            // A script's stream is the action's, and any other is drawn.
+            let within = match within {
+                Within::Action => Within::Action,
+                Within::Field | Within::Appearance => Within::Appearance,
+            };
+            for (_, value) in stream.dict.iter() {
+                leads_to(value, within, out);
+            }
+        }
         _ => {}
     }
 }

@@ -5,6 +5,7 @@
 //! the same update. The declaration shows nothing and does nothing, and the owner admits it in such
 //! an update where it gains entries and loses none (`doc/questions/A2772`, ADR 10343).
 
+use pdf_syntax::xref;
 use pdf_syntax::{Dictionary, Document, Object};
 
 use super::{
@@ -14,9 +15,17 @@ use super::{
 use crate::signature::revision_end;
 
 /// How many states between the signed revision and the current one are opened to find the update that
-/// declared an extension. Each costs its cross-reference table, and only an update that wrote the
-/// catalog is one. A file with more of them is not followed, and its declaration is a change.
+/// declared an extension. Only an update that wrote the catalog is one. A file with more of them is
+/// not followed, and its declaration is a change.
 const STATES: usize = 64;
+
+/// How many cross-reference sections those states may have between them.
+///
+/// Opening a state reads the section of every update before it, and each signature of a file is
+/// compared by itself, so a bound on the states alone lets a file of a thousand updates ask for
+/// sixty-four times what its comparisons read already. A file of sixty updates stays inside this
+/// with every state opened (ADR 10382).
+const SECTIONS: usize = 4096;
 
 /// Whether `now` holds every entry of `was` as it stood, and each it gained is one Tables 48 and 49
 /// describe.
@@ -111,6 +120,12 @@ pub(super) fn validates(evidence: &Evidence<'_>, update: usize, claims: &Claims)
 /// added.
 pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: bool) -> bool {
     let at_first = stated(evidence.signed);
+    if same_value(at_first.as_ref(), stated(evidence.current).as_ref()) {
+        return true;
+    }
+    let signed = evidence.signed;
+    let before_signing = xref::sections(signed.bytes(), signed.limits()).len();
+    let mut read = 0_usize;
     let mut earlier: Option<Document> = None;
     for _ in 0..STATES {
         steps::step();
@@ -126,6 +141,12 @@ pub(super) fn with_material(evidence: &Evidence<'_>, claims: &Claims, alone: boo
         let before = match evidence.tables.range(..own).next_back() {
             None => None,
             Some(&section) => {
+                let sections = evidence.tables.range(..=section).count();
+                read = read.saturating_add(before_signing.saturating_add(sections));
+                if read > SECTIONS {
+                    return false;
+                }
+                steps::open();
                 let opened = revision_end(evidence.current.bytes(), section)
                     .and_then(|end| open_prefix(evidence.current, end).ok())
                     .filter(|state| {

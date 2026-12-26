@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use pdf_syntax::{Dictionary, Document, Object};
 
@@ -53,6 +54,11 @@ pub(super) struct Signatures<'a> {
     /// Which of the current state's are new, for the same reason.
     new: RefCell<BTreeMap<u32, bool>>,
 }
+
+/// What tells one signature from another, so that its annotations can be counted: two dictionaries
+/// that hold one signature are one of these.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Identity(Vec<(u64, u64)>, Arc<[u8]>);
 
 impl<'a> Signatures<'a> {
     /// Reads both states, `touched` being what the update changed.
@@ -216,8 +222,9 @@ impl<'a> Signatures<'a> {
         }
     }
 
-    /// Whether `value`, of object `number` where it is one, is not among those the signed
-    /// revision held.
+    /// Whether `value`, of object `number` where it is one, is a signature and not among those the
+    /// signed revision held. A dictionary with a `/Contents` and no `/ByteRange` is any other
+    /// object, a note among them.
     ///
     /// The walk that lists those stops at a depth and a number, so the signed revision's own
     /// object of that number is asked as well: a signature it states there was seen by the
@@ -227,7 +234,8 @@ impl<'a> Signatures<'a> {
             let object = self.signed.get(self.signed.defined_id(number?));
             Value::of(self.signed, object.as_dict()?)
         };
-        !self.held.iter().any(|held| held.is(value))
+        value.covers_something()
+            && !self.held.iter().any(|held| held.is(value))
             && !stood_there().is_some_and(|before| before.is(value))
     }
 
@@ -252,6 +260,13 @@ impl<'a> Signatures<'a> {
                 Some(held) => self.is_new(&held),
                 None => self.above_a_new_one.contains(&number),
             }
+    }
+
+    /// The signature the widget or field `dict` of the current state shows.
+    pub(super) fn identity(&self, dict: &Dictionary) -> Option<Identity> {
+        let held = self.value_of(State::Current, dict)?;
+        let (covered, contents) = held.value.identity();
+        Some(Identity(covered.to_vec(), Arc::clone(contents)))
     }
 
     /// The document as it is in `state`.

@@ -980,7 +980,17 @@ fn signatures(
     // Every revision's `/UR3`, read once: a usage rights signature an update dropped from `/Perms`
     // is still the signer's (ADR 4063).
     let usage_rights = pdf_signature::signature::usage_rights_signatures(document);
-    let signatures = signatures_with(&permissions, &usage_rights, document);
+    let earlier = pdf_signature::signature::earlier_signatures(document);
+    let signatures = signatures_with(&permissions, &usage_rights, &earlier, document);
+    // Those of an earlier revision alone stand last.
+    let named = signatures.len().saturating_sub(earlier.signatures.len());
+    if earlier.cut {
+        notes.push(
+            "this file's earlier revisions (§7.5.6) name more fields and signatures than this \
+             program walks, so a signature a later revision took out may be missing from this report"
+                .to_owned(),
+        );
+    }
     if signatures.is_empty() {
         return;
     }
@@ -1068,6 +1078,14 @@ fn signatures(
                 "a later revision rewrote that signature's dictionary: what is said of it here — \
                  its signer, reason, time and transforms — is what the revision it signed states \
                  (§12.8.1), and the later copy is covered by no signature of its own"
+                    .to_owned(),
+            );
+        }
+        if index >= named {
+            notes.push(
+                "a later revision took that signature out of the document: no field of the form \
+                 names it now, and no entry of the permissions dictionary. The revision it signed \
+                 is still in this file (§7.5.6), and it is compared with that"
                     .to_owned(),
             );
         }
@@ -1652,19 +1670,23 @@ fn authority_words(through: &pdf_signature::timestamp::Authority) -> String {
 /// signature field)", so the field walk cannot reach one and three corpus documents carry nothing
 /// else. A certification signature is normally in both and is said once. A usage rights
 /// signature is looked for in every revision's `/Perms`, because an update that drops the entry
-/// leaves the signature in the revision it signed and nowhere else (ADR 4063).
+/// leaves the signature in the revision it signed and nowhere else (ADR 4063), and for the same
+/// reason every other one is looked for in every revision's form and `/DocMDP`: those the current
+/// file names nowhere stand last (ADR 10384).
 pub(crate) fn every_signature(
     permissions: &pdf_signature::signature::Permissions,
     document: &Document,
 ) -> Vec<pdf_signature::signature::Signature> {
     let usage_rights = pdf_signature::signature::usage_rights_signatures(document);
-    signatures_with(permissions, &usage_rights, document)
+    let earlier = pdf_signature::signature::earlier_signatures(document);
+    signatures_with(permissions, &usage_rights, &earlier, document)
 }
 
-/// [`every_signature`], with the usage rights signatures every revision names already read.
+/// [`every_signature`], with what the earlier revisions name already read.
 fn signatures_with(
     permissions: &pdf_signature::signature::Permissions,
     usage_rights: &[pdf_signature::signature::Signature],
+    earlier: &pdf_signature::signature::EarlierSignatures,
     document: &Document,
 ) -> Vec<pdf_signature::signature::Signature> {
     let mut signatures = pdf_signature::signature::signatures(document);
@@ -1680,6 +1702,8 @@ fn signatures_with(
             signatures.push(extra);
         }
     }
+    // One that is a usage rights signature as well is among those above.
+    signatures.extend(earlier.signatures.iter().cloned());
     signatures
 }
 
@@ -3432,6 +3456,10 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::ObjectStream => "an object stream an update wrote its objects in (§7.5.7)",
         Kind::OutsideTheDocument => "objects nothing in the document leads to (§7.7.1)",
         Kind::FieldFilledIn => "a form field filled in",
+        Kind::FieldDrawnAgain => {
+            "a form field drawn again with the value it had, and whether it shows that value is not \
+             asked here"
+        }
         Kind::Signing => "a signature applied",
         Kind::SignatureUndone => "a signature taken away or changed",
         Kind::UnsignedSignatureField => {
@@ -4179,6 +4207,7 @@ fn report_on(
             chain: asked.chain,
             index: asked.index,
             material: asked.material,
+            stored: asked.stored,
             anchors: asked.anchors,
             now: asked.now,
             signatures: asked.signatures,
@@ -4679,6 +4708,12 @@ fn times_sentence(times: &[pdf_signature::verdict::applicability::Timing]) -> St
                 Assurance::StatedUnchecked(evidence) => format!(
                     "as {} under its issuer's name states it, whose signature this program could \
                      not check, so whether the issuer made it is not known",
+                    evidence.name()
+                ),
+                Assurance::StatedUnderTheName(evidence) => format!(
+                    "as {} under its issuer's name states it, signed by the key of another \
+                     certificate of that name and not by the one that issued the signer's, so \
+                     whether the issuer made it is not known",
                     evidence.name()
                 ),
                 Assurance::Best(proof) => match proof {
@@ -5560,6 +5595,56 @@ mod tests {
             ),
             "the catalog rewritten without /Perms is a change Table 258 ranks: {said}"
         );
+    }
+
+    /// **An update that takes a certification out of the file does not take it out of the report**
+    /// (review 3362 C16, ADR 10384). The catalog written without `/AcroForm` and `/Perms` leaves
+    /// the current file naming no signature, and §7.5.6 leaves the certified revision in it.
+    #[test]
+    fn a_certification_an_update_took_out_is_still_reported_and_ranked() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 1 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                       /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>";
+        let mut bytes = signed_document(catalog, signature);
+        let certified = Document::open(bytes.clone()).expect("a valid file");
+        append(
+            &mut bytes,
+            &[
+                (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+                (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] >>"),
+            ],
+        );
+        let document = Document::open(bytes).expect("a valid file");
+        assert_eq!(
+            pdf_signature::signature::signatures(&document),
+            [],
+            "the control: the current form names none"
+        );
+        let said = about(&document, &crate::TrustPolicy::default())
+            .notes
+            .join("\n");
+        assert!(
+            said.contains("a later revision took that signature out of the document"),
+            "{said}"
+        );
+        assert!(
+            said.contains("shall invalidate the signature — object(s) 1, 3"),
+            "{said}"
+        );
+        let permissions = pdf_signature::signature::permissions(&document);
+        assert_eq!(super::every_signature(&permissions, &document).len(), 1);
+
+        // One the current file names is said once and not as taken out.
+        let said = about(&certified, &crate::TrustPolicy::default())
+            .notes
+            .join("\n");
+        assert!(!said.contains("took that signature out"), "{said}");
+        let permissions = pdf_signature::signature::permissions(&certified);
+        assert_eq!(super::every_signature(&permissions, &certified).len(), 1);
     }
 
     /// **A listed signer's revocation is said with the route it was asked by** (ADR 4160): through
@@ -7462,6 +7547,18 @@ mod tests {
             said.contains(
                 "as a certificate revocation list under its issuer's name states it, whose \
                  signature this program could not check"
+            ),
+            "{said}"
+        );
+        let said = super::times_sentence(&[Timing {
+            kind: TimeKind::ListIssued { next_update: None },
+            at: Instant::from_unix_seconds(1_789_430_400),
+            assurance: Assurance::StatedUnderTheName(Evidence::CertificateRevocationList),
+        }]);
+        assert!(
+            said.contains(
+                "signed by the key of another certificate of that name and not by the one that \
+                 issued the signer's"
             ),
             "{said}"
         );

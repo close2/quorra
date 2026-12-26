@@ -62,6 +62,7 @@ mod signing;
 mod steps;
 mod view;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::xref::{self, Location, XrefTable};
@@ -73,7 +74,7 @@ use dates::Dates;
 use defaults::{Defaults, Effect};
 use form::Form;
 use reach::{Reached, Ways};
-use signing::{Signatures, State};
+use signing::{Identity, Signatures, State};
 
 use crate::signature::{
     self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
@@ -401,6 +402,12 @@ pub enum Kind {
     /// in while forbidding annotating it, so the two have to be told apart by what the update
     /// actually wrote. `FILLING_WRITES` is that set and says where each key comes from.
     FieldFilledIn,
+    /// A field written with another appearance, state or date, and with the value it had.
+    ///
+    /// Programs that fill in one field draw the others again, and Table 257 ranks it as
+    /// [`Self::FieldFilledIn`]. It is said apart because no value came with it: whether what the
+    /// field now shows is what it holds is not something this comparison answers (ADR 10385).
+    FieldDrawnAgain,
     /// A signature applied — Table 257's "signing".
     ///
     /// A `/FT /Sig` field that gained a signature the signed revision did not hold, and the Table
@@ -498,13 +505,6 @@ pub enum Kind {
 /// - `M`, Table 166: "The date and time when the annotation was most recently modified."
 const FILLING_WRITES: [&str; 4] = ["V", "AP", "AS", "M"];
 
-/// Table 226's entries that *define* a field rather than record its value.
-///
-/// A field whose entries beyond [`FILLING_WRITES`] changed is not a filled field; if any of
-/// these moved it is not an annotation modification either, because what changed is the form.
-/// `FT`, `T`, `Ff`, `Kids`, `Parent`, `DV` and `AA` are Table 226's own rows.
-const FIELD_DEFINING: [&str; 7] = ["FT", "T", "Ff", "Kids", "Parent", "DV", "AA"];
-
 /// The entries a document timestamp's own field and widget may state and still show and do nothing
 /// (Tables 166, 191, 226, 228 and 234), beside `/AP`, `/AS` and `/MK`, which depend on the
 /// rectangle.
@@ -534,6 +534,62 @@ const STAMP_ENTRIES: [&str; 20] = [
     "H",
     "Border",
     "BS",
+];
+
+/// The entries a signature field or its widget may state beside [`STAMP_ENTRIES`] when an update adds
+/// it with a signature in it: the seal, what a signer's program is told or shows of the field, and
+/// what a later signature is to lock.
+///
+/// Stated as what is let through, for [`STAMP_ENTRIES`]' reason. `/A` and `/AA` act on whoever opens
+/// the page, and a layer (`/OC`) shows the seal or does not, so none of them is signing (ADR
+/// 10379). `/AR.SigFieldData` is an entry a widespread signing program writes; no clause names it,
+/// and it holds a string.
+const SEAL_ENTRIES: [&str; 12] = [
+    "AP",
+    "AS",
+    "MK",
+    "C",
+    "Contents",
+    "Lang",
+    "TU",
+    "TM",
+    "DV",
+    "SV",
+    "Lock",
+    "AR.SigFieldData",
+];
+
+/// The entries by which a field's own dictionary says how its widget looks and what it does when a
+/// person uses it: Table 166's, but for the two that say which annotation it is, and Table 191's, but
+/// for the triggers and the field it belongs to; and of Table 228 those that say how a value is set.
+///
+/// A change to one is an annotation's modification, which level 3 permits. Every other entry of a
+/// field is the form's: what a value stands for (`/Opt`), how long it may be, what a signature is to
+/// lock, or one this comparison does not know (ADR 10379).
+const WIDGET_ENTRIES: [&str; 23] = [
+    "Rect",
+    "Contents",
+    "P",
+    "NM",
+    "F",
+    "Border",
+    "C",
+    "StructParent",
+    "OC",
+    "AF",
+    "ca",
+    "CA",
+    "BM",
+    "Lang",
+    "H",
+    "MK",
+    "A",
+    "BS",
+    "DA",
+    "Q",
+    "DS",
+    "RV",
+    "TU",
 ];
 
 /// How far a `/Parent` chain is followed looking for Table 226's inheritable `/FT`.
@@ -1779,6 +1835,9 @@ struct Evidence<'a> {
     /// anything: a template the update itself added is not one the signer put out of the page
     /// tree's reach, so instantiating "it" would be a page composed after signing.
     templates: Vec<Template>,
+    /// The annotations the signed revision's pages list, read where they are asked for; `None`
+    /// where they are more than this comparison reads ([`Self::stood_on_a_page`]).
+    on_a_page: OnceCell<Option<BTreeSet<u32>>>,
     /// What is left to read of the arrays and contents the changed objects share.
     allowance: Allowance,
 }
@@ -1821,6 +1880,7 @@ impl<'a> Evidence<'a> {
             timestamps: Timestamps::default(),
             dates: Dates::default(),
             templates: templates(signed, current),
+            on_a_page: OnceCell::new(),
             allowance: Allowance::default(),
         };
         if !touched.is_empty() {
@@ -1869,6 +1929,30 @@ impl<'a> Evidence<'a> {
     fn is_a_page(&self, number: u32) -> bool {
         self.ways(number)
             .is_some_and(|ways| ways.in_the_tree && ways.is_no_resource())
+    }
+
+    /// Whether a page of the signed revision lists object `number` among its annotations, and where
+    /// the pages are more than this comparison reads, whether it may.
+    fn stood_on_a_page(&self, number: u32) -> bool {
+        if self.buckets.get(&number) == Some(&Bucket::Added) {
+            return false;
+        }
+        let listed = self.on_a_page.get_or_init(|| {
+            let mut listed = BTreeSet::new();
+            for page in view::pages(self.signed, &self.allowance)? {
+                let page = self.signed.get(self.signed.defined_id(page));
+                let annotations = annotations_of(self.signed, page.as_dict()?);
+                if !self.allowance.members(annotations.len()) {
+                    return None;
+                }
+                let named = annotations.iter().filter_map(Object::as_reference);
+                listed.extend(named.map(|id| id.number));
+            }
+            Some(listed)
+        });
+        listed
+            .as_ref()
+            .is_none_or(|listed| listed.contains(&number))
     }
 
     /// Whether changed object `number` is the array of a page's annotations and nothing else.
@@ -1947,9 +2031,17 @@ impl<'a> Evidence<'a> {
                         }
                     }
                 }
-                Object::Stream(stream) if self.carriers.contains(&number) => {
+                Object::Stream(stream) if self.carries_the_update(number) => {
+                    // §7.5.8.2 has a cross-reference stream's dictionary hold the trailer's entries,
+                    // and what the trailer names is placed as the trailer's.
+                    let is_a_trailer = name(&stream.dict, "Type").as_deref() == Some("XRef");
                     for (key, value) in stream.dict.iter() {
-                        if key.as_bytes() != b"Extends" {
+                        let is_apart = match key.as_bytes() {
+                            b"Extends" => true,
+                            b"Info" => is_a_trailer,
+                            _ => false,
+                        };
+                        if !is_apart {
                             all_named(value, &mut found);
                         }
                     }
@@ -2105,7 +2197,7 @@ fn classify(
             // of: filling a field in writes an appearance beside it (Table 166), so the stream
             // needs the same right rather than one of its own.
             match claim.kind {
-                Kind::FieldFilledIn | Kind::Signing => {
+                Kind::FieldFilledIn | Kind::FieldDrawnAgain | Kind::Signing => {
                     of_a_field.show(number, exercise, bucket, &dict);
                 }
                 Kind::Annotation => {
@@ -2128,6 +2220,7 @@ fn classify(
         claims.place_object(number, claim);
     }
 
+    one_annotation_for_each_signature(&evidence, &mut claims);
     raise_what_was_claimed(
         &evidence,
         [of_a_field, of_an_annotation, of_a_template, of_a_timestamp],
@@ -2302,6 +2395,86 @@ fn raise_what_was_claimed(evidence: &Evidence<'_>, claimed: [Claimed; 4], claims
             );
         }
     }
+}
+
+/// Takes back every signature field, and widget of one, that is not the only annotation of its
+/// signature, or whose `/Kids` hold anything but such widgets.
+///
+/// ISO 32000-2 §12.7.5.5:
+///
+/// > The location of a signature within a document can have a bearing on its legal meaning. For this
+/// > reason, signature fields shall never refer to more than one annotation.
+///
+/// So two seals of one signature are no signature applied: one of them stands where the signer put
+/// none. A widget nobody sees is no location, and is let stand beside a seal: one whose rectangle
+/// encloses nothing, and one whose flags have the Hidden or the `NoView` bit, both of which the clause
+/// has a processor "treat such signatures as not visible" for. Two fields of one value are asked as one, and
+/// so are two values that are one signature.
+fn one_annotation_for_each_signature(evidence: &Evidence<'_>, claims: &mut Claims) {
+    let mut taken_back = BTreeSet::new();
+    let mut seals: BTreeMap<Identity, Vec<u32>> = BTreeMap::new();
+    // An array of its own may be the kids of any number of fields.
+    let mut arrays: BTreeMap<ObjectId, bool> = BTreeMap::new();
+    let are_its_own = |kids: &Object| {
+        evidence
+            .current
+            .resolve(kids)
+            .as_array()
+            .is_none_or(|kids| {
+                kids.iter().all(|kid| {
+                    steps::step();
+                    kid.as_reference()
+                        .and_then(|kid| claims.object(kid.number))
+                        .is_some_and(|kid| {
+                            kid.kind == Kind::Signing && kid.stands == Stands::InAList
+                        })
+                })
+            })
+    };
+    for (number, claim) in claims.objects() {
+        if claim.kind != Kind::Signing || claim.stands != Stands::InAList {
+            continue;
+        }
+        let Object::Dictionary(dict) = evidence.after(number) else {
+            continue;
+        };
+        // The kids of a field both states hold are the signed revision's: filling it in moved others
+        // of its entries.
+        if evidence.buckets.get(&number) == Some(&Bucket::Added)
+            && let Some(kids) = dict.get("Kids")
+        {
+            let holds = match kids.as_reference() {
+                Some(array) => *arrays.entry(array).or_insert_with(|| are_its_own(kids)),
+                None => are_its_own(kids),
+            };
+            if !holds {
+                taken_back.insert(number);
+            }
+        }
+        if is_seen(evidence.current, &dict)
+            && let Some(signature) = evidence.signatures.identity(&dict)
+        {
+            seals.entry(signature).or_default().push(number);
+        }
+    }
+    taken_back.extend(
+        seals
+            .into_values()
+            .filter(|of_it| of_it.len() > 1)
+            .flatten(),
+    );
+    for number in taken_back {
+        claims.place_object(number, Claim::NOT_PLACED);
+    }
+}
+
+/// Whether the dictionary of a signature field is an annotation that shows something, by its
+/// rectangle and its flags (§12.7.5.5, Table 167).
+fn is_seen(document: &Document, dict: &Dictionary) -> bool {
+    /// Table 167's Hidden, bit 2, and `NoView`, bit 6.
+    const UNSEEN: i64 = 1 << 1 | 1 << 5;
+    let flags = document.get_key(dict, "F").as_integer().unwrap_or(0);
+    is_annotation(dict) && flags & UNSEEN == 0 && !covers_nothing(document, dict)
 }
 
 /// The objects one kind of change claims as part of itself.
@@ -2580,7 +2753,14 @@ impl Evidence<'_> {
             (Some("Sig"), _)
                 if !is_another_annotation(dict) && self.signatures.gains_one(number, dict) =>
             {
-                Kind::Signing
+                if dict.iter().all(|(key, _)| {
+                    named_in(&STAMP_ENTRIES, key.as_bytes())
+                        || named_in(&SEAL_ENTRIES, key.as_bytes())
+                }) {
+                    Kind::Signing
+                } else {
+                    Kind::Unclassified
+                }
             }
             (Some("Sig"), _) => Kind::UnsignedSignatureField,
             (None, true) => Kind::Annotation,
@@ -2686,25 +2866,51 @@ impl Evidence<'_> {
                         if self.signatures.is_new(holds)
                             && self.signatures.is_in_the_form(number, dict) =>
                     {
-                        if filling {
+                        let is_locked = moved
+                            .iter()
+                            .all(|key| named_in(&FILLING_WRITES, key) || key == b"F")
+                            && only_locks(was, dict);
+                        if filling || is_locked {
                             return signed(Stands::InAList);
                         }
                     }
                     (None, Some(_)) => return Claim::NOT_PLACED,
+                    // Something is its value now, and it is no signature.
+                    (None, None) if moved.iter().any(|key| key == b"V") => {
+                        return Claim::NOT_PLACED;
+                    }
                     (None, None) => {}
                 }
             } else if filling {
                 // Table 258's `/Form` `FillIn`, whose own words are what a fill is: it "[p]ermits
                 // the user to save a document on which form fill-in has been done".
+                let now = inherited_value(self.current, dict);
+                if !can_be_a_value(self.current, &now) {
+                    return Claim::NOT_PLACED;
+                }
+                let kind = if same_value(Some(&inherited_value(self.signed, was)), Some(&now)) {
+                    Kind::FieldDrawnAgain
+                } else {
+                    Kind::FieldFilledIn
+                };
                 return Claim::standing(
-                    Kind::FieldFilledIn,
+                    kind,
                     Exercise::Did(Operation::FormFilledIn),
                     Stands::InAList,
                 );
             }
         }
+        // What a field holds is no entry of its widget's, so a value is judged above or not at all.
+        if field.as_deref() != Some("Sig")
+            && moved.iter().any(|key| key == b"V")
+            && !can_be_a_value(self.current, &inherited_value(self.current, dict))
+        {
+            return Claim::NOT_PLACED;
+        }
+        let is_the_widgets =
+            |key: &Vec<u8>| named_in(&FILLING_WRITES, key) || named_in(&WIDGET_ENTRIES, key);
         if (field.is_some() || field_type(self.current, dict).is_some())
-            && moved.iter().any(|key| named_in(&FIELD_DEFINING, key))
+            && !moved.iter().all(is_the_widgets)
         {
             return Claim::NOT_PLACED;
         }
@@ -3189,7 +3395,7 @@ fn templates(document: &Document, current: &Document) -> Vec<Template> {
                 content,
                 drawn_under: drawn_under(document, &dict),
                 annotations: dict.get("Annots").cloned(),
-                annotated: written_annotations(document, &dict),
+                annotated: annotations_of(document, &dict),
                 page: dict,
             });
         }
@@ -3205,36 +3411,16 @@ struct Template {
     drawn_under: Vec<Object>,
     /// Its `/Annots` as the page states it, a reference where it is one.
     annotations: Option<Object>,
-    /// What that array holds.
-    annotated: Annotated,
+    /// The members of that array, in its order.
+    annotated: Vec<Object>,
     /// The page dictionary.
     page: Dictionary,
 }
 
-/// The members of one page's `/Annots`.
-#[derive(Default)]
-struct Annotated {
-    /// Those written in the array itself, in its order.
-    written: Vec<Object>,
-    /// Those that are objects of their own.
-    named: BTreeSet<ObjectId>,
-}
-
-/// Table 31's `/Annots` of `page`.
-fn written_annotations(document: &Document, page: &Dictionary) -> Annotated {
-    let mut found = Annotated::default();
-    for member in document
-        .get_key(page, "Annots")
-        .as_array()
-        .unwrap_or_default()
-    {
-        if let Object::Reference(id) = member {
-            found.named.insert(*id);
-        } else {
-            found.written.push(member.clone());
-        }
-    }
-    found
+/// The members of Table 31's `/Annots` of `page`, references or not, in their order.
+fn annotations_of(document: &Document, page: &Dictionary) -> Vec<Object> {
+    let annotations = document.get_key(page, "Annots");
+    annotations.as_array().unwrap_or_default().to_vec()
 }
 
 /// Table 31's entries that an instantiated page may state otherwise than its template.
@@ -3416,28 +3602,52 @@ impl Evidence<'_> {
         })
     }
 
-    /// Whether every annotation of `page` is its template's or is judged as an object of its own.
+    /// Whether `page` shows its template's annotations, all of them in their order, and otherwise
+    /// only ones the update added.
     ///
-    /// An annotation the update added or changed is classified by itself, and so is an `/Annots`
-    /// array that is an object of its own. One written inside the page, and one the signed
-    /// revision held and the update left alone, are seen here or nowhere.
+    /// One the update added is classified by itself, and shown on this page alone
+    /// ([`Claims::take_back`]). Any other object both states hold is the template's or was placed
+    /// here by nobody: a field filled in where it stands is not thereby one of this page. An array that
+    /// is an object of its own is the template's own, as it stood.
+    ///
+    /// §12.5.2 has an annotation be "referenced from the Annots array of only one page", so a program
+    /// may write the template's as an object of the page's: a copy that differs in nothing but the
+    /// page and the date is that annotation, and is classified by itself like any other added.
     fn annotated_as(&self, template: &Template, page: &Dictionary) -> bool {
-        let changed = |number: &u32| self.buckets.contains_key(number);
         if let Some(Object::Reference(id)) = page.get("Annots") {
-            return changed(&id.number)
-                || same_value(template.annotations.as_ref(), page.get("Annots"));
+            return !self.buckets.contains_key(&id.number)
+                && same_value(template.annotations.as_ref(), page.get("Annots"));
         }
-        let now = written_annotations(self.current, page);
-        now.written.len() == template.annotated.written.len()
-            && now
-                .written
-                .iter()
-                .zip(&template.annotated.written)
-                .all(|(now, then)| same_value(Some(then), Some(now)))
-            && now
-                .named
-                .iter()
-                .all(|id| changed(&id.number) || template.annotated.named.contains(id))
+        let is_added = |member: &Object| {
+            member
+                .as_reference()
+                .is_some_and(|id| self.buckets.get(&id.number) == Some(&Bucket::Added))
+        };
+        let copies = |then: &Object, now: &Object| {
+            let then = then
+                .as_reference()
+                .map(|id| self.signed.get(id))
+                .and_then(|then| dictionary_of(&then));
+            let now = dictionary_of(&self.current.resolve(now));
+            then.zip(now).is_some_and(|(then, now)| {
+                changed_keys(&then, &now)
+                    .iter()
+                    .all(|key| named_in(&["P", "M"], key))
+            })
+        };
+        let mut wanted = template.annotated.iter().peekable();
+        for now in annotations_of(self.current, page) {
+            let is_new = is_added(&now);
+            let is_the_next = wanted.peek().is_some_and(|then| {
+                same_value(Some(then), Some(&now)) || is_new && copies(then, &now)
+            });
+            if is_the_next {
+                wanted.next();
+            } else if !is_new {
+                return false;
+            }
+        }
+        wanted.next().is_none()
     }
 }
 
@@ -3749,7 +3959,7 @@ struct Members {
 
 impl Members {
     /// Adds what `now` gained and lost beside `was`, or `None` where the members both have are
-    /// in another order or named another number of times.
+    /// in another order or named another number of times, or one is gained more than once.
     fn between(&mut self, was: &[ObjectId], now: &[ObjectId]) -> Option<()> {
         let (held, holds): (BTreeSet<ObjectId>, BTreeSet<ObjectId>) =
             (was.iter().copied().collect(), now.iter().copied().collect());
@@ -3758,6 +3968,11 @@ impl Members {
             held.contains(member) && holds.contains(member)
         };
         if !was.iter().filter(both).eq(now.iter().filter(both)) {
+            return None;
+        }
+        // A member gained twice is shown twice, and no more is known of it than of one gained once.
+        let gained = now.iter().filter(|member| !held.contains(member)).count();
+        if gained != holds.difference(&held).count() {
             return None;
         }
         self.gained.extend(holds.difference(&held));
@@ -3933,8 +4148,17 @@ impl Registered {
         };
         // A member neither state changed — an existing annotation newly listed, or one dropped from
         // the array and left in the file — is what it says it is where it stands.
+        // A field is the form's wherever the update left it: taken off its page it is filled in no
+        // more, and shows no more what it was filled in with.
+        let was_a_field = |number: u32| {
+            evidence.buckets.get(&number) != Some(&Bucket::Added)
+                && matches!(
+                    evidence.before(number),
+                    Object::Dictionary(dict) if field_type(evidence.signed, &dict).is_some()
+                )
+        };
         let is_an_annotation = |member: &ObjectId| match claims.kind(member.number) {
-            Some(Kind::Annotation) => true,
+            Some(Kind::Annotation) => !was_a_field(member.number),
             None | Some(Kind::RestatedUnchanged) => {
                 !evidence.is_drawn(member.number)
                     && matches!(
@@ -3950,6 +4174,13 @@ impl Registered {
             return None;
         }
         let (gained, lost) = (&self.annotations.gained, &self.annotations.lost);
+        // One that was on a page is on another now, or on both.
+        if gained
+            .iter()
+            .any(|member| signs(member) && evidence.stood_on_a_page(member.number))
+        {
+            return None;
+        }
         if lost.is_empty() && gained.iter().all(signs) {
             Some(Kind::Signing)
         } else if gained
@@ -4030,6 +4261,54 @@ pub(crate) fn field_type(document: &Document, dict: &Dictionary) -> Option<Strin
         here = parent.as_dict()?.clone();
     }
     None
+}
+
+/// Table 226's `/V`, followed up the `/Parent` chain because the entry is inheritable; null where
+/// the field holds none.
+fn inherited_value(document: &Document, dict: &Dictionary) -> Object {
+    let mut here = dict.clone();
+    for _ in 0..MAX_FIELD_ANCESTRY {
+        let value = document.get_key(&here, "V");
+        if !matches!(value, Object::Null) {
+            return value;
+        }
+        let Object::Dictionary(parent) = document.get_key(&here, "Parent") else {
+            break;
+        };
+        here = parent;
+    }
+    Object::Null
+}
+
+/// Whether `value` may be the value of a field other than a signature field: a name (§12.7.5.2), a
+/// text string or stream (§12.7.5.3), an array of them (§12.7.5.4), or none. A dictionary is the
+/// value of a signature field alone (§12.7.5.5), and an update that writes one here did not fill
+/// the field in.
+fn can_be_a_value(document: &Document, value: &Object) -> bool {
+    match value {
+        Object::Dictionary(_) => false,
+        Object::Array(members) => members.iter().all(|member| {
+            !matches!(
+                document.resolve(member),
+                Object::Dictionary(_) | Object::Array(_) | Object::Stream(_)
+            )
+        }),
+        _ => true,
+    }
+}
+
+/// Whether the flags of `now` are those of `was` with none but Table 167's Print, Locked and
+/// `LockedContents` added: the seal of a field that is signed is printed and stays where it is, and
+/// is seen no more and no less than it was.
+fn only_locks(was: &Dictionary, now: &Dictionary) -> bool {
+    const PRINT_AND_LOCKED: i64 = (1 << 2) | (1 << 7) | (1 << 9);
+    let flags = |dict: &Dictionary| match dict.get("F") {
+        None | Some(Object::Null) => Some(0),
+        Some(flags) => flags.as_integer(),
+    };
+    flags(was)
+        .zip(flags(now))
+        .is_some_and(|(was, now)| was & now == was && (was ^ now) & !PRINT_AND_LOCKED == 0)
 }
 
 /// Whether a dictionary is Table 166's annotation.
@@ -4202,6 +4481,7 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
         // signing; other changes shall invalidate the signature."
         Modification::FormFilling => match kind {
             Kind::FieldFilledIn
+            | Kind::FieldDrawnAgain
             | Kind::Signing
             | Kind::FieldAppearance
             | Kind::TemplateInstantiated
@@ -4217,6 +4497,7 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
         // deletion, and modification; other changes shall invalidate the signature."
         Modification::FormFillingAndAnnotation => match kind {
             Kind::FieldFilledIn
+            | Kind::FieldDrawnAgain
             | Kind::Signing
             | Kind::FieldAppearance
             | Kind::TemplateInstantiated
@@ -4242,6 +4523,8 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
 
 #[cfg(test)]
 mod tests {
+    #[path = "every_change_is_permitted_or_reported.rs"]
+    mod every_change_is_permitted_or_reported;
     #[path = "field_mdp_signed_name_spec_audit.rs"]
     mod field_mdp_signed_name_spec_audit;
     #[path = "what_a_change_costs.rs"]

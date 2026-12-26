@@ -7,6 +7,7 @@ use super::super::Kind;
 use super::what_a_change_was::{
     LEVELS, SECOND_VALUE, TIMESTAMP, compared, permitted, refused, refused_or_not_ranked,
 };
+use super::what_reads_otherwise::under_a_table_stream;
 use super::*;
 
 /// The information dictionary the signed revision states, but for its date.
@@ -187,6 +188,25 @@ fn a_filled_form_that_is_dated_is_a_filled_form() {
             20,
         ),
     );
+}
+
+/// The same where the update's own cross-reference stream is what names the dictionary (§7.5.8.2:
+/// the stream's dictionary holds the trailer's entries).
+#[test]
+fn a_date_the_cross_reference_stream_names_is_a_date() {
+    let info = information("D:20260202101500", "");
+    let (_, field) = filled();
+    let mut dated = signed();
+    under_a_table_stream(&mut dated, &[(6, &field), (7, &info)], &[], "/Info 7 0 R");
+    only_dates("under its number", dated);
+    let mut renamed = signed();
+    under_a_table_stream(
+        &mut renamed,
+        &[(6, &field), (20, &info)],
+        &[],
+        "/Info 20 0 R",
+    );
+    only_dates("under a new number", renamed);
 }
 
 /// A packet states what it states however it is written: other prefixes, a property as an attribute,
@@ -462,6 +482,7 @@ fn only_declares(case: &str, bytes: Vec<u8>) {
         permitted(&comparison, level);
         assert!(comparison.rank(level).permitted.is_empty(), "{case}");
     }
+    assert!(comparison.declares_an_extension(), "{case}");
     assert!(
         comparison
             .kinds()
@@ -696,6 +717,8 @@ fn a_signature_after_a_store_leaves_its_declaration_with_the_store() {
         refused(&comparison, Modification::None);
         permitted(&comparison, Modification::FormFilling);
         permitted(&comparison, Modification::FormFillingAndAnnotation);
+        // Said although the catalog is by now the signature's.
+        assert!(comparison.declares_an_extension(), "{case}");
     };
     let kept = format!("/DSS 30 0 R {declared}");
     let stored = then(first(), &stored_as(30, &[31], &declared), 7);
@@ -802,6 +825,7 @@ fn a_catalog_written_in_the_trailer_is_not_hidden_by_the_date_beside_it() {
     // Under another number for the information dictionary, so that `/Info` itself moved.
     let moved = then(signed(), &[(10, information("D:20260202101500Z", ""))], 10);
     only_dates("the date alone", moved.clone());
+    assert!(!compared(moved.clone()).declares_an_extension());
     says_more("both entries moved", with_the_last_root(&moved, &direct));
 }
 

@@ -1,0 +1,22 @@
+[
+ {
+  "id": "3363-N01",
+  "kind": "a change permitted without being compared",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.8.2.2.2 Table 257 (level 2, \"filling in forms\"); §12.7.4.1 Table 226, §12.5.5",
+  "summary": "Level 2 permits a field's appearance to be written again, and nothing asks whether it shows the field's value. An update may leave an amount's value as signed and draw another amount in its place. Since ADR 10385 the report says that the field was drawn again with the value it had and that whether it shows it is not asked; the level still permits it. A field filled in is told as that, whatever its appearance shows.",
+  "code": "crates/pdf-signature/src/revision.rs, `Evidence::redefined` (the `filling` arm), `Kind::FieldDrawnAgain`",
+  "source": "The table of every_change_is_permitted_or_reported: any object named as the /AP /N of a text field is permitted at level 2. Of 1030 held signed files read with a second end marker, two draw fields again without a value, neither certified.",
+  "failing_test": "A certified form whose text field holds 100, then an update naming a new appearance stream that draws 900 with /V as it was: the report says that the page shows another text than the field holds. The text of the appearance is what the text extraction reads; a field with a JavaScript format draws its value otherwise, so the difference is said and not refused."
+ },
+ {
+  "id": "3363-N02",
+  "kind": "two lists of one fact",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.8.1; ADR 10384",
+  "summary": "The native window's list of signatures reads the current file only and says \"this document carries no signature\" of a file whose certification a later revision took out, while the notes beside it name the certification.",
+  "code": "crates/viewer-host/src/native_window.rs, the sentence \"this document carries no signature\"",
+  "source": "Read. The file was held by round 3335 while this round ran.",
+  "failing_test": "A certified file with an update that writes the catalog without /AcroForm and /Perms: the window's list has one signature."
+ }
+]

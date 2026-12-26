@@ -55,6 +55,64 @@ pub enum Stopped {
     EdDsa(eddsa::EdDsaError),
 }
 
+impl Unverified {
+    /// Whether what stopped the check is the signature value itself: none the scheme could have
+    /// written under any key of that size, so nobody's signature, and nothing a further check could
+    /// find to be one.
+    pub(crate) fn is_no_signature_value(&self) -> bool {
+        use dsa::DsaError;
+        use ecdsa::EcdsaError;
+        use pkcs1::Pkcs1Error;
+        let Self::Stopped { cause, .. } = self else {
+            return false;
+        };
+        match cause {
+            Stopped::Rsa(cause) => matches!(
+                cause,
+                Pkcs1Error::SignatureLength | Pkcs1Error::SignatureNotReduced
+            ),
+            Stopped::PssParameters(_) => false,
+            Stopped::Dsa(cause) => matches!(
+                cause,
+                DsaError::SignatureMalformed
+                    | DsaError::SignatureEncoding(_)
+                    | DsaError::SignatureTooLarge
+            ),
+            Stopped::Ecdsa(cause) => matches!(
+                cause,
+                EcdsaError::NotASignatureValue
+                    | EcdsaError::SignatureEncoding(_)
+                    | EcdsaError::NegativeScalar
+                    | EcdsaError::ScalarTooWide
+                    | EcdsaError::ScalarOutOfRange
+            ),
+            Stopped::EdDsa(cause) => matches!(cause, eddsa::EdDsaError::MalformedSignature),
+        }
+    }
+}
+
+/// Whether `algorithm` is one of a family of keys that `key` is not of, so that `key` made no
+/// signature stated under it. An algorithm or a key this program does not know is not answered for.
+pub(crate) fn is_of_another_family(algorithm: &[u8], key: PublicKey<'_>) -> bool {
+    use crate::cms::SignatureAlgorithm;
+    let stated = SignatureAlgorithm::from_oid(algorithm);
+    if matches!(stated, SignatureAlgorithm::Unrecognised(_)) {
+        return false;
+    }
+    match key {
+        PublicKey::Rsa(_) | PublicKey::RsaPss { .. } => !matches!(
+            stated,
+            SignatureAlgorithm::RsaPkcs1V15 | SignatureAlgorithm::RsaPss
+        ),
+        PublicKey::Dsa(_) => stated != SignatureAlgorithm::Dsa,
+        PublicKey::Ec(_) | PublicKey::EcCurveNotVerifiable { .. } => {
+            stated != SignatureAlgorithm::Ecdsa
+        }
+        PublicKey::EdDsa(key) => stated != SignatureAlgorithm::EdDsa(key.curve),
+        PublicKey::Unverifiable { .. } => false,
+    }
+}
+
 /// Which digest a combined signature algorithm identifier names.
 ///
 /// A certificate, a CRL and an OCSP response all differ from a CMS `SignerInfo` here, and the
@@ -90,6 +148,12 @@ pub(crate) fn digest(oid: &[u8]) -> Option<crate::cms::Digest> {
         .map(|&(_, digest)| digest)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has asked [`verify`], each a digest over a whole structure.
+    pub(crate) static CHECKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// One signature over one message under one key, as RFC 5280 section 4.1.1.3 shapes the triple.
 ///
 /// Three structures in this crate are signed the same way — a `tbsCertificate` (section 4.1.1.3),
@@ -114,6 +178,8 @@ pub(crate) fn verify(
     key: PublicKey<'_>,
 ) -> Result<bool, Unverified> {
     use crate::cms::SignatureAlgorithm;
+    #[cfg(test)]
+    CHECKED.with(|count| count.set(count.get().saturating_add(1)));
     let name = || dotted(algorithm).unwrap_or_else(|| "an unreadable object identifier".to_owned());
     let named = || Unverified::NotComputed(name());
     let stopped = |cause| Unverified::Stopped {
