@@ -192,6 +192,27 @@ fn a_panic_opening_the_document_is_said_and_the_window_stays_up() {
     });
 }
 
+/// **Where the window is, is asked of the display server only for somebody** (review 3303's P19,
+/// ADR 10298): with the bridge up and no assistive technology attending, neither the frame that
+/// brings the bridge up nor a move or a resize after it wants the answer, which is two round
+/// trips; once one attends, each of them does.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_window_s_place_is_wanted_only_once_somebody_attends() {
+    let opening =
+        viewer_host::Loading::start(|| -> crate::Opened { panic!("no document is opened") });
+    let mut app = launched(
+        &temporary("nobody-attends.pdf"),
+        viewer_host::ReaderWords::default().trusting(),
+        opening,
+    );
+    assert!(!app.its_place_is_wanted(), "there is no bridge to tell");
+    app.accessibility = Some(viewer_accessibility::Bridge::new(|| {}));
+    assert!(!app.its_place_is_wanted(), "nobody attends");
+    app.attended = true;
+    assert!(app.its_place_is_wanted(), "somebody does");
+}
+
 /// **Who plays the window's sounds is the opening thread's answer**, taken in with its document
 /// (review 2309's P07, ADR 9352): `main` no longer looks for the sound helper in front of the open,
 /// so the window holds no answer until it joins that thread, and then holds the one it handed back

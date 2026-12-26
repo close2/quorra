@@ -15,8 +15,8 @@
 //! That is what makes the number small: the whole of ISO 32000-2 reads back as **2 658 697 bytes**, 2.6 KB a page, for the largest document this project owns.
 //! The display list for one page of it is larger than that.
 //!
-//! [`BUDGET`] is the ceiling and it is in one place. Above it the least recently used page's
-//! readback is dropped, which is the same shape as `pdf_model`'s `MASK_BUDGET` and the confined
+//! [`BUDGET`] is the ceiling and it is in one place. Above it a page put on the screen takes the
+//! least recently used page's place, and a page a search reads takes none, which is the same shape as `pdf_model`'s `MASK_BUDGET` and the confined
 //! worker's address-space ceiling: a viewer may spend memory on a large document, and what makes
 //! that acceptable is that the spending is bounded and can be read off rather than that it is
 //! small.
@@ -157,6 +157,22 @@ impl Readbacks {
                 used: self.clock,
             },
         );
+    }
+
+    /// Keeps a page's readback a search has just read, where there is room for it beside what is
+    /// held.
+    ///
+    /// **It drops nothing, because a search reads the pages in a ring**: of a document whose text
+    /// is past the budget, the least recently used page is the one the next search reaches first,
+    /// so dropping it for the page just read left every search to interpret the whole document
+    /// again. Kept where they fit, as many pages as the budget holds are answered at the next
+    /// search and only the rest are read (review 3303's P13, ADR 10296, which has the counts). What
+    /// it costs is that a search's last pages are not the ones held.
+    pub(crate) fn put_where_it_fits(&mut self, page: usize, text: &Arc<str>, order: &Arc<Order>) {
+        let size = text.len().saturating_add(order.heap_bytes());
+        if self.bytes.saturating_add(size) <= self.budget {
+            self.put(page, text, order);
+        }
     }
 
     /// Drops the least recently used entry, answering whether there was one.
@@ -317,6 +333,36 @@ mod tests {
         cache.put(3, &text(40), &Arc::default());
         let held = cache.report();
         assert_eq!((held.pages, held.bytes), (1, 40));
+    }
+
+    /// A search of a document past the budget keeps what fits, and the next search of it reads
+    /// fewer pages than the first — in either direction, and from wherever it starts.
+    #[test]
+    fn a_second_search_past_the_budget_reads_fewer_pages_than_the_first() {
+        /// Reads every one of `pages`, ten bytes each, as a search's step does; how many had to be
+        /// interpreted.
+        fn sweep(cache: &mut Readbacks, pages: impl Iterator<Item = usize>) -> usize {
+            let mut read: usize = 0;
+            for page in pages {
+                if cache.get(page).is_none() {
+                    read = read.saturating_add(1);
+                    cache.put_where_it_fits(page, &text(10), &Arc::default());
+                }
+            }
+            read
+        }
+        // Ten pages, and room for six of them.
+        let mut cache = Readbacks::with_budget(60);
+        assert_eq!(sweep(&mut cache, 0..10), 10);
+        assert_eq!(sweep(&mut cache, 0..10), 4, "the four that did not fit");
+        assert_eq!(sweep(&mut cache, (0..10).rev()), 4);
+        assert_eq!(sweep(&mut cache, (5..10).chain(0..5)), 4);
+        let held = cache.report();
+        assert_eq!((held.pages, held.bytes, held.evicted), (6, 60, 0));
+        // A page put on the screen is still kept, whatever a search has filled the cache with.
+        cache.put(9, &text(10), &Arc::default());
+        assert!(cache.holds(9));
+        assert_eq!(cache.report().evicted, 1);
     }
 
     /// A view-state change empties the cache and leaves the counters alone.

@@ -131,7 +131,7 @@ impl Viewer {
             Arc::new(open.order_of(&read.interpretation.text, &read.interpretation.text_layer));
         let text: Arc<str> = Arc::from(read.interpretation.text);
         if let Some(open) = self.documents.get_mut(&id) {
-            open.readbacks.put(page, &text, &order);
+            open.readbacks.put_where_it_fits(page, &text, &order);
         }
         Some((text, order))
     }

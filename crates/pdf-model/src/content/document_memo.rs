@@ -41,16 +41,21 @@
 //! [`MEMO_BUDGET`] states it and argues it, and it is the default of a host's setting rather than
 //! a fixed bound: `FontCache::set_memo_budget` lowers it, or sets it to zero, which holds nothing
 //! (`doc/questions/A1283`, ADR 4171). The budget is shared with the cache that made the memo, so
-//! a host's change reaches a memo already made, and a lowered budget evicts at once.
+//! a host's change reaches a memo already made, and a lowered budget evicts at once. A raster the
+//! budget has no room for is still answered while a list draws it (`lent`, ADR 10294).
 
-use std::collections::{BTreeMap, HashMap};
+mod lent;
+
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use pdf_syntax::{Document, Object, ObjectId, Stream};
 
 use crate::colour::{ColourSpace, Conversion};
-use crate::image::Parts;
+use crate::image::{Parts, Seen};
+
+use lent::Lent;
 
 /// What one open document's memo may hold by default, in bytes: 64 MiB.
 ///
@@ -125,6 +130,9 @@ struct Held {
     rasters: HashMap<usize, Vec<Raster>>,
     profiles: Vec<Profiled>,
     reported: HashMap<usize, Vec<Reported>>,
+    /// Rasters the budget has no room for, answered while a list still holds their samples and
+    /// charged nothing, oldest first.
+    lent: VecDeque<Lent>,
     /// Every entry by when it was last used and then by its serial, least recently used first:
     /// what [`Held::make_room`] evicts from the front of.
     order: BTreeMap<(u64, u64), Slot>,
@@ -156,11 +164,7 @@ fn address(stream: &Arc<Stream>) -> usize {
 #[derive(Debug)]
 struct Raster {
     /// The stream whose address the entry is filed under, held so that no other stream can come
-    /// to sit at that address while the entry stands; never read.
-    #[expect(
-        dead_code,
-        reason = "held for its allocation, which is the entry's key"
-    )]
+    /// to sit at that address while the entry stands.
     stream: Arc<Stream>,
     colour_spaces: Object,
     fill: [u32; 4],
@@ -184,7 +188,7 @@ pub(crate) struct ImageReports {
 /// An image's reports, under the stream and the `/ColorSpace` entry they were read through.
 #[derive(Debug)]
 struct Reported {
-    /// As [`Raster::stream`].
+    /// As [`Raster::stream`]; never read.
     #[expect(
         dead_code,
         reason = "held for its allocation, which is the entry's key"
@@ -269,14 +273,14 @@ impl DocumentMemo {
         }
     }
 
-    /// The raster an earlier page decoded from `stream` under these inputs, if it is held.
+    /// The raster an earlier page decoded from `stream` under these inputs, if it is held; a window
+    /// of it where that page showed the image exactly as `seen` has it.
     pub(crate) fn raster(
         &self,
         document: &Document,
         stream: &Arc<Stream>,
-        colour_spaces: &Object,
-        fill: [u32; 4],
-        into: &Conversion,
+        (colour_spaces, fill, into): (&Object, [u32; 4], &Conversion),
+        seen: Option<Seen>,
     ) -> Option<Parts> {
         let mut held = self.held();
         held.bind(document);
@@ -298,6 +302,10 @@ impl DocumentMemo {
             );
             entry.parts.clone()
         });
+        let parts = parts.or_else(|| {
+            let key = (colour_spaces, fill, into);
+            held.borrowed(stream, key, (seen, self.budget()))
+        });
         held.count(parts.is_some());
         parts
     }
@@ -318,54 +326,32 @@ impl DocumentMemo {
             entries
                 .iter()
                 .any(|entry| entry.into == *into && entry.colour_spaces == *colour_spaces)
-        })
+        }) || held
+            .lent
+            .iter()
+            .any(|entry| entry.is_of(stream, colour_spaces, into) && entry.stands())
     }
 
-    /// Keeps a raster a page decoded, charged `bytes`.
+    /// Keeps a raster a page decoded, charged `bytes`, or where the budget has no room for it,
+    /// knows it while a list draws it. A window of the image, which a page showing `seen` of it
+    /// decoded alone, is only ever known.
     pub(crate) fn keep_raster(
         &self,
         document: &Document,
         stream: &Arc<Stream>,
-        (colour_spaces, fill, into): (&Object, [u32; 4], &Conversion),
-        parts: &Parts,
+        key: (&Object, [u32; 4], &Conversion),
+        (parts, seen): (&Parts, Option<Seen>),
         bytes: usize,
     ) {
         let budget = self.budget();
         let mut held = self.held();
         held.bind(document);
-        if !admits(bytes, budget) {
+        if budget == 0 {
             return;
         }
-        let key = address(stream);
-        let at = held.rasters.get(&key).and_then(|entries| {
-            entries.iter().position(|entry| {
-                entry.fill == fill && entry.into == *into && entry.colour_spaces == *colour_spaces
-            })
-        });
-        // A read ahead replaces nothing the reader's own pages kept.
-        if at.is_some() && crate::progress::speculating() {
-            return;
+        if parts.within.is_some() || !held.keep(stream, key, parts, (bytes, budget)) {
+            held.lend(Lent::of(stream, key, (parts, seen), bytes));
         }
-        if let Some(at) = at
-            && let Some(previous) = held.rasters.get_mut(&key).map(|entries| entries.remove(at))
-        {
-            held.order.remove(&(previous.used, previous.serial));
-            held.bytes = held.bytes.saturating_sub(previous.bytes);
-        }
-        let Some(clock) = held.admit(bytes, budget) else {
-            return;
-        };
-        let serial = held.enter(clock, bytes, Slot::Raster(key));
-        held.rasters.entry(key).or_default().push(Raster {
-            stream: Arc::clone(stream),
-            colour_spaces: colour_spaces.clone(),
-            fill,
-            into: into.clone(),
-            parts: parts.clone(),
-            bytes,
-            used: clock,
-            serial,
-        });
     }
 
     /// The reports an earlier `Do` of `stream` under this `/ColorSpace` entry made.
@@ -501,8 +487,94 @@ impl Held {
         self.rasters.clear();
         self.profiles.clear();
         self.reported.clear();
+        self.lent.clear();
         self.order.clear();
         self.bytes = 0;
+    }
+
+    /// Files `parts` under its key, charged `bytes`, making room for it under `budget`; false where
+    /// it may not be kept: past the budget whole, or read ahead with no room free.
+    fn keep(
+        &mut self,
+        stream: &Arc<Stream>,
+        (colour_spaces, fill, into): (&Object, [u32; 4], &Conversion),
+        parts: &Parts,
+        (bytes, budget): (usize, usize),
+    ) -> bool {
+        if !admits(bytes, budget) {
+            return false;
+        }
+        let key = address(stream);
+        let at = self.rasters.get(&key).and_then(|entries| {
+            entries.iter().position(|entry| {
+                entry.fill == fill && entry.into == *into && entry.colour_spaces == *colour_spaces
+            })
+        });
+        // A read ahead replaces nothing the reader's own pages kept.
+        if at.is_some() && crate::progress::speculating() {
+            return true;
+        }
+        if let Some(at) = at
+            && let Some(previous) = self.rasters.get_mut(&key).map(|entries| entries.remove(at))
+        {
+            self.order.remove(&(previous.used, previous.serial));
+            self.bytes = self.bytes.saturating_sub(previous.bytes);
+        }
+        let Some(clock) = self.admit(bytes, budget) else {
+            return false;
+        };
+        let serial = self.enter(clock, bytes, Slot::Raster(key));
+        self.rasters.entry(key).or_default().push(Raster {
+            stream: Arc::clone(stream),
+            colour_spaces: colour_spaces.clone(),
+            fill,
+            into: into.clone(),
+            parts: parts.clone(),
+            bytes,
+            used: clock,
+            serial,
+        });
+        true
+    }
+
+    /// Knows a raster no room was made for, in place of the oldest known where there are
+    /// [`lent::MOST`] of them. A read ahead takes no other's place.
+    fn lend(&mut self, raster: Option<Lent>) {
+        let Some(raster) = raster else {
+            return;
+        };
+        self.lent.retain(Lent::stands);
+        if self.lent.len() >= lent::MOST {
+            if crate::progress::speculating() {
+                return;
+            }
+            self.lent.pop_front();
+        }
+        self.lent.push_back(raster);
+    }
+
+    /// The raster under this key that a list still draws, kept again where `budget` admits it:
+    /// a reading that uses it makes it the most recently used, as a kept entry's would.
+    fn borrowed(
+        &mut self,
+        stream: &Arc<Stream>,
+        key: (&Object, [u32; 4], &Conversion),
+        (seen, budget): (Option<Seen>, usize),
+    ) -> Option<Parts> {
+        let at = self
+            .lent
+            .iter()
+            .position(|entry| entry.answers(stream, key, seen))?;
+        let entry = self.lent.remove(at)?;
+        let parts = entry.parts()?;
+        let bytes = entry.bytes;
+        if crate::progress::speculating()
+            || entry.is_a_window()
+            || !self.keep(stream, key, &parts, (bytes, budget))
+        {
+            self.lend(Some(entry));
+        }
+        Some(parts)
     }
 
     /// Charges a new entry marked `used` with `bytes`, files it in the order of use under `slot`,
@@ -556,6 +628,7 @@ impl Held {
         self.rasters.clear();
         self.profiles.clear();
         self.reported.clear();
+        self.lent.clear();
         self.order.clear();
         self.bytes = 0;
         // not a repair: a count of this reader's own entries, which no `usize` this target holds
@@ -572,7 +645,16 @@ impl Held {
             };
             let freed = match slot {
                 Slot::Raster(key) => take(&mut self.rasters, key, |entry| entry.serial == serial)
-                    .map(|entry| entry.bytes),
+                    .map(|entry| {
+                        let key = (&entry.colour_spaces, entry.fill, &entry.into);
+                        self.lend(Lent::of(
+                            &entry.stream,
+                            key,
+                            (&entry.parts, None),
+                            entry.bytes,
+                        ));
+                        entry.bytes
+                    }),
                 Slot::Reported(key) => {
                     take(&mut self.reported, key, |entry| entry.serial == serial)
                         .map(|entry| entry.bytes)

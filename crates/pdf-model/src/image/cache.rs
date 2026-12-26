@@ -471,9 +471,10 @@ impl RasterCache {
     /// image is a page's own and is never asked of it.
     ///
     /// `seen` is what the page shows of the image, where a decode may keep only that
-    /// ([`super::Parts::within`], ADR 6941). A picture kept so is neither remembered here nor
-    /// kept in the memo, whose keys name the whole image: it answers this `Do` alone. Nothing it
-    /// replaces was kept either, since a window is asked only of a raster past what both keep.
+    /// ([`super::Parts::within`], ADR 6941). A picture kept so is not remembered here,
+    /// where a key names the whole image, and the memo knows it only while a list draws it, for a
+    /// page that shows the same of it (ADR 10294). Nothing it replaces was kept either, since a
+    /// window is asked only of a raster past what both keep.
     pub(crate) fn parts_sharing(
         &mut self,
         document: &Document,
@@ -507,8 +508,11 @@ impl RasterCache {
         // An earlier page's decode, which this page's later `Do`s then find here without the
         // memo's lock.
         if let Some(memo) = across
-            && let Some(parts) = memo.raster(document, stream, colour_spaces, fill, into)
+            && let Some(parts) = memo.raster(document, stream, (colour_spaces, fill, into), seen)
         {
+            if parts.within.is_some() {
+                return Ok(parts);
+            }
             self.remember(Cached {
                 identity,
                 stream: Arc::clone(stream),
@@ -559,9 +563,6 @@ impl RasterCache {
                 (in_flight, seen),
             )?,
         };
-        if parts.within.is_some() {
-            return Ok(parts);
-        }
         // not a repair: an absent resource category stays absent (Null), no value is substituted.
         let colour_spaces = read.remove(COLOUR_SPACES).unwrap_or(Object::Null);
         let bytes = parts.bytes().saturating_add(footprint(&colour_spaces));
@@ -570,9 +571,12 @@ impl RasterCache {
                 document,
                 stream,
                 (&colour_spaces, fill, into),
-                &parts,
+                (&parts, seen),
                 bytes,
             );
+        }
+        if parts.within.is_some() {
+            return Ok(parts);
         }
         self.remember(Cached {
             identity,

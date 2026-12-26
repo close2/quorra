@@ -26,8 +26,9 @@ impl App {
     /// of [`App::speak`] — both queries, the tree built and the bridge given it — is 0.17 to 0.33.
     /// It is [`App::place_window`], at **1.8 to 3.2 ms**, which is two synchronous X11 round trips
     /// for a window position that **does not change when a page turns**. So it is asked where it
-    /// can change — when the bridge comes up, when the window moves, and when it is resized — and
-    /// the page turn is left with the query that is actually about the page.
+    /// can change — when the window moves, and when it is resized — and once when an assistive
+    /// technology arrives, because until then it is asked for nobody; the page turn is left with
+    /// the query that is actually about the page.
     pub(crate) fn attend(&mut self) {
         if self.accessibility.is_none() {
             // What the bridge wakes this loop with. `EventLoopProxy` is the only thing winit gives
@@ -56,10 +57,7 @@ impl App {
                 }
             };
             self.trace.say(Topic::Access, format_args!("{said}"));
-            // The one place a page turn used to pay for this: a bridge that has just come up has
-            // never been told where the window is, and this is the frame that knows there is one.
-            self.place_window();
-            // Nor whether the window has the keyboard, which winit has been tracking from the
+            // It has not been told whether the window has the keyboard, which winit has been tracking from the
             // window system's own focus events since the window was made (ADR 1565).
             let active = self
                 .state
@@ -67,16 +65,22 @@ impl App {
                 .is_some_and(|state| state.window.has_focus());
             self.window_focused(active);
         }
+        let attended = self
+            .accessibility
+            .as_ref()
+            .is_some_and(viewer_accessibility::Bridge::attended);
+        if attended && !self.attended {
+            // Whoever has just arrived has never been told where the window is, and no move or
+            // resize before now asked the display server (ADR 10298).
+            self.attended = true;
+            self.place_window();
+        }
         let Some((width, height, _)) = self.window() else {
             return;
         };
         let Some(showing) = viewer_accessibility::Showing::of(&self.viewer, width, height) else {
             return;
         };
-        let attended = self
-            .accessibility
-            .as_ref()
-            .is_some_and(viewer_accessibility::Bridge::attended);
         // Nothing is gathered for nobody: the reading is several queries and a walk of every
         // element, and a page turn no assistive technology hears is not the place to pay for it
         // (ADR 8568). `spoken` stays as it was, so the first frame or drain after a client
@@ -205,20 +209,17 @@ impl App {
     /// own position and winit says so by refusing the call; there is nothing to be done about
     /// that here and nothing is claimed instead.
     ///
-    /// **Called when the answer can have changed and not otherwise**: when the bridge comes up,
-    /// on `WindowEvent::Moved` and on `WindowEvent::Resized`. It used to be called on every page
-    /// turn, where the two winit calls below are two synchronous X11 round trips — 1.8 to 3.2 ms
-    /// — for a number a page turn cannot move (ADR 0228).
+    /// **Called when the answer can have changed and not otherwise**: on `WindowEvent::Moved`, on
+    /// `WindowEvent::Resized`, and when an assistive technology arrives. The two winit calls below
+    /// are two synchronous X11 round trips — 1.8 to 3.2 ms — so a page turn, which cannot move the
+    /// window, does not ask (ADR 0228), and with nobody attending nothing does (ADR 10298): the
+    /// first frame and every step of a drag of the window went without an answer anybody read.
     #[expect(
         clippy::cast_precision_loss,
         reason = "a window's position and size in device pixels; f32 is exact to 2^24"
     )]
     pub(crate) fn place_window(&mut self) {
-        // Asked of the crate that has the adapter rather than decided here, because the answer
-        // is about AT-SPI's screen coordinates rather than about having a bridge at all — see
-        // `Bridge::wants_window_bounds`, which is where the two part company when `doc/todo/31`
-        // wires the Windows and macOS adapters in.
-        if !viewer_accessibility::Bridge::wants_window_bounds() || self.accessibility.is_none() {
+        if !self.its_place_is_wanted() {
             return;
         }
         let Some(state) = self.state.as_ref() else {
@@ -246,6 +247,18 @@ impl App {
         if let Some(bridge) = self.accessibility.as_mut() {
             bridge.placed(outer, inner);
         }
+    }
+
+    /// Whether anybody would read where the window is.
+    ///
+    /// Asked of the crate that has the adapter rather than decided here, because the answer is
+    /// about AT-SPI's screen coordinates rather than about having a bridge at all — see
+    /// `Bridge::wants_window_bounds`, which is where the two part company when `doc/todo/31`
+    /// wires the Windows and macOS adapters in.
+    pub(crate) const fn its_place_is_wanted(&self) -> bool {
+        viewer_accessibility::Bridge::wants_window_bounds()
+            && self.accessibility.is_some()
+            && self.attended
     }
 
     /// Hands §14.7's structure for every page on the screen to the platform's accessibility API.

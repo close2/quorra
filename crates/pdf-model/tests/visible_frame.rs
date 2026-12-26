@@ -17,11 +17,14 @@
 )]
 
 use std::io::Write as _;
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{counting_allocator, hostile_shapes};
 
-use pdf_render::{Command, ImageSource, Point};
+use pdf_model::content::{FontCache, interpret_with_fonts};
+use pdf_model::view::ViewState;
+use pdf_render::{Command, DisplayList, ImageSource, Point};
 use pdf_syntax::Document;
 
 /// The frame's grid: a whole number of 8 × 8 blocks each way.
@@ -120,8 +123,8 @@ fn varied_jpeg() -> Vec<u8> {
     out
 }
 
-/// A one-page document drawing the frame on `[8, 1032]` square under a crop box 16 points square in
-/// its middle, with a `/Mask` stencil on the frame's grid where `stencil` asks for one.
+/// A document drawing the frame on `[8, 1032]` square under a crop box 16 points square in its
+/// middle, and on a second page under one of the same size elsewhere, with a `/Mask` stencil on the frame's grid where `stencil` asks for one.
 fn page_of_a_photograph(stencil: bool) -> Document {
     let mut objects = vec![hostile_shapes::stream(
         &format!(
@@ -157,7 +160,12 @@ fn page_of_a_photograph(stencil: bool) -> Document {
             .to_vec(),
     );
     objects.push(b"<< /Type /Catalog /Pages 6 0 R >>".to_vec());
-    objects.push(b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>".to_vec());
+    objects.push(b"<< /Type /Pages /Kids [4 0 R 7 0 R] /Count 2 >>".to_vec());
+    objects.push(
+        b"<< /Type /Page /Parent 6 0 R /MediaBox [0 0 1100 1100] /CropBox [300 256 316 272] \
+          /Resources << /XObject << /P 1 0 R >> >> /Contents 3 0 R >>"
+            .to_vec(),
+    );
     Document::open(hostile_shapes::file(&objects, 5, "")).expect("the fixture opens")
 }
 
@@ -278,4 +286,45 @@ fn the_window_kept_is_the_whole_frames_window_where_it_lay() {
         x(LEFT + COLUMNS),
         y(TOP + ROWS)
     ));
+}
+
+/// The samples of the one picture page `index` draws, read through the document's `fonts`.
+fn samples_of(document: &Document, index: usize, fonts: &FontCache) -> (Arc<Vec<u8>>, DisplayList) {
+    let page = pdf_model::Pages::new(document)
+        .get(index)
+        .expect("the fixture has the page");
+    let list = interpret_with_fonts(document, &page, &ViewState::of(document), fonts).display_list;
+    let samples = list
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            Command::Image {
+                image: ImageSource::Decoded(image),
+                ..
+            } => Some(Arc::clone(&image.data)),
+            _ => None,
+        })
+        .expect("the page draws its photograph");
+    (samples, list)
+}
+
+/// A page read again while its list still draws the window is answered with that window, no frame
+/// decoded; a page showing another part of the same photograph is answered with its own; and the
+/// window goes when its last list does (ADR 10294).
+#[test]
+fn a_window_is_answered_while_a_list_draws_it_to_a_page_that_shows_the_same() {
+    let document = page_of_a_photograph(false);
+    let fonts = FontCache::new();
+    let (shown, list) = samples_of(&document, 0, &fonts);
+    let (again, second) = samples_of(&document, 0, &fonts);
+    assert!(Arc::ptr_eq(&shown, &again), "the frame was decoded again");
+    let (elsewhere, _) = samples_of(&document, 1, &fonts);
+    assert_ne!(
+        *shown, *elsewhere,
+        "another part was answered with this one"
+    );
+
+    let held = Arc::downgrade(&shown);
+    drop((shown, list, again, second));
+    assert_eq!(held.strong_count(), 0, "the memo kept the window alive");
 }

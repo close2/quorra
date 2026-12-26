@@ -50,7 +50,10 @@ use pdf_syntax::ObjectId;
 
 use viewer_core::Layer;
 
+use listing::{Listed, Listing};
+
 mod archive;
+mod listing;
 mod print;
 mod rich;
 
@@ -1022,6 +1025,9 @@ enum Act {
     GoTo(usize),
 }
 
+/// The whole of a list, for the arrangements that place every row by its own name.
+const EVERY_ROW: Range<usize> = 0..usize::MAX;
+
 /// One drawn line of a panel.
 #[derive(Debug, Clone)]
 struct Row {
@@ -1359,6 +1365,21 @@ impl Sidebar {
         first.min(last)..last
     }
 
+    /// Which row heights of the current list a window `tall` device pixels high shows, with one
+    /// to spare at either end: what is partly shown is drawn, and the drawing decides which that is.
+    fn units_shown(&self, tall: f32, scale: f32) -> Range<usize> {
+        let row = TEXT_SIZE * ROW_HEIGHT * scale;
+        let above = self.scrolled() * scale / row;
+        let shown = ((tall - TABS * scale) / row).max(0.0);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a scroll position and a window's height, neither negative"
+        )]
+        let (first, last) = (above as usize, (above + shown) as usize);
+        first.saturating_sub(1)..last.saturating_add(2)
+    }
+
     /// Whether §12.3.4's tab is the one showing.
     ///
     /// Asked by the host before it builds the page list, because that list means decoding every
@@ -1401,7 +1422,7 @@ impl Sidebar {
     /// where (ADR 1251).
     fn scatter_places(&self, content: Content<'_>, scale: f32) -> (Vec<(Row, f32, f32)>, Vec<Row>) {
         let (mut placed, mut sentences) = (Vec::new(), Vec::new());
-        for row in self.rows(content) {
+        for Listed { row, .. } in self.rows(content, EVERY_ROW) {
             match row.act {
                 Act::Extract(_) => placed.push(row),
                 _ => sentences.push(row),
@@ -1449,19 +1470,16 @@ impl Sidebar {
             reason = "a row count and a window height, both thousands at most"
         )]
         let (rows, tall) = (
-            self.rows(content)
-                .iter()
-                .map(|row| row.units)
-                .sum::<usize>() as f32,
+            self.list(content, 0..0).units() as f32,
             height as f32 / scale.max(0.01),
         );
         // §12.3.6's `FreeForm` is a surface of its own height rather than a stack of rows, so
         // what a person can scroll to is that surface's foot (ADR 1251).
         let extent = if self.scattering(content) {
             scatter_surface(
-                self.rows(content)
+                self.rows(content, EVERY_ROW)
                     .iter()
-                    .filter(|row| matches!(row.act, Act::Extract(_)))
+                    .filter(|listed| matches!(listed.row.act, Act::Extract(_)))
                     .count(),
                 1.0,
             ) + SCATTER_SIDE
@@ -1565,21 +1583,18 @@ impl Sidebar {
         if offset < 0.0 {
             return None;
         }
-        // Walked rather than divided, because a row is as many row heights tall as its
-        // `units` says and §12.3.4's thumbnails are the reason there is more than one kind.
-        let mut top = 0.0_f32;
-        for (index, row) in self.rows(content).into_iter().enumerate() {
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a row's height in row units, which is one or a handful"
-            )]
-            let bottom = top + row.units as f32 * row_height;
-            if offset < bottom {
-                return Some((index, row));
-            }
-            top = bottom;
-        }
-        None
+        // The row that takes up the row height the point is in: a row is as many of them tall as
+        // its `units` says, and §12.3.4's thumbnails are why there is more than one kind.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a place in a list from a point below its top, which is not negative"
+        )]
+        let unit = (offset / row_height) as usize;
+        self.rows(content, unit..unit.saturating_add(1))
+            .into_iter()
+            .next()
+            .map(|listed| (listed.index, listed.row))
     }
 
     /// The scattered thumbnail under a point, and which of them it is.
@@ -1611,9 +1626,15 @@ impl Sidebar {
         stated != self.toggled.contains(&id)
     }
 
-    /// The visible rows of the current tab, in the order they are drawn.
-    fn rows(&self, content: Content<'_>) -> Vec<Row> {
-        let mut out = Vec::new();
+    /// The rows of the current tab that meet `wanted`, which is in row heights from the list's
+    /// top, in the order they are drawn.
+    fn rows(&self, content: Content<'_>, wanted: Range<usize>) -> Vec<Listed> {
+        self.list(content, wanted).into_rows()
+    }
+
+    /// The current tab's list, walked for the rows that meet `wanted`.
+    fn list(&self, content: Content<'_>, wanted: Range<usize>) -> Listing {
+        let mut out = Listing::over(wanted);
         match self.tab {
             Tab::Contents => {
                 let mut next = 0;
@@ -1672,7 +1693,18 @@ impl Sidebar {
                 }
             }
             Tab::Pages => {
-                for index in 0..content.page_count {
+                // **Every row is the same height, whether or not it has a picture**, and that
+                // is what makes the list demand-driven rather than a preference about looks: a
+                // row whose height depended on whether its `/Thumb` had been decoded would
+                // make the layout a function of the fetch and the fetch a function of the
+                // layout, which is exactly why this host used to decode all of them. It is
+                // also what lets the rows off the screen be passed over uncounted.
+                //
+                // A page with no thumbnail is still a row: §12.3.4's NOTE says they "are not
+                // required, and can be included for some pages and not for others", so a panel
+                // that listed only the pages that have one would be a list of the document's
+                // *thumbnails* rather than of its pages.
+                out.offer_run(content.page_count, THUMBNAIL_UNITS, |index| {
                     let held = content.pages.and_then(|held| held.get(index));
                     let mut row = Row::plain(
                         0,
@@ -1682,20 +1714,10 @@ impl Sidebar {
                         ),
                     );
                     row.act = Act::GoTo(index);
-                    // **Every row is the same height, whether or not it has a picture**, and that
-                    // is what makes the list demand-driven rather than a preference about looks: a
-                    // row whose height depended on whether its `/Thumb` had been decoded would
-                    // make the layout a function of the fetch and the fetch a function of the
-                    // layout, which is exactly why this host used to decode all of them.
-                    //
-                    // A page with no thumbnail is still a row: §12.3.4's NOTE says they "are not
-                    // required, and can be included for some pages and not for others", so a panel
-                    // that listed only the pages that have one would be a list of the document's
-                    // *thumbnails* rather than of its pages.
                     row.units = THUMBNAIL_UNITS;
                     row.image = held.and_then(|held| held.picture.clone());
-                    out.push(row);
-                }
+                    row
+                });
                 if out.is_empty() {
                     out.push(nothing("This document has no pages."));
                 }
@@ -1703,16 +1725,16 @@ impl Sidebar {
             // §12.4.3's threads and §14.3.3's information are `viewer_host::panel`'s rows, so
             // that the sentence a reader is shown about an untitled thread or an absent `/Info` is
             // one sentence rather than three. What this host adds is how they are drawn.
-            Tab::Articles => out.extend(
-                viewer_host::article_rows(content.articles)
-                    .iter()
-                    .map(shared_row),
-            ),
-            Tab::Document => out.extend(
-                viewer_host::property_rows(content.information, content.metadata)
-                    .iter()
-                    .map(shared_row),
-            ),
+            Tab::Articles => {
+                for row in &viewer_host::article_rows(content.articles) {
+                    out.push(shared_row(row));
+                }
+            }
+            Tab::Document => {
+                for row in &viewer_host::property_rows(content.information, content.metadata) {
+                    out.push(shared_row(row));
+                }
+            }
         }
         out
     }
@@ -1727,13 +1749,13 @@ impl Sidebar {
         items: &[pdf_model::outline::Item],
         depth: usize,
         next: &mut usize,
-        out: &mut Vec<Row>,
+        out: &mut Listing,
     ) {
         for item in items {
             let id = *next;
             *next = next.saturating_add(1);
             let open = self.is_open(id, item.open);
-            out.push(Row {
+            out.offer(1, || Row {
                 depth,
                 label: item.title.clone(),
                 detail: None,
@@ -1814,15 +1836,16 @@ impl Sidebar {
             return list;
         }
         let row_height = TEXT_SIZE * ROW_HEIGHT * scale;
-        let mut next = strip - self.scrolled() * scale;
-        for (index, row) in self.rows(content).into_iter().enumerate() {
-            let top = next;
+        let first = strip - self.scrolled() * scale;
+        for Listed { index, top, row } in self.rows(content, self.units_shown(tall, scale)) {
             #[expect(
                 clippy::cast_precision_loss,
-                reason = "a row's height in row units, which is one or a handful"
+                reason = "a place in a list and a row's height, both in row heights"
             )]
-            let tall_row = row.units as f32 * row_height;
-            next = top + tall_row;
+            let (top, tall_row) = (
+                first + top as f32 * row_height,
+                row.units as f32 * row_height,
+            );
             if top + tall_row < strip || top > tall {
                 continue;
             }
@@ -2050,7 +2073,7 @@ fn collection_row(
     row: &viewer_host::PanelRow,
     depth: usize,
     previews: &viewer_host::panel::Previews<pdf_render::Image>,
-    out: &mut Vec<Row>,
+    out: &mut Listing,
 ) {
     if row.note {
         out.push(nothing(&row.label));
@@ -2128,7 +2151,7 @@ fn describe(file: &pdf_model::attachment::Attachment) -> Option<String> {
 /// than a place to hide things, and a heading with its groups folded away would be a panel
 /// deciding what a person may see. An outline's `/Count` says the opposite in as many words,
 /// which is why the two differ here.
-fn layer_rows(layers: &[Layer], depth: usize, out: &mut Vec<Row>) {
+fn layer_rows(layers: &[Layer], depth: usize, out: &mut Listing) {
     for layer in layers {
         match layer {
             Layer::Group {

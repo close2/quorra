@@ -87,7 +87,7 @@ pub(crate) fn window(
 
 /// What a page shows of an image it is about to decode: the placement of its unit square and the
 /// boundary of the page's list, the two [`window`] reads (ADR 6941).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Seen {
     /// The image's unit square in the space `region` is stated in.
     pub(crate) placement: Transform,

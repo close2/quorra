@@ -368,3 +368,114 @@ fn every_distinct_image_is_found_again_and_a_lowered_budget_still_holds() {
         "{lowered:?}"
     );
 }
+
+/// A document of one page drawing `count` pictures of 1 024 × 1 024 grey samples, 1 MiB each.
+fn photographs(count: usize) -> Document {
+    let mut names = String::from("<< /XObject <<");
+    let mut content = String::new();
+    for at in 0..count {
+        let _ = write!(names, " /I{at} {} 0 R", at.saturating_add(6));
+        let _ = writeln!(
+            content,
+            "q 40 0 0 40 {} 0 cm /I{at} Do Q",
+            at.saturating_mul(40)
+        );
+    }
+    names.push_str(" >> >>");
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources 4 0 R /Contents 5 0 R >>"
+            .to_owned(),
+        names,
+        format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ),
+    ];
+    for at in 0..count {
+        objects.push(stream(
+            "/Type /XObject /Subtype /Image /Width 1024 /Height 1024 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray",
+            &vec![u8::try_from(at % 256).expect("a byte"); 1 << 20],
+        ));
+    }
+    assembled(&objects)
+}
+
+/// Every decoded image's samples, in the order the list draws them.
+fn all_samples(list: &DisplayList) -> Vec<Arc<Vec<u8>>> {
+    list.commands()
+        .iter()
+        .filter_map(|command| match command {
+            Command::Image {
+                image: ImageSource::Decoded(image),
+                ..
+            } => Some(Arc::clone(&image.data)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How many of `again`'s images are the very allocations `first` draws.
+fn shared_with(first: &DisplayList, again: &DisplayList) -> usize {
+    all_samples(first)
+        .iter()
+        .zip(all_samples(again))
+        .filter(|(before, now)| Arc::ptr_eq(before, now))
+        .count()
+}
+
+/// A raster past the whole budget is not kept, and a second reading made while the first list
+/// draws it decodes nothing; once no list does, its samples are gone and the page decodes it again
+/// (review 3303's P18, ADR 10294).
+#[test]
+fn a_raster_past_the_budget_is_answered_while_a_list_draws_it() {
+    let document = photographs(1);
+    let fonts = FontCache::new();
+    fonts.set_memo_budget(1 << 19);
+    let first = page(&document, 0, &fonts);
+    let again = page(&document, 0, &fonts);
+    assert_eq!(
+        shared_with(&first, &again),
+        1,
+        "the image was decoded again"
+    );
+    let report = fonts.memo_report().expect("made");
+    assert_eq!(report.rasters, 0, "the budget kept it: {report:?}");
+    assert!(report.bytes < 1 << 19, "{report:?}");
+
+    let samples = Arc::downgrade(&all_samples(&first)[0]);
+    drop((first, again));
+    assert_eq!(samples.strong_count(), 0, "the memo kept the samples alive");
+    let hits = fonts.memo_report().expect("made").hits;
+    drop(page(&document, 0, &fonts));
+    let after = fonts.memo_report().expect("made").hits;
+    assert_eq!(after - hits, 1, "its reports alone are answered");
+}
+
+/// A page whose images together pass the budget evicts each before the next reading asks for it,
+/// and the reading is answered all the same while the list draws them.
+#[test]
+fn images_that_evict_each_other_are_answered_while_a_list_draws_them() {
+    let document = photographs(4);
+    let fonts = FontCache::new();
+    fonts.set_memo_budget(5 << 19);
+    let first = page(&document, 0, &fonts);
+    let again = page(&document, 0, &fonts);
+    assert_eq!(shared_with(&first, &again), 4, "an image was decoded again");
+    let report = fonts.memo_report().expect("made");
+    assert!(report.evicted > 0, "nothing was evicted: {report:?}");
+    assert!(report.bytes <= 5 << 19, "{report:?}");
+}
+
+/// A memo turned off answers nothing, a raster a list still draws included.
+#[test]
+fn a_memo_turned_off_knows_no_raster_a_list_draws() {
+    let document = photographs(1);
+    let fonts = FontCache::new();
+    fonts.set_memo_budget(0);
+    let first = page(&document, 0, &fonts);
+    let again = page(&document, 0, &fonts);
+    assert_eq!(shared_with(&first, &again), 0);
+}

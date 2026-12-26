@@ -300,7 +300,7 @@ const HELD: [(&str, usize); 148] = [
     ("crates/viewer-qt/src/host/forms.rs", 1),
     ("crates/viewer-qt/src/page.rs", 1),
     ("crates/viewer-ui/src/bin/quorra-confined/screen.rs", 1),
-    ("crates/viewer-ui/src/bin/quorra/access.rs", 4),
+    ("crates/viewer-ui/src/bin/quorra/access.rs", 3),
     ("crates/viewer-ui/src/bin/quorra/arguments.rs", 1),
     ("crates/viewer-ui/src/bin/quorra/composer.rs", 1),
     ("crates/viewer-ui/src/bin/quorra/dispatch.rs", 1),

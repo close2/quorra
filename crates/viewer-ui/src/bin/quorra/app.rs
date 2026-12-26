@@ -946,6 +946,9 @@ pub(crate) struct App {
     /// actually present, so publishing a page a screen reader is not reading is a lock and a
     /// clone. ADR 0214.
     pub(crate) accessibility: Option<viewer_accessibility::Bridge>,
+    /// Whether an assistive technology was attending when [`App::attend`] last looked, which is
+    /// when the window's place on the screen began to be asked for (ADR 10298).
+    pub(crate) attended: bool,
     /// The page and viewport last handed to it, so that one is not rebuilt per frame.
     ///
     /// A scroll and a zoom leave the structure alone; a page turn replaces it, and a resize moves
@@ -1208,6 +1211,7 @@ impl App {
             // floor until then, which is what a program with no display to ask presents at.
             cadence: crate::cadence::Cadence::default(),
             accessibility: None,
+            attended: false,
             spoken: None,
             waker: None,
             preparing: None,
