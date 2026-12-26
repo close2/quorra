@@ -104,7 +104,7 @@ use std::time::{Duration, Instant};
 
 use pdf_model::content::{Unsupported, interpret_with_fonts};
 use pdf_model::restriction::{self, Operation, Restriction};
-use pdf_model::view::{Entered, SaveError, Saving, ViewState};
+use pdf_model::view::{Entered, Saving, ViewState};
 use pdf_model::{FontCache, Interpretation, Pages};
 use pdf_render::{Rasterizer as _, TargetSpec};
 use pdf_syntax::object::ObjectId;
@@ -645,7 +645,6 @@ fn perform(
     let (written, copy) = match view.save(document) {
         Ok(written) => (written, None),
         Err(refused) => {
-            let refused = SaveError::Update(refused);
             if !refused.offers_fresh_copy() {
                 return Err((refused.to_string(), true));
             }
