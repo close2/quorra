@@ -369,6 +369,35 @@ impl Unsigning {
         }
     }
 
+    /// The objects the removed entries name: the permissions dictionary, and each signature
+    /// dictionary a field's `/V` names.
+    ///
+    /// A whole file leaves these out on purpose, so a writer that asks whether everything an edit
+    /// wrote is in its output asks nothing of them: an update that withdraws §12.8.2.3's usage
+    /// rights writes the permissions dictionary, and the copy states no permissions at all
+    /// (ADR 10336). One that something else still names is in the output all the same.
+    #[must_use]
+    pub fn detached(
+        &self,
+        document: &Document,
+        root: ObjectId,
+        edits: &Edits,
+    ) -> BTreeSet<ObjectId> {
+        let edited = Edited { document, edits };
+        let named = |id: ObjectId, key: &str| {
+            edited
+                .get(id)
+                .as_dict()
+                .and_then(|dict| dict.get(key))
+                .and_then(Object::as_reference)
+        };
+        self.fields
+            .iter()
+            .filter_map(|field| named(*field, "V"))
+            .chain(named(root, "Perms"))
+            .collect()
+    }
+
     /// The source objects that cross edited because a signature does not survive the whole
     /// file, each as it crosses, in the *source's* numbering, read with `edits` standing in for
     /// the objects they name — so an edit to the same object is kept under the removal.

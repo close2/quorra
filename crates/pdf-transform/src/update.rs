@@ -700,7 +700,7 @@ fn delete_page(
     };
     let grafted = slot.elsewhere || graft.is_some();
     // The carry carries nothing here: it is the numbering the rebuilt parent tree is given.
-    let mut carry = Carry::new(document, document.xref().next_object_number());
+    let mut carry = Carry::new(document, document.next_object_number_searched());
     if let Some(graft) = graft {
         graft.write(
             document,
@@ -899,7 +899,7 @@ fn insert_pages(
 
     let ids = carried_ids(incoming, &there, from, carried_count)?;
 
-    let next = document.xref().next_object_number();
+    let next = document.next_object_number_searched();
     let Carried {
         placed,
         mut replacements,
@@ -1148,7 +1148,10 @@ fn replace_page(
         (&carried_ids(incoming, &there, from, carried_count)?, parent),
         // A page the tree still lists elsewhere keeps its structure (ADR 9917).
         (!slot.elsewhere).then_some(victim),
-        (page.saturating_sub(1), document.xref().next_object_number()),
+        (
+            page.saturating_sub(1),
+            document.next_object_number_searched(),
+        ),
         report,
     )?;
     let mut fresh = move || {
@@ -1632,7 +1635,7 @@ fn set_information(
     }
     keeps_the_required_date(document, entries)?;
     let version = document.version();
-    let mut next = document.xref().next_object_number();
+    let mut next = document.next_object_number_searched();
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let mut additions = Dictionary::new();
     let stated = crate::information::stated(document);

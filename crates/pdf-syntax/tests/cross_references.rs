@@ -1678,13 +1678,13 @@ fn the_next_object_number_is_past_every_number_a_section_states() {
         classic_section(&mut out, &offsets, "");
         open(out.into_bytes())
     };
-    assert_eq!(intact.xref().next_object_number(), 5);
+    assert_eq!(intact.xref().past_every_stated_number(), 5);
     assert_eq!(past_the_kept_numbers(&intact), 5);
 
     let freed = open(with_fifth_entry("0000000000 00001 f ", ""));
     assert_eq!(freed.xref().highest_stated_number(), Some(5));
     assert_eq!(past_the_kept_numbers(&freed), 5, "the old rule reuses it");
-    assert_eq!(freed.xref().next_object_number(), 6);
+    assert_eq!(freed.xref().past_every_stated_number(), 6);
 
     let unread = open(with_fifth_entry(
         "xxxxxxxxxx 00000 n ",
@@ -1695,7 +1695,7 @@ fn the_next_object_number_is_past_every_number_a_section_states() {
         "the plant: object 5 resolves although its entry was not read"
     );
     assert_eq!(past_the_kept_numbers(&unread), 5, "the old rule reuses it");
-    assert_eq!(unread.xref().next_object_number(), 6);
+    assert_eq!(unread.xref().past_every_stated_number(), 6);
 }
 
 /// **A table rebuilt by scanning keeps the numbers the table it replaced had stated.**
@@ -1725,7 +1725,7 @@ fn a_rebuilt_table_keeps_the_numbers_its_sections_stated() {
     );
     assert_eq!(past_the_kept_numbers(&document), 5);
     assert_eq!(document.xref().highest_stated_number(), Some(9));
-    assert_eq!(document.xref().next_object_number(), 10);
+    assert_eq!(document.xref().past_every_stated_number(), 10);
 }
 
 /// A body of four objects whose main section is written first, then a newer section for object 4.
@@ -2349,7 +2349,7 @@ fn an_entry_numbered_past_size_is_ignored() {
     assert_eq!(object(&document, 6), Object::Null, "object 6 is missing");
     assert!(!document.xref().object_numbers().any(|number| number == 6));
     assert_eq!(document.xref().highest_stated_number(), Some(6));
-    assert_eq!(document.xref().next_object_number(), 7);
+    assert_eq!(document.xref().past_every_stated_number(), 7);
     assert_eq!(document.xref().ignored_past_size(), Some(6));
 }
 

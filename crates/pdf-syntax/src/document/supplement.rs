@@ -30,7 +30,7 @@ pub struct Supplement {
 impl Supplement {
     /// `objects` over what `earlier` holds: the later statement of a number is the one read.
     ///
-    /// New numbers come from [`XrefTable::next_object_number`] of the document as it stands with
+    /// New numbers come from [`Document::next_object_number`] of the document as it stands with
     /// `earlier`, so that none is one the file states.
     #[must_use]
     pub fn over(earlier: Option<&Self>, objects: BTreeMap<ObjectId, Object>) -> Self {
@@ -87,10 +87,7 @@ impl Document {
     /// copy of the cross-reference table, paid by the act that brings the objects.
     #[must_use]
     pub fn supplemented(&self, supplement: Option<Arc<Supplement>>) -> Self {
-        let file = self
-            .standing
-            .as_ref()
-            .map_or(&self.xref, |standing| &standing.file);
+        let file = self.table_of_the_file();
         let table = supplement.as_ref().map_or_else(
             || file.clone(),
             |supplement| file.supplied(supplement.objects.keys().map(|id| id.number)),
@@ -99,6 +96,8 @@ impl Document {
         document
             .recovered_compressed
             .clone_from(&self.recovered_compressed);
+        // The bytes are the same, and so is what they name.
+        document.named.clone_from(&self.named);
         // What reading the file found is still said of the file.
         document.repairs = RwLock::new(read(&self.repairs).clone());
         document.standing = supplement.map(|supplement| {
@@ -114,6 +113,13 @@ impl Document {
     #[must_use]
     pub fn supplement(&self) -> Option<&Arc<Supplement>> {
         self.standing.as_ref().map(|standing| &standing.supplement)
+    }
+
+    /// The file's own table, whatever this document stands with beside it.
+    pub(super) fn table_of_the_file(&self) -> &XrefTable {
+        self.standing
+            .as_ref()
+            .map_or(&self.xref, |standing| &standing.file)
     }
 
     /// What a cache keyed by this document's object numbers holds to know it again.
@@ -181,7 +187,7 @@ mod tests {
     #[test]
     fn a_supplement_is_read_as_an_update_is() {
         let file = file();
-        let new = file.xref().next_object_number();
+        let new = file.next_object_number();
         let mut catalog = Dictionary::new();
         catalog.insert(
             Name::new(&b"Pages"[..]),
@@ -204,9 +210,9 @@ mod tests {
         assert_eq!(file.get(ObjectId::new(new, 0)), Object::Null);
         // The next object's number is past what was supplied, and another supplement stands on
         // the file and not on this one.
-        assert_eq!(standing.xref().next_object_number(), new.saturating_add(1));
+        assert_eq!(standing.next_object_number(), new.saturating_add(1));
         let alone = standing.supplemented(None);
-        assert_eq!(alone.xref().next_object_number(), new);
+        assert_eq!(alone.next_object_number(), new);
         assert_eq!(read(&alone), Object::Null);
     }
 
@@ -215,7 +221,7 @@ mod tests {
     #[test]
     fn an_update_writes_the_supplement() {
         let file = file();
-        let new = file.xref().next_object_number();
+        let new = file.next_object_number();
         let standing = file.supplemented(Some(supplement(&[
             (new, Object::Integer(7)),
             (new.saturating_add(1), Object::Integer(8)),

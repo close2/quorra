@@ -62,6 +62,8 @@ static NONE: Work = Work {
     pages: Pages {
         appended: Vec::new(),
         served: Vec::new(),
+        ids: Vec::new(),
+        numbered: 0,
         supplement: None,
     },
     added: Vec::new(),

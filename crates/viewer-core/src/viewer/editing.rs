@@ -458,9 +458,12 @@ impl Viewer {
         let Some(open) = self.focused_mut() else {
             return;
         };
-        // §7.9.6's keys "shall not overlap", a detach needs something to detach, and a retyping
-        // needs a note: each is answered before the log is touched, and said.
-        if let Some(note) = changes_nothing(open, &edit) {
+        // §7.9.6's keys "shall not overlap", a detach needs something to detach, a retyping needs
+        // a note, and a mark a page a save can write: each is answered before the log is touched,
+        // and said.
+        if let Some(note) =
+            changes_nothing(open, &edit).or_else(|| open.unwritable(&edit, drag, dropped))
+        {
             events.push(Event::Reported {
                 document: id,
                 page: None,

@@ -32,6 +32,7 @@ mod decoding;
 mod encryption;
 mod extents;
 mod images;
+mod numbering;
 mod object_streams;
 mod objects;
 mod parsing;
@@ -225,6 +226,9 @@ pub struct Document {
     /// How far the reading of each object reaches, once something has asked. See
     /// [`Self::is_read_within`].
     extents: OnceLock<extents::Extents>,
+    /// Every object number the file names, found the first time a writer numbers a new object and
+    /// `/Size` cannot be left to bound them. See [`Self::next_object_number`].
+    named: OnceLock<Arc<numbering::Named>>,
     /// Which object numbers were found by their own header rather than through the table.
     ///
     /// Counted rather than merely handled, because a document that needed this is a document
@@ -527,6 +531,7 @@ impl Document {
             bytes_expanded: std::sync::atomic::AtomicUsize::new(0),
             bytes_parsed: std::sync::atomic::AtomicUsize::new(0),
             extents: OnceLock::new(),
+            named: OnceLock::new(),
             misfiled: RwLock::new(BTreeSet::new()),
             padded: RwLock::new(BTreeMap::new()),
             lost_to_damage: RwLock::new(LostToDamage::default()),

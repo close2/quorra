@@ -1006,7 +1006,7 @@ fn a_template_in_another_file_is_supplied_and_added() {
         panic!("one page of the document, got {:?}", view.appended_pages());
     };
     // The file has no such object, and says so still: what came is beside it (ADR 10082).
-    assert!(page.number >= document.xref().next_object_number());
+    assert!(page.number >= document.next_object_number());
     assert!(document.get(*page).is_null());
     let standing = standing(&document, &view);
     assert!(standing.get(*page).as_dict().is_some());

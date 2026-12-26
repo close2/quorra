@@ -454,7 +454,8 @@ leaving the reader to find out from the file (ADR 1159). A document on disk is s
 the update crosses to the window alone, and the window copies the file under it (ADR 10158). Where no update can be
 appended — the file's table was rebuilt by searching, or its key hashes an identifier it does not state — every window that draws
 the question offers a whole copy beside the original, and says that signatures do not cross (ADRs 4219, 10241). Where the file's catalog leads to no page the copy states a page tree over the pages
-found, and a copy that would lack an edit is refused by name (ADRs 10326, 10327). Every annotation that update writes carries Table 166's `/M` where a
+found, and a copy that would lack an edit is refused by name (ADRs 10326, 10327). Every save looks for each mark in
+what it is about to write, and hands over nothing where one is missing (ADR 10338). Every annotation that update writes carries Table 166's `/M` where a
 host has said what time it is, and none where none has: the renderer has no clock, so the instant
 arrives as `Command::Clock` the way every other fact about the reader's machine does (ADR 1160).
 **No window has a gesture for the attach**, by the owner's word

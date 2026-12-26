@@ -58,6 +58,11 @@ impl Carried {
             ..Self::default()
         }
     }
+
+    /// The copy of `original` on the page carried last.
+    pub(super) fn latest_copy(&self, original: ObjectId) -> Option<ObjectId> {
+        self.copies.get(&original)?.last().copied()
+    }
 }
 
 /// The widgets of a page under each root field, each with the fields above it, nearest first.
@@ -111,9 +116,14 @@ pub(in crate::view) struct Placed<'a> {
 /// An annotation's `/StructParent` is left off its copy and named, as the page's `/StructParents`
 /// is: it indexes a structure element that names the annotation it came from (§14.7.5.4).
 ///
+/// A copy is of the annotation as the session shows it: one a person deleted from the page of the
+/// tree that the template also is has no copy, and one they moved is copied where it now is
+/// (ADR 10337).
+///
 /// The values a renaming template's `/Fields` stated for this page are written onto the copies
 /// here, once they exist ([`write_copied_values`]); a password field's goes on `withheld`.
 pub(super) fn carry_annotations(
+    view: &ViewState,
     document: &Document,
     update: &mut Update,
     placed: &Placed<'_>,
@@ -121,13 +131,18 @@ pub(super) fn carry_annotations(
     withheld: &mut Vec<String>,
 ) -> Vec<String> {
     let mut left_out = Vec::new();
-    let Some(annotations) = page
+    let Some(mut annotations) = page
         .get("Annots")
         .map(|annots| document.resolve(annots))
         .and_then(|annots| annots.as_array().map(<[Object]>::to_vec))
     else {
         return left_out;
     };
+    annotations.retain(|annotation| {
+        annotation
+            .as_reference()
+            .is_none_or(|id| !view.is_removed(id))
+    });
     // Every annotation of this page by reference, the fields above each widget, and which
     // template each annotation came from.
     let mut copy_of: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
@@ -161,6 +176,15 @@ pub(super) fn carry_annotations(
     for (original, copy) in &copy_of {
         let Some(dict) = update.current(document, *original) else {
             continue;
+        };
+        let dict = match view.placement(*original) {
+            Some(_) => {
+                let shown = view.as_shown(document, Some(*original), &dict);
+                let mut moved = shown.map_or_else(|| dict.clone(), std::borrow::Cow::into_owned);
+                update.stamp(&mut moved);
+                moved
+            }
+            None => dict,
         };
         let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(document, id));
         if on_page.contains(original) {
@@ -514,11 +538,7 @@ pub(super) fn join_form(document: &Document, update: &mut Update, form: &Carried
     let Some(mut catalog) = update.current(document, root) else {
         return;
     };
-    let (form_id, acro) = match catalog.get("AcroForm") {
-        Some(Object::Reference(id)) => (Some(*id), update.current(document, *id)),
-        Some(Object::Dictionary(dict)) => (None, Some(dict.clone())),
-        _ => (None, None),
-    };
+    let (form_id, acro) = update.held(document, catalog.get("AcroForm"));
     // not a repair: a document with no form gets Table 224's dictionary, written by this save.
     let mut acro = acro.unwrap_or_default();
     let fields = appended(document, update, acro.get("Fields"), |items| {
@@ -555,7 +575,8 @@ pub(super) fn join_form(document: &Document, update: &mut Update, form: &Carried
 }
 
 /// An array entry changed by `change`: written in place where the array is an object of its own
-/// (and `None` answered, the entry unchanged), or answered as the new direct array otherwise.
+/// (and `None` answered, the entry unchanged), or answered as the new direct array otherwise, as
+/// where the entry names an object the file does not define ([`Update::held`]).
 fn appended(
     document: &Document,
     update: &mut Update,
@@ -563,11 +584,12 @@ fn appended(
     change: impl FnOnce(&mut Vec<Object>),
 ) -> Option<Object> {
     match entry {
-        Some(Object::Reference(id)) => {
-            let mut items = update
+        Some(Object::Reference(id))
+            if let Some(mut items) = update
                 .current_object(document, *id)
                 .as_array()
-                .map_or_else(Vec::new, <[Object]>::to_vec);
+                .map(<[Object]>::to_vec) =>
+        {
             change(&mut items);
             update.put(*id, Object::Array(items.into()));
             None

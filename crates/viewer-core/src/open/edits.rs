@@ -64,10 +64,9 @@ impl Open {
     /// a markup is resolved *here*, against the selection and the page as they are now, because
     /// the log has to record geometry rather than an intention — see [`Done`].
     ///
-    /// `None` for a markup with nothing selected, with no page interpreted, or on a page reached
-    /// without an identity ([`pdf_model::Pages::detached`]'s, which is §12.7.7's template): each is a
-    /// request this crate cannot turn into an annotation, and adding an empty one would be worse
-    /// than doing nothing.
+    /// `None` for a markup with nothing selected or with no page interpreted: each is a request
+    /// this crate cannot turn into an annotation, and adding an empty one would be worse than doing
+    /// nothing. A page no save can write is asked about first ([`Self::unwritable`]).
     ///
     /// `drag` is a drag's two ends with the page both are on, and `dropped` a point with its page,
     /// **already in default user space**; they are parameters rather than something read here
@@ -180,6 +179,38 @@ impl Open {
         }
     }
 
+    /// Why nothing can be put on the page `edit` is on, where a save could not write it there: a
+    /// mark names its page by the page's object, and this page is none.
+    ///
+    /// Asked before the edit is made, since a mark a save would leave out is lost work (ADR
+    /// 10337). `drag` and `dropped` are [`Self::resolve`]'s.
+    pub(crate) fn unwritable(
+        &self,
+        edit: &crate::command::Edit,
+        drag: Option<(usize, [(f32, f32); 2])>,
+        dropped: Option<(usize, (f32, f32))>,
+    ) -> Option<String> {
+        use crate::command::{AttachHome, Edit};
+        let pages: Vec<usize> = match edit {
+            Edit::Attach {
+                home: AttachHome::Page { .. },
+                ..
+            }
+            | Edit::Note { .. } => dropped.map(|(index, _)| index).into_iter().collect(),
+            Edit::FreeText { .. } => drag.map(|(index, _)| index).into_iter().collect(),
+            Edit::Markup { .. } => self.spans().into_iter().map(|(index, _)| index).collect(),
+            _ => return None,
+        };
+        let index = pages
+            .into_iter()
+            .find(|index| self.page(*index).is_some_and(|page| page.id.is_none()))?;
+        Some(format!(
+            "page {} has no object of its own that a save could write a mark on (ISO 32000-2 \
+             §7.7.3.2) — nothing was added",
+            index.saturating_add(1)
+        ))
+    }
+
     /// [`crate::Edit::Markup`] resolved against the selection as it is now: one entry per page
     /// the selection crosses, each with its quadrilaterals in default user space.
     fn marked_up(&self, kind: pdf_model::view::Markup, colour: [f32; 3]) -> Option<Done> {
@@ -252,6 +283,10 @@ impl Open {
         self.restand();
         self.move_beside(0);
         for (at, edit) in log.iter().take(self.cursor).enumerate() {
+            // An import adds its pages before the annotations that may be on them.
+            if matches!(edit, Done::Import { .. }) {
+                self.move_beside(at.saturating_add(1));
+            }
             self.apply(edit);
             self.move_beside(at.saturating_add(1));
         }

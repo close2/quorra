@@ -1415,18 +1415,23 @@ impl ViewState {
 
     /// The first object number neither the file nor this state has given to anything.
     ///
-    /// Counted from [`pdf_syntax::XrefTable::next_object_number`] (ADR 2362), with the numbers
+    /// Counted from [`Document::next_object_number`] (ADRs 2362, 10334), with the numbers
     /// already handed out on top, because those are spoken for even though nothing has been
     /// written yet. **The one count of a save's new objects**: [`Self::allocate`] continues it for
     /// a person's additions, and [`writing::Update::beside`] for everything a save makes itself, so
     /// no writer has to be told which numbers another holds (ADR 9528).
     fn next_number(&self, document: &Document) -> u32 {
-        document
-            .xref()
-            .next_object_number()
-            // A page read from a dictionary that stops part-way has a number no table names.
-            .max(crate::page::Pages::new(document).past_the_pages_found())
-            .saturating_add(self.allocated)
+        // A page found by searching may have a number no table states, whatever the table says of
+        // itself (ADR 10328).
+        let first = if crate::page::Pages::new(document)
+            .found_by_scanning()
+            .is_some()
+        {
+            document.next_object_number_searched()
+        } else {
+            document.next_object_number()
+        };
+        first.saturating_add(self.allocated)
     }
 
     /// A number no object in the file and nothing already added or attached is using, and
@@ -1447,10 +1452,10 @@ impl ViewState {
     ///
     /// A replay clears every addition and every attachment before it re-applies the log, and the
     /// numbers a replay hands out have to be the ones the log recorded — so the counter starts
-    /// from nothing exactly when the state does.
+    /// from nothing exactly when the state does, and past the pages added while they are held.
     fn release_numbers_if_nothing_is_held(&mut self) {
         if self.added.is_empty() && self.filed.is_empty() {
-            self.allocated = 0;
+            self.allocated = self.pages.numbered;
         }
     }
 }
@@ -1524,6 +1529,18 @@ pub enum SaveError {
     Lacking {
         /// What it would lack, each as a person knows it: a page by its number, a field by its
         /// name.
+        what: Vec<String>,
+    },
+    /// The save would leave out something a person did, so nothing was written (ADR 10338). No
+    /// document is known to bring it about: it is a fault of this program's, said before the
+    /// unsaved mark comes off rather than found out when the file is opened again.
+    #[error(
+        "the file would be written without {}, which this program found no place for in it, so \
+         nothing was written",
+        .what.join(", ")
+    )]
+    Unheld {
+        /// What it would lack, each as [`Self::Lacking`] says it.
         what: Vec<String>,
     },
 }

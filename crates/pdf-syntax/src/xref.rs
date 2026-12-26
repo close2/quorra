@@ -354,39 +354,74 @@ impl XrefTable {
         self.stated_past_size
     }
 
-    /// The object number an incremental update or a conversion gives the first object it adds.
+    /// The number after every one this file's sections and its `/Size` state.
     ///
     /// §7.5.6 appends an update to a file whose objects stay where they are, so a new object must
-    /// take a number nothing in the file has stated; a number stated and unresolved is still one a
-    /// reference in the file may name, and §7.5.4 makes a freed one's next use carry a higher
-    /// generation:
+    /// take a number nothing in the file has stated, a freed one among them, which §7.5.4 gives a
+    /// higher generation at its next use:
     ///
     /// > The entry's generation number shall be incremented by 1 to indicate the generation
     /// > number to be used the next time an object with that object number is created.
     ///
     /// Table 15's `/Size` "shall be 1 greater than the highest object number defined in the PDF
     /// file", and the sections and `/Size` are both asked and the larger wins, because files write
-    /// entries past their own `/Size` (ADR 2346 §2) and a `/Size` past their own entries. Every
-    /// writer in this tree that numbers a new object asks this (ADR 2362).
+    /// entries past their own `/Size` (ADR 2346 §2) and a `/Size` past their own entries.
     ///
-    /// Saturates at `u32::MAX` for a file that states that number, as the writers' own arithmetic
-    /// always has.
+    /// **A new object is not numbered from this** but from
+    /// [`crate::Document::next_object_number`], which adds what the file names without defining it
+    /// (ADRs 2362 and 10334): a table cannot see that.
+    ///
+    /// Saturates at `u32::MAX` for a file that states that number.
     #[must_use]
-    pub fn next_object_number(&self) -> u32 {
+    pub fn past_every_stated_number(&self) -> u32 {
         // A number for a writer's new object, and nothing read takes it.
         // not a repair: a `/Size` that does not read leaves the stated entries to decide.
-        let size = self
-            .trailer
-            .get("Size")
-            .and_then(Object::as_integer)
-            .and_then(|size| u32::try_from(size).ok())
-            .unwrap_or_default();
+        let size = self.stated_size().unwrap_or_default();
         self.highest_stated_number()
             // not a repair: no section holds an entry, a count of this reader's, not a value the
             // file states.
             .unwrap_or_default()
             .saturating_add(1)
             .max(size)
+    }
+
+    /// Table 15's `/Size` as the trailer states it, where it is a number an object may have.
+    fn stated_size(&self) -> Option<u32> {
+        self.trailer
+            .get("Size")
+            .and_then(Object::as_integer)
+            .and_then(|size| u32::try_from(size).ok())
+    }
+
+    /// Whether this is the file's own table, read whole, under a `/Size` past every number it
+    /// states: Table 15's sentence kept, so that the entry says what the file defines.
+    pub(crate) fn size_is_past_what_is_stated(&self) -> bool {
+        !self.recovered_by_scan
+            && !self.chain_cut
+            && self.unread.is_empty()
+            && self.entries_lost == 0
+            && self.stated_size().is_some_and(|size| {
+                self.highest_stated_number()
+                    .is_none_or(|highest| highest < size)
+            })
+    }
+
+    /// Every number this file states, as `(first, one past the last)`, in no order and with
+    /// repeats: what is in use, what is free, what was declared and not read, and the highest of a
+    /// table this one replaced.
+    pub(crate) fn stated_spans(&self) -> Vec<(u32, u64)> {
+        let one = |number: u32| (number, u64::from(number).saturating_add(1));
+        let whole = self.whole();
+        let mut spans: Vec<(u32, u64)> = whole.entries.keys().copied().map(one).collect();
+        spans.extend(whole.free.runs.iter().map(|(&first, &end)| (first, end)));
+        spans.extend(
+            self.unread
+                .iter()
+                .map(|&(first, count)| (first, u64::from(first).saturating_add(u64::from(count)))),
+        );
+        spans.extend(self.stated_by_replaced.map(one));
+        spans.extend(self.stated_past_size.map(one));
+        spans
     }
 
     /// Carries the highest number `replaced` stated into this table, which replaces it.

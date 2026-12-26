@@ -3,7 +3,7 @@
 //!
 //! ISO 32000-2 §7.5.4 gives a subsection a header stating "the number of entries in the
 //! subsection", and the reader keeps fewer: a free entry names no object, and an entry that does
-//! not lex is declared and unread. [`pdf_syntax::XrefTable::next_object_number`] numbers past every
+//! not lex is declared and unread. [`pdf_syntax::XrefTable::past_every_stated_number`] numbers past every
 //! stated number and past Table 15's `/Size` (ADR 2362). This prints, for every document, the two
 //! rules the writers used before it — the larger of the highest kept number plus one and `/Size`
 //! for the four incremental writers, the highest kept number plus one for the archive conversion —
@@ -70,7 +70,7 @@ fn main() {
             .unwrap_or_default();
         let update_before = kept.saturating_add(1).max(size);
         let archive_before = kept.saturating_add(1);
-        let after = xref.next_object_number();
+        let after = xref.past_every_stated_number();
         let stated = xref.highest_stated_number().unwrap_or_default();
         let unread = (kept.saturating_add(1)..=stated)
             .filter(|number| xref.declared_and_unread(*number))

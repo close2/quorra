@@ -601,10 +601,36 @@ fn a_copy_that_would_lack_an_edit_is_refused_by_name_and_the_edits_stay_unsaved(
 /// copy (ADR 10326) and in an update (ADR 10328), and that is said.
 #[test]
 fn an_annotation_on_a_page_read_in_part_is_saved() {
-    let page = "<< /Type /Page /MediaBox [0 0 612 792] /Rotate 90 /Metadata (never closed ";
+    annotated_in_part("");
+}
+
+/// The same where the entries that could be read name the page's `/Annots` as an object of its own:
+/// the array is written there and the page is written too, as the report says (3350-C03).
+#[test]
+fn a_page_read_in_part_is_written_where_its_annotations_are_an_object_of_their_own() {
+    let saved = annotated_in_part("/Annots 4 0 R ");
+    let page = saved.get(pdf_syntax::ObjectId::new(3, 0));
+    let page = page.as_dict().expect("the page reads whole");
+    assert_eq!(page.get("Rotate").and_then(Object::as_integer), Some(90));
+    let array = page.get("Annots").and_then(Object::as_reference);
+    assert_eq!(array.map(|id| id.number), Some(4), "where it was");
+}
+
+/// Annotates a page whose dictionary stops part-way after `entries`, in a copy and in an update,
+/// and answers the update.
+fn annotated_in_part(entries: &str) -> Document {
+    let page = format!(
+        "<< /Type /Page /MediaBox [0 0 612 792] /Rotate 90 {entries}/Metadata (never closed "
+    );
+    let page = page.as_str();
     let catalog = "<< /Type /Catalog /Pages 2 0 R >>";
-    let mut viewer =
-        refused_with_an_edit_to(untabled(&[(1, catalog), (3, page)], 1), REBUILT, None);
+    // Object 4 stands before the page, whose open string runs to the end of the file.
+    let array = "[]";
+    let mut viewer = refused_with_an_edit_to(
+        untabled(&[(1, catalog), (4, array), (3, page)], 1),
+        REBUILT,
+        None,
+    );
     let (copy, said) = copied_and_said(&mut viewer);
     let copy = Document::open(copy.expect("a copy is written")).expect("it opens");
     assert_eq!(annotations(&copy), [b"FreeText"]);
@@ -615,19 +641,21 @@ fn an_annotation_on_a_page_read_in_part_is_saved() {
     for (number, object) in [
         (1, catalog),
         (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (4, array),
         (3, page),
     ] {
         offsets.push(file.len());
         writeln!(file, "{number} 0 obj\n{object}\nendobj").expect("a string takes it");
     }
     let table = file.len();
-    file.push_str("xref\n0 4\n0000000000 65535 f \n");
+    offsets.swap(2, 3);
+    file.push_str("xref\n0 5\n0000000000 65535 f \n");
     for offset in offsets {
         writeln!(file, "{offset:010} 00000 n ").expect("a string takes it");
     }
     writeln!(
         file,
-        "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF"
+        "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{table}\n%%EOF"
     )
     .expect("a string takes it");
     let source = Document::open(file.clone().into_bytes()).expect("it opens");
@@ -659,4 +687,118 @@ fn an_annotation_on_a_page_read_in_part_is_saved() {
             if notes.iter().any(|note| note.contains("part of")))),
         "{events:?}"
     );
+    saved
+}
+
+/// `objects` and no more: the file is cut before its table and trailer.
+fn cut_short(objects: &[(u32, &str)]) -> Vec<u8> {
+    let mut out = String::from("%PDF-1.7\n");
+    for (number, object) in objects {
+        writeln!(out, "{number} 0 obj\n{object}\nendobj").expect("a string takes it");
+    }
+    out.into_bytes()
+}
+
+/// ISO 32000-2 §7.3.10: a reference to an undefined object "shall be treated as a reference to the
+/// null object". A file cut short still names the objects it lost, and the first of them has the
+/// number after the last one kept; so what a person adds takes a number past every one named, and
+/// each lost object stays lost in the copy (3350-C01, ADR 10334).
+///
+/// Here the page's `/Annots`, a kid of the page tree and the catalog's `/AcroForm` are all object 4.
+#[test]
+fn what_is_added_to_a_file_cut_short_takes_no_number_the_file_still_names() {
+    let bytes = cut_short(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>"),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots 4 0 R >>",
+        ),
+    ]);
+    let mut viewer = refused_with_an_edit_to(bytes, REBUILT, None);
+    let copy = Document::open(copied(&mut viewer, CopyProtection::Carried)).expect("it opens");
+    // §12.5.2: `/Annots` is "an array of annotation dictionaries".
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+    let catalog = copy.catalog().expect("a catalog");
+    let pages = copy.get_key(&catalog, "Pages");
+    let kids = copy.get_key(pages.as_dict().expect("a page tree"), "Kids");
+    let kids: Vec<Object> = kids
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|kid| copy.resolve(kid))
+        .collect();
+    assert_eq!(kids.len(), 2);
+    assert_eq!(kids[1], Object::Null, "the lost kid is null: {kids:?}");
+    // Table 224: the form made for the text box's font is a form, with the required `/Fields`.
+    let form = copy.get_key(&catalog, "AcroForm");
+    let form = form.as_dict().expect("a form");
+    assert!(form.get("Fields").is_some(), "{form:?}");
+    assert!(form.get("Subtype").is_none(), "{form:?}");
+}
+
+/// The same with `/Contents`, whose lost part has the number the annotation's appearance would take:
+/// the page draws nothing its producer did not state (§7.7.3.3, Table 31).
+#[test]
+fn an_added_appearance_is_not_drawn_as_a_lost_part_of_the_page() {
+    let bytes = cut_short(&[
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (
+            3,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents [4 0 R 5 0 R 6 0 R \
+             7 0 R] >>",
+        ),
+        (4, "<< /Length 3 >>\nstream\nq Q\nendstream"),
+    ]);
+    let mut viewer = refused_with_an_edit_to(bytes, REBUILT, None);
+    let copy = Document::open(copied(&mut viewer, CopyProtection::Carried)).expect("it opens");
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+    let page = first_page(&copy);
+    let parts = copy.get_key(page.as_dict().expect("a page"), "Contents");
+    let parts: Vec<Object> = parts
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|part| copy.resolve(part))
+        .collect();
+    assert!(parts[0].as_stream().is_some());
+    assert_eq!(parts[1..], [Object::Null, Object::Null, Object::Null]);
+}
+
+/// ISO 32000-2 §12.8.2.3: a processor that modifies a file beyond the rights a usage rights
+/// signature grants "should remove that signature", so the save writes the permissions dictionary
+/// without its `/UR3`; and a file written whole states no `/Perms` at all (ADR 4236). The one is
+/// not an edit the other lost: the copy is written, with the annotation (3350-C02, ADR 10336).
+#[test]
+fn a_rebuilt_file_with_usage_rights_in_an_object_of_their_own_is_copied() {
+    let bytes = untabled(
+        &[
+            (
+                1,
+                "<< /Type /Catalog /Pages 2 0 R /Perms 6 0 R /AcroForm << /Fields [8 0 R] \
+                 /SigFlags 3 >> >>",
+            ),
+            (2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+            (3, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>"),
+            (6, "<< /UR3 7 0 R >>"),
+            (
+                7,
+                "<< /Type /Sig /Filter /Adobe.PPKLite /ByteRange [0 0 0 0] /Contents <00> \
+                 /Reference [<< /TransformMethod /UR3 /TransformParams << /Type /TransformParams \
+                 /V /2.2 /P true /Form [/FillIn] >> >>] >>",
+            ),
+            (8, "<< /FT /Sig /T (signed) /V 9 0 R >>"),
+            (
+                9,
+                "<< /Type /Sig /Filter /Adobe.PPKLite /ByteRange [0 0 0 0] /Contents <00> >>",
+            ),
+        ],
+        1,
+    );
+    let mut viewer = refused_with_an_edit_to(bytes, REBUILT, None);
+    let copy = Document::open(copied(&mut viewer, CopyProtection::Carried)).expect("it opens");
+    assert_eq!(annotations(&copy), [b"FreeText"]);
+    let catalog = copy.catalog().expect("a catalog");
+    assert_eq!(copy.get_key(&catalog, "Perms"), Object::Null);
 }

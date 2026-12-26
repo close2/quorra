@@ -133,7 +133,7 @@ pub fn extended(document: &Document, supplied: &Supplied<'_>) -> Result<Extended
         supplied.ocsp_responses,
     ];
 
-    let mut next = document.xref().next_object_number();
+    let mut next = document.next_object_number();
     let mut fresh = || {
         let id = ObjectId {
             number: next,

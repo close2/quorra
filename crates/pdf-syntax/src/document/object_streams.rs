@@ -657,6 +657,17 @@ impl Document {
         members
     }
 
+    /// Object stream `number` decoded and not kept, for a reader of its bytes alone; `None` where it
+    /// does not decode.
+    pub(super) fn object_stream_data(&self, number: u32) -> Option<Arc<[u8]>> {
+        // not a repair: `decoded_object_stream` has recorded why there is none.
+        self.in_one_reading(number, |document, number| {
+            Some(document.decoded_object_stream(number)?.ok())
+        })?
+        .0
+        .map(|stream| stream.data.data)
+    }
+
     /// Enters §7.5.7's compressed objects into a table that was rebuilt by scanning.
     ///
     /// # Why a rebuilt table needs this and a read one does not

@@ -380,6 +380,11 @@ pub fn tree_root(mut entries: Vec<(Vec<u8>, Object)>) -> Object {
 /// Read once by a writer that is about to replace the tree, which is why the unresolved entries
 /// are kept: [`point_holder_at_tree`] needs to know *which object* held the tree in order to
 /// rewrite the nearest indirect one and say as little as possible twice.
+///
+/// A reference to anything but a dictionary is no place to write into: §7.3.10 makes one to an
+/// undefined object null, and defining that object would give a meaning to every other reference
+/// the file has to it. So such an entry reads as absent here, and the writer states its own
+/// (ADR 10335).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
     /// The catalog's `/Names` entry, unresolved.
@@ -411,14 +416,16 @@ impl Tree {
             Object::Reference(id) => current(*id),
             other => other.clone(),
         };
-        let names_entry = catalog.get("Names").cloned();
+        let is_a_place = |entry: &Object| !matches!(entry, Object::Reference(id) if current(*id).as_dict().is_none());
+        let names_entry = catalog.get("Names").cloned().filter(is_a_place);
         let names_dict = names_entry
             .as_ref()
             .map(resolve)
             .and_then(|object| object.as_dict().cloned());
         let tree_entry = names_dict
             .as_ref()
-            .and_then(|names| names.get("EmbeddedFiles").cloned());
+            .and_then(|names| names.get("EmbeddedFiles").cloned())
+            .filter(is_a_place);
         let (entries, cut) = tree_entry
             .as_ref()
             .map(resolve)

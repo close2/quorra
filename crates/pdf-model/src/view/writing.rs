@@ -22,6 +22,7 @@ use crate::inheritance::Ancestors;
 mod found_pages;
 mod shipped_faces;
 pub(super) mod template_widgets;
+mod unheld;
 
 /// What one of the writers under [`ViewState::save_with`] answered.
 struct File {
@@ -124,17 +125,19 @@ impl ViewState {
     ///
     /// # Errors
     ///
-    /// [`pdf_syntax::write::UpdateError`], which names every document this refuses: one whose
+    /// [`SaveError::Update`], which names every document this refuses: one whose
     /// cross-reference table was rebuilt by scanning, one whose own encryption cannot be applied
     /// to what is written, and one whose trailer is missing what §7.5.5 requires. An *encrypted*
     /// document is no longer among them: §7.6.2's ciphers run on the way out, so the `/V` this
-    /// writes reaches the file in the form the document's own key expects.
-    pub fn save(&self, document: &Document) -> Result<Written, pdf_syntax::write::UpdateError> {
+    /// writes reaches the file in the form the document's own key expects. And
+    /// [`SaveError::Unheld`], where a mark of this state's would not be in the file.
+    pub fn save(&self, document: &Document) -> Result<Written, SaveError> {
         let standing = self.document_with_supplement(document);
         let document = standing.as_ref().unwrap_or(document);
         self.write_edits(document, |replacements, freed| {
             pdf_syntax::write::incremental_update_freeing(document, replacements, freed)
                 .map(File::whole)
+                .map_err(SaveError::Update)
         })
     }
 
@@ -161,7 +164,7 @@ impl ViewState {
         let standing = self.document_with_supplement(document);
         let document = standing.as_ref().unwrap_or(document);
         match saving {
-            Saving::Incremental => self.save(document).map_err(SaveError::Update),
+            Saving::Incremental => self.save(document),
             Saving::Section => self.write_edits(document, |replacements, freed| {
                 pdf_syntax::write::update_section(document, replacements, freed, &Dictionary::new())
                     .map(|update| File {
@@ -276,11 +279,11 @@ impl ViewState {
 
     /// Everything a person changed, gathered into one set of replacements and freed objects and
     /// handed to `write`.
-    fn write_edits<E>(
+    fn write_edits(
         &self,
         document: &Document,
-        write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, E>,
-    ) -> Result<Written, E> {
+        write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, SaveError>,
+    ) -> Result<Written, SaveError> {
         let mut update = Update::beside(self.next_number(document), self.modified);
         let mut withheld = Vec::new();
         let (mut freed, still_reached) = self.write_filings(document, &mut update);
@@ -378,6 +381,11 @@ impl ViewState {
             .collect();
         let accessibility = Self::settle_claim(document, &mut update);
         let file = write(&update.replacements, &freed)?;
+        // After the writer's own refusals, one of which has a copy to offer in its place.
+        let what = self.unheld(document, &update);
+        if !what.is_empty() {
+            return Err(SaveError::Unheld { what });
+        }
         withheld.sort_unstable();
         withheld.dedup();
         unconstructed.sort_unstable();
@@ -1246,7 +1254,12 @@ impl ViewState {
                     update.put(*id, Object::Dictionary(dict));
                     continue;
                 }
-                _ => update.allocate(),
+                // The number held for it, which the marks on it name (ADR 10337); one with none
+                // has no mark.
+                _ => match self.pages.id_of(offset) {
+                    Some(id) => id,
+                    None => update.allocate(),
+                },
             };
             placed.push(id);
             entries.push((id, index, offset, dict));
@@ -1271,12 +1284,14 @@ impl ViewState {
             let served = self.pages.served.get(offset).map_or(&[][..], Vec::as_slice);
             let carried = template_widgets::Placed { id, index, served };
             left_out.extend(template_widgets::carry_annotations(
+                self,
                 document,
                 update,
                 &carried,
                 (&mut dict, &mut form),
                 withheld,
             ));
+            self.list_additions(document, update, id, (&mut dict, &form));
             let page = promote_streams(update, Object::Dictionary(dict));
             update.put(id, page);
         }
@@ -1346,8 +1361,15 @@ impl ViewState {
                 unappeared.push(added.id);
             }
             update.put(added.id, Object::Dictionary(dict));
+            // A page made of a template is written after this, and lists its additions then
+            // ([`Self::list_additions`]).
+            if self.pages.makes(added.page) {
+                continue;
+            }
 
-            let read = update.current(document, added.page).or_else(|| {
+            let whole = update.current(document, added.page);
+            let was_in_part = whole.is_none();
+            let read = whole.or_else(|| {
                 let shown = self.page_named(document, added.page)?;
                 in_part.extend(self.pages_of(document).index_of(added.page));
                 Some(shown.dict)
@@ -1359,29 +1381,68 @@ impl ViewState {
             // to an array object, and both are ordinary — so an inline array is rewritten in the
             // page and a referenced one is rewritten *where it is*. Inlining a referenced array
             // would leave the original object in the file saying something else, which §7.5.6's
-            // "most recent copy" rule would then have to arbitrate for no reason.
-            match page.get("Annots").cloned() {
-                Some(Object::Reference(id)) => {
-                    let mut entries = match update.current_object(document, id) {
-                        Object::Array(entries) => entries.to_vec(),
-                        _ => Vec::new(),
-                    };
-                    entries.push(Object::Reference(added.id));
-                    update.put(id, Object::Array(entries.into()));
-                }
-                other => {
-                    let mut entries = match other {
-                        Some(Object::Array(entries)) => entries.to_vec(),
-                        _ => Vec::new(),
-                    };
-                    entries.push(Object::Reference(added.id));
-                    page.insert(Name::new(&b"Annots"[..]), Object::Array(entries.into()));
-                    update.put(added.page, Object::Dictionary(page));
-                }
+            // "most recent copy" rule would then have to arbitrate for no reason. A reference to
+            // anything but an array names no array to add to, and what it does name is not
+            // written over: the page states its own (ADR 10335).
+            let held = match page.get("Annots").cloned() {
+                Some(Object::Reference(id)) => match update.current_object(document, id) {
+                    Object::Array(entries) => Some((Some(id), entries.to_vec())),
+                    _ => None,
+                },
+                Some(Object::Array(entries)) => Some((None, entries.to_vec())),
+                _ => None,
+            };
+            let (at, mut entries) = held.unwrap_or_default();
+            entries.push(Object::Reference(added.id));
+            if let Some(id) = at {
+                update.put(id, Object::Array(entries.into()));
+            } else {
+                page.insert(Name::new(&b"Annots"[..]), Object::Array(entries.into()));
+            }
+            if at.is_none() || was_in_part {
+                update.put(added.page, Object::Dictionary(page));
             }
         }
         self.file_additions(document, update);
         (unappeared, in_part)
+    }
+
+    /// Lists every annotation added to `page`, one made of a template, in the dictionary the save
+    /// writes for it, after the copies of the template's own: [`Self::write_additions`]' order, on a
+    /// page that has no object until this save (ADR 10337).
+    ///
+    /// One that answers an annotation of the template answers its copy here, Table 172 having this
+    /// of `/IRT`: "Both annotations shall be on the same page of the document".
+    fn list_additions(
+        &self,
+        document: &Document,
+        update: &mut Update,
+        page: ObjectId,
+        (dict, form): (&mut Dictionary, &template_widgets::Carried),
+    ) {
+        let added: Vec<ObjectId> = self.added_on(Some(page)).map(|added| added.id).collect();
+        if added.is_empty() {
+            return;
+        }
+        for id in &added {
+            if let Some(mut answer) = update.current(document, *id)
+                && let Some(copy) = answer
+                    .get("IRT")
+                    .and_then(Object::as_reference)
+                    .and_then(|answered| form.latest_copy(answered))
+            {
+                super::comments::answer(&mut answer, copy);
+                update.put(*id, Object::Dictionary(answer));
+            }
+        }
+        // The copies' array is the page's own, and direct (`template_widgets::carry_annotations`);
+        // a page that had none to copy states nothing here that is an array.
+        let mut entries = match dict.get("Annots") {
+            Some(Object::Array(entries)) => entries.to_vec(),
+            _ => Vec::new(),
+        };
+        entries.extend(added.into_iter().map(Object::Reference));
+        dict.insert(Name::new(&b"Annots"[..]), Object::Array(entries.into()));
     }
 
     /// What the save states of an annotation added this session: its dictionary, and the entries that
@@ -1983,10 +2044,7 @@ impl Update {
         if !is_a_catalog(&catalog) {
             return;
         }
-        let held = |update: &Self, entry: Option<&Object>| match entry {
-            Some(Object::Reference(id)) => (Some(*id), update.current(document, *id)),
-            other => (None, other.and_then(Object::as_dict).cloned()),
-        };
+        let held = |update: &Self, entry: Option<&Object>| update.held(document, entry);
         let (form_id, form) = held(self, catalog.get("AcroForm"));
         let mut form = form.unwrap_or_else(|| {
             let mut form = Dictionary::default();
@@ -2106,6 +2164,26 @@ impl Update {
             .get(&id)
             .cloned()
             .unwrap_or_else(|| document.get(id))
+    }
+
+    /// The dictionary `entry` leads to, and the object it is where it is one of its own.
+    ///
+    /// The object is named only where it holds a dictionary, because it is where a writer puts the
+    /// dictionary back. A reference to an undefined object is §7.3.10's null, and defining that
+    /// object would give a meaning to every other reference the file has to it; so the writer
+    /// states the dictionary where the reference was (ADR 10335).
+    pub(super) fn held(
+        &self,
+        document: &Document,
+        entry: Option<&Object>,
+    ) -> (Option<ObjectId>, Option<Dictionary>) {
+        match entry {
+            Some(Object::Reference(id)) => {
+                let dict = self.current(document, *id);
+                (dict.is_some().then_some(*id), dict)
+            }
+            other => (None, other.and_then(Object::as_dict).cloned()),
+        }
     }
 
     /// What this object says now: the update's own copy if it has one, else the file's.

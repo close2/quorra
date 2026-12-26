@@ -350,7 +350,7 @@ impl Numbering {
     fn of(document: &Document, asked: Asked) -> Option<Edits> {
         let mut walk = Self {
             asked,
-            next: document.xref().next_object_number(),
+            next: document.next_object_number_searched(),
             placed: BTreeMap::new(),
             resources: BTreeMap::new(),
             spent: false,

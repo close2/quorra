@@ -252,12 +252,16 @@ impl ViewState {
             ));
             return None;
         }
-        let Some((page_id, page)) = pages
-            .get(ordinal)
-            .and_then(|page| page.id.map(|id| (id, page)))
-        else {
+        let Some(page) = pages.get(ordinal) else {
             outcome.refused.push(format!(
                 "an FDF annotation names page {ordinal}, which this document has not got"
+            ));
+            return None;
+        };
+        let Some(page_id) = page.id else {
+            outcome.refused.push(format!(
+                "an FDF annotation names page {ordinal}, which is no object a save can write \
+                 (ISO 32000-2 §7.7.3.2), so an annotation on it would be lost"
             ));
             return None;
         };

@@ -4722,8 +4722,8 @@ fn asked<T>(wanted: bool, prepare: impl FnOnce() -> Result<T, Because>) -> Resul
 
 /// Object numbers nothing in the source resolves to, for the objects a conversion adds.
 ///
-/// From [`pdf_syntax::XrefTable::next_object_number`] — past every number a cross-reference
-/// section states and past Table 15's `/Size` (ADR 2362) — and then checked one at a time:
+/// From [`Document::next_object_number_searched`] — past every number the file states or names
+/// (ADRs 2362, 10334) — and then checked one at a time:
 /// **the objects a conversion adds are built in the source's numbering** like every other object
 /// this verb rewrites, so a number that collided with a source object would silently replace it.
 pub(super) struct Spare {
@@ -4735,7 +4735,7 @@ impl Spare {
     /// Begins where every writer in this tree numbers its first new object.
     pub(super) fn of(document: &Document) -> Self {
         Self {
-            next: document.xref().next_object_number(),
+            next: document.next_object_number_searched(),
         }
     }
 

@@ -82,7 +82,7 @@ fn redrawn(document: &Document, used: &SelectedFont) -> Result<(Written, bool), 
         return Err(why);
     }
     let mut spare = Spare {
-        next: document.xref().next_object_number(),
+        next: document.next_object_number_searched(),
     };
     let written = written(
         document,

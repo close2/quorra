@@ -66,6 +66,10 @@ impl ViewState {
         }
         let named = crate::named_page::NamedPages::read(document);
         let tree = crate::page::Pages::new(document);
+        // A document whose pages were found by searching is saved as a copy with a tree over them
+        // (ADR 10326), which has a place for one more.
+        let placeable =
+            tree.found_by_scanning().is_some() || super::writing::takes_a_page(document, &tree);
         let mut weights: BTreeMap<ObjectId, WrittenAgain> = BTreeMap::new();
         let mut layers = Layers::default();
         let mut appearances = NamedPageAppearances::default();
@@ -148,7 +152,10 @@ impl ViewState {
             };
             match added {
                 Some(added) => {
-                    self.pages.add(added, served);
+                    // A mark on the page names it by its object, so it has the number it is to be
+                    // written under from now on (ADR 10337).
+                    let id = placeable.then(|| self.allocate(document));
+                    self.pages.add(added, served, id, self.allocated);
                     outcome.pages = outcome.pages.saturating_add(1);
                 }
                 None if serving.len() > 1 => outcome.refused.push(format!(
@@ -390,7 +397,12 @@ impl ViewState {
                     brought.name
                 ));
             }
-            self.pages.add(AppendedPage::Named(placed.id), Vec::new());
+            self.pages.add(
+                AppendedPage::Named(placed.id),
+                Vec::new(),
+                Some(placed.id),
+                self.allocated,
+            );
             outcome.pages = outcome.pages.saturating_add(1);
             brought.copies = placed.copies;
             arrived.push(brought);

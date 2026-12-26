@@ -875,9 +875,10 @@ impl Page {
 pub(crate) struct AddedPage {
     /// What it is made of.
     pub(crate) page: crate::view::AppendedPage,
-    /// Whether the object it names is itself the page added, as one a second file brought is, and
-    /// not a template of this document that the page is a copy of.
-    pub(crate) itself: bool,
+    /// The object the page is, or is written as: the page a second file brought, or the number
+    /// held for a page made of a template of this document (ADR 10337). `None` for one no save can
+    /// put in the page tree.
+    pub(crate) id: Option<ObjectId>,
 }
 
 /// The pages of a document, resolved on demand.
@@ -1205,13 +1206,6 @@ impl Pages<'_> {
         (!self.scanned.is_empty()).then_some(self.scanned.len())
     }
 
-    /// The first object number past every page found by scanning, and nought where none was.
-    pub(crate) fn past_the_pages_found(&self) -> u32 {
-        self.scanned
-            .last()
-            .map_or(0, |found| found.id.number.saturating_add(1))
-    }
-
     /// Returns the page at a zero-based index.
     #[must_use]
     pub fn get(&self, index: usize) -> Option<Page> {
@@ -1232,17 +1226,16 @@ impl Pages<'_> {
     fn added_page(&self, offset: usize) -> Option<Page> {
         let added = self.added.get(offset)?;
         let mut page = match &added.page {
-            crate::view::AppendedPage::Named(id) => {
-                let mut dict = self.document.get(*id).as_dict()?.clone();
+            crate::view::AppendedPage::Named(of) => {
+                let mut dict = self.document.get(*of).as_dict()?.clone();
                 for (key, value) in crate::page_tree_edit::inheritance(self.document, &dict).taken {
                     dict.insert(pdf_syntax::Name::new(key.as_bytes()), value);
                 }
-                let mut page = self.detached(&dict);
-                page.id = added.itself.then_some(*id);
-                page
+                self.detached(&dict)
             }
             crate::view::AppendedPage::Carried(dict) => self.detached(dict),
         };
+        page.id = added.id;
         page.appended = Some(offset);
         Some(page)
     }
@@ -1252,12 +1245,7 @@ impl Pages<'_> {
         self.added
             .iter()
             .enumerate()
-            .filter_map(|(offset, added)| match added.page {
-                crate::view::AppendedPage::Named(id) if added.itself => {
-                    Some((id, self.count.saturating_add(offset)))
-                }
-                _ => None,
-            })
+            .filter_map(|(offset, added)| Some((added.id?, self.count.saturating_add(offset))))
     }
 
     /// [`Self::get`] for a page of the file.

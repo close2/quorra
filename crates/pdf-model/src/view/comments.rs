@@ -308,16 +308,21 @@ impl ViewState {
     /// Table 166's `/P` is optional and a file's own may be wrong, so the array that *displays* the
     /// annotation is what decides its page. A walk, which a person's reply can afford and the
     /// launch path never pays.
+    ///
+    /// A page made of a template of this document holds none by it: what it lists are the
+    /// template's own annotations, of which the save writes copies, so a change logged against one
+    /// would be written onto the template (ADR 10337).
     fn page_holding(&self, document: &Document, annotation: ObjectId) -> Option<ObjectId> {
         let pages = self.pages_of(document);
         (0..pages.len()).find_map(|index| {
             let page = pages.get(index)?;
+            let id = page.id.filter(|id| !self.pages.makes(*id))?;
             let annots = crate::annotation::page_annots(document, &page.dict);
             annots
                 .as_array()?
                 .iter()
                 .any(|entry| entry.as_reference() == Some(annotation))
-                .then_some(page.id?)
+                .then_some(id)
         })
     }
 
@@ -423,8 +428,11 @@ fn rect_object(rect: [f32; 4]) -> Object {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum RearrangeRefusal {
     /// The object is no annotation any page of this document, as this viewing session shows it,
-    /// holds — never one, or one already deleted.
-    #[error("the annotation is on no page of this document as it now stands")]
+    /// holds — never one, or one already deleted — or one a page made of a template shows, which is
+    /// the template's.
+    #[error(
+        "the annotation is on no page of this document as it now stands, or is a template's own"
+    )]
     NotOnAPage,
     /// A popup annotation is asked to go on its own. Table 186's `/Parent` makes it the window of
     /// another annotation, whose Table 172 `/Popup` would then name a deleted object; deleting the

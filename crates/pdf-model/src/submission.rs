@@ -186,7 +186,7 @@ pub enum Refusal {
     #[error(
         "SubmitForm: Table 240 bit 9 asks for the whole document, which cannot be written: {0}"
     )]
-    Unsavable(#[from] pdf_syntax::write::UpdateError),
+    Unsavable(#[from] crate::view::SaveError),
     /// §12.7.5.3's multipart body has no delimiter its own parts do not contain.
     ///
     /// HTML 4.01 section 17.13.4.2 requires that "\[p]art boundaries should not occur in any of

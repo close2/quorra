@@ -1075,6 +1075,7 @@ pub fn fresh_copy(
     // the removal.
     let unsigning = Unsigning::of_edited(document, &edits);
     let unsigned = unsigning.unsigned_objects(document, root, &edits);
+    let detached = unsigning.detached(document, root, &edits);
     edits.extend(unsigned);
 
     let mut assembly = Assembly::new(vec![document]);
@@ -1107,10 +1108,13 @@ pub fn fresh_copy(
         }
         _ => {}
     }
-    // A freed object, and one replaced by null, is written by no one.
-    let written = replacements
-        .keys()
-        .filter(|id| edits.get(*id) != Some(&Object::Null) && document.get(**id) != Object::Null);
+    // A freed object, and one replaced by null, is written by no one, and what the unsigning
+    // detached is left out on purpose.
+    let written = replacements.keys().filter(|id| {
+        edits.get(*id) != Some(&Object::Null)
+            && document.get(**id) != Object::Null
+            && !detached.contains(id)
+    });
     nothing_left_out(&assembly, written.chain(held))?;
     place_edits(&mut assembly, &edits)?;
 
@@ -1360,10 +1364,10 @@ enum State {
 /// file", and a file can state less than that while its sections state more (review 2363 W01).
 /// The trailer's number alone would then hand the update's cross-reference stream the number of
 /// an object in use, and the newest section would name the stream where the object was; so the
-/// number comes from [`crate::xref::XrefTable::next_object_number`], which every other writer
-/// of a new number in this tree asks (ADR 2362, ADR 4020).
+/// number comes from [`crate::xref::XrefTable::past_every_stated_number`] (ADR 2362, ADR 4020).
+/// What the file only names is not defined in it, and does not raise the entry.
 fn size_of_document(document: &crate::Document) -> u64 {
-    u64::from(document.xref().next_object_number())
+    u64::from(document.xref().past_every_stated_number())
 }
 
 /// What both forms of section are written from.
@@ -1444,8 +1448,10 @@ fn cross_reference_stream(
     additions: &Dictionary,
 ) -> Result<(), UpdateError> {
     // The stream is itself an object, and its own entry has to be in it — so it takes the next
-    // number after everything else, and its offset is where it is about to be written.
-    let stream_number = u32::try_from(section.size).unwrap_or(u32::MAX);
+    // number after everything else and after every number the file names (§7.3.10, ADR 10334), and
+    // its offset is where it is about to be written.
+    let highest = section.entries.last().map_or(0, |entry| entry.number);
+    let stream_number = document.next_object_number().max(highest.saturating_add(1));
     let at = out.at(section.origin);
 
     let mut entries = section.entries.to_vec();
@@ -1470,7 +1476,9 @@ fn cross_reference_stream(
     );
     dict.insert(
         Name::new(&b"Size"[..]),
-        Object::Integer(as_integer(u64::from(stream_number).saturating_add(1))),
+        Object::Integer(as_integer(
+            u64::from(stream_number).saturating_add(1).max(section.size),
+        )),
     );
     dict.insert(
         Name::new(&b"W"[..]),

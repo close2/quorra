@@ -5213,7 +5213,7 @@ fn cut_traces(
         (root, catalog),
         (&items, &placements),
         &gone_set,
-        (&keyed_copies, document.xref().next_object_number()),
+        (&keyed_copies, document.next_object_number_searched()),
     )?;
     kept.descriptions.extend(elements.kept.descriptions);
     kept.files.extend(elements.kept.files);

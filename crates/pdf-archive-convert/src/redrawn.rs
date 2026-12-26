@@ -494,7 +494,7 @@ fn draw_each<'a>(
     declined: &mut Vec<(String, &'static str)>,
 ) {
     let mut spare = Spare {
-        next: document.xref().next_object_number(),
+        next: document.next_object_number_searched(),
     };
     let mut names = SubsetNames::default();
     let mut room = MOST_PROGRAM_BYTES;

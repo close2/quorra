@@ -1388,3 +1388,38 @@ fn a_name_a_type_3_glyph_looks_up_and_no_page_defines_is_defined_empty_in_the_fo
 
 #[path = "pattern_resource_audit.rs"]
 mod pattern_resource_audit;
+
+/// ISO 32000-2 §7.3.10 makes a reference to an undefined object one to the null object, and the
+/// conversion adds objects of its own: here the output intent and its profile. The page names
+/// object 6, which the file lost and which is the number after its last object; it names nothing
+/// in the archive either, whether the file's table still stands or was cut off (3350-C05).
+#[test]
+fn a_lost_object_s_reference_names_no_object_the_conversion_adds() {
+    let target = Target::Two(Level::B);
+    let whole = page_of(
+        target,
+        "/XObject << /Lost 6 0 R >>",
+        "0 0 1 rg 10 10 50 50 re f",
+    )
+    .build();
+    let table = whole
+        .windows(5)
+        .rposition(|window| window == b"xref\n")
+        .expect("a table");
+    for source in [whole.clone(), whole[..table].to_vec()] {
+        let read = Document::open(source.clone()).expect("the source opens");
+        assert_eq!(read.xref().past_every_stated_number(), 6);
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", super::conversion(&report).render()));
+        let (document, page) = first_page(&output);
+        let catalog = document.catalog().expect("a catalog");
+        assert!(catalog.get("OutputIntents").is_some(), "one is added");
+        let resources = document.get_key(&page, "Resources");
+        let forms = document.get_key(resources.as_dict().expect("resources"), "XObject");
+        // Absent, or null: §7.3.7 makes the two the same.
+        let lost = forms
+            .as_dict()
+            .map_or(Object::Null, |forms| document.get_key(forms, "Lost"));
+        assert_eq!(lost, Object::Null);
+    }
+}

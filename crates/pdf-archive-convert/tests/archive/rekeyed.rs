@@ -231,7 +231,7 @@ fn an_identity_font_is_given_the_glyphs_its_to_unicode_values_select_at_its_own_
 /// `/BaseFont` of the dictionary that refers to it.
 fn fonts_and_their_descriptors(held: &Document) -> Vec<(Vec<u8>, bool)> {
     let mut named = Vec::new();
-    for number in 1..held.xref().next_object_number() {
+    for number in 1..held.xref().past_every_stated_number() {
         let object = held.get(pdf_syntax::object::ObjectId::new(number, 0));
         let Some(font) = object.as_dict() else {
             continue;

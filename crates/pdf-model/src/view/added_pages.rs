@@ -30,13 +30,22 @@ pub(super) struct Pages {
     /// (ADR 6157): empty for a page of a second file, whose widgets are objects of this document
     /// already (ADR 10082).
     pub(super) served: Vec<Vec<ServedTemplate>>,
+    /// The object each page of [`Self::appended`] is written as, in the same order: a page of a
+    /// second file's own, and for a page made of a template of this document the number held for
+    /// it, so that a mark put on it has a page to name (ADR 10337). `None` where the page tree has
+    /// no place for another page, so that no save writes this one.
+    pub(super) ids: Vec<Option<ObjectId>>,
+    /// [`ViewState::allocated`] once the last of [`Self::ids`] was held: where the count starts
+    /// again, since these numbers are taken while the pages are.
+    pub(super) numbered: u32,
     /// The objects the pages of a second file brought: the pages, their annotations, their fields
     /// and this document's form with those fields in it (ADR 10082).
     pub(super) supplement: Option<Arc<Supplement>>,
 }
 
 /// By what they hold, a supplement first by its address: the question is asked after every command
-/// ([`ViewState::unsaved`]), and an unmoved supplement is the same allocation.
+/// ([`ViewState::unsaved`]), and an unmoved supplement is the same allocation. The numbers held say
+/// nothing of what a page is, and are not compared.
 impl PartialEq for Pages {
     fn eq(&self, other: &Self) -> bool {
         self.appended == other.appended
@@ -75,11 +84,25 @@ impl PartialEq for AddedPages {
 impl Pages {
     /// The pages of `document` and these after them ([`ViewState::pages_of`]).
     pub(super) fn after<'d>(&self, document: &'d Document) -> crate::page::Pages<'d> {
-        let added = self.appended.iter().map(|page| AddedPage {
-            itself: matches!(page, AppendedPage::Named(id) if self.supplies(*id)),
-            page: page.clone(),
-        });
+        let added = self
+            .appended
+            .iter()
+            .zip(&self.ids)
+            .map(|(page, id)| AddedPage {
+                page: page.clone(),
+                id: *id,
+            });
         crate::page::Pages::with_added(document, added.collect())
+    }
+
+    /// The object appended page `offset` is written as.
+    pub(super) fn id_of(&self, offset: usize) -> Option<ObjectId> {
+        self.ids.get(offset).copied().flatten()
+    }
+
+    /// Whether `id` is the number held for a page made of a template of this document.
+    pub(super) fn makes(&self, id: ObjectId) -> bool {
+        self.ids.contains(&Some(id)) && !self.supplies(id)
     }
 
     /// Whether `id` is an object a second file brought.
@@ -91,10 +114,19 @@ impl Pages {
 }
 
 impl AddedPages {
-    /// Adds one page, made of `served`.
-    pub(super) fn add(&mut self, page: AppendedPage, served: Vec<ServedTemplate>) {
+    /// Adds one page, made of `served` and written as `id`, with the count of numbers handed out
+    /// at `numbered`.
+    pub(super) fn add(
+        &mut self,
+        page: AppendedPage,
+        served: Vec<ServedTemplate>,
+        id: Option<ObjectId>,
+        numbered: u32,
+    ) {
         self.held.appended.push(page);
         self.held.served.push(served);
+        self.held.ids.push(id);
+        self.held.numbered = numbered;
         self.moved = true;
     }
 
@@ -126,9 +158,11 @@ impl ViewState {
     }
 
     /// Puts `pages` in place of the pages added, and forgets what a script was last told of where
-    /// each page is.
+    /// each page is. The numbers held for them are taken again, and free where there are none.
     pub(super) fn put_pages(&mut self, pages: &Pages) {
         self.pages.put(pages);
+        self.release_numbers_if_nothing_is_held();
+        self.allocated = self.allocated.max(self.pages.numbered);
         self.scripting.forget_pages();
     }
 
@@ -160,7 +194,8 @@ impl ViewState {
         self.pages.after(document)
     }
 
-    /// The page object `id` names, whether the page tree holds it or a second file brought it.
+    /// The page object `id` names, whether the page tree holds it, a second file brought it, or it
+    /// is the number held for a page made of a template.
     ///
     /// A template of this document is not the page it was added as, so its own identity names
     /// none of the pages added.

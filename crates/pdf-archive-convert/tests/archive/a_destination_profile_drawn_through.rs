@@ -311,7 +311,7 @@ fn a_file_of_a_document_without_a_date_is_dated_by_the_file_system() {
             by_the_file_system
         );
         let archive = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
-        let dates: Vec<pdf_syntax::Date> = (1..archive.xref().next_object_number())
+        let dates: Vec<pdf_syntax::Date> = (1..archive.xref().past_every_stated_number())
             .filter_map(|number| {
                 let object = archive.get(ObjectId::new(number, 0));
                 let params = archive.get_key(&object.as_stream()?.dict, "Params");

@@ -255,3 +255,35 @@ fn a_trailer_only_update_is_written_where_the_section_is_a_stream() {
     );
     assert_eq!(reopened.get(FONT), document.get(FONT));
 }
+
+/// ISO 32000-2 §7.3.10: a reference to an undefined object is one to the null object. The section
+/// an update appends as §7.5.8's stream is an object the file did not have, so it takes no number
+/// the file names either (ADR 10334).
+#[test]
+fn an_update_s_own_stream_is_not_what_a_lost_object_s_reference_names() {
+    let mut source = stream_understating();
+    respelled(&mut source, b"/Size 8 /Index", b"/Size 10/Index");
+    respelled(&mut source, b"<< /Spare 6 >>", b"<< /S 10 0 R>>");
+    let document = Document::open(source).unwrap();
+    assert!(!document.was_recovered(), "its own section is read");
+    assert_eq!(document.get(TENTH), Object::Null);
+    let updated = incremental_update(&document, &object_five_marked()).unwrap();
+    let number = newest_section_object_number(&updated);
+    assert_eq!(number, 11);
+    let updated = Document::open(updated).unwrap();
+    assert_eq!(updated.get(TENTH), Object::Null, "it is lost still");
+}
+
+const TENTH: ObjectId = ObjectId {
+    number: 10,
+    generation: 0,
+};
+
+/// Writes `new` over the one `old` in `file`: they are of one length, so every offset stands.
+fn respelled<const LENGTH: usize>(file: &mut [u8], old: &[u8; LENGTH], new: &[u8; LENGTH]) {
+    let at = file
+        .windows(LENGTH)
+        .position(|window| window == old)
+        .unwrap();
+    file[at..at.saturating_add(LENGTH)].copy_from_slice(new);
+}

@@ -587,7 +587,7 @@ fn attach(
     // Table 32's key is a text string; §7.9.6 compares keys "on a simple byte-by-byte basis".
     let key = pdf_syntax::text_string::encode_text_string(attaching.name);
 
-    let mut next = document.xref().next_object_number();
+    let mut next = document.next_object_number_searched();
     let stream_id = take(&mut next);
     let specification_id = take(&mut next);
 
@@ -776,7 +776,7 @@ fn remove(
 
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let tree_id = ObjectId {
-        number: document.xref().next_object_number(),
+        number: document.next_object_number_searched(),
         generation: 0,
     };
     replacements.insert(tree_id, filing::tree_root(entries));
