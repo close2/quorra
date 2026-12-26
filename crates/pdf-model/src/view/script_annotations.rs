@@ -395,11 +395,9 @@ impl ViewState {
 /// Every scripted annotation of every page, in page order, and how many past
 /// [`MAX_ANNOTATIONS`] were left out.
 fn read_annotations(document: &Document, pages: &BTreeMap<ObjectId, usize>) -> (Vec<Read>, usize) {
-    let mut ordered: Vec<(usize, ObjectId)> = pages.iter().map(|(id, page)| (*page, *id)).collect();
-    ordered.sort_unstable();
     let mut read = Vec::new();
     let mut left_out = 0_usize;
-    for (index, page) in ordered {
+    for (index, page) in crate::page::once_each(document, pages) {
         let page_dict = document.value_of(page);
         let Some(page_dict) = page_dict.as_dict() else {
             continue;
@@ -562,4 +560,29 @@ pub(super) fn moment(text: &str) -> Option<i64> {
             .saturating_add(i64::from(date.second))
             .saturating_mul(1000)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use pdf_syntax::Document;
+
+    /// A page `/Kids` names through a chain of references is held under two objects by
+    /// `Pages::indices`, and a script's `getAnnots` still answers each of its annotations once.
+    #[test]
+    fn a_page_two_objects_name_has_its_annotations_told_once() {
+        let document = Document::open(
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+              2 0 obj\n<< /Type /Pages /Kids [5 0 R] /Count 1 >>\nendobj\n\
+              3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Annots [4 0 R] >>\n\
+              endobj\n4 0 obj\n<< /Type /Annot /Subtype /Text /Rect [1 1 9 9] >>\nendobj\n\
+              5 0 obj\n3 0 R\nendobj\n\
+              trailer\n<< /Size 6 /Root 1 0 R >>\n%%EOF\n"
+                .to_vec(),
+        )
+        .expect("it opens");
+        let pages = crate::page::Pages::new(&document).indices();
+        assert_eq!(pages.len(), 2, "{pages:?}");
+        let (read, left_out) = super::read_annotations(&document, &pages);
+        assert_eq!((read.len(), left_out), (1, 0));
+    }
 }

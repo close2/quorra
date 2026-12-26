@@ -270,9 +270,9 @@ impl Viewer {
                         document: id,
                         page: None,
                         notes: vec![format!(
-                            "{name:?} was taken out of the /EmbeddedFiles tree, but its file \
-                             specification and stream are left in use because {homes} still \
-                             reaches the stream (ISO 32000-2 §7.11.4.1)"
+                            "{name:?} was taken out of the /EmbeddedFiles tree, but the file is \
+                             still in the document, because it is still named by {homes} (ISO \
+                             32000-2 §7.11.4.1)"
                         )],
                     });
                 }
@@ -1990,12 +1990,35 @@ pub(super) fn commit(
         super::scripts::another_act(open);
     }
     let files = moves_the_files(open, &done);
+    let taken_out = match &done {
+        crate::open::Done::Detach { name } => Some(name.clone()),
+        _ => None,
+    };
     let took = open.commit(done);
     say_the_mark(id, open, events);
+    if let Some(name) = taken_out.filter(|_| took) {
+        say_what_is_left_of(id, open, &name, events);
+    }
     if files {
         say_the_files_moved(id, open, events);
     }
     took
+}
+
+/// Says that a file of the name one was just taken out by is still listed: a damaged file files two
+/// under one name, and an `/AF` names a file whether or not the tree does. One row went and one that
+/// reads the same is still there, which would otherwise look like nothing happened (ADR 10397).
+fn say_what_is_left_of(id: DocumentId, open: &Open, name: &str, events: &mut Vec<Event>) {
+    let listed = open.view.attachments(&open.document);
+    if listed.iter().any(|left| left.name == name) {
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![format!(
+                "one file called {name:?} was taken out; the document still holds one of that name"
+            )],
+        });
+    }
 }
 
 /// Says that an edit, made or taken back, moved the files `Query::Attachments` answers.

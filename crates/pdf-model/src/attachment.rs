@@ -529,6 +529,16 @@ fn external_associated_under(
 /// Empty for a document that states neither — which is not an error, and is most of the corpus.
 #[must_use]
 pub fn attachments(document: &Document) -> Vec<Attachment> {
+    listed(document, &[])
+}
+
+/// [`attachments`] without the entries `gone` takes out of the tree, one for each key
+/// ([`filing::split`]).
+///
+/// The second population is deduplicated against what is *left* of the first, so a file taken out of
+/// the tree that the catalog's `/AF` still names stays in the list: it is still in the document.
+#[must_use]
+pub(crate) fn listed(document: &Document, gone: &[Vec<u8>]) -> Vec<Attachment> {
     let Ok(catalog) = document.catalog() else {
         return Vec::new();
     };
@@ -538,7 +548,8 @@ pub fn attachments(document: &Document) -> Vec<Attachment> {
     if let Some(names) = names.as_dict() {
         let embedded = document.get_key(names, "EmbeddedFiles");
         if let Some(embedded) = embedded.as_dict() {
-            for (bytes, value) in tree::name_pairs(embedded, &|object| document.resolve(object)) {
+            let pairs = tree::name_pairs(embedded, &|object| document.resolve(object));
+            for (bytes, value) in filing::split(pairs, gone).1 {
                 if out.len() >= MAX_ATTACHMENTS {
                     break;
                 }

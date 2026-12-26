@@ -53,6 +53,7 @@ mod nested_mcaf_spec_audit;
 mod outlines;
 mod page_label_missing_style_spec_audit;
 mod page_labels;
+mod pages_by_another_link;
 mod reference_page_label_limit_spec_audit;
 mod rendition_scripts;
 mod structure;

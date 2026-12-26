@@ -97,6 +97,10 @@ fn structure_tree_of(
 /// # Errors
 ///
 /// [`Unfiled`], with `replacements` and `next` untouched.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one filing: everything it changes is read first, so that a refusal changes nothing"
+)]
 pub fn file_annotation(
     document: &Document,
     replacements: &mut BTreeMap<ObjectId, Object>,

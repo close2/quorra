@@ -1070,3 +1070,102 @@ fn a_listing_cut_at_the_bound_on_annotation_files_says_so() {
     assert_eq!(listing.listed.len(), 10);
     assert!(listing.warnings.is_empty(), "{:?}", listing.warnings);
 }
+
+/// A one-page file with one file in its tree, object 5 its specification and 6 its stream, and
+/// `source.xml` its name as `key` spells it; `element` is what its one formula states besides.
+fn with_a_formula(key: &str, more: &str, element: &str) -> Vec<u8> {
+    let body = format!(
+        "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> \
+         /StructTreeRoot 7 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] >>\nendobj\n\
+         4 0 obj\n<< /Names [{key} 5 0 R {more}] >>\nendobj\n\
+         5 0 obj\n<< /Type /Filespec /F (source.xml) /EF << /F 6 0 R >> >>\nendobj\n\
+         6 0 obj\n<< /Type /EmbeddedFile /Length 3 >>\nstream\nxml\nendstream\nendobj\n\
+         7 0 obj\n<< /Type /StructTreeRoot /K 8 0 R >>\nendobj\n\
+         8 0 obj\n<< /Type /StructElem /S /Formula /P 7 0 R /Pg 3 0 R {element} >>\nendobj\n"
+    );
+    let mut out = String::from("%PDF-2.0\n");
+    let mut offsets = Vec::new();
+    for object in body.split_inclusive("endobj\n") {
+        offsets.push(out.len());
+        out.push_str(object);
+    }
+    let at = out.len();
+    let size = offsets.len().saturating_add(1);
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{at}\n%%EOF\n"
+    );
+    out.into_bytes()
+}
+
+/// `source.xml` taken out of `source`, and every sentence said about it.
+fn without_source_xml(source: Vec<u8>) -> (Document, String) {
+    let sinks = MemorySinks::new();
+    let report = apply(
+        &Plan::Attachments(AttachmentsPlan {
+            source: 0,
+            action: Action::Remove {
+                name: "source.xml".to_owned(),
+                names: "out.pdf".parse().expect("a pattern"),
+            },
+        }),
+        &[Source::new(source)],
+        &sinks,
+        &Policy::default(),
+        &Budget::default(),
+    )
+    .expect("the file is taken out");
+    let said: Vec<String> = report.warnings.into_iter().map(|one| one.detail).collect();
+    let (_, bytes) = sinks.into_outputs().remove(0);
+    (Document::open(bytes).expect("opens"), said.join("\n"))
+}
+
+/// §14.13.6 has a structure element's `/AF` represent its files: one taken out of the tree stays an
+/// object for the element, and the report names the element and does not call the file unreferenced.
+#[test]
+fn a_file_a_formula_names_stays_and_the_report_says_so() {
+    let (after, said) = without_source_xml(with_a_formula("(source.xml)", "", "/AF [5 0 R]"));
+    assert!(attachments(&after).is_empty());
+    assert!(matches!(
+        after.get(pdf_syntax::ObjectId::new(6, 0)),
+        Object::Stream(_)
+    ));
+    assert!(said.contains("a Formula element's /AF on page 1"), "{said}");
+    assert!(!said.contains("unreferenced"), "{said}");
+
+    let (after, said) = without_source_xml(with_a_formula("(source.xml)", "", ""));
+    assert_eq!(after.get(pdf_syntax::ObjectId::new(6, 0)), Object::Null);
+    assert!(said.contains("unreferenced"), "{said}");
+}
+
+/// Of two entries under one name the first goes, and the report says that the other is still there.
+#[test]
+fn a_second_file_of_the_name_taken_out_is_named_in_the_report() {
+    let second = "(source.xml) << /F (source.xml) /EF << /F 6 0 R >> >>";
+    let (after, said) = without_source_xml(with_a_formula("(source.xml)", second, ""));
+    assert_eq!(tree_names(&after), ["source.xml"]);
+    assert!(said.contains("another file under this name"), "{said}");
+}
+
+/// The key a name is asked for by is text (§7.9.2.2), in the file as UTF-16BE or not: a second file of
+/// one name is refused either way.
+#[test]
+fn a_name_the_tree_writes_in_utf_16_is_taken() {
+    let key = "<FEFF0073006F0075007200630065002E0078006D006C>";
+    let source = with_a_formula(key, "", "");
+    assert_eq!(
+        tree_names(&Document::open(source.clone()).expect("opens")),
+        ["source.xml"]
+    );
+    let refused = attach(&source, b"new", "source.xml", None, None);
+    assert!(
+        matches!(refused, Err(Refusal::AttachmentExists { .. })),
+        "{refused:?}"
+    );
+}

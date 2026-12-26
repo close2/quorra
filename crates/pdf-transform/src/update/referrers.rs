@@ -110,7 +110,8 @@ impl Referrers {
                         let mut back = dict.clone();
                         back.remove("Dest");
                         back.insert(Name::new(&b"A"[..]), action);
-                        found.restored.insert(id, Object::Dictionary(back));
+                        let place = document.place_of(id).0;
+                        found.restored.insert(place, Object::Dictionary(back));
                     }
                     (None, Some(_)) => {
                         found.annotations = found.annotations.saturating_add(1);
@@ -275,7 +276,10 @@ fn names_the_page(
         return false;
     }
     match value {
-        Object::Array(items) => items.first().and_then(Object::as_reference) == Some(victim),
+        Object::Array(items) => items
+            .first()
+            .and_then(Object::as_reference)
+            .is_some_and(|page| document.same_object(page, victim)),
         Object::Dictionary(dict) => {
             let inner = document.get_key(dict, "D");
             names_the_page(document, &inner, victim, named, depth.saturating_add(1))

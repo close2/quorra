@@ -239,7 +239,7 @@ impl Viewer {
             // `get_key` would hand back the page dictionary, which names no page index.
             let page = open
                 .document
-                .get(widget)
+                .value_of(widget)
                 .as_dict()
                 .and_then(|dictionary| {
                     dictionary

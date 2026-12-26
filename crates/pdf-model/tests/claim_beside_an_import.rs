@@ -83,6 +83,10 @@ fn saved_with(entries: &str) -> (Settlement, Document) {
 }
 
 /// The structure element §14.7.5.4's parent tree states under `key`, for a tree of one node or two.
+#[expect(
+    clippy::panic,
+    reason = "a key nothing is filed under is the failure the test is for"
+)]
 fn owner_of(saved: &Document, key: i64) -> Dictionary {
     let catalog = saved.catalog().expect("a catalog");
     let root = saved.get_key(&catalog, "StructTreeRoot");

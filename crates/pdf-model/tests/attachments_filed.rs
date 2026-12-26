@@ -436,3 +436,251 @@ fn a_tree_read_short_is_neither_added_to_nor_taken_from() {
         "the producer's tree is still the document's"
     );
 }
+
+/// One page, a tagged formula and the file `source.xml`, object 5 its specification and 6 its
+/// stream: `catalog`, `tree`, `page` and `element` are what each of those states besides.
+fn with_a_formula(catalog: &str, tree: &str, page: &str, element: &str) -> Document {
+    document(&[
+        &format!(
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> \
+             /StructTreeRoot 7 0 R {catalog} >>"
+        ),
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        &format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] {page} >>"),
+        &format!("<< /Names [{tree}] >>"),
+        "<< /Type /Filespec /F (source.xml) /AFRelationship /Supplement /EF << /F 6 0 R >> >>",
+        "<< /Type /EmbeddedFile /Length 3 >>\nstream\nxml\nendstream",
+        "<< /Type /StructTreeRoot /K 8 0 R >>",
+        &format!("<< /Type /StructElem /S /Formula /P 7 0 R /Pg 3 0 R {element} >>"),
+        // Another specification of the same stream.
+        "<< /Type /Filespec /F (other.xml) /EF << /F 6 0 R >> >>",
+        // Named by nothing: what an earlier save took out of the document and did not mark free.
+        "<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 9 9] /FS 5 0 R >>",
+    ])
+}
+
+/// §14.13.3 to §14.13.9 let a catalog, a page, a structure element, an `XObject`, a document part
+/// and an annotation each name a file, and §7.9.6 lets a tree name it under two keys. A file taken out
+/// of the tree stays an object as long as any of them does, and the save says which.
+#[test]
+fn a_file_anything_else_names_stays_and_the_save_says_what_names_it() {
+    let xobject = "/Resources << /XObject << /Fm << /Subtype /Form /AF 5 0 R >> >> >>";
+    let form = "/Resources << /Properties << /MF << /MCAF [5 0 R] >> >> >>";
+    let one = "(source.xml) 5 0 R";
+    for (catalog, tree, page, element, named) in [
+        ("/AF [5 0 R]", one, "", "", "the catalog's /AF"),
+        ("", one, "/AF [5 0 R]", "", "page 1's /AF"),
+        (
+            "",
+            one,
+            "",
+            "/AF [5 0 R]",
+            "a Formula element's /AF on page 1",
+        ),
+        (
+            "",
+            one,
+            "",
+            "/AF 5 0 R",
+            "a Formula element's /AF on page 1",
+        ),
+        (
+            "",
+            one,
+            "",
+            "/AF [9 0 R]",
+            "a Formula element's /AF on page 1",
+        ),
+        ("", one, xobject, "", "a form XObject's /AF"),
+        ("", one, form, "", "page 1's /MCAF"),
+        (
+            "",
+            one,
+            "/Annots [<< /Type /Annot /Subtype /FileAttachment /Rect [0 0 9 9] /FS 5 0 R >>]",
+            "",
+            "page 1's annotation",
+        ),
+        (
+            "/DPartRoot << /Type /DPartRoot /DPartRootNode << /Type /DPart /AF [5 0 R] >> >>",
+            one,
+            "",
+            "",
+            "a document part's /AF",
+        ),
+        (
+            "",
+            "(copy.xml) 5 0 R (source.xml) 5 0 R",
+            "",
+            "",
+            "the name \"copy.xml\" in the same tree",
+        ),
+        // A dictionary written in the tree itself, of the same stream.
+        (
+            "",
+            "(copy.xml) << /F (copy.xml) /EF << /F 6 0 R >> >> (source.xml) 5 0 R",
+            "",
+            "",
+            "the name \"copy.xml\" in the same tree",
+        ),
+    ] {
+        let doc = with_a_formula(catalog, tree, page, element);
+        let mut view = ViewState::of(&doc);
+        assert_eq!(view.detach(&doc, "source.xml"), Detached::Unfiled);
+        let written = view.save(&doc).expect("the fixture can be updated");
+        assert_eq!(
+            written.still_reached,
+            [("source.xml".to_owned(), named.to_owned())]
+        );
+        let reopened = Document::open(written.bytes).expect("a PDF");
+        assert!(
+            matches!(reopened.get(ObjectId::new(6, 0)), Object::Stream(_)),
+            "{named}: the file is still there"
+        );
+        assert_eq!(
+            pdf_model::attachment::named(&reopened, b"source.xml").map(|file| file.name),
+            None,
+            "{named}"
+        );
+        if tree != one {
+            let copy = pdf_model::attachment::named(&reopened, b"copy.xml").expect("the other key");
+            let bytes = reopened.decoded_stream_data(&copy.stream);
+            assert_eq!(bytes.as_deref(), Some(&b"xml"[..]));
+        }
+    }
+}
+
+/// What nothing in the document leads to names nothing: a file only such an object names goes, and so
+/// does the one of two specifications no other object names.
+#[test]
+fn a_file_only_an_object_nothing_leads_to_names_is_marked_free() {
+    let doc = with_a_formula("", "(source.xml) 5 0 R", "", "");
+    let mut view = ViewState::of(&doc);
+    assert_eq!(view.detach(&doc, "source.xml"), Detached::Unfiled);
+    let written = view.save(&doc).expect("the fixture can be updated");
+    assert!(written.still_reached.is_empty(), "{written:?}");
+    let reopened = Document::open(written.bytes).expect("a PDF");
+    for number in [5, 6] {
+        assert_eq!(reopened.get(ObjectId::new(number, 0)), Object::Null);
+    }
+
+    let doc = with_a_formula("", "(source.xml) 5 0 R", "", "/AF [9 0 R]");
+    let mut view = ViewState::of(&doc);
+    assert_eq!(view.detach(&doc, "source.xml"), Detached::Unfiled);
+    let written = view.save(&doc).expect("the fixture can be updated");
+    let reopened = Document::open(written.bytes).expect("a PDF");
+    assert_eq!(reopened.get(ObjectId::new(5, 0)), Object::Null);
+}
+
+/// The two edits of one save are asked about together: a file whose other holder the person deleted
+/// as well is held by nothing.
+#[test]
+fn a_file_goes_with_the_annotation_that_also_named_it() {
+    let doc = with_a_formula("", "(source.xml) 5 0 R", "/Annots [10 0 R]", "");
+    let mut view = ViewState::of(&doc);
+    assert_eq!(view.detach(&doc, "source.xml"), Detached::Unfiled);
+    view.remove_annotation(&doc, ObjectId::new(10, 0))
+        .expect("the page's own annotation");
+    let written = view.save(&doc).expect("the fixture can be updated");
+    assert!(written.still_reached.is_empty(), "{written:?}");
+    let reopened = Document::open(written.bytes).expect("a PDF");
+    for number in [5, 6, 10] {
+        assert_eq!(reopened.get(ObjectId::new(number, 0)), Object::Null);
+    }
+}
+
+/// A file the catalog's `/AF` names beside the tree is still in the document when the tree has let go
+/// of it, and the list says so before the save as it does after.
+#[test]
+fn the_list_shows_a_file_the_catalog_still_names() {
+    let doc = with_a_formula("/AF [5 0 R]", "(source.xml) 5 0 R", "", "");
+    let mut view = ViewState::of(&doc);
+    assert_eq!(view.attachments(&doc).len(), 1);
+    assert_eq!(view.detach(&doc, "source.xml"), Detached::Unfiled);
+    let names = |files: Vec<pdf_model::attachment::Attachment>| {
+        files.into_iter().map(|file| file.name).collect::<Vec<_>>()
+    };
+    let before = names(view.attachments(&doc));
+    let written = view.save(&doc).expect("the fixture can be updated");
+    let reopened = Document::open(written.bytes).expect("a PDF");
+    assert_eq!(before, names(pdf_model::attachment::attachments(&reopened)));
+    assert_eq!(before, ["source.xml"]);
+}
+
+/// The name of a file as the list shows it is a text string, which §7.9.2.2 lets a producer write in
+/// `PDFDocEncoding` or UTF-16BE; whichever it is, the file is found, refused a second time and
+/// taken out, and the file in the document stated by the bytes the tree has.
+#[test]
+fn a_file_is_found_by_its_name_however_the_tree_encodes_it() {
+    let utf_16 = "<FEFF006F006C0064002E007400780074>";
+    let doc = document(&[
+        "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>",
+        &format!("<< /Names [{utf_16} 5 0 R] >>"),
+        "<< /Type /Filespec /F (old.txt) /UF (old.txt) /EF << /F 6 0 R >> >>",
+        "<< /Type /EmbeddedFile /Length 3 >>\nstream\nold\nendstream",
+    ]);
+    let mut view = ViewState::of(&doc);
+    assert_eq!(view.attachments(&doc)[0].name, "old.txt");
+    assert!(view.attachment_named(&doc, "old.txt"));
+    assert_eq!(
+        view.attach(&doc, filing("old.txt", b"x", FilingHome::Document)),
+        Err(AttachRefusal::NameTaken)
+    );
+    assert_eq!(view.detach(&doc, "old.txt"), Detached::Unfiled);
+    assert_eq!(view.detached().collect::<Vec<_>>(), ["old.txt"]);
+    assert!(view.attachments(&doc).is_empty());
+    assert!(!view.attachment_named(&doc, "old.txt"));
+    assert_eq!(view.detach(&doc, "old.txt"), Detached::Nothing);
+    view.attach(&doc, filing("old.txt", b"again", FilingHome::Document))
+        .expect("the name was released");
+    let written = view.save(&doc).expect("the fixture can be updated");
+    let reopened = Document::open(written.bytes).expect("a PDF");
+    let files = pdf_model::attachment::attachments(&reopened);
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(files[0].checksum_matches(b"again"), Some(true));
+}
+
+/// Two entries of one name, whether under one key — which §7.9.6 forbids a tree and a damaged file
+/// may state — or under two keys that read alike: they are two files in the list, one removal takes
+/// the first out, and the other stays in the list and in the file until it is taken out as well.
+#[test]
+fn of_two_files_under_one_name_one_removal_takes_one() {
+    for second in ["(a.txt)", "<FEFF0061002E007400780074>"] {
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /Names << /EmbeddedFiles 4 0 R >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] >>",
+            &format!("<< /Names [(a.txt) 5 0 R {second} 7 0 R] >>"),
+            "<< /Type /Filespec /F (a.txt) /EF << /F 6 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 3 >>\nstream\none\nendstream",
+            "<< /Type /Filespec /F (a.txt) /EF << /F 8 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 3 >>\nstream\ntwo\nendstream",
+        ]);
+        let left = |document: &Document, files: Vec<pdf_model::attachment::Attachment>| {
+            files
+                .iter()
+                .map(|file| document.decoded_stream_data(&file.stream).expect("decodes"))
+                .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                .collect::<Vec<_>>()
+        };
+        let mut view = ViewState::of(&doc);
+        assert_eq!(left(&doc, view.attachments(&doc)), ["one", "two"]);
+
+        assert_eq!(view.detach(&doc, "a.txt"), Detached::Unfiled);
+        assert_eq!(left(&doc, view.attachments(&doc)), ["two"], "{second}");
+        assert!(view.attachment_named(&doc, "a.txt"));
+        let written = view.save(&doc).expect("one entry is taken out");
+        let reopened = Document::open(written.bytes).expect("a PDF");
+        let files = pdf_model::attachment::attachments(&reopened);
+        assert_eq!(left(&reopened, files), ["two"], "{second}");
+        assert_eq!(reopened.get(ObjectId::new(5, 0)), Object::Null);
+
+        assert_eq!(view.detach(&doc, "a.txt"), Detached::Unfiled);
+        assert!(view.attachments(&doc).is_empty());
+        assert_eq!(view.detach(&doc, "a.txt"), Detached::Nothing);
+        let written = view.save(&doc).expect("both entries are taken out");
+        let reopened = Document::open(written.bytes).expect("a PDF");
+        assert!(pdf_model::attachment::attachments(&reopened).is_empty());
+    }
+}

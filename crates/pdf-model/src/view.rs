@@ -1641,14 +1641,13 @@ pub struct Written {
     /// whose characters no font in reach can spell is the standing case (`doc/todo/22`). See
     /// [`ViewState::save`].
     pub unconstructed: Vec<String>,
-    /// Every file detached from the tree whose stream another home still reaches, with the
-    /// sentence naming the home.
+    /// Every file detached from the tree that something in the document still names, with what
+    /// names it: "the catalog's /AF, page 1's /AF".
     ///
-    /// Not a failure and not silence: §7.11.4.1 gives an embedded file more than one home, so
-    /// the tree letting go of an entry is not a deletion where the catalog's `/AF` or a page's
-    /// annotation still names the stream — the entry is gone from the tree and the objects stay
-    /// in use, and the person who asked is told which. Empty for every detach of a file with one
-    /// home, which is every file in the corpus's trees.
+    /// Not a failure and not silence: §7.11.4.1 gives an embedded file more than one home and
+    /// §14.13 several more, so the tree letting go of an entry is not a deletion where anything else
+    /// names the file — the entry is gone from the tree, the objects stay in use, and the person
+    /// who asked is told which (ADR 10396).
     pub still_reached: Vec<(String, String)>,
     /// How many §12.7.8.3.3 template pages an import added that this file was written without.
     ///

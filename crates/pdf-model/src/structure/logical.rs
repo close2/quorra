@@ -42,7 +42,7 @@ impl Tree {
             // is on every page's list.
             let on_page = walked
                 .leaves
-                .get(&Some(page))
+                .get(&Some(document.place_of(page).0))
                 .map_or(&[][..], Vec::as_slice);
             let unpaged = walked.leaves.get(&None).map_or(&[][..], Vec::as_slice);
             let mut positions: Vec<usize> =
@@ -69,7 +69,10 @@ impl Tree {
     /// tree a document has, so it is kept in [`Document::derived`] (ADR 2448). ADR 4462.
     pub(super) fn with_walk<R>(&self, document: &Document, answer: impl FnOnce(&Walked) -> R) -> R {
         let memo = document.derived::<WalkMemo>();
-        answer(memo.0.get_or_init(|| Walked::of(self.walk(document))))
+        answer(
+            memo.0
+                .get_or_init(|| Walked::of(document, self.walk(document))),
+        )
     }
 
     /// A page's readback, rearranged into §14.8.2.5.1's logical content order.
@@ -217,17 +220,24 @@ struct WalkMemo(OnceLock<Walked>);
 pub(super) struct Walked {
     /// [`Tree::walk`]'s answer.
     pub(super) walk: Walk,
-    /// The positions in `walk` of the content items, by `/Pg`; `None` for those stating none.
+    /// The positions in `walk` of the content items, by the object that holds the page `/Pg` leads
+    /// to (ADR 10399); `None` for those stating none.
     leaves: BTreeMap<Option<ObjectId>, Vec<usize>>,
 }
 
 impl Walked {
     /// Indexes `walk`'s content items by page.
-    fn of(walk: Walk) -> Self {
+    fn of(document: &Document, walk: Walk) -> Self {
+        let mut places = BTreeMap::new();
         let mut leaves: BTreeMap<Option<ObjectId>, Vec<usize>> = BTreeMap::new();
         for (at, (_, child)) in walk.items.iter().enumerate() {
             if let Child::MarkedContent { page, .. } | Child::Object { page, .. } = child {
-                leaves.entry(*page).or_default().push(at);
+                let page = page.map(|page| {
+                    *places
+                        .entry(page)
+                        .or_insert_with(|| document.place_of(page).0)
+                });
+                leaves.entry(page).or_default().push(at);
             }
         }
         Self { walk, leaves }

@@ -29,16 +29,16 @@
 //!   has a Names entry, it shall be the only node in the tree" — and it makes the update the same
 //!   objects whatever shape the producer chose; the cost is a document with thousands of embedded
 //!   files paying for all of them in one array, which no corpus document has.
-//! - [`other_homes`] — the condition on freeing what a removed entry reached: §7.11.4.1 gives an
-//!   embedded file more than one home, and a stream the catalog's `/AF` or a page's annotation
-//!   still reaches is not deleted by the tree letting go of it.
+//! - [`let_go`] — the condition on freeing what a removed entry reached: §7.11.4.1 gives an
+//!   embedded file more than one home, and an object anything in the document still names is not
+//!   deleted by the tree letting go of it (ADR 10396).
 //!
 //! Nothing here allocates an object number or writes a byte: every function takes the numbers
 //! its caller chose and answers with objects for a replacement map, because the two consumers
 //! allocate differently — the transform from the file's highest number, the viewer's
 //! `ViewState` from a counter shared with the annotations it adds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
 
@@ -465,107 +465,146 @@ impl Tree {
     pub fn holds(&self, key: &[u8]) -> bool {
         self.entries.iter().any(|(existing, _)| existing == key)
     }
+
+    /// The first key of the tree that reads as `name`, once those of `gone` are taken out.
+    ///
+    /// §7.9.2.2 lets one text be written in `PDFDocEncoding` or in UTF-16BE, and a name crosses to
+    /// a person as text: so the text is what is compared and the file's own bytes are the answer.
+    #[must_use]
+    pub fn key_reading_as(&self, name: &str, gone: &[Vec<u8>]) -> Option<&[u8]> {
+        let mut gone = gone.to_vec();
+        self.entries
+            .iter()
+            .map(|(key, _)| key.as_slice())
+            .find(|key| {
+                if let Some(at) = gone.iter().position(|one| one == key) {
+                    gone.swap_remove(at);
+                    return false;
+                }
+                pdf_syntax::text_string(key) == name
+            })
+    }
 }
 
-/// The objects a removed tree entry alone reached: the file specification where the leaf held a
-/// reference, and the streams its `/EF` names — unless another home still reaches one of them.
+/// An entry of the tree: its key as the file spells it, and its value as the leaf states it.
+pub type Entry = (Vec<u8>, Object);
+
+/// What becomes of the objects the entries taken out of the tree led to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LetGo {
+    /// The objects nothing names any more, each once: the ones to mark free.
+    pub freed: Vec<ObjectId>,
+    /// Each entry taken out whose file something still names, by the name it was filed under, and
+    /// what names it, joined by commas.
+    pub still_named: Vec<(String, String)>,
+}
+
+/// Decides, for the entries `removed` from the tree, which of the objects they led to the update marks
+/// free: the file specification where the leaf held a reference, and the streams its `/EF` names.
 ///
-/// **Alone** is the condition, and it is §7.11.4.1's: an embedded file has more than one home,
-/// and a stream the catalog's `/AF` or a page's annotation still reaches is not deleted by the
-/// tree letting go of it. The answer is the objects to mark free, or the sentence naming which
-/// home keeps them in use.
+/// **An object goes where nothing names it, and stays where anything does.** §7.11.4.1 gives an
+/// embedded file more homes than the tree, and §14.13 lets a page, an element, an `XObject`, a
+/// document part and an annotation each name one; so what is asked is the document and not a list
+/// of homes (`crate::holders`, ADR 10396).
 ///
-/// # Errors
-///
-/// The sentence [`other_homes`] built, where a home other than the tree still reaches a stream.
-pub fn freed_by_removing(document: &Document, value: &Object) -> Result<Vec<ObjectId>, String> {
-    let mut freed = Vec::new();
+/// `stated` answers what an object says once the update is applied, the rewritten tree and null for
+/// an object already freed among them. `left` is what the rewritten tree still files, so that a
+/// file it holds under a second key is said by that key.
+#[must_use]
+pub fn let_go(
+    document: &Document,
+    stated: &dyn Fn(ObjectId) -> Object,
+    removed: &[Entry],
+    left: &[Entry],
+) -> LetGo {
+    let led_to: Vec<Vec<ObjectId>> = removed
+        .iter()
+        .map(|(_, value)| objects_of(document, value))
+        .collect();
+    let sought: BTreeSet<ObjectId> = led_to.iter().flatten().copied().collect();
+    let mut answer = LetGo::default();
+    if sought.is_empty() {
+        return answer;
+    }
+    let holders = crate::holders::Holders::of(document, stated, &sought);
+    for ((key, _), objects) in removed.iter().zip(&led_to) {
+        let (named, alone): (Vec<ObjectId>, Vec<ObjectId>) = objects
+            .iter()
+            .copied()
+            .partition(|object| holders.reach(*object));
+        for object in alone {
+            if !answer.freed.contains(&object) {
+                answer.freed.push(object);
+            }
+        }
+        if named.is_empty() {
+            continue;
+        }
+        let mut homes = holders.said_of(&named);
+        for (other, value) in left {
+            if objects_of(document, value)
+                .iter()
+                .any(|object| named.contains(object))
+            {
+                homes.push(format!(
+                    "the name {:?} in the same tree",
+                    pdf_syntax::text_string(other)
+                ));
+            }
+        }
+        if homes.is_empty() {
+            homes.push("another object of the document".to_owned());
+        }
+        answer
+            .still_named
+            .push((pdf_syntax::text_string(key), homes.join(", ")));
+    }
+    answer
+}
+
+/// The objects an entry's value leads to that are the file's own, each once and as the object that
+/// holds its value ([`Document::place_of`]): the specification, where it is an object, and the
+/// embedded file streams its `/EF` names.
+fn objects_of(document: &Document, value: &Object) -> Vec<ObjectId> {
+    let mut objects = Vec::new();
+    let mut add = |id: ObjectId| {
+        let place = document.place_of(id).0;
+        if !objects.contains(&place) {
+            objects.push(place);
+        }
+    };
     let specification = document.resolve(value);
     let Some(specification) = specification.as_dict() else {
-        return Ok(freed);
+        return objects;
     };
-    let streams = streams_of(document, specification);
-    let elsewhere = other_homes(document, &streams);
-    if !elsewhere.is_empty() {
-        return Err(elsewhere);
-    }
     if let Object::Reference(id) = value {
-        freed.push(document.place_of(*id).0);
+        add(*id);
     }
-    freed.extend(streams);
-    Ok(freed)
-}
-
-/// The embedded file streams a specification's `/EF` names, each once, as the objects that hold them
-/// ([`Document::place_of`]).
-#[must_use]
-pub fn streams_of(document: &Document, specification: &Dictionary) -> Vec<ObjectId> {
-    let mut streams: Vec<ObjectId> = Vec::new();
     if let Some(embedded) = document.get_key(specification, "EF").as_dict() {
-        for entry_key in ["F", "UF", "DOS", "Mac", "Unix"] {
-            if let Some(Object::Reference(id)) = embedded.get(entry_key) {
-                let stream = document.place_of(*id).0;
-                if !streams.contains(&stream) {
-                    streams.push(stream);
-                }
+        for key in ["F", "UF", "DOS", "Mac", "Unix"] {
+            if let Some(Object::Reference(id)) = embedded.get(key) {
+                add(*id);
             }
         }
     }
-    streams
+    objects
 }
 
-/// Which of the other two homes — the catalog's `/AF`, a page's annotation — still reach one of
-/// these streams, as a sentence, or empty where none does.
+/// Splits the tree's entries into those `keys` take out and those left: one entry for each key
+/// given, the first left that is filed under those bytes.
 ///
-/// By object identity rather than by pointer: the tree's own entry is being let go of, and what
-/// matters is whether any *other* reference to the stream remains.
+/// §7.9.6 gives a tree one entry for a key, and a damaged file states two; a person who takes a file
+/// out points at one of them, so one goes and the other is still the document's (ADR 10397).
 #[must_use]
-pub fn other_homes(document: &Document, streams: &[ObjectId]) -> String {
-    let mut homes: Vec<String> = Vec::new();
-    if let Ok(catalog) = document.catalog()
-        && let Some(associated) = document.get_key(&catalog, "AF").as_array()
-        && associated.iter().any(|entry| {
-            document
-                .resolve(entry)
-                .as_dict()
-                .is_some_and(|spec| references_one_of(document, spec, streams))
-        })
-    {
-        homes.push("the catalog's /AF".to_owned());
-    }
-    let pages = crate::Pages::new(document);
-    for index in 0..pages.len() {
-        let Some(page) = pages.get(index) else {
-            continue;
+pub fn split(entries: Vec<Entry>, keys: &[Vec<u8>]) -> (Vec<Entry>, Vec<Entry>) {
+    let mut wanted = keys.to_vec();
+    entries.into_iter().partition(|(key, _)| {
+        let Some(at) = wanted.iter().position(|one| one == key) else {
+            return false;
         };
-        for annotation in crate::retrieval::annotations(document, &page) {
-            if document
-                .get_key(&annotation, "FS")
-                .as_dict()
-                .is_some_and(|spec| references_one_of(document, spec, streams))
-            {
-                homes.push(format!("page {}'s annotation", index.saturating_add(1)));
-            }
-        }
-    }
-    homes.join(", ")
-}
-
-/// Whether a file specification's `/EF` names any of these streams.
-fn references_one_of(
-    document: &Document,
-    specification: &Dictionary,
-    streams: &[ObjectId],
-) -> bool {
-    document
-        .get_key(specification, "EF")
-        .as_dict()
-        .is_some_and(|embedded| {
-            embedded
-                .iter()
-                .filter_map(|(_, entry)| entry.as_reference())
-                .any(|id| streams.contains(&document.place_of(id).0))
-        })
+        wanted.swap_remove(at);
+        true
+    })
 }
 
 /// The objects that can hold the tree, from the outermost in.

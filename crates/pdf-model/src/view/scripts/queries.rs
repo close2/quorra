@@ -155,11 +155,7 @@ impl ViewState {
             .as_dict()?
             .get("P")
             .and_then(Object::as_reference)?;
-        self.scripting
-            .pages
-            .get_or_insert_with(|| self.pages.after(document).indices())
-            .get(&page)
-            .copied()
+        crate::page::index_in(document, self.page_indices(document), page)
     }
 
     /// What a script reads of the window's view: what a host last told

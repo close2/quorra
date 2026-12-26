@@ -126,7 +126,7 @@ fn objects(file: File) -> Vec<String> {
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (theirs) /F 0 /P {of} >>"
         )
     };
-    let of_the_page =
+    let trees =
         "/Templates << /Names [(stamp) 10 0 R] >> /Pages << /Names [(one) 3 0 R] >>".to_owned();
     let (page, fields, annots, names, tail) = if file == File::Chained {
         let tail = [
@@ -137,7 +137,7 @@ fn objects(file: File) -> Vec<String> {
             "20 0 R",
             "[6 0 R 7 0 R 9 0 R]",
             "22 0 R",
-            &format!("<< {of_the_page} /EmbeddedFiles 23 0 R >>"),
+            &format!("<< {trees} /EmbeddedFiles 23 0 R >>"),
             "24 0 R",
             "<< /Names [(theirs.txt) 25 0 R] >>",
             "<< /Type /Filespec /F (theirs.txt) /UF (theirs.txt) /EF << /F 26 0 R >> >>",
@@ -158,7 +158,7 @@ fn objects(file: File) -> Vec<String> {
             "3 0 R",
             "8 0 R".to_owned(),
             "[6 0 R 7 0 R 9 0 R]",
-            format!("<< {of_the_page} >>"),
+            format!("<< {trees} >>"),
             Vec::new(),
         )
     };
@@ -552,7 +552,7 @@ fn held(document: &Document) -> Held {
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|entry| file_of(document, &entry[1]))
+        .map(|[_, file]| file_of(document, file))
         .chain(on_the_page)
         .collect();
     held.files.sort();
@@ -626,7 +626,7 @@ fn about_the_word(quads: &[i64]) -> bool {
             .as_chunks::<2>()
             .0
             .iter()
-            .all(|corner| (58..=120).contains(&corner[0]) && (140..=165).contains(&corner[1]))
+            .all(|[x, y]| (58..=120).contains(x) && (140..=165).contains(y))
 }
 
 /// Every act on one page of one file, and what of it the saved file does not hold.

@@ -328,7 +328,8 @@ impl Tree {
         for (child, id) in self.identified_children(document, node) {
             match child {
                 Child::Object { object, .. } => {
-                    if !search.wanted.contains(&object) {
+                    let wanted = |one: &ObjectId| document.same_object(*one, object);
+                    if !search.wanted.iter().any(wanted) {
                         continue;
                     }
                     match holder {

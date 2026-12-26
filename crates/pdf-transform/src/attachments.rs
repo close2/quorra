@@ -625,7 +625,12 @@ fn attach(
             cut,
         } = Tree::read(document, &catalog, &|id| document.get(id));
         whole_tree(document, cut)?;
-        if entries.iter().any(|(existing, _)| *existing == key) {
+        // By text, as the inventory shows it and `--remove` takes it: §7.9.2.2 lets one name be
+        // written in two encodings, and the two would be one name to every person (ADR 10397).
+        if entries
+            .iter()
+            .any(|(existing, _)| pdf_syntax::text_string(existing) == attaching.name)
+        {
             return Err(Refusal::AttachmentExists {
                 at,
                 name: attaching.name.to_owned(),
@@ -704,8 +709,8 @@ type TreeEntries = [(Vec<u8>, Object)];
 /// the same reason — and the objects the entry alone reached are marked free in the new
 /// section: the file specification, where the tree held it by reference, and the embedded file
 /// streams its `/EF` names. **Alone** is the condition: §7.11.4.1 gives an embedded file more
-/// than one home, and a stream that an `/AF` entry or a page's annotation still reaches is not
-/// deleted by the tree letting go of it, so it is left in use and the report says so. What is
+/// than one home, and an object anything in the document still names is not deleted by the tree
+/// letting go of it, so it is left in use and the report says by what (ADR 10396). What is
 /// freed stays in the file byte for byte — §7.5.6: "\[d]eleted objects shall be left unchanged
 /// in the PDF file, but shall be marked as deleted by means of their cross-reference entries" —
 /// and `pdf_syntax::write::incremental_update_freeing` says which of §7.5.4's two mechanisms an
@@ -739,47 +744,14 @@ fn remove(
     whole_tree(document, cut)?;
     let position = find(&entries)?;
     let mut entries = entries;
-    let (_, value) = entries.remove(position);
-
-    // The same sentence `update::delete_page` says about a page, said about an embedded file,
-    // because it is the same clause and the same surprise. RFC 0003 section 5.3 asks for it
-    // exactly here — "[a]nyone deleting an attachment *to remove its content* needs a rewrite …
-    // this RFC only insists the refusal/behaviour be stated where the user deletes" — so both
-    // verbs say it, including to a face whose only channel for it is a log line (ADR 0861).
-    report.warnings.push(Warning {
-        source: at,
-        page: None,
-        detail: format!(
-            "{name}: §7.5.6 leaves a deleted object's bytes in the file — \"[d]eleted objects \
-             shall be left unchanged in the PDF file, but shall be marked as deleted by means of \
-             their cross-reference entries\" — so this file's content is still in the document, \
-             unreferenced, and removing it needs a rewrite rather than an update"
-        ),
-    });
-
-    // The objects this entry alone reached: the specification where the leaf held a
-    // reference, and the streams under its `/EF` — unless another home still reaches one.
-    let mut freed: Vec<ObjectId> = match filing::freed_by_removing(document, &value) {
-        Ok(freed) => freed,
-        Err(elsewhere) => {
-            report.warnings.push(Warning {
-                source: at,
-                page: None,
-                detail: format!(
-                    "{name}: its file specification and stream are left in use, because \
-                     another home in the document still reaches the stream ({elsewhere})"
-                ),
-            });
-            Vec::new()
-        }
-    };
+    let removed = [entries.remove(position)];
 
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let tree_id = ObjectId {
         number: document.next_object_number_searched(),
         generation: 0,
     };
-    replacements.insert(tree_id, filing::tree_root(entries));
+    replacements.insert(tree_id, filing::tree_root(entries.clone()));
     filing::point_holder_at_tree(
         &mut replacements,
         tree_id,
@@ -791,12 +763,28 @@ fn remove(
             tree_entry,
         },
     );
-    // The old root is what the holder rewrite reuses where the tree was indirect, so it is
-    // never both replaced and freed; a specification the tree held inline is not an object.
+    let stated = |id: ObjectId| {
+        // not a repair: an object this update does not write is the file's.
+        replacements
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| document.get(id))
+    };
+    let let_go = filing::let_go(document, &stated, &removed, &entries);
+    // An object this update writes is in use: the old root, where the tree was indirect.
+    let mut freed = let_go.freed;
     freed.retain(|id| !replacements.contains_key(id));
 
-    // An entry leaves the tree and nothing a structure element or a page reaches is freed
-    // (`filing::freed_by_removing` keeps what another home still reaches), so the claim stands.
+    report.warnings.extend(
+        said_of_a_removal(name, let_go.still_named, &entries).map(|detail| Warning {
+            source: at,
+            page: None,
+            detail,
+        }),
+    );
+
+    // An entry leaves the tree and nothing the document still names is freed ([`filing::let_go`]),
+    // so whatever a structure element or a page names is there as it was, and the claim stands.
     let settlement = pdfua::settle_update(document, &[], &mut replacements);
     let bytes = pdf_syntax::write::incremental_update_freeing(document, &replacements, &freed)
         .map_err(|error| Refusal::Update { at, error })?;
@@ -826,6 +814,47 @@ fn remove(
         },
     });
     Ok(())
+}
+
+/// What the report says of a file taken out of the tree under `name`: what in the document still
+/// names it, or that its bytes stay; and that `left`, the tree's other entries, file another of the
+/// name.
+fn said_of_a_removal(
+    name: &str,
+    still_named: Vec<(String, String)>,
+    left: &TreeEntries,
+) -> impl Iterator<Item = String> + use<> {
+    let mut said: Vec<String> = still_named
+        .into_iter()
+        .map(|(_, homes)| {
+            format!(
+                "{name}: the file is out of the /EmbeddedFiles tree and still in the document, \
+                 because it is still named by {homes}"
+            )
+        })
+        .collect();
+    if said.is_empty() {
+        // The same sentence `update::delete_page` says about a page, said about an embedded file,
+        // because it is the same clause and the same surprise. RFC 0003 section 5.3 asks for it
+        // exactly here — "[a]nyone deleting an attachment *to remove its content* needs a rewrite …
+        // this RFC only insists the refusal/behaviour be stated where the user deletes" — so both
+        // verbs say it, including to a face whose only channel for it is a log line (ADR 0861).
+        said.push(format!(
+            "{name}: §7.5.6 leaves a deleted object's bytes in the file — \"[d]eleted objects \
+             shall be left unchanged in the PDF file, but shall be marked as deleted by means of \
+             their cross-reference entries\" — so this file's content is still in the document, \
+             unreferenced, and removing it needs a rewrite rather than an update"
+        ));
+    }
+    if left
+        .iter()
+        .any(|(key, _)| pdf_syntax::text_string(key) == name)
+    {
+        said.push(format!(
+            "{name}: the tree files another file under this name, which is left in it"
+        ));
+    }
+    said.into_iter()
 }
 
 /// §12.5.6.15's annotation, and the page's `/Annots` rewritten to reach it.

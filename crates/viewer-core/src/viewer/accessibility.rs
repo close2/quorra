@@ -153,7 +153,7 @@ impl Viewer {
         }
         let beads: Vec<[f32; 4]> = on_screen.object.id.map_or_else(Vec::new, |id| {
             open.articles()
-                .beads_on_page(id)
+                .beads_on_page(&open.document, id)
                 .into_iter()
                 .filter_map(|bead| bead.rect)
                 .map(|rect| display_box(&on_screen.object, rect))

@@ -298,11 +298,11 @@ pub fn slot_of(
     page: ObjectId,
     index: usize,
 ) -> Result<Slot, SpliceError> {
-    let reference = Object::Reference(page);
+    let is_the_page = |id: ObjectId| document.same_object(id, page);
     let slots: Vec<usize> = kids_of(document, parent)
         .iter()
         .enumerate()
-        .filter(|(_, kid)| **kid == reference)
+        .filter(|(_, kid)| kid.as_reference().is_some_and(is_the_page))
         .map(|(at, _)| at)
         .collect();
     let first = slots
@@ -313,7 +313,12 @@ pub fn slot_of(
         .every()
         .iter()
         .enumerate()
-        .filter(|(_, shown)| shown.as_ref().is_some_and(|shown| shown.id == Some(page)))
+        .filter(|(_, shown)| {
+            shown
+                .as_ref()
+                .and_then(|shown| shown.id)
+                .is_some_and(is_the_page)
+        })
         .map(|(at, _)| at)
         .collect();
     if slots.len() == 1 && listed.len() <= 1 {

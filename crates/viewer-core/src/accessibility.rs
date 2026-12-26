@@ -2070,7 +2070,7 @@ fn walk(
                 // Table 355 makes `/Pg` the page a bare integer belongs to; an element with no
                 // `/Pg` anywhere up the chain is taken to be on the page being asked about,
                 // which is what a single-page structure tree means by stating nothing.
-                if on.is_some_and(|object| object != page) {
+                if on.is_some_and(|object| !document.same_object(object, page)) {
                     continue;
                 }
                 attribute(
@@ -2100,7 +2100,7 @@ fn walk(
             // [`AccessibilityNode`] through `objects`. Table 358's `/Pg` is what keeps such an
             // element from being pruned as belonging to another page.
             Child::Object { object, page: on } => {
-                if on.is_some_and(|object| object != page) {
+                if on.is_some_and(|object| !document.same_object(object, page)) {
                     continue;
                 }
                 names_object(object, parent, out);
@@ -2198,7 +2198,7 @@ fn count(
                 ),
             },
             Child::MarkedContent { page: on, .. } | Child::Object { page: on, .. } => {
-                here |= on.is_none_or(|on| on == page);
+                here |= on.is_none_or(|on| document.same_object(on, page));
             }
         }
     }
@@ -2268,7 +2268,7 @@ fn seek(
                 }
             }
             Child::MarkedContent { page: on, .. } | Child::Object { page: on, .. } => {
-                here |= on.is_none_or(|on| on == page);
+                here |= on.is_none_or(|on| document.same_object(on, page));
             }
         }
     }

@@ -58,6 +58,7 @@ pub mod forms_data;
 pub mod fragment;
 pub mod geospatial;
 pub mod guidelines;
+mod holders;
 pub use pdf_colour::function;
 pub use pdf_colour::icc;
 mod icon;
