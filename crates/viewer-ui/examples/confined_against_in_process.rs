@@ -46,7 +46,7 @@
 //!
 //! **The confined arm gives the device up across each wait that draws nothing**: the 200 ms waits
 //! for the worker's preparation to be taken in, the second worker's spawn and confinement, and
-//! `rest_until_read`'s polls for each read ahead. After each it brings a second device up and warms
+//! `rest`'s polls for each read ahead. After each it brings a second device up and warms
 //! it with one untimed draw of the page showing ([`across_a_wait`]), so that the timed draw after
 //! the wait carries no pipeline build and the card is held only while the child draws — the
 //! owner's rule, use the device and hold it briefly (`doc/questions/A2558`, ADR 8888).
@@ -64,6 +64,8 @@
     reason = "an instrument that cannot set itself up must fail loudly rather than measure nothing"
 )]
 
+#[path = "../tests/confined_sequence/mod.rs"]
+mod confined_sequence;
 #[path = "../../../tools/conformance/test-support/gpu_lock.rs"]
 mod gpu_lock;
 #[path = "../../../tools/conformance/test-support/gpu_lock_hook.rs"]
@@ -75,13 +77,11 @@ use std::process::Command as Child;
 use std::time::{Duration, Instant};
 
 use pdf_render::Rasterizer as _;
-use pdf_syntax::FileBytes;
 use render_raster::QuorraRasterizer;
-use viewer_confined::{Ahead, Confined, Payload, Reply};
-use viewer_core::{
-    Command, DocumentId, Event, PageTarget, Query, Rendered, RestrictionLevel, RestrictionPolicy,
-    RestrictionScope, Viewer,
-};
+use viewer_confined::{Confined, Payload, Reply};
+use viewer_core::{Command, Event, PageTarget, Query, Rendered, Viewer};
+
+use confined_sequence::{no_viewport, open, pages_of, rest_until_read, restrict, status_kib};
 
 /// `tests/launch_path.rs`'s viewport, in device pixels at scale 1.0.
 const VIEWPORT: (u32, u32) = (1600, 1000);
@@ -120,9 +120,6 @@ const FIGURES: [&str; 21] = [
     "open_command_ms",
     "round_trip_ms",
 ];
-
-/// The document every child opens.
-const DOCUMENT: DocumentId = DocumentId(0);
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -279,19 +276,6 @@ fn quickest(figures: &[f64]) -> f64 {
     figures.iter().copied().fold(f64::INFINITY, f64::min)
 }
 
-/// A `/proc/<pid>/status` field in kibibytes.
-fn status_kib(pid: &str, key: &str) -> Option<u64> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix(key))?
-        .trim()
-        .trim_end_matches("kB")
-        .trim()
-        .parse()
-        .ok()
-}
-
 /// A `/proc/<pid>/status` field summed over every process this one started that is still running,
 /// in kibibytes: the confined worker, read before it is ended (`/proc/<pid>/task/<tid>/children`).
 fn children_kib(key: &str) -> u64 {
@@ -315,37 +299,9 @@ fn device() -> QuorraRasterizer {
     QuorraRasterizer::new_headless().expect("a graphics device comes up")
 }
 
-fn restrict() -> Command {
-    Command::Restrict(RestrictionScope::Window(RestrictionPolicy::uniform(
-        RestrictionLevel::On,
-    )))
-}
-
+/// The gate's viewport, the window's first size.
 fn resize() -> Command {
-    Command::Resize {
-        width: VIEWPORT.0,
-        height: VIEWPORT.1,
-        scale: 1.0,
-    }
-}
-
-fn open(path: &Path) -> Command {
-    Command::Open {
-        id: DOCUMENT,
-        bytes: FileBytes::on_disk(path).expect("the document opens"),
-        password: None,
-        fragment: None,
-    }
-}
-
-fn pages_of(events: &[Event]) -> usize {
-    events
-        .iter()
-        .find_map(|event| match event {
-            Event::Opened { pages, .. } => Some(*pages),
-            _ => None,
-        })
-        .unwrap_or(0)
+    confined_sequence::resize(VIEWPORT)
 }
 
 fn print_figures(fields: &[(&str, f64)]) {
@@ -713,7 +669,7 @@ fn child_confined(path: &Path) {
     });
     let mut ahead = Vec::new();
     for _ in 0..wanted {
-        backend = across_a_wait(backend, &mut confined, rest_until_read);
+        backend = across_a_wait(backend, &mut confined, rest);
         let began = Instant::now();
         confined
             .handle(&Command::GoTo(PageTarget::Next))
@@ -759,33 +715,16 @@ fn child_confined(path: &Path) {
     ]);
 }
 
-/// A viewport of nothing before the open, as `quorra-confined` sends it: the worker's own starting
-/// size would have page one interpreted inside `Command::Open`, at a size nobody asked for, where
-/// the in-process window's `Viewer::new(0, 0, 1.0)` interprets nothing until its first `Resize`.
+/// Sends the viewport of nothing a confined host has before its window is up.
 fn no_viewport_yet(confined: &mut Confined) {
     confined.handle(&no_viewport()).expect("a resize crosses");
 }
 
-/// The command [`no_viewport_yet`] sends.
-fn no_viewport() -> Command {
-    Command::Resize {
-        width: 0,
-        height: 0,
-        scale: 1.0,
-    }
-}
-
-/// Tells the worker the host rests, as `quorra-confined` does, until the read it started has been
-/// taken in: [`Ahead::Nothing`] once the next page is read and kept, or there is none.
-fn rest_until_read(confined: &mut Confined) {
-    let began = Instant::now();
-    while began.elapsed() < Duration::from_secs(30) {
-        match confined.read_ahead().expect("the read ahead crosses") {
-            Ahead::Nothing => return,
-            Ahead::Started | Ahead::Reading => std::thread::sleep(Duration::from_millis(2)),
-        }
-    }
-    panic!("the worker's read ahead did not end in thirty seconds");
+/// Tells the worker the host rests until it has read the next page.
+fn rest(confined: &mut Confined) {
+    rest_until_read(confined, Duration::from_secs(30), |_| {
+        std::thread::sleep(Duration::from_millis(2));
+    });
 }
 
 /// Starts the worker the read-ahead and read-back turns are taken on, opened at `path` and sized,

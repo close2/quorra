@@ -50,6 +50,7 @@ pub mod stream;
 /// worker's sentence too; every other host reaches them here.
 pub use pdf_sandbox::untrusted;
 mod supervision;
+mod traffic;
 
 #[cfg(not(unix))]
 mod channel_pipe;
@@ -60,6 +61,7 @@ mod host;
 
 pub use crate::host::{Broker, Host, Listener, Provided, TransportError};
 pub use crate::supervision::{Canceller, ProgramMissing, describe_exit, program_beside_executable};
+pub use crate::traffic::Traffic;
 
 #[cfg(not(unix))]
 pub use crate::channel_pipe::{Channel, SentDescriptor};

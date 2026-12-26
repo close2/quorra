@@ -31,8 +31,6 @@
 //!   threads outside the domain, which `pdf_sandbox::lockdown_linux`'s header states as the rule
 //!   for every caller.
 
-use std::io::Write as _;
-
 use confined_transport::link::{Link, ReceivedDescriptor, Source};
 use pdf_render::Rasterizer as _;
 use render_cpu::CpuRasterizer;
@@ -183,23 +181,7 @@ fn message_budget(ceiling: u64, already: u64, threads: usize) -> u64 {
 /// Returns an error if the process could not be confined or the thread pool could not be built.
 /// A caller that gets one must not go on to interpret anything: it is not confined.
 pub fn confine() -> Result<WorkerLimits, std::io::Error> {
-    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
-    // A substitute font is read off the machine, and a confined process cannot read
-    // anything: `openat` is not on the seccomp allow-list, whose action is
-    // `SECCOMP_RET_KILL_PROCESS`, so the walk over the font directories ends this
-    // process instead of returning an `Err` it is already written to shrug off. Stated
-    // here for the same reason as the two steps below — this is the last moment it can
-    // be stated at all.
-    pdf_font::substitute::no_machine_fonts();
-    // ...and the port that gives them back, which is a *port* rather than a permission: the
-    // allow-list below is unchanged, this process still cannot name a path, and what it gains is
-    // that a description it sends — a family, a weight, the characters a script needs — may come
-    // back as a descriptor its broker opened (ADR 0880, `doc/todo/59`). Armed here for the same
-    // reason as the line above: after the lockdown nothing can be decided. A broker that offers
-    // nothing answers *nothing offered*, which is where this layer defaults to and is the posture
-    // ADR 0870 left.
-    pdf_font::provider::faces_come_from(confined_transport::link::ask_the_host);
-    confined_transport::link::requests_go_to_the_host(crate::WORKER_PROGRAM);
+    settle_what_cannot_be_settled_later();
 
     // **As wide as the machine, and the measurement is why** (ADR 1554): a page that crosses as
     // pixels is rasterised here while the host waits for it, and on `bug1815476.pdf` the round
@@ -233,6 +215,29 @@ pub fn confine() -> Result<WorkerLimits, std::io::Error> {
     })
 }
 
+/// What a worker states about itself before its confinement, because after it nothing can be:
+/// images are decoded here, no font file of the machine is reachable, and a face is asked of the
+/// host.
+fn settle_what_cannot_be_settled_later() {
+    pdf_sandbox::set_isolation(pdf_sandbox::Isolation::InProcess);
+    // A substitute font is read off the machine, and a confined process cannot read
+    // anything: `openat` is not on the seccomp allow-list, whose action is
+    // `SECCOMP_RET_KILL_PROCESS`, so the walk over the font directories ends this
+    // process instead of returning an `Err` it is already written to shrug off. Stated
+    // here for the same reason as the two steps below — this is the last moment it can
+    // be stated at all.
+    pdf_font::substitute::no_machine_fonts();
+    // ...and the port that gives them back, which is a *port* rather than a permission: the
+    // allow-list below is unchanged, this process still cannot name a path, and what it gains is
+    // that a description it sends — a family, a weight, the characters a script needs — may come
+    // back as a descriptor its broker opened (ADR 0880, `doc/todo/59`). Armed here for the same
+    // reason as the line above: after the lockdown nothing can be decided. A broker that offers
+    // nothing answers *nothing offered*, which is where this layer defaults to and is the posture
+    // ADR 0870 left.
+    pdf_font::provider::faces_come_from(confined_transport::link::ask_the_host);
+    confined_transport::link::requests_go_to_the_host(crate::WORKER_PROGRAM);
+}
+
 /// Runs the confined viewer to completion.
 ///
 /// Reads messages from standard input and writes answers to standard output, which are the pipes
@@ -245,10 +250,52 @@ pub fn confine() -> Result<WorkerLimits, std::io::Error> {
 /// rather than one it can trust.
 pub fn serve() -> Result<(), std::io::Error> {
     let limits = confine()?;
+    answer_every_frame(&limits, &mut std::io::stdout().lock())
+}
 
+/// [`serve`] in a process that is **not** confined, writing its answers to `output`, for a program
+/// that is counted and never for one a person runs.
+///
+/// An instrument that executes a program for it opens files, maps memory and keeps descriptors in
+/// the same process, so the confinement ends it: [`crate::WORKER_PROGRAM`] under valgrind dies before
+/// its greeting. This is the same loop over the same frames without that step, for
+/// `examples/confined_count.rs` (ADR 10427). The worker program has no way here, and a host cannot
+/// mistake one for the other: the greeting says what was reached, and
+/// [`pdf_sandbox::lockdown::Confinement::is_enforced`] answers `false` of this one.
+///
+/// **On a pool of one thread**, for the reason the launch gate's counted first frame is (ADR 2944):
+/// with two, a page's images are decoded ahead of the interpreter, and how many of them twice is a
+/// race the count would carry.
+///
+/// # Errors
+///
+/// Returns an error if the pool could not be built, or if a pipe failed.
+pub fn serve_unconfined(output: &mut impl std::io::Write) -> Result<(), std::io::Error> {
+    settle_what_cannot_be_settled_later();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .stack_size(RASTERISING_STACK)
+        .build_global()
+        .map_err(std::io::Error::other)?;
+    let limits = WorkerLimits {
+        confinement: pdf_sandbox::lockdown::Confinement {
+            landlock: pdf_sandbox::lockdown::LandlockLevel::Unavailable,
+            address_space_limit: 0,
+            system_calls: pdf_sandbox::lockdown::SystemCalls::Unfiltered,
+        },
+        strips: 1,
+        message_budget: u64::MAX,
+    };
+    answer_every_frame(&limits, output)
+}
+
+/// Greets the host with what `limits` says was reached, and answers its frames until it closes its
+/// end.
+fn answer_every_frame(
+    limits: &WorkerLimits,
+    output: &mut impl std::io::Write,
+) -> Result<(), std::io::Error> {
     let mut input = Link::stdin(crate::WORKER_PROGRAM);
-    let stdout = std::io::stdout();
-    let mut output = stdout.lock();
 
     output.write_all(&protocol::encode_handshake(limits.confinement))?;
     output.flush()?;
@@ -322,7 +369,7 @@ pub fn serve() -> Result<(), std::io::Error> {
                         }
                     }
                 }
-                Incoming::NoRoom { length } => refuse(&unaffordable(length, &limits)),
+                Incoming::NoRoom { length } => refuse(&unaffordable(length, limits)),
             };
             crate::relay::release_the_closed();
             answered

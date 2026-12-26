@@ -121,7 +121,7 @@ pub use printing::{CrossedPage, PageLoss};
 pub use protocol::display_list::{Crossing, RasterReason, Uncodable};
 pub use protocol::{ProtocolError, Uncarried};
 pub use resume::{RESTARTS, Reopen, Resume, Resuming};
-pub use worker::{WorkerLimits, confine, serve};
+pub use worker::{WorkerLimits, confine, serve, serve_unconfined};
 
 /// What a host holds so that it can end a confined viewer from another thread.
 ///
@@ -129,6 +129,11 @@ pub use worker::{WorkerLimits, confine, serve};
 /// what the process was doing (ADR 0846). Everything the type's own documentation says about why
 /// a cancel is a kill rather than a message applies here unchanged.
 pub use confined_transport::Canceller;
+
+/// What has crossed between a host and its worker ([`Confined::traffic`]).
+///
+/// `confined_transport`'s, because it is counted where the wire is (ADR 10426).
+pub use confined_transport::Traffic;
 
 /// The decoders on their own, without the process that produced the bytes.
 ///
@@ -1100,6 +1105,16 @@ impl Confined {
     #[must_use]
     pub fn canceller(&self) -> Canceller {
         self.host.canceller()
+    }
+
+    /// What has crossed between this side and the worker since the greeting: the round trips this
+    /// side waited for, and the bytes each way.
+    ///
+    /// What a gate holds a gesture to (`doc/checks/confined-path.toml`, ADR 10426): neither
+    /// count moves with the machine.
+    #[must_use]
+    pub fn traffic(&self) -> Traffic {
+        self.host.traffic()
     }
 
     /// Whether this viewer has been cancelled, in which case every call returns

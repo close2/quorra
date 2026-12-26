@@ -617,6 +617,16 @@ section_launch() {
         cargo test --release -p viewer-ui --test launch_path -- --ignored --nocapture
 }
 
+# What the confined boundary costs a window, counted, with no clock in it: round trips, bytes and
+# instructions of an open, a turn, a move of the pointer, a letter, a step of a search and a save
+# (ADRs 10426 to 10429). The build makes the worker asked and the program that counts it.
+section_confined_path() {
+    run "what the confined worker costs a window (doc/checks/confined-path.toml)" \
+        '^confined path:| panicked at ' \
+        walk large --build '--release -p viewer-confined --bins --example confined_count' -- \
+        cargo test --release -p viewer-ui --test confined_path -- --ignored --nocapture
+}
+
 # The toolkit windows' launch on both lanes, banded in doc/checks/toolkit-launch.toml by the harness
 # the two crates share (ADR 2125); `tools/daily-clocks.sh` judges both once a day, and `quorra`'s window
 # beside them (ADR 9782). On a machine over the load ceiling each prints its figures and fails as NOT
@@ -2060,7 +2070,7 @@ section_ratchets() {
     done
 }
 
-all="ledger departures flags names cited last-sentences navigation superlatives gods comments prose conformance docs annex-o governing questions records counts fuzz main-checkout gates-cost batches drive traps hosts windows binaries disk oracle-held fuzz-stale tests corpus golden ahead ahead-strips oracle text selection accessibility quorra fixed transform writer archive vfs confined launch toolkit-launch frame turn heavy dates xmp scripts save actions on-disk jpeg2000 instruments"
+all="ledger departures flags names cited last-sentences navigation superlatives gods comments prose conformance docs annex-o governing questions records counts fuzz main-checkout gates-cost batches drive traps hosts windows binaries disk oracle-held fuzz-stale tests corpus golden ahead ahead-strips oracle text selection accessibility quorra fixed transform writer archive vfs confined launch confined-path toolkit-launch frame turn heavy dates xmp scripts save actions on-disk jpeg2000 instruments"
 quick="ledger departures flags names cited last-sentences navigation superlatives gods comments prose conformance docs annex-o governing questions records counts fuzz main-checkout gates-cost batches drive traps hosts windows binaries disk oracle-held instruments"
 
 # Sections another section already runs. Not in `all`, because a full run pays for every line
@@ -2132,6 +2142,7 @@ for section in $sections; do
     writer) section_writer ;;
     vfs) section_vfs ;;
     launch) section_launch ;;
+    confined-path) section_confined_path ;;
     toolkit-launch) section_toolkit_launch ;;
     frame) section_frame ;;
     turn) section_turn ;;

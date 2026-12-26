@@ -11,6 +11,7 @@ use std::num::NonZeroU32;
 use crate::ring::{HostRing, RING, RingError, Shape};
 use crate::stream::{Budget, Stream, StreamError};
 use crate::supervision::Canceller;
+use crate::traffic::Traffic;
 use crate::{Channel, SentDescriptor, frame, greeting};
 
 /// A frame read inside a limit: its kind and payload, or its kind and length where it was longer
@@ -138,6 +139,8 @@ pub struct Host {
     /// How many resource requests this worker has sent in its whole life, counted against
     /// [`frame::MAX_RESOURCE_REQUESTS`] (ADR 4088).
     requests_brokered: usize,
+    /// What has crossed since the greeting ([`Self::traffic`]).
+    traffic: Traffic,
     /// The worker's memory ceiling, held by this process where the worker cannot hold it on
     /// itself — macOS (`pdf_sandbox::watch`, ADR 4521); `None` everywhere else.
     watch: Option<pdf_sandbox::watch::Watch>,
@@ -155,6 +158,7 @@ impl std::fmt::Debug for Host {
             .field("notices", &self.notices.as_ref().map(|_| "a listener"))
             .field("ring", &self.ring)
             .field("requests_brokered", &self.requests_brokered)
+            .field("traffic", &self.traffic)
             .field("watch", &self.watch)
             .finish()
     }
@@ -291,6 +295,7 @@ impl Host {
             notices: None,
             ring: None,
             requests_brokered: 0,
+            traffic: Traffic::default(),
             watch,
         })
     }
@@ -413,6 +418,12 @@ impl Host {
         self.canceller.clone()
     }
 
+    /// What has crossed between this host and its worker since the greeting, both ways.
+    #[must_use]
+    pub fn traffic(&self) -> Traffic {
+        self.traffic
+    }
+
     /// Whether this worker has been cancelled, in which case every call refuses.
     #[must_use]
     pub fn is_cancelled(&self) -> bool {
@@ -484,6 +495,7 @@ impl Host {
         descriptor: Option<SentDescriptor<'_>>,
     ) -> Result<(), TransportError> {
         let header = frame::header(kind, payload.len());
+        self.traffic.sent(payload.len());
         self.to_worker
             .send_header(&header, descriptor)
             .and_then(|()| self.to_worker.write_all(payload))
@@ -619,6 +631,8 @@ impl Host {
             self.read_exactly(&mut header)?;
             let (kind, length) =
                 frame::parse_header(header).ok_or(TransportError::UnrecognisedFrame)?;
+            let interjects = kind == frame::RESOURCE_REQUEST || kind == frame::NOTICE;
+            self.traffic.received(length, interjects);
             // The resource port, and it is answered here rather than handed up because it is not
             // an answer to anything the caller asked. The worker is blocked on this reply, so the
             // loop goes straight back to reading the frame that *is* the answer.
