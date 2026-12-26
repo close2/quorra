@@ -329,3 +329,42 @@ fn a_letter_sheet_at_96_dpi_has_no_row_past_the_paper() {
         (816, 1056)
     );
 }
+
+#[test]
+fn non_positive_dpi_bad_sheet_sizes_and_overflowing_strips_are_refused() {
+    for bad_dpi in [0.0_f32, -72.0, f32::NAN, f32::INFINITY] {
+        let mut bytes = Vec::from(*b"QGDIBND1");
+        bytes.extend_from_slice(&bad_dpi.to_bits().to_le_bytes());
+        assert!(gdi::read(&bytes).is_err(), "dpi {bad_dpi}");
+    }
+
+    for (width, height) in [(0_u32, 10), (10, 0), (u32::MAX, 10), (10, u32::MAX)] {
+        let mut bytes = Vec::from(*b"QGDIBND1");
+        bytes.extend_from_slice(&72.0_f32.to_bits().to_le_bytes());
+        bytes.extend_from_slice(&1_u32.to_le_bytes());
+        bytes.extend_from_slice(&width.to_le_bytes());
+        bytes.extend_from_slice(&height.to_le_bytes());
+        assert!(gdi::read(&bytes).is_err(), "sheet {width}x{height}");
+    }
+
+    // A strip at top = u32::MAX - 5 with height = 10 overflows u32 instead of fitting in 20 rows.
+    let mut bytes = Vec::from(*b"QGDIBND1");
+    bytes.extend_from_slice(&72.0_f32.to_bits().to_le_bytes());
+    bytes.extend_from_slice(&1_u32.to_le_bytes());
+    bytes.extend_from_slice(&4_u32.to_le_bytes());
+    bytes.extend_from_slice(&20_u32.to_le_bytes());
+    bytes.extend_from_slice(&2_u32.to_le_bytes());
+    bytes.extend_from_slice(&(u32::MAX - 5).to_le_bytes());
+    bytes.extend_from_slice(&40_u32.to_le_bytes()); // biSize
+    bytes.extend_from_slice(&4_u32.to_le_bytes()); // biWidth
+    bytes.extend_from_slice(&10_u32.to_le_bytes()); // biHeight
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // biPlanes
+    bytes.extend_from_slice(&24_u16.to_le_bytes()); // biBitCount
+    bytes.extend_from_slice(&0_u32.to_le_bytes()); // BI_RGB
+    bytes.extend_from_slice(&120_u32.to_le_bytes()); // biSizeImage (12 * 10)
+    bytes.extend_from_slice(&[0_u8; 8]); // biXPelsPerMeter / biYPelsPerMeter
+    bytes.extend_from_slice(&0_u32.to_le_bytes()); // biClrUsed
+    bytes.extend_from_slice(&0_u32.to_le_bytes()); // biClrImportant
+    bytes.extend_from_slice(&[0_u8; 120]);
+    assert!(gdi::read(&bytes).is_err(), "overflowing strip top+height");
+}

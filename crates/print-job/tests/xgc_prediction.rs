@@ -161,3 +161,76 @@ fn the_package_read_back_keeps_what_the_prediction_counts() {
     );
     assert_eq!(prediction.flattenings[2].bytes, 600 * 100);
 }
+
+#[test]
+fn four_up_pages_are_predicted_on_one_sheet_at_their_scaled_size() {
+    fn page_entry(list: &DisplayList, target: pdf_render::TargetSpec) -> xps::PageToWrite<'_> {
+        xps::PageToWrite {
+            list,
+            target,
+            glyphs: &[],
+            tiled_fills: &[],
+            images: &[],
+            colours: &[],
+        }
+    }
+    let mut cell = DisplayList::new(Size::new(200.0, 100.0));
+    cell.set_content_clip(Rect::from_corners(
+        Point::new(0.0, 0.0),
+        Point::new(200.0, 100.0),
+    ));
+    cell.push(fill(rectangle(0.0, 0.0, 200.0, 100.0), 0.5));
+    let target = pdf_render::TargetSpec::for_page(&cell, 1.0, 1 << 26).expect("a small page");
+    let pages = [
+        page_entry(&cell, target),
+        page_entry(&cell, target),
+        page_entry(&cell, target),
+        page_entry(&cell, target),
+    ];
+    let sheet = xps::SheetToWrite {
+        size: (200.0, 100.0),
+        cells: vec![
+            xps::PlacedPage {
+                page: 0,
+                origin: (0.0, 50.0),
+                scale: 0.5,
+            },
+            xps::PlacedPage {
+                page: 1,
+                origin: (100.0, 50.0),
+                scale: 0.5,
+            },
+            xps::PlacedPage {
+                page: 2,
+                origin: (0.0, 0.0),
+                scale: 0.5,
+            },
+            xps::PlacedPage {
+                page: 3,
+                origin: (100.0, 0.0),
+                scale: 0.5,
+            },
+        ],
+        media: None,
+    };
+    let written = xps::write_sheets(
+        &pages,
+        &[sheet],
+        &Ticket::default(),
+        &xps::Options::default(),
+    )
+    .expect("the 4-up package is written");
+    let read = xps::read_pages(&written.package, &Limits::default()).expect("the package reads");
+    assert_eq!(read.len(), 4);
+    let prediction = xgc::predict_pages(&read, 72.0);
+    assert_eq!(prediction.flattenings.len(), 4);
+    assert!(
+        prediction.flattenings.iter().all(|item| item.sheet == 0),
+        "{:?}",
+        prediction.flattenings
+    );
+    // Four half-scale 200x100 cells cover one 200x100 sheet at 72 dpi: 20_000 px, 60_000 bytes.
+    let pixels: u64 = prediction.flattenings.iter().map(|item| item.pixels).sum();
+    assert_eq!(pixels, 20_000, "{:?}", prediction.flattenings);
+    assert_eq!(prediction.bytes, 60_000, "{:?}", prediction.flattenings);
+}

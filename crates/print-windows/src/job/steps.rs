@@ -251,16 +251,28 @@ pub(super) fn prepare(
         page_count,
     } = document;
     not_contradictory(settings)?;
-    let plan = match plan {
+    let mut plan = match plan {
         Some(plan) => plan,
         None => silent(settings, &preferences, system, record)?,
     };
-    let selected = selected_pages(plan.ranges.value.as_deref(), page_count);
+    let mut selected = selected_pages(plan.ranges.value.as_deref(), page_count);
     if selected.is_empty() {
-        return Err(stop(
-            Status::Usage,
-            format!("no page of the document's {page_count} is in the range asked for"),
-        ));
+        if plan.ranges.from == Source::Document && page_count > 0 {
+            record.say(format!(
+                "the document's /PrintPageRange names no page of its {page_count}, so every page \
+                 is printed"
+            ));
+            plan.ranges = Chosen {
+                value: None,
+                from: Source::Queue,
+            };
+            selected = (0..page_count).collect();
+        } else {
+            return Err(stop(
+                Status::Usage,
+                format!("no page of the document's {page_count} is in the range asked for"),
+            ));
+        }
     }
     say_plan(&plan, (selected.len(), page_count), settings.raster, record);
     let mode = if plan.devmode.is_some() || settings.interactive {
@@ -1396,14 +1408,15 @@ fn v3_past_budget(
     budget: u64,
     record: &mut Record,
 ) -> Result<Option<u64>, Stop> {
-    let read =
-        print_job::xps::read(package, &print_job::xps::Limits::default()).map_err(|error| {
+    let read = print_job::xps::read_pages(package, &print_job::xps::Limits::default()).map_err(
+        |error| {
             stop(
                 Status::Refused,
                 format!("the package written does not read back: {error}"),
             )
-        })?;
-    let prediction = print_job::xgc::predict(&read, dpi);
+        },
+    )?;
+    let prediction = print_job::xgc::predict_pages(&read, dpi);
     let size = u64::try_from(package.len()).unwrap_or(u64::MAX);
     let predicted = size.saturating_add(prediction.bytes);
     let parts: Vec<String> = prediction
@@ -2609,5 +2622,65 @@ mod tests {
         let pages = selected_pages(Some(&ranges), 10_000);
         assert_eq!(pages, (0..10_000).collect::<Vec<usize>>());
         assert!(pages.capacity() <= 20_000, "{}", pages.capacity());
+    }
+
+    #[test]
+    fn print_page_range_outside_document_falls_back_to_all_pages_unless_caller_asked() {
+        let mut pdf = String::from("%PDF-2.0\n");
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintPageRange [5 6] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ];
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{body}\nendobj\n", index + 1));
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!(
+            "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        ));
+
+        let mut settings = Settings::default();
+        settings.output = Output::Package;
+        let opened = open(pdf.as_bytes().to_vec(), None).expect("opens");
+        let mut record = Record::new();
+        let (ready, _) = prepare(
+            &settings,
+            opened,
+            None,
+            &mut crate::system::ThisProcess,
+            &mut record,
+        )
+        .expect("out-of-bounds /PrintPageRange falls back to all pages");
+        assert!(!ready.package.is_empty());
+        assert!(
+            record
+                .lines
+                .iter()
+                .any(|line| line.contains("/PrintPageRange names no page")),
+            "{:?}",
+            record.lines
+        );
+
+        let mut explicit = Settings::default();
+        explicit.output = Output::Package;
+        explicit.pages = Some(vec![(5, 6)]);
+        let opened = open(pdf.into_bytes(), None).expect("opens");
+        let mut record = Record::new();
+        let refused = prepare(
+            &explicit,
+            opened,
+            None,
+            &mut crate::system::ThisProcess,
+            &mut record,
+        )
+        .expect_err("explicit --pages outside document is still a usage error");
+        assert_eq!(refused.status, Status::Usage);
     }
 }

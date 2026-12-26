@@ -487,8 +487,14 @@ fn page_range(document: &Document, preferences: &Dictionary) -> Vec<(i64, i64)> 
         .as_chunks::<2>()
         .0
         .iter()
-        .map(|&[first, last]| (first, last))
-        .collect()
+        .try_fold(Vec::new(), |mut ranges, &[first, last]| {
+            if first > last {
+                return None;
+            }
+            ranges.push((first, last));
+            Some(ranges)
+        })
+        .unwrap_or_default()
 }
 
 /// Whether Table 147's `/Enforce` array names this preference.
@@ -621,14 +627,14 @@ mod tests {
     /// "implementation dependent" default.
     #[test]
     fn a_page_range_below_the_first_page_states_nothing() {
-        for stated in ["[0 8]", "[0 -1]", "[0 0 1 2]"] {
+        for stated in ["[0 8]", "[0 -1]", "[0 0 1 2]", "[5 2]", "[1 2 6 3]"] {
             let doc = document(&format!(
                 "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences \
                  << /PrintPageRange {stated} >> >>"
             ));
             assert!(
                 ViewerPreferences::read(&doc).print_page_range.is_empty(),
-                "{stated} names a page the clause does not define"
+                "{stated} does not state valid ascending 1-based page sub-ranges"
             );
         }
         let doc = document(
