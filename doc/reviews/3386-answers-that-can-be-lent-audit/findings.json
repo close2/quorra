@@ -1,0 +1,101 @@
+[
+ {
+  "id": "3386-C01",
+  "kind": "a refusal that no later moment ends",
+  "severity": "medium",
+  "principle": "ADR 10459: \"What ends it is the answer's arrival\"; ADR 4337 point 5, as `PrintLosses` states it; ISO 32000-2 sets no rule here",
+  "summary": "A print confirmed at \"not yet\" is refused with \"print again in a moment\", and printing again comes to the same. `Query::PrintPage` is answered only inside a grant. `hold` is asked straight after the grant (C interface) or after the dialogue (GTK, Qt, quorra), before anybody has asked for those pages, so behind a pipe its first answer is always `NotYet`. The refusal ends the grant (`print_not_sent` calls `finish_the_print`), and with it anything the worker could still answer. The next print is a new grant and starts from nothing. If rounds 5 and 6 are built on this, no window on the confined seat can print. The confined GTK window does it right today: it asks for the count, waits for it as an event, and then calls `hold_counted`. No window can meet the fault now, since each one that calls `hold` has its viewer in its own process.",
+  "code": "crates/viewer-host/src/printing/losses.rs:28-31, :149-180 (`counted`, `hold`); crates/viewer-core/src/viewer/answers.rs:126-134 (answered only while `open.printing`); crates/viewer-ffi/src/window.rs:1592-1626, :1326-1330; crates/viewer-gtk/src/confined/printing.rs:14-18, :130-136, :383-415; crates/viewer-confined/src/printing.rs:52-69",
+  "source": "Tried to refute: could the seat fetch the pages at the grant? The C interface calls `hold` over every page while it handles `Event::Printing`, so there is no moment between. Could the answers of the first grant serve the second? `ask` must say `NotYet` where the viewer was not heard \"since what it is about last changed\", and a grant changes the purpose, the paper and the committed values. ADR 10459 says a host \"asks everything again\" when the answer arrives; nothing asks a print again, because the job is over.",
+  "failing_test": "viewer-host/tests/an_answer_from_behind_a_pipe.rs: a `Piped` that hears a page's `PrintPage` only after it was asked for, and forgets it at `Printing::Finish`, as a worker does. Start a print of page 0; at `NotYet` do what the decision says; let the answer arrive; go on. Expected: the job is held through or asked about once the answer is there. Today it is `Held::Refuse(NOT_COUNTED_YET)`, and after `Finish` and a second `Start` it is the same again. The mend: `hold` answers `Result<Held, NotYet>` (or `Held::Waiting`), the job stays granted, and the host calls it again, or `hold_counted`, when the pages are in.",
+  "fix_group": "G2, a print before its count: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs (its print test), doc/adr/10459; for C01 also the callers of `hold`: viewer-ffi `window.rs` and `session/printing.rs`, viewer-gtk and viewer-qt `host/printing.rs`, viewer-ui `quorra/printer.rs`. Shares its test file and the ADR with G1: one round, or G1 first"
+ },
+ {
+  "id": "3386-C02",
+  "kind": "a key lost where it used to wait",
+  "severity": "medium",
+  "principle": "ADR 10181, in `loading::waits`: \"Commands are carried out in the order they were given\"; the plan's section 3.3: \"commands wait in order\"",
+  "summary": "Space, Enter and the four arrows ask for the focus and the fields before they mean anything. Behind a pipe every command makes those answers old. So the first Space sends the turn, and each Space or arrow pressed while the page is read is answered with a sentence and thrown away. Today the same presses are kept: each becomes a turn that waits behind the read. `key_waits` does not help, because it answers no while nothing waits, and a read that is out is not itself something that waits. A person who pages with Space or holds Down loses keys and reads a line about it each time. The host cannot mend this: `decide` has turned `NotYet` into `Decided::Say(String)`, which looks like every other sentence, so it does not know that this key should be asked about again. The sequence key, not yet, answer, key does the second key once and correctly; the first is lost, and never done twice.",
+  "code": "crates/viewer-host/src/keys.rs:900-926 (`Err(NotYet) => Decided::Say`); crates/viewer-host/src/answering.rs:72-78 (`mark_up`); crates/viewer-host/src/in_order.rs:577-595; crates/viewer-host/src/native_window.rs:3167-3196; crates/viewer-host/src/loading.rs:880-886",
+  "source": "Tried to refute: in this process a second Space during a read reads the viewer as it stands, comes to `GoTo(Next)`, and `loading::waits` keeps it. A document without fields does not escape, since nobody knows that it has none until `Fields` is heard. While something does wait, `catch_up` takes the reads in on the window's thread; behind a pipe that either blocks, which ADR 10459 forbids, or leaves the answer out, and the key ends in the same sentence. The draft names the loss as its doubt 3 and leaves it to the seat, but the shape it hands over gives the seat nothing to keep.",
+  "failing_test": "viewer-host/tests/an_answer_from_behind_a_pipe.rs: with nothing heard, `decide` for Space answers a value a host can tell from a sentence (`Decided::NotYet`, new), and so does H with a selection nobody has heard of. Then a window test: Space, Space, Space while the first turn's read is out come to three pages, as they do in this process. The mend now is the variant alone, which each host may still say as today; keeping the key and asking again is round 5's.",
+  "fix_group": "G1, what a decision says when it has no answer yet: crates/viewer-host/src/answering.rs, crates/viewer-host/src/keys.rs, crates/viewer-host/src/form.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/menu.rs, crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs, one line in crates/viewer-gtk/src/confined/heard.rs; for C02 also the five matches on `Decided` in viewer-gtk, viewer-qt, viewer-ffi (two) and viewer-ui; doc/adr/10459"
+ },
+ {
+  "id": "3386-C03",
+  "kind": "silence written down as nothing",
+  "severity": "medium",
+  "principle": "ADR 10459: \"What an asker does on `NotYet`: nothing\"; ADR 10192, in `in_order.rs`: a key is not to do \"its work on whatever has taken the control's place\"",
+  "summary": "`key_waits` now lets a key wait because its control is not known yet. The next line of the same path, `Given::to_a_key`, asks with `query` and writes the silence down as \"this key operated nothing\". Such a key stands whatever happens to the focus in the same document. So Space meant for a check box, pressed behind a waiting page turn, is no longer stopped with \"what this was meant for is no longer there\": the turn takes the focus away, the key still stands, and it turns another page, or operates whatever control has the focus by then. ADR 10459 says of these four that `Given::stands` \"does nothing, which is right, and gives the wrong reason\". That holds for a click and a control and not for a key.",
+  "code": "crates/viewer-host/src/in_order.rs:45-47 (`operates` through `pressed`), :128-133 (`On::Key(.., None)` stands), :279-286 (`to_a_key`), :577-595; crates/viewer-core/src/viewer/navigation.rs:709-717 (a turn takes the focus); doc/adr/10459-not-yet-is-told-apart-from-nothing.md, last section",
+  "source": "Tried to refute: `Given` still takes a `&Viewer`, so nothing can meet this until round 4 gives it the seat. The type does not warn then, because `operates` compiles over either. In this process the box is written down as `Some(box)` and the key is stopped, which `a_click_and_a_key_are_told_from_the_same_ones_in_a_copy` holds for another document.",
+  "failing_test": "viewer-host/tests/an_answer_from_behind_a_pipe.rs, once `to_a_key` takes the asker beside what gives the identity: `Piped::on_the_box()`, nothing heard; `Given::to_a_key(Space)`; send `GoTo(Next)`; hear everything. Expected: `stands` is false, as with the same viewer heard from the start. Today's reading makes it true. The mend: `operates` answers `Result<Option<ObjectId>, NotYet>`, and `On::Key` holds a third state that does not stand; until then the ADR's sentence is corrected.",
+  "fix_group": "G1, what a decision says when it has no answer yet: crates/viewer-host/src/answering.rs, crates/viewer-host/src/keys.rs, crates/viewer-host/src/form.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/menu.rs, crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs, one line in crates/viewer-gtk/src/confined/heard.rs; for C02 also the five matches on `Decided` in viewer-gtk, viewer-qt, viewer-ffi (two) and viewer-ui; doc/adr/10459"
+ },
+ {
+  "id": "3386-C04",
+  "kind": "a promise the compiler could hold and does not",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 1: \"No silent error swallowing\"; ADR 10459: \"`ask` has a default that always knows\", \"wrong for a host behind a pipe\"",
+  "summary": "The default of `ask` is right for one of the trait's three implementors and wrong for the kind the trait was made for. `Heard`, which is behind a pipe today, inherits \"always knows\". A seat that forgets to write `ask` compiles, passes every test and turns the page on a check box. There is a shape that costs less than the present one: make `ask` the required method and give `query` the default, `self.ask(query).unwrap_or(Answer::None)`. `query` then cannot disagree with `ask`, and a host that does not say what it knows does not compile. The draft's own tests write exactly that `query` by hand, twice.",
+  "code": "crates/viewer-host/src/answering.rs:29-49, :64-68, :149-164 (the third implementor, a test's); crates/viewer-gtk/src/confined/heard.rs:741; crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs:111-123, :211-222",
+  "source": "Tried to refute: does it force work on a window that is to be deleted? One line: `Heard`'s method becomes `ask` and its result is wrapped in `Ok`, which says in the code what ADR 10459 says in prose. `Viewer`'s own `query` is an inherent method and stays the one its callers reach, so the path in this process gains nothing. ADR 10459 already wants the default gone, only later, when the seat that could forget it has been written.",
+  "failing_test": "No run-time test: the compiler is the test. Remove `ask` from `Piped` in viewer-host/tests/an_answer_from_behind_a_pipe.rs and the crate must not build. Today it builds, and then `a_key_is_not_decided_out_of_an_answer_that_has_not_come` is what fails, in the test's own host only.",
+  "fix_group": "G1, what a decision says when it has no answer yet: crates/viewer-host/src/answering.rs, crates/viewer-host/src/keys.rs, crates/viewer-host/src/form.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/menu.rs, crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs, one line in crates/viewer-gtk/src/confined/heard.rs; for C02 also the five matches on `Decided` in viewer-gtk, viewer-qt, viewer-ffi (two) and viewer-ui; doc/adr/10459"
+ },
+ {
+  "id": "3386-C05",
+  "kind": "a level overruled by a question it does not ask",
+  "severity": "low",
+  "principle": "`PrintLosses::Print`: \"Print; each page still says its own losses as it draws: ADR 4337's `off`\"; CLAUDE.md, *A document's restrictions*: \"it shall always be possible to turn them off\", applied to this program's own hold",
+  "summary": "At the level `print` the count decides nothing: `print_job::job::decide` prints with no word said, whatever was counted. `hold` counts all the same and refuses the job where the count is not in. A reader who chose never to be held is held. The new test asserts it for all four levels.",
+  "code": "crates/viewer-host/src/printing/losses.rs:167-180; crates/print-job/src/job.rs:67-86; crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs:183-206; doc/adr/10459 (\"the job is refused at every level\")",
+  "source": "Tried to refute: the other three levels do need the count, `warn` for its sentence. At `print` both a job with losses and one without come to `Print { said: None }`. Skipping the count would also save one interpretation of each page in this process; that was not measured and is no part of the finding.",
+  "failing_test": "The same test with the level split off: `hold(&piped, [0], PrintLosses::Print)` with nothing heard is `Held::Print { said: None }`; the other three wait.",
+  "fix_group": "G2, a print before its count: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs (its print test), doc/adr/10459; for C01 also the callers of `hold`: viewer-ffi `window.rs` and `session/printing.rs`, viewer-gtk and viewer-qt `host/printing.rs`, viewer-ui `quorra/printer.rs`. Shares its test file and the ADR with G1: one round, or G1 first"
+ },
+ {
+  "id": "3386-C06",
+  "kind": "a sentence about time that is not so",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 4, comments say why and are true; `Ticker::wake`: \"the time a timer waits is measured from the command that set it\"",
+  "summary": "Two cases leave the new sentence \"what passed meanwhile is the timer's\". The first timer of a window: nothing is being counted at `NotYet`, so counting starts when the answer comes, and the timer is late by as long as the worker was busy. A timer replaced during the silence: the old timer's count goes on, and the new one is charged for time from before it was set, so it runs early; asked between the two, the ticker would have heard that no timer is held and forgotten the count. Late is harmless, since every toolkit's timer is. Early is small. The words claim neither.",
+  "code": "crates/viewer-host/src/script_timers.rs:43-67",
+  "source": "Tried to refute: no tick is lost or sent twice. `tick` moves the count by what it carries, a wake at `NotYet` arms nothing, and an armed timer that fires during the silence sends one tick, which waits in order. The answer's arrival has to lead to `wake` again; ADR 10459 says so and round 5 must do it. A related fault is older than this commit: a timer set while another is being counted is charged for the time since the last tick (`Timers::set`, `Timers::elapse`); see the review.",
+  "failing_test": "viewer-host/tests/an_answer_from_behind_a_pipe.rs: `wake(NotYet, 0 ms)`, then `wake(Some(300), 200 ms)`. The words want 100 ms and the code gives 300 ms. Mend the words: late by the silence for the first timer. For the replaced one: `wake(Some(300), 0)`, `NotYet` at 100, `Some(1000)` at 150 gives 850 ms.",
+  "fix_group": "G3, words only: crates/viewer-host/src/script_timers.rs, crates/viewer-host/src/drawing.rs, crates/viewer-gtk/src/confined.rs, crates/viewer-ui/src/bin/quorra-confined/screen.rs, crates/viewer-confined/src/protocol/tests/{frames,events_queries}.rs, doc/adr/10458, doc/history/3381-answers-that-can-be-lent.md"
+ },
+ {
+  "id": "3386-C07",
+  "kind": "a reason in a record that is not so",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 4: \"the reasoning matters as much as the result\"",
+  "summary": "ADR 10458 gives as its second reason that `viewer-ffi`'s `frame_pixels` \"does the same for C\", and the history says that Qt and C borrow the pixels \"for longer than an answer lives\". C borrows nothing. `quorra_frame_copy` and its window twin copy into the caller's buffer inside one call, and `Session::frame_copy` says why no pointer is lent. `frame_pixels` is a Rust method between the two. In Qt the slice does not leave `append_frame` either (\"no borrowed slice or image escapes this call\"); there it is the signature of `frame_views`, which consumes the list, that an owned raster would not fit. So \"an owned one could not be used\" is too strong: it would take a changed signature in two places. The decision stands on the first reason alone.",
+  "code": "doc/adr/10458-an-answer-is-lent-or-owned-and-pixels-are-always-lent.md, *Decision*; doc/history/3381-answers-that-can-be-lent.md, second item; crates/viewer-ffi/src/abi/queries.rs:222-239; crates/viewer-ffi/src/session/frames.rs:101-135; crates/viewer-qt/cpp/window.cpp:4016-4038",
+  "source": "Tried to refute: no entry point of the C interface was found that hands out a pointer to pixels. An ADR may not be rewritten once it has landed, so this is the moment.",
+  "failing_test": "None: words. Strike the C half of the second reason and say \"would need `frame_views` and `frame_pixels` changed\".",
+  "fix_group": "G3, words only: crates/viewer-host/src/script_timers.rs, crates/viewer-host/src/drawing.rs, crates/viewer-gtk/src/confined.rs, crates/viewer-ui/src/bin/quorra-confined/screen.rs, crates/viewer-confined/src/protocol/tests/{frames,events_queries}.rs, doc/adr/10458, doc/history/3381-answers-that-can-be-lent.md"
+ },
+ {
+  "id": "3386-C08",
+  "kind": "comments the commit made untrue",
+  "severity": "low",
+  "principle": "CLAUDE.md, *Where knowledge lives*: a comment \"carries the current reason\"",
+  "summary": "Seven comments still say that only a viewer can make a `RenderToken`. Two of them are why `DrawRequest` and the confined windows' own `Draw` exist; since ADR 10460 the reason is another one, or none.",
+  "code": "crates/viewer-host/src/drawing.rs:130-137, :1498-1502 (\"there is no way to invent one\"); crates/viewer-gtk/src/confined.rs:188-191; crates/viewer-ui/src/bin/quorra-confined/screen.rs:43-50; crates/viewer-confined/src/protocol/tests/events_queries.rs:537; crates/viewer-confined/src/protocol/tests/frames.rs:7, :368",
+  "source": "Tried to refute: the statement that the worker's viewer mints on the far side is still true; what is false is that a host \"cannot hold that type\". `viewer-ffi/src/lib.rs:56` stays true: the C interface shows no token.",
+  "failing_test": "None: `grep -rn 'RenderToken' crates` read once after the mend.",
+  "fix_group": "G3, words only: crates/viewer-host/src/script_timers.rs, crates/viewer-host/src/drawing.rs, crates/viewer-gtk/src/confined.rs, crates/viewer-ui/src/bin/quorra-confined/screen.rs, crates/viewer-confined/src/protocol/tests/{frames,events_queries}.rs, doc/adr/10458, doc/history/3381-answers-that-can-be-lent.md"
+ },
+ {
+  "id": "3386-C09",
+  "kind": "a line no test would miss",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1; the draft's `red.patch` replaces `ask` a function at a time",
+  "summary": "`operated_by` asks twice, and only the first asking is held. The test's host knows everything or nothing, so with the focus heard and the fields not, nothing is tested. Put `query` back for `Fields` and every test passes, while Space on a check box turns the page again. This is the likely case behind a pipe, since the fields are the larger answer.",
+  "code": "crates/viewer-host/src/form.rs:852-867; crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs:64-131",
+  "source": "Tried to refute: `a_key_on_a_control_not_heard_of_waits_in_its_turn` uses the same host and stops at `Focus` too.",
+  "failing_test": "viewer-host/tests/an_answer_from_behind_a_pipe.rs: a host on the check box that answers `Focus` and says `NotYet` to `Fields`: Space is not decided. Green on the draft, red with `viewer.query(Query::Fields)`.",
+  "fix_group": "G1, what a decision says when it has no answer yet: crates/viewer-host/src/answering.rs, crates/viewer-host/src/keys.rs, crates/viewer-host/src/form.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/menu.rs, crates/viewer-host/tests/an_answer_from_behind_a_pipe.rs, one line in crates/viewer-gtk/src/confined/heard.rs; for C02 also the five matches on `Decided` in viewer-gtk, viewer-qt, viewer-ffi (two) and viewer-ui; doc/adr/10459"
+ }
+]
