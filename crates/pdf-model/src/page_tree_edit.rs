@@ -82,7 +82,7 @@ pub fn inherited_from(document: &Document, parent: ObjectId, key: &str) -> Optio
         if !seen.insert(at) {
             return None;
         }
-        let node = document.get(at);
+        let node = document.value_of(at);
         let node = node.as_dict()?;
         if supplies(document, node, key) {
             return node.get(key).cloned();
@@ -184,7 +184,7 @@ pub fn ancestry(document: &Document, page: ObjectId) -> Vec<ObjectId> {
         // object number Table 31 requires it to be — "( Required; shall be an indirect reference )
         // The page tree node that is the immediate parent of this page object".
         let Some(parent) = document
-            .get(here)
+            .value_of(here)
             .as_dict()
             .and_then(|dict| dict.get("Parent").cloned())
             .as_ref()
@@ -205,7 +205,7 @@ pub fn ancestry(document: &Document, page: ObjectId) -> Vec<ObjectId> {
 #[must_use]
 pub fn node_with(document: &Document, node: ObjectId, kids: Vec<Object>, count: i64) -> Object {
     let mut dict = document
-        .get(node)
+        .value_of(node)
         .as_dict()
         .cloned()
         // not a repair: a node that is no dictionary is written as the two entries this edit sets.
@@ -352,7 +352,7 @@ pub enum SpliceError {
 
 /// The new pages put into the node the anchor belongs to, beside it, and Table 30's `/Count`
 /// raised on that node and every node in `chain` above it; the nodes rewritten go into
-/// `replacements`. `chain` is the anchor's [`ancestry`]; an empty one splices nothing.
+/// `replacements`, each under the object that holds it ([`Document::place_of`], ADR 10362). `chain` is the anchor's [`ancestry`]; an empty one splices nothing.
 ///
 /// # Errors
 ///
@@ -382,7 +382,7 @@ pub fn splice_into_tree(
     // not a repair: no update holds more pages than `i64` counts.
     let leaves = i64::try_from(splice.placed.len()).unwrap_or(i64::MAX);
     replacements.insert(
-        parent,
+        document.place_of(parent).0,
         node_with(
             document,
             parent,
@@ -393,7 +393,7 @@ pub fn splice_into_tree(
     for above in chain.iter().skip(1) {
         let kids = kids_of(document, *above);
         replacements.insert(
-            *above,
+            document.place_of(*above).0,
             node_with(
                 document,
                 *above,

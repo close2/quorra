@@ -504,7 +504,8 @@ impl Carry {
                 let tree = trees
                     .entry(at)
                     .or_insert_with(|| pdf_model::structure::Tree::of(document));
-                if let (Some(tree), Object::Dictionary(dict)) = (tree.as_ref(), document.get(id))
+                if let (Some(tree), Object::Dictionary(dict)) =
+                    (tree.as_ref(), document.value_of(id))
                     && let Some(pdf_model::structure::StandardType::Heading(level)) =
                         tree.standard_role(document, &dict)
                 {

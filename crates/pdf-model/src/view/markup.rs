@@ -366,7 +366,7 @@ impl ViewState {
                 .map(|added| added.id)
         };
         let on_the_page = || {
-            let stated = document.get(page);
+            let stated = document.value_of(page);
             let annots = crate::annotation::page_annots(document, stated.as_dict()?);
             annots.as_array()?.iter().find_map(|entry| {
                 let id = entry.as_reference()?;
@@ -667,7 +667,7 @@ impl ViewState {
             added.retyped = true;
             return true;
         }
-        let Some(dict) = document.get(annotation).as_dict().cloned() else {
+        let Some(dict) = document.value_of(annotation).as_dict().cloned() else {
             return false;
         };
         if document
@@ -723,7 +723,7 @@ impl ViewState {
             added.retyped = true;
             return true;
         }
-        let Some(dict) = document.get(annotation).as_dict().cloned() else {
+        let Some(dict) = document.value_of(annotation).as_dict().cloned() else {
             return false;
         };
         if !is_text_note(document, &dict) {
@@ -861,7 +861,7 @@ impl ViewState {
         // field's widget; the one on top is asked rather than the next one down, which is not the
         // one under the pointer (ADR 3413).
         let widget = widgets_at(document, page, self, x, y).last().copied()?;
-        let dict = document.get(widget).as_dict().cloned()?;
+        let dict = document.value_of(widget).as_dict().cloned()?;
         super::annotations::passes(
             super::annotations::Gate::Responds,
             document,

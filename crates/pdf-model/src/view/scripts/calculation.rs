@@ -73,7 +73,7 @@ impl ViewState {
                 ));
                 return;
             }
-            let Some(dictionary) = document.get(field).as_dict().cloned() else {
+            let Some(dictionary) = document.value_of(field).as_dict().cloned() else {
                 continue;
             };
             let widgets = crate::view::widgets_under(document, [field]);
@@ -199,9 +199,12 @@ impl ViewState {
             .iter()
             .filter(|(_, widgets)| {
                 widgets.first().is_some_and(|widget| {
-                    document.get(*widget).as_dict().is_some_and(|dictionary| {
-                        site::terminal_action(document, dictionary, "C").is_some()
-                    })
+                    document
+                        .value_of(*widget)
+                        .as_dict()
+                        .is_some_and(|dictionary| {
+                            site::terminal_action(document, dictionary, "C").is_some()
+                        })
                 })
             })
             .map(|(name, _)| name.to_string())
@@ -255,7 +258,7 @@ impl ViewState {
             if self.is_editing(first) {
                 continue;
             }
-            let Some(widget) = document.get(first).as_dict().cloned() else {
+            let Some(widget) = document.value_of(first).as_dict().cloned() else {
                 continue;
             };
             if !matches!(
@@ -394,7 +397,7 @@ impl ViewState {
         text: &str,
     ) -> Option<String> {
         let first = widgets.first().copied()?;
-        let widget = document.get(first).as_dict().cloned()?;
+        let widget = document.value_of(first).as_dict().cloned()?;
         match site::of_widget(document, &widget, Trigger::Validate) {
             Site::Absent => None,
             Site::Library(call) => match call.validate(text) {

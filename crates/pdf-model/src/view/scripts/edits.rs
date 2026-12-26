@@ -420,9 +420,12 @@ impl ViewState {
         // 1665).
         if let Property::Style(glyph) = property
             && !widgets.iter().all(|widget| {
-                document.get(*widget).as_dict().is_some_and(|dictionary| {
-                    crate::appearance::draws_dingbats(document, dictionary)
-                })
+                document
+                    .value_of(*widget)
+                    .as_dict()
+                    .is_some_and(|dictionary| {
+                        crate::appearance::draws_dingbats(document, dictionary)
+                    })
             })
         {
             self.report(format!(

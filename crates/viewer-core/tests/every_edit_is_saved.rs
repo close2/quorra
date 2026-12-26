@@ -34,6 +34,9 @@ const PLACE: (f32, f32) = (100.0, 100.0);
 /// How far one is moved.
 const BY: (f32, f32) = (30.0, 20.0);
 
+/// What the interactive form states beside its fields.
+const FORM: &str = "/DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g)";
+
 /// What is unusual about a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum File {
@@ -50,9 +53,12 @@ enum File {
     RightsInTheCatalog,
     /// The same in a file whose table is rebuilt.
     RebuiltRights,
+    /// Its page, its lists of annotations and fields, its form and its name trees are each named
+    /// through an object that is only a reference (§7.3.10), and it holds a file of its producer's.
+    Chained,
 }
 
-const FILES: [File; 8] = [
+const FILES: [File; 9] = [
     File::Healthy,
     File::Rebuilt,
     File::CutShort,
@@ -61,6 +67,7 @@ const FILES: [File; 8] = [
     File::Rights,
     File::RightsInTheCatalog,
     File::RebuiltRights,
+    File::Chained,
 ];
 
 /// The page a mark is put on.
@@ -119,16 +126,48 @@ fn objects(file: File) -> Vec<String> {
             "<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (theirs) /F 0 /P {of} >>"
         )
     };
-    vec![
-        format!(
-            "<< /Type /Catalog /Pages 2 0 R /AcroForm 8 0 R {perms} \
-             /Names << /Templates << /Names [(stamp) 10 0 R] >> /Pages << /Names [(one) 3 0 R] >> \
-             >> >>"
-        ),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+    let named =
+        "/Templates << /Names [(stamp) 10 0 R] >> /Pages << /Names [(one) 3 0 R] >>".to_owned();
+    let (page, fields, annots, names, tail) = if file == File::Chained {
+        let tail = [
+            "16 0 R",
+            "3 0 R",
+            "18 0 R",
+            "[7 0 R]",
+            "20 0 R",
+            "[6 0 R 7 0 R 9 0 R]",
+            "22 0 R",
+            &format!("<< {named} /EmbeddedFiles 23 0 R >>"),
+            "24 0 R",
+            "<< /Names [(theirs.txt) 25 0 R] >>",
+            "<< /Type /Filespec /F (theirs.txt) /UF (theirs.txt) /EF << /F 26 0 R >> >>",
+            "<< /Type /EmbeddedFile /Length 5 >>\nstream\nfirst\nendstream",
+            "28 0 R",
+            &format!("<< /Fields 17 0 R {FORM} >>"),
+        ]
+        .map(str::to_owned);
+        (
+            "15 0 R",
+            "27 0 R".to_owned(),
+            "19 0 R",
+            "21 0 R".to_owned(),
+            tail.to_vec(),
+        )
+    } else {
+        (
+            "3 0 R",
+            "8 0 R".to_owned(),
+            "[6 0 R 7 0 R 9 0 R]",
+            format!("<< {named} >>"),
+            Vec::new(),
+        )
+    };
+    let mut objects = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /AcroForm {fields} {perms} /Names {names} >>"),
+        format!("<< /Type /Pages /Kids [{page}] /Count 1 >>"),
         format!(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R \
-             /Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R 7 0 R 9 0 R] {lost} >>"
+             /Resources << /Font << /F1 5 0 R >> >> /Annots {annots} {lost} >>"
         ),
         format!("<< /Length {} >>\nstream\n{marks}\nendstream", marks.len()),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -137,7 +176,7 @@ fn objects(file: File) -> Vec<String> {
         "<< /Type /Annot /Subtype /Widget /Rect [120 10 190 30] /F 4 /FT /Tx /T (order) \
          /DA (/F1 12 Tf 0 g) >>"
             .to_owned(),
-        format!("<< {form} /DR << /Font << /F1 5 0 R >> >> /DA (/F1 12 Tf 0 g) >>"),
+        format!("<< {form} {FORM} >>"),
         "<< /Type /Annot /Subtype /Link /Rect [0 180 20 200] \
          /A << /Type /Action /S /ImportData /F (data.fdf) >> >>"
             .to_owned(),
@@ -151,7 +190,9 @@ fn objects(file: File) -> Vec<String> {
          << /Type /TransformParams /V /2.2 /P true /Form [/FillIn] /Document [/FullSave] >> >>] >>"
             .to_owned(),
         "<< /UR3 13 0 R >>".to_owned(),
-    ]
+    ];
+    objects.extend(tail);
+    objects
 }
 
 /// The bytes of one kind of file.
@@ -419,8 +460,34 @@ struct Held {
     marks: Vec<(String, String, [i64; 4])>,
     /// Whether each answers another of the page.
     answers: usize,
-    files: usize,
+    /// The corners of every highlight, in default user space (Table 182's `/QuadPoints`).
+    quads: Vec<i64>,
+    /// Every file embedded in the document or on its last page, by name.
+    files: Vec<(String, Vec<u8>)>,
     field: Option<String>,
+    /// What of the producer's an edit has no business with and the file no longer states.
+    dropped: Vec<&'static str>,
+    /// The entries of the first page whose objects the source lost, that name something now: a new
+    /// object under a number the file still names (ADR 10334).
+    taken: Vec<&'static str>,
+}
+
+/// §7.11.3's file specification, as the name and the bytes it stands for.
+fn file_of(document: &Document, specification: &Object) -> (String, Vec<u8>) {
+    let specification = document.resolve(specification);
+    let dict = specification.as_dict().expect("Table 43: a dictionary");
+    let name = document.get_key(dict, "UF");
+    let name = pdf_syntax::text_string(name.as_string().expect("Table 43's /UF"));
+    let embedded = document.get_key(dict, "EF");
+    let stream = embedded
+        .as_dict()
+        .map(|embedded| document.get_key(embedded, "F"))
+        .expect("Table 43's /EF");
+    let bytes = stream
+        .as_stream()
+        .and_then(|stream| document.decoded_stream_data(stream))
+        .expect("Table 44: the file's bytes");
+    (name, bytes.to_vec())
 }
 
 fn held(document: &Document) -> Held {
@@ -433,6 +500,7 @@ fn held(document: &Document) -> Held {
     };
     let listed = document.get_key(&last.dict, "Annots");
     let listed = listed.as_array().unwrap_or_default();
+    let mut on_the_page = Vec::new();
     for entry in listed {
         let annotation = document.resolve(entry);
         let dict = annotation.as_dict().expect("§12.5.2: a dictionary");
@@ -447,6 +515,18 @@ fn held(document: &Document) -> Held {
             let number = rect.as_array().and_then(|rect| rect[at].as_number());
             number.expect("Table 166: a rectangle").round() as i64
         };
+        if subtype == "Highlight" {
+            let quads = document.get_key(dict, "QuadPoints");
+            let quads = quads.as_array().expect("Table 182: an array");
+            held.quads.extend(
+                quads
+                    .iter()
+                    .map(|at| at.as_number().expect("a number").round() as i64),
+            );
+        }
+        if subtype == "FileAttachment" {
+            on_the_page.push(file_of(document, dict.get("FS").expect("Table 187")));
+        }
         held.answers += usize::from(
             dict.get("IRT")
                 .is_some_and(|to| listed.contains(to) && *to != Object::Null),
@@ -460,19 +540,46 @@ fn held(document: &Document) -> Held {
     held.marks.sort();
     let catalog = document.catalog().expect("a catalog");
     let names = document.get_key(&catalog, "Names");
-    held.files = names
-        .as_dict()
-        .map(|names| document.get_key(names, "EmbeddedFiles"))
-        .and_then(|tree| tree.as_dict().map(|tree| document.get_key(tree, "Names")))
-        .and_then(|names| names.as_array().map(|names| names.len() / 2))
-        .unwrap_or_default();
+    let tree = |key: &str| {
+        names
+            .as_dict()
+            .map(|names| document.get_key(names, key))
+            .and_then(|tree| tree.as_dict().map(|tree| document.get_key(tree, "Names")))
+            .and_then(|names| names.as_array().map(<[Object]>::to_vec))
+            .unwrap_or_default()
+    };
+    held.files = tree("EmbeddedFiles")
+        .chunks_exact(2)
+        .map(|entry| file_of(document, &entry[1]))
+        .chain(on_the_page)
+        .collect();
+    held.files.sort();
+    for (key, name) in [("Templates", "stamp"), ("Pages", "one")] {
+        if !tree(key).contains(&Object::String(name.as_bytes().to_vec().into())) {
+            held.dropped.push(key);
+        }
+    }
+    let first = pages.get(0).expect("a first page");
+    for key in ["B", "AF"] {
+        if !document.get_key(&first.dict, key).is_null() {
+            held.taken.push(key);
+        }
+    }
     let form = document.get_key(&catalog, "AcroForm");
     let fields = form.as_dict().map(|form| document.get_key(form, "Fields"));
     held.field = fields
         .as_ref()
         .and_then(Object::as_array)
         .and_then(|fields| document.resolve(&fields[0]).as_dict().cloned())
-        .and_then(|field| text(document.get_key(&field, "V")));
+        .and_then(|field| {
+            if text(document.get_key(&field, "T")).as_deref() != Some("order") {
+                held.dropped.push("the field");
+            }
+            text(document.get_key(&field, "V"))
+        });
+    if fields.is_none_or(|fields| fields.as_array().is_none_or(<[Object]>::is_empty)) {
+        held.dropped.push("Fields");
+    }
     held
 }
 
@@ -509,6 +616,15 @@ fn added(base: &Held, held: &Held) -> Option<(String, String, [i64; 4])> {
     <[_; 1]>::try_from(left).ok().map(|[one]| one)
 }
 
+/// The corners of a highlight of the page's one word stand about the word: it starts at (60, 150)
+/// in a font of 12 units, whose five letters are between two and five of those units wide.
+fn about_the_word(quads: &[i64]) -> bool {
+    quads.len() == 8
+        && quads
+            .chunks_exact(2)
+            .all(|corner| (58..=120).contains(&corner[0]) && (140..=165).contains(&corner[1]))
+}
+
 /// Every act on one page of one file, and what of it the saved file does not hold.
 fn shortfalls(file: File, page: Page) -> Vec<String> {
     let mut short = Vec::new();
@@ -536,7 +652,21 @@ fn shortfalls(file: File, page: Page) -> Vec<String> {
     let base = Held {
         pages: if page == Page::Own { 1 } else { 2 },
         marks: vec![("Text".to_owned(), "theirs".to_owned(), [10, 10, 30, 30])],
+        files: if file == File::Chained {
+            vec![("theirs.txt".to_owned(), b"first".to_vec())]
+        } else {
+            Vec::new()
+        },
         ..Held::default()
+    };
+    let ledger = |base: &Held| {
+        let mut files = base.files.clone();
+        files.push(("ledger.txt".to_owned(), b"kept".to_vec()));
+        files.sort();
+        Held {
+            files,
+            ..base.clone()
+        }
     };
     check(&[], &|held| *held == base);
 
@@ -546,6 +676,11 @@ fn shortfalls(file: File, page: Page) -> Vec<String> {
         (Act::FileOnThePage, "FileAttachment", ""),
     ];
     for (put, subtype, contents) in kinds {
+        let base = if put == Act::FileOnThePage {
+            ledger(&base)
+        } else {
+            base.clone()
+        };
         let at = after(file, page, &[put])
             .ok()
             .and_then(|held| added(&base, &held));
@@ -575,14 +710,9 @@ fn shortfalls(file: File, page: Page) -> Vec<String> {
     });
     check(&[Act::Highlight], &|held| {
         added(&base, held).is_some_and(|(subtype, ..)| subtype == "Highlight")
+            && about_the_word(&held.quads)
     });
-    check(&[Act::FileInTheDocument], &|held| {
-        *held
-            == Held {
-                files: 1,
-                ..base.clone()
-            }
-    });
+    check(&[Act::FileInTheDocument], &|held| *held == ledger(&base));
     if page == Page::Own {
         check(&[Act::Fill], &|held| {
             held.field.as_deref() == Some("typed") && held.marks == base.marks
@@ -623,6 +753,86 @@ fn what_the_window_shows_is_in_the_file() {
         short.len(),
         short.join("\n")
     );
+}
+
+/// A second save writes what was done since the first, over the first or over the file as opened,
+/// and holds both; and a file on disk is saved by its update alone (ADR 10158).
+#[test]
+fn a_second_save_and_a_file_on_disk_hold_the_same() {
+    for file in FILES {
+        let mut viewer = opened(file, Page::Own);
+        act(&mut viewer, Act::Note);
+        let first = held(&saved(&mut viewer).expect("it is saved"));
+        does(&mut viewer, Command::Written { document: DOCUMENT });
+        act(&mut viewer, Act::FileInTheDocument);
+        let second = held(&saved(&mut viewer).expect("it is saved again"));
+        assert_eq!(second.marks, first.marks, "{file:?}");
+        assert_eq!(second.files.len(), first.files.len() + 1, "{file:?}");
+        assert_eq!((second.dropped, second.taken), (vec![], vec![]), "{file:?}");
+    }
+    let source = bytes(File::Chained);
+    let path = std::env::temp_dir().join(format!("every-edit-{}.pdf", std::process::id()));
+    std::fs::write(&path, &source).expect("the directory for temporary files takes one");
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    does(
+        &mut viewer,
+        Command::Open {
+            id: DOCUMENT,
+            bytes: pdf_syntax::FileBytes::on_disk(&path).expect("it opens"),
+            password: None,
+            fragment: None,
+        },
+    );
+    act(&mut viewer, Act::Note);
+    let update = does(&mut viewer, Command::Save)
+        .into_iter()
+        .find_map(|event| match event {
+            Event::Appended { update, .. } => Some(update),
+            _ => None,
+        })
+        .expect("the update of a file on disk");
+    let mut whole = source;
+    whole.extend_from_slice(&update.section);
+    std::fs::remove_file(path).expect("this test's own file");
+    let held = held(&Document::open(whole).expect("it opens"));
+    assert_eq!(held.marks.len(), 2, "{held:?}");
+    assert_eq!(held.dropped, Vec::<&str>::new(), "{held:?}");
+}
+
+/// A page tree that leads to no page has no place for one more, though the file's table is sound:
+/// the save is refused, and a copy, which states a tree of its own, is offered and holds the
+/// page and the mark on it (ADRs 10326, 10364).
+#[test]
+fn a_page_added_to_a_file_with_no_page_tree_is_saved_in_a_copy() {
+    let text = String::from_utf8(bytes(File::Healthy)).expect("the fixture is text");
+    // The same length, so that the table still places every object.
+    let text = text.replace("/Kids [3 0 R] /Count 1", "/Kids [     ] /Count 0");
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    does(
+        &mut viewer,
+        Command::Open {
+            id: DOCUMENT,
+            bytes: text.into_bytes().into(),
+            password: None,
+            fragment: None,
+        },
+    );
+    assert_eq!(pages(&viewer), 1, "the page is found by searching");
+    supplied(
+        &mut viewer,
+        "/Pages [ << /Templates [ << /TRef << /Name (stamp) >> >> ] >> ]",
+    );
+    does(&mut viewer, Command::GoTo(PageTarget::Last));
+    act(&mut viewer, Act::Note);
+    let events = does(&mut viewer, Command::Save);
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::FreshCopyOffered { .. })),
+        "{events:?}"
+    );
+    let held = held(&saved(&mut viewer).expect("the copy is made"));
+    assert_eq!((held.pages, held.marks.len()), (2, 2), "{held:?}");
 }
 
 /// A page made of a template shows the template's own annotations, of which the save writes copies

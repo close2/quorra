@@ -39,7 +39,7 @@
 use std::collections::BTreeMap;
 
 use pdf_syntax::tree::{self, TreeKey};
-use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId};
+use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, place_of};
 
 /// Why an annotation could not be filed; nothing was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -92,10 +92,13 @@ pub fn file_annotation(
             .unwrap_or_else(|| document.get(id))
     };
     let resolve = |object: &Object| match object {
-        Object::Reference(id) => current(*id),
+        Object::Reference(id) => place_of(*id, current).1,
         other => other.clone(),
     };
-    let dict_of = |id: ObjectId| match current(id) {
+    // Each object is changed where its value stands (§7.3.10, ADR 10362), and named as the file
+    // names it.
+    let place = |id: ObjectId| place_of(id, current).0;
+    let dict_of = |id: ObjectId| match place_of(id, current).1 {
         Object::Dictionary(dict) => Some(dict),
         _ => None,
     };
@@ -111,13 +114,15 @@ pub fn file_annotation(
         .and_then(dict_of)
         .ok_or(Unfiled::NoStructureTree)?;
     let root_id = match catalog.get("StructTreeRoot") {
-        Some(Object::Reference(id)) => *id,
+        Some(Object::Reference(id)) => place(*id),
         Some(_) => return Err(Unfiled::Direct("structure tree root")),
         None => return Err(Unfiled::NoStructureTree),
     };
     let mut root = dict_of(root_id).ok_or(Unfiled::NoStructureTree)?;
     let (parent_tree_id, mut parent_tree) = match root.get("ParentTree") {
-        Some(Object::Reference(id)) => (Some(*id), dict_of(*id).ok_or(Unfiled::NoParentTree)?),
+        Some(Object::Reference(id)) => {
+            (Some(place(*id)), dict_of(*id).ok_or(Unfiled::NoParentTree)?)
+        }
         Some(Object::Dictionary(dict)) => (None, dict.clone()),
         _ => return Err(Unfiled::NoParentTree),
     };
@@ -127,12 +132,13 @@ pub fn file_annotation(
 
     let (parent_id, after) = placement(
         document,
-        &dict_of,
+        (&dict_of, &place),
         &resolve,
         (&root, root_id),
         &parent_tree,
         &page_dict,
     );
+    let parent_id = place(parent_id);
     let mut parent = if parent_id == root_id {
         root.clone()
     } else {
@@ -143,6 +149,8 @@ pub fn file_annotation(
         inherited_language(&catalog, &resolve, &dict_of, &parent, parent_id, root_id)
             .is_none_or(|inherited| !inherited.eq_ignore_ascii_case(language.as_bytes()))
     });
+
+    let (annotation_at, page_at) = (place(annotation), place(page));
 
     // Every read is done: from here on the filing cannot fail.
     let element_id = take(next);
@@ -186,15 +194,22 @@ pub fn file_annotation(
     replacements.insert(root_id, Object::Dictionary(root));
     replacements.insert(element_id, Object::Dictionary(element));
     annot.insert(name("StructParent"), Object::Integer(key));
-    replacements.insert(annotation, Object::Dictionary(annot));
+    replacements.insert(annotation_at, Object::Dictionary(annot));
     // ISO 14289-1 section 7.18.3 asks for `/Tabs /S`, and ISO 14289-2 section 8.9.3.3 admits it; a
     // page that states another order keeps the producer's.
     if page_dict.get("Tabs").is_none() {
         page_dict.insert(name("Tabs"), Object::Name(name("S")));
-        replacements.insert(page, Object::Dictionary(page_dict));
+        replacements.insert(page_at, Object::Dictionary(page_dict));
     }
     Ok(())
 }
+
+/// What the filing asks of an object it has the number of: the dictionary it leads to, and the object
+/// that dictionary stands in ([`place_of`]).
+type Objects<'a> = (
+    &'a dyn Fn(ObjectId) -> Option<Dictionary>,
+    &'a dyn Fn(ObjectId) -> ObjectId,
+);
 
 /// Where the element goes, as its parent and the sibling it follows: after the last element this
 /// page's marked content belongs to, climbed out of any fixed grouping, and otherwise last under
@@ -207,7 +222,7 @@ pub fn file_annotation(
 /// array of one, or the root where it has several.
 fn placement(
     document: &Document,
-    dict_of: &dyn Fn(ObjectId) -> Option<Dictionary>,
+    (dict_of, place): Objects<'_>,
     resolve: &dyn Fn(&Object) -> Object,
     (root, root_id): (&Dictionary, ObjectId),
     parent_tree: &Dictionary,
@@ -222,9 +237,13 @@ fn placement(
             _ => None,
         })
         .and_then(|element| {
-            let parent = dict_of(element)?.get("P").and_then(Object::as_reference)?;
+            let parent = place(dict_of(element)?.get("P").and_then(Object::as_reference)?);
             Some(out_of_fixed_groupings(
-                document, dict_of, root_id, element, parent,
+                document,
+                (dict_of, place),
+                root_id,
+                element,
+                parent,
             ))
         });
     match anchor {
@@ -254,7 +273,7 @@ const MAX_CLIMB: usize = 64;
 /// is a child of the `Formula` element around the `math`.
 fn out_of_fixed_groupings(
     document: &Document,
-    dict_of: &dyn Fn(ObjectId) -> Option<Dictionary>,
+    (dict_of, place): Objects<'_>,
     root_id: ObjectId,
     mut element: ObjectId,
     mut parent: ObjectId,
@@ -291,7 +310,7 @@ fn out_of_fixed_groupings(
             break;
         };
         element = parent;
-        parent = grand;
+        parent = place(grand);
     }
     (element, parent)
 }
@@ -554,7 +573,7 @@ pub(crate) fn spoken(document: &Document, annotation: ObjectId, annot: &Dictiona
         };
     };
     let resolve = |object: &Object| document.resolve(object);
-    let dict_of = |id: ObjectId| document.get(id).as_dict().cloned();
+    let dict_of = |id: ObjectId| document.value_of(id).as_dict().cloned();
     let root = document.get_key(&catalog, "StructTreeRoot");
     // not a repair: a root written directly has no number, and §7.5.4 makes object number 0
     //   one that "shall always be free", which no element is, so the climb stops at none for it.

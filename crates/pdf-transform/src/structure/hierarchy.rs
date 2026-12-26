@@ -20,6 +20,17 @@ enum Reach {
     Nothing,
 }
 
+/// The object that holds what `value` leads to, where `value` is a reference: what every element
+/// and page of the source is known by here, whatever chain names it ([`Document::place_of`], ADR
+/// 10362).
+pub(super) fn element_named(host: &dyn Host, at: usize, value: &Object) -> Option<ObjectId> {
+    let named = value.as_reference()?;
+    Some(
+        host.source(at)
+            .map_or(named, |document| document.place_of(named).0),
+    )
+}
+
 impl Carry {
     /// Walks one source's hierarchy from the structure tree root, keeping what reaches a page.
     ///
@@ -41,7 +52,7 @@ impl Carry {
         };
         let mut seen = BTreeSet::new();
         for child in &children {
-            let Some(id) = child.as_reference() else {
+            let Some(id) = element_named(host, at, child) else {
                 // Table 355 makes `/P` "( Required; shall be an indirect reference )", so an
                 // element written directly into its parent cannot be named by its own children,
                 // and a hierarchy this module rebuilds by reference cannot hold it: counted apart
@@ -98,14 +109,17 @@ impl Carry {
             let Some(document) = host.source(at) else {
                 return Ok(Reach::Nothing);
             };
-            let Object::Dictionary(element) = document.get(id) else {
+            let Object::Dictionary(element) = document.value_of(id) else {
                 return Ok(Reach::Nothing);
             };
             // Table 355's `/Pg`: "( Optional; required if K is an integer object or an array
             // containing integer objects; shall be an indirect reference ) A page object
             // representing a page on which some or all of the content items designated by the K
             // entry shall be rendered."
-            let stated = element.get("Pg").and_then(Object::as_reference);
+            let stated = element
+                .get("Pg")
+                .and_then(Object::as_reference)
+                .map(|page| document.place_of(page).0);
             let own = stated.filter(|page| carried.contains_key(page));
             let children = children_of(document, &element);
             let identifier = match document.get_key(&element, "ID") {
@@ -234,7 +248,9 @@ impl Carry {
                 // dictionary."
                 if let Some(b"MCR" | b"OBJR") = kind.as_deref() {
                     {
-                        let here = dict.get("Pg").and_then(Object::as_reference);
+                        let here = dict
+                            .get("Pg")
+                            .and_then(|page| element_named(host, at, page));
                         let Some(page) = here.or(stated_page) else {
                             return Ok(Outcome::Unplaceable);
                         };
@@ -249,7 +265,7 @@ impl Carry {
                 } else {
                     {
                         // An element written directly into this one's `/K`, as at the root.
-                        let Some(id) = child.as_reference() else {
+                        let Some(id) = element_named(host, at, child) else {
                             self.inline_elements = self.inline_elements.saturating_add(1);
                             return Ok(Outcome::Dropped);
                         };

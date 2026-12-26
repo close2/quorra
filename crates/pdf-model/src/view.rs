@@ -1543,14 +1543,24 @@ pub enum SaveError {
         /// What it would lack, each as [`Self::Lacking`] says it.
         what: Vec<String>,
     },
+    /// The file's page tree leads to no page, so an update has no node to put an added page under,
+    /// and a whole copy, which states a tree of its own over the pages found, has one (ADR 10364).
+    #[error(
+        "{pages} page(s) the imported form data added have no place in this file's page tree, which \
+         leads to no page, so nothing was written"
+    )]
+    Unplaced {
+        /// How many pages were added.
+        pages: usize,
+    },
 }
 
 impl SaveError {
     /// Whether the way out of this refusal is [`Saving::FreshCopy`]: a file keyed on an identifier
     /// it does not state, which no update can key the same way and a whole copy with an identifier
-    /// of its own can (ADR 4172), and a file whose cross-reference table was rebuilt, which has no
+    /// of its own can (ADR 4172), a file whose cross-reference table was rebuilt, which has no
     /// table for an update to chain to where a copy states its own (`doc/questions/A2805`, ADR
-    /// 10241).
+    /// 10241), and a page added to a file whose tree leads to no page (ADR 10364).
     #[must_use]
     pub const fn offers_fresh_copy(&self) -> bool {
         matches!(
@@ -1558,7 +1568,7 @@ impl SaveError {
             Self::Update(
                 pdf_syntax::write::UpdateError::UnstatedIdentifier
                     | pdf_syntax::write::UpdateError::Recovered
-            )
+            ) | Self::Unplaced { .. }
         )
     }
 

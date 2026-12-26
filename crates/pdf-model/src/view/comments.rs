@@ -863,7 +863,7 @@ impl ViewState {
     pub fn annotation_locked_in_place(&self, document: &Document, annotation: ObjectId) -> bool {
         let dict = match self.added.iter().find(|added| added.id == annotation) {
             Some(added) => added.dict.clone(),
-            None => match document.get(annotation).as_dict() {
+            None => match document.value_of(annotation).as_dict() {
                 Some(dict) => dict.clone(),
                 None => return false,
             },
@@ -926,7 +926,7 @@ impl ViewState {
         if let Some(added) = self.added.iter().find(|added| added.id == annotation) {
             return Some(added.dict.clone());
         }
-        let stated = document.get(annotation);
+        let stated = document.value_of(annotation);
         self.as_shown(document, Some(annotation), stated.as_dict()?)
             .map(std::borrow::Cow::into_owned)
     }
@@ -953,7 +953,7 @@ impl ViewState {
             .page_holding(document, annotation)
             .ok_or(RearrangeRefusal::NotOnAPage)?;
         let dict = document
-            .get(annotation)
+            .value_of(annotation)
             .as_dict()
             .cloned()
             .ok_or(RearrangeRefusal::NotOnAPage)?;

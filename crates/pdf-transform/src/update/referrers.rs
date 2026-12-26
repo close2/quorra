@@ -332,7 +332,7 @@ fn outline_items(
         if !seen.insert(id) {
             break;
         }
-        let item = document.get(id);
+        let item = document.value_of(id);
         let Some(item) = item.as_dict() else {
             break;
         };

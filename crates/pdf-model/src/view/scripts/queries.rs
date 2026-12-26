@@ -80,7 +80,7 @@ impl ViewState {
         name: &crate::view::QualifiedName,
     ) -> Option<String> {
         let widget = table.widgets_of(name)?.first().copied()?;
-        let object = document.get(widget);
+        let object = document.value_of(widget);
         let dictionary = object.as_dict()?;
         // `Self::field_value`'s reading, from the same table.
         let shown = crate::appearance::field_text_value(
@@ -151,7 +151,7 @@ impl ViewState {
     ) -> Option<usize> {
         let widget = *table.get(name)?.first()?;
         let page = document
-            .get(widget)
+            .value_of(widget)
             .as_dict()?
             .get("P")
             .and_then(Object::as_reference)?;
@@ -230,7 +230,7 @@ impl ViewState {
     ) -> Option<String> {
         /// Table 231 bit 26, `RichText`.
         const RICH_TEXT: i64 = 1 << 25;
-        let dictionary = document.get(widget);
+        let dictionary = document.value_of(widget);
         let dictionary = dictionary.as_dict()?;
         let field =
             crate::appearance::Field::read(document, dictionary, self.annotation(widget).value);
@@ -265,7 +265,7 @@ impl ViewState {
     /// A widget's value as the text a script reads: a text field's characters, a button's state
     /// name, a choice field's first selected item.
     pub(in crate::view) fn text_of(&self, document: &Document, widget: ObjectId) -> Option<String> {
-        let object = document.get(widget);
+        let object = document.value_of(widget);
         let dictionary = object.as_dict()?;
         let field =
             crate::appearance::Field::read(document, dictionary, self.annotation(widget).value);

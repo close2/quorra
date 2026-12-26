@@ -139,7 +139,7 @@ pub fn refuse_a_page_tree_reaching_none_of_the_pages_drawn(
 /// Both refusals' walk, from the catalog's `/Pages`.
 fn refuse(document: &Document, root: ObjectId, held: Held) -> Result<(), Refusal> {
     let Some(pages) = document
-        .get(root)
+        .value_of(root)
         .as_dict()
         .and_then(|catalog| catalog.get("Pages").and_then(Object::as_reference))
     else {
@@ -215,7 +215,7 @@ fn walk(
     if depth > MAX_DEPTH || walked.examined > MAX_NODES_VISITED || !walked.nodes.insert(node) {
         return Ok(());
     }
-    let value = document.get(node);
+    let value = document.value_of(node);
     let Some(dict) = value.as_dict() else {
         return Ok(());
     };
@@ -350,7 +350,7 @@ fn restatable<'a>(document: &Document, mut kids: impl Iterator<Item = &'a Object
 /// The kind of child one `/Kids` entry is.
 fn child(document: &Document, kid: &Object) -> Child {
     match kid {
-        Object::Reference(id) if document.get(*id).as_dict().is_some() => Child::Dictionary,
+        Object::Reference(id) if document.value_of(*id).as_dict().is_some() => Child::Dictionary,
         Object::Reference(id) if document.xref().location(id.number).is_some() => Child::NotHeld,
         _ if kid.as_dict().is_some() => Child::Dictionary,
         _ => Child::NamingNothing,
@@ -403,7 +403,7 @@ pub fn children_not_held(document: &Document) -> ChildrenNotHeld {
         if depth > MAX_DEPTH || !walked.insert(node) {
             continue;
         }
-        let value = document.get(node);
+        let value = document.value_of(node);
         let Some(kids) = value
             .as_dict()
             .and_then(|dict| dict.get("Kids"))
@@ -589,7 +589,7 @@ pub fn restated_nodes(document: &Document) -> Result<RestatedNodes, NotRestated>
         if depth > MAX_DEPTH || visited > MAX_NODES_VISITED {
             continue;
         }
-        let id = entry.as_reference();
+        let id = entry.as_reference().map(|id| document.place_of(id).0);
         if id.is_some_and(|id| !walked.insert(id)) {
             continue;
         }
@@ -639,6 +639,13 @@ pub fn restated_nodes(document: &Document) -> Result<RestatedNodes, NotRestated>
     Ok(out)
 }
 
+/// A node a `/Kids` names, by the object that holds it, which is the one a restated `/Count` is
+/// written in ([`Document::place_of`], ADR 10362).
+fn place_of_entry(document: &Document, named: ObjectId) -> (Option<ObjectId>, Object) {
+    let (place, value) = document.place_of(named);
+    (Some(place), value)
+}
+
 /// One count of the tree.
 struct Tally<'a> {
     /// The document whose tree is counted.
@@ -661,7 +668,7 @@ impl Tally<'_> {
             return 0;
         }
         let (id, value) = match entry {
-            Object::Reference(id) => (Some(*id), self.document.get(*id)),
+            Object::Reference(id) => place_of_entry(self.document, *id),
             Object::Dictionary(_) | Object::Stream(_) => (None, entry.clone()),
             _ => return 0,
         };
@@ -682,7 +689,7 @@ impl Tally<'_> {
         let mut count = 0_usize;
         for kid in kids {
             if let Object::Reference(kid) = kid
-                && self.path.contains(kid)
+                && self.path.contains(&self.document.place_of(*kid).0)
             {
                 continue;
             }

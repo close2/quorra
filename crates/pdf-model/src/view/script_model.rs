@@ -1532,7 +1532,7 @@ impl ViewState {
         pages: &BTreeMap<ObjectId, usize>,
     ) -> Option<FieldState> {
         let first = widgets.first().copied()?;
-        let object = document.get(first);
+        let object = document.value_of(first);
         let stored = object.as_dict()?;
         // Table 234's `/Opt` as a script left it, so the options and what is selected among them
         // are the list the page draws (ADR 1737).
@@ -1637,7 +1637,7 @@ impl ViewState {
         id: ObjectId,
         form: Option<&Dictionary>,
     ) -> Option<WidgetState> {
-        let object = document.get(id);
+        let object = document.value_of(id);
         let widget = object.as_dict()?;
         let field = crate::appearance::Field::read(document, widget, self.annotation(id).value);
         let characteristics = document.get_key(widget, "MK");
@@ -1987,7 +1987,7 @@ fn base_font_of(document: &Document, form: Option<&Dictionary>, name: &pdf_synta
 fn intent_of(document: &Document, group: ObjectId) -> Vec<String> {
     let text = |name: &pdf_syntax::Name| String::from_utf8_lossy(name.as_bytes()).into_owned();
     let stated = document
-        .get(group)
+        .value_of(group)
         .as_dict()
         .map(|dictionary| document.get_key(dictionary, "Intent"));
     let names: Vec<String> = match stated {

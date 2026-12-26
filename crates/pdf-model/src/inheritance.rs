@@ -190,7 +190,7 @@ pub(crate) fn ancestors(
     document: &Document,
     start: Dictionary,
 ) -> Ancestors<impl Fn(ObjectId) -> Option<Dictionary> + '_> {
-    Ancestors::from((None, start), |id| document.get(id).as_dict().cloned())
+    Ancestors::from((None, start), |id| document.value_of(id).as_dict().cloned())
 }
 
 /// The chain above the object `start` in `document`, starting with it; empty where `start` is not
@@ -199,7 +199,7 @@ pub(crate) fn ancestors_of(
     document: &Document,
     start: ObjectId,
 ) -> Ancestors<impl Fn(ObjectId) -> Option<Dictionary> + '_> {
-    let fetch = |id: ObjectId| document.get(id).as_dict().cloned();
+    let fetch = |id: ObjectId| document.value_of(id).as_dict().cloned();
     let mut walk = Ancestors::from((Some(start), Dictionary::new()), fetch);
     walk.next = (walk.fetch)(start).map(|dict| (Some(start), dict));
     walk
@@ -264,7 +264,7 @@ impl Inherited {
     /// Resolves `widget`'s chain, reading each field above it at most once per document.
     pub(crate) fn of(document: &Document, widget: &Dictionary) -> Self {
         let memo = document.derived::<Lineages>();
-        let fetch = |id: ObjectId| document.get(id).as_dict().cloned();
+        let fetch = |id: ObjectId| document.value_of(id).as_dict().cloned();
         // The walk starts above the widget, which the reader already holds.
         let Some(start) = parent_of(widget, &fetch) else {
             return Self {

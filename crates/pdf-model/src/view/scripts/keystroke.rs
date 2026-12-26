@@ -21,7 +21,7 @@ impl ViewState {
         let Some(first) = taking.first().copied() else {
             return Verdict::Stands;
         };
-        let Some(widget) = document.get(first).as_dict().cloned() else {
+        let Some(widget) = document.value_of(first).as_dict().cloned() else {
             return Verdict::Stands;
         };
         match site::of_widget(document, &widget, Trigger::Keystroke) {
@@ -117,7 +117,7 @@ impl ViewState {
         let Some(first) = taking.first().copied() else {
             return Selected::Stands;
         };
-        let Some(stored) = document.get(first).as_dict().cloned() else {
+        let Some(stored) = document.value_of(first).as_dict().cloned() else {
             return Selected::Stands;
         };
         let annotation =

@@ -61,24 +61,45 @@ impl Document {
     /// not read it from end to end. A writer that reads the whole file anyway asks
     /// [`Self::next_object_number_searched`].
     ///
+    /// **A `/Size` that leaves no room is not trusted**, whatever the length: Table 15 lets a file
+    /// state 4294967295, and every new object would be given that one number.
+    ///
     /// Where the file states or names numbers so high that none is left after them for an object a
     /// reader may be expected to hold ([`MAX_XREF_ENTRIES`]), the number is the first of a row that is
     /// free further down.
     #[must_use]
     pub fn next_object_number(&self) -> u32 {
+        self.next_object_number_beside(&[])
+    }
+
+    /// [`Self::next_object_number`], for a writer that has put objects under `written` already: the
+    /// number is none of theirs either.
+    ///
+    /// What a number comes after is no reason that it is free: in a file whose numbers reach the last
+    /// ones there are, the number after the highest one written may be another object's, so the
+    /// written ones are weighed with what the file states and names (ADR 10363).
+    #[must_use]
+    pub(crate) fn next_object_number_beside(&self, written: &[u32]) -> u32 {
         if self.bytes.len() > SEARCHED_WHATEVER_THE_TABLE
             && self.table_of_the_file().size_is_past_what_is_stated()
         {
-            return self.xref.past_every_stated_number();
+            let next = past(&self.xref, written);
+            if leaves_room(next) {
+                return next;
+            }
         }
-        self.next_object_number_searched()
+        unused_number(&self.xref, self.named(), written)
     }
 
     /// [`Self::next_object_number`], from a search of the file whatever its table says.
     #[must_use]
     pub fn next_object_number_searched(&self) -> u32 {
-        let named = self.named.get_or_init(|| Arc::new(self.named_numbers()));
-        unused_number(&self.xref, named)
+        unused_number(&self.xref, self.named(), &[])
+    }
+
+    /// What the file names, read at the first ask.
+    fn named(&self) -> &Named {
+        self.named.get_or_init(|| Arc::new(self.named_numbers()))
     }
 
     /// Reads every reference the file holds: in each object found by its own header, whole or
@@ -190,9 +211,25 @@ impl Named {
     }
 }
 
-/// The first number for a new object beside what `stated` states and `named` names.
-fn unused_number(stated: &XrefTable, named: &Named) -> u32 {
-    let mut next = stated.past_every_stated_number();
+/// The first number after every one `stated` states and every one in `written`.
+fn past(stated: &XrefTable, written: &[u32]) -> u32 {
+    // not a repair: a writer that has put nothing down yet is past nothing of its own.
+    let highest = written.iter().max().copied().unwrap_or(0);
+    stated
+        .past_every_stated_number()
+        .max(highest.saturating_add(1))
+}
+
+/// Whether a row of [`ROOM`] numbers from `next` on is one a reader's table holds.
+fn leaves_room(next: u32) -> bool {
+    let most = u32::try_from(MAX_XREF_ENTRIES).unwrap_or(u32::MAX);
+    next <= most.saturating_sub(ROOM)
+}
+
+/// The first number for a new object beside what `stated` states, `named` names and a writer has
+/// `written`.
+fn unused_number(stated: &XrefTable, named: &Named, written: &[u32]) -> u32 {
+    let mut next = past(stated, written);
     if named.is_short {
         // What could not be read is not known to name nothing just past the last object.
         next = next.saturating_add(ROOM);
@@ -204,21 +241,21 @@ fn unused_number(stated: &XrefTable, named: &Named) -> u32 {
         }
         next = number.saturating_add(1);
     }
-    let most = u32::try_from(MAX_XREF_ENTRIES).unwrap_or(u32::MAX);
-    if next <= most.saturating_sub(ROOM) {
+    if leaves_room(next) {
         return next;
     }
-    free_row(stated, named)
+    free_row(stated, named, written)
 }
 
-/// The first number of the first row of [`ROOM`] that nothing states and nothing names, or of the
-/// longest row where a file leaves none that long.
-fn free_row(stated: &XrefTable, named: &Named) -> u32 {
+/// The first number of the first row of [`ROOM`] that nothing states, names or has `written`, or of
+/// the longest row where a file leaves none that long.
+fn free_row(stated: &XrefTable, named: &Named, written: &[u32]) -> u32 {
     let mut taken = stated.stated_spans();
     taken.extend(
         named
             .numbers
             .iter()
+            .chain(written)
             .map(|&number| (number, u64::from(number).saturating_add(1))),
     );
     taken.sort_unstable();
@@ -362,8 +399,44 @@ mod tests {
                 .collect(),
             is_short: false,
         };
-        let row = free_row(&XrefTable::default(), &named);
+        let row = free_row(&XrefTable::default(), &named, &[]);
         assert_eq!(row, ROOM - 8, "the row without the name taken out");
+    }
+
+    /// A file longer than what is searched whatever its table says is trusted at its `/Size` only
+    /// where numbers are left after it (ADR 10363): at 4294967295 every new object had that number.
+    #[test]
+    fn a_size_with_no_number_after_it_is_not_trusted_in_a_long_file() {
+        let long = format!(
+            "<< /Length {SEARCHED_WHATEVER_THE_TABLE} >>\nstream\n{}\nendstream",
+            " ".repeat(SEARCHED_WHATEVER_THE_TABLE)
+        );
+        let pages = "<< /Type /Pages /Kids [] /Count 0 >>";
+        for (size, expected) in [(9, 9), (u32::MAX, 4)] {
+            let document = tabled(
+                &[
+                    (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+                    (2, pages),
+                    (3, &long),
+                ],
+                size,
+            );
+            assert_eq!(document.next_object_number(), expected, "/Size {size}");
+        }
+    }
+
+    /// A number the writer has used is not given again, wherever the row it came from is: after the
+    /// file's own numbers, and in the row further down that a file without room after them leaves.
+    #[test]
+    fn a_number_a_writer_has_used_is_not_given_twice() {
+        let pages = "<< /Type /Pages /Kids [] /Count 0 >>";
+        let catalog = "<< /Type /Catalog /Pages 2 0 R >>";
+        let low = tabled(&[(1, catalog), (2, pages)], 3);
+        assert_eq!(low.next_object_number_beside(&[2, 3, 4]), 5);
+        assert_eq!(low.next_object_number_beside(&[2]), 3);
+        let high = tabled(&[(1, catalog), (2, pages), (8_388_000, "null")], 8_388_001);
+        assert_eq!(high.next_object_number(), 3);
+        assert_eq!(high.next_object_number_beside(&[3, 4, 8_388_000]), 5);
     }
 
     /// What is asked of the document a supplement stands with is past the supplement as well.

@@ -352,7 +352,8 @@ fn level(
         }
         reading.visited.insert(id.number);
         reading.budget = reading.budget.saturating_sub(1);
-        let item = document.get(id);
+        // An item is the object that holds it, whatever it is named through (ADR 10362).
+        let (id, item) = document.place_of(id);
         let Some(item) = item.as_dict() else {
             break;
         };

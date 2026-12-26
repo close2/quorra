@@ -604,22 +604,29 @@ fn output_packet(
     document: &Document,
     replacements: &BTreeMap<ObjectId, Object>,
 ) -> Option<(ObjectId, Dictionary, Vec<u8>)> {
+    let current = |id: ObjectId| {
+        // not a repair: an object the update does not write is the file's.
+        replacements
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| document.get(id))
+    };
     let root = document
         .trailer()
         .get("Root")
         .and_then(Object::as_reference);
     let catalog = root
-        .and_then(|root| replacements.get(&root))
+        .map(|root| pdf_syntax::place_of(root, current).1)
+        .as_ref()
         .and_then(Object::as_dict)
         .cloned()
         // not a repair: an unreadable catalog has no packet to settle.
         .or_else(|| document.catalog().ok())?;
-    let id = catalog.get("Metadata").and_then(Object::as_reference)?;
-    let stream = match replacements.get(&id) {
-        Some(Object::Stream(stream)) => Arc::clone(stream),
-        Some(_) => return None,
-        None => document.get(id).as_stream().cloned()?,
-    };
+    let named = catalog.get("Metadata").and_then(Object::as_reference)?;
+    // Where the stream is and not where it is named, so that the packet cut of its claim takes the
+    // place of the one that states it (ADR 10362).
+    let (id, stream) = pdf_syntax::place_of(named, current);
+    let stream = stream.as_stream().cloned()?;
     let packet = document.decoded_stream_data(&stream)?;
     Some((id, stream.dict.clone(), packet.to_vec()))
 }

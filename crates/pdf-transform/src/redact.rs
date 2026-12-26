@@ -492,7 +492,8 @@ pub(crate) fn run(
         // writes a redacted page by replacing its object (ADR 1196). Table 30 makes each kid "an
         // indirect reference", so such a page is refused by name, under A1188's default of
         // writing nothing, rather than passed over with its region's content intact (ADR 4035).
-        let Some(page_id) = page.id else {
+        // The object that holds the page is the one written again, whatever chain /Kids names it by.
+        let Some(page_id) = page.id.map(|id| document.place_of(id).0) else {
             refused_pages.push(index.saturating_add(1));
             report.refused.push(Declined {
                 source: plan.source,
@@ -789,7 +790,7 @@ pub(crate) fn run(
 /// Whether the catalog's §14.3.2 metadata packet holds an XMP thumbnail: the `xmp:Thumbnails`
 /// property, whose `xmpGImg:image` is a picture of a page.
 fn pictures_a_page_in_xmp(document: &Document, root: ObjectId) -> bool {
-    let catalog = document.get(root);
+    let catalog = document.value_of(root);
     let Some(catalog) = catalog.as_dict() else {
         return false;
     };
@@ -4410,7 +4411,7 @@ fn settle_claim(
     let Some(id) = catalog.get("Metadata").and_then(Object::as_reference) else {
         return Ok((None, pdfua::Settlement::Unclaimed));
     };
-    let held = document.get(id);
+    let (id, held) = document.place_of(id);
     let Some(stream) = held.as_stream() else {
         return Ok((None, pdfua::Settlement::Unclaimed));
     };

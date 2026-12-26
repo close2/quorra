@@ -103,7 +103,7 @@ pub(super) fn shown_codes(content: &[u8]) -> BTreeMap<Vec<u8>, BTreeSet<u8>> {
     shown
 }
 
-impl Update {
+impl Update<'_> {
     /// `stream` with each unembedded simple font it shows text in replaced, in its own
     /// resources, by a font object embedding the face the viewer drew it from.
     ///
@@ -124,8 +124,7 @@ impl Update {
             return (stream, false);
         };
         let fonts_entry = resources.get("Font").cloned();
-        let Some(Object::Dictionary(mut fonts)) = self.resolved(document, fonts_entry.as_ref())
-        else {
+        let Some(Object::Dictionary(mut fonts)) = self.resolved(fonts_entry.as_ref()) else {
             return (stream, false);
         };
         let mut forbidden = false;
@@ -133,7 +132,7 @@ impl Update {
         for (name, codes) in shown_codes(&written.data) {
             let key = Name::new(name.as_slice());
             let entry = fonts.get_by_name(&key).cloned();
-            let Some(Object::Dictionary(font)) = self.resolved(document, entry.as_ref()) else {
+            let Some(Object::Dictionary(font)) = self.resolved(entry.as_ref()) else {
                 continue;
             };
             if !matches!(
@@ -173,9 +172,9 @@ impl Update {
     }
 
     /// An entry of a resource dictionary as this update stands, a reference followed once.
-    fn resolved(&self, document: &Document, entry: Option<&Object>) -> Option<Object> {
+    fn resolved(&self, entry: Option<&Object>) -> Option<Object> {
         match entry? {
-            Object::Reference(id) => Some(self.current_object(document, *id)),
+            Object::Reference(id) => Some(self.current_object(*id)),
             direct => Some(direct.clone()),
         }
     }

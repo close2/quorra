@@ -440,7 +440,7 @@ pub(crate) fn xfa_fields(
         .iter()
         .filter_map(|(name, widgets)| {
             let widget = *widgets.first()?;
-            let object = document.get(widget);
+            let object = document.value_of(widget);
             let field = Field::read(document, object.as_dict()?, view.annotation(widget).value);
             if field.cyclic {
                 return None;
@@ -509,7 +509,7 @@ fn canonical_dates(
         let widget = table
             .get(&entry.name)
             .and_then(|widgets| widgets.first())
-            .and_then(|widget| document.get(*widget).as_dict().cloned());
+            .and_then(|widget| document.value_of(*widget).as_dict().cloned());
         let (picture, not_run) = match widget {
             Some(widget) => date_picture(document, &widget),
             None => (None, false),
@@ -658,7 +658,7 @@ fn html_body(
             name: table
                 .get(&entry.name)
                 .and_then(|widgets| widgets.first())
-                .and_then(|widget| document.get(*widget).as_dict().cloned())
+                .and_then(|widget| document.value_of(*widget).as_dict().cloned())
                 .and_then(|widget| mapping_name(document, &widget))
                 // not a repair: Table 226 makes `/TM` optional, and a field stating none is
                 // exported under the name it is selected by, its fully qualified name (§12.7.4.2).
@@ -886,7 +886,7 @@ fn chosen(
         let Some(widget) = table.get(name).and_then(|widgets| widgets.first()) else {
             continue;
         };
-        let object = document.get(*widget);
+        let object = document.value_of(*widget);
         let Some(dict) = object.as_dict() else {
             continue;
         };
@@ -1142,7 +1142,7 @@ fn exported(
         }
         Some(FieldKind::Button { toggling: true }) => {
             let on = widgets.iter().position(|widget| {
-                let object = document.get(*widget);
+                let object = document.value_of(*widget);
                 object.as_dict().is_some_and(|dict| {
                     Field::read(document, dict, view.annotation(*widget).value)
                         .is_on(document, dict)
@@ -1902,7 +1902,8 @@ pub(crate) fn is_markup(document: &Document, annotation: &Dictionary) -> bool {
 /// Table 166's `/P` is left out rather than carried, and the two entries are why: `/P` is "\[a]n
 /// indirect reference to the page object with which this annotation is associated", where
 /// `/Page` is an ordinal. An FDF that kept the reference would name an object of a file it is not
-/// part of.
+/// part of. `/StructParent` is left out for the same reason: it is a key into this document's
+/// parent tree (§14.7.5.4), and the file it would arrive in has another or none (ADR 10366).
 fn fdf_annotation(
     document: &Document,
     annotation: &Dictionary,
@@ -1911,7 +1912,7 @@ fn fdf_annotation(
 ) -> Object {
     let mut out = Dictionary::new();
     for (key, value) in annotation.iter() {
-        if key.as_bytes() == b"P" {
+        if matches!(key.as_bytes(), b"P" | b"StructParent") {
             continue;
         }
         match portable(document, value) {
@@ -2861,7 +2862,7 @@ fn coordinates(
     // rather than taken from the caller: §12.6.4.8's `/IsMap` measures from a different one.
     let rect = click
         .widget
-        .and_then(|widget| document.get(widget).as_dict().cloned())
+        .and_then(|widget| document.value_of(widget).as_dict().cloned())
         .and_then(|dict| crate::annotation::rectangle(document, &dict, "Rect"));
     let Some([llx, _, _, ury]) = rect else {
         owed.push(
@@ -2891,7 +2892,7 @@ fn coordinates(
         .and_then(|widget| table.field_of(widget))
         .map(|(name, _)| name.to_string());
     let mapping = widget
-        .and_then(|widget| document.get(widget).as_dict().cloned())
+        .and_then(|widget| document.value_of(widget).as_dict().cloned())
         .and_then(|dict| mapping_name(document, &dict));
     let named = match (mapping, field_name) {
         // "If the value of the TM entry is a single ASCII SPACE (20h) character, both the name

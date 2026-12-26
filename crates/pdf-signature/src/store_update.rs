@@ -113,9 +113,10 @@ pub fn extended(document: &Document, supplied: &Supplied<'_>) -> Result<Extended
             );
             (None, store)
         }
-        Some(Object::Reference(id)) => match document.get(*id).as_dict() {
-            Some(store) => (Some(*id), store.clone()),
-            None => return Err(Refusal::NotADictionary),
+        // Written back at the object that holds it, whatever chain leads there (§7.3.10).
+        Some(Object::Reference(id)) => match document.place_of(*id) {
+            (place, Object::Dictionary(store)) => (Some(place), store),
+            _ => return Err(Refusal::NotADictionary),
         },
         Some(Object::Dictionary(store)) => (None, store.clone()),
         Some(_) => return Err(Refusal::NotADictionary),
@@ -179,7 +180,7 @@ pub fn extended(document: &Document, supplied: &Supplied<'_>) -> Result<Extended
         replacements.insert(store_id, Object::Dictionary(store));
         let mut catalog = catalog;
         catalog.insert(Name::new(&b"DSS"[..]), Object::Reference(store_id));
-        replacements.insert(root_id, Object::Dictionary(catalog));
+        replacements.insert(document.place_of(root_id).0, Object::Dictionary(catalog));
     }
     let bytes = pdf_syntax::write::incremental_update(document, &replacements)?;
     let [certificates, revocation_lists, ocsp_responses] = counts;

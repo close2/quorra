@@ -228,7 +228,7 @@ impl ViewState {
         if let Some(earlier) = earlier {
             import = import.over(earlier);
         } else if import.value.is_none() && self.reset.remove(&widget) {
-            let object = document.get(widget);
+            let object = document.value_of(widget);
             import.value = Some(object.as_dict().map_or(Object::Null, |dict| {
                 Inherited::of(document, dict).get(document, "DV")
             }));
@@ -302,7 +302,7 @@ impl ViewState {
         let Some(options) = options else {
             return;
         };
-        let Some(dict) = document.get(widget).as_dict().cloned() else {
+        let Some(dict) = document.value_of(widget).as_dict().cloned() else {
             return;
         };
         let field = crate::appearance::Field::read(document, &dict, FieldValue::Stored);
@@ -760,7 +760,7 @@ impl ViewState {
     pub fn field_value(&self, document: &Document, name: impl FieldAddress) -> Option<ShownValue> {
         let table = widgets_by_field_name(document);
         let widget = table.widgets_of(&name.addressed())?.first().copied()?;
-        let object = document.get(widget);
+        let object = document.value_of(widget);
         let dict = object.as_dict()?;
         // The same `Field::read` the appearance takes, so that a host is told what will be drawn
         // rather than a second reading of the same four statements.
@@ -874,7 +874,7 @@ impl ViewState {
     /// list box, a signature — and for a value that could not be laid out at all.
     #[must_use]
     pub fn field_glyphs(&self, document: &Document, widget: ObjectId) -> Option<Vec<FieldGlyph>> {
-        let object = document.get(widget);
+        let object = document.value_of(widget);
         let dict = object.as_dict()?;
         let glyphs = crate::appearance::glyphs(document, dict, self.annotation(widget))?;
         Some(
@@ -968,7 +968,7 @@ fn in_the_fields_terms(
 ) -> Object {
     use crate::appearance::{Field, FieldKind};
 
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let Some(dict) = object.as_dict() else {
         return value;
     };
@@ -1019,7 +1019,7 @@ fn in_the_fields_terms(
             position
                 .and_then(|position| siblings.get(position))
                 .and_then(|sibling| {
-                    let object = document.get(*sibling);
+                    let object = document.value_of(*sibling);
                     crate::appearance::on_state(document, object.as_dict()?)
                 })
                 .map_or(value, Object::Name)
@@ -1055,7 +1055,7 @@ pub(super) fn named_field(document: &Document, widget: ObjectId) -> ObjectId {
 pub(super) fn has_no_value(document: &Document, widget: ObjectId) -> Option<&'static str> {
     use crate::appearance::{Field, FieldKind};
 
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     match Field::read(document, object.as_dict()?, FieldValue::Stored).kind? {
         FieldKind::Signature => Some("a signature field's value is its signature (§12.7.5.5)"),
         FieldKind::Button { toggling: false } => Some("a push button has no value (§12.7.5.2.2)"),
@@ -1076,7 +1076,7 @@ enum Reset {
 /// What a reset did to the `/V` of `widget`'s field, asked of the document's two values as
 /// [`ViewState::save`] asks it.
 fn reset_value(document: &Document, widget: ObjectId) -> Reset {
-    let Some(dict) = document.get(widget).as_dict().cloned() else {
+    let Some(dict) = document.value_of(widget).as_dict().cloned() else {
         return Reset::Unchanged;
     };
     let read = |value| crate::appearance::Field::read(document, &dict, value).value;
@@ -1120,7 +1120,7 @@ fn takes(
     if has_no_value(document, widget).is_some() {
         return false;
     }
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let Some(stored) = object.as_dict() else {
         return true;
     };
@@ -1134,7 +1134,7 @@ fn takes(
                 return false;
             };
             taking.iter().any(|button| {
-                let button = document.get(*button);
+                let button = document.value_of(*button);
                 button
                     .as_dict()
                     .and_then(|button| crate::form::on_state(document, button))
@@ -1190,7 +1190,7 @@ fn selected_state(document: &Document, taking: &[ObjectId], widget: ObjectId) ->
     if !taking.contains(&widget) {
         return None;
     }
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let dict = object.as_dict()?;
     if !toggles(document, dict) {
         return None;
@@ -1203,7 +1203,7 @@ fn selected_state(document: &Document, taking: &[ObjectId], widget: ObjectId) ->
 /// whose field has `RadiosInUnison` clear.
 fn exclusive(document: &Document, widget: ObjectId) -> bool {
     use crate::appearance::{FLAG_RADIO, FLAG_RADIOS_IN_UNISON, Field};
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     object.as_dict().is_some_and(|dict| {
         let field = Field::read(document, dict, FieldValue::Stored);
         field.flags & FLAG_RADIO != 0 && field.flags & FLAG_RADIOS_IN_UNISON == 0
@@ -1215,7 +1215,7 @@ fn exclusive(document: &Document, widget: ObjectId) -> bool {
 /// turn on and off in unison", and §12.7.5.2.3's "the same behaviour" for check boxes.
 fn answers_alike(document: &Document, one: ObjectId, other: ObjectId) -> bool {
     let state = |widget: ObjectId| {
-        let object = document.get(widget);
+        let object = document.value_of(widget);
         object
             .as_dict()
             .and_then(|dict| crate::form::on_state(document, dict))
@@ -1240,7 +1240,7 @@ pub(super) fn chosen(
     scripted: &[Property],
     indices: &[usize],
 ) -> Option<Entry> {
-    let object = document.get(widget?);
+    let object = document.value_of(widget?);
     let stored = object.as_dict()?;
     let annotation = crate::appearance::with_rewritten_options(document, stored, scripted);
     let field = crate::appearance::Field::read(document, &annotation, FieldValue::Stored);
@@ -1318,7 +1318,7 @@ pub(super) fn accepted(
 ) -> String {
     cut_run(old, new, limit, |run| {
         let rooms = widgets.iter().filter_map(|widget| {
-            let object = document.get(*widget);
+            let object = document.value_of(*widget);
             crate::appearance::accepted_run(document, object.as_dict()?, new, run.clone())
         });
         rooms.min()
@@ -1368,7 +1368,7 @@ pub fn is_file_select(document: &Document, name: impl FieldAddress) -> bool {
     else {
         return false;
     };
-    document.get(*widget).as_dict().is_some_and(|dict| {
+    document.value_of(*widget).as_dict().is_some_and(|dict| {
         Inherited::of(document, dict)
             .integer(document, "Ff")
             .is_some_and(|flags| flags & crate::appearance::FLAG_FILE_SELECT != 0)
@@ -1407,7 +1407,7 @@ pub(super) fn state_name(value: &Object) -> Object {
 /// script set a `charLimit` on it, or Table 232's `/MaxLen`. `None` where neither is stated, and for
 /// a field that is no text field.
 fn char_limit(document: &Document, widget: ObjectId, live: Option<u32>) -> Option<usize> {
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let inherited = Inherited::of(document, object.as_dict()?);
     let is_text = inherited
         .name(document, "FT")
@@ -1482,7 +1482,7 @@ fn is_read_only(
     widget: ObjectId,
     imported: crate::forms_data::FlagChange,
 ) -> bool {
-    document.get(widget).as_dict().is_some_and(|dict| {
+    document.value_of(widget).as_dict().is_some_and(|dict| {
         // not a repair: absent is Table 226's default of 0, which the form's own reading logs
         // where it is of another type.
         let stated = Inherited::of(document, dict)

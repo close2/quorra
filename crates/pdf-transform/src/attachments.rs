@@ -640,7 +640,7 @@ fn attach(
             tree_id,
             Holder {
                 catalog,
-                root_id,
+                root_id: document.place_of(root_id).0,
                 names_entry,
                 names_dict,
                 tree_entry,
@@ -785,7 +785,7 @@ fn remove(
         tree_id,
         Holder {
             catalog,
-            root_id,
+            root_id: document.place_of(root_id).0,
             names_entry,
             names_dict,
             tree_entry,
@@ -888,7 +888,8 @@ fn file_on_page(
 
     match page.dict.get("Annots").cloned() {
         Some(Object::Reference(array_id)) => {
-            let mut entries = match document.get(array_id) {
+            let (array_id, held) = document.place_of(array_id);
+            let mut entries = match held {
                 Object::Array(entries) => entries.to_vec(),
                 _ => Vec::new(),
             };
@@ -906,7 +907,7 @@ fn file_on_page(
                 pdf_syntax::Name::new(&b"Annots"[..]),
                 Object::Array(entries.into()),
             );
-            replacements.insert(page_id, Object::Dictionary(dict));
+            replacements.insert(document.place_of(page_id).0, Object::Dictionary(dict));
         }
     }
     Ok(page_id)

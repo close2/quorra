@@ -497,6 +497,7 @@ pub fn catalog_of(document: &Document) -> Result<ObjectId, Refusal> {
         .trailer()
         .get("Root")
         .and_then(Object::as_reference)
+        .map(|root| document.place_of(root).0)
         .ok_or_else(|| {
             Refusal::Reconstructed(
                 "§7.5.5's Table 15 makes /Root \"( Required; shall be an indirect reference ) The \

@@ -319,7 +319,7 @@ impl ViewState {
     /// whose bit 7 "shall be ignored", its function being Table 227's (ADR 4007).
     #[must_use]
     pub fn annotation_read_only(&self, document: &Document, annotation: ObjectId) -> bool {
-        let resolved = document.get(annotation);
+        let resolved = document.value_of(annotation);
         let Some(dict) = resolved.as_dict() else {
             return false;
         };
@@ -350,7 +350,7 @@ pub fn press_changes_appearance(
     annotation: ObjectId,
     view: AnnotationView<'_>,
 ) -> bool {
-    let object = document.get(annotation);
+    let object = document.value_of(annotation);
     let Some(dict) = object.as_dict() else {
         return false;
     };
@@ -370,7 +370,7 @@ pub fn hover_changes_appearance(
     annotation: ObjectId,
     view: AnnotationView<'_>,
 ) -> bool {
-    let object = document.get(annotation);
+    let object = document.value_of(annotation);
     let Some(dict) = object.as_dict() else {
         return false;
     };
@@ -436,7 +436,7 @@ pub fn rectangle_on(
 /// dictionary, which states nothing. ADR 9757.
 #[must_use]
 pub fn annotation_withheld(document: &Document, annotation: ObjectId, view: &ViewState) -> bool {
-    let resolved = document.get(annotation);
+    let resolved = document.value_of(annotation);
     resolved.as_dict().is_some_and(|dict| {
         crate::annotation::withheld(document, dict, view.annotation_of(Some(annotation)))
     })

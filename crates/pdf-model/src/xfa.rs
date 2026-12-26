@@ -423,7 +423,7 @@ fn entry(document: &Document) -> Option<Entry> {
     let form = document.get_key(&catalog, "AcroForm");
     let form = form.as_dict()?;
     match form.get("XFA")?.clone() {
-        Object::Reference(id) => match document.get(id) {
+        Object::Reference(id) => match document.value_of(id) {
             Object::Stream(_) => Some(Entry::Stream(id)),
             Object::Array(packets) => Some(Entry::Packets(packets)),
             _ => None,
@@ -555,7 +555,7 @@ fn resource_text(document: &Document) -> Option<Result<(String, xml::Tree), Pack
     }
     let ids = packet_streams(&packets);
     for id in ids {
-        let object = document.get(id);
+        let object = document.value_of(id);
         let Some(stream) = object.as_stream() else {
             return Some(Err(PacketError::Undecodable("XDP")));
         };
@@ -708,7 +708,7 @@ fn decoded_packet(
     id: ObjectId,
     name: &'static str,
 ) -> Result<(std::sync::Arc<[u8]>, xml::Tree), PacketError> {
-    let object = document.get(id);
+    let object = document.value_of(id);
     let stream = object.as_stream().ok_or(PacketError::Undecodable(name))?;
     let bytes = decoded_within_bound(document, stream, MAX_PACKET_BYTES, name)?;
     // A decode the document's memo already held is handed out whole, whatever its length

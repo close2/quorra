@@ -43,6 +43,35 @@ pub(super) fn chain_cut(at: ObjectId) -> repair::Cut {
     }
 }
 
+/// The object that holds the value `named` leads to, and that value: where a writer that changes
+/// the value puts it back.
+///
+/// ISO 32000-2 §7.3.10, NOTE:
+///
+/// > Any object outside of an object stream (see 7.5.7, "Object streams") can consist solely of an
+/// > object reference. PDF syntax thus permits chains of such objects.
+///
+/// [`Document::resolve`] follows such a chain, so a writer that looks at the first object alone
+/// takes what every reader sees for an entry that names nothing, and states a new value over it.
+/// Every writer that changes a value in place asks this for the object (ADR 10362).
+///
+/// `get` is how the caller reads one object: from the file, or from an update over it. The bound and
+/// the answer to a cycle are [`Document::resolve`]'s: null. Where the chain leads to null, `named`
+/// itself is answered, since no object holds a value and the ones after it are not the writer's to
+/// define (ADR 10335).
+#[must_use]
+pub fn place_of(named: ObjectId, get: impl Fn(ObjectId) -> Object) -> (ObjectId, Object) {
+    let mut at = named;
+    for _ in 1..MAX_REFERENCE_DEPTH {
+        match get(at) {
+            Object::Reference(next) => at = next,
+            Object::Null => break,
+            value => return (at, value),
+        }
+    }
+    (named, Object::Null)
+}
+
 impl Document {
     /// Returns the trailer dictionary.
     #[must_use]
@@ -271,6 +300,20 @@ impl Document {
             self.record_long_chain(id, |id| self.get(id));
         }
         Object::Null
+    }
+
+    /// The object that holds the value `named` leads to, and that value, `named` being an object
+    /// a reference names: [`place_of`], asked of the file as it stands.
+    #[must_use]
+    pub fn place_of(&self, named: ObjectId) -> (ObjectId, Object) {
+        place_of(named, |id| self.get(id))
+    }
+
+    /// The value a reference to `id` leads to: [`Self::resolve`], for a caller that holds an object's
+    /// number and not the reference that named it.
+    #[must_use]
+    pub fn value_of(&self, id: ObjectId) -> Object {
+        self.resolve(&Object::Reference(id))
     }
 
     /// Records why a chain of references was given up at `reached`, `MAX_REFERENCE_DEPTH` links

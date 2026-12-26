@@ -24,7 +24,7 @@ const MAX_DEPTH: usize = 64;
 /// How a source's trailer states its information dictionary.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Information {
-    /// An indirect reference to an object that is a dictionary.
+    /// The object that is the dictionary, whatever chain of references the trailer reaches it by.
     Indirect(ObjectId),
     /// The dictionary itself, written in the trailer.
     Direct(Dictionary),
@@ -34,7 +34,11 @@ impl Information {
     /// The dictionary, resolved.
     pub fn dictionary(&self, document: &Document) -> Dictionary {
         match self {
-            Self::Indirect(id) => document.get(*id).as_dict().cloned().unwrap_or_default(),
+            Self::Indirect(id) => document
+                .value_of(*id)
+                .as_dict()
+                .cloned()
+                .unwrap_or_default(),
             Self::Direct(dict) => dict.clone(),
         }
     }
@@ -45,11 +49,12 @@ impl Information {
 /// missing object a null, and a null states no dictionary).
 pub fn stated(document: &Document) -> Option<Information> {
     match document.trailer().get("Info")? {
-        Object::Reference(id) => document
-            .get(*id)
-            .as_dict()
-            .is_some()
-            .then_some(Information::Indirect(*id)),
+        Object::Reference(id) => {
+            let (place, held) = document.place_of(*id);
+            held.as_dict()
+                .is_some()
+                .then_some(Information::Indirect(place))
+        }
         Object::Dictionary(dict) => Some(Information::Direct(dict.clone())),
         _ => None,
     }

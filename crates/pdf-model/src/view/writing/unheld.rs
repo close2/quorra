@@ -17,6 +17,8 @@
 //! own expression over again, and a wrong answer would keep a person from saving anything at all.
 //! `crates/viewer-core/tests/every_edit_is_saved.rs` reads values back from the bytes instead.
 
+use std::collections::BTreeSet;
+
 use pdf_syntax::{Document, Object, ObjectId};
 
 use super::{FilingHome, Update, ViewState};
@@ -25,15 +27,18 @@ impl ViewState {
     /// Every edit of this state's that `update` over `document` does not hold where a reader would
     /// look for it, as a person knows it.
     ///
-    /// Asks only what the log holds: a page's `/Annots` for each mark on it, and the name tree of
-    /// embedded files once where one was attached or taken out.
+    /// Asks only what the log holds: a page's `/Annots` for each mark put on it or taken off it,
+    /// whether a mark of the file's own that was moved, resized, retyped or answered anew is
+    /// written at all, and the name tree of embedded files once where one was attached or taken
+    /// out. What such a mark is written with is not asked, for the reason the module gives of a
+    /// field's value: only the writer's own expression answers it (ADR 10365).
     pub(super) fn unheld(&self, document: &Document, update: &Update) -> Vec<String> {
         let listed = |page: ObjectId, annotation: ObjectId| {
-            let Some(page) = update.current(document, page) else {
+            let Some(page) = update.current(page) else {
                 return false;
             };
             let entries = match page.get("Annots") {
-                Some(Object::Reference(id)) => update.current_object(document, *id),
+                Some(Object::Reference(id)) => update.current_object(*id),
                 Some(direct) => direct.clone(),
                 None => return false,
             };
@@ -49,7 +54,7 @@ impl ViewState {
             .filter(|added| {
                 !listed(added.page, added.id)
                     || update
-                        .current(document, added.id)
+                        .current(added.id)
                         .is_none_or(|dict| dict.get("Subtype") != added.dict.get("Subtype"))
             })
             .map(|added| added.id)
@@ -67,7 +72,47 @@ impl ViewState {
                     )
                 }),
         );
+        let changed: BTreeSet<ObjectId> = self
+            .moved
+            .keys()
+            .chain(self.regrouped.keys())
+            .chain(self.retyped.keys())
+            .copied()
+            .filter(|annotation| !self.removed.contains_key(annotation))
+            .filter(|annotation| !update.writes(*annotation))
+            .collect();
+        said.extend(changed.into_iter().map(|annotation| {
+            format!(
+                "the change to annotation {} {}",
+                annotation.number, annotation.generation
+            )
+        }));
+        said.extend(self.files_still_in_the_tree(document, update));
         said
+    }
+
+    /// The name of every file taken out of the document that the name tree still names, and that
+    /// none attached since is filed under.
+    fn files_still_in_the_tree(&self, document: &Document, update: &Update) -> Vec<String> {
+        if self.unfiled.is_empty() {
+            return Vec::new();
+        }
+        let tree = saved_tree(document, update);
+        self.unfiled
+            .iter()
+            .filter(|key| tree.as_ref().is_some_and(|tree| tree.holds(key)))
+            .filter(|key| {
+                !self.filed.iter().any(|filed| {
+                    filed.key == **key && matches!(filed.filing.home, FilingHome::Document)
+                })
+            })
+            .map(|key| {
+                format!(
+                    "the removal of the attached file {:?}",
+                    pdf_syntax::text_string(key)
+                )
+            })
+            .collect()
     }
 
     /// The specification of every file attached to the document itself that the name tree does not
@@ -81,23 +126,28 @@ impl ViewState {
         if attached.is_empty() {
             return Vec::new();
         }
-        let catalog = document
-            .trailer()
-            .get("Root")
-            .and_then(Object::as_reference)
-            .and_then(|root| update.current(document, root))
-            .or_else(|| document.catalog().ok());
-        let tree = catalog.map(|catalog| {
-            crate::attachment::filing::Tree::read(document, &catalog, &|id| {
-                update.current_object(document, id)
-            })
-        });
+        let tree = saved_tree(document, update);
         attached
             .into_iter()
             .filter(|filed| !tree.as_ref().is_some_and(|tree| tree.holds(&filed.key)))
             .map(|filed| filed.specification)
             .collect()
     }
+}
+
+/// The document's name tree of embedded files as a reader of the saved file reads it.
+fn saved_tree(document: &Document, update: &Update) -> Option<crate::attachment::filing::Tree> {
+    let catalog = document
+        .trailer()
+        .get("Root")
+        .and_then(Object::as_reference)
+        .and_then(|root| update.current(root))
+        .or_else(|| document.catalog().ok())?;
+    Some(crate::attachment::filing::Tree::read(
+        document,
+        &catalog,
+        &|id| update.stated(id),
+    ))
 }
 
 #[cfg(test)]
@@ -146,7 +196,7 @@ mod tests {
             },
         )
         .expect("it is attached");
-        let mut update = Update::beside(view.next_number(&document), None);
+        let mut update = Update::beside(&document, view.next_number(&document), None);
         let lost = view.unheld(&document, &update);
         for named in [
             "the Text annotation added to page 1",
@@ -175,6 +225,36 @@ mod tests {
         assert!(
             lost.iter().any(|one| one.starts_with("the Text")),
             "{lost:?}"
+        );
+    }
+
+    /// A mark of the file's own that was moved, and a file of its own that was taken out: a set
+    /// that writes neither lacks both, and names them as the person knows them.
+    #[test]
+    fn a_save_that_wrote_nothing_lacks_a_move_and_a_removed_file() {
+        let document = Document::open(
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R \
+              /Names << /EmbeddedFiles << /Names [(old.txt) 5 0 R] >> >> >>\nendobj\n\
+              2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+              3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Annots [4 0 R] >>\n\
+              endobj\n4 0 obj\n<< /Type /Annot /Subtype /Text /Rect [1 1 9 9] >>\nendobj\n\
+              5 0 obj\n<< /Type /Filespec /F (old.txt) /UF (old.txt) /EF << /F 6 0 R >> >>\nendobj\n\
+              6 0 obj\n<< /Length 3 >>\nstream\nold\nendstream\nendobj\n\
+              trailer\n<< /Size 7 /Root 1 0 R >>\n%%EOF\n"
+                .to_vec(),
+        )
+        .expect("it opens");
+        let mut view = ViewState::of(&document);
+        view.move_annotation(&document, ObjectId::new(4, 0), [20.0, 20.0])
+            .expect("the note is moved");
+        view.detach(&document, "old.txt");
+        let update = Update::beside(&document, view.next_number(&document), None);
+        assert_eq!(
+            view.unheld(&document, &update),
+            [
+                "the change to annotation 4 0",
+                "the removal of the attached file \"old.txt\"",
+            ]
         );
     }
 }

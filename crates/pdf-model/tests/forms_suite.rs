@@ -21,6 +21,7 @@ mod calculated_and_typed_events;
 mod calculation_order;
 mod canonical_dates;
 mod choice_locality_spec_audit;
+mod claim_beside_an_import;
 mod default_appearance_fallback;
 mod default_appearance_syntax_7_3_spec_audit;
 mod delegated_widgets;

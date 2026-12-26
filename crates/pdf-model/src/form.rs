@@ -410,7 +410,7 @@ pub fn fields(document: &Document, page: &Page, view: &ViewState) -> Vec<FormFie
     for widget in on_page {
         // A widget its `/OC`, its flags or a hide action keeps from the person is on no page for
         // them, so no host lays a control over it (ADRs 3966, 10083).
-        let object = document.get(widget);
+        let object = document.value_of(widget);
         if object.as_dict().is_some_and(|dict| {
             crate::annotation::withheld(document, dict, view.annotation(widget))
         }) {
@@ -507,7 +507,7 @@ fn read(
     widgets: &[(ObjectId, usize)],
 ) -> Option<FormField> {
     let (first, _) = *widgets.first()?;
-    let object = document.get(first);
+    let object = document.value_of(first);
     let stored = object.as_dict()?;
     // Table 234's `/Opt` as a script left it, so a host's control lists what the page draws (ADR
     // 1737).
@@ -559,7 +559,7 @@ fn widget(
     annotation: ObjectId,
     kid: usize,
 ) -> Option<Widget> {
-    let object = document.get(annotation);
+    let object = document.value_of(annotation);
     let dict = object.as_dict()?;
     let rect = crate::annotation::rectangle(document, dict, "Rect")?;
     let toggling = matches!(
@@ -621,7 +621,7 @@ pub fn button_on_value(
     widget: ObjectId,
 ) -> Option<String> {
     let kid = widgets.iter().position(|&each| each == widget)?;
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let dict = object.as_dict()?;
     let field = Field::read(document, dict, crate::view::FieldValue::Stored);
     export(document, &field, kid).or_else(|| on_state(document, dict))

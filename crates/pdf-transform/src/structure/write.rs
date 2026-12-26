@@ -4,6 +4,7 @@
 use pdf_syntax::object::{Dictionary, Name, Object};
 use pdf_syntax::{Document, tree};
 
+use super::hierarchy::element_named;
 use super::{Carry, Child, Element, Host, Wrapper, structure_root};
 use crate::Warning;
 
@@ -138,7 +139,7 @@ impl Carry {
                     let kept: Vec<Object> = match items {
                         Some(Object::Array(items)) => items
                             .iter()
-                            .filter_map(Object::as_reference)
+                            .filter_map(|item| element_named(&*host, element.at, item))
                             .filter_map(|id| self.placed.get(&(element.at, id)).copied())
                             .map(Object::Reference)
                             .collect(),
@@ -277,7 +278,7 @@ impl Carry {
                     items
                         .iter()
                         .map(|item| {
-                            let mapped = self.element_reference(*at, item);
+                            let mapped = self.element_reference(host, *at, item);
                             // A member the source filled and this carry could not: the element
                             // it named is not in the hierarchy the output holds, so the slot is
                             // §7.3.9's null and an assistive reader finds nothing at that
@@ -289,7 +290,7 @@ impl Carry {
                         })
                         .collect(),
                 ),
-                _ => Object::Array(vec![self.element_reference(*at, &value)].into()),
+                _ => Object::Array(vec![self.element_reference(host, *at, &value)].into()),
             };
             nums.push((*new, mapped));
         }
@@ -300,7 +301,7 @@ impl Carry {
             else {
                 continue;
             };
-            nums.push((*new, self.element_reference(*at, &value)));
+            nums.push((*new, self.element_reference(host, *at, &value)));
         }
         if nums.is_empty() {
             return None;
@@ -337,9 +338,8 @@ impl Carry {
     }
 
     /// One parent-tree entry's element: the kept one it names, or §7.3.10's null.
-    fn element_reference(&self, at: usize, value: &Object) -> Object {
-        value
-            .as_reference()
+    fn element_reference(&self, host: &dyn Host, at: usize, value: &Object) -> Object {
+        element_named(host, at, value)
             .and_then(|id| self.placed.get(&(at, id)).copied())
             .map_or(Object::Null, Object::Reference)
     }

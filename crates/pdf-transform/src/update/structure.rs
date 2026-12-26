@@ -69,9 +69,10 @@ pub(super) struct Graft {
     root: (ObjectId, Dictionary),
     /// The root's children after the pruning.
     root_kids: Vec<Object>,
-    /// Elements whose `/K` the pruning changed, as they are written.
+    /// Elements whose `/K` the pruning changed, as they are written, each under the object that
+    /// holds it ([`Document::place_of`], ADR 10362).
     changed: BTreeMap<ObjectId, Dictionary>,
-    /// Elements the pruning took out.
+    /// Elements the pruning took out, each the object that held it.
     removed: BTreeSet<ObjectId>,
     /// The parent tree's entries that stay, as the leaves state them.
     entries: Vec<(i64, Object)>,
@@ -79,7 +80,7 @@ pub(super) struct Graft {
     shift: i64,
     /// What the incoming tree brings; `None` for a deletion.
     incoming: Option<Incoming>,
-    /// The holder's page order, for where the carried elements go.
+    /// The holder's page order, by the object that holds each page, for where the carried elements go.
     order: BTreeMap<ObjectId, usize>,
 }
 
@@ -122,16 +123,17 @@ pub(super) fn plan(
     let (root_id, root) = indirect_root(document).ok_or_else(|| {
         "this document states no structure tree root as an indirect object".to_owned()
     })?;
+    let place = |id: ObjectId| document.place_of(id).0;
     let victim_annotations = victim.map_or_else(BTreeSet::new, |page| annotations(document, page));
     let mut prune = Prune {
         document,
-        victim,
+        victim: victim.map(place),
         victim_annotations: &victim_annotations,
         visited: BTreeSet::new(),
         changed: BTreeMap::new(),
         removed: BTreeSet::new(),
     };
-    let root_kids = prune.kids(root.get("K"), None, 0)?.kids;
+    let root_kids = prune.kids(&root, None, 0)?.kids;
     let (changed, removed) = (prune.changed, prune.removed);
 
     let mut gone: BTreeSet<i64> = BTreeSet::new();
@@ -159,7 +161,11 @@ pub(super) fn plan(
         entries,
         shift: holder_next,
         incoming,
-        order: Pages::new(document).indices(),
+        order: Pages::new(document)
+            .indices()
+            .into_iter()
+            .map(|(page, index)| (place(page), index))
+            .collect(),
     })
 }
 
@@ -277,7 +283,7 @@ impl Graft {
             );
             let mut element = changed
                 .remove(&attach_id)
-                .or_else(|| document.get(attach_id).as_dict().cloned())
+                .or_else(|| document.value_of(attach_id).as_dict().cloned())
                 .unwrap_or_default();
             element.insert(Name::new(&b"K"[..]), Object::Array(kids.into()));
             replacements.insert(attach_id, Object::Dictionary(element));
@@ -324,13 +330,14 @@ impl Graft {
         *budget = budget.saturating_sub(1);
         let dict = match item {
             Object::Reference(id) => {
-                if self.removed.contains(id) {
+                let (id, element) = document.place_of(*id);
+                if self.removed.contains(&id) {
                     return None;
                 }
                 self.changed
-                    .get(id)
+                    .get(&id)
                     .cloned()
-                    .or_else(|| document.get(*id).as_dict().cloned())?
+                    .or_else(|| element.as_dict().cloned())?
             }
             Object::Dictionary(dict) => dict.clone(),
             _ => return None,
@@ -338,8 +345,8 @@ impl Graft {
         let own = dict
             .get("Pg")
             .and_then(Object::as_reference)
-            .and_then(|page| self.order.get(&page).copied());
-        let below = kid_list(dict.get("K"))
+            .and_then(|page| self.order.get(&document.place_of(page).0).copied());
+        let below = kids_of(document, &dict)
             .iter()
             .filter_map(|kid| self.first_page(document, kid, depth.saturating_add(1), budget))
             .min();
@@ -358,14 +365,15 @@ fn attachment_of(
     changed: &BTreeMap<ObjectId, Dictionary>,
 ) -> (ObjectId, Vec<Object>) {
     if let [Object::Reference(only)] = root_kids {
+        let (only, element) = document.place_of(*only);
         let dict = changed
-            .get(only)
+            .get(&only)
             .cloned()
-            .or_else(|| document.get(*only).as_dict().cloned());
+            .or_else(|| element.as_dict().cloned());
         if let Some(dict) = dict
             && dict.get("S").and_then(Object::as_name).map(Name::as_bytes) == Some(b"Document")
         {
-            return (*only, kid_list(dict.get("K")));
+            return (only, kids_of(document, &dict));
         }
     }
     (root.0, root_kids.to_vec())
@@ -375,23 +383,38 @@ fn attachment_of(
 fn indirect_root(document: &Document) -> Option<(ObjectId, Dictionary)> {
     // not a repair: an unreadable catalog has no tree to carry into.
     let catalog = document.catalog().ok()?;
-    let id = catalog.get("StructTreeRoot")?.as_reference()?;
-    let dict = document.get(id).as_dict()?.clone();
-    Some((id, dict))
+    let (id, root) = document.place_of(catalog.get("StructTreeRoot")?.as_reference()?);
+    Some((id, root.as_dict()?.clone()))
 }
 
-/// The annotations `page` lists.
+/// The annotations `page` lists, each the object that holds it.
 fn annotations(document: &Document, page: ObjectId) -> BTreeSet<ObjectId> {
-    let page = document.get(page);
+    let page = document.value_of(page);
     page.as_dict().map_or_else(BTreeSet::new, |page| {
         kid_list(Some(&document.get_key(page, "Annots")))
             .iter()
             .filter_map(Object::as_reference)
+            .map(|annotation| document.place_of(annotation).0)
             .collect()
     })
 }
 
-/// A `/K`, or any value that is an array or one item, as a list.
+/// The items of an element's `/K`, or the structure tree root's, each as it is stated.
+///
+/// §7.3.10 lets the array Table 355 allows be an object of its own, so a reference is an item only
+/// where what it leads to is no array.
+fn kids_of(document: &Document, holder: &Dictionary) -> Vec<Object> {
+    let Some(stated) = holder.get("K") else {
+        return Vec::new();
+    };
+    match document.resolve(stated) {
+        Object::Array(items) => items.to_vec(),
+        Object::Null => Vec::new(),
+        _ => vec![stated.clone()],
+    }
+}
+
+/// A resolved value that is an array or one item, as a list.
 fn kid_list(value: Option<&Object>) -> Vec<Object> {
     match value {
         None | Some(Object::Null) => Vec::new(),
@@ -472,23 +495,25 @@ fn without_removed(
     value: Object,
 ) -> Option<Object> {
     match &value {
-        Object::Reference(id) if removed.contains(id) => None,
-        Object::Reference(id) => match document.get(*id) {
-            Object::Array(items) => Some(Object::Array(nulled(&items, removed).into())),
+        Object::Reference(id) => match document.place_of(*id) {
+            (place, _) if removed.contains(&place) => None,
+            (_, Object::Array(items)) => {
+                Some(Object::Array(nulled(document, &items, removed).into()))
+            }
             _ => Some(value),
         },
-        Object::Array(items) => Some(Object::Array(nulled(items, removed).into())),
+        Object::Array(items) => Some(Object::Array(nulled(document, items, removed).into())),
         _ => Some(value),
     }
 }
 
 /// `items`, each element the pruning took out written as §7.3.10's null, so that every
 /// marked-content identifier keeps its index.
-fn nulled(items: &[Object], removed: &BTreeSet<ObjectId>) -> Vec<Object> {
+fn nulled(document: &Document, items: &[Object], removed: &BTreeSet<ObjectId>) -> Vec<Object> {
     items
         .iter()
         .map(|item| match item {
-            Object::Reference(id) if removed.contains(id) => Object::Null,
+            Object::Reference(id) if removed.contains(&document.place_of(*id).0) => Object::Null,
             other => other.clone(),
         })
         .collect()
@@ -584,7 +609,7 @@ fn read_incoming(
 
     Ok(Incoming {
         root: root_id,
-        tops: kid_list(root.get("K")),
+        tops: kids_of(incoming, &root),
         entries,
         next_key,
         ids,
@@ -599,7 +624,7 @@ fn read_incoming(
 /// A namespace dictionary's `/NS`, where it states no `/RoleMapNS` of its own; otherwise null,
 /// which no other namespace is read as equal to.
 fn namespace_name(document: &Document, id: ObjectId) -> Object {
-    let namespace = document.get(id);
+    let namespace = document.value_of(id);
     match namespace.as_dict() {
         Some(namespace) if namespace.get("RoleMapNS").is_none() => {
             document.get_key(namespace, "NS")
@@ -627,11 +652,11 @@ struct Prune<'a> {
 }
 
 impl Prune<'_> {
-    /// `kids` with every item drawn on the victim taken out, whether any was, and whether what is
+    /// `holder`'s `/K` with every item drawn on the victim taken out, whether any was, and whether what is
     /// kept holds content; `page` is the holding element's `/Pg`.
     fn kids(
         &mut self,
-        kids: Option<&Object>,
+        holder: &Dictionary,
         page: Option<ObjectId>,
         depth: usize,
     ) -> Result<Kept, String> {
@@ -647,7 +672,7 @@ impl Prune<'_> {
             any_taken: false,
             content: false,
         };
-        for kid in kid_list(kids) {
+        for kid in kids_of(self.document, holder) {
             match self.keeps(&kid, page, depth)? {
                 Some(content) => {
                     kept.kids.push(kid);
@@ -685,7 +710,7 @@ impl Prune<'_> {
         }
         match kid {
             Object::Reference(id) => {
-                let resolved = self.document.get(*id);
+                let (id, resolved) = self.document.place_of(*id);
                 let Some(dict) = resolved.as_dict() else {
                     return Ok(Some(true));
                 };
@@ -694,11 +719,11 @@ impl Prune<'_> {
                 }
                 // an element met twice is shared or in a cycle; it is counted as holding content,
                 // so that nothing goes on a reading this walk did not finish.
-                if !self.visited.insert(*id) {
+                if !self.visited.insert(id) {
                     return Ok(Some(true));
                 }
-                let own = dict.get("Pg").and_then(Object::as_reference);
-                let kept = self.kids(dict.get("K"), own, depth.saturating_add(1))?;
+                let own = self.page_of(dict);
+                let kept = self.kids(dict, own, depth.saturating_add(1))?;
                 if !kept.any_taken {
                     return Ok(Some(kept.content));
                 }
@@ -708,14 +733,14 @@ impl Prune<'_> {
                 } else {
                     element.remove("K");
                     if dict.get("ID").is_none() {
-                        self.removed.insert(*id);
+                        self.removed.insert(id);
                         return Ok(None);
                     }
                 }
                 if on_victim(own) {
                     element.remove("Pg");
                 }
-                self.changed.insert(*id, element);
+                self.changed.insert(id, element);
                 Ok(Some(kept.content))
             }
             Object::Dictionary(dict) if is_content_item(dict) => {
@@ -730,12 +755,21 @@ impl Prune<'_> {
         let Some(victim) = self.victim else {
             return false;
         };
-        let page = item.get("Pg").and_then(Object::as_reference).or(page);
+        let page = self.page_of(item).or(page);
         page == Some(victim)
             || item
                 .get("Obj")
                 .and_then(Object::as_reference)
-                .is_some_and(|object| self.victim_annotations.contains(&object))
+                .is_some_and(|object| {
+                    self.victim_annotations
+                        .contains(&self.document.place_of(object).0)
+                })
+    }
+
+    /// The object that holds the page an element's or a content item's `/Pg` leads to.
+    fn page_of(&self, dict: &Dictionary) -> Option<ObjectId> {
+        let named = dict.get("Pg").and_then(Object::as_reference)?;
+        Some(self.document.place_of(named).0)
     }
 }
 

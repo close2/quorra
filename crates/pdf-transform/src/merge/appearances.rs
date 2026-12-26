@@ -93,7 +93,7 @@ pub(super) fn plan(
                     {
                         continue;
                     }
-                    let Some(dict) = document.get(widget).as_dict().cloned() else {
+                    let Some(dict) = document.value_of(widget).as_dict().cloned() else {
                         constructed.refused.push(field_named(document, widget));
                         continue;
                     };
@@ -160,8 +160,9 @@ fn widgets(document: &Document, page: ObjectId) -> (Vec<ObjectId>, usize) {
     {
         match entry {
             Object::Reference(id) => {
-                if document.get(*id).as_dict().is_some_and(is_widget) {
-                    objects.push(*id);
+                let (id, widget) = document.place_of(*id);
+                if widget.as_dict().is_some_and(is_widget) {
+                    objects.push(id);
                 }
             }
             Object::Dictionary(dict) if is_widget(dict) => direct = direct.saturating_add(1),
@@ -188,7 +189,7 @@ fn holds_variable_text(document: &Document, widget: &Dictionary) -> bool {
         let Some(parent) = node.get("Parent").and_then(Object::as_reference) else {
             return false;
         };
-        let Some(next) = document.get(parent).as_dict().cloned() else {
+        let Some(next) = document.value_of(parent).as_dict().cloned() else {
             return false;
         };
         node = next;

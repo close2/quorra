@@ -387,7 +387,7 @@ impl ViewState {
         if self.runner.0.is_none() {
             return (ScriptsRan::default(), after(self));
         }
-        let Some(dictionary) = document.get(annotation).as_dict().cloned() else {
+        let Some(dictionary) = document.value_of(annotation).as_dict().cloned() else {
             return (ScriptsRan::default(), after(self));
         };
         let Walked {
@@ -531,7 +531,7 @@ impl ViewState {
         if self.runner.0.is_none() {
             return ScriptsRan::default();
         }
-        let Some(dictionary) = document.get(item).as_dict().cloned() else {
+        let Some(dictionary) = document.value_of(item).as_dict().cloned() else {
             return ScriptsRan::default();
         };
         let Walked {
@@ -881,7 +881,7 @@ impl ViewState {
         // actions: Table 197 orders `/PO` and `/PC` against the page's own entry and states no
         // order between one annotation's events and another's.
         for annotation in annotations {
-            let Some(dictionary) = document.get(annotation).as_dict().cloned() else {
+            let Some(dictionary) = document.value_of(annotation).as_dict().cloned() else {
                 continue;
             };
             for &each in annotation_triggers(trigger, visible) {
@@ -1009,7 +1009,7 @@ fn page_of(
     ordered
         .into_iter()
         .find(|(_, page)| {
-            document.get(*page).as_dict().is_some_and(|page| {
+            document.value_of(*page).as_dict().is_some_and(|page| {
                 // not a repair: `page_annots` has logged a value that is no array; an absent
                 // `/Annots` lists nothing, Table 31's entry being optional.
                 crate::annotation::page_annots(document, page)
@@ -1028,7 +1028,7 @@ fn page_turn_scripts(document: &Document, page: &crate::page::Page, trigger: Pag
     let own = page_entry_scripts(document, &page.dict, trigger).held();
     page_annotations(document, &page.dict)
         .into_iter()
-        .filter_map(|annotation| document.get(annotation).as_dict().cloned())
+        .filter_map(|annotation| document.value_of(annotation).as_dict().cloned())
         .flat_map(|dictionary| {
             annotation_triggers(trigger, false).iter().map(move |each| {
                 annotation_chain(document, &dictionary, *each)

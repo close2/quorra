@@ -280,7 +280,7 @@ fn replies(document: &Document, page: &Page) -> Vec<Reply> {
 /// Either one alone is enough: a `/StateModel` on its own takes that model's default state, and a
 /// `/State` on its own takes the model Table 174 puts that state under.
 fn state_change(document: &Document, id: ObjectId) -> Option<AnnotationState> {
-    let object = document.get(id);
+    let object = document.value_of(id);
     let dict = object.as_dict()?;
     let state = text(document, dict, "State").map(|written| State::read(&written));
     let model = match text(document, dict, "StateModel") {

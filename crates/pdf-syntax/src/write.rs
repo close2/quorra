@@ -1223,17 +1223,22 @@ fn written_metadata(
         .get("Root")
         .or_else(|| document.trailer().get("Root"))
         .and_then(Object::as_reference)?;
-    match replacements.get(&root) {
-        Some(catalog) => catalog
-            .as_dict()
-            .and_then(|catalog| catalog.get("Metadata"))
-            .and_then(Object::as_reference),
-        None => document
-            .get(root)
-            .as_dict()
-            .and_then(|catalog| catalog.get("Metadata"))
-            .and_then(Object::as_reference),
-    }
+    // Each at the object that holds the value, since that is the one the encryption passes over.
+    let place = |id| {
+        crate::place_of(id, |id| {
+            // not a repair: an object this update does not write is the file's.
+            replacements
+                .get(&id)
+                .cloned()
+                .unwrap_or_else(|| document.get(id))
+        })
+    };
+    let named = place(root)
+        .1
+        .as_dict()
+        .and_then(|catalog| catalog.get("Metadata"))
+        .and_then(Object::as_reference)?;
+    Some(place(named).0)
 }
 
 /// A stream whose `/Length` is the number of bytes [`object`] writes for it; any other value
@@ -1447,11 +1452,11 @@ fn cross_reference_stream(
     document: &crate::Document,
     additions: &Dictionary,
 ) -> Result<(), UpdateError> {
-    // The stream is itself an object, and its own entry has to be in it — so it takes the next
-    // number after everything else and after every number the file names (§7.3.10, ADR 10334), and
-    // its offset is where it is about to be written.
-    let highest = section.entries.last().map_or(0, |entry| entry.number);
-    let stream_number = document.next_object_number().max(highest.saturating_add(1));
+    // The stream is itself an object, and its own entry has to be in it — so it takes a number that
+    // neither the file nor this update states or names (§7.3.10, ADRs 10334 and 10363), and its
+    // offset is where it is about to be written.
+    let written: Vec<u32> = section.entries.iter().map(|entry| entry.number).collect();
+    let stream_number = document.next_object_number_beside(&written);
     let at = out.at(section.origin);
 
     let mut entries = section.entries.to_vec();

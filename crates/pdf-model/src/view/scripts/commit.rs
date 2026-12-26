@@ -79,7 +79,7 @@ impl ViewState {
         let Some(first) = widgets.first().copied() else {
             return Committed::Nothing;
         };
-        let Some(widget) = document.get(first).as_dict().cloned() else {
+        let Some(widget) = document.value_of(first).as_dict().cloned() else {
             return Committed::Nothing;
         };
         let table = crate::view::widgets_by_field_name(document);

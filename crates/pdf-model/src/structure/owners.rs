@@ -292,7 +292,7 @@ impl Tree {
             let Some(id) = annotation.as_reference() else {
                 continue;
             };
-            let resolved = document.get(id);
+            let resolved = document.value_of(id);
             let Some(dict) = resolved.as_dict() else {
                 continue;
             };
@@ -452,7 +452,7 @@ impl Tree {
         for element in elements {
             let mut at = *element;
             for _ in 0..MAX_ANCESTRY {
-                let resolved = document.get(at);
+                let resolved = document.value_of(at);
                 let Some(dict) = resolved.as_dict() else {
                     break;
                 };

@@ -91,7 +91,7 @@ pub use date::Date;
 pub use document::{
     CompressedRecovery, DecodedStreamCache, Decoding, Document, DocumentIdentity, ImageStream,
     MAX_FILTER_STAGES, MalformedChain, ObjectsLost, StreamRefusal, StreamRole, StreamSource,
-    Supplement,
+    Supplement, place_of,
 };
 pub use error::{SyntaxError, SyntaxResult};
 pub use file::{FileBytes, NoRoom, Standing, read_file};

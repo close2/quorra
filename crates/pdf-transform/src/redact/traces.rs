@@ -151,11 +151,13 @@ pub(super) fn removed_phrase(document: &Document, removed: &[ObjectId]) -> Strin
 }
 
 /// `removed` with the popups of its annotations added: each one's `/Popup`, and each annotation
-/// of `page` whose `/Parent` is one of them.
+/// of `page` whose `/Parent` is one of them. Each is named by the object that holds it as well as
+/// by the reference that led there, so that no other way to it brings it back
+/// ([`Document::place_of`], ADR 10362).
 pub(super) fn with_popups(document: &Document, page: &Dictionary, removed: &mut Vec<ObjectId>) {
     let mut popups = Vec::new();
     for id in removed.iter() {
-        if let Some(dict) = document.get(*id).as_dict()
+        if let Some(dict) = document.value_of(*id).as_dict()
             && let Some(popup) = dict.get("Popup").and_then(Object::as_reference)
         {
             popups.push(popup);
@@ -167,7 +169,7 @@ pub(super) fn with_popups(document: &Document, page: &Dictionary, removed: &mut 
             continue;
         };
         let parent = document
-            .get(id)
+            .value_of(id)
             .as_dict()
             .and_then(|dict| dict.get("Parent").and_then(Object::as_reference));
         if parent.is_some_and(|parent| removed.contains(&parent)) {
@@ -177,6 +179,12 @@ pub(super) fn with_popups(document: &Document, page: &Dictionary, removed: &mut 
     for popup in popups {
         if !removed.contains(&popup) {
             removed.push(popup);
+        }
+    }
+    let places: Vec<ObjectId> = removed.iter().map(|id| document.place_of(*id).0).collect();
+    for place in places {
+        if !removed.contains(&place) {
+            removed.push(place);
         }
     }
 }
@@ -833,7 +841,8 @@ pub(super) fn field_values(
             && depth < MAX_DEPTH
         {
             depth = depth.saturating_add(1);
-            let Some(dict) = document.get(field).as_dict().cloned() else {
+            let (field, held) = document.place_of(field);
+            let Some(dict) = held.as_dict().cloned() else {
                 break;
             };
             if !removed.contains(&field)
@@ -877,10 +886,11 @@ fn other_widgets(
     let mut pending = vec![(field, 0usize)];
     let mut seen: HashSet<ObjectId> = HashSet::new();
     while let Some((id, depth)) = pending.pop() {
+        let (id, held) = document.place_of(id);
         if depth > MAX_DEPTH || !seen.insert(id) {
             continue;
         }
-        let Some(dict) = document.get(id).as_dict().cloned() else {
+        let Some(dict) = held.as_dict().cloned() else {
             continue;
         };
         let kids = document.get_key(&dict, "Kids");
@@ -943,7 +953,7 @@ pub(super) fn removed_values(document: &Document, removed: &HashSet<ObjectId>) -
             && depth < MAX_DEPTH
         {
             depth = depth.saturating_add(1);
-            let Some(dict) = document.get(id).as_dict().cloned() else {
+            let Some(dict) = document.value_of(id).as_dict().cloned() else {
                 break;
             };
             if id != widget
@@ -1156,7 +1166,7 @@ fn field_type(document: &Document, field: ObjectId) -> Option<Vec<u8>> {
         && depth < MAX_DEPTH
     {
         depth = depth.saturating_add(1);
-        let dict = document.get(id).as_dict().cloned()?;
+        let dict = document.value_of(id).as_dict().cloned()?;
         if let Some(kind) = document.get_key(&dict, "FT").as_name() {
             return Some(kind.as_bytes().to_vec());
         }
@@ -1213,7 +1223,7 @@ pub(super) struct Copied {
 fn kids(document: &Document, dict: &Dictionary) -> Vec<Object> {
     match dict.get("K") {
         Some(Object::Array(items)) => items.clone().to_vec(),
-        Some(Object::Reference(id)) => match document.get(*id) {
+        Some(Object::Reference(id)) => match document.value_of(*id) {
             Object::Array(items) => items.to_vec(),
             Object::Null => Vec::new(),
             _ => vec![Object::Reference(*id)],
@@ -1244,10 +1254,11 @@ struct Place {
 
 impl Place {
     /// The place of the kid at `position` of this element's `/K`, `kid` as written there.
-    fn kid(&self, kid: &Object, position: usize) -> Option<Self> {
+    fn kid(&self, document: &Document, kid: &Object, position: usize) -> Option<Self> {
         match kid {
             Object::Reference(id) => Some(Self {
-                holder: *id,
+                // The object that holds the element, whatever it is named through (ADR 10362).
+                holder: document.place_of(*id).0,
                 path: Vec::new(),
                 in_catalog: false,
             }),
@@ -1287,6 +1298,13 @@ impl Place {
             )
         }
     }
+}
+
+/// The object that holds what `dict` names under `key`: a page or an annotation, which is one object
+/// whatever chain of references names it (§7.3.10, ADR 10362).
+fn named_place(document: &Document, dict: &Dictionary, key: &str) -> Option<ObjectId> {
+    let named = dict.get(key).and_then(Object::as_reference)?;
+    Some(document.place_of(named).0)
 }
 
 /// Runs `edit` on the element at `path` below `dict`, followed through `/K` (see [`Place`]), and
@@ -1360,7 +1378,7 @@ fn marks_of(
                 ));
             }
             Object::Dictionary(item) if item.get("MCID").is_some() => {
-                let at = item.get("Pg").and_then(Object::as_reference).or(page);
+                let at = named_place(document, &item, "Pg").or(page);
                 let stream = item.get("Stm").and_then(Object::as_reference);
                 let mcid = document.integer_key(&item, "MCID");
                 count(in_place(
@@ -1414,7 +1432,7 @@ fn marks_of(
                 }
             }
             Object::Dictionary(item) if item.get("Obj").is_some() => {
-                let object = item.get("Obj").and_then(Object::as_reference);
+                let object = named_place(document, &item, "Obj");
                 count(in_place(
                     object
                         .is_some_and(|object| removed.contains(&object))
@@ -1424,7 +1442,7 @@ fn marks_of(
             Object::Dictionary(child) => {
                 children.extend(
                     place
-                        .kid(kid, position)
+                        .kid(document, kid, position)
                         .map(|place| (place, child, position)),
                 );
             }
@@ -1465,16 +1483,16 @@ fn gone_items(
             |(_, kid)| match crate::structure::resolved_kid(document, kid) {
                 Object::Integer(mcid) => gone(page, None, mcid),
                 Object::Dictionary(item) if item.get("MCID").is_some() => {
-                    let at = item.get("Pg").and_then(Object::as_reference).or(page);
+                    let at = named_place(document, &item, "Pg").or(page);
                     let stream = item.get("Stm").and_then(Object::as_reference);
                     document
                         .integer_key(&item, "MCID")
                         .is_some_and(|mcid| gone(at, stream, mcid))
                 }
-                Object::Dictionary(item) if item.get("Obj").is_some() => item
-                    .get("Obj")
-                    .and_then(Object::as_reference)
-                    .is_some_and(|object| removed.contains(&object)),
+                Object::Dictionary(item) if item.get("Obj").is_some() => {
+                    named_place(document, &item, "Obj")
+                        .is_some_and(|object| removed.contains(&object))
+                }
                 _ => false,
             },
         )
@@ -1686,7 +1704,12 @@ pub(super) fn elements(
         found,
     } = walk(
         document,
-        (tree, root.as_reference().ok_or(catalog_id)),
+        (
+            tree,
+            root.as_reference()
+                .map(|root| document.place_of(root).0)
+                .ok_or(catalog_id),
+        ),
         (items, placements),
         removed,
     )?;
@@ -1982,7 +2005,7 @@ fn walk(
         if let Some(parent) = parent {
             parents.insert(place.clone(), parent);
         }
-        let page = dict.get("Pg").and_then(Object::as_reference).or(inherited);
+        let page = named_place(document, &dict, "Pg").or(inherited);
         let mut children = Vec::new();
         let marks = marks_of(
             document,
@@ -2065,7 +2088,7 @@ fn root_kids(
     let mut queue = VecDeque::new();
     for (position, kid) in kids(document, tree).iter().enumerate() {
         if let (Some(place), Some(dict)) = (
-            root_place.kid(kid, position),
+            root_place.kid(document, kid, position),
             document.resolve(kid).as_dict(),
         ) {
             queue.push_back(Queued {

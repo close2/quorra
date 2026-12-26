@@ -370,7 +370,7 @@ impl Rendition {
                  operation has no annotation to play in or to act on",
             );
         };
-        let dict = document.get(annotation);
+        let dict = document.value_of(annotation);
         let Some(dict) = dict.as_dict() else {
             return Some("Rendition: Table 218's /AN is not an annotation dictionary");
         };
@@ -1405,7 +1405,7 @@ impl DocumentPartJump {
     /// files and one answer, because a viewer that cannot find the page has nowhere to go.
     #[must_use]
     pub fn page_in(self, document: &Document, pages: &crate::Pages<'_>) -> Option<usize> {
-        let part = document.get(self.part);
+        let part = document.value_of(self.part);
         let part = part.as_dict()?;
         let page = crate::document_part::first_page(document, part)?;
         pages.index_of(page)
@@ -2047,7 +2047,7 @@ fn field_targets(document: &Document, dict: &Dictionary) -> Option<Vec<ResetTarg
                     //
                     // The one thing it is asked is whether it is a string: §7.3.10 lets either
                     // table's name be an indirect object too, and a string is no field.
-                    Object::Reference(id) => Some(match document.get(*id) {
+                    Object::Reference(id) => Some(match document.value_of(*id) {
                         Object::String(bytes) => ResetTarget::Name(pdf_syntax::text_string(&bytes)),
                         _ => ResetTarget::Field(*id),
                     }),

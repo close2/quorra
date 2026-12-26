@@ -889,7 +889,7 @@ pub(in crate::view) fn fills(
     let Some(&widget) = taking.first() else {
         return false;
     };
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let Some(widget) = object.as_dict() else {
         return false;
     };

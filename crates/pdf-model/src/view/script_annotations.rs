@@ -348,7 +348,7 @@ impl ViewState {
     /// write a window that opens.
     pub(super) fn write_scripted_annotations(&self, document: &Document, update: &mut Update) {
         for annotation in self.scripting.annotations.hidden.keys() {
-            let Some(mut dict) = update.current(document, *annotation) else {
+            let Some(mut dict) = update.current(*annotation) else {
                 continue;
             };
             self.write_scripted_hidden(document, *annotation, &mut dict);
@@ -356,7 +356,7 @@ impl ViewState {
             update.put(*annotation, Object::Dictionary(dict));
         }
         for (popup, open) in self.written_windows() {
-            let Some(mut dict) = update.current(document, popup) else {
+            let Some(mut dict) = update.current(popup) else {
                 continue;
             };
             dict.insert(Name::new(&b"Open"[..]), Object::Boolean(open));
@@ -376,7 +376,7 @@ impl ViewState {
             let Some(parent) = parent else {
                 continue;
             };
-            let Some(mut owner) = update.current(document, parent) else {
+            let Some(mut owner) = update.current(parent) else {
                 continue;
             };
             let is_text = document
@@ -400,7 +400,7 @@ fn read_annotations(document: &Document, pages: &BTreeMap<ObjectId, usize>) -> (
     let mut read = Vec::new();
     let mut left_out = 0_usize;
     for (index, page) in ordered {
-        let page_dict = document.get(page);
+        let page_dict = document.value_of(page);
         let Some(page_dict) = page_dict.as_dict() else {
             continue;
         };
@@ -441,13 +441,13 @@ fn read_one(document: &Document, id: ObjectId, dict: &Dictionary, page: usize) -
     let popup = dict
         .get("Popup")
         .and_then(Object::as_reference)
-        .filter(|popup| document.get(*popup).as_dict().is_some());
+        .filter(|popup| document.value_of(*popup).as_dict().is_some());
     // Table 186's `/Open` where the annotation has a popup; Table 175's own `/Open` on a text
     // annotation that has none, which §12.5.6.4 makes the state its window is shown in.
     let (window, popup_open) = match popup {
         _ if WINDOWLESS_KINDS.contains(&kind) => (None, None),
         Some(window) => {
-            let popup = document.get(window);
+            let popup = document.value_of(window);
             let open = popup.as_dict().is_some_and(|popup| {
                 crate::popup::opens_with_the_page(document, popup, Some(dict))
             });

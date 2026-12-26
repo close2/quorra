@@ -109,6 +109,28 @@ impl Edited<'_> {
         Object::Null
     }
 
+    /// The object that holds the value `id` leads to, and the value, as
+    /// [`Document::place_of`] answers them (§7.3.10, ADR 10362).
+    fn place_of(&self, id: ObjectId) -> (ObjectId, Object) {
+        crate::document::place_of(id, |id| self.get(id))
+    }
+
+    /// `id` and every object its chain of references passes through, the one that holds the
+    /// value last.
+    fn chain(&self, id: ObjectId) -> BTreeSet<ObjectId> {
+        let mut passed = BTreeSet::new();
+        let mut at = id;
+        while passed.insert(at) {
+            match self.get(at) {
+                Object::Reference(next) if passed.len() < crate::document::MAX_REFERENCE_DEPTH => {
+                    at = next;
+                }
+                _ => break,
+            }
+        }
+        passed
+    }
+
     /// One key of a dictionary, resolved.
     fn get_key(&self, dict: &Dictionary, key: &str) -> Object {
         dict.get(key)
@@ -140,7 +162,7 @@ pub fn form_fields(document: &Document, edits: &Edits) -> FormFields {
     let Some(root) = edited.root() else {
         return fields;
     };
-    let catalog = edited.get(root);
+    let catalog = edited.place_of(root).1;
     let Some(catalog) = catalog.as_dict() else {
         return fields;
     };
@@ -272,7 +294,8 @@ pub struct SignedField {
 /// One document's signatures, as a whole-file writer removes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Unsigning {
-    /// The field objects whose own dictionary states a signature's `/V`.
+    /// The field objects whose own dictionary states a signature's `/V`, each the object that
+    /// holds the dictionary, which is the one a writer rewrites.
     fields: BTreeSet<ObjectId>,
     /// Every signed field, in the walk's order.
     signed: Vec<SignedField>,
@@ -299,7 +322,8 @@ impl Unsigning {
             cut: walked.cut,
             permissions: edited.root().is_some_and(|root| {
                 edited
-                    .get(root)
+                    .place_of(root)
+                    .1
                     .as_dict()
                     .is_some_and(|catalog| !edited.get_key(catalog, "Perms").is_null())
             }),
@@ -307,7 +331,7 @@ impl Unsigning {
         };
         for field in walked.entries.into_iter().filter(|field| field.signed) {
             if let Some(id) = field.id {
-                unsigning.fields.insert(id);
+                unsigning.fields.insert(edited.place_of(id).0);
             }
             unsigning.signed.push(SignedField {
                 name: field.name,
@@ -369,8 +393,8 @@ impl Unsigning {
         }
     }
 
-    /// The objects the removed entries name: the permissions dictionary, and each signature
-    /// dictionary a field's `/V` names.
+    /// The objects the removed entries lead to: the permissions dictionary, and each signature
+    /// dictionary a field's `/V` names, with every reference on the way (§7.3.10).
     ///
     /// A whole file leaves these out on purpose, so a writer that asks whether everything an edit
     /// wrote is in its output asks nothing of them: an update that withdraws §12.8.2.3's usage
@@ -386,7 +410,8 @@ impl Unsigning {
         let edited = Edited { document, edits };
         let named = |id: ObjectId, key: &str| {
             edited
-                .get(id)
+                .place_of(id)
+                .1
                 .as_dict()
                 .and_then(|dict| dict.get(key))
                 .and_then(Object::as_reference)
@@ -395,6 +420,7 @@ impl Unsigning {
             .iter()
             .filter_map(|field| named(*field, "V"))
             .chain(named(root, "Perms"))
+            .flat_map(|id| edited.chain(id))
             .collect()
     }
 
@@ -417,7 +443,8 @@ impl Unsigning {
                 unsigned.insert(*id, Object::Dictionary(field));
             }
         }
-        let Object::Dictionary(mut catalog) = edited.get(root) else {
+        let (root, catalog) = edited.place_of(root);
+        let Object::Dictionary(mut catalog) = catalog else {
             return unsigned;
         };
         let mut catalog_edited = catalog.remove("Perms").is_some();
@@ -432,7 +459,7 @@ impl Unsigning {
                 Object::Integer(self.flags(stated)),
             );
             if let Some(id) = form_entry.as_ref().and_then(Object::as_reference) {
-                unsigned.insert(id, Object::Dictionary(form));
+                unsigned.insert(edited.place_of(id).0, Object::Dictionary(form));
             } else {
                 catalog.insert(Name::new(&b"AcroForm"[..]), Object::Dictionary(form));
                 catalog_edited = true;

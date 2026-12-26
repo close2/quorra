@@ -24,7 +24,7 @@ impl Carry {
     /// that the content has a parent element and then hand it nothing.
     pub(crate) fn object_key(&mut self, document: &Document, at: usize, old: i64) -> Option<i64> {
         let entry = Self::source_entry(document, old)?;
-        let id = entry.as_reference()?;
+        let id = document.place_of(entry.as_reference()?).0;
         if !self.placed.contains_key(&(at, id)) {
             return None;
         }
@@ -46,12 +46,12 @@ impl Carry {
         let reaches = match document.resolve(&entry) {
             Object::Array(items) => items.iter().any(|item| {
                 item.as_reference()
-                    .is_some_and(|id| self.placed.contains_key(&(at, id)))
+                    .is_some_and(|id| self.placed.contains_key(&(at, document.place_of(id).0)))
             }),
             other => other
                 .as_reference()
                 .or_else(|| entry.as_reference())
-                .is_some_and(|id| self.placed.contains_key(&(at, id))),
+                .is_some_and(|id| self.placed.contains_key(&(at, document.place_of(id).0))),
         };
         if !reaches {
             return None;

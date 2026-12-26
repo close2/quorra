@@ -3149,7 +3149,7 @@ pub fn annotation_rectangles(
         let Some(object) = item.as_reference() else {
             continue;
         };
-        let Some(dict) = document.get(object).as_dict().cloned() else {
+        let Some(dict) = document.value_of(object).as_dict().cloned() else {
             continue;
         };
         if let Some(rect) = crate::annotation::rectangle(document, &dict, "Rect") {
@@ -3220,7 +3220,7 @@ pub fn annotation_languages(document: &Document, page: &Dictionary) -> BTreeMap<
         let Some(object) = item.as_reference() else {
             continue;
         };
-        let Some(dict) = document.get(object).as_dict().cloned() else {
+        let Some(dict) = document.value_of(object).as_dict().cloned() else {
             continue;
         };
         if let Object::String(bytes) = document.get_key(&dict, "Lang") {

@@ -76,16 +76,22 @@ impl FormSubset {
             document,
             shown: shown_annotations(document, carried),
             verdict: BTreeMap::new(),
+            links: Vec::new(),
             subset: &mut subset,
         };
         for root in roots {
             walk.field(root, "", 0);
         }
-        let verdict = walk.verdict;
+        let (verdict, links) = (walk.verdict, walk.links);
         subset.pruned = verdict
             .into_iter()
             .filter_map(|(id, kept)| (!kept).then_some(id))
             .collect();
+        let through: Vec<ObjectId> = links
+            .into_iter()
+            .filter_map(|(named, place)| subset.pruned.contains(&place).then_some(named))
+            .collect();
+        subset.pruned.extend(through);
         subset
     }
 
@@ -149,7 +155,7 @@ impl FormSubset {
     }
 }
 
-/// Every annotation the pages `carried` list in their `/Annots`.
+/// Every annotation the pages `carried` list in their `/Annots`, by the object that holds it.
 fn shown_annotations(document: &Document, carried: &BTreeSet<ObjectId>) -> BTreeSet<ObjectId> {
     let mut shown = BTreeSet::new();
     for page in carried {
@@ -159,7 +165,7 @@ fn shown_annotations(document: &Document, carried: &BTreeSet<ObjectId>) -> BTree
         };
         for annotation in annotations.as_array().unwrap_or_default() {
             if let Some(id) = annotation.as_reference() {
-                shown.insert(id);
+                shown.insert(document.place_of(id).0);
             }
         }
     }
@@ -172,8 +178,12 @@ struct Walk<'a> {
     document: &'a Document,
     /// The annotations the carried pages list.
     shown: BTreeSet<ObjectId>,
-    /// Each field and widget walked, and whether it crosses.
+    /// Each field and widget walked, by the object that holds it ([`Document::place_of`]), and
+    /// whether it crosses.
     verdict: BTreeMap<ObjectId, bool>,
+    /// The references that led to one of them through an object that is only a reference
+    /// (§7.3.10), each with the object it led to.
+    links: Vec<(ObjectId, ObjectId)>,
     /// What the walk is building.
     subset: &'a mut FormSubset,
 }
@@ -183,16 +193,19 @@ impl Walk<'_> {
     fn field(&mut self, entry: &Object, prefix: &str, depth: usize) -> bool {
         // A direct entry is carried as stated (`FormSubset::filter`), and so is anything this
         // walk cannot read as a field or a widget.
-        let Some(id) = entry.as_reference() else {
+        let Some(named) = entry.as_reference() else {
             return true;
         };
+        let (id, object) = self.document.place_of(named);
+        if id != named {
+            self.links.push((named, id));
+        }
         if let Some(kept) = self.verdict.get(&id) {
             return *kept;
         }
         // Marked kept while its descendants are walked, so that a `/Kids` cycle back to it
         // never prunes it: a cycle is a malformation this walk stops, not a reason to drop data.
         self.verdict.insert(id, true);
-        let object = self.document.get(id);
         let Some(dict) = object.as_dict() else {
             return true;
         };

@@ -2299,7 +2299,10 @@ fn read_annotations(
 }
 
 /// One FDF annotation dictionary, carried without the two entries [`read_annotations`] reads as
-/// links and without an `/IRT` that is not the text string Table 172 requires in an FDF file.
+/// links, without `/StructParent`, which ISO 32000-2 §14.7.5.4's Table 359 makes "The integer key
+/// of this object's entry in the structural parent tree." — a tree of the file the annotation came
+/// from, where in the target the same key is another object's (ADR 10366) — and without an `/IRT`
+/// that is not the text string Table 172 requires in an FDF file.
 fn read_annotation(
     document: &Document,
     stated: &Dictionary,
@@ -2307,7 +2310,7 @@ fn read_annotation(
     copies: &mut Copied,
     owed: &mut Vec<&'static str>,
 ) -> FdfAnnotation {
-    let mut left_out = vec!["Popup", "Parent"];
+    let mut left_out = vec!["Popup", "Parent", "StructParent"];
     if stated
         .get("IRT")
         .is_some_and(|reply| !matches!(document.resolve(reply), Object::String(_)))

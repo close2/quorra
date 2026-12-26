@@ -508,6 +508,9 @@ fn opened<'a>(
 }
 
 /// §7.5.5's `/Root`, which every update needs an object number for.
+///
+/// The object that holds the catalog, where the trailer's reference leads to it through others
+/// ([`Document::place_of`], ADR 10362).
 fn root_of(document: &Document, at: usize) -> Result<(ObjectId, Dictionary), Refusal> {
     let catalog = document
         .catalog()
@@ -518,7 +521,7 @@ fn root_of(document: &Document, at: usize) -> Result<(ObjectId, Dictionary), Ref
             error: pdf_syntax::write::UpdateError::NoRoot,
         });
     };
-    Ok((root_id, catalog))
+    Ok((document.place_of(root_id).0, catalog))
 }
 
 /// One page's object number, refused where the document has no such page or the page is not an
@@ -554,6 +557,7 @@ fn page_id(document: &Document, at: usize, page: usize) -> Result<ObjectId, Refu
 /// changes nothing at all, which is `issue21436.pdf` (ADR 0860). Both are trap 5: an input this
 /// verb cannot honestly serve is refused by name rather than served wrongly.
 fn the_catalog_reaches(
+    document: &Document,
     catalog: &Dictionary,
     chain: &[ObjectId],
     page: usize,
@@ -566,7 +570,8 @@ fn the_catalog_reaches(
              /Page declarations, and a scan has no positions for an update to insert at"
         )));
     };
-    if chain.contains(&root) {
+    let place = |id: ObjectId| document.place_of(id).0;
+    if chain.iter().any(|node| place(*node) == place(root)) {
         return Ok(());
     }
     Err(Refusal::Assembly(format!(
@@ -603,7 +608,7 @@ fn the_document_parts_survive(
         )));
     };
     let leaf = document
-        .get(victim)
+        .value_of(victim)
         .as_dict()
         .map(|dict| document.get_key(dict, "DPart"));
     let names_it = leaf.as_ref().and_then(Object::as_dict).is_some_and(|leaf| {
@@ -651,12 +656,13 @@ fn take_out(
             }
         }
         let leaves = count_of(document, *node).saturating_sub(1);
-        if kids.is_empty() && Some(*node) != tree_root {
+        let (place, _) = document.place_of(*node);
+        if kids.is_empty() && Some(place) != tree_root {
             freed.push(*node);
             removing = Some(Object::Reference(*node));
             continue;
         }
-        replacements.insert(*node, node_with(document, *node, kids, leaves));
+        replacements.insert(place, node_with(document, *node, kids, leaves));
         removing = None;
     }
 }
@@ -679,7 +685,7 @@ fn delete_page(
     }
     let victim = page_id(document, at, page)?;
     let chain = ancestry(document, victim);
-    the_catalog_reaches(&catalog, &chain, page)?;
+    the_catalog_reaches(document, &catalog, &chain, page)?;
     the_document_parts_survive(document, &catalog, Some(victim), page)?;
     let slot = match chain.first() {
         Some(parent) => {
@@ -688,7 +694,10 @@ fn delete_page(
         None => return Err(unparented(page, "take it out of")),
     };
 
-    let tree_root = catalog.get("Pages").and_then(Object::as_reference);
+    let tree_root = catalog
+        .get("Pages")
+        .and_then(Object::as_reference)
+        .map(|root| document.place_of(root).0);
 
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
     // A page the tree still lists elsewhere keeps its object, so its structure and everything that
@@ -732,7 +741,10 @@ fn delete_page(
         &mut replacements,
         &mut freed,
     );
-    if !chain.iter().any(|node| replacements.contains_key(node)) {
+    if !chain
+        .iter()
+        .any(|node| replacements.contains_key(&document.place_of(*node).0))
+    {
         return Err(Refusal::Assembly(format!(
             "taking page {page} out would leave §7.7.3.2's tree with no node holding a page"
         )));
@@ -836,7 +848,7 @@ fn rebuild_labels(
     // the tree is given a number of its own so that the next edit finds a reference here rather
     // than repeating this.
     if let Some(id) = stated.as_reference() {
-        replacements.insert(id, Object::Dictionary(tree));
+        replacements.insert(document.place_of(id).0, Object::Dictionary(tree));
     } else {
         let id = fresh();
         replacements.insert(id, Object::Dictionary(tree));
@@ -895,7 +907,7 @@ fn insert_pages(
              indirect reference )\", so this update cannot say which node to put the pages in"
         )));
     };
-    the_catalog_reaches(&catalog, &chain, neighbour)?;
+    the_catalog_reaches(document, &catalog, &chain, neighbour)?;
 
     let ids = carried_ids(incoming, &there, from, carried_count)?;
 
@@ -1133,7 +1145,7 @@ fn replace_page(
     let Some(parent) = chain.first().copied() else {
         return Err(unparented(page, "replace it in"));
     };
-    the_catalog_reaches(&catalog, &chain, page)?;
+    the_catalog_reaches(document, &catalog, &chain, page)?;
     let slot = slot_of(document, parent, victim, page.saturating_sub(1)).map_err(unplaced(page))?;
 
     let Carried {
@@ -1172,7 +1184,7 @@ fn replace_page(
         .unwrap_or(i64::MAX)
         .saturating_sub(1);
     replacements.insert(
-        parent,
+        document.place_of(parent).0,
         node_with(
             document,
             parent,
@@ -1182,7 +1194,7 @@ fn replace_page(
     );
     for above in chain.iter().skip(1) {
         replacements.insert(
-            *above,
+            document.place_of(*above).0,
             node_with(
                 document,
                 *above,
@@ -1309,7 +1321,7 @@ const NAMES_RESOLVE_HERE: &str = "; a carried link or action that names a destin
 /// rather than a page inserted, so the operation is declined by name — `pages --insert` declines
 /// the same construct for the same clause.
 fn refuse_widget(document: &Document, at: usize, page: usize, id: ObjectId) -> Result<(), Refusal> {
-    let dict = document.get(id);
+    let dict = document.value_of(id);
     let annots = dict
         .as_dict()
         .map(|dict| pdf_model::page_annots(document, dict));
@@ -1345,7 +1357,7 @@ fn build_page(
     source: ObjectId,
     parent: ObjectId,
 ) -> Result<(Object, bool), Refusal> {
-    let object = incoming.get(source);
+    let object = incoming.value_of(source);
     let Some(dict) = object.as_dict() else {
         return Err(Refusal::Assembly(format!(
             "the page at object {} is not a dictionary",
@@ -1868,13 +1880,14 @@ fn restate_metadata(
     let root = document
         .trailer()
         .get("Root")
-        .and_then(Object::as_reference);
+        .and_then(Object::as_reference)
+        .map(|root| document.place_of(root).0);
     let Ok(catalog) = document.catalog() else {
         return Ok(false);
     };
     let held = catalog.get("Metadata").and_then(Object::as_reference);
     if let Some(id) = held {
-        let resolved = document.get(id);
+        let (id, resolved) = document.place_of(id);
         let Some(stream) = resolved.as_stream() else {
             warn(format!(
                 "the catalog's /Metadata names object {}, which is not §14.3.2's stream, so \

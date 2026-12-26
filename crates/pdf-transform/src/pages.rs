@@ -470,7 +470,7 @@ fn marked(positions: &[usize], len: usize) -> Vec<bool> {
 fn effective_rotation(document: &Document, pages: &Pages<'_>, index: usize) -> Option<i64> {
     let id = pages.get(index).and_then(|page| page.id)?;
     // As the page reader reads it: a real of integral value is the integer it spells (ADR 9716).
-    let object = document.get(id);
+    let object = document.value_of(id);
     let dict = object.as_dict()?;
     if let Some(own) = document.get_key(dict, "Rotate").as_integral() {
         return Some(own);
@@ -507,7 +507,7 @@ fn has_widget(document: &Document, pages: &Pages<'_>, index: usize) -> bool {
     let Some(id) = pages.get(index).and_then(|page| page.id) else {
         return false;
     };
-    let page = document.get(id);
+    let page = document.value_of(id);
     let Some(Object::Array(items)) = page
         .as_dict()
         .map(|page| pdf_model::page_annots(document, page))

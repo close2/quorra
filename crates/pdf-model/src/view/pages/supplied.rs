@@ -199,7 +199,7 @@ impl<'a> Supplying<'a> {
     ) -> Option<PlacedPage> {
         let source = self.source;
         let id = template.page;
-        let object = source.get(id);
+        let object = source.value_of(id);
         let stated = object.as_dict()?;
         let mut page = self.page(pages, id, stated)?;
         let new = self.allocate()?;
@@ -275,7 +275,7 @@ impl<'a> Supplying<'a> {
                 }
                 _ => continue,
             };
-            if source.get(id).as_dict().is_none() || !on_page.insert(id) {
+            if source.value_of(id).as_dict().is_none() || !on_page.insert(id) {
                 continue;
             }
             listed.push(Object::Reference(self.own(
@@ -330,7 +330,7 @@ impl<'a> Supplying<'a> {
                 self.roots.push(new);
             }
             nodes.push(Node {
-                dict: source.get(id).as_dict()?.clone(),
+                dict: source.value_of(id).as_dict()?.clone(),
                 id: new,
                 on_page: on_page.contains(&id),
                 root: fields.contains(&id),
@@ -363,7 +363,7 @@ impl<'a> Supplying<'a> {
         // Its name is decoded, and any number of fields may state one string.
         if let Some(Object::String(name)) = self
             .source
-            .get(id)
+            .value_of(id)
             .as_dict()
             .map(|dict| self.source.get_key(dict, "T"))
         {
@@ -1060,7 +1060,7 @@ fn note_signatures(
     let mut above = false;
     for field in chain.iter().rev().chain(std::iter::once(&widget)) {
         above = *noted.entry(*field).or_insert_with(|| {
-            source.get(*field).as_dict().map_or(above, |dict| {
+            source.value_of(*field).as_dict().map_or(above, |dict| {
                 if dict.get("FT").is_some() {
                     says(source, dict, "FT", "Sig")
                 } else {

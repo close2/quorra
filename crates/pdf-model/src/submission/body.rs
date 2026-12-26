@@ -103,7 +103,7 @@ impl<'a> Body<'a> {
             if self.objects.len().saturating_sub(before) > MAX_APPEARANCE_OBJECTS {
                 return Err(Uncopied::TooLarge);
             }
-            let object = self.document.get(source);
+            let object = self.document.value_of(source);
             let written = match &object {
                 Object::Stream(stream) => Object::Stream(self.stream(stream, &mut named, 0)?),
                 other => self.value(other, &mut named, 0)?,

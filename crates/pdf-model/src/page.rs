@@ -269,7 +269,7 @@ impl<'a> Node<'a> {
     /// for every page it stepped over.
     fn dictionary(self, document: &Document) -> Option<Dictionary> {
         match self {
-            Self::Indirect(id) => document.get(id).as_dict().cloned(),
+            Self::Indirect(id) => document.value_of(id).as_dict().cloned(),
             Self::Direct(dict, _) => Some(dict.clone()),
         }
     }
@@ -1227,7 +1227,7 @@ impl Pages<'_> {
         let added = self.added.get(offset)?;
         let mut page = match &added.page {
             crate::view::AppendedPage::Named(of) => {
-                let mut dict = self.document.get(*of).as_dict()?.clone();
+                let mut dict = self.document.value_of(*of).as_dict()?.clone();
                 for (key, value) in crate::page_tree_edit::inheritance(self.document, &dict).taken {
                     dict.insert(pdf_syntax::Name::new(key.as_bytes()), value);
                 }

@@ -516,7 +516,7 @@ impl ViewState {
         if fields.is_empty() {
             return values;
         }
-        let object = document.get(template);
+        let object = document.value_of(template);
         let Some(page) = object.as_dict() else {
             return values;
         };
@@ -609,14 +609,17 @@ impl ViewState {
         let mut awaiting = Vec::new();
         if brought.rename {
             let listed = names.entry(brought.page).or_insert_with(|| {
-                source.get(brought.page).as_dict().map_or_default(|page| {
-                    super::field_tree::widgets_on_page_by_field_name(source, page)
-                        .iter()
-                        .flat_map(|(field, widgets)| {
-                            widgets.iter().map(move |widget| (field.clone(), *widget))
-                        })
-                        .collect()
-                })
+                source
+                    .value_of(brought.page)
+                    .as_dict()
+                    .map_or_default(|page| {
+                        super::field_tree::widgets_on_page_by_field_name(source, page)
+                            .iter()
+                            .flat_map(|(field, widgets)| {
+                                widgets.iter().map(move |widget| (field.clone(), *widget))
+                            })
+                            .collect()
+                    })
             });
             let leaves = listed
                 .iter()
@@ -746,7 +749,7 @@ impl CarriedPages {
         forms
             .entry(id)
             .or_insert_with(|| {
-                let object = source.get(id);
+                let object = source.value_of(id);
                 let dict = object.as_dict()?;
                 let page = crate::named_page::page_under(pages, id, dict);
                 let content = supplied_content(source, &page, copies)?;
@@ -917,7 +920,7 @@ fn layered_page(
     let mut annotations = Vec::new();
     let mut first = None;
     for (index, id) in ids.iter().enumerate() {
-        let object = document.get(*id);
+        let object = document.value_of(*id);
         let dict = object.as_dict()?;
         let page = pages
             .index_of(*id)
@@ -1046,7 +1049,7 @@ impl WrittenAgain {
         use super::writing::template_widgets::{chain_of, is_widget};
 
         let length = |object: &Object| pdf_syntax::write::written_length(object, usize::MAX);
-        let object = document.get(id);
+        let object = document.value_of(id);
         let mut stated = length(&object);
         let Some(page) = object.as_dict() else {
             return Self {
@@ -1069,7 +1072,7 @@ impl WrittenAgain {
             .flat_map(|widget| chain_of(document, *widget))
             .collect();
         for copied in annotations.union(&fields) {
-            stated = stated.saturating_add(length(&document.get(*copied)));
+            stated = stated.saturating_add(length(&document.value_of(*copied)));
         }
         Self {
             stated,
@@ -1090,7 +1093,7 @@ impl WrittenAgain {
 
 /// The annotations the page `id` names, by reference.
 fn annotations_of(document: &Document, id: ObjectId) -> Vec<ObjectId> {
-    let object = document.get(id);
+    let object = document.value_of(id);
     object.as_dict().map_or_default(|page| {
         crate::annotation::page_annots(document, page)
             .as_array()
@@ -1148,7 +1151,7 @@ fn carry_own_geometry(
 
 /// How many annotations a page's `/Annots` holds, or `None` where it holds none.
 fn annotation_count(document: &Document, page: ObjectId) -> Option<usize> {
-    let object = document.get(page);
+    let object = document.value_of(page);
     let dict = object.as_dict()?;
     let annots = crate::annotation::page_annots(document, dict);
     let count = annots.as_array()?.len();

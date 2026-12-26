@@ -287,3 +287,69 @@ fn respelled<const LENGTH: usize>(file: &mut [u8], old: &[u8; LENGTH], new: &[u8
         .unwrap();
     file[at..at.saturating_add(LENGTH)].copy_from_slice(new);
 }
+
+/// A file under a cross-reference stream whose page is object 8,388,000 and whose contents are the
+/// object after it, so that few numbers are left past them (ISO 32000-1 Table C.1's 8,388,607).
+fn near_the_last_number() -> Vec<u8> {
+    let mut out = Vec::from(&b"%PDF-1.7\n"[..]);
+    let mut offsets = Vec::new();
+    for (number, object) in [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [8388000 0 R] /Count 1 >>"),
+        (
+            8_388_000,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Contents 8388001 0 R >>",
+        ),
+        (8_388_001, "<< /Length 4 >>\nstream\n1 w \nendstream"),
+    ] {
+        offsets.push(out.len());
+        let mut text = String::new();
+        let _ = write!(text, "{number} 0 obj\n{object}\nendobj\n");
+        out.extend_from_slice(text.as_bytes());
+    }
+    let xref_at = out.len();
+    offsets.insert(2, xref_at);
+    let mut data = vec![0, 0, 0, 0, 0, 255, 255];
+    for offset in offsets {
+        data.push(1);
+        data.extend_from_slice(&u32::try_from(offset).unwrap().to_be_bytes());
+        data.extend_from_slice(&0_u16.to_be_bytes());
+    }
+    let mut header = String::new();
+    let _ = write!(
+        header,
+        "3 0 obj\n<< /Type /XRef /Size 8388002 /Index [0 4 8388000 2] /W [1 4 2] /Root 1 0 R /Length {} >>\nstream\n",
+        data.len()
+    );
+    out.extend_from_slice(header.as_bytes());
+    out.extend_from_slice(&data);
+    let mut tail = String::new();
+    let _ = write!(tail, "\nendstream\nendobj\nstartxref\n{xref_at}\n%%EOF\n");
+    out.extend_from_slice(tail.as_bytes());
+    out
+}
+
+/// §7.5.6 leaves what an update does not write as it was, and the object after the highest one it
+/// writes is the page's contents.
+#[test]
+fn an_update_s_own_stream_takes_no_object_in_use_where_the_numbers_end() {
+    let page = ObjectId {
+        number: 8_388_000,
+        generation: 0,
+    };
+    let contents = ObjectId {
+        number: 8_388_001,
+        generation: 0,
+    };
+    let document = Document::open(near_the_last_number()).unwrap();
+    assert!(!document.was_recovered(), "its own section is read");
+    let mut edited = document.get(page).as_dict().unwrap().clone();
+    edited.insert(Name::new(&b"Rotate"[..]), Object::Integer(90));
+    let edits = BTreeMap::from([(page, Object::Dictionary(edited))]);
+    let updated = incremental_update(&document, &edits).unwrap();
+    let number = newest_section_object_number(&updated);
+    assert_eq!(number, 4, "the first number nothing states or names");
+    let reopened = Document::open(updated).unwrap();
+    assert_eq!(reopened.get(contents), document.get(contents));
+    assert_eq!(reopened.get(page), edits[&page]);
+}

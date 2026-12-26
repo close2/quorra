@@ -381,17 +381,20 @@ pub fn tree_root(mut entries: Vec<(Vec<u8>, Object)>) -> Object {
 /// are kept: [`point_holder_at_tree`] needs to know *which object* held the tree in order to
 /// rewrite the nearest indirect one and say as little as possible twice.
 ///
+/// **Each entry names the object that holds the dictionary**, not one that only refers to it
+/// ([`pdf_syntax::place_of`], ADR 10362), since that object is the one written again.
+///
 /// A reference to anything but a dictionary is no place to write into: §7.3.10 makes one to an
 /// undefined object null, and defining that object would give a meaning to every other reference
 /// the file has to it. So such an entry reads as absent here, and the writer states its own
 /// (ADR 10335).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Tree {
-    /// The catalog's `/Names` entry, unresolved.
+    /// The catalog's `/Names` entry, a reference as one to the object that holds the dictionary.
     pub names_entry: Option<Object>,
     /// The name dictionary it names, where it names one.
     pub names_dict: Option<Dictionary>,
-    /// The name dictionary's `/EmbeddedFiles` entry, unresolved.
+    /// The name dictionary's `/EmbeddedFiles` entry, a reference as [`Self::names_entry`] has it.
     pub tree_entry: Option<Object>,
     /// Every key and value in the tree, values as the leaves state them.
     pub entries: Vec<(Vec<u8>, Object)>,
@@ -403,8 +406,8 @@ pub struct Tree {
 impl Tree {
     /// Reads the tree's state out of a catalog.
     ///
-    /// `current` answers what an object says *now* — the document's copy, or a replacement a
-    /// caller has already recorded for it — so that a writer composing several changes into one
+    /// `current` answers what an object says *now*, one that is only a reference as that reference —
+    /// the document's copy, or a replacement a caller has already recorded for it — so that a writer composing several changes into one
     /// update reads the tree as its earlier changes left it.
     #[must_use]
     pub fn read(
@@ -413,19 +416,25 @@ impl Tree {
         current: &dyn Fn(ObjectId) -> Object,
     ) -> Self {
         let resolve = |object: &Object| match object {
-            Object::Reference(id) => current(*id),
+            Object::Reference(id) => pdf_syntax::place_of(*id, current).1,
             other => other.clone(),
         };
-        let is_a_place = |entry: &Object| !matches!(entry, Object::Reference(id) if current(*id).as_dict().is_none());
-        let names_entry = catalog.get("Names").cloned().filter(is_a_place);
+        let placed = |entry: &Object| match entry {
+            Object::Reference(id) => {
+                let (place, value) = pdf_syntax::place_of(*id, current);
+                value.as_dict().map(|_| Object::Reference(place))
+            }
+            direct => Some(direct.clone()),
+        };
+        let names_entry = catalog.get("Names").and_then(placed);
         let names_dict = names_entry
             .as_ref()
             .map(resolve)
             .and_then(|object| object.as_dict().cloned());
         let tree_entry = names_dict
             .as_ref()
-            .and_then(|names| names.get("EmbeddedFiles").cloned())
-            .filter(is_a_place);
+            .and_then(|names| names.get("EmbeddedFiles"))
+            .and_then(placed);
         let (entries, cut) = tree_entry
             .as_ref()
             .map(resolve)
@@ -481,22 +490,24 @@ pub fn freed_by_removing(document: &Document, value: &Object) -> Result<Vec<Obje
         return Err(elsewhere);
     }
     if let Object::Reference(id) = value {
-        freed.push(*id);
+        freed.push(document.place_of(*id).0);
     }
     freed.extend(streams);
     Ok(freed)
 }
 
-/// The embedded file streams a specification's `/EF` names, each once.
+/// The embedded file streams a specification's `/EF` names, each once, as the objects that hold them
+/// ([`Document::place_of`]).
 #[must_use]
 pub fn streams_of(document: &Document, specification: &Dictionary) -> Vec<ObjectId> {
     let mut streams: Vec<ObjectId> = Vec::new();
     if let Some(embedded) = document.get_key(specification, "EF").as_dict() {
         for entry_key in ["F", "UF", "DOS", "Mac", "Unix"] {
-            if let Some(Object::Reference(id)) = embedded.get(entry_key)
-                && !streams.contains(id)
-            {
-                streams.push(*id);
+            if let Some(Object::Reference(id)) = embedded.get(entry_key) {
+                let stream = document.place_of(*id).0;
+                if !streams.contains(&stream) {
+                    streams.push(stream);
+                }
             }
         }
     }
@@ -552,7 +563,8 @@ fn references_one_of(
         .is_some_and(|embedded| {
             embedded
                 .iter()
-                .any(|(_, entry)| matches!(entry, Object::Reference(id) if streams.contains(id)))
+                .filter_map(|(_, entry)| entry.as_reference())
+                .any(|id| streams.contains(&document.place_of(id).0))
         })
 }
 
@@ -563,11 +575,11 @@ pub struct Holder {
     pub catalog: Dictionary,
     /// Its object number, from the trailer's `/Root`.
     pub root_id: ObjectId,
-    /// The catalog's `/Names` entry, unresolved.
+    /// The catalog's `/Names` entry, as [`Tree::names_entry`].
     pub names_entry: Option<Object>,
     /// The name dictionary, where there is one.
     pub names_dict: Option<Dictionary>,
-    /// The name dictionary's `/EmbeddedFiles` entry, unresolved.
+    /// The name dictionary's `/EmbeddedFiles` entry, as [`Tree::tree_entry`].
     pub tree_entry: Option<Object>,
 }
 

@@ -1027,7 +1027,7 @@ impl<'a> Seen<'a> {
     /// The object under `id`: an addition's dictionary, or the file's object.
     fn get(self, id: ObjectId) -> pdf_syntax::Object {
         self.added.iter().find(|added| added.id == id).map_or_else(
-            || self.document.get(id),
+            || self.document.value_of(id),
             |added| pdf_syntax::Object::Dictionary(added.dict.clone()),
         )
     }

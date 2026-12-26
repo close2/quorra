@@ -141,7 +141,7 @@ impl ViewState {
                 let Some(why) = super::fields::has_no_value(document, *widget) else {
                     return true;
                 };
-                let holds = document.get(*widget).as_dict().is_some_and(|dict| {
+                let holds = document.value_of(*widget).as_dict().is_some_and(|dict| {
                     Field::read(document, dict, FieldValue::Stored)
                         .value
                         .is_some()

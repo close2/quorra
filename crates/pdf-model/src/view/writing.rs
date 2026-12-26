@@ -130,6 +130,7 @@ impl ViewState {
     /// to what is written, and one whose trailer is missing what §7.5.5 requires. An *encrypted*
     /// document is no longer among them: §7.6.2's ciphers run on the way out, so the `/V` this
     /// writes reaches the file in the form the document's own key expects. And
+    /// [`SaveError::Unplaced`], where a page an import added has no place in the file's tree, and
     /// [`SaveError::Unheld`], where a mark of this state's would not be in the file.
     pub fn save(&self, document: &Document) -> Result<Written, SaveError> {
         let standing = self.document_with_supplement(document);
@@ -284,7 +285,7 @@ impl ViewState {
         document: &Document,
         write: impl FnOnce(&BTreeMap<ObjectId, Object>, &[ObjectId]) -> Result<File, SaveError>,
     ) -> Result<Written, SaveError> {
-        let mut update = Update::beside(self.next_number(document), self.modified);
+        let mut update = Update::beside(document, self.next_number(document), self.modified);
         let mut withheld = Vec::new();
         let (mut freed, still_reached) = self.write_filings(document, &mut update);
         let (mut unappeared, pages_in_part) = self.write_additions(document, &mut update);
@@ -292,7 +293,7 @@ impl ViewState {
         unappeared.extend(self.write_retypings(document, &mut update));
         for (widget, entered) in &*self.edited {
             let widget = *widget;
-            let Some(dict) = document.get(widget).as_dict().cloned() else {
+            let Some(dict) = document.value_of(widget).as_dict().cloned() else {
                 continue;
             };
             let value = entered.as_field_value(self.imported_flags(widget));
@@ -348,7 +349,7 @@ impl ViewState {
             }
             // Table 166's `/M` is the *annotation's*, so it goes on the widget rather than on
             // whichever ancestor §12.7.4.1 keeps the value on.
-            update.stamp_annotation(document, widget);
+            update.stamp_annotation(widget);
         }
         let (pages_written, appended_without) =
             self.write_logs(document, &mut update, &mut withheld);
@@ -381,6 +382,16 @@ impl ViewState {
             .collect();
         let accessibility = Self::settle_claim(document, &mut update);
         let file = write(&update.replacements, &freed)?;
+        // A tree that leads to no page has no place for one more, and a copy, which states a tree
+        // over the pages found (ADR 10326), has.
+        let unplaced = self.pages.appended.len().saturating_sub(pages_written);
+        if unplaced > 0
+            && crate::page::Pages::new(document)
+                .found_by_scanning()
+                .is_some()
+        {
+            return Err(SaveError::Unplaced { pages: unplaced });
+        }
         // After the writer's own refusals, one of which has a copy to offer in its place.
         let what = self.unheld(document, &update);
         if !what.is_empty() {
@@ -590,7 +601,7 @@ impl ViewState {
             if self.edited.contains_key(&widget) || self.imported.contains_key(&widget) {
                 continue;
             }
-            let Some(dict) = document.get(widget).as_dict().cloned() else {
+            let Some(dict) = document.value_of(widget).as_dict().cloned() else {
                 continue;
             };
             let stored = crate::appearance::Field::read(document, &dict, FieldValue::Stored).value;
@@ -642,10 +653,10 @@ impl ViewState {
                     default.as_ref(),
                 );
             }
-            update.stamp_annotation(document, widget);
+            update.stamp_annotation(widget);
         }
         for (owner, stated) in cleared {
-            let mut stated = update.current(document, owner).unwrap_or(stated);
+            let mut stated = update.current(owner).unwrap_or(stated);
             self.keep_inherited(document, update, &stated, &written);
             stated.remove("V");
             update.put(owner, Object::Dictionary(stated));
@@ -675,7 +686,7 @@ impl ViewState {
             .chain(self.imported.keys())
             .filter(|widget| self.writes_its_own_value(document, **widget))
             .filter_map(|widget| {
-                let dict = document.get(*widget).as_dict().cloned()?;
+                let dict = document.value_of(*widget).as_dict().cloned()?;
                 Some(holder(document, *widget, dict).0)
             })
             .collect();
@@ -683,7 +694,7 @@ impl ViewState {
             if written.contains(&field) || restated.contains(&field) {
                 continue;
             }
-            if let Some(mut current) = update.current(document, field) {
+            if let Some(mut current) = update.current(field) {
                 current.insert(Name::new(&b"V"[..]), value.clone());
                 update.put(field, Object::Dictionary(current));
             }
@@ -698,7 +709,7 @@ impl ViewState {
     /// removing the ancestor's `/V` without moving it down would leave the field reading nothing
     /// where the view showed the inherited value (§12.7.4.1; ADR 8181).
     fn writes_its_own_value(&self, document: &Document, widget: ObjectId) -> bool {
-        let Some(dict) = document.get(widget).as_dict().cloned() else {
+        let Some(dict) = document.value_of(widget).as_dict().cloned() else {
             return false;
         };
         let value = if let Some(entered) = self.edited.get(&widget) {
@@ -748,7 +759,7 @@ impl ViewState {
     ) {
         for (widget, import) in &*self.imported {
             let widget = *widget;
-            let Some(dict) = document.get(widget).as_dict().cloned() else {
+            let Some(dict) = document.value_of(widget).as_dict().cloned() else {
                 continue;
             };
             // A person's entry after the import is written by the edits above, and an import
@@ -773,7 +784,7 @@ impl ViewState {
             if !import.field_flags.is_unchanged() {
                 let stated = crate::appearance::Field::read(document, &dict, FieldValue::Stored);
                 let named = named_field(document, widget);
-                if let Some(mut current) = update.current(document, named) {
+                if let Some(mut current) = update.current(named) {
                     current.insert(
                         Name::new(&b"Ff"[..]),
                         Object::Integer(import.field_flags.applied_to(stated.flags)),
@@ -782,7 +793,7 @@ impl ViewState {
                 }
             }
             if !import.annotation_flags.is_unchanged()
-                && let Some(mut current) = update.current(document, widget)
+                && let Some(mut current) = update.current(widget)
             {
                 let stated = document.integer_key(&current, "F").unwrap_or(0);
                 current.insert(
@@ -809,7 +820,7 @@ impl ViewState {
                     update.write_state(document, widget, &dict, value, import.value.as_ref());
                 }
             }
-            update.stamp_annotation(document, widget);
+            update.stamp_annotation(widget);
         }
     }
 
@@ -823,7 +834,7 @@ impl ViewState {
         dict: &Dictionary,
         import: &crate::forms_data::Import,
     ) {
-        let Some(mut field) = update.current(document, id) else {
+        let Some(mut field) = update.current(id) else {
             return;
         };
         match import.value.as_ref() {
@@ -866,7 +877,7 @@ impl ViewState {
     fn write_scripted(&self, document: &Document, update: &mut Update) {
         for (widget, properties) in &self.scripting.drawn {
             let widget = *widget;
-            let Some(original) = document.get(widget).as_dict().cloned() else {
+            let Some(original) = document.value_of(widget).as_dict().cloned() else {
                 continue;
             };
             let mut entries = crate::appearance::scripted_entries(document, &original, properties);
@@ -885,7 +896,7 @@ impl ViewState {
                     crate::appearance::scripted_entries(document, &original, &whole_field).field;
             }
             if !entries.widget.is_empty()
-                && let Some(mut current) = update.current(document, widget)
+                && let Some(mut current) = update.current(widget)
             {
                 for (key, value) in entries.widget {
                     current.insert(key, value);
@@ -894,7 +905,7 @@ impl ViewState {
             }
             if !entries.field.is_empty() {
                 let field = named_field(document, widget);
-                if let Some(mut current) = update.current(document, field) {
+                if let Some(mut current) = update.current(field) {
                     for (key, value) in entries.field {
                         current.insert(key, value);
                     }
@@ -912,7 +923,7 @@ impl ViewState {
                     view.scripted,
                 );
             }
-            update.stamp_annotation(document, widget);
+            update.stamp_annotation(widget);
         }
     }
 
@@ -990,10 +1001,8 @@ impl ViewState {
             // name, so nothing is lost by writing no tree for it.
             return (freed, still_reached);
         };
-        let catalog = update.current(document, root_id).unwrap_or(catalog);
-        let tree = filing::Tree::read(document, &catalog, &|id| {
-            update.current_object(document, id)
-        });
+        let catalog = update.current(root_id).unwrap_or(catalog);
+        let tree = filing::Tree::read(document, &catalog, &|id| update.stated(id));
         let mut entries = tree.entries;
         for key in &self.unfiled {
             let Some(at) = entries.iter().position(|(existing, _)| existing == key) else {
@@ -1012,6 +1021,7 @@ impl ViewState {
         }
         let tree_id = update.allocate();
         update.put(tree_id, filing::tree_root(entries));
+        let (root_id, _) = update.place_of(root_id);
         filing::point_holder_at_tree(
             &mut update.replacements,
             tree_id,
@@ -1074,7 +1084,7 @@ impl ViewState {
     fn write_retypings(&self, document: &Document, update: &mut Update) -> Vec<ObjectId> {
         let mut unappeared = Vec::new();
         for (annotation, text) in &self.retyped {
-            let Some(mut dict) = update.current(document, *annotation) else {
+            let Some(mut dict) = update.current(*annotation) else {
                 continue;
             };
             let free_text = is_free_text(document, &dict);
@@ -1091,7 +1101,7 @@ impl ViewState {
                 .filter(|_| !text.is_empty());
             if let Some((language, spoken)) = &change
                 && let Some((element, _)) = &spoken.alone_in
-                && let Some(mut current) = update.current(document, *element)
+                && let Some(mut current) = update.current(*element)
             {
                 current.insert(
                     Name::new(&b"Lang"[..]),
@@ -1133,7 +1143,7 @@ impl ViewState {
             let Some(appearance) = import.appearance.as_ref() else {
                 continue;
             };
-            let Some(mut dict) = update.current(document, *widget) else {
+            let Some(mut dict) = update.current(*widget) else {
                 continue;
             };
             // §9.9.2 reaches the producer's subsets once they are in this file (ADR 2862).
@@ -1216,13 +1226,13 @@ impl ViewState {
                 // A page of a second file is an object of this document already, with its
                 // annotations and fields: joining the tree is all it wants (ADR 10082).
                 super::AppendedPage::Named(id) if self.is_supplied(*id) => {
-                    let Some(dict) = update.current(document, *id) else {
+                    let Some(dict) = update.current(*id) else {
                         continue;
                     };
                     dict
                 }
                 super::AppendedPage::Named(id) => {
-                    let Some(dict) = document.get(*id).as_dict().cloned() else {
+                    let Some(dict) = document.value_of(*id).as_dict().cloned() else {
                         continue;
                     };
                     named_page_written(dict, number, &mut left_out)
@@ -1278,6 +1288,11 @@ impl ViewState {
         for (id, node) in nodes {
             update.put(id, node);
         }
+        if !placed.is_empty() {
+            // Each is written without `/StructParents`, and no element of this document's tree
+            // holds what it draws, which is what an insertion of the same page records (ADR 10366).
+            update.unshown(crate::pdfua::Unshown::PagesCarriedUntagged);
+        }
         // After the splice, which can still refuse, so that a page not written leaves no copy of
         // its annotations behind it.
         for (id, index, offset, mut dict) in entries {
@@ -1291,7 +1306,7 @@ impl ViewState {
                 (&mut dict, &mut form),
                 withheld,
             ));
-            self.list_additions(document, update, id, (&mut dict, &form));
+            self.list_additions(update, id, (&mut dict, &form));
             let page = promote_streams(update, Object::Dictionary(dict));
             update.put(id, page);
         }
@@ -1367,7 +1382,7 @@ impl ViewState {
                 continue;
             }
 
-            let whole = update.current(document, added.page);
+            let whole = update.current(added.page);
             let was_in_part = whole.is_none();
             let read = whole.or_else(|| {
                 let shown = self.page_named(document, added.page)?;
@@ -1385,7 +1400,7 @@ impl ViewState {
             // anything but an array names no array to add to, and what it does name is not
             // written over: the page states its own (ADR 10335).
             let held = match page.get("Annots").cloned() {
-                Some(Object::Reference(id)) => match update.current_object(document, id) {
+                Some(Object::Reference(id)) => match update.current_object(id) {
                     Object::Array(entries) => Some((Some(id), entries.to_vec())),
                     _ => None,
                 },
@@ -1415,7 +1430,6 @@ impl ViewState {
     /// of `/IRT`: "Both annotations shall be on the same page of the document".
     fn list_additions(
         &self,
-        document: &Document,
         update: &mut Update,
         page: ObjectId,
         (dict, form): (&mut Dictionary, &template_widgets::Carried),
@@ -1425,7 +1439,7 @@ impl ViewState {
             return;
         }
         for id in &added {
-            if let Some(mut answer) = update.current(document, *id)
+            if let Some(mut answer) = update.current(*id)
                 && let Some(copy) = answer
                     .get("IRT")
                     .and_then(Object::as_reference)
@@ -1511,7 +1525,7 @@ impl ViewState {
                 .and_then(Object::as_string)
                 .is_some_and(|stated| pdf_syntax::text_string(stated) == name)
         };
-        let on_page = document.get(added.page).as_dict().is_some_and(|page| {
+        let on_page = document.value_of(added.page).as_dict().is_some_and(|page| {
             crate::annotation::page_annots(document, page)
                 .as_array()
                 .into_iter()
@@ -1552,7 +1566,7 @@ impl ViewState {
         freed_out: &mut Vec<ObjectId>,
     ) -> Vec<ObjectId> {
         for (annotation, map) in &self.moved {
-            let Some(dict) = update.current(document, *annotation) else {
+            let Some(dict) = update.current(*annotation) else {
                 continue;
             };
             let mut dict = super::comments::placed(document, &dict, *map);
@@ -1560,7 +1574,7 @@ impl ViewState {
             update.put(*annotation, Object::Dictionary(dict));
         }
         for (subordinate, primary) in &self.regrouped {
-            let Some(mut dict) = update.current(document, *subordinate) else {
+            let Some(mut dict) = update.current(*subordinate) else {
                 continue;
             };
             super::comments::answer(&mut dict, *primary);
@@ -1585,10 +1599,10 @@ impl ViewState {
                         .collect(),
                 )
             };
-            if let Some(mut page) = update.current(document, page_id) {
+            if let Some(mut page) = update.current(page_id) {
                 match page.get("Annots").cloned() {
                     Some(Object::Reference(array)) => {
-                        if let Object::Array(entries) = update.current_object(document, array) {
+                        if let Object::Array(entries) = update.current_object(array) {
                             update.put(array, kept(entries.to_vec()));
                         }
                     }
@@ -1604,6 +1618,8 @@ impl ViewState {
         let (references, unsearched) = unreferenced_in_structure(document, update, &freed);
         freed.extend(references);
         for annotation in &freed {
+            let (place, _) = update.place_of(*annotation);
+            update.replacements.remove(&place);
             update.replacements.remove(annotation);
         }
         freed_out.extend(freed);
@@ -1660,13 +1676,11 @@ impl ViewState {
                 // document determines, and only the person's host could have said it (ADR 4941).
                 update.unshown(crate::pdfua::Unshown::LanguageUndetermined);
             }
-            if undescribed(document, update, &added.dict, &subtype, part_2) {
+            if undescribed(update, &added.dict, &subtype, part_2) {
                 update.unshown(crate::pdfua::Unshown::AnnotationUndescribed);
             }
             if crate::pdfua::refused_type(&subtype, part_2)
-                || (part_2
-                    && subtype == "FileAttachment"
-                    && unrelated(document, update, &added.dict))
+                || (part_2 && subtype == "FileAttachment" && unrelated(update, &added.dict))
             {
                 update.unshown(crate::pdfua::Unshown::AnnotationTypeRefused);
             }
@@ -1678,7 +1692,7 @@ impl ViewState {
             }
             // The dictionary as this update writes it, which is where its appearance was put.
             let written = update
-                .current(document, added.id)
+                .current(added.id)
                 .unwrap_or_else(|| added.dict.clone());
             if appearance_names_an_unembedded_font(document, update, &written) {
                 update.unshown(crate::pdfua::Unshown::AppearanceFontNotEmbedded);
@@ -1713,7 +1727,7 @@ impl ViewState {
         update: &mut Update,
     ) {
         if let Some((language, _)) = self.typed_change(document, widget, dict) {
-            update.speak(document, widget, language);
+            update.speak(widget, language);
         }
     }
 
@@ -1734,9 +1748,9 @@ impl ViewState {
 }
 
 /// `object` as this update leaves it: an indirect object read from the update where it wrote one.
-fn resolved(document: &Document, update: &Update, object: &Object) -> Object {
+fn resolved(update: &Update, object: &Object) -> Object {
     match object {
-        Object::Reference(id) => update.current_object(document, *id),
+        Object::Reference(id) => update.current_object(*id),
         direct => direct.clone(),
     }
 }
@@ -1753,13 +1767,7 @@ fn resolved(document: &Document, update: &Update, object: &Object) -> Object {
 /// provided" — and where `part_2` its check's own reading is asked, so that a `/Contents ()` the
 /// check refuses is a claim this save does not keep (ADR 4346, ADR 4765). A popup is no markup
 /// annotation and part 2 asks it for no description either.
-fn undescribed(
-    document: &Document,
-    update: &Update,
-    annotation: &Dictionary,
-    subtype: &str,
-    part_2: bool,
-) -> bool {
+fn undescribed(update: &Update, annotation: &Dictionary, subtype: &str, part_2: bool) -> bool {
     // Table 167's `Hidden` flag, bit 2.
     const HIDDEN: i64 = 1 << 1;
     let hidden = annotation
@@ -1772,7 +1780,7 @@ fn undescribed(
     let Some(contents) = annotation.get("Contents") else {
         return true;
     };
-    let contents = resolved(document, update, contents);
+    let contents = resolved(update, contents);
     let stated = contents.as_string().is_some_and(|text| !text.is_empty());
     if part_2 {
         crate::pdfua::contents_unmet(subtype, Some(&contents)).is_some()
@@ -1784,9 +1792,9 @@ fn undescribed(
 /// Whether an added file attachment annotation's file specification dictionary states no
 /// `/AFRelationship`, which ISO 14289-2 section 8.9.2.4.10 requires it to include. A string form
 /// is, by the section's NOTE 2, the relationship `Unspecified`.
-fn unrelated(document: &Document, update: &Update, annotation: &Dictionary) -> bool {
+fn unrelated(update: &Update, annotation: &Dictionary) -> bool {
     annotation.get("FS").is_some_and(|specification| {
-        resolved(document, update, specification)
+        resolved(update, specification)
             .as_dict()
             .is_some_and(|specification| specification.get("AFRelationship").is_none())
     })
@@ -1811,7 +1819,7 @@ fn appearance_names_an_unembedded_font(
                     .replacements
                     .get(id)
                     .cloned()
-                    .unwrap_or_else(|| document.get(*id)),
+                    .unwrap_or_else(|| document.value_of(*id)),
             ),
             direct => Some(direct.clone()),
         }
@@ -1852,7 +1860,7 @@ fn appearance_names_an_unembedded_font(
 fn shows_an_unembedded_font(document: &Document, update: &Update, stream: &Object) -> bool {
     let resolve = |object: Option<&Object>| -> Option<Object> {
         match object? {
-            Object::Reference(id) => Some(update.current_object(document, *id)),
+            Object::Reference(id) => Some(update.current_object(*id)),
             direct => Some(direct.clone()),
         }
     };
@@ -1887,7 +1895,9 @@ fn shows_an_unembedded_font(document: &Document, update: &Update, stream: &Objec
 /// §7.5.6's update may *add* objects as well as replace them — the clause's own list is "objects
 /// that have been changed, replaced, or deleted" — and a widget with no `/AP` needs one added,
 /// because §7.3.8.1 makes every stream an indirect object and there is nowhere else to put it.
-pub(super) struct Update {
+pub(super) struct Update<'a> {
+    /// The file this writes over.
+    document: &'a Document,
     /// What the update writes, by object.
     replacements: BTreeMap<ObjectId, Object>,
     /// The next object number nothing in the file, in the view state or in this update uses.
@@ -1923,13 +1933,14 @@ pub(super) struct Update {
     promoted: BTreeMap<usize, (std::sync::Arc<pdf_syntax::Stream>, ObjectId)>,
 }
 
-impl Update {
+impl<'a> Update<'a> {
     /// An empty update numbering its first new object `next`, which is
     /// [`ViewState::next_number`]: an annotation or a file a person added was given its numbers
     /// when they added it — an annotation's is its identity for as long as the document is open —
     /// so the update's own begin past every one of them.
-    fn beside(next: u32, modified: Option<pdf_syntax::Date>) -> Self {
+    fn beside(document: &'a Document, next: u32, modified: Option<pdf_syntax::Date>) -> Self {
         Self {
+            document,
             replacements: BTreeMap::new(),
             next,
             owed: Vec::new(),
@@ -1984,11 +1995,11 @@ impl Update {
     /// 166 is the annotation dictionary's table, so the entry belongs on the widget in both
     /// cases, and the extra object is the price of saying so. It is paid only by a host that
     /// supplies an instant. ADR 1160.
-    fn stamp_annotation(&mut self, document: &Document, annotation: ObjectId) {
+    fn stamp_annotation(&mut self, annotation: ObjectId) {
         if self.modified.is_none() {
             return;
         }
-        let Some(mut dict) = self.current(document, annotation) else {
+        let Some(mut dict) = self.current(annotation) else {
             return;
         };
         self.stamp(&mut dict);
@@ -2036,7 +2047,7 @@ impl Update {
         // As the update has it: [`ViewState::write_filings`] may already have rewritten the
         // catalog, and a second rewrite composes only if it reads the first.
         let Some(catalog) = root
-            .and_then(|id| self.current(document, id))
+            .and_then(|id| self.current(id))
             .or_else(|| document.catalog().ok())
         else {
             return;
@@ -2044,7 +2055,7 @@ impl Update {
         if !is_a_catalog(&catalog) {
             return;
         }
-        let held = |update: &Self, entry: Option<&Object>| update.held(document, entry);
+        let held = |update: &Self, entry: Option<&Object>| update.held(entry);
         let (form_id, form) = held(self, catalog.get("AcroForm"));
         let mut form = form.unwrap_or_else(|| {
             let mut form = Dictionary::default();
@@ -2116,13 +2127,13 @@ impl Update {
         else {
             return;
         };
-        let Some(mut catalog) = self.current(document, root) else {
+        let Some(mut catalog) = self.current(root) else {
             return;
         };
         let flag = Name::new(&b"NeedAppearances"[..]);
         match catalog.get("AcroForm").cloned() {
             Some(Object::Reference(id)) => {
-                let Some(mut form) = self.current(document, id) else {
+                let Some(mut form) = self.current(id) else {
                     return;
                 };
                 form.insert(flag, Object::Boolean(true));
@@ -2137,9 +2148,36 @@ impl Update {
         }
     }
 
-    /// Records what one object now says, replacing anything already recorded for it.
+    /// Records the value a reference to `id` now leads to, replacing anything already recorded for
+    /// it.
+    ///
+    /// Written at the object that holds the value ([`pdf_syntax::place_of`]), as [`Self::current`]
+    /// reads it there: the objects on the way to it stay references, and each other way to the value
+    /// finds the new one (§7.3.10, ADR 10362).
     pub(super) fn put(&mut self, id: ObjectId, object: Object) {
-        self.replacements.insert(id, object);
+        let (place, _) = self.place_of(id);
+        self.replacements.insert(place, object);
+    }
+
+    /// The object a reference to `id` leads to in the end, and what it says now, whatever kind that
+    /// is: the update's own copy, else the file's.
+    fn place_of(&self, id: ObjectId) -> (ObjectId, Object) {
+        pdf_syntax::place_of(id, |id| self.stated(id))
+    }
+
+    /// The object `id` as it is stated now, a reference left as one: what a function that follows
+    /// a chain itself reads through.
+    fn stated(&self, id: ObjectId) -> Object {
+        // not a repair: an object this update does not write is the file's.
+        self.replacements
+            .get(&id)
+            .cloned()
+            .unwrap_or_else(|| self.document.get(id))
+    }
+
+    /// Whether this update writes the object a reference to `id` leads to.
+    fn writes(&self, id: ObjectId) -> bool {
+        self.replacements.contains_key(&self.place_of(id).0)
     }
 
     /// Whether this update writes nothing.
@@ -2158,12 +2196,9 @@ impl Update {
         }
     }
 
-    /// What this object says now, whatever kind it is: the update's copy, else the file's.
-    fn current_object(&self, document: &Document, id: ObjectId) -> Object {
-        self.replacements
-            .get(&id)
-            .cloned()
-            .unwrap_or_else(|| document.get(id))
+    /// The value a reference to `id` leads to now, whatever kind it is.
+    fn current_object(&self, id: ObjectId) -> Object {
+        self.place_of(id).1
     }
 
     /// The dictionary `entry` leads to, and the object it is where it is one of its own.
@@ -2172,26 +2207,19 @@ impl Update {
     /// dictionary back. A reference to an undefined object is §7.3.10's null, and defining that
     /// object would give a meaning to every other reference the file has to it; so the writer
     /// states the dictionary where the reference was (ADR 10335).
-    pub(super) fn held(
-        &self,
-        document: &Document,
-        entry: Option<&Object>,
-    ) -> (Option<ObjectId>, Option<Dictionary>) {
+    pub(super) fn held(&self, entry: Option<&Object>) -> (Option<ObjectId>, Option<Dictionary>) {
         match entry {
             Some(Object::Reference(id)) => {
-                let dict = self.current(document, *id);
+                let dict = self.current(*id);
                 (dict.is_some().then_some(*id), dict)
             }
             other => (None, other.and_then(Object::as_dict).cloned()),
         }
     }
 
-    /// What this object says now: the update's own copy if it has one, else the file's.
-    pub(super) fn current(&self, document: &Document, id: ObjectId) -> Option<Dictionary> {
-        match self.replacements.get(&id) {
-            Some(object) => object.as_dict().cloned(),
-            None => document.get(id).as_dict().cloned(),
-        }
+    /// The dictionary a reference to `id` leads to now, where it leads to one.
+    pub(super) fn current(&self, id: ObjectId) -> Option<Dictionary> {
+        self.current_object(id).as_dict().cloned()
     }
 
     /// Writes a toggling button's `/AS`, the appearance state its new value selects.
@@ -2222,7 +2250,7 @@ impl Update {
         // only the `/AP` key would write the state on every button sharing the name.
         let drawn_on =
             crate::appearance::Field::read(document, as_read, source).is_on(document, as_read);
-        let Some(mut widget_dict) = self.current(document, widget) else {
+        let Some(mut widget_dict) = self.current(widget) else {
             return;
         };
         let normal = document
@@ -2319,7 +2347,7 @@ impl Update {
             }
         }
         self.put(normal, stream);
-        let Some(mut widget_dict) = self.current(document, widget) else {
+        let Some(mut widget_dict) = self.current(widget) else {
             return;
         };
         let mut appearances = document
@@ -2356,8 +2384,8 @@ impl Update {
     /// Wraps each appearance stream this update wrote for `widget` — Table 170's `/N`, `/R` and
     /// `/D` where each is a stream — in [`spoken_in`]'s sequence. A stream the update did not
     /// write is the producer's, and is left as it is.
-    fn speak(&mut self, document: &Document, widget: ObjectId, language: &str) {
-        let Some(widget_dict) = self.current(document, widget) else {
+    fn speak(&mut self, widget: ObjectId, language: &str) {
+        let Some(widget_dict) = self.current(widget) else {
             return;
         };
         let Some(appearances) = widget_dict.get("AP").and_then(Object::as_dict) else {
@@ -2414,7 +2442,7 @@ impl Update {
             self.put(id, stream);
             states.insert(name, Object::Reference(id));
         }
-        let Some(mut widget_dict) = self.current(document, widget) else {
+        let Some(mut widget_dict) = self.current(widget) else {
             return;
         };
         let mut appearances = document
@@ -2494,7 +2522,7 @@ impl Update {
 /// The chain is followed to its top, which §12.7.4.1 asks; one that returns to a field it has
 /// passed stops where the cycle is found, at the last object the walk reached (ADR 2448).
 fn holder(document: &Document, widget: ObjectId, dict: Dictionary) -> (ObjectId, Dictionary) {
-    let fetch = |id: ObjectId| document.get(id).as_dict().cloned();
+    let fetch = |id: ObjectId| document.value_of(id).as_dict().cloned();
     let mut last = (widget, Dictionary::new());
     for (id, current) in Ancestors::from((Some(widget), dict), fetch) {
         // A parent written inside its child has no object a value could be written onto.
@@ -2519,7 +2547,7 @@ fn value_owner(
     field: ObjectId,
     dict: Dictionary,
 ) -> Option<(ObjectId, Dictionary)> {
-    let fetch = |id: ObjectId| document.get(id).as_dict().cloned();
+    let fetch = |id: ObjectId| document.value_of(id).as_dict().cloned();
     for (id, current) in Ancestors::from((Some(field), dict), fetch) {
         if !document.get_key(&current, "V").is_null() {
             // A parent written inside its child has no object the removal could be written onto.
@@ -2541,7 +2569,7 @@ fn inheriting_fields(document: &Document, owner: &Dictionary) -> Vec<ObjectId> {
     };
     let named = |id: ObjectId| {
         document
-            .get(id)
+            .value_of(id)
             .as_dict()
             .filter(|dict| dict.get("T").is_some())
             .cloned()
@@ -2636,10 +2664,10 @@ fn withdrawn_usage_rights(
         .get("Root")
         .and_then(Object::as_reference);
     let catalog = root
-        .and_then(|id| update.current(document, id))
+        .and_then(|id| update.current(id))
         .or_else(|| document.catalog().ok())?;
     if let Some(id) = catalog.get("Perms").and_then(Object::as_reference) {
-        let mut perms = update.current(document, id)?;
+        let mut perms = update.current(id)?;
         perms.remove("UR3");
         return Some((id, perms));
     }
@@ -2778,7 +2806,8 @@ impl TreeEnd {
             .ok()
             .and_then(|catalog| catalog.get("Pages").and_then(Object::as_reference));
         let parent = *chain.first()?;
-        (chain.last().copied() == root).then_some(Self {
+        let place = |id: ObjectId| document.place_of(id).0;
+        (chain.last().copied().map(place) == root.map(place)).then_some(Self {
             last,
             anchor,
             chain,
@@ -3082,8 +3111,8 @@ fn write_retyped_appearance(
 /// dictionary of the chain states one.
 fn inherited_value(document: &Document, update: Option<&Update>, widget: ObjectId) -> Object {
     let read = |id: ObjectId| match update {
-        Some(update) => update.current_object(document, id),
-        None => document.get(id),
+        Some(update) => update.current_object(id),
+        None => document.value_of(id),
     };
     let fetch = |id: ObjectId| read(id).as_dict().cloned();
     let Some(start) = fetch(widget) else {
@@ -3133,7 +3162,7 @@ fn xfa_change(
     };
     let choice = || {
         let first = widgets.first()?;
-        let dict = update.current(document, *first)?;
+        let dict = update.current(*first)?;
         let field = crate::appearance::Field::read(document, &dict, FieldValue::Stored);
         if !matches!(
             field.kind,
@@ -3168,7 +3197,7 @@ fn xfa_change(
         Object::Name(state) if state.as_bytes() == crate::appearance::OFF => Change::Off,
         Object::Name(state) => {
             let has_state = |widget: &ObjectId| {
-                update.current(document, *widget).is_some_and(|dict| {
+                update.current(*widget).is_some_and(|dict| {
                     let appearances = document.get_key(&dict, "AP");
                     appearances.as_dict().is_some_and(|appearances| {
                         document
@@ -3200,7 +3229,7 @@ fn xfa_change(
 
 /// An inheritable entry up the `/Parent` chain, read through the update.
 fn inherited_entry(document: &Document, update: &Update, widget: ObjectId, key: &str) -> Object {
-    let fetch = |id: ObjectId| update.current(document, id);
+    let fetch = |id: ObjectId| update.current(id);
     let Some(start) = fetch(widget) else {
         return Object::Null;
     };
@@ -3220,7 +3249,7 @@ fn inherited_entry(document: &Document, update: &Update, widget: ObjectId, key: 
 /// and `/DecodeParms` removed with the encoding they described, as `Update::form_stream` does.
 fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
     let mut dict = document
-        .get(id)
+        .value_of(id)
         .as_stream()
         .map_or_default(|stream| stream.dict.clone());
     dict.remove("Filter");
@@ -3279,28 +3308,27 @@ fn unreferenced_in_structure(
                 .is_some_and(|object| gone.contains(&object))
         })
     };
-    let kids_of = |element: &Dictionary| match element.get("K") {
-        Some(Object::Array(kids)) => kids.to_vec(),
-        Some(kid) => vec![kid.clone()],
-        None => Vec::new(),
-    };
+    let kids_of = |element: &Dictionary| stated_kids(document, element).0;
     let mut holders = BTreeSet::new();
     let mut unkeyed = BTreeSet::new();
     for annotation in freed {
-        let Some(dict) = document.get(*annotation).as_dict().cloned() else {
+        let Some(dict) = document.value_of(*annotation).as_dict().cloned() else {
             continue;
         };
         let keyed = tree.object_owner(document, &dict).filter(|element| {
-            document.get(*element).as_dict().is_some_and(|element| {
-                kids_of(element).iter().any(|kid| {
-                    document
-                        .resolve(kid)
-                        .as_dict()
-                        .and_then(|reference| reference.get("Obj"))
-                        .and_then(Object::as_reference)
-                        == Some(*annotation)
+            document
+                .value_of(*element)
+                .as_dict()
+                .is_some_and(|element| {
+                    kids_of(element).iter().any(|kid| {
+                        document
+                            .resolve(kid)
+                            .as_dict()
+                            .and_then(|reference| reference.get("Obj"))
+                            .and_then(Object::as_reference)
+                            == Some(*annotation)
+                    })
                 })
-            })
         });
         match keyed {
             Some(element) => {
@@ -3333,7 +3361,7 @@ fn unreferenced_in_structure(
     }
     let mut referenced_objects = Vec::new();
     for element_id in holders {
-        let Some(mut element) = update.current(document, element_id) else {
+        let Some(mut element) = update.current(element_id) else {
             continue;
         };
         if without_references(document, &mut element, &naming, &mut referenced_objects, 0) {
@@ -3361,11 +3389,11 @@ fn root_without_references(
         .get("Root")
         .and_then(Object::as_reference);
     let stated = catalog
-        .and_then(|catalog| update.current(document, catalog))
+        .and_then(|catalog| update.current(catalog))
         .and_then(|catalog| catalog.get("StructTreeRoot").cloned());
     match stated {
         Some(Object::Reference(root_id)) => {
-            let Some(mut root) = update.current(document, root_id) else {
+            let Some(mut root) = update.current(root_id) else {
                 return false;
             };
             if without_references(document, &mut root, naming, referenced, 0) {
@@ -3375,7 +3403,7 @@ fn root_without_references(
         }
         Some(Object::Dictionary(mut root)) => {
             let Some((catalog_id, mut catalog)) =
-                catalog.and_then(|id| update.current(document, id).map(|dict| (id, dict)))
+                catalog.and_then(|id| update.current(id).map(|dict| (id, dict)))
             else {
                 return false;
             };
@@ -3410,11 +3438,7 @@ fn without_references(
     if depth >= crate::structure::MAX_DEPTH {
         return false;
     }
-    let (kids, was_array) = match element.get("K") {
-        Some(Object::Array(kids)) => (kids.to_vec(), true),
-        Some(kid) => (vec![kid.clone()], false),
-        None => return false,
-    };
+    let (kids, was_array) = stated_kids(document, element);
     let mut changed = false;
     let mut kept = Vec::with_capacity(kids.len());
     for kid in kids {
@@ -3456,6 +3480,20 @@ fn without_references(
         }
     }
     true
+}
+
+/// The items of an element's `/K`, each as it is stated, and whether they stand in an array.
+///
+/// §7.3.10 lets the array be an object of its own, so a reference is an item only where what it
+/// leads to is no array.
+fn stated_kids(document: &Document, element: &Dictionary) -> (Vec<Object>, bool) {
+    let Some(stated) = element.get("K") else {
+        return (Vec::new(), false);
+    };
+    match document.resolve(stated) {
+        Object::Array(kids) => (kids.to_vec(), true),
+        _ => (vec![stated.clone()], false),
+    }
 }
 
 /// Whether a dictionary written in a `/K` is a structure element rather than a content item: Table

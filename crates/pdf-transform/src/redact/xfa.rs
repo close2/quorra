@@ -95,8 +95,9 @@ pub(super) fn indirect_form(
     catalog: &Dictionary,
     detail: String,
 ) -> Option<Restated> {
-    let id = catalog.get("AcroForm").and_then(Object::as_reference)?;
-    let dict = document.get(id).as_dict()?.clone();
+    let named = catalog.get("AcroForm").and_then(Object::as_reference)?;
+    let (id, held) = document.place_of(named);
+    let dict = held.as_dict()?.clone();
     Some(Restated {
         id,
         dict: without_xfa(&dict),

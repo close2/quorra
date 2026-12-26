@@ -192,6 +192,58 @@ fn a_signed_field_whose_name_or_type_is_indirect_is_unsigned() {
     }
 }
 
+/// §7.3.10 permits an object that is only a reference, so the form may name its signed field, and
+/// the trailer the catalog, through one. The copy is unsigned all the same, and says so truly; an
+/// edit to the signature or the permissions, which leave with them, is not one it would lack.
+#[test]
+fn a_signature_named_through_a_chain_of_references_is_removed() {
+    let signature = b"<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+          /ByteRange [0 10 20 30] /Contents <00000000> >>";
+    let bytes = assemble(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R /AcroForm 10 0 R /Perms 11 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [8 0 R] >>",
+            b"1 0 R",
+            b"<< /Fields [8 0 R] /SigFlags 3 >>",
+            b"<< /FT /Sig /T (Approval) /V 9 0 R /Type /Annot /Subtype /Widget \
+              /Rect [0 0 0 0] /P 3 0 R >>",
+            signature,
+            b"6 0 R",
+            b"7 0 R",
+            b"5 0 R",
+            b"12 0 R",
+            b"<< /DocMDP 9 0 R >>",
+        ],
+        "/Root 4 0 R",
+    );
+    let document = Document::open(bytes).expect("the signed document opens");
+    let edits = BTreeMap::from([(id(7), document.get(id(7))), (id(12), document.get(id(12)))]);
+    let copy = pdf_syntax::write::fresh_copy(
+        &document,
+        &edits,
+        &[],
+        &[],
+        &Dictionary::new(),
+        pdf_syntax::write::CopyEncryption::Carried,
+        &mut Counting(0),
+    )
+    .expect("a whole copy is written");
+    assert!(copy.unsigning.every_signature_removed());
+
+    let copy = Document::open(copy.bytes).expect("the copy opens");
+    let catalog = copy.catalog().expect("a catalogue");
+    assert!(copy.get_key(&catalog, "Perms").is_null());
+    let form = copy.get_key(&catalog, "AcroForm");
+    let form = form.as_dict().expect("the form crosses");
+    assert_eq!(copy.get_key(form, "SigFlags").as_integer(), Some(1));
+    let fields = copy.get_key(form, "Fields");
+    let field = copy.resolve(&fields.as_array().expect("an array")[0]);
+    let field = field.as_dict().expect("the field crosses");
+    assert_eq!(copy.get_key(field, "T").as_string(), Some(&b"Approval"[..]));
+    assert!(copy.get_key(field, "V").is_null(), "the field is unsigned");
+}
+
 /// An unsigned document's copy says it removed nothing.
 #[test]
 fn a_fresh_copy_of_an_unsigned_document_removes_nothing() {

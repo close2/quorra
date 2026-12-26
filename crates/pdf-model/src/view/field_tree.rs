@@ -153,7 +153,7 @@ pub(crate) fn field_table(document: &Document, omitted: Omitted<'_>) -> FieldTab
                         .collect();
                     in_order.sort_unstable();
                     for (_, id) in in_order {
-                        let object = document.get(id);
+                        let object = document.value_of(id);
                         if let Some(page) = object.as_dict() {
                             recover_omitted(document, page, &mut walked);
                         }
@@ -298,7 +298,7 @@ fn recover_omitted(document: &Document, page: &Dictionary, walked: &mut Walk) {
 /// `None` for an annotation that is not a widget, and for a chain no `/T` names — §12.7.4.2's
 /// "simply a Widget annotation".
 fn omitted_root(document: &Document, widget: ObjectId) -> Option<ObjectId> {
-    let object = document.get(widget);
+    let object = document.value_of(widget);
     let dict = object.as_dict()?;
     if document
         .get_key(dict, "Subtype")
@@ -337,7 +337,7 @@ impl Walk {
     /// field it has passed, which is no hierarchy for §12.7.4.2 to name a field in.
     fn ancestry(&mut self, document: &Document, node: &Object) -> Option<QualifiedName> {
         let id = node.as_reference()?;
-        let object = document.get(id);
+        let object = document.value_of(id);
         let parent = document
             .get_key(object.as_dict()?, "Parent")
             .as_dict()?
@@ -379,7 +379,7 @@ impl Walk {
             if !self.seen.insert(id) {
                 continue;
             }
-            let resolved = document.get(id);
+            let resolved = document.value_of(id);
             let Some(dict) = resolved.as_dict() else {
                 continue;
             };
@@ -478,7 +478,7 @@ pub(crate) fn widgets_under(
         if !seen.insert(node) {
             continue;
         }
-        let object = document.get(node);
+        let object = document.value_of(node);
         let kids = object
             .as_dict()
             .map_or(Object::Null, |dict| document.get_key(dict, "Kids"));

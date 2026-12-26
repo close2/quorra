@@ -49,6 +49,7 @@ use encryption::EmbeddedFileStreams;
 pub use encryption::StreamRole;
 pub(crate) use encryption::is_signature_dictionary;
 use objects::Readings;
+pub use objects::place_of;
 use reports::LostToDamage;
 pub use reports::{CompressedRecovery, ObjectsLost};
 use supplement::Standing;

@@ -539,7 +539,15 @@ pub(crate) fn run(
             at: plan.source,
             error,
         })?;
-    let indices = pages.indices();
+    let mut indices = pages.indices();
+    // The object that holds each page is the one a piece builds anew; one that only names it
+    // crosses as it is, and a destination may name a page by either (§7.3.10, ADR 10362).
+    let places: BTreeMap<ObjectId, usize> = indices
+        .iter()
+        .map(|(id, index)| (document.place_of(*id).0, *index))
+        .collect();
+    let all_pages: BTreeSet<ObjectId> = places.keys().copied().collect();
+    indices.extend(places);
     let outline = Outline::read(document, &pages);
     let name_trees = NameTrees::read(document, &indices);
     let marks = match plan.pieces {
@@ -569,7 +577,6 @@ pub(crate) fn run(
         ));
     }
 
-    let all_pages: BTreeSet<ObjectId> = indices.keys().copied().collect();
     let version = document.version().unwrap_or(Version { major: 1, minor: 7 });
     let form = Form::of(document);
     let count = cuts.len();
@@ -895,6 +902,7 @@ fn assemble<'a>(
             .pages
             .get(*index)
             .and_then(|page| page.id)
+            .map(|id| job.document.place_of(id).0)
             .ok_or_else(|| {
                 format!(
                     "page {} is not an indirect object, and a page tree's /Kids is \"an array of \

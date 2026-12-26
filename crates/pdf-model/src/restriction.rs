@@ -1008,7 +1008,7 @@ const LOCKED_CONTENTS: i64 = 1 << 9;
 
 /// Whether an annotation sets Table 167's bit 10, `LockedContents`.
 fn locks_contents(document: &Document, annotation: pdf_syntax::ObjectId) -> bool {
-    document.get(annotation).as_dict().is_some_and(|dict| {
+    document.value_of(annotation).as_dict().is_some_and(|dict| {
         document
             .integer_key(dict, "F")
             .is_some_and(|flags| flags & LOCKED_CONTENTS != 0)

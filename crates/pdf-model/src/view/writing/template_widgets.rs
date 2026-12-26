@@ -174,7 +174,7 @@ pub(super) fn carry_annotations(
         }
     }
     for (original, copy) in &copy_of {
-        let Some(dict) = update.current(document, *original) else {
+        let Some(dict) = update.current(*original) else {
             continue;
         };
         let dict = match view.placement(*original) {
@@ -186,7 +186,7 @@ pub(super) fn carry_annotations(
             }
             None => dict,
         };
-        let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(document, id));
+        let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(id));
         if on_page.contains(original) {
             dict.insert(Name::new(&b"P"[..]), Object::Reference(placed.id));
             if dict.remove("StructParent").is_some() {
@@ -213,11 +213,11 @@ pub(super) fn carry_annotations(
         .into_iter()
         .map(|annotation| match annotation {
             Object::Dictionary(dict) => {
-                let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(document, id));
+                let mut dict = remapped(&dict, &copy_of, &|id| update.current_object(id));
                 dict.insert(Name::new(&b"P"[..]), Object::Reference(placed.id));
                 Object::Dictionary(dict)
             }
-            other => remap(other, &copy_of, &|id| update.current_object(document, id)),
+            other => remap(other, &copy_of, &|id| update.current_object(id)),
         })
         .collect();
     page.insert(Name::new(&b"Annots"[..]), Object::Array(annotations.into()));
@@ -252,7 +252,7 @@ fn write_copied_values(
         };
         let (Some(copy), Some(dict)) = (
             copy_of.get(widget),
-            document.get(*widget).as_dict().cloned(),
+            document.value_of(*widget).as_dict().cloned(),
         ) else {
             continue;
         };
@@ -276,7 +276,7 @@ fn write_copied_values(
         }
         if !import.field_flags.is_unchanged()
             && let Some(named) = copy_of.get(&named_field(document, *widget))
-            && let Some(mut current) = update.current(document, *named)
+            && let Some(mut current) = update.current(*named)
         {
             let stated = crate::appearance::Field::read(document, &dict, FieldValue::Stored);
             current.insert(
@@ -286,7 +286,7 @@ fn write_copied_values(
             update.put(*named, Object::Dictionary(current));
         }
         if !import.annotation_flags.is_unchanged()
-            && let Some(mut current) = update.current(document, *copy)
+            && let Some(mut current) = update.current(*copy)
         {
             // not a repair: Table 166's `/F` defaults to 0, no flag set.
             let stated = document.integer_key(&current, "F").unwrap_or(0);
@@ -297,7 +297,7 @@ fn write_copied_values(
             update.put(*copy, Object::Dictionary(current));
         }
         if let Some(appearance) = import.appearance.as_ref()
-            && let Some(mut current) = update.current(document, *copy)
+            && let Some(mut current) = update.current(*copy)
         {
             // §9.9.2 reaches the producer's subsets once they are in this file (ADR 2862).
             let named = update
@@ -312,7 +312,7 @@ fn write_copied_values(
         if states_the_value && toggles(document, &dict) {
             update.write_state(document, *copy, &dict, value, import.value.as_ref());
         }
-        update.stamp_annotation(document, *copy);
+        update.stamp_annotation(*copy);
     }
 }
 
@@ -385,7 +385,7 @@ fn owners<'a>(
 ) -> BTreeMap<ObjectId, &'a ServedTemplate> {
     let mut owner = BTreeMap::new();
     for template in served {
-        let object = document.get(template.page);
+        let object = document.value_of(template.page);
         let Some(dict) = object.as_dict() else {
             continue;
         };
@@ -425,7 +425,7 @@ pub(in crate::view) fn is_field(document: &Document, root: ObjectId, chains: &Ch
         .flat_map(|(widget, chain)| std::iter::once(widget).chain(chain))
         .any(|node| {
             document
-                .get(*node)
+                .value_of(*node)
                 .as_dict()
                 .is_some_and(|dict| dict.get("T").is_some() || dict.get("FT").is_some())
         })
@@ -433,7 +433,7 @@ pub(in crate::view) fn is_field(document: &Document, root: ObjectId, chains: &Ch
 
 /// Table 220's `/T`, where the dictionary states one.
 pub(in crate::view) fn partial_name(document: &Document, id: ObjectId) -> Option<String> {
-    let object = document.get(id);
+    let object = document.value_of(id);
     match document.get_key(object.as_dict()?, "T") {
         Object::String(bytes) => Some(pdf_syntax::text_string(&bytes)),
         _ => None,
@@ -442,7 +442,7 @@ pub(in crate::view) fn partial_name(document: &Document, id: ObjectId) -> Option
 
 /// Whether `id` is a widget annotation.
 pub(in crate::view) fn is_widget(document: &Document, id: ObjectId) -> bool {
-    let object = document.get(id);
+    let object = document.value_of(id);
     object
         .as_dict()
         .is_some_and(|dict| is_a_widget(document, dict))
@@ -535,20 +535,20 @@ pub(super) fn join_form(document: &Document, update: &mut Update, form: &Carried
     else {
         return;
     };
-    let Some(mut catalog) = update.current(document, root) else {
+    let Some(mut catalog) = update.current(root) else {
         return;
     };
-    let (form_id, acro) = update.held(document, catalog.get("AcroForm"));
+    let (form_id, acro) = update.held(catalog.get("AcroForm"));
     // not a repair: a document with no form gets Table 224's dictionary, written by this save.
     let mut acro = acro.unwrap_or_default();
-    let fields = appended(document, update, acro.get("Fields"), |items| {
+    let fields = appended(update, acro.get("Fields"), |items| {
         items.extend(form.roots.iter().copied().map(Object::Reference));
     });
     if let Some(fields) = fields {
         acro.insert(Name::new(&b"Fields"[..]), fields);
     }
     if acro.get("CO").is_some() {
-        let order = appended(document, update, acro.get("CO"), |items| {
+        let order = appended(update, acro.get("CO"), |items| {
             let mut out = Vec::with_capacity(items.len());
             for item in items.drain(..) {
                 // not a repair: a field with no copy adds nothing to the order.
@@ -578,7 +578,6 @@ pub(super) fn join_form(document: &Document, update: &mut Update, form: &Carried
 /// (and `None` answered, the entry unchanged), or answered as the new direct array otherwise, as
 /// where the entry names an object the file does not define ([`Update::held`]).
 fn appended(
-    document: &Document,
     update: &mut Update,
     entry: Option<&Object>,
     change: impl FnOnce(&mut Vec<Object>),
@@ -586,7 +585,7 @@ fn appended(
     match entry {
         Some(Object::Reference(id))
             if let Some(mut items) = update
-                .current_object(document, *id)
+                .current_object(*id)
                 .as_array()
                 .map(<[Object]>::to_vec) =>
         {

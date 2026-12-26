@@ -1468,7 +1468,7 @@ fn stated_up_the_chain(
             return None;
         }
         seen.push(id);
-        let parent = document.get(id);
+        let parent = document.value_of(id);
         let Some(dict) = parent.as_dict() else {
             break;
         };

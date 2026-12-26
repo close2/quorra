@@ -45,7 +45,7 @@ impl Carry {
             let Some(tree) = Tree::of(document) else {
                 continue;
             };
-            let Object::Dictionary(element) = document.get(id) else {
+            let Object::Dictionary(element) = document.value_of(id) else {
                 continue;
             };
             if tree.standard_role(document, &element) == Some(StandardType::Document)

@@ -928,11 +928,18 @@ fn page_indices(documents: &[Document]) -> PageIndices {
     documents
         .iter()
         .map(|document| {
-            let indices = Pages::new(document).indices();
-            let mut pages: Vec<(usize, ObjectId)> =
-                indices.iter().map(|(id, index)| (*index, *id)).collect();
+            let mut indices = Pages::new(document).indices();
+            let place = |id: ObjectId| document.place_of(id).0;
+            let mut pages: Vec<(usize, ObjectId)> = indices
+                .iter()
+                .map(|(id, index)| (*index, place(*id)))
+                .collect();
             pages.sort_unstable();
-            let all: BTreeSet<ObjectId> = indices.keys().copied().collect();
+            let all: BTreeSet<ObjectId> = pages.iter().map(|(_, id)| *id).collect();
+            // A destination may name a page by either end of a chain (§7.3.10).
+            for (index, id) in &pages {
+                indices.entry(*id).or_insert(*index);
+            }
             (
                 (indices, pages.into_iter().map(|(_, id)| id).collect()),
                 all,
@@ -1780,6 +1787,9 @@ fn reserve_pages(
         let id = Pages::new(document)
             .get(place.page)
             .and_then(|page| page.id)
+            // The object that holds the page is the one built anew; one that only names it
+            // crosses as it is (ADR 10362).
+            .map(|id| document.place_of(id).0)
             .ok_or_else(|| {
                 Refusal::Assembly(format!(
                     "page {} of input {} is not an indirect object, and a page tree's /Kids is \
@@ -2051,7 +2061,10 @@ fn duplicate_annotations(
         .filter_map(Object::as_reference)
         .filter(|id| {
             matches!(
-                merge.documents.get(from).map(|document| document.get(*id)),
+                merge
+                    .documents
+                    .get(from)
+                    .map(|document| document.value_of(*id)),
                 Some(Object::Dictionary(_))
             )
         })
@@ -2091,7 +2104,7 @@ fn build_annotation(
     let Some(Object::Dictionary(dict)) = merge
         .documents
         .get(from)
-        .map(|document| document.get(source))
+        .map(|document| document.value_of(source))
     else {
         return Object::Null;
     };
@@ -2245,11 +2258,11 @@ fn top_level_outline_items(
         };
         let mut next = dict.get("First").and_then(Object::as_reference);
         let mut seen = BTreeSet::new();
-        while let Some(id) = next {
+        while let Some(named) = next {
+            let (id, item) = document.place_of(named);
             if !seen.insert(id) {
                 break;
             }
-            let item = document.get(id);
             let Some(item) = item.as_dict() else {
                 break;
             };
@@ -2530,7 +2543,7 @@ fn plan_field_defaults(documents: &[Document], contributing: &[usize]) -> FormDe
             continue;
         }
         let lacks = |id: &ObjectId| {
-            let field = document.get(*id);
+            let field = document.value_of(*id);
             field.as_dict().is_some_and(|field| {
                 given.entries.iter().any(|(key, _)| {
                     document
@@ -2542,6 +2555,7 @@ fn plan_field_defaults(documents: &[Document], contributing: &[usize]) -> FormDe
         given.roots = fields
             .iter()
             .filter_map(Object::as_reference)
+            .map(|id| document.place_of(id).0)
             .filter(lacks)
             .collect();
     }
