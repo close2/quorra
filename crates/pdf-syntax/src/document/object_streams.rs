@@ -9,7 +9,7 @@ use super::objects::{chain_cut, defined_at};
 use super::{
     CompressedRecovery, Document, MAX_REFERENCE_DEPTH, RECOVERY_DECODE_BUDGET, read, write,
 };
-use crate::object::{Object, ObjectId};
+use crate::object::{Dictionary, Object, ObjectId};
 use crate::parser::Parser;
 use crate::repair::{self, Site};
 use crate::xref::Location;
@@ -61,6 +61,35 @@ fn object_stream_pairs(data: &[u8], first: usize, count: i64) -> Option<(Vec<(u3
         _ => false,
     });
     Some((pairs, damaged))
+}
+
+/// What an object holds as an object stream ([`Document::packed_at`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Packed {
+    /// It is none, or does not parse.
+    NotAnObjectStream,
+    /// It is one, or may be, and which objects it holds was not read.
+    Unread,
+    /// The objects of these numbers.
+    Holding {
+        /// Their numbers.
+        numbers: BTreeSet<u32>,
+        /// How many bytes were read for them, the stream's data and what it decodes to.
+        read: usize,
+    },
+}
+
+impl Packed {
+    /// Whether a stream with the dictionary `dict` may be an object stream: its `/Type` says so, or it
+    /// states Table 16's `/N` and `/First`, whatever its `/Type` is written as.
+    #[must_use]
+    pub fn may_be_in(dict: &Dictionary) -> bool {
+        dict.get("N").is_some() && dict.get("First").is_some()
+            || dict
+                .get("Type")
+                .and_then(Object::as_name)
+                .is_some_and(|name| name == &"ObjStm")
+    }
 }
 
 /// Why an object stream the table locates holds no object any entry can reach.
@@ -655,6 +684,55 @@ impl Document {
             )
         })?;
         members
+    }
+
+    /// Which objects the object at `offset` holds as an object stream, whether or not the table reads
+    /// any from it, decoding no more than `most` bytes to say so.
+    ///
+    /// For a caller that asks where in the file an object may be written. ISO 32000-2 §7.5.7 has an
+    /// object stream hold objects as the file itself does, so one that no table names is still a place
+    /// where they stand, and a program that rebuilds the table reads them there.
+    ///
+    /// Every stream that may be one is asked ([`Packed::may_be_in`]). What its dictionary leaves to another object, but for the `/Length` the clause lets it, is
+    /// not followed: such a stream is [`Packed::Unread`], and so is one that is damaged in any part of
+    /// what says which objects are in it.
+    #[must_use]
+    pub fn packed_at(&self, offset: usize, most: usize) -> Packed {
+        let Some((_, Object::Stream(stream))) = self.parse_at(offset) else {
+            return Packed::NotAnObjectStream;
+        };
+        let dict = &stream.dict;
+        if !Packed::may_be_in(dict) {
+            return Packed::NotAnObjectStream;
+        }
+        // Nothing is shown of data that was not decrypted.
+        let is_closed = stream.decryption_failed
+            || dict.iter().any(|(key, value)| {
+                !matches!(key.as_bytes(), b"Extends" | b"Length") && super::extents::refers(value)
+            });
+        let first = dict.get("First").and_then(Object::as_integer);
+        let (false, Some(count), Some(first)) = (
+            is_closed,
+            dict.get("N").and_then(Object::as_integer),
+            // not a repair: a negative place is none, and the stream is said to be unread.
+            first.and_then(|first| usize::try_from(first).ok()),
+        ) else {
+            return Packed::Unread;
+        };
+        // not a repair: a stream that does not decode is said to be unread.
+        let Ok(decoded) = self.decoded_within(&stream, most) else {
+            return Packed::Unread;
+        };
+        match object_stream_pairs(&decoded.data, first, count) {
+            // Data no filter is on is handed out whole, whatever was asked.
+            Some((pairs, false)) if decoded.damage.is_none() && decoded.data.len() <= most => {
+                Packed::Holding {
+                    numbers: pairs.into_iter().map(|(number, _)| number).collect(),
+                    read: stream.data.len().saturating_add(decoded.data.len()),
+                }
+            }
+            _ => Packed::Unread,
+        }
     }
 
     /// Object stream `number` decoded and not kept, for a reader of its bytes alone; `None` where it

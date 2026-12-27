@@ -1,34 +1,29 @@
-//! Which bytes of the updates stand in a string or a comment, read as the syntax has them and never as
-//! this reader repairs them.
+//! Which bytes of the updates stand in a string, a comment or a stream's data, read as the syntax has them
+//! and never as this reader repairs them.
 //!
-//! ISO 32000-2 §7.3.4.2 and §7.2.4 make whatever a string or a comment holds a part of it, so what looks
+//! ISO 32000-2 §7.3.4.2, §7.2.4 and §7.3.8.1 make whatever one of those holds a part of it, so what looks
 //! like an object's header there begins no object. That is a sentence about a file whose syntax holds.
 //! Every repair moves the end of something: a byte that is no digit passed over in a hexadecimal string,
 //! a number taken from the next header, a stream read where none may stand. So this scan repairs
 //! nothing. **Where the bytes are not what the syntax has there, it stops, and nothing from that object on
 //! is said to be hidden**, which refuses a change that could not be shown to be harmless (ADR 10499).
 
+use std::ops::Range;
+
 use pdf_syntax::{Limits, Object, Parser};
 
-/// A string or a comment, and where it stands.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Hidden {
-    start: usize,
-    end: usize,
-    /// The header of the object it is in; `None` for a comment between the objects.
-    pub(super) object: Option<usize>,
-}
-
-/// Every one of them, earliest first.
+/// Where each of them stands, earliest first.
 #[derive(Debug, Default)]
-pub(super) struct HiddenBytes(Vec<Hidden>);
+pub(super) struct HiddenBytes(Vec<Range<usize>>);
 
 impl HiddenBytes {
-    /// The string or comment that the byte at `at` is in.
-    pub(super) fn around(&self, at: usize) -> Option<Hidden> {
+    /// Whether the byte at `at` is in one.
+    pub(super) fn holds(&self, at: usize) -> bool {
         let after = self.0.partition_point(|hidden| hidden.start <= at);
-        let hidden = self.0.get(after.checked_sub(1)?)?;
-        (at < hidden.end).then_some(*hidden)
+        after
+            .checked_sub(1)
+            .and_then(|before| self.0.get(before))
+            .is_some_and(|hidden| at < hidden.end)
     }
 
     /// Those of `bytes` from `end`, where the signed bytes stop, `headers` being where each `N G obj`
@@ -84,7 +79,7 @@ struct Scan<'a> {
     /// The bracket each open array or dictionary closes with.
     open: Vec<u8>,
     object: Option<Reading>,
-    hidden: Vec<Hidden>,
+    hidden: Vec<Range<usize>>,
     /// How many of [`Self::hidden`] are in objects read to their end, or between objects.
     settled: usize,
 }
@@ -158,13 +153,9 @@ impl<'a> Scan<'a> {
         }
     }
 
-    /// Keeps the string or comment from `start` to here.
+    /// Keeps the string, comment or data from `start` to here.
     fn hide(&mut self, start: usize) {
-        self.hidden.push(Hidden {
-            start,
-            end: self.at,
-            object: self.object.map(|object| object.header),
-        });
+        self.hidden.push(start..self.at);
         if self.object.is_none() && self.open.is_empty() {
             self.settled = self.hidden.len();
         }
@@ -259,14 +250,16 @@ impl<'a> Scan<'a> {
             values: 0,
             lengths: 0,
         });
-        // The two numbers and the word, which `headers` found with white-space alone between them.
-        for _ in 0..3 {
-            self.regular();
+        for _ in 0..2 {
+            let number = self.regular();
+            if number.is_empty() || !number.iter().all(u8::is_ascii_digit) {
+                return None;
+            }
             while self.peek(0).is_some_and(is_white_space) {
                 self.pass(1);
             }
         }
-        Some(())
+        (self.regular() == b"obj").then_some(())
     }
 
     /// A number or a keyword.
@@ -309,8 +302,10 @@ impl<'a> Scan<'a> {
             return None;
         };
         let length = stream.dict.get("Length")?.as_integer()?;
+        let start = self.at;
         // not a repair: likewise, for a length that is no length.
         self.pass(usize::try_from(length).ok()?);
+        let end = self.at;
         // "There should be an end-of-line marker after the data and before endstream; this marker shall
         // not be included in the stream length."
         match (self.peek(0)?, self.peek(1)) {
@@ -318,7 +313,11 @@ impl<'a> Scan<'a> {
             (b'\r' | b'\n', _) => self.pass(1),
             _ => {}
         }
-        (self.regular() == b"endstream").then_some(())
+        if self.regular() != b"endstream" {
+            return None;
+        }
+        self.hidden.push(start..end);
+        Some(())
     }
 }
 
@@ -352,4 +351,76 @@ fn is_a_number(word: &[u8]) -> bool {
         && digits
             .split(is_a_period)
             .all(|part| part.iter().all(u8::is_ascii_digit))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HiddenBytes, Limits};
+
+    /// Whether the last `7 0 obj` of `text`, every `N 0 obj` in it given as a header, is hidden.
+    fn hides_the_last(text: &str) -> bool {
+        let headers: Vec<usize> = text
+            .match_indices(" 0 obj")
+            .map(|(at, _)| {
+                let digits = text.as_bytes()[..at].iter().rev();
+                at.saturating_sub(digits.take_while(|byte| byte.is_ascii_digit()).count())
+            })
+            .collect();
+        let last = text.rfind("7 0 obj").expect("a header");
+        HiddenBytes::of(text.as_bytes(), 0, &headers, Limits::default()).holds(last)
+    }
+
+    /// What the scan passes over, and each thing that ends it (ISO 32000-2 §7.3.4, §7.3.5, §7.3.8.1).
+    #[test]
+    fn the_scan_passes_over_what_the_syntax_has_and_stops_at_the_rest() {
+        let object = "61 0 obj (7 0 obj) endobj";
+        for (before, is_passed) in [
+            ("", true),
+            (
+                "60 0 obj << /A [1 -2.5 true null /B 6 0 R <4 1>] >> endobj ",
+                true,
+            ),
+            (
+                "60 0 obj << /Length 3 >>\nstream\nabc\nendstream endobj ",
+                true,
+            ),
+            (
+                "60 0 obj << /Length 3 >>\r\nstream\r\nabcendstream endobj ",
+                true,
+            ),
+            // One spelling of the length and a second that a reader may miss.
+            (
+                "60 0 obj << /L#65ngth 3 /Length 3 >>\nstream\nabc\nendstream endobj ",
+                false,
+            ),
+            // The keyword is not to be followed by a CARRIAGE RETURN alone.
+            (
+                "60 0 obj << /Length 3 >>\nstream\rabc\nendstream endobj ",
+                false,
+            ),
+            (
+                "60 0 obj << /Length 2 >>\nstream\nabc\nendstream endobj ",
+                false,
+            ),
+            // A bracket that another one closes.
+            ("60 0 obj [ 1 >> endobj ", false),
+            ("60 0 obj << /A 1 ] endobj ", false),
+            // What is no header.
+            ("60 0 objx ", false),
+            (
+                "60 0 obj true endobj xref 0 1 0000000000 65535 f trailer << >> startxref 9 ",
+                true,
+            ),
+        ] {
+            assert_eq!(
+                hides_the_last(&format!("{before}{object}")),
+                is_passed,
+                "{before}"
+            );
+        }
+        let data = "60 0 obj << /Length 7 >>\nstream\n7 0 obj\nendstream endobj";
+        assert!(hides_the_last(data));
+        assert!(!hides_the_last("61 0 objx (7 0 obj)"));
+        assert!(!hides_the_last("60 0 obj 7 0 obj"));
+    }
 }

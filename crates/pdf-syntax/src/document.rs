@@ -48,6 +48,7 @@ pub(crate) use decoding::{chain_of, stated_stages};
 use encryption::EmbeddedFileStreams;
 pub use encryption::StreamRole;
 pub(crate) use encryption::is_signature_dictionary;
+pub use object_streams::Packed;
 use objects::Readings;
 pub use objects::place_of;
 pub use repair::FoundAt;

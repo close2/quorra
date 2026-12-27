@@ -66,11 +66,11 @@ mod steps;
 mod unread;
 mod view;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::xref::{self, Location, XrefTable};
-use pdf_syntax::{Dictionary, Document, FoundAt, Object, ObjectId, SyntaxError};
+use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
 
 use allowance::Allowance;
 use claim::{Claim, Claims, Stands, Subject};
@@ -81,7 +81,7 @@ use form::Form;
 use part::{Part, is_a_form, is_an_appearance};
 use reach::{Reached, Ways};
 use signing::{Identity, Signatures, State};
-use unread::WrittenHeaders;
+use unread::Written;
 
 use crate::signature::{
     self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
@@ -1221,12 +1221,13 @@ impl Comparison {
             .filter(|&offset| u64::try_from(offset).unwrap_or(u64::MAX) >= end)
             .collect();
         let updates_after = tables.len();
-        let (changes, touched) = compare(&signed, current, end)?;
+        let written = Written::of(&signed, current);
+        let (changes, touched) = compare(&signed, current, end, &written)?;
         let moved = touched.iter().map(|&(number, _)| number);
         if !reading::are_read_within_the_files(&signed, current, moved) {
             return Err(NotComparable::NotReadOneWay);
         }
-        let classified = classify(&signed, current, &touched, &changes, &tables)
+        let classified = classify(&signed, current, &touched, &changes, &tables, &written)
             .ok_or(NotComparable::NotReadOneWay)?;
         let listed = listed_otherwise(&signed, current, &touched);
         let all_read = listed.is_some();
@@ -1757,6 +1758,7 @@ fn compare(
     signed: &Document,
     current: &Document,
     end: u64,
+    written: &Written<'_>,
 ) -> Result<(Changes, Vec<(u32, Bucket)>), NotComparable> {
     let before = signed.xref();
     let after = current.xref();
@@ -1821,10 +1823,23 @@ fn compare(
         }),
     );
     in_place.sort_unstable();
-    let otherwise = reading::read_otherwise(signed, current, &in_place)?;
+    let reading::Readings {
+        otherwise,
+        away_from_their_entries,
+    } = reading::read_otherwise(signed, current, &in_place)?;
     if appended {
         let found: BTreeSet<u32> = otherwise.iter().copied().collect();
-        let damaged = reading::damaged_by_the_update(signed, current, signed.bytes().len());
+        let mut damaged: BTreeSet<u32> =
+            reading::damaged_by_the_update(signed, current, signed.bytes().len())
+                .into_iter()
+                .collect();
+        // An entry that was wrong when the file was signed leads nowhere in either state, so each program
+        // looks for the object, and may find what an update wrote without an entry for it.
+        damaged.extend(
+            away_from_their_entries
+                .into_iter()
+                .filter(|&number| written.is_an_older_writing(number)),
+        );
         for number in damaged {
             if !found.contains(&number) {
                 changes.unplaceable.push(number);
@@ -1940,11 +1955,8 @@ struct Evidence<'a> {
     /// The objects of the current state that were found by their own headers and not by their
     /// entries. Every changed object has been read by now ([`reading::are_read_within_the_files`]).
     misfiled: BTreeSet<u32>,
-    /// The updates' own writings of those that could not be read ([`Self::written_headers`]).
-    written_headers: OnceCell<WrittenHeaders>,
-    /// What [`Self::is_an_older_writing`] answered of each object it was asked of: every member of an
-    /// object stream asks it of the one stream.
-    older_writings: RefCell<BTreeMap<u32, bool>>,
+    /// What the updates wrote of those.
+    written: &'a Written<'a>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// What the changed objects name.
@@ -1983,6 +1995,7 @@ impl<'a> Evidence<'a> {
         current: &'a Document,
         touched: &[(u32, Bucket)],
         tables: &'a BTreeSet<usize>,
+        written: &'a Written<'a>,
     ) -> Option<Self> {
         // An added object is one the signed revision can only have been left waiting for, at the
         // generation it was then defined at.
@@ -2007,8 +2020,7 @@ impl<'a> Evidence<'a> {
             buckets: touched.iter().copied().collect(),
             signatures: Signatures::of(signed, current, touched),
             misfiled: current.misfiled_objects().into_iter().collect(),
-            written_headers: OnceCell::new(),
-            older_writings: RefCell::default(),
+            written,
             material: validation_material(current),
             named: Named::default(),
             carriers: carriers(current),
@@ -2302,73 +2314,12 @@ impl<'a> Evidence<'a> {
     /// An object of an object stream is written where its stream is (§7.5.7), so an older stream read
     /// in place of a damaged one answers for its members no better than an older object for itself.
     fn is_written_unreadably(&self, number: u32, now: &Object) -> bool {
-        if let Some(Location::InStream { stream, .. }) = self.current.xref().location(number)
-            && self.misfiled.contains(&stream)
-            && self.is_an_older_writing(stream)
-        {
-            return true;
-        }
-        (now.is_null() || self.misfiled.contains(&number)) && self.is_an_older_writing(number)
-    }
-
-    /// Whether what this reader finds for object `number`, away from its entry or not at all, is not
-    /// the writing the updates' entry is for.
-    fn is_an_older_writing(&self, number: u32) -> bool {
-        let known = self.older_writings.borrow().get(&number).copied();
-        known.unwrap_or_else(|| {
-            let is_older = self.reads_an_older_writing(number);
-            self.older_writings.borrow_mut().insert(number, is_older);
-            is_older
-        })
-    }
-
-    /// [`Self::is_an_older_writing`], asked of the file.
-    fn reads_an_older_writing(&self, number: u32) -> bool {
-        let end = self.signed.bytes().len();
-        let entry = placement(self.current.xref(), number).map(|(offset, _)| offset);
-        let is_into_the_updates = entry.is_some_and(|entry| entry >= end);
-        match self.current.found_at(number) {
-            None => {
-                is_into_the_updates
-                    || !self.before(number).is_null()
-                    || self.written_headers().has_an_unread_one_after(number, 0)
-            }
-            Some(FoundAt::Offset(found)) if entry == Some(found) && !is_into_the_updates => false,
-            Some(FoundAt::Offset(found)) => {
-                entry.filter(|_| is_into_the_updates).is_some_and(|entry| {
-                    found < end
-                        || found != entry && self.entry_leads_to_it(number, entry)
-                        || self.written_headers().has_one_nearer(number, found, entry)
-                }) || self
-                    .written_headers()
-                    .has_an_unread_one_after(number, found)
-            }
-            Some(FoundAt::AMember) => false,
-        }
-    }
-
-    /// Whether `entry`, where object `number` was not read, has that object's header all the same.
-    fn entry_leads_to_it(&self, number: u32, entry: usize) -> bool {
-        let bytes = self.current.bytes().whole();
-        bytes.is_ok_and(|bytes| unread::is_headed(bytes, entry, number))
-    }
-
-    /// The headers of the changed objects past the signed bytes, looked for once and only where one was not
-    /// found at its entry.
-    fn written_headers(&self) -> &WrittenHeaders {
-        self.written_headers.get_or_init(|| {
-            self.current
-                .bytes()
-                .whole()
-                .map_or(WrittenHeaders::NotLookedFor, |bytes| {
-                    WrittenHeaders::of(
-                        bytes,
-                        self.signed.bytes().len(),
-                        &self.buckets.keys().chain(&self.misfiled).copied().collect(),
-                        self.current.limits(),
-                    )
-                })
-        })
+        let is_of_a_misfiled_stream = matches!(
+            self.current.xref().location(number),
+            Some(Location::InStream { stream, .. }) if self.misfiled.contains(&stream)
+        );
+        (now.is_null() || is_of_a_misfiled_stream || self.misfiled.contains(&number))
+            && self.written.is_an_older_writing(number)
     }
 
     /// Whether object `number` is one the updates added under a number the signed revision named
@@ -2422,8 +2373,9 @@ fn classify(
     touched: &[(u32, Bucket)],
     changes: &Changes,
     tables: &BTreeSet<usize>,
+    written: &Written<'_>,
 ) -> Option<Classified> {
-    let evidence = Evidence::of(signed, current, touched, tables)?;
+    let evidence = Evidence::of(signed, current, touched, tables, written)?;
     let mut claims = differences(current, touched, changes);
     let mut of_a_field = Claimed::default();
     let mut of_an_annotation = Claimed::default();

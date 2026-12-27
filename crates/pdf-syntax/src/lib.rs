@@ -90,7 +90,7 @@ pub use crypt::{Credential, HandlerCipher, Permissions, RecipientKey, UnboundPer
 pub use date::Date;
 pub use document::{
     CompressedRecovery, DecodedStreamCache, Decoding, Document, DocumentIdentity, FoundAt,
-    ImageStream, MAX_FILTER_STAGES, MalformedChain, ObjectsLost, StreamRefusal, StreamRole,
+    ImageStream, MAX_FILTER_STAGES, MalformedChain, ObjectsLost, Packed, StreamRefusal, StreamRole,
     StreamSource, Supplement, place_of,
 };
 pub use error::{SyntaxError, SyntaxResult};
