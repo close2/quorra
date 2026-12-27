@@ -1,7 +1,10 @@
 # veraPDF reads a JPEG 2000 file's opacity channel as a colour channel — an upstream issue, drafted for the owner to file
 
-Status: **filed 2026-11-20** as https://github.com/veraPDF/veraPDF-library/issues/1666 (drafted
-by session 1843 under `doc/questions/A691`). Indexed from `doc/pdfa-blocking-issues.md`.
+Status: **fixed upstream in dev** (2026-12-20) — filed 2026-11-20 as
+https://github.com/veraPDF/veraPDF-library/issues/1666 (drafted by session 1843 under
+`doc/questions/A691`). On 2026-12-20, `@MaximPlusov` commented *"Fixed in the latest dev build"*
+(issue remains open pending release; not yet re-tested locally against a dev build). Indexed from
+`doc/pdfa-blocking-issues.md`.
 
 ## Where it goes
 
