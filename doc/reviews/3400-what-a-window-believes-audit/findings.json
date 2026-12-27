@@ -1,0 +1,90 @@
+[
+ {
+  "id": "3400-C01",
+  "kind": "a bound that two lists do not pass through",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (explicit memory budgets); ADR 10444 (\"This is one place, `Reader::list`, so every list has the bound\")",
+  "summary": "Two lists of a worker's message are read by a loop of their own and counted against nothing. (a) `decode_name_links` reads `links` from the wire and pushes each: a link with no parent is 9 bytes on the wire and an `Arc` of its own plus a handle here, about 64 bytes, so a message inside MAX_MESSAGE (2 GiB) can ask for about 15 GB. It is reached by the fields' answer, by `Reply::Field` and by the event `ListOpens`, which may come unasked. (b) The frame answer reads `count` pages the same way. A page this side holds may be named again with PAYLOAD_PIXELS_AGAIN any number of times: 18 bytes on the wire, about 80 here, so about 9 GB. Smaller, in the same place: `Reader::list` counts the final size, while `out` starts at RESERVE and doubles, so the peak is past the stated gibibyte.",
+  "code": "crates/viewer-confined/src/protocol/panels.rs:2865-2878; crates/viewer-confined/src/protocol/answer.rs:654-703; crates/viewer-confined/src/protocol/wire.rs:551-552",
+  "source": "Tried to refute: the message bound does limit both, but at the sizes above; `pixels_again` clones an `Arc` and does not refuse a page named twice; `NameLinksReader::push` checks only that the parent was written before. The partial names themselves do go through `Reader::list`. The sizes are worked out from the fields, not measured. What 3208-B06 asked for is not finished until these two are counted.",
+  "failing_test": "protocol/tests/refusals.rs: a `ListOpens` whose link count times a link's size in memory passes MOST_LISTED is refused as `TooMuch` before a link is read (the message needs the count and no links). A frame answer that names one held page twice with PAYLOAD_PIXELS_AGAIN is refused.",
+  "fix_group": "G1, every list counted: crates/viewer-confined/src/protocol/panels.rs, crates/viewer-confined/src/protocol/answer.rs, crates/viewer-confined/src/protocol/wire.rs, crates/viewer-confined/src/protocol/tests/refusals.rs"
+ },
+ {
+  "id": "3400-C02",
+  "kind": "two dialogues at once",
+  "severity": "medium",
+  "principle": "ADR 10445 (\"Every question of the confined GTK window goes through one function and one queue for the window\")",
+  "summary": "A script's dialogue and the password prompt do not go through the queue: `script_window` and `password_window` are called directly, and neither asks whether a question is standing. `script_dialogue` and `prompt` belong to a tab, so two tabs can each show one over the window's own question. All are modal, of one width and over the same parent. The worker takes its script question back when it likes, which closes the dialogue on top; a pointer press aimed at its button can then land on \"Go ahead\" of the question beneath. `pressed_at` guards keys only. Beside it: a second `PasswordRequired` while a prompt is up returns without a word and without `file.locked()`, and the file it was about is neither asked for nor said.",
+  "code": "crates/viewer-gtk/src/confined/scripts.rs:116-136; crates/viewer-gtk/src/confined.rs:899-924",
+  "source": "Tried to refute: `question_queue` holds questions of the queue apart, and a second script question of one tab is dismissed (ALREADY_ASKED), but neither looks at the other's kind. An honest worker can meet it too, with a script that alerts in one tab and a link asked about in another. Where the two dialogues are placed is the compositor's, so the misplaced click is possible and not shown.",
+  "failing_test": "confined/tests/asking.rs: at the level `ask`, `Event::OpenUri` and then `Event::ScriptAsking` leave one dialogue visible, and the script's comes up when the first is answered. A second `PasswordRequired` with a prompt up says a sentence.",
+  "fix_group": "G3, the confined GTK window's dialogues: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/asking.rs, crates/viewer-gtk/src/confined/scripts.rs, crates/viewer-gtk/src/confined/tests/asking.rs, crates/viewer-host/src/restriction.rs"
+ },
+ {
+  "id": "3400-C03",
+  "kind": "a claim wider than the act",
+  "severity": "medium",
+  "principle": "ISO 32000-2 Annex O, Table Annex O.3, `ef`: \"the PDF processor shall open the embedded file contained within the EmbeddedFiles name tree identified by name\"; ADR 10442",
+  "summary": "An `Open` with a fragment is a claim for MOST_FILES (1024) files to be opened as documents. Each `Extracted` of the kind Fragment that begins %PDF- starts a tab and a worker in the GTK window at the levels `open` and `warn`, and carries a fragment of the worker's choosing, whose own `Open` has the same claim again. One link followed can therefore start 1024 processes, and each of those 1024 more. The clause opens one file.",
+  "code": "crates/viewer-confined/src/asked.rs:80,121-123,232-233; crates/viewer-gtk/src/confined/files.rs (`unpack`, `open_embedded`)",
+  "source": "Tried to refute: at the default level `ask` one is asked about, 16 wait and the rest are refused, and quorra-confined refuses all; so it needs a level the reader set. The honest half, related files carrying the fragment's `asked`, is open as 3185-K10 and is not filed again; ADR 10442's table row takes it over. Files related to the one may still be handed over, as files and not as documents.",
+  "failing_test": "asked/tests.rs: after `Open` with the fragment `ef=a.pdf`, two `Extracted` events of the kind Fragment: one passes as a document, the second does not.",
+  "fix_group": "G2, claims: crates/viewer-confined/src/asked.rs, crates/viewer-confined/src/asked/tests.rs"
+ },
+ {
+  "id": "3400-C04",
+  "kind": "a worker's words shown as they came",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3; ADR 10443, which escapes lines and titles and does not name a question's words",
+  "summary": "`restriction::asked` joins the notes of `Event::Asking` with no escape and no bound, and `question_window` puts them in a wrapping label with no scroller, above this program's own sentence and the two buttons. A worker that was taken over can write line breaks, characters that turn the direction of the text, or enough text to push the choice and the buttons off the screen. The other questions of these windows shorten and escape what the worker said.",
+  "code": "crates/viewer-host/src/restriction.rs:511-521; crates/viewer-gtk/src/host/questions.rs:327-350",
+  "source": "Tried to refute: an honest worker's notes are this program's own words, and the act released is still only one the person asked for. The same words reach quorra-confined's card; how that card draws them was not read.",
+  "failing_test": "restriction.rs's tests: `asked` over a note of U+202E, a line break and 100 000 letters gives reasons with neither character and no longer than one sentence's bound.",
+  "fix_group": "G3, the confined GTK window's dialogues: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/asking.rs, crates/viewer-gtk/src/confined/scripts.rs, crates/viewer-gtk/src/confined/tests/asking.rs, crates/viewer-host/src/restriction.rs"
+ },
+ {
+  "id": "3400-C05",
+  "kind": "claims that outlive their document",
+  "severity": "low",
+  "principle": "ADR 10442 (an act is believed in the answer to the command that asked for it)",
+  "summary": "The questions a claim is kept behind, and the claims kept for a key, are not cleared when another document is opened or one is closed, and a claim names no document. (a) A question whose file has gone gets no answer from the GTK window, so its claim stays; a worker that numbers a later harmless question the same has the old claim released by its answer, because the first match is taken. (b) `key_wanted` stays set after a cancelled prompt, so an `Extract` answered with nothing is kept and released by the `Open` of another document.",
+  "code": "crates/viewer-confined/src/asked.rs:230-233,246-251,266,282-296",
+  "source": "Tried to refute: what is released is always something the person once asked for, once, and the number of kept questions is bounded. Hence low.",
+  "failing_test": "asked/tests.rs: `Copy` answered by `Asking` number 7; `Open` of another file; a scroll answered by `Asking` number 7; `Answer` 7 with `Copied`: nothing passes.",
+  "fix_group": "G2, claims: crates/viewer-confined/src/asked.rs, crates/viewer-confined/src/asked/tests.rs"
+ },
+ {
+  "id": "3400-C06",
+  "kind": "a loss not said before it happens",
+  "severity": "low",
+  "principle": "ADR 10448 (what waits counts as a change where it may be one)",
+  "summary": "The title of a long wait names the loss an Escape brings only from `holds_unsaved_work`. `closing_said` also counts the keys, clicks and commands still held. With a clean document, a slow page and letters typed into a field meanwhile, the title offers Escape without AND_LOSES; the loss is said only after it.",
+  "code": "crates/viewer-ui/src/bin/quorra-confined/exchange.rs:702-706; crates/viewer-ui/src/bin/quorra-confined/window.rs:179-189",
+  "source": "Tried to refute: `stop` does say afterwards that what waited was not done. The two readings of the same question still differ.",
+  "failing_test": "exchange.rs's tests: a field being typed in, one held key, the wait past the warning: the title contains AND_LOSES.",
+  "fix_group": "G4, what Escape loses: crates/viewer-ui/src/bin/quorra-confined/exchange.rs, crates/viewer-ui/src/bin/quorra-confined/window.rs"
+ },
+ {
+  "id": "3400-C07",
+  "kind": "a test that does not read what it is for",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1; ADR 10443's source reading",
+  "summary": "`raw_lines` cuts a file at the first `#[cfg(test)]` followed by `mod `. Where that is a declaration near the top (`mod tests;`), all that follows is unread: viewer-gtk/src/confined.rs from line 134, viewer-gtk/src/host.rs and viewer-qt/src/host.rs from 58, viewer-confined/src/protocol.rs from 60, viewer-gtk/src/controls.rs from 1831. A raw line whose macro does not end in `);` at the line's end is also cleared by an escaped one after it, and `writeln!` to the error stream and `dbg!` are not looked for.",
+  "code": "crates/viewer-host/tests/every_line_is_escaped.rs:56,76-78",
+  "source": "A script of mine over the unread parts found no raw line today, so nothing is wrong yet but the test.",
+  "failing_test": "In the same file: raw_lines(\"#[cfg(test)]\\nmod tests;\\nfn a() { eprintln!(\\\"{x}\\\"); }\\n\") finds line 3.",
+  "fix_group": "G5, the source reading: crates/viewer-host/tests/every_line_is_escaped.rs"
+ },
+ {
+  "id": "3400-C08",
+  "kind": "an event that makes the window send",
+  "severity": "low",
+  "principle": "ADR 10442's table (what changes only what this window shows)",
+  "summary": "`Searched` is let through as an event that changes only the window, but the confined GTK window answers one with `remaining` above 0 by sending `Find::Continue`. A worker that sends it unasked, or always with 1 remaining, keeps the window and itself in an exchange nobody began and no key ends short of closing the search or the document.",
+  "code": "crates/viewer-confined/src/asked.rs:116; crates/viewer-gtk/src/confined.rs:1927-1947",
+  "source": "Tried to refute: nothing leaves the window, and a worker can waste its own time anyway; what is lost is the window's quiet and its log. Hence low.",
+  "failing_test": "viewer-gtk's confined tests: `Searched` with 1 remaining and no search begun sends no command.",
+  "fix_group": "G3, the confined GTK window's dialogues: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/asking.rs, crates/viewer-gtk/src/confined/scripts.rs, crates/viewer-gtk/src/confined/tests/asking.rs, crates/viewer-host/src/restriction.rs"
+ }
+]
