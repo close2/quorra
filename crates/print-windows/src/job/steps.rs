@@ -61,6 +61,8 @@ pub(super) struct Record {
     pub(super) fallbacks: Vec<print_job::xps::Fallback>,
     /// The package's size as written, which is what the queue or the caller is given.
     pub(super) package_bytes: Option<usize>,
+    /// Why the lists above are not whole, where the worker that held them did not report the job.
+    pub(super) incomplete: Option<String>,
 }
 
 impl Record {
@@ -76,6 +78,7 @@ impl Record {
             notes: Vec::new(),
             fallbacks: Vec::new(),
             package_bytes: None,
+            incomplete: None,
         }
     }
 
@@ -97,6 +100,12 @@ fn stop(status: Status, why: impl Into<String>) -> Stop {
         status,
         why: why.into(),
     }
+}
+
+/// The stop a job is that the print system did not take: said by the job that sent it, and by a
+/// broker whose worker did not live to say it.
+pub(crate) fn not_spooled(error: &crate::Error) -> Stop {
+    stop(Status::Unsent, format!("not spooled: {error}"))
 }
 
 /// The document open in a viewer of its own, with Table 147 and its page count.
@@ -1944,7 +1953,7 @@ pub(super) fn deliver(
             wait: settings.wait,
         }),
     }
-    .map_err(|error| stop(Status::Unsent, format!("not spooled: {error}")))?;
+    .map_err(|error| not_spooled(&error))?;
     record.say(spooled.sentence(printer));
     if let Some(stop) = spooled.stop() {
         return Err(stop);

@@ -1,5 +1,7 @@
 # 10613 — A job the queue took is reported as sent, whatever becomes of its worker
 
+> **Amended by ADR 10687**: the broker's record is the result where the worker lives too, and a spool that was refused is kept as well.
+
 Status: accepted, 2026-12-27. Amends ADR 5254, decision 5. Closes 3200-P16. Context: review 3414, C07. Code: `crates/print-windows/src/confined/policy.rs`
 (`Queued`), `job/mod.rs` (`sent_unreported`), `bin/quorra-print/confined.rs` (`unreported`).
 

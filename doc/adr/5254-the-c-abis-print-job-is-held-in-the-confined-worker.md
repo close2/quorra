@@ -2,6 +2,7 @@
 
 > **Amended by ADR 10611**: each step may ask only what the table in `confined/policy.rs` gives it.
 > **Amended by ADR 10613**: decision 5 stops where the queue has taken the job; that job is reported as sent.
+> **Amended by ADR 10687**: a job that is delivered or stopped asks its worker nothing more.
 
 Session 2631. Status: **accepted and built** (`print_windows::confined::stepped`,
 `print_windows::job::carried`, `PrintJob::open_confined`, `quorra_print_job_open_in`,

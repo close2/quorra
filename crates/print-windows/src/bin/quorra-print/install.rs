@@ -5,7 +5,8 @@
 //! Program Files grants that already, and one a person unzipped into their own profile does not.
 //! This grants read and execute on each worker the archive ships, by name ([`shipped_workers`]): the
 //! print's, without which nothing is printed, and the viewer's, each of which starts without its
-//! container where it is not granted. It reads each grant back with the check a start makes.
+//! container where it is not granted. It asks first with the check a start makes, grants where that
+//! says no, and reads the grant back with it (ADR 10689).
 //!
 //! The grant is made by Windows' own `icacls`, from the system directory and never from `PATH`:
 //! the files are the reader's own (they unpacked them), so no elevation is asked for, and nothing
@@ -19,9 +20,12 @@ use print_windows::confined::{
 };
 use print_windows::job::Status;
 
-/// The grant made and read back, each step said on standard output; the status is 0 where the
-/// worker may be started, 7 where the grant was not made or does not read back, and 2 on a system
-/// with no `AppContainer` to grant anything to.
+/// What became of one worker: the line that says its container may run it, or why it may not.
+type Outcome = Result<String, String>;
+
+/// Every worker granted that was not already, each said on standard output; the status is 0 where
+/// every one may be started in its container, 7 where one may not or none was reached, and 2 on a
+/// system with no `AppContainer` to grant anything to.
 pub(crate) fn install() -> Status {
     if !cfg!(windows) {
         println!(
@@ -30,18 +34,34 @@ pub(crate) fn install() -> Status {
         );
         return Status::Usage;
     }
-    match granted() {
-        Ok(lines) => {
-            for line in lines {
-                println!("{line}");
-            }
-            Status::Printed
-        }
-        Err(why) => {
-            println!("install: {why}");
-            Status::Unsent
-        }
+    let (lines, status) = match granted() {
+        Ok(outcomes) => said(&outcomes),
+        Err(why) => (vec![format!("install: {why}")], Status::Unsent),
+    };
+    for line in lines {
+        println!("{line}");
     }
+    status
+}
+
+/// The lines for `outcomes`, and the status they come to: one worker that may not be started is
+/// said with every other, and the whole is then no success (ADR 10689).
+fn said(outcomes: &[Outcome]) -> (Vec<String>, Status) {
+    let mut lines: Vec<String> = outcomes
+        .iter()
+        .map(|outcome| match outcome {
+            Ok(line) | Err(line) => format!("install: {line}"),
+        })
+        .collect();
+    let refused = outcomes.iter().filter(|outcome| outcome.is_err()).count();
+    if refused == 0 {
+        return (lines, Status::Printed);
+    }
+    lines.push(format!(
+        "install: not done: {refused} of the {} workers here may not run in an AppContainer",
+        outcomes.len()
+    ));
+    (lines, Status::Unsent)
 }
 
 /// Each worker in `folder` a grant is made on: every one of [`shipped_workers`] that is there. A
@@ -66,64 +86,98 @@ fn to_grant(folder: &Path) -> Result<Vec<PathBuf>, String> {
         .collect())
 }
 
-/// The grant made on each of [`to_grant`]'s workers and read back.
-fn granted() -> Result<Vec<String>, String> {
+/// What became of each of [`to_grant`]'s workers.
+fn granted() -> Result<Vec<Outcome>, String> {
     let own = std::env::current_exe()
         .map_err(|error| format!("this program's own path is not known: {error}"))?;
     let folder = own
         .parent()
         .ok_or_else(|| format!("{} is in no folder", own.display()))?;
     let workers = to_grant(folder)?;
-    let root = std::env::var_os("SystemRoot")
-        .ok_or_else(|| "SystemRoot is not set, so Windows' icacls cannot be found".to_owned())?;
-    let icacls = Path::new(&root).join("System32").join("icacls.exe");
+    let icacls = std::env::var_os("SystemRoot")
+        .map(|root| Path::new(&root).join("System32").join("icacls.exe"));
+    Ok(each(
+        &workers,
+        // The print worker's container stands for them all: the grant is to every package, and the
+        // entry of one container is what no install makes.
+        |worker| container_may_run(worker, APP_CONTAINER).map_err(|error| error.to_string()),
+        |worker| match &icacls {
+            Some(icacls) => grant(icacls, worker),
+            None => Err(format!(
+                "{} was not granted: SystemRoot is not set, so Windows' icacls cannot be found",
+                worker.display()
+            )),
+        },
+    ))
+}
+
+/// Each of `workers` that `may_run` does not already answer yes for given to `grant` and asked
+/// again, whatever became of the one before it: a viewer's worker that cannot be granted is no
+/// reason to leave the print's without its grant. A worker whose container may run it already is not
+/// touched, so a folder under Program Files needs no administrator.
+fn each(
+    workers: &[PathBuf],
+    may_run: impl Fn(&Path) -> Result<bool, String>,
+    grant: impl Fn(&Path) -> Result<(), String>,
+) -> Vec<Outcome> {
     workers
         .iter()
-        .map(|worker| grant(&icacls, worker))
+        .map(|worker| {
+            let shown = worker.display();
+            // A list that cannot be read is one a grant may still mend; the reading after it says.
+            if may_run(worker) == Ok(true) {
+                return Ok(format!(
+                    "an AppContainer may run {shown} already, and nothing was changed on it"
+                ));
+            }
+            grant(worker)?;
+            match may_run(worker) {
+                Ok(true) => Ok(format!(
+                    "an AppContainer may run {shown}: ALL APPLICATION PACKAGES ({ANY_PACKAGE}) is \
+                     granted read and execute on it"
+                )),
+                Ok(false) => Err(format!(
+                    "the grant was made, and {shown} still does not grant the AppContainer read \
+                     and execute (an entry on the file itself denies it)"
+                )),
+                Err(error) => Err(format!(
+                    "the grant was made, and {shown} cannot be read back: {error}"
+                )),
+            }
+        })
         .collect()
 }
 
-/// Read and execute granted on `worker` alone, with no inheritance flags, by `icacls`, and read
-/// back: the line that says so.
-fn grant(icacls: &Path, worker: &Path) -> Result<String, String> {
+/// Read and execute granted on `worker` alone, with no inheritance flags, by `icacls`.
+fn grant(icacls: &Path, worker: &Path) -> Result<(), String> {
     let output = std::process::Command::new(icacls)
         .arg(worker)
         .arg("/grant")
         .arg(format!("*{ANY_PACKAGE}:(RX)"))
         .output()
-        .map_err(|error| format!("{} did not run: {error}", icacls.display()))?;
-    if !output.status.success() {
-        return Err(format!(
-            "{} refused the grant on {} ({}): {}",
-            icacls.display(),
-            worker.display(),
-            output.status,
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        .map_err(|error| {
+            format!(
+                "{} was not granted: {} did not run: {error}",
+                worker.display(),
+                icacls.display()
+            )
+        })?;
+    if output.status.success() {
+        return Ok(());
     }
-    // The print worker's container stands for them all: the grant is to every package, and the
-    // entry of one container is what no install makes.
-    match container_may_run(worker, APP_CONTAINER) {
-        Ok(true) => Ok(format!(
-            "install: an AppContainer may run {}: ALL APPLICATION PACKAGES ({ANY_PACKAGE}) is \
-             granted read and execute on it",
-            worker.display()
-        )),
-        Ok(false) => Err(format!(
-            "the grant was made, and {} still does not grant the AppContainer read and execute \
-             (an entry on the file itself denies it)",
-            worker.display()
-        )),
-        Err(error) => Err(format!(
-            "the grant was made, and {} cannot be read back: {error}",
-            worker.display()
-        )),
-    }
+    Err(format!(
+        "{} refused the grant on {} ({}): {}",
+        icacls.display(),
+        worker.display(),
+        output.status,
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
     /// ADR 10612: each worker that is there is granted, nothing else in the folder is, and a folder
     /// without the print's own worker is refused.
@@ -152,5 +206,56 @@ mod tests {
             ]
         );
         drop(std::fs::remove_dir_all(&folder));
+    }
+
+    /// ADR 10689: a worker that cannot be granted, the first among them, keeps none after it from its
+    /// grant; each is said, and the whole is not a success.
+    #[test]
+    fn a_worker_that_cannot_be_granted_stops_no_other_and_is_no_success() {
+        let workers = ["pdf-media-worker", "pdf-view-worker", WORKER_PROGRAM].map(PathBuf::from);
+        let given = RefCell::new(Vec::new());
+        let outcomes = each(
+            &workers,
+            |worker| Ok(given.borrow().contains(&worker.to_path_buf())),
+            |worker| {
+                if *worker == workers[0] {
+                    return Err(format!("{} is somebody else's", worker.display()));
+                }
+                given.borrow_mut().push(worker.to_path_buf());
+                Ok(())
+            },
+        );
+        assert_eq!(*given.borrow(), workers[1..]);
+        let (lines, status) = said(&outcomes);
+        assert_eq!(status, Status::Unsent);
+        assert_eq!(lines.len(), 4, "{lines:?}");
+        assert!(lines[0].contains("somebody else's"), "{lines:?}");
+        assert!(lines[2].contains(WORKER_PROGRAM), "{lines:?}");
+        assert!(lines[3].contains("not done: 1 of the 3"), "{lines:?}");
+
+        // A grant that is made and does not hold, and one that cannot be read, are none either.
+        for answer in [Ok(false), Err("access is denied".to_owned())] {
+            let outcomes = each(&workers, |_| answer.clone(), |_| Ok(()));
+            assert!(outcomes.iter().all(Result::is_err), "{outcomes:?}");
+            assert_eq!(said(&outcomes).1, Status::Unsent);
+        }
+    }
+
+    /// ADR 10689: where every container may already run its worker, as under Program Files, nothing is
+    /// asked of `icacls` and the install has succeeded.
+    #[test]
+    fn a_worker_its_container_may_run_already_is_not_granted_again() {
+        let workers = ["pdf-view-worker", WORKER_PROGRAM].map(PathBuf::from);
+        let outcomes = each(
+            &workers,
+            |_| Ok(true),
+            |worker| panic!("{} is granted again", worker.display()),
+        );
+        let (lines, status) = said(&outcomes);
+        assert_eq!(status, Status::Printed);
+        assert!(
+            lines.iter().all(|line| line.contains("already")),
+            "{lines:?}"
+        );
     }
 }

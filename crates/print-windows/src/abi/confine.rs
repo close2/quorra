@@ -33,6 +33,11 @@ pub(crate) fn processor_time(process: &OwnedHandle) -> Result<std::time::Duratio
     windows_sandbox::processor_time(process).map_err(Error::from)
 }
 
+/// The processor time this process has used in user mode, over all its threads.
+pub(crate) fn own_processor_time() -> Result<std::time::Duration, Error> {
+    windows_sandbox::own_processor_time().map_err(Error::from)
+}
+
 /// The worker's exit code, after it has ended; with `end`, it is terminated first.
 pub(crate) fn exit(process: &OwnedHandle, end: bool) -> Result<u32, Error> {
     windows_sandbox::exit(process, end).map_err(Error::from)

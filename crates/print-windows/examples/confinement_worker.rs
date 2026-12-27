@@ -7,7 +7,10 @@
     reason = "a worker's usage goes to its standard error"
 )]
 
+use std::time::Duration;
+
 use print_windows::confined::{Brokered, Container, Finished, Token, Win32k, finish};
+use print_windows::system::PrintSystem as _;
 
 /// The queue every Windows install carries.
 const QUEUE: &str = "Microsoft Print to PDF";
@@ -21,13 +24,34 @@ fn main() {
     std::process::exit(worker(probe, target.first().map(String::as_str)));
 }
 
+/// Three seconds of processor time used, which is more than the worker was started with and less
+/// than a page begun gives it.
+fn time_grown(broker: &mut Brokered) -> Vec<String> {
+    // A page of no pixels adds the page's fixed part, which is well past the three seconds.
+    let begun = broker.page_begun(0.0).map_err(|error| error.to_string());
+    let used = loop {
+        match print_windows::own_processor_time() {
+            Ok(used) if used < Duration::from_secs(3) => std::hint::spin_loop(),
+            other => break other,
+        }
+    };
+    let mut lines = vec![
+        format!("a page begun: {begun:?}"),
+        format!("processor time used: {used:?}"),
+    ];
+    if begun.is_ok() && used.is_ok() {
+        lines.push("three seconds used".to_owned());
+    }
+    lines
+}
+
 /// A worker: the policy its broker created it with read back, the probe tried, its outcome
 /// reported.
 fn worker(probe: &str, target: Option<&str>) -> i32 {
     let win32k = Win32k::as_started();
     let token = Token::as_started();
     let container = Container::as_started();
-    let Ok((_broker, _start, _document)) = Brokered::greet(
+    let Ok((mut broker, _start, _document)) = Brokered::greet(
         Box::new(std::io::stdin()),
         Box::new(std::io::stdout()),
         &win32k,
@@ -89,10 +113,7 @@ fn worker(probe: &str, target: Option<&str>) -> i32 {
                 .and_then(|target| target.parse::<std::net::SocketAddr>().ok())
                 .ok_or_else(|| std::io::Error::other("no address was given"))
                 .and_then(|address| {
-                    std::net::TcpStream::connect_timeout(
-                        &address,
-                        std::time::Duration::from_secs(5),
-                    )
+                    std::net::TcpStream::connect_timeout(&address, Duration::from_secs(5))
                 })
                 .map(|_| ());
             lines.push(format!("connect {target:?}: {answer:?}"));
@@ -109,6 +130,7 @@ fn worker(probe: &str, target: Option<&str>) -> i32 {
         "processor-time" => loop {
             std::hint::spin_loop();
         },
+        "processor-time-grown" => lines.extend(time_grown(&mut broker)),
         "privilege" | "privilege-control" => lines.extend(privilege()),
         other => lines.push(format!("no probe is named {other:?}")),
     }

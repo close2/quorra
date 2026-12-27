@@ -1,5 +1,7 @@
 # 10612 — `--install` grants each shipped worker by name
 
+> **Amended by ADR 10689**: `--install` goes on past a worker it cannot grant, and every Windows archive with a worker says how to grant it.
+
 Status: accepted, 2026-12-27. Amends ADRs 5197 and 5309. Context: review 3414, C02 and C12. Code: `crates/print-windows/src/bin/quorra-print/install.rs`,
 `crates/print-windows/src/confined/shipped-workers.txt`. Test: `tools/conformance/tests/workflow_platforms.rs`,
 `the_workers_an_install_grants_are_those_the_windows_archive_ships`.

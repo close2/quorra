@@ -910,6 +910,17 @@ pub fn processor_time(process: &OwnedHandle) -> Result<std::time::Duration, Erro
     unsafe { user_time(HANDLE(process.as_raw_handle())) }
 }
 
+/// The processor time this process has used in user mode over all its threads: [`processor_time`]
+/// asked by a worker of itself, which is how a probe uses a known amount of it.
+///
+/// # Errors
+///
+/// The [`CallError`](crate::CallError) of `GetProcessTimes`.
+pub fn own_processor_time() -> Result<std::time::Duration, Error> {
+    // SAFETY: `GetCurrentProcess` answers a handle that is always this process's and is not closed.
+    unsafe { user_time(GetCurrentProcess()) }
+}
+
 /// `GetProcessTimes`' user time.
 unsafe fn user_time(process: HANDLE) -> Result<std::time::Duration, Error> {
     let (mut created, mut ended, mut kernel, mut user) = (

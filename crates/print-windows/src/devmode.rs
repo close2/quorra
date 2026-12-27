@@ -254,12 +254,35 @@ const NAMES: [(std::ops::Range<usize>, &str); 2] = [
     (FORM_NAME_AT..FORM_NAME_END, "dmFormName"),
 ];
 
-/// Ends in place a name that fills its whole array, by its last character; every other byte stays.
+/// The one whole `DEVMODE` in the `block` of memory the print dialog answered with: its names ended,
+/// what the block holds past the two sizes it states cut away, and the rest [`whole`].
 ///
 /// For the dialog's own answer and nothing a worker sent. A queue on a server often has a name past
 /// 31 characters, and a driver that fills the array with it has answered a choice the person made:
 /// [`whole`] would refuse the print for the name's 32nd character, which nothing here reads.
-pub fn end_names(bytes: &mut [u8]) {
+///
+/// # Errors
+///
+/// [`NotWhole`], where the block is shorter than what it states or than a `DEVMODEW`.
+pub fn from_dialog(mut block: Vec<u8>) -> Result<Vec<u8>, NotWhole> {
+    end_names(&mut block);
+    if let (Some(size), Some(extra)) = (word(&block, SIZE_AT), word(&block, DRIVER_EXTRA_AT)) {
+        block.truncate(size.saturating_add(extra));
+    }
+    whole(&block)?;
+    Ok(block)
+}
+
+/// The two bytes at `at` as a number, where there are two.
+fn word(bytes: &[u8], at: usize) -> Option<usize> {
+    bytes
+        .get(at..)
+        .and_then(<[u8]>::first_chunk::<2>)
+        .map(|pair| usize::from(u16::from_le_bytes(*pair)))
+}
+
+/// Ends in place a name that fills its whole array, by its last character; every other byte stays.
+fn end_names(bytes: &mut [u8]) {
     for (range, _) in NAMES {
         let Some(name) = bytes.get_mut(range) else {
             continue;
@@ -287,13 +310,7 @@ pub fn end_names(bytes: &mut [u8]) {
 ///
 /// [`NotWhole`], saying which check failed.
 pub fn whole(bytes: &[u8]) -> Result<(), NotWhole> {
-    let word = |at: usize| {
-        bytes
-            .get(at..)
-            .and_then(<[u8]>::first_chunk::<2>)
-            .map(|pair| usize::from(u16::from_le_bytes(*pair)))
-    };
-    let (Some(size), Some(extra)) = (word(SIZE_AT), word(DRIVER_EXTRA_AT)) else {
+    let (Some(size), Some(extra)) = (word(bytes, SIZE_AT), word(bytes, DRIVER_EXTRA_AT)) else {
         return Err(NotWhole::Short(bytes.len()));
     };
     if bytes.len() < FIXED_BYTES {
@@ -509,6 +526,35 @@ mod tests {
         assert_eq!(ended, again);
         // Too short to hold them: `whole` says so, and nothing is written.
         end_names(&mut [1_u8; 10]);
+    }
+
+    /// The dialog's block as Windows gives it: memory rounded up past the `DEVMODE` in it, whose
+    /// driver filled `dmDeviceName` with the name of a queue on a server. What is kept is the 300
+    /// bytes it states, whole; a block that states more than it holds is refused.
+    #[test]
+    fn a_dialogs_block_with_a_full_name_is_kept_as_the_one_devmode_it_states() {
+        let mut block = vec![0_u8; 512];
+        block[DEVICE_NAME_AT..DEVICE_NAME_END].fill(b'A');
+        block[SIZE_AT..DRIVER_EXTRA_AT].copy_from_slice(&220_u16.to_le_bytes());
+        block[DRIVER_EXTRA_AT..72].copy_from_slice(&80_u16.to_le_bytes());
+        block[299] = 9;
+        block[300] = 7;
+        let kept = from_dialog(block.clone()).expect("the person's choice is kept");
+        assert_eq!(kept.len(), 300);
+        assert_eq!(kept[299], 9);
+        assert_eq!(whole(&kept), Ok(()));
+        assert_eq!(kept[..62], block[..62]);
+        assert_eq!(kept[62..64], [0, 0]);
+
+        block.truncate(299);
+        assert_eq!(
+            from_dialog(block),
+            Err(NotWhole::Stated {
+                stated: 300,
+                held: 299,
+            })
+        );
+        assert_eq!(from_dialog(Vec::new()), Err(NotWhole::Short(0)));
     }
 
     #[test]

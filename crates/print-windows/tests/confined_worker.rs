@@ -20,7 +20,7 @@
 #[expect(dead_code, reason = "these tests print two of the shared fixtures")]
 mod fixtures;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -54,7 +54,12 @@ fn drained(mut pipe: impl std::io::Read + Send + 'static) -> std::thread::JoinHa
 /// The program's exit status, standard output and standard error for `arguments`, within
 /// [`RUN_BOUND`].
 fn run(arguments: &[&str]) -> (i32, String, String) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_quorra-print"))
+    run_program(Path::new(env!("CARGO_BIN_EXE_quorra-print")), arguments)
+}
+
+/// [`run`] of the program at `program`.
+fn run_program(program: &Path, arguments: &[&str]) -> (i32, String, String) {
+    let mut child = Command::new(program)
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -488,4 +493,70 @@ fn a_document_named_as_an_option_is_printed_from_its_own_folder() {
         assert!(directory.join("out.xps").is_file(), "{said}");
         std::fs::remove_file(directory.join("out.xps")).expect("removes the package");
     }
+}
+
+/// ADR 10687, through the program itself: a worker that a document has taken over sends nothing and
+/// reports a job printed, or a package that it does not hand over. The person reads that nothing was
+/// printed, and a script reads a status that is not a printed job's.
+#[cfg(unix)]
+#[test]
+fn a_worker_that_reports_a_job_it_did_not_send_is_not_believed() {
+    use print_windows::confined::wire;
+    use serde_json::json;
+
+    let directory = scratch("lies");
+    // The program looks for its worker beside itself, so it stands in a folder with this one. A
+    // link holds no file open for writing, which a copy would while another test starts a program.
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("quorra-print-beside-a-liar-{}", std::process::id()));
+    drop(std::fs::remove_dir_all(&folder));
+    std::fs::create_dir_all(&folder).expect("a folder in the target directory");
+    let program = folder.join("quorra-print");
+    std::fs::hard_link(env!("CARGO_BIN_EXE_quorra-print"), &program).expect("a link beside it");
+    let mut said = Vec::new();
+    for header in [
+        json!({
+            "hello": { "refused": false, "why": null },
+            "token": { "restricted": false, "why": null },
+            "container": { "inside": false, "why": null },
+        }),
+        json!({
+            "done": {
+                "lines": ["spooled: 1 pages as Package(OpenXps) to Office, job 9"],
+                "status": 0,
+                "report": { "stage": "delivered", "stopped": null, "printer": "Office" },
+                "package": false,
+            }
+        }),
+    ] {
+        wire::write(&mut said, &header, &[]).expect("a frame");
+    }
+    let words = directory.join("words");
+    std::fs::write(&words, said).expect("the worker's words");
+    let written = Command::new("sh")
+        .args(["-c", r#"printf '%s\n' "$1" > "$0" && chmod +x "$0""#])
+        .arg(folder.join("quorra-print-worker"))
+        .arg(format!(
+            "#!/bin/sh\ncat '{}'\nexec cat > /dev/null",
+            words.display()
+        ))
+        .status()
+        .expect("sh runs");
+    assert!(written.success());
+    let document = directory.join("form.pdf");
+    std::fs::write(&document, fixtures::filled_form()).expect("the fixture writes");
+    let document = document.to_string_lossy();
+    let out = directory.join("out.xps");
+    let out_named = out.to_string_lossy();
+    for arguments in [
+        vec!["--confined", &document],
+        vec!["--confined", "--dry-run", &out_named, &document],
+    ] {
+        let (status, report, errors) = run_program(&program, &arguments);
+        assert_eq!(status, 3, "{arguments:?}: {report}{errors}");
+        assert!(report.contains("nothing was printed: "), "{report}");
+        assert!(!report.contains("spooled: "), "{report}");
+        assert!(!out.exists(), "no package came, and none is written");
+    }
+    drop(std::fs::remove_dir_all(&folder));
 }

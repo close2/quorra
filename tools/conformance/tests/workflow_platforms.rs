@@ -260,7 +260,62 @@ fn the_workers_an_install_grants_are_those_the_windows_archive_ships() {
     );
 }
 
-/// The reader of the test above finds both false sentences it was written for, and passes the true
+/// Every archive for Windows that ships a worker says how a person grants it its container (3433-C08,
+/// ADR 10689): the one with `quorra-print` by that program's `--install`, and the window's, which has
+/// no such program, by the command `--install` runs, on each worker it copies in.
+#[test]
+fn each_windows_archive_that_ships_a_worker_says_how_to_grant_it() {
+    let ci = read(".github/workflows/ci.yml");
+    let rows = shipped(&ci);
+    let (_, programs) = rows
+        .iter()
+        .find(|(target, _)| target.contains("-windows-"))
+        .expect("a snapshot is made for Windows");
+    assert!(programs.contains("quorra-print"), "{programs:?}");
+    let windows = SYSTEMS
+        .iter()
+        .find(|system| system.name == "Windows")
+        .expect("one of the three");
+    let said = prose(&ci);
+    let sentence = confinement_sentence(&said, windows).expect("its README says what confines");
+    assert!(
+        sentence.contains("quorra-print.exe --install"),
+        "{sentence}"
+    );
+
+    // The SID as the crate that checks the grant names it.
+    let confined = read("crates/print-windows/src/confined/mod.rs");
+    let package = confined
+        .split_once("pub const ANY_PACKAGE: &str = \"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(sid, _)| sid)
+        .expect("the SID a worker is granted to");
+    let (_, job) = ci
+        .split_once("\n  snapshot-window:\n")
+        .expect("the window's archive has a job");
+    let (_, rest) = job
+        .split_once("for name in ")
+        .expect("it copies programs in by name");
+    let (copied, rest) = rest.split_once(';').expect("the list ends");
+    let workers: Vec<&str> = copied
+        .split_whitespace()
+        .filter(|name| name.ends_with("-worker.exe"))
+        .collect();
+    assert!(!workers.is_empty(), "the window ships no worker: {copied}");
+    let (_, readme) = rest.split_once("<<TXT\n").expect("it writes a README");
+    let (readme, _) = readme
+        .split_once("\n          TXT\n")
+        .expect("the README ends");
+    for worker in workers {
+        let command = format!("icacls {worker} /grant \"*{package}:(RX)\"");
+        assert!(
+            readme.lines().any(|line| line.trim() == command),
+            "the window's README does not say `{command}`: {readme}"
+        );
+    }
+}
+
+/// The reader of an archive's sentences finds both false ones it was written for, and passes the true
 /// ones beside them.
 #[test]
 fn the_reader_finds_a_denied_confinement_and_a_program_called_absent() {

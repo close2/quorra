@@ -304,8 +304,8 @@ unsafe fn run_dialog(
 /// The reader's choice under Print: the printer `DEVNAMES` names, the whole `DEVMODE`, the ranges
 /// where Pages was chosen, and the driver's resolutions under that `DEVMODE`.
 unsafe fn read_answer(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE]) -> Result<Choice, Error> {
-    let mut chosen = global_bytes(dialog.hDevMode);
-    crate::devmode::end_names(&mut chosen);
+    let chosen = crate::devmode::from_dialog(global_bytes(dialog.hDevMode))
+        .map_err(|error| refused("PrintDlgExW", error.to_string()))?;
     let names = global_bytes(dialog.hDevNames);
     let units: Vec<u16> = names
         .as_chunks::<2>()
@@ -316,13 +316,8 @@ unsafe fn read_answer(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE]) -> Result
     let printer = devnames_entry(&units, 1)
         .ok_or_else(|| refused("PrintDlgExW", "the DEVNAMES it returned names no printer"))?;
     let port = devnames_entry(&units, 2).unwrap_or_default();
-    if chosen.len() < size_of::<DEVMODEW>() {
-        return Err(refused(
-            "PrintDlgExW",
-            "the DEVMODE it returned is shorter than a DEVMODEW",
-        ));
-    }
-    // An aligned copy to read the record from, and to ask the driver's resolutions under.
+    // An aligned copy to read the record from, and to ask the driver's resolutions under: one whole
+    // `DEVMODE` is no shorter than a `DEVMODEW`.
     let mut aligned = aligned(u32::try_from(chosen.len()).unwrap_or(u32::MAX));
     std::ptr::copy_nonoverlapping(
         chosen.as_ptr(),
@@ -331,8 +326,6 @@ unsafe fn read_answer(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE]) -> Result
     );
     let record = aligned.as_ptr().cast::<DEVMODEW>();
     let fields = mirror(&*record);
-    let whole = devmode_bytes(&aligned).to_vec();
-    crate::devmode::whole(&whole).map_err(|error| refused("PrintDlgExW", error.to_string()))?;
     let picked = dialog.Flags.contains(PD_PAGENUMS).then(|| {
         let count = usize::try_from(dialog.nPageRanges)
             .unwrap_or(0)
@@ -346,7 +339,7 @@ unsafe fn read_answer(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE]) -> Result
     let listed = resolutions(&HSTRING::from(printer.as_str()), &port, record);
     Ok(Choice {
         printer,
-        devmode: whole,
+        devmode: chosen,
         fields,
         ranges: picked,
         resolutions: listed,

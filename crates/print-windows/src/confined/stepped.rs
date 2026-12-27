@@ -26,7 +26,7 @@ use serde_json::Value;
 use super::wire::{self, Frame};
 use super::{
     ANY_PACKAGE, APP_CONTAINER, Asked, Confined, ConfinedError, DOCUMENT_LIMIT, MEMORY_CEILING,
-    PACKAGE_LIMIT, Policy, ProcessorTime, Queued, Start, TokenAtStart, Turn, Win32kAtStart,
+    PACKAGE_LIMIT, Policy, ProcessorTime, Sent, Start, TokenAtStart, Turn, Win32kAtStart,
     container_may_run,
 };
 use crate::system::PrintSystem;
@@ -159,9 +159,19 @@ impl Stepped {
         &self.confinement
     }
 
-    /// The job the queue took, where the worker sent one.
-    pub(crate) fn queued(&self) -> Option<&Queued> {
-        self.policy.queued()
+    /// What the broker holds of the job.
+    pub(crate) fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// The job put to a queue, where the worker sent one.
+    pub(crate) fn sent(&self) -> Option<&Sent> {
+        self.policy.sent()
+    }
+
+    /// The worker's job waits for its question's answer, and nothing is sent before it has a yes.
+    pub(crate) fn wait_for_an_answer(&mut self) {
+        self.policy.wait_for_an_answer();
     }
 
     /// `step` sent, each call the worker puts while it takes it answered by `system` as far as

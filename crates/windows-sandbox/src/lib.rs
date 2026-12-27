@@ -52,8 +52,8 @@ pub use windows::{
     Ceilings, Job, Layers, NotStarted, SharedSection, SharedView, Started, allow_processor_time,
     container_may_run, enables_privilege, exit, exited, in_app_container,
     job_admits_no_other_process, job_memory_ceiling, job_processor_time, module_path,
-    opens_device_context, peak, process_id, processor_time, start, token_is_elevated,
-    token_is_restricted, win32k_refused,
+    opens_device_context, own_processor_time, peak, process_id, processor_time, start,
+    token_is_elevated, token_is_restricted, win32k_refused,
 };
 
 /// Starts `command`'s program, at a moment when it can inherit nothing of a worker's.

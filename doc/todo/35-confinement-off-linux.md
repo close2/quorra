@@ -72,10 +72,12 @@ capability (ADR 5159) and under a restricted token made one with the container's
 holds in a job object (5 GiB of committed memory per process, ended with
 the broker, ADR 5078, and a budget of processor time that grows with the pages, which no other
 worker has, ADR 10610) before it runs, with an environment and a directory of the system's own as
-every Windows worker has (ADR 10614); the worker reads the policy and its token back (ADR 5079)
+every Windows worker has, and `LOCALAPPDATA` beside them for the container (ADRs 10614, 10690); the
+worker reads the policy and its token back (ADR 5079)
 and every call into the print system is the broker's (ADR 5077), which holds the worker to what
 the person asked, step by step: the table and its rules are `confined/policy.rs`'s (ADR 10611). A job
-the queue took is reported as sent whatever becomes of the worker (ADR 10613). The report's line names each
+the queue took is reported as sent whatever becomes of the worker (ADR 10613), and what the print
+system answered is the result whatever a living worker reports (ADR 10687). The report's line names each
 layer that holds and each that does not. It is the default (ADR 5199): `--unconfined` reads in the
 process and says so; `--choose`'s dialog is the broker's, its answer carried into the worker
 (ADR 5238). The container runs only

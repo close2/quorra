@@ -179,7 +179,7 @@ fn job(
                 let lines = vec![
                     format!("document: {path}"),
                     format!("confinement: {confinement}"),
-                    format!("the document was not read: {why}"),
+                    why,
                 ];
                 let report = not_run(
                     path,

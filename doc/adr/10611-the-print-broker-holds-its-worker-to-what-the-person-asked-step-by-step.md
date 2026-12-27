@@ -1,5 +1,8 @@
 # 10611 — The print broker holds its worker to what the person asked, step by step
 
+> **Amended by ADR 10687**: what the print system answered is the job's result, over what the worker reports of it.
+> **Amended by ADR 10688**: a question that waits holds the job, one with a yes is not put again, and the name is held.
+
 Status: accepted, 2026-12-27. Amends ADRs 5238 and 5254. Context: review 3414, C04, C05 and C09. Code: `crates/print-windows/src/confined/policy.rs`. Tests:
 `confined/tests.rs`; `tests/the_job_in_a_worker.rs`.
 

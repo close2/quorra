@@ -12,6 +12,8 @@ use crate::dialog::{Answer, Choice, Request};
 use crate::system::{BandJob, PrintSystem};
 use print_job::capabilities::InputBin;
 
+use crate::job::{Status, not_spooled};
+use crate::wait::Ended;
 use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled};
 
 /// A print system whose dialog answers what `answer` makes and keeps the requests it was opened with; every
@@ -477,6 +479,7 @@ fn chosen() -> serde_json::Value {
 /// A job to a queue, with a person there and a budget of four bytes.
 fn asked(printer: Option<&str>) -> Asked {
     Asked {
+        name: "doc".to_owned(),
         printer: printer.map(str::to_owned),
         to_queue: true,
         person: true,
@@ -500,7 +503,7 @@ fn permitted(policy: &mut Policy, frame: &wire::Frame, system: &mut InstalledQue
 fn each_turn_permits_its_row_of_the_table_and_nothing_else() {
     // A row: the turn, those taken before it, and whether it reads, chooses, asks and sends.
     type Row = (&'static [Turn], Turn, [bool; 4]);
-    let rows: [Row; 13] = [
+    let rows: [Row; 15] = [
         (
             &[],
             Turn::Whole { dialog: false },
@@ -521,6 +524,17 @@ fn each_turn_permits_its_row_of_the_table_and_nothing_else() {
             &[Turn::Prepare, Turn::Answer(false)],
             Turn::Deliver,
             [false; 4],
+        ),
+        (
+            &[Turn::Prepare, Turn::Answer(true)],
+            Turn::Deliver,
+            [false, false, false, true],
+        ),
+        // The host put the question and has its yes, so the worker puts none (ADR 10688).
+        (
+            &[Turn::Prepare, Turn::Answer(true)],
+            Turn::Run,
+            [false, false, false, true],
         ),
     ];
     for (before, turn, row) in rows {
@@ -708,6 +722,150 @@ fn nothing_is_sent_after_a_no_and_the_question_is_put_once() {
     assert!(!permitted(&mut silent, &asking(), &mut system));
 }
 
+/// ADR 10688: a worker that said its question waits sends nothing before the question has a yes, from
+/// the host or from the person it is put to, whichever step it is asked to take.
+#[test]
+fn nothing_is_sent_while_the_question_the_worker_said_waits_has_no_yes() {
+    let job = sending("Office", &markup());
+    let waiting = || {
+        let mut policy = Policy::default();
+        policy.begin(Turn::Prepare, asked(None));
+        policy.wait_for_an_answer();
+        policy
+    };
+    let mut system = InstalledQueues::default();
+    for turn in [Turn::Deliver, Turn::Run] {
+        let mut policy = waiting();
+        policy.begin(turn, asked(None));
+        assert!(!permitted(&mut policy, &job, &mut system), "{turn:?}");
+        policy.begin(Turn::Answer(true), asked(None));
+        policy.begin(turn, asked(None));
+        assert!(permitted(&mut policy, &job, &mut system), "{turn:?}");
+    }
+    for says in [true, false] {
+        let mut system = InstalledQueues {
+            says,
+            ..InstalledQueues::default()
+        };
+        let mut policy = waiting();
+        policy.begin(Turn::Run, asked(None));
+        assert!(permitted(&mut policy, &asking(), &mut system));
+        assert_eq!(permitted(&mut policy, &job, &mut system), says);
+    }
+}
+
+/// What a worker reports of a job run whole: `status`, with the last fields and lines an honest one
+/// has with it.
+fn reported(status: i32, stopped: Option<&str>, lines: &[&str]) -> super::Finished {
+    super::Finished {
+        lines: lines.iter().map(|&line| line.to_owned()).collect(),
+        status,
+        report: json!({
+            "printer": "Office", "stopped": stopped,
+            "stage": if stopped.is_some() { "stopped" } else { "delivered" },
+        }),
+        package: None,
+    }
+}
+
+/// ADR 10687: a job run whole has the status its worker reports where that is what the print system
+/// answered, and no status of the worker's where it is not.
+#[test]
+fn a_report_is_taken_where_it_is_what_became_of_the_job() {
+    const SPOOLED: &str = "spooled: 1 pages as Package(OpenXps) to Office";
+    const UNOPENED: &str = "the document does not open";
+    let taken = |policy: &Policy, finished: &super::Finished| match policy.settled(finished) {
+        Ok(status) => Some(status),
+        Err(super::ConfinedError::Contradicted(_)) => None,
+        Err(other) => panic!("{other}"),
+    };
+    let unopened = reported(3, Some(UNOPENED), &[UNOPENED]);
+    let printed = reported(0, None, &[SPOOLED]);
+
+    // Nothing was sent.
+    let mut policy = Policy::whole(asked(None), false);
+    assert_eq!(taken(&policy, &unopened), Some(Status::Unopened));
+    assert_eq!(taken(&policy, &printed), None);
+    for status in [1, 10, 11, -1] {
+        let finished = reported(status, (status == 10).then_some("it waits"), &[]);
+        assert_eq!(taken(&policy, &finished), None, "{status}");
+    }
+
+    // The queue took it.
+    let send = sending("Office", &markup());
+    assert!(permitted(
+        &mut policy,
+        &send,
+        &mut InstalledQueues::default()
+    ));
+    assert_eq!(taken(&policy, &printed), Some(Status::Printed));
+    let warned = reported(1, None, &["a loss", SPOOLED]);
+    assert_eq!(taken(&policy, &warned), Some(Status::Warned));
+    assert_eq!(taken(&policy, &unopened), None);
+    assert_eq!(taken(&policy, &reported(0, None, &["a loss"])), None);
+    let mut elsewhere = printed.clone();
+    elsewhere.report["printer"] = json!("Backup");
+    assert_eq!(taken(&policy, &elsewhere), None);
+
+    // The queue took it and it failed there, or waits there; and the print system refused it.
+    let spooled = |waited| Spooled {
+        pages: 1,
+        target: crate::Transport::Package(crate::PackageTarget::OpenXps),
+        job: None,
+        waited: Some(waited),
+    };
+    let failed = "not printed: it was deleted";
+    let waits = "not yet printed: it is paused";
+    let refused = "not spooled: no";
+    for (answered, status, why) in [
+        (
+            Ok(spooled(Ended::Failed("it was deleted".to_owned()))),
+            Status::Unsent,
+            failed,
+        ),
+        (
+            Ok(spooled(Ended::StillQueued("it is paused".to_owned()))),
+            Status::StillQueued,
+            waits,
+        ),
+        (
+            Err(not_spooled(&Error::Brokered("no".to_owned()))),
+            Status::Unsent,
+            refused,
+        ),
+    ] {
+        let mut lines = vec![why];
+        if answered.is_ok() {
+            lines.insert(0, SPOOLED);
+        }
+        policy.sent = Some(super::Sent {
+            printer: "Office".to_owned(),
+            answered,
+        });
+        let honest = reported(status.code(), Some(why), &lines);
+        assert_eq!(taken(&policy, &honest), Some(status), "{why}");
+        assert_eq!(taken(&policy, &printed), None, "{why}");
+        assert_eq!(taken(&policy, &unopened), None, "{why}");
+    }
+
+    // The package to the caller: one comes with a job that did not stop, and with no other.
+    let caller = Asked {
+        to_queue: false,
+        ..asked(None)
+    };
+    let policy = Policy::whole(caller, false);
+    for (stopped, package) in [(None, true), (None, false), (Some(UNOPENED), true)] {
+        let mut finished = reported(if stopped.is_some() { 3 } else { 0 }, stopped, &[]);
+        finished.package = package.then(|| vec![1]);
+        let honest = package && stopped.is_none();
+        assert_eq!(
+            taken(&policy, &finished),
+            honest.then_some(Status::Printed),
+            "{stopped:?}, {package}"
+        );
+    }
+}
+
 /// Rules 4 and 5: one job, inside the budget it was prepared under, followed as long as was said,
 /// under the ticket the person's dialog wrote.
 #[test]
@@ -720,7 +878,10 @@ fn a_job_is_sent_once_within_its_budget_under_its_own_ticket() {
     larger.payload.push(5);
     let mut followed = sending("Office", &chosen());
     followed.header["wait_ms"] = json!(1000);
+    let mut renamed = sending("Office", &chosen());
+    renamed.header["name"] = json!("another");
     for refused in [
+        renamed,
         larger,
         followed,
         sending("Office", &markup()),
@@ -736,13 +897,13 @@ fn a_job_is_sent_once_within_its_budget_under_its_own_ticket() {
     };
     assert!(!permitted(&mut policy, &papers(1), &mut system));
     assert!(permitted(&mut policy, &papers(0), &mut system));
-    assert_eq!(policy.queued(), None);
+    assert_eq!(policy.sent(), None);
     let send = sending("Office", &chosen());
     assert!(permitted(&mut policy, &send, &mut system));
     assert!(!permitted(&mut policy, &send, &mut system));
     assert_eq!(system.spool_calls, 1);
     assert_eq!(
-        policy.queued().map(|queued| queued.printer.as_str()),
+        policy.sent().map(|sent| sent.printer.as_str()),
         Some("Office")
     );
 
@@ -841,7 +1002,7 @@ fn a_job_the_queue_took_is_known_whatever_becomes_of_the_worker() {
             !sent,
             "{error}"
         );
-        assert_eq!(policy.queued().is_some(), sent);
+        assert_eq!(policy.sent().is_some(), sent);
         assert_eq!(system.spool_calls, usize::from(sent));
         drop(std::fs::remove_file(&said));
     }

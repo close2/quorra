@@ -3,7 +3,8 @@
 //! The worker reads the document, so a document may have taken it over; the broker holds it to
 //! what the person asked for. What the broker holds is only what it knows itself: the settings the
 //! person or the host gave, what the dialog and the question answered, and what was sent. Nothing a
-//! worker says about its job's state is believed here.
+//! worker says about its job's state is believed here but one thing that only holds it closer: that
+//! its question waits.
 //!
 //! | turn | reads the queue | dialog | question | sends |
 //! |---|---|---|---|---|
@@ -21,24 +22,31 @@
 //!    no list, because the dialog may just have connected it.
 //! 2. **A dialog that was to open must have answered.** After a cancel, a failure, or no dialog at
 //!    all, nothing is sent.
-//! 3. **One question.** After a no, or a question that could not be put, nothing is sent.
-//! 4. **One job**, no larger than the budget it was prepared under, followed for as long as the
-//!    person said and no longer.
+//! 3. **One question.** After a no, or a question that could not be put, nothing is sent; nor is it
+//!    while a question the worker said waits has no yes. Once it is answered, by the person or by
+//!    the host for them, none is put again (ADR 10688).
+//! 4. **One job**, under the name it was given, no larger than the budget it was prepared under,
+//!    followed for as long as the person said and no longer.
 //! 5. **A chosen job goes under the dialog's own `DEVMODE`**, byte for byte.
+//!
+//! **What became of the job is the print system's to say** (ADR 10687): [`Sent`] keeps its answer,
+//! and a worker's report that states anything else is not taken ([`Policy::settled`]).
 
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::wire::{self, Frame};
-use super::{CALL_LIMIT, ConfinedError, answer, devmode_of, wait_of};
-use crate::job::{Status, Stop};
+use super::{CALL_LIMIT, ConfinedError, Finished, answer, devmode_of, wait_of};
+use crate::job::{Status, Stop, not_spooled};
 use crate::system::PrintSystem;
 use crate::{Spooled, dialog};
 
 /// What the person, or the host for them, asked of the job: the broker's own copy.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Asked {
+    /// The job's name, which the queue shows.
+    pub name: String,
     /// The queue named; the system's default where `None`.
     pub printer: Option<String>,
     /// Whether the job goes to a queue, rather than its package to the caller.
@@ -105,6 +113,20 @@ enum Dialog {
     Closed,
 }
 
+/// What became of the job's one question.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Question {
+    /// Nobody has put it, and the worker has not said that there is one.
+    #[default]
+    Unput,
+    /// The worker said that it waits.
+    Waits,
+    /// The person said yes, or the host for them.
+    Yes,
+    /// They said no, or it could not be put: nothing is sent, whatever is answered after it.
+    No,
+}
+
 /// What the job was prepared under, which a setting changed later does not move: the job here
 /// goes where it was prepared for as well.
 #[derive(Debug, Clone)]
@@ -114,42 +136,71 @@ struct Prepared {
     max_spool: u64,
 }
 
-/// A job the queue took, with what the print system answered.
+/// A job put to a queue, with what the print system answered: the one account of whether it printed
+/// that no document has touched.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Queued {
+pub struct Sent {
     /// The queue.
     pub printer: String,
-    /// What the print system answered.
-    pub spooled: Spooled,
+    /// What the queue took, or the stop its refusal is.
+    pub answered: Result<Spooled, Stop>,
 }
 
-impl Queued {
-    /// The report's lines for a job in the queue whose worker did not report: what was sent, and
-    /// what is not known because `why`. Nobody is to print it again for want of a report.
+impl Sent {
+    /// The report's lines for a job whose worker's own report is not taken: what was sent, and
+    /// what is not known because `why`. Nobody is to print it again for want of a report. Where the
+    /// job stopped, [`Self::stop`]'s sentence comes after them.
     #[must_use]
     pub fn lines(&self, why: &str) -> Vec<String> {
-        vec![
-            self.spooled.sentence(&self.printer),
-            format!(
-                "the job was sent, and its report is not whole: {why}; what the document lost, or \
-                 was printed past, is known only as far as it is said here. Printing it again \
-                 prints it twice"
-            ),
-        ]
+        const KNOWN: &str = "what the document lost, or was printed past, is known only as far as \
+                             it is said here";
+        match &self.answered {
+            Ok(spooled) => vec![
+                spooled.sentence(&self.printer),
+                format!(
+                    "the job was sent, and its report is not whole: {why}; {KNOWN}. Printing it \
+                     again prints it twice"
+                ),
+            ],
+            Err(_) => vec![format!(
+                "the job was put to {}, and its report is not whole: {why}; {KNOWN}",
+                self.printer
+            )],
+        }
     }
 
-    /// The stop the queue's own answer is, under a wait: the job failed there, or is still there.
+    /// What the queue took, where it took the job.
+    #[must_use]
+    pub fn spooled(&self) -> Option<&Spooled> {
+        self.answered.as_ref().ok()
+    }
+
+    /// The stop the print system's own answer is: the job refused, or, under a wait, failed in the
+    /// queue or still there.
     #[must_use]
     pub fn stop(&self) -> Option<Stop> {
-        self.spooled.stop()
+        match &self.answered {
+            Ok(spooled) => spooled.stop(),
+            Err(stop) => Some(stop.clone()),
+        }
     }
 
-    /// The status of a job in the queue whose worker did not report. It printed, and there is
-    /// something to read, which is what status 1 says; the queue's own failure or a ceiling that
-    /// passed is said as it always is.
+    /// The status of a job whose worker's own report is not taken. One that printed has something
+    /// to read, which is what status 1 says; the print system's own refusal, a failure in the queue
+    /// or a ceiling that passed is said as it always is.
     #[must_use]
     pub fn status(&self) -> Status {
         self.stop().map_or(Status::Warned, |stop| stop.status)
+    }
+
+    /// Whether a report's `lines` say what the print system answered, in the sentences an honest
+    /// worker says it in.
+    pub(crate) fn is_told_in(&self, lines: &[String]) -> bool {
+        self.spooled()
+            .map(|spooled| spooled.sentence(&self.printer))
+            .into_iter()
+            .chain(self.stop().map(|stop| stop.why))
+            .all(|told| lines.contains(&told))
     }
 }
 
@@ -162,10 +213,10 @@ pub struct Policy {
     prepared: Option<Prepared>,
     default_printer: Option<String>,
     installed: Option<Vec<String>>,
-    question_put: bool,
-    answered_no: bool,
-    sent: bool,
-    queued: Option<Queued>,
+    question: Question,
+    /// A job was put to the print system, whatever it answered.
+    put: bool,
+    pub(super) sent: Option<Sent>,
 }
 
 fn out_of_turn(what: impl Into<String>) -> ConfinedError {
@@ -202,7 +253,9 @@ impl Policy {
             }
             Turn::State => Permits::default(),
             Turn::Answer(yes) => {
-                self.answered_no |= !yes;
+                if self.question != Question::No {
+                    self.question = if yes { Question::Yes } else { Question::No };
+                }
                 Permits::default()
             }
             Turn::Choose => {
@@ -239,10 +292,74 @@ impl Policy {
         };
     }
 
-    /// The job the queue took, where one was sent.
+    /// The job put to a queue and what the print system answered, where one was.
     #[must_use]
-    pub fn queued(&self) -> Option<&Queued> {
-        self.queued.as_ref()
+    pub fn sent(&self) -> Option<&Sent> {
+        self.sent.as_ref()
+    }
+
+    /// The worker says its job's question waits: nothing is sent until it has a yes.
+    pub(crate) fn wait_for_an_answer(&mut self) {
+        if self.question == Question::Unput {
+            self.question = Question::Waits;
+        }
+    }
+
+    /// The status of a job run whole, where what the worker `finished` with says of the job what
+    /// the print system said here. What it adds, the losses and the notes, only it can know.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfinedError::Contradicted`] where it says that a job printed, failed or was not sent and
+    /// the broker knows otherwise, or where the caller was to be given a package and was not.
+    pub fn settled(&self, finished: &Finished) -> Result<Status, ConfinedError> {
+        let Some(status) = Status::from_code(finished.status) else {
+            return Err(ConfinedError::Contradicted(format!(
+                "status {} is none of RFC 0017's",
+                finished.status
+            )));
+        };
+        let printed = matches!(status, Status::Printed | Status::Warned);
+        let report = &finished.report;
+        let agrees = match &self.sent {
+            Some(sent) => {
+                sent.is_told_in(&finished.lines)
+                    && report["printer"] == sent.printer.as_str()
+                    && sent.stop().map_or(printed, |stop| status == stop.status)
+            }
+            None if self.asked.to_queue => !printed && status != Status::StillQueued,
+            // The caller's package is what it asked for, and there is one where nothing stopped.
+            None => status != Status::StillQueued && finished.package.is_some() == printed,
+        };
+        if agrees
+            && (report["stage"] == "delivered") == printed
+            && report["stopped"].is_null() == printed
+        {
+            return Ok(status);
+        }
+        let became = if printed && !self.asked.to_queue {
+            "no whole package came with it"
+        } else {
+            self.became()
+        };
+        Err(ConfinedError::Contradicted(format!(
+            "it states status {}, and {became}",
+            status.code()
+        )))
+    }
+
+    /// What became of the job at the print system, for a sentence.
+    pub(crate) fn became(&self) -> &'static str {
+        match &self.sent {
+            None if self.asked.to_queue => "no job was sent to a queue",
+            None => "the job is for no queue",
+            Some(Sent {
+                answered: Err(_), ..
+            }) => "the print system refused the job",
+            Some(Sent {
+                answered: Ok(_), ..
+            }) => "the queue took the job",
+        }
     }
 
     /// The settings the job is prepared under, taken the first time.
@@ -286,7 +403,7 @@ impl Policy {
             Dialog::Closed => Err(out_of_turn(format!(
                 "{call:?} after the dialog chose nothing"
             ))),
-            Dialog::Unasked | Dialog::Chosen { .. } if self.answered_no => {
+            Dialog::Unasked | Dialog::Chosen { .. } if self.question == Question::No => {
                 Err(out_of_turn(format!("{call:?} after the person said no")))
             }
             Dialog::Unasked | Dialog::Chosen { .. } => Ok(()),
@@ -454,27 +571,34 @@ impl Policy {
         frame: &Frame,
         system: &mut dyn PrintSystem,
     ) -> Result<(Value, Vec<u8>), ConfinedError> {
-        if !self.permits.question || self.question_put {
+        if !self.permits.question || !matches!(self.question, Question::Unput | Question::Waits) {
             return Err(out_of_turn("\"ask\" where no question is to be put"));
         }
         self.go_on("ask")?;
-        self.question_put = true;
+        self.question = Question::No;
         let answered = answer(frame, system)?;
-        self.answered_no |= answered.0["answer"] != Value::Bool(true);
+        if answered.0["answer"] == Value::Bool(true) {
+            self.question = Question::Yes;
+        }
         Ok(answered)
     }
 
-    /// The job, sent once, and the queue's answer remembered whatever becomes of the worker.
+    /// The job, sent once, and the print system's answer remembered whatever becomes of the worker.
     fn send(
         &mut self,
         call: &str,
         frame: &Frame,
         system: &mut dyn PrintSystem,
     ) -> Result<(Value, Vec<u8>), ConfinedError> {
-        if !self.permits.send || self.sent {
+        if !self.permits.send || self.put {
             return Err(out_of_turn(format!("{call:?} where nothing is to be sent")));
         }
         self.go_on(call)?;
+        if self.question == Question::Waits {
+            return Err(out_of_turn(format!(
+                "{call:?} while the job's question waits"
+            )));
+        }
         let max_spool = self
             .prepared
             .as_ref()
@@ -485,6 +609,13 @@ impl Policy {
             )));
         }
         let header = &frame.header;
+        let name = wire::text(header, "name")?;
+        if name != self.asked.name {
+            return Err(out_of_turn(format!(
+                "{call:?} under the name {name:?} instead of {:?}",
+                self.asked.name
+            )));
+        }
         let printer = wire::text(header, "printer")?;
         self.check_printer(printer, system)?;
         let devmode = devmode_of(header)?;
@@ -502,14 +633,16 @@ impl Policy {
                 "{call:?} with a wait nobody asked for"
             )));
         }
-        self.sent = true;
+        self.put = true;
         let answered = answer(frame, system)?;
-        if let Some(spooled) = answered.0.get("answer") {
-            self.queued = Some(Queued {
-                printer: printer.to_owned(),
-                spooled: wire::spooled_from(spooled)?,
-            });
-        }
+        self.sent = Some(Sent {
+            printer: printer.to_owned(),
+            // As the worker reads the same answer, so that both say it in the same words.
+            answered: match answered.0.get("error") {
+                Some(error) => Err(not_spooled(&wire::error_from(error)?)),
+                None => Ok(wire::spooled_from(&answered.0["answer"])?),
+            },
+        });
         Ok(answered)
     }
 }

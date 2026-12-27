@@ -1180,6 +1180,12 @@ jobs:
             $granted = $sddl -match ';;;(AC|S-1-15-2-1)\)'
             if ($granted -ne ($name -like '*-worker.exe')) { Fail "--install left $name granted: $granted" }
           }
+          # A second install finds every grant there and changes nothing (ADR 10689).
+          $again = (& "$bare/quorra-print.exe" --install) -join "`n"
+          $againStatus = $LASTEXITCODE
+          Write-Output $again
+          if ($againStatus -ne 0) { Fail "a second --install exited $againStatus" }
+          if ($again -match 'is granted read and execute') { Fail 'a second --install granted a worker again' }
           # Its start, stage by stage (ADR 5198), three times: the first meets a program the
           # system has not loaded before and is printed, not judged; the second and third are held,
           # by their median, to this runner's band in doc/checks/print-start.toml (ADRs 5223, 6190).
@@ -1795,8 +1801,14 @@ jobs:
           process; the window looks for both beside Quorra.App.exe and refuses those images rather
           than decoding them in its own process if the worker is missing. Windows starts that process
           in a job object that caps its memory, with win32k's system calls refused and a restricted
-          token, and in an AppContainer without files or the network where this folder grants ALL
-          APPLICATION PACKAGES read and execute.
+          token. An AppContainer closes files and the network to it as well, but only where ALL
+          APPLICATION PACKAGES may read and execute it, which a folder you unpacked into does not
+          grant. To grant it, open a terminal in this folder and run
+
+              icacls pdf-sandbox-worker.exe /grant "*S-1-15-2-1:(RX)"
+
+          once, and again after you unpack a newer snapshot over this one: a replaced file has lost
+          it. Until then the process runs without the AppContainer.
 
           What the window does and does not do yet is in the release's notes. LICENSE and NOTICE
           are the licences this program and the font programs inside it are distributed under,

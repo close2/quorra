@@ -237,6 +237,21 @@ fn a_page_goes_with_its_ticket_and_a_failed_job_is_taken_back() {
     );
 }
 
+/// The dialog's answer, read where only Windows runs it: the `DEVMODE` a person chose is the one
+/// `devmode::from_dialog` makes of the block, whose tests run on every system, and nothing beside it
+/// reads that block (3433-C06).
+#[test]
+fn the_dialogs_devmode_is_the_one_every_system_tests() {
+    let dialog = source("abi/dialog.rs");
+    let answer = body(&dialog, "read_answer");
+    assert!(
+        answer.contains("crate::devmode::from_dialog(global_bytes(dialog.hDevMode))"),
+        "{answer}"
+    );
+    assert_eq!(answer.matches("dialog.hDevMode").count(), 1, "{answer}");
+    assert!(answer.contains("devmode: chosen,"), "{answer}");
+}
+
 /// The library's other modules never name a document's reader, so no PDF byte can reach a
 /// function that may hold an `unsafe` operation: only the job module and the executable use
 /// `viewer-core` and `pdf-model` (ADR 4585).

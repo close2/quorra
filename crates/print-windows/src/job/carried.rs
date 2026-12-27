@@ -18,12 +18,12 @@ use super::{
     Stage, Status, Stop, Tray, TrayAsked, Treatment, pages_per_sheet, paper_named, scaling_named,
     tray_named,
 };
-use crate::confined::Start;
 use crate::confined::wire::{
     WireError, bins_from, bins_to, number, shape, spooled_from, spooled_to, text, texts,
 };
+use crate::confined::{ConfinedError, Sent, Start};
 use crate::system::PrintSystem;
-use crate::{Duplex, Paper};
+use crate::{Duplex, Paper, Spooled};
 use pdf_model::restriction::Operation;
 use print_job::job::Level;
 
@@ -53,6 +53,17 @@ impl Step {
             Self::Answer(_) => "answer",
             Self::Deliver => "deliver",
             Self::Run => "run",
+        }
+    }
+
+    /// Whether a job at `stage` takes this step: the stages each step's own first line names.
+    pub(crate) fn follows(self, stage: Stage) -> bool {
+        match self {
+            Self::State | Self::Choose => stage == Stage::Opened,
+            Self::Prepare => matches!(stage, Stage::Opened | Stage::Chosen),
+            Self::Answer(_) => stage == Stage::Asking,
+            Self::Deliver => stage == Stage::Ready,
+            Self::Run => !matches!(stage, Stage::Delivered | Stage::Stopped),
         }
     }
 }
@@ -143,83 +154,193 @@ pub(crate) fn take_step(
     Ok((state, payload))
 }
 
+/// The state a step left, as the worker states it.
+struct State {
+    stage: Stage,
+    status: Status,
+    lines: Vec<String>,
+    restrictions: Vec<Restriction>,
+    losses: Vec<Loss>,
+    question: Option<Question>,
+    stop: Option<Stop>,
+    spooled: Option<Spooled>,
+}
+
+impl State {
+    fn from_json(state: &Value) -> Result<Self, WireError> {
+        Ok(Self {
+            stage: stage_from(&state["stage"])?,
+            status: status_from(&state["status"])?,
+            lines: texts(&state["lines"], "the report's lines")?,
+            restrictions: list(&state["restrictions"], "the restrictions", restriction_from)?,
+            losses: list(&state["losses"], "the losses", loss_from)?,
+            question: match &state["question"] {
+                Value::Null => None,
+                question => Some(Question {
+                    restrictions: texts(&question["restrictions"], "the question's restrictions")?,
+                    losses: list(&question["losses"], "the question's losses", loss_from)?,
+                }),
+            },
+            stop: match &state["stop"] {
+                Value::Null => None,
+                made => Some(stop_from(made)?),
+            },
+            spooled: match &state["spooled"] {
+                Value::Null => None,
+                spooled => Some(spooled_from(spooled)?),
+            },
+        })
+    }
+
+    /// Whether this is a state the job's own code leaves after `step` answered `outcome`: a step
+    /// that went on reached its stage, one that did not stopped the job, and a job that goes on has
+    /// neither a stop nor a stop's status. `package` is whether the job's package has crossed.
+    fn is_one_a_step_leaves(
+        &self,
+        step: Step,
+        outcome: &Result<Outcome, Stop>,
+        package: bool,
+    ) -> bool {
+        let or_stopped = |stage| {
+            if self.stop.is_some() {
+                Stage::Stopped
+            } else {
+                stage
+            }
+        };
+        let reached = match (outcome, step) {
+            (Err(_), _) | (Ok(Outcome::Done), Step::Answer(false)) => Stage::Stopped,
+            (Ok(Outcome::Prepared(Prepared::Ready)), _)
+            | (Ok(Outcome::Done), Step::Answer(true)) => Stage::Ready,
+            (Ok(Outcome::Prepared(Prepared::Asking)), _) => Stage::Asking,
+            (Ok(Outcome::Delivered(_)), _) => Stage::Delivered,
+            // `run` answers its status alone, and a document that does not open is the first state's.
+            (Ok(Outcome::Ran(_)), _) => or_stopped(Stage::Delivered),
+            (Ok(Outcome::Done), Step::Choose) => Stage::Chosen,
+            (Ok(Outcome::Done), _) => or_stopped(Stage::Opened),
+        };
+        let goes_on = matches!(self.status, Status::Printed | Status::Warned);
+        let stands = match &self.stop {
+            None => goes_on && self.stage != Stage::Stopped,
+            Some(made) => !goes_on && self.stage == Stage::Stopped && made.status == self.status,
+        };
+        let answered = match outcome {
+            Err(made) => self.stop.as_ref() == Some(made),
+            Ok(Outcome::Ran(status)) => *status == self.status,
+            Ok(Outcome::Delivered(Delivered::Package)) => self.spooled.is_none(),
+            Ok(Outcome::Delivered(Delivered::Spooled(spooled))) => {
+                self.spooled.as_ref() == Some(spooled)
+            }
+            Ok(Outcome::Done | Outcome::Prepared(_)) => true,
+        };
+        let holds = match self.stage {
+            Stage::Asking => package && self.question.is_some(),
+            Stage::Ready | Stage::Delivered => package,
+            Stage::Opened | Stage::Chosen | Stage::Stopped => true,
+        };
+        self.stage == reached && stands && answered && holds
+    }
+
+    /// Whether this says of the job what the print system answered, where it was `sent`; and, where
+    /// it was not, that nothing was, a package handed to the caller being the one way a job is
+    /// delivered without a queue.
+    fn says_what_became_of_it(&self, sent: Option<&Sent>, to_queue: bool) -> bool {
+        match sent {
+            None => {
+                self.spooled.is_none()
+                    && self.status != Status::StillQueued
+                    && !(to_queue && self.stage == Stage::Delivered)
+            }
+            Some(sent) => {
+                sent.is_told_in(&self.lines)
+                    && match sent.stop() {
+                        None => {
+                            self.stage == Stage::Delivered
+                                && self.spooled.as_ref() == sent.spooled()
+                        }
+                        Some(stop) => self.stop.as_ref() == Some(&stop) && self.spooled.is_none(),
+                    }
+            }
+        }
+    }
+}
+
 /// The broker's half: the state a step left, taken into `job`'s readers, and what the step
-/// answered.
+/// answered — where it is a state the step can leave and says of the job what the print system said
+/// (ADR 10687). Where it is not, `job` is untouched.
 ///
 /// # Errors
 ///
-/// [`WireError::Shape`] where the frame is not a state, or its outcome is not the step's.
+/// [`ConfinedError::Wire`] where the frame is not a state, or its outcome is not the step's;
+/// [`ConfinedError::Contradicted`] where it is not what became of the job.
 pub(crate) fn take_state(
     job: &mut PrintJob,
     step: Step,
     state: &Value,
     payload: Vec<u8>,
-) -> Result<Result<Outcome, Stop>, WireError> {
-    let reached = stage_from(&state["stage"])?;
-    let status = status_from(&state["status"])?;
-    let lines = texts(&state["lines"], "the report's lines")?;
-    let restrictions = list(&state["restrictions"], "the restrictions", restriction_from)?;
-    let losses = list(&state["losses"], "the losses", loss_from)?;
-    let question = match &state["question"] {
-        Value::Null => None,
-        question => Some(Question {
-            restrictions: texts(&question["restrictions"], "the question's restrictions")?,
-            losses: list(&question["losses"], "the question's losses", loss_from)?,
-        }),
+) -> Result<Result<Outcome, Stop>, ConfinedError> {
+    let Some(carried) = job.carried.as_mut() else {
+        return Err(shape("a state of a job with no worker").into());
     };
-    let stopped = match &state["stop"] {
-        Value::Null => None,
-        made => Some(stop_from(made)?),
-    };
-    let spooled = match &state["spooled"] {
-        Value::Null => None,
-        spooled => Some(spooled_from(spooled)?),
-    };
+    let left = State::from_json(state)?;
     let package = match &state["package"] {
         Value::Bool(true) => Some(payload),
         Value::Bool(false) => None,
-        Value::String(word) if word == "kept" => job
-            .carried
-            .as_mut()
-            .and_then(|carried| carried.package.take()),
-        _ => return Err(shape("the package")),
+        Value::String(word) if word == "kept" => carried.package.take(),
+        _ => return Err(shape("the package").into()),
     };
-    let result = &state["result"];
-    let outcome = if let Some(stop) = result.get("stop") {
-        Err(stop_from(stop)?)
-    } else {
-        let ok = result.get("ok").ok_or_else(|| shape("the step's result"))?;
-        Ok(match (step, ok) {
-            (Step::State | Step::Choose | Step::Answer(_), Value::Null) => Outcome::Done,
-            (Step::Prepare, Value::String(word)) if word == "ready" => {
-                Outcome::Prepared(Prepared::Ready)
-            }
-            (Step::Prepare, Value::String(word)) if word == "asking" => {
-                Outcome::Prepared(Prepared::Asking)
-            }
-            (Step::Deliver, Value::String(word)) if word == "package" => {
-                Outcome::Delivered(Delivered::Package)
-            }
-            (Step::Deliver, ok) if ok.get("spooled").is_some() => {
-                Outcome::Delivered(Delivered::Spooled(spooled_from(&ok["spooled"])?))
-            }
-            (Step::Run, ok) => Outcome::Ran(status_from(ok)?),
-            _ => return Err(shape("the step's result")),
-        })
-    };
-    job.stage = reached;
-    job.record.status = status;
-    job.record.lines = lines;
-    job.record.restrictions = restrictions;
-    job.record.losses = losses;
-    job.question = question;
-    job.stop = stopped;
-    job.spooled = spooled;
-    if let Some(carried) = job.carried.as_mut() {
-        carried.package = package;
-        carried.report = state["report"].clone();
+    let outcome = outcome_from(step, &state["result"])?;
+    let to_queue = job.settings.output == Output::Queue;
+    if !left.is_one_a_step_leaves(step, &outcome, package.is_some())
+        || !left.says_what_became_of_it(carried.worker.sent(), to_queue)
+    {
+        return Err(ConfinedError::Contradicted(format!(
+            "after the step {:?} it states status {} and the stage {:?}, and {}",
+            step.word(),
+            left.status.code(),
+            left.stage,
+            carried.worker.policy().became()
+        )));
     }
+    if left.stage == Stage::Asking {
+        carried.worker.wait_for_an_answer();
+    }
+    carried.package = package;
+    carried.report = state["report"].clone();
+    job.stage = left.stage;
+    job.record.status = left.status;
+    job.record.lines = left.lines;
+    job.record.restrictions = left.restrictions;
+    job.record.losses = left.losses;
+    job.question = left.question;
+    job.stop = left.stop;
+    job.spooled = left.spooled;
     Ok(outcome)
+}
+
+/// What `step` answered, from the state's `result`.
+fn outcome_from(step: Step, result: &Value) -> Result<Result<Outcome, Stop>, WireError> {
+    if let Some(stop) = result.get("stop") {
+        return Ok(Err(stop_from(stop)?));
+    }
+    let ok = result.get("ok").ok_or_else(|| shape("the step's result"))?;
+    Ok(Ok(match (step, ok) {
+        (Step::State | Step::Choose | Step::Answer(_), Value::Null) => Outcome::Done,
+        (Step::Prepare, Value::String(word)) if word == "ready" => {
+            Outcome::Prepared(Prepared::Ready)
+        }
+        (Step::Prepare, Value::String(word)) if word == "asking" => {
+            Outcome::Prepared(Prepared::Asking)
+        }
+        (Step::Deliver, Value::String(word)) if word == "package" => {
+            Outcome::Delivered(Delivered::Package)
+        }
+        (Step::Deliver, ok) if ok.get("spooled").is_some() => {
+            Outcome::Delivered(Delivered::Spooled(spooled_from(&ok["spooled"])?))
+        }
+        (Step::Run, ok) => Outcome::Ran(status_from(ok)?),
+        _ => return Err(shape("the step's result")),
+    }))
 }
 
 fn list<T>(

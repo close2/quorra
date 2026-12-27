@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 
 use crate::system::{BandJob, PrintSystem};
 use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog};
-pub use policy::{Asked, Policy, Queued, Turn};
+pub use policy::{Asked, Policy, Sent, Turn};
 pub use time::ProcessorTime;
 use wire::{Frame, WireError};
 
@@ -422,6 +422,10 @@ pub enum ConfinedError {
         /// The last line it wrote to its standard error, after a colon, where it wrote one.
         said: String,
     },
+    /// The worker's report is not what the print system answered, so nothing in it is taken (ADR
+    /// 10687).
+    #[error("the worker's report is not what became of the job: {0}")]
+    Contradicted(String),
 }
 
 /// What the broker sends to start the job: the document's path as the report names it, the
@@ -727,7 +731,8 @@ impl Confined {
         self.serve_with(start, document, system, &mut Policy::default())
     }
 
-    /// Runs `start` and `document`, enforcing `policy` on every call the worker makes.
+    /// Runs `start` and `document`, enforcing `policy` on every call the worker makes. What it
+    /// answers is the worker's word alone: [`Policy::settled`] says whether it is taken.
     ///
     /// # Errors
     ///
