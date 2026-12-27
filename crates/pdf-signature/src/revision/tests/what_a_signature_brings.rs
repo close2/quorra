@@ -466,3 +466,82 @@ fn one_signature_with_two_seals_is_named_as_that() {
     is_refused(&above);
     assert_eq!(of_kind(&above, Kind::SignatureAtTwoPlaces), []);
 }
+
+/// **The form's flags describe signatures and apply none.** ISO 32000-2 Table 257 permits "filling in
+/// forms, instantiating page templates, and signing; other changes shall invalidate the signature". An
+/// update that writes Table 225's flags and signs nothing is none of the three, though what the flags
+/// say was so already: the document has a signature field, and a signature a full save would break.
+#[test]
+fn flags_that_no_signature_accounts_for_are_named_and_are_no_signing() {
+    let named = |comparison: &Comparison, wanted: Kind| -> Vec<u32> {
+        comparison
+            .kinds()
+            .iter()
+            .filter(|(kind, _)| *kind == wanted)
+            .flat_map(|(_, objects)| objects.named.iter().copied())
+            .collect()
+    };
+    let form = |more: &str| format!("<< /Fields [5 0 R 7 0 R] {more} >>");
+    let [catalog, page] = listing("", "7 0 R");
+    let apart = catalog.replace("<< /Fields [5 0 R ] /SigFlags 3 >>", "6 0 R");
+    assert_ne!(apart, catalog);
+    let update = |was: &str, now: &str, others: &[(u32, &str)]| {
+        let now = form(now);
+        let mut objects = vec![(6, now.as_str())];
+        objects.extend_from_slice(others);
+        let signed = signed_with_page(&apart, &page, &[&form(was), &merged("")]);
+        after(signed, &objects)
+    };
+    let field = merged(SIGNS);
+    let signs = [
+        (7, field.as_str()),
+        (8, SECOND_VALUE),
+        (9, SEAL),
+        (10, DRAWN),
+    ];
+    for (was, now) in [
+        ("", "/SigFlags 3"),
+        ("", "/SigFlags 1"),
+        ("/SigFlags 1", "/SigFlags 3"),
+        ("/SigFlags 3", "/SigFlags 1"),
+        ("/SigFlags 3", ""),
+        ("/SigFlags 3", "/SigFlags 7"),
+    ] {
+        let alone = update(was, now, &[]);
+        is_refused(&alone);
+        assert_eq!(named(&alone, Kind::SignatureFlags), [6], "{was} to {now}");
+        assert_eq!(named(&alone, Kind::Signing), [], "{was} to {now}");
+    }
+    // The same in the catalog, where the form is written there.
+    let inline = catalog.replace(" /SigFlags 3", "");
+    let direct = after(
+        signed_with_page(&inline, &page, &[]),
+        &[(1, catalog.as_str())],
+    );
+    is_refused(&direct);
+    assert_eq!(named(&direct, Kind::SignatureFlags), [1]);
+    // A signature accounts for flags gained, and for none lost.
+    let signed = update("", "/SigFlags 3", &signs);
+    is_signing(&signed);
+    assert_eq!(named(&signed, Kind::SignatureFlags), []);
+    let lost = update("/SigFlags 3", "/SigFlags 1", &signs);
+    is_refused(&lost);
+    assert_eq!(named(&lost, Kind::SignatureFlags), [6]);
+    // The name covers the flags and nothing that is written beside them.
+    for beside in [
+        "/NeedAppearances true",
+        "/DA (/Helv 0 Tf 1 g)",
+        "/Q 2",
+        "/XFA 11 0 R",
+        "/Paid (yes)",
+    ] {
+        let more = update("", &format!("/SigFlags 3 {beside}"), &[(11, DRAWN)]);
+        is_refused(&more);
+        assert_eq!(named(&more, Kind::SignatureFlags), [], "{beside}");
+    }
+    // Nor does it take in an object the flags name.
+    let by_number = update("", "/SigFlags 11 0 R", &[(11, DRAWN)]);
+    is_refused(&by_number);
+    assert_eq!(named(&by_number, Kind::SignatureFlags), [6]);
+    assert_eq!(named(&by_number, Kind::Unclassified), [11]);
+}

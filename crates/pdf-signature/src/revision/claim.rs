@@ -243,6 +243,7 @@ pub(super) fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec
         Kind::Unclassified
             | Kind::Unplaceable
             | Kind::SignatureAtTwoPlaces
+            | Kind::SignatureFlags
             | Kind::CatalogReplaced
             | Kind::RestatedUnchanged
             | Kind::OutsideTheDocument

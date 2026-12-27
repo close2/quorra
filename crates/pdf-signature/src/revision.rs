@@ -513,6 +513,13 @@ pub enum Kind {
     /// seals of one signature are no signature applied, whether one field has both or each has a
     /// field, and no level lists what they are (ADR 10596).
     SignatureAtTwoPlaces,
+    /// The form, or the catalog that holds it, whose `/SigFlags` changed and nothing else, where no
+    /// signature applied accounts for it.
+    ///
+    /// Table 225's bits say that the document has signature fields and warn of a save that would
+    /// break its signatures. Writing them applies no signature and is no other operation of Table
+    /// 257's either, so no level lists it (ADRs 10437 and 10597).
+    SignatureFlags,
     /// None of the above. A change, named, and ranked as permitted by no level.
     Unclassified,
 }
@@ -4164,6 +4171,8 @@ fn drawn_with(current: &Document, roots: &BTreeSet<u32>, added: &BTreeSet<u32>) 
 /// A catalog may name another metadata stream beside any of these where that one only dates the
 /// document ([`Dates`]), and declare a developer extension where the update that declared it adds
 /// validation material ([`declared::with_material`]).
+/// A form that changed its flags alone, with no signature to account for it, is named as that and
+/// permitted by no level ([`Kind::SignatureFlags`]).
 /// Anything else stays [`Kind::Unclassified`] (ADRs 3938, 9702, 9962, 10342, 10343 and 10357).
 fn extend_containers(evidence: &Evidence<'_>, claims: &mut Claims) -> Containers {
     let mut found = Containers::default();
@@ -4176,6 +4185,16 @@ fn extend_containers(evidence: &Evidence<'_>, claims: &mut Claims) -> Containers
             _ => None,
         };
         let registered = holder.and_then(|holder| registered(evidence, holder));
+        if let Some(registered) = &registered
+            && registered.is_the_flags_alone()
+            && !registered.accounts_for_the_flags(evidence, claims)
+        {
+            raised.push((
+                number,
+                Claim::refused(Kind::SignatureFlags, Exercise::Unrecognised),
+            ));
+            continue;
+        }
         if let Some(registered) = registered
             && let Some(mut kind) = registered.kind(evidence, claims)
         {
@@ -4429,7 +4448,41 @@ fn gains_a_signatures_flags(was: (&Document, &Dictionary), now: (&Document, &Dic
         .is_some_and(|(was, now)| was & now == was && (was ^ now) & !OF_A_SIGNATURE == 0)
 }
 
+/// Whether an update applied a signature, as the form's `/Fields` or a page's `/Annots` hold one.
+fn signs(claims: &Claims) -> bool {
+    claims
+        .objects()
+        .any(|(_, claim)| claim.kind == Kind::Signing && claim.stands == Stands::InAList)
+}
+
 impl Registered {
+    /// Whether the form's `/SigFlags` moved and nothing else did.
+    fn is_the_flags_alone(&self) -> bool {
+        let Self {
+            annotations,
+            fields,
+            store,
+            flags,
+            dated,
+            declares,
+        } = self;
+        flags.is_some()
+            && [annotations, fields]
+                .iter()
+                .all(|members| members.gained.is_empty() && members.lost.is_empty())
+            && !store
+            && dated.is_none()
+            && !declares
+    }
+
+    /// Whether the form's `/SigFlags` stand, or moved as they do with a signature or a time-stamp in a
+    /// field: the flags describe the signature fields (Table 225).
+    fn accounts_for_the_flags(&self, evidence: &Evidence<'_>, claims: &Claims) -> bool {
+        self.flags.is_none_or(|only_gained| {
+            only_gained && (signs(claims) || !evidence.timestamps.fields.is_empty())
+        })
+    }
+
     /// The operation that covers all of it: [`Kind::ValidationMaterial`] where every member gained
     /// is a timestamp's field, [`Kind::Signing`] where each of the others signs, and
     /// [`Kind::Annotation`] where each of the rest, gained or lost, is an annotation.
@@ -4437,18 +4490,12 @@ impl Registered {
         if !self.fields.lost.is_empty() {
             return None;
         }
-        // The flags describe the signature fields, and move with a signature or a timestamp.
-        let signs = claims
-            .objects()
-            .any(|(_, claim)| claim.kind == Kind::Signing && claim.stands == Stands::InAList);
-        if let Some(only_gained) = self.flags
-            && !(only_gained && (signs || !evidence.timestamps.fields.is_empty()))
-        {
+        if !self.accounts_for_the_flags(evidence, claims) {
             return None;
         }
         let gains = || self.annotations.gained.iter().chain(&self.fields.gained);
         if gains().next().is_none() && self.annotations.lost.is_empty() {
-            return if self.flags.is_some() && signs && !self.store {
+            return if self.flags.is_some() && signs(claims) && !self.store {
                 Some(Kind::Signing)
             } else if self.dated.is_some() {
                 Some(Kind::ModificationDate)
@@ -4852,6 +4899,7 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             | Kind::SignatureUndone
             | Kind::UnsignedSignatureField
             | Kind::SignatureAtTwoPlaces
+            | Kind::SignatureFlags
             | Kind::Unclassified => Verdict::NotPermitted,
             _ => Verdict::Unrankable,
         },
@@ -4874,6 +4922,7 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             Kind::SignatureUndone
             | Kind::UnsignedSignatureField
             | Kind::SignatureAtTwoPlaces
+            | Kind::SignatureFlags
             | Kind::Unclassified => Verdict::NotPermitted,
             _ => Verdict::Unrankable,
         },
