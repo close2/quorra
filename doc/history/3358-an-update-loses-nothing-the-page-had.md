@@ -14,3 +14,8 @@
 - **Found beside it.** A structure element whose `/K` names an array object kept the element of a deleted annotation or page. A merge of a page named
   through a chain made an empty page.
 - **`3329-C07`, `3332-C05`** were mended already, and a test holds them.
+
+**Gates.** Run by train Y's clerk on the train's merged tree, not by the round. `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings`, the Windows lint and
+`rustdoc -D warnings`: exit 0 after the clerk's mend. The card-free workspace tests: 15530 run, one census of asked page trees red and mended; the crates the mend
+touched, run again: 7369 passed. The device workspace tests: 17125 passed. `gates --train`: the merge, split, pages, optimize and writer corpora green,
+`raster_golden` green; the two whole script corpus walks are due and were not run.

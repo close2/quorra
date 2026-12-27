@@ -12,3 +12,8 @@
 - **C03.** A page read in part is written with what was read, also where its `/Annots` is an object of its own.
 - **The class.** Every save looks for each mark in the objects it is about to write, and hands over nothing where one is missing. Reading the
   written bytes back was refuted. A test does it instead, for every act on every kind of page of eight kinds of file.
+
+**Gates.** Run by train Y's clerk on the train's merged tree, not by the round. `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings`, the Windows lint and
+`rustdoc -D warnings`: exit 0 after the clerk's mend. The card-free workspace tests: 15530 run, one census of asked page trees red and mended; the crates the mend
+touched, run again: 7369 passed. The device workspace tests: 17125 passed. `gates --train`: `save_round_trip` red on two floors one below their
+population and green once they were raised to 958 and 956; the writer, merge, split, pages and optimize corpora green.

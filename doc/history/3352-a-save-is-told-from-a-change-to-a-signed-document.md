@@ -18,3 +18,10 @@ certificate's issuer signed, where its key is known.
 Files: `crates/pdf-signature/src/revision.rs`, `revision/dates.rs`, `revision/packet.rs`, `revision/declared.rs`,
 `revision/reach.rs`, `revocation.rs`, `verdict/applicability.rs`, `policy_rules/canonical_xml.rs`,
 `crates/viewer-core/src/notes.rs`, and their tests.
+
+**Gates.** Run by train Y's clerk on the train's merged tree, not by the round. `cargo fmt --all --check`, `clippy --workspace --all-targets -D warnings`, the Windows lint and
+`rustdoc -D warnings`: exit 0 after the clerk's mend. The card-free workspace tests: 15530 run, one census of asked page trees red and mended; the crates the mend
+touched, run again: 7369 passed. The device workspace tests: 17125 passed. `pdf-signature`'s `signatures` tests: passed. The signed census over
+1317 files, against `2c46512b3`: 18 signatures move from unranked to permitted at every level, one more at levels 2 and 3, and six from
+refused to permitted at level 2 or 3, all by this round, as it said they would. With round 3363's highs two more move from unranked to refused at levels 2 and 3, and five signatures in three files (`pdf.js-8927-0.pdf`, `DSS-2191-10.pdf`, `sumatrapdf-854-0.pdf`) move from permitted to
+refused at levels 2 and 3: a signature's value or appearance that the field also names by `/DV` or `/DR`.
