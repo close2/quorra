@@ -13,6 +13,7 @@ use pdf_render::Transform;
 use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::located::Category;
+use super::painting::named_operator;
 use super::{Operand, Walk, overlaps, pattern_name};
 
 /// A pattern in force as a colour.
@@ -56,11 +57,46 @@ pub(super) fn space_asked(keyword: &[u8], operands: &[(Operand, usize)]) -> Opti
 }
 
 impl Walk<'_> {
-    /// What `scn` or `SCN` selects with `operands`, or `None` where they name no pattern.
-    pub(super) fn select_pattern(&self, operands: &[(Operand, usize)]) -> Option<Selected> {
+    /// `scn` or `SCN`, the `keyword` at `at`, selects the pattern `operands` name, or none.
+    pub(super) fn select_pattern(
+        &mut self,
+        (keyword, at): (&[u8], usize),
+        operands: &[(Operand, usize)],
+    ) {
+        if keyword == b"SCN" {
+            self.graphics.stroke_pattern = self.selected("SCN", at, operands);
+        } else {
+            self.graphics.fill_pattern = self.selected("scn", at, operands);
+        }
+    }
+
+    /// What the operator `keyword` at `at` selects with `operands`. Where this stream draws a copy
+    /// of the pattern, the operator is written back with the copy's name.
+    fn selected(
+        &mut self,
+        keyword: &str,
+        at: usize,
+        operands: &[(Operand, usize)],
+    ) -> Option<Selected> {
         let name = pattern_name(operands)?;
+        let entry = self.named_entry("Pattern", &name);
+        let start = operands
+            .iter()
+            .rev()
+            .find_map(|(operand, start)| matches!(operand, Operand::Name(_)).then_some(*start));
+        if let Some(entry) = &entry
+            && let Some(start) = start
+            && let Some(copy) = self.pattern_copy(&name, entry)
+        {
+            if keyword == "SCN" {
+                self.graphics.rename_stroke_pattern(&copy);
+            }
+            let end = at.saturating_add(keyword.len());
+            self.edits
+                .push((start, end, named_operator(&copy, keyword)));
+        }
         Some(Selected {
-            entry: self.named_entry("Pattern", &name),
+            entry,
             name,
             base: self.stream_base,
             scope: self.scope,

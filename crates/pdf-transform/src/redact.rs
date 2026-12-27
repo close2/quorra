@@ -113,15 +113,17 @@
 //! stroke's own colour, alpha and overprint — stated by a graphics state dictionary the stream's
 //! resources gain where the fill's differ.
 //!
-//! # Located shading data, a hairline and a form met twice (ADR 1363)
+//! # Located shading data, a hairline and an object drawn twice (ADRs 1363, 10450)
 //!
 //! A shading's data located in the region alone — a mesh's vertices and corners, a radial
 //! shading's inner circles, a function-based shading's samples — are destroyed where they are
 //! stated, and the shading is written afresh for the page (`located`, `mesh`); an axial
 //! shading's values lie on lines that leave any region, so it is cut by its clip alone. A stroke
 //! of width 0 is cut along its path rather than as an outline, since §8.4.3.2 states its width in
-//! device pixels. A form drawn more than once that the region meets differently is given a copy
-//! per edit it is asked for, each named where it is drawn (`forms`).
+//! device pixels. An image, a form or a shading drawn more than once is cut at each placement for
+//! what the region covers there: a copy per edit asked for, each named where it is drawn, and the
+//! producer's object kept only for a placement the region missed (`placements`). A page is walked
+//! until those copies are settled.
 //!
 //! # What is refused, never cut wrong (trap 5)
 //!
@@ -134,7 +136,8 @@
 //!   are measured rather than declared;
 //! - a **composite font** whose `CMap` does not resolve;
 //! - **text shown in a clipping mode** (§9.3.6, `Tr` 4 to 7) that meets the region, since its
-//!   removal changes the clipping path its `ET` sets (ADR 9424);
+//!   removal changes the clipping path its `ET` sets (ADR 9424) — in any font but a Type 3 one,
+//!   whose text adds nothing to it (ADR 10453);
 //! - a **calculator function** (§7.10.5) of two inputs under a region whose `/Range` states no
 //!   constant, whose program is not one procedure, or whose guard would pass the reader's budget
 //!   (ADR 7358), a one-input one whose `/Domain` or `/Range` states no stitching over it or whose
@@ -156,7 +159,10 @@
 //!   `paths::Cut::margin_holds` to prove the cut edge cannot round into the region;
 //! - a **form `XObject`** (§8.10) whose content does not decode, one that draws itself, one the
 //!   page's resources name directly rather than by reference, so no object can be replaced, and
-//!   a page asking for more copies of its forms than `forms::MAX_COPIES`.
+//!   a page asking for more copies of its forms, its images or its shadings than
+//!   `forms::MAX_COPIES`, or not settled in `placements::MAX_WALKS` walks;
+//! - a **tiling pattern's cell** (§8.7.3.1) that would have to name a copy, since no cell's stream
+//!   is rewritten.
 //!
 //! An encrypted document is refused outright where no protection is stated for the output,
 //! because the redaction would otherwise be written in the clear (ADR 1162).
@@ -256,8 +262,9 @@
 //! `marked` (marked-content sequences the removal reaches) and `tiling` (a tiling pattern's cell
 //! under the region, ADR 3946); `forms`, `located`, `mesh`, `paths`, `shading` and `type3` are the
 //! constructions those concerns call, `overlay` draws Table 195's `/RO` once they are done,
-//! `traces` finds what else in the file describes the region, and `verify` reads the written file
-//! back before anything is reported (ADR 3945).
+//! `placements` decides which placement is written from which copy, `stated` reads a dictionary's
+//! numbers as the page does, `traces` finds what else in the file describes the region, and
+//! `verify` reads the written file back before anything is reported (ADR 3945).
 
 mod annotations;
 mod certain;
@@ -275,9 +282,11 @@ mod painting;
 mod parent_tree;
 mod paths;
 mod paths_again;
+mod placements;
 mod regions;
 mod selected;
 mod shading;
+mod stated;
 mod straight;
 mod text;
 mod tiling;
@@ -522,7 +531,8 @@ pub(crate) fn run(
                 inline_images = inline_images.saturating_add(edit.inline_images);
                 cut_paths = cut_paths.saturating_add(edit.paths);
                 let pictures = images.iter().filter(|image| image.role == Role::Picture);
-                cleared_images = cleared_images.saturating_add(pictures.count());
+                let pictures: HashSet<ObjectId> = pictures.map(|image| image.id).collect();
+                cleared_images = cleared_images.saturating_add(pictures.len());
                 // Table 195's `/RO`, strictly after the removal: `edit.content` is the page with
                 // the region's content already gone, and the forms are drawn over it.
                 let stated = regions.iter().map(|region| &region.overlay);
@@ -1108,12 +1118,24 @@ fn shared_originals(
     counts: &HashMap<u32, usize>,
 ) -> Vec<(usize, String, &'static str)> {
     const ELSEWHERE: &str = "another page or appearance";
+    const HERE: &str = "another placement on it";
     let mut out = Vec::new();
     for page in applied {
         let at = page.number;
-        for image in page.images.iter().filter(|image| image.private) {
-            let named = format!("the image object {}", image.id.number);
-            out.push((at, named, ELSEWHERE));
+        let missed = &page.names.missed_images;
+        let mut images: Vec<(ObjectId, &'static str)> = page
+            .images
+            .iter()
+            .filter(|image| image.private && missed.get(&image.id) != Some(&true))
+            .map(|image| {
+                let is_missed = missed.contains_key(&image.id);
+                (image.id, if is_missed { HERE } else { ELSEWHERE })
+            })
+            .collect();
+        images.sort_unstable_by_key(|(id, _)| id.number);
+        images.dedup();
+        for (id, by) in images {
+            out.push((at, format!("the image object {}", id.number), by));
         }
         for form in page
             .forms
@@ -1133,7 +1155,7 @@ fn shared_originals(
         missed.sort_unstable_by_key(|id| id.number);
         for id in missed {
             let named = format!("the form object {}", id.number);
-            out.push((at, named, "another placement on it"));
+            out.push((at, named, HERE));
         }
         for named in undrawn::kept(document, applied, page, counts) {
             out.push((at, named, "something else in the document"));
@@ -1279,6 +1301,12 @@ struct ClearedImage {
     /// Whether the replacement is a copy this page alone draws (§12.5.6.23 and the sharing rule
     /// in [`Walk::owns`]).
     private: bool,
+    /// Which of the picture's copies this is, where its placements lose different samples
+    /// ([`placements`]): named by the placements that draw it and by nothing else.
+    copy: Option<usize>,
+    /// The picture this mask was cleared for, and which of its copies. A mask two pictures name is
+    /// cleared for each apart, since each places it on itself.
+    of: Option<(ObjectId, Option<usize>)>,
     /// Whether this is a picture the page draws or the §8.9.6.3 / §11.6.5.2 mask of one, so the
     /// report counts the pictures and not the masks that travel with them.
     role: Role,
@@ -1418,8 +1446,9 @@ impl OwnRaster {
 
 /// Groups **one page's** image clears by object and destroys each image's samples once.
 ///
-/// A page may draw one image twice, so the placements of one object are unioned into a single
-/// cleared stream (§12.5.6.23). The grouping is per page rather than per document because a
+/// A page may draw one image twice, so the placements that lose the same samples of one object share
+/// a single cleared stream, and those that lose others have one of their own ([`placements`],
+/// §12.5.6.23). The grouping is per page rather than per document because a
 /// shared image's destroyed samples are this page's alone: two pages redacting the same object
 /// get a copy each, cleared under their own placements, and the original keeps the picture every
 /// unredacted placement draws.
@@ -1429,12 +1458,13 @@ fn clear_images(
 ) -> Result<Vec<ClearedImage>, Refusal> {
     // By object number, so that one document always gives one file: each cleared image takes the
     // next object number of the output in the order it leaves here (ADR 10213).
-    let mut grouped: BTreeMap<ObjectId, Vec<ImageClear>> = BTreeMap::new();
+    let mut grouped: BTreeMap<_, Vec<ImageClear>> = BTreeMap::new();
     for clear in clears {
-        grouped.entry(clear.image_id).or_default().push(clear);
+        let which = (clear.image_id, clear.copy, clear.of);
+        grouped.entry(which).or_default().push(clear);
     }
     let mut cleared: Vec<ClearedImage> = Vec::with_capacity(grouped.len());
-    for (id, placements) in grouped {
+    for ((id, copy, of), placements) in grouped {
         let object = document.get(id);
         let stream = object.as_stream().ok_or_else(|| {
             Refusal::Assembly(format!(
@@ -1458,6 +1488,8 @@ fn clear_images(
         cleared.push(ClearedImage {
             id,
             private,
+            copy,
+            of,
             role,
             encoded,
             raised,
@@ -1705,6 +1737,8 @@ struct PageEdit {
 struct Names {
     /// Form copies the page content names, which its resources must gain.
     forms: AddedForms,
+    /// Image copies the page content names, which its resources must gain.
+    images: AddedImages,
     /// Shading and pattern entries of the page's resources whose located data were destroyed.
     overrides: Overrides,
     /// Every destruction of located shading data the page's streams name, by what it replaces; in that
@@ -1715,12 +1749,11 @@ struct Names {
     /// Each form the region met at one placement and missed at another, whose object therefore stays,
     /// and whether some placement it missed is certain to show all of it.
     missed_forms: HashMap<ObjectId, bool>,
+    /// The same for the images, a picture's masks with it.
+    missed_images: HashMap<ObjectId, bool>,
     /// Graphics states the page content names that establish a soft mask on a group's copy.
     masks: AddedMasks,
 }
-
-/// Every placement of a form the walk reached, with the edited stream it asked for.
-type FormOutcomes = Vec<(ObjectId, Option<Vec<u8>>)>;
 
 /// One image `XObject` placement the removal clears: which object, the transform that placed its
 /// unit square into the display list's space, and the page's region boxes in that same space.
@@ -1750,6 +1783,10 @@ struct ImageClear {
     /// itself, which is Table 144's `c′ = m + α × (c − m)` at the zero opacity its cleared
     /// soft mask states there (ADR 1333).
     fill: Option<Vec<u32>>,
+    /// [`ClearedImage::copy`].
+    copy: Option<usize>,
+    /// [`ClearedImage::of`].
+    of: Option<(ObjectId, Option<usize>)>,
 }
 
 /// A `JPXDecode` image's own samples, with §7.4.9's opacity channel beside them where the
@@ -1804,6 +1841,8 @@ struct FormEdit {
     states: Vec<(Vec<u8>, Dictionary)>,
     /// Copies of forms the edited stream draws under new names, which its resources must gain.
     forms: AddedForms,
+    /// Copies of images the same way.
+    images: AddedImages,
     /// Shading and pattern entries of its resources whose located data the removal destroyed.
     overrides: Overrides,
     /// Graphics states its edited stream names that establish a soft mask on a group's copy.
@@ -1890,33 +1929,43 @@ fn walk_page(
     let base = base_transform(page);
     let region_boxes: Vec<[f32; 4]> = boxes.iter().map(|user| map_box(base, *user)).collect();
 
-    let mut walk = Walk::new(
-        document,
-        page,
-        &interpretation,
-        region_boxes.clone(),
-        counts,
-    );
-    walk.image_samples = ceilings.image_samples;
-    walk.form_entries = ceilings.form_entries;
-    walk.reading_back = reading_back;
-    let (edit, outcomes) = walk.run(content)?;
-    // A form the region meets differently at two of its placements is one stream asked to be
-    // written two ways; the first walk finds which, and a second writes each placement's own
-    // (ADR 1363).
-    let split = forms::split(&outcomes)?;
-    let mut edit = if split.is_empty() {
-        edit
-    } else {
-        let mut walk = Walk::new(document, page, &interpretation, region_boxes, counts);
+    // An object the region meets differently at two of its placements is one stream asked to be
+    // written two ways; one walk finds which, and the next writes each placement's own
+    // ([`placements`], ADR 1363).
+    let mut plan = placements::Plan::default();
+    for _ in 0..placements::MAX_WALKS {
+        let mut walk = Walk::new(
+            document,
+            page,
+            &interpretation,
+            region_boxes.clone(),
+            counts,
+        );
         walk.image_samples = ceilings.image_samples;
         walk.form_entries = ceilings.form_entries;
         walk.reading_back = reading_back;
-        walk.split = split;
-        walk.run(content)?.0
-    };
-    edit.runs = traces::removed_runs(&interpretation, &edit.removed_codes);
-    Ok(edit)
+        walk.plan = plan;
+        match walk.run(content)? {
+            Walked::Settled(mut edit) => {
+                edit.runs = traces::removed_runs(&interpretation, &edit.removed_codes);
+                return Ok(*edit);
+            }
+            Walked::Again(next) => plan = next,
+        }
+    }
+    Err(format!(
+        "§8.10.1: the region meets forms of this page differently at their placements, and those \
+         in them, more than {} deep; the page is refused rather than walked for ever",
+        placements::MAX_WALKS
+    ))
+}
+
+/// What one walk of a page came to.
+enum Walked {
+    /// The page's edit, every placement written as it asked.
+    Settled(Box<PageEdit>),
+    /// Placements disagree otherwise than the walk's plan has it, so the page is walked under this.
+    Again(placements::Plan),
 }
 
 /// A user-space box mapped through the base transform into the display list's coordinates.
@@ -1997,6 +2046,21 @@ struct Type3Marks {
     font: pdf_model::type3::Type3Font,
     /// `/FontBBox` in glyph space, or `None` where every element is zero.
     font_box: Option<[f64; 4]>,
+    /// The box of each glyph already asked for, so that a glyph shown again is not run again.
+    known: std::sync::Mutex<KnownBoxes>,
+}
+
+/// The boxes [`Type3Marks::glyph_box`] has answered with, and the work it took.
+///
+/// Running a description is an interpretation of its own, and a page of text shows each glyph many
+/// times: 2 000 occurrences of one glyph were 2 000 runs, and are one (ADR 10454). What it costs
+/// to read is the key, which holds everything the answer depends on: the code, and the line width
+/// and miter limit the description inherits.
+#[derive(Default)]
+struct KnownBoxes {
+    boxes: HashMap<(u8, [u64; 2]), Option<[f64; 4]>>,
+    /// How many descriptions were read or run rather than remembered.
+    readings: usize,
 }
 
 impl Type3Marks {
@@ -2009,6 +2073,29 @@ impl Type3Marks {
     /// run ([`type3::measured_marks`], ADR 1363). `stroke` is the line width and miter limit in
     /// force at the text-showing operator, which the description inherits.
     fn glyph_box(
+        &self,
+        document: &Document,
+        page: &Page,
+        (stroke, form_entries): ((f64, f64), Option<u64>),
+        code: u8,
+    ) -> Result<Option<[f64; 4]>, String> {
+        let key = (code, [stroke.0.to_bits(), stroke.1.to_bits()]);
+        let mut known = self
+            .known
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(answer) = known.boxes.get(&key) {
+            return Ok(*answer);
+        }
+        known.readings = known.readings.saturating_add(1);
+        // A refusal is not remembered: it refuses the page, so it is met once either way.
+        let answer = self.read_glyph_box(document, page, (stroke, form_entries), code)?;
+        known.boxes.insert(key, answer);
+        Ok(answer)
+    }
+
+    /// [`Self::glyph_box`], from the glyph's description.
+    fn read_glyph_box(
         &self,
         document: &Document,
         page: &Page,
@@ -2073,6 +2160,11 @@ enum Operand {
 enum ArrayElement {
     Number(f64),
     Str(Vec<u8>),
+    /// A `null`, or a bracket of a nested array: the page's reader takes the array an operator
+    /// has to begin after the last of them (ADR 3354).
+    Null,
+    /// Anything else, which neither `TJ` nor `d` admits.
+    Other,
 }
 
 /// One subpath of a path object, with whether the producer closed it.
@@ -2317,12 +2409,11 @@ struct Frame {
     current_state: Option<Object>,
     added_states: Vec<(Vec<u8>, Dictionary)>,
     added_forms: AddedForms,
+    added_images: AddedImages,
     added_overrides: Overrides,
     added_masks: AddedMasks,
     /// The enclosing stream's own draws outside every region ([`Walk::drawn_outside`]).
     drawn_outside: located::DrawnOutside,
-    /// The enclosing stream's `sh` operands to rename ([`Walk::shading_operands`]).
-    shading_operands: Vec<located::Operand>,
     stream_base: Transform,
     /// The enclosing stream's own starting state ([`Walk::stream_graphics`]).
     stream_graphics: GraphicsState,
@@ -2371,6 +2462,10 @@ type AddedStates = Vec<(Vec<u8>, Dictionary)>;
 /// Form `XObject` copies a stream's edits name, each under the resource name it is added with and
 /// as an index into the page's recorded form edits (ADR 1363).
 type AddedForms = Vec<(Vec<u8>, usize)>;
+
+/// Image `XObject` copies a stream's edits name, each under the resource name it is added with: the
+/// image, and which of its copies ([`placements`]).
+type AddedImages = Vec<(Vec<u8>, ObjectId, usize)>;
 
 /// Resource entries a stream's resources give a replacement for: the category and name, and which
 /// destruction replaces it ([`located`], ADR 1363).
@@ -2640,6 +2735,19 @@ impl GraphicsState {
     }
 }
 
+impl GraphicsState {
+    /// Gives the recorded stroking colour, which `SCN` set to a pattern, the pattern's new name.
+    fn rename_stroke_pattern(&mut self, name: &[u8]) {
+        if let Some((operands, _)) = &mut self.value {
+            // The name is the last operand, and no `/` stands inside one (§7.3.5).
+            let start = operands.iter().rposition(|byte| *byte == b'/');
+            operands.truncate(start.unwrap_or(operands.len()));
+            operands.push(b'/');
+            operands.extend_from_slice(name);
+        }
+    }
+}
+
 /// Whether an operator sets §8.6.8's **stroking** colour, which the cut of a stroke replays.
 fn is_stroking_colour_operator(keyword: &[u8]) -> bool {
     matches!(keyword, b"CS" | b"SC" | b"SCN" | b"G" | b"RG" | b"K")
@@ -2883,6 +2991,8 @@ struct Walk<'a> {
     /// page also draws is that page's too, whatever its own reference count says, so nothing
     /// inside one may be replaced in place.
     inside_shared: usize,
+    /// How many of the forms open now state an `/OC` (§8.11.3.3).
+    optional_forms: usize,
     /// The most samples a `JPXDecode` image is decoded to at full resolution
     /// ([`RedactPlan::image_samples`]).
     image_samples: u64,
@@ -2903,38 +3013,37 @@ struct Walk<'a> {
     /// Whether the stream now running is a tiling pattern's cell, whose own paths may stay under
     /// the region where a tile outside it shows them (`tiling`).
     in_cell: bool,
-    /// Every placement of a form `XObject` that is an object, in the order the walk reached it,
-    /// with the edited stream it asked for or `None` where the region left it alone — what the
-    /// first walk of a page learns, and a form whose placements disagree is split by (ADR 1363).
-    form_outcomes: FormOutcomes,
-    /// How each placement of a form whose placements disagree is written, by the order the walk
-    /// reaches them: empty on the first walk of a page.
-    split: HashMap<ObjectId, Vec<forms::Slot>>,
+    /// What each placement asked, which the next walk is planned from (ADR 1363, ADR 10450).
+    seen: placements::Seen,
+    /// How each placement of what placements disagree on is written: empty on the first walk of a
+    /// page.
+    plan: placements::Plan,
     /// How many placements of each split form this walk has reached.
     placements: HashMap<ObjectId, usize>,
+    /// The same of each image.
+    image_placements: HashMap<ObjectId, usize>,
     /// Which recorded form edit each copy of a split form became.
     copies: HashMap<(ObjectId, usize), usize>,
     /// Form copies this stream's edits name and its resources must gain.
     added_forms: AddedForms,
+    /// Image copies the same way.
+    added_images: AddedImages,
     /// Every shading or pattern entry whose located data some placement asked destroyed.
     located: Vec<(located::Key, located::Request)>,
     /// The entries of this stream's resources those destructions replace.
     added_overrides: Overrides,
-    /// The direct entries of the page's own resources a draw outside every region painted
-    /// ([`Walk::drawn_unasked`]), which keep the producer's entry there.
-    unasked_draws: Vec<(located::Category, Vec<u8>)>,
-    /// The shading and pattern entries this stream drew outside every region, with the placement.
+    /// The shading and pattern entries this stream drew outside every region.
     drawn_outside: located::DrawnOutside,
     /// The same for every stream of the page that resolves its names in the page's resources: the
     /// page's own content and each form or cell that states no `/Resources` (§7.8.3).
     page_names_outside: located::DrawnOutside,
-    /// Where this stream's edits write back an `sh` whose shading's data were asked destroyed.
-    shading_operands: Vec<located::Operand>,
     /// The entries some stream of the page still names as the producer wrote them, a draw outside
     /// every region showing them.
     still_shown: HashSet<located::Key>,
     /// [`Names::missed_forms`].
     missed_forms: HashMap<ObjectId, bool>,
+    /// [`Names::missed_images`], of every image the page draws clear of the region.
+    missed_images: HashMap<ObjectId, bool>,
     /// At which tiles the page's marks show each tiling pattern's cell ([`tiling`]).
     cells_shown: HashMap<ObjectId, tiling::CellShown>,
     /// The patterns whose cell had an image cleared in place.
@@ -3051,25 +3160,27 @@ impl<'a> Walk<'a> {
             form_edits: Vec::new(),
             forms_open: Vec::new(),
             inside_shared: 0,
+            optional_forms: 0,
             image_samples: ORDINARY_JPX_SAMPLES,
             form_entries: None,
             reading_back: false,
             inline_held: 0,
             painted_again: Vec::new(),
             in_cell: false,
-            form_outcomes: Vec::new(),
-            split: HashMap::new(),
+            seen: placements::Seen::default(),
+            plan: placements::Plan::default(),
             placements: HashMap::new(),
+            image_placements: HashMap::new(),
             copies: HashMap::new(),
             added_forms: Vec::new(),
+            added_images: Vec::new(),
             located: Vec::new(),
             added_overrides: Vec::new(),
-            unasked_draws: Vec::new(),
-            drawn_outside: HashMap::new(),
-            page_names_outside: HashMap::new(),
-            shading_operands: Vec::new(),
+            drawn_outside: HashSet::new(),
+            page_names_outside: HashSet::new(),
             still_shown: HashSet::new(),
             missed_forms: HashMap::new(),
+            missed_images: HashMap::new(),
             cells_shown: HashMap::new(),
             cells_cleared: BTreeSet::new(),
             groups: Vec::new(),
@@ -3094,9 +3205,9 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Walks the page's content stream, returning the edited bytes and every form placement's
-    /// outcome, or a refusal by name.
-    fn run(mut self, content: &[u8]) -> Result<(PageEdit, FormOutcomes), String> {
+    /// Walks the page's content stream, returning the edited bytes, or the plan to walk it under
+    /// again, or a refusal by name.
+    fn run(mut self, content: &[u8]) -> Result<Walked, String> {
         self.run_stream(content)?;
         let outrun = if self.reading_back {
             self.code_index > self.quads.len()
@@ -3112,41 +3223,47 @@ impl<'a> Walk<'a> {
             ));
         }
         self.cleared_cells_show_once()?;
+        // The written file is read back for what is still there, not to be written again.
+        if !self.reading_back {
+            let plan = self.plan()?;
+            if plan != self.plan {
+                return Ok(Walked::Again(plan));
+            }
+        }
         self.settle_page_shadings();
         let located = self.finish_located()?;
-        self.override_fallen_back();
-        Ok((
-            PageEdit {
-                content: apply_edits(content, self.edits),
-                removed: self.removed,
-                clears: self.clears,
-                inline_images: self.inline_cleared,
-                inline_held: self.inline_held,
-                painted_again: self.painted_again,
-                paths: self.paths_cut,
-                forms: self.form_edits,
-                states: self.added_states,
-                reached: self.reached,
-                described: self.described,
-                associated: self.associated,
-                removed_codes: self.removed_codes,
-                fonts_only_in_region: self
-                    .fonts_inside
-                    .difference(&self.fonts_outside)
-                    .copied()
-                    .collect(),
-                runs: Vec::new(),
-                names: Names {
-                    forms: self.added_forms,
-                    overrides: self.added_overrides,
-                    located,
-                    still_shown: self.still_shown,
-                    missed_forms: self.missed_forms,
-                    masks: self.added_masks,
-                },
+        self.keep_what_is_drawn_unread();
+        Ok(Walked::Settled(Box::new(PageEdit {
+            content: apply_edits(content, self.edits),
+            removed: self.removed,
+            clears: self.clears,
+            inline_images: self.inline_cleared,
+            inline_held: self.inline_held,
+            painted_again: self.painted_again,
+            paths: self.paths_cut,
+            forms: self.form_edits,
+            states: self.added_states,
+            reached: self.reached,
+            described: self.described,
+            associated: self.associated,
+            removed_codes: self.removed_codes,
+            fonts_only_in_region: self
+                .fonts_inside
+                .difference(&self.fonts_outside)
+                .copied()
+                .collect(),
+            runs: Vec::new(),
+            names: Names {
+                forms: self.added_forms,
+                images: self.added_images,
+                overrides: self.added_overrides,
+                located,
+                still_shown: self.still_shown,
+                missed_forms: self.missed_forms,
+                missed_images: self.missed_images,
+                masks: self.added_masks,
             },
-            self.form_outcomes,
-        ))
+        })))
     }
 
     /// Counts one reading of `content` against [`MAX_WALKED`], or refuses the page past it.
@@ -3319,9 +3436,8 @@ impl<'a> Walk<'a> {
             }
             // §8.6.8's colour operators, as far as whether the colour is a pattern: a pattern is
             // named by the operand of `scn` or `SCN`, and every other colour operator replaces it.
-            b"scn" => self.graphics.fill_pattern = self.select_pattern(operands),
+            b"scn" | b"SCN" => self.select_pattern((keyword, keyword_start), operands),
             b"cs" | b"sc" | b"g" | b"rg" | b"k" => self.graphics.fill_pattern = None,
-            b"SCN" => self.graphics.stroke_pattern = self.select_pattern(operands),
             b"SC" => self.graphics.stroke_pattern = None,
             b"CS" | b"G" | b"RG" | b"K" => {
                 self.graphics.stroke_pattern = None;
@@ -3332,7 +3448,7 @@ impl<'a> Walk<'a> {
             b"Tw" => self.word_spacing = first(&plain_numbers(operands)),
             b"Tj" | b"'" | b"\"" | b"TJ" => {
                 // §9.3.6: from the next `ET` the glyphs are the clip, and no rectangle.
-                if text::CLIPPING_MODES.contains(&self.text_mode) {
+                if self.adds_to_the_clip() {
                     self.graphics.certain_clip_to(None);
                 }
                 match keyword {
@@ -3346,7 +3462,7 @@ impl<'a> Walk<'a> {
                     self.graphics.set_line_parameter(keyword, *value);
                 }
             }
-            b"d" => self.set_dash(operands),
+            b"d" => self.graphics.dash_operator(operands),
             b"m" => self.begin_subpath(operands),
             b"l" => self.extend_subpath(operands),
             b"c" | b"v" | b"y" => self.curve_subpath(keyword, operands),
@@ -3520,17 +3636,27 @@ fn split_codes(bytes: &[u8], codes: &Codes) -> Vec<(usize, usize)> {
     out
 }
 
-/// Reads a `[ … ]` array's elements from the lexer, keeping strings and numbers and skipping
-/// anything else (a nested array or dictionary a `TJ` never holds).
+/// Reads a `[ … ]` array's elements from the lexer, noting where one is neither a string nor a
+/// number and dropping what a nested array holds.
 fn collect_array(lexer: &mut Lexer<'_>) -> Vec<ArrayElement> {
     let mut elements = Vec::new();
     let mut depth = 0usize;
     while let Some(token) = lexer.next_token() {
         match token {
             Token::ArrayClose if depth == 0 => break,
-            Token::ArrayClose => depth = depth.saturating_sub(1),
-            Token::ArrayOpen => depth = depth.saturating_add(1),
-            Token::DictOpen => skip_dictionary(lexer),
+            Token::ArrayClose => {
+                depth = depth.saturating_sub(1);
+                elements.push(ArrayElement::Null);
+            }
+            Token::ArrayOpen => {
+                depth = depth.saturating_add(1);
+                elements.push(ArrayElement::Null);
+            }
+            Token::DictOpen => {
+                skip_dictionary(lexer);
+                elements.push(ArrayElement::Other);
+            }
+            Token::Keyword(keyword) if keyword == b"null" => elements.push(ArrayElement::Null),
             Token::Integer(value) if depth == 0 => {
                 #[expect(
                     clippy::cast_precision_loss,
@@ -3540,7 +3666,7 @@ fn collect_array(lexer: &mut Lexer<'_>) -> Vec<ArrayElement> {
             }
             Token::Real(value) if depth == 0 => elements.push(ArrayElement::Number(value)),
             Token::String(bytes) if depth == 0 => elements.push(ArrayElement::Str(bytes)),
-            _ => {}
+            _ => elements.push(ArrayElement::Other),
         }
     }
     elements
@@ -3699,15 +3825,10 @@ fn decode_pairs(
     space: &ColourSpace,
     bits: usize,
 ) -> Vec<(f32, f32)> {
-    let stated: Vec<f32> = document
-        .get_key(dict, "Decode")
-        .as_array()
-        .map_or_default(|items| {
-            items
-                .iter()
-                .filter_map(|item| document.resolve(item).as_number().map(narrow))
-                .collect()
-        });
+    let stated: Vec<f32> = stated::leading(document, dict, "Decode")
+        .into_iter()
+        .map(narrow)
+        .collect();
     let bits = u32::try_from(bits).unwrap_or(8);
     (0..space.components())
         .map(|component| {
@@ -4038,6 +4159,21 @@ fn clear_region(
     (ctm, regions): (Transform, &[[f32; 4]]),
     fill: Option<&[u32]>,
 ) {
+    cleared_cells(layout, (ctm, regions), |row, col| {
+        zero_sample(samples, stride, layout, row, col);
+        if let Some(fill) = fill {
+            set_sample(samples, stride, layout, (row, col), fill);
+        }
+    });
+}
+
+/// Hands each sample whose centre a region holds under one placement to `clear`, by its row and its
+/// column.
+fn cleared_cells(
+    layout: ImageLayout,
+    (ctm, regions): (Transform, &[[f32; 4]]),
+    mut clear: impl FnMut(usize, usize),
+) {
     let Some(inverse) = ctm.invert() else {
         return;
     };
@@ -4052,10 +4188,7 @@ fn clear_region(
             let v = 1.0 - (as_f32(row) + 0.5) / height;
             let point = ctm.apply(Point::new(u, v));
             if regions.iter().any(|region| contains(*region, point)) {
-                zero_sample(samples, stride, layout, row, col);
-                if let Some(fill) = fill {
-                    set_sample(samples, stride, layout, (row, col), fill);
-                }
+                clear(row, col);
             }
         }
     }
@@ -4597,6 +4730,7 @@ fn write_document(
         replacements,
         private,
         forms: form_slots,
+        images: image_slots,
         located: located_slots,
         holders,
     } = reserve_slots(&mut assembly, applied)?;
@@ -4646,7 +4780,11 @@ fn write_document(
         let slots = form_slots.get(index);
         let carried = Carried {
             private: &copies,
-            named: &slotted(&page.names.forms, slots),
+            named: &slotted(
+                (&page.names.forms, slots),
+                (&page.names.images, page),
+                &image_slots[index],
+            ),
             overrides: &resolved(&page.names.overrides, placed_located.get(index)),
             masks: &slotted_masks(&page.names.masks, slots),
         };
@@ -4668,13 +4806,20 @@ fn write_document(
         .collect();
     for (placed, source, index) in replacements {
         let copies = private.get(index).cloned().unwrap_or_default();
+        let (Some(page), Some(images)) = (applied.get(index), image_slots.get(index)) else {
+            continue;
+        };
         let object = match source {
-            Owned::Image(image) => build_cleared_image(&mut assembly, document, image, &copies)?,
+            Owned::Image(image) => {
+                let masks = masks_of(image, page, images);
+                let copies = copies.into_iter().chain(masks).collect();
+                build_cleared_image(&mut assembly, document, image, &copies)?
+            }
             Owned::Form(form) => {
                 let slots = form_slots.get(index);
                 let carried = Carried {
                     private: &copies,
-                    named: &slotted(&form.forms, slots),
+                    named: &slotted((&form.forms, slots), (&form.images, page), images),
                     overrides: &resolved(&form.overrides, placed_located.get(index)),
                     masks: &slotted_masks(&form.masks, slots),
                 };
@@ -5382,6 +5527,8 @@ struct Slots<'a> {
     private: Vec<HashMap<ObjectId, ObjectId>>,
     /// Per page, the slot each of its form edits was given.
     forms: Vec<Vec<ObjectId>>,
+    /// Per page, the slot of each of its cleared images.
+    images: Vec<Vec<ObjectId>>,
     /// Per page, the shadings and patterns it destroys data of in their own place, and their
     /// slots.
     located: Vec<HashMap<ObjectId, ObjectId>>,
@@ -5420,6 +5567,7 @@ fn reserve_slots<'a>(
     // The slot each of a page's form edits was given, so a stream naming a placement's own copy
     // of a form can name the slot it went into (ADR 1363).
     let mut form_slots: Vec<Vec<ObjectId>> = Vec::with_capacity(applied.len());
+    let mut image_slots: Vec<Vec<ObjectId>> = Vec::with_capacity(applied.len());
     let mut located_slots: Vec<HashMap<ObjectId, ObjectId>> = Vec::with_capacity(applied.len());
     for (index, page) in applied.iter().enumerate() {
         let mut in_place = HashMap::new();
@@ -5433,6 +5581,7 @@ fn reserve_slots<'a>(
         let mut copies = HashMap::new();
         let mut replaced: Vec<(ObjectId, ObjectId)> = Vec::new();
         let mut slots = Vec::with_capacity(page.forms.len());
+        let mut pictures = Vec::with_capacity(page.images.len());
         for image in &page.images {
             let slot = if image.private {
                 assembly.reserve()
@@ -5440,11 +5589,14 @@ fn reserve_slots<'a>(
                 assembly.replace(0, image.id)
             }
             .map_err(|error| Refusal::Assembly(error.to_string()))?;
-            if image.private {
-                copies.insert(image.id, slot);
-            } else {
+            // A placement's own copy stands in for the image nowhere else, and a mask for no picture
+            // but the one it was cleared for ([`masks_of`]).
+            if !image.private {
                 replaced.push((image.id, slot));
+            } else if image.copy.is_none() && image.of.is_none() {
+                copies.insert(image.id, slot);
             }
+            pictures.push(slot);
             replacements.push((slot, Owned::Image(image), index));
         }
         for form in &page.forms {
@@ -5475,6 +5627,7 @@ fn reserve_slots<'a>(
         }
         private.push(copies);
         form_slots.push(slots);
+        image_slots.push(pictures);
     }
     // A holder another replacement already took — none of the redaction's own do — keeps its
     // entries as written, and the page's own resources still name its replacement.
@@ -5492,6 +5645,7 @@ fn reserve_slots<'a>(
         replacements,
         private,
         forms: form_slots,
+        images: image_slots,
         located: located_slots,
         holders,
     })
@@ -5938,15 +6092,37 @@ fn place_built(
     })
 }
 
-/// A stream's added form names paired with the slots their copies were given.
-fn slotted(named: &[(Vec<u8>, usize)], slots: Option<&Vec<ObjectId>>) -> Vec<(Vec<u8>, ObjectId)> {
-    named
+/// The names a stream was given for copies of forms and of images, with the slots the copies went
+/// into.
+fn slotted(
+    (forms, form_slots): (&AddedForms, Option<&Vec<ObjectId>>),
+    (images, page): (&AddedImages, &AppliedPage),
+    image_slots: &[ObjectId],
+) -> Vec<(Vec<u8>, ObjectId)> {
+    let forms = forms.iter().filter_map(|(name, index)| {
+        let slot = form_slots?.get(*index)?;
+        Some((name.clone(), *slot))
+    });
+    let images = images.iter().filter_map(|(name, id, copy)| {
+        let drawn = |image: &ClearedImage| (image.id, image.copy) == (*id, Some(*copy));
+        let index = page.images.iter().position(drawn)?;
+        Some((name.clone(), *image_slots.get(index)?))
+    });
+    forms.chain(images).collect()
+}
+
+/// The masks cleared for the picture `image`, by the producer's mask and the slot of the one the
+/// written picture names.
+fn masks_of(
+    image: &ClearedImage,
+    page: &AppliedPage,
+    slots: &[ObjectId],
+) -> Vec<(ObjectId, ObjectId)> {
+    page.images
         .iter()
-        .filter_map(|(name, index)| {
-            slots
-                .and_then(|slots| slots.get(*index))
-                .map(|slot| (name.clone(), *slot))
-        })
+        .zip(slots)
+        .filter(|(mask, _)| mask.of == Some((image.id, image.copy)))
+        .map(|(mask, slot)| (mask.id, *slot))
         .collect()
 }
 
@@ -6703,6 +6879,11 @@ mod font_reading_tests {
             stream,
         ];
         objects.extend(extra.iter().map(|object| (*object).to_owned()));
+        assembled(&objects)
+    }
+
+    /// A file of `objects`, numbered from 1, the first its catalogue.
+    fn assembled(objects: &[String]) -> Document {
         let mut bytes = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for (index, object) in objects.iter().enumerate() {
@@ -6727,6 +6908,11 @@ mod font_reading_tests {
     /// How many times one walk of page 1, under a region over the shown string, read a font's
     /// codes.
     fn readings(document: &Document) -> usize {
+        walked(document, |walk| walk.font_readings)
+    }
+
+    /// What `asked` answers of a walk of page 1, once it is over.
+    fn walked(document: &Document, asked: impl Fn(&Walk<'_>) -> usize) -> usize {
         let pages = Pages::new(document);
         let page = pages.get(0).expect("the fixture has a page");
         let content = page.content(document);
@@ -6736,7 +6922,37 @@ mod font_reading_tests {
         let counts = HashMap::new();
         let mut walk = Walk::new(document, &page, &interpretation, vec![region], &counts);
         walk.run_stream(&content).expect("the page is walked");
-        walk.font_readings
+        asked(&walk)
+    }
+
+    /// A glyph whose box its font withdraws is run to be measured, once however often it is shown
+    /// at one line width, and again at another (review 2500's W15, ADR 10454).
+    #[test]
+    fn a_type_3_glyph_is_measured_once_however_often_it_is_shown() {
+        let shown = "a".repeat(1_000);
+        let content = format!("BT /F1 .01 Tf 72 700 Td ({shown}) Tj ({shown}) Tj 9 w (aa) Tj ET");
+        let glyph = "1000 0 d0 0 0 500 500 re f";
+        let document = assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+             /Resources << /Font << /F1 5 0 R >> >> >>"
+                .to_owned(),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0] \
+             /FirstChar 97 /LastChar 97 /Widths [1000] /CharProcs << /a 6 0 R >> \
+             /Encoding << /Differences [97 /a] >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{glyph}\nendstream", glyph.len()),
+        ]);
+        let runs = walked(&document, |walk| match &walk.codes {
+            Some(super::Codes::Type3(marks)) => marks.known.lock().expect("no panic").readings,
+            _ => 0,
+        });
+        assert_eq!(runs, 2);
     }
 
     #[test]

@@ -8239,15 +8239,14 @@ fn a_calculator_function_of_sixty_four_outputs_is_stitched() {
     assert_eq!(at(&function, 0.5), vec![0.5; 64]);
 }
 
-/// A page that places one shading many times makes one cleared span a placement: the stitching
+/// A region of many quadrilaterals clears one span of a shading's parameter at each: the stitching
 /// function written holds at most 1024 pieces, and a page that would need more is refused by name
 /// rather than rewritten at a size a hostile page chooses. The most outputs a constant is written
 /// for make the largest rewrite.
 #[test]
 fn the_stitching_function_written_for_a_calculator_has_a_bound_on_its_pieces() {
-    // A circle of radius 0.05 moves from x = 10 to x = 190 over the parameter; placement i moves
-    // the shading 0.15 further left, so the one quad about x = 100 holds the circle wholly at
-    // parameter 0.5 + i / 1200 and at no other placement's.
+    // A circle of radius 0.05 moves from x = 10 to x = 190 over the parameter; the i-th quad, 0.2
+    // wide about x = 100 + 0.15 i, holds the circle wholly about the parameter 0.5 + i / 1200 alone.
     let shading = b"<< /ShadingType 3 /ColorSpace /DeviceGray /Coords [10 100 0.05 190 100 0.05] \
         /Function 7 0 R >>"
         .to_vec();
@@ -8257,28 +8256,27 @@ fn the_stitching_function_written_for_a_calculator_has_a_bound_on_its_pieces() {
         format!("{{ {} }}", "dup ".repeat(63)).as_bytes(),
     );
     // N cleared spans, none at either end of the domain, make 2N + 1 pieces.
-    for (placements, accepted) in [(511, true), (512, false)] {
-        let mut content = String::new();
-        for i in 0..placements {
+    for (spans, accepted) in [(511, true), (512, false)] {
+        // One more holds all that is painted, so that no clip is cut into as many pieces.
+        let mut quads = String::from("29 41 41 41 29 29 41 29 ");
+        for i in 0..spans {
+            let (left, right) = (99.9 + 0.15 * f64::from(i), 100.1 + 0.15 * f64::from(i));
             let _ = write!(
-                content,
-                "q 1 0 0 1 -{} 0 cm /Sh0 sh Q ",
-                0.15 * f64::from(i)
+                quads,
+                "{left} 100.1 {right} 100.1 {left} 99.9 {right} 99.9 "
             );
         }
-        let bytes = page_with(
+        let bytes = page_with_annotation(
             "<< /Shading << /Sh0 6 0 R >> >>",
-            &content,
-            [99.9, 99.9, 100.1, 100.1],
+            "30 30 10 10 re W n /Sh0 sh",
+            &format!(
+                "<< /Type /Annot /Subtype /Redact /Rect [29 29 190 101] /QuadPoints [{quads}] >>"
+            ),
             &[shading.clone(), program.clone()],
         );
         let (report, out) = redact(&bytes);
         if accepted {
-            assert!(
-                report.refused.is_empty(),
-                "{placements}: {:?}",
-                report.refused
-            );
+            assert!(report.refused.is_empty(), "{spans}: {:?}", report.refused);
             let (_, function) = output_function(&out);
             assert!(
                 at(&function, 0.4)

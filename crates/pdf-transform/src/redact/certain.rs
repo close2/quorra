@@ -228,8 +228,12 @@ impl Walk<'_> {
     }
 
     /// Whether all of a form, `bounds` being its `/BBox` in the space `transform` maps to the display
-    /// list's, is certain to be shown where the state in force places it.
+    /// list's, is certain to be shown where the state in force places it. Nothing in optional
+    /// content is: whether its group is on is the reader's to set (§8.11).
     pub(super) fn is_shown_whole(&self, bounds: Option<[f32; 4]>, transform: Transform) -> bool {
+        if self.optional_forms > 0 || self.sequences.iter().any(|open| open.is_optional) {
+            return false;
+        }
         let Some(area) = bounds.and_then(|bounds| placed(bounds, transform)) else {
             return false;
         };

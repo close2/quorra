@@ -56,6 +56,13 @@ impl Carry {
                 self.dangling_headers
             ));
         }
+        if self.dropped_references > 0 {
+            said(format!(
+                "Table 355: {} /Ref reference(s) named a structure element the output does not \
+                 hold, and were taken out of the element that stated them",
+                self.dropped_references
+            ));
+        }
         if self.dropped_items > 0 {
             said(format!(
                 "§14.7.5: {} content item(s) name a page the output does not hold and were \

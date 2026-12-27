@@ -95,6 +95,9 @@
 //!   loss is warned, because §14.7.5.4's key is an index into *this* document's parent tree and
 //!   a carried page's key would name somebody else's elements — a wrong answer given silently,
 //!   which is worse than a page that is untagged;
+//! - a page the incoming tree does not list, which a link may still name, is **left out** with the
+//!   tree it hangs from: the link is carried without its destination and the page it is on is named
+//!   (ADR 10452);
 //! - an `/OCProperties`, an `/AcroForm`, an `/Outlines` or a `/Names` in the incoming document,
 //!   and a `/StructTreeRoot` that was not carried, is warned about by name, because what those
 //!   state about the carried pages is not coming with them (trap 5).
@@ -1034,9 +1037,13 @@ fn carry_pages(
     // page's annotation to another page of the incoming block maps to the copy rather than to
     // §7.3.10's null. `merge::reserve_pages` takes the numbering first for the same reason.
     let placed: Vec<ObjectId> = ids.iter().map(|id| carry.reserve(*id)).collect();
+    for (source, target) in ids.iter().zip(&placed) {
+        carry.pages.insert(incoming.place_of(*source).0, *target);
+    }
     let mut replacements: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let mut stripped = Vec::new();
     for (index, (source, target)) in ids.iter().zip(&placed).enumerate() {
+        carry.page = index.saturating_add(1);
         let (built, unstructured) = build_page(document, incoming, &mut carry, *source, parent)?;
         if unstructured {
             stripped.push(index.saturating_add(1));
@@ -1047,6 +1054,7 @@ fn carry_pages(
     if let Some(graft) = graft {
         graft.write(document, &mut carry, position, &mut replacements)?;
     }
+    carry.say_what_was_left_out(from, report);
     let next = carry.finish(&mut replacements);
     Ok(Carried {
         placed,
@@ -1444,6 +1452,25 @@ struct Carry<'a> {
     /// Objects numbered but not yet carried: a reference is answered with its new number at
     /// once and its object carried from here, so following references costs no stack.
     queued: Vec<(ObjectId, Object)>,
+    /// Which carried page, counted from 1, is being built; the last once all are.
+    page: usize,
+    /// The pages carried, by the object that holds each and not by a reference to it.
+    pages: BTreeMap<ObjectId, ObjectId>,
+    /// How many annotations of each carried page went to a page left out, and were carried
+    /// without the entry that said so.
+    cut_links: BTreeMap<usize, usize>,
+    /// How many other references named a page or a page-tree node left out, and became null.
+    cut_references: usize,
+}
+
+/// What a reference met by a [`Carry`] is carried as.
+enum Met {
+    /// An object already numbered here.
+    Known(ObjectId),
+    /// A page or a page-tree node of the incoming document that is not one of the pages carried.
+    LeftOut,
+    /// An object still to be numbered.
+    New,
 }
 
 impl<'a> Carry<'a> {
@@ -1456,6 +1483,92 @@ impl<'a> Carry<'a> {
             next,
             shift: None,
             queued: Vec::new(),
+            page: 0,
+            pages: BTreeMap::new(),
+            cut_links: BTreeMap::new(),
+            cut_references: 0,
+        }
+    }
+
+    /// What a reference to `source` is carried as.
+    ///
+    /// Every page carried was numbered before the first was walked, so an unnumbered object that
+    /// says it is a page, or a node of the page tree, is one the caller did not choose: a page the
+    /// incoming file's tree does not list, or the tree itself, reached from one. Carried, it would
+    /// lie in this document reached by nothing its page tree holds, and bring what it names. The
+    /// carry stops there, as `merge` does (ADR 0821).
+    fn met(&self, source: ObjectId) -> Met {
+        if let Some(known) = self.map.get(&source) {
+            return Met::Known(*known);
+        }
+        let of_the_tree = self
+            .incoming
+            .get_key_of(source, "Type")
+            .as_ref()
+            .and_then(Object::as_name)
+            .is_some_and(|name| matches!(name.as_bytes(), b"Page" | b"Pages"));
+        if !of_the_tree {
+            return Met::New;
+        }
+        // §7.3.10: an object may be a reference in its turn, and names the page all the same.
+        let end = self.incoming.place_of(source).0;
+        self.pages
+            .get(&end)
+            .map_or(Met::LeftOut, |known| Met::Known(*known))
+    }
+
+    /// An annotation whose destination is a page left out, without the entry that states it, or
+    /// `None` for every other dictionary.
+    ///
+    /// Table 149 states no destination whose page is null, and Table 176 makes `/A` and `/Dest`
+    /// both optional, so the entry goes rather than its page
+    /// ([`crate::merge::annotation_destination_page`] has the argument).
+    fn without_a_lost_destination(&self, dict: &Dictionary) -> Option<Dictionary> {
+        dict.get("Rect")?;
+        dict.get("Subtype")?;
+        let destination = if dict.get("Dest").is_some() {
+            self.incoming.get_key(dict, "Dest")
+        } else {
+            let action = self.incoming.get_key(dict, "A");
+            let action = action.as_dict()?;
+            let kind = self.incoming.get_key(action, "S");
+            if kind.as_name()?.as_bytes() != b"GoTo" {
+                return None;
+            }
+            self.incoming.get_key(action, "D")
+        };
+        let page = destination.as_array()?.first()?.as_reference()?;
+        if !matches!(self.met(page), Met::LeftOut) {
+            return None;
+        }
+        let mut kept = dict.clone();
+        crate::merge::remove_destination(&mut kept);
+        Some(kept)
+    }
+
+    /// Says which carried pages' links lost their target, and what else named a page left out.
+    fn say_what_was_left_out(&self, from: usize, report: &mut Report) {
+        for (page, links) in &self.cut_links {
+            report.warnings.push(Warning {
+                source: from,
+                page: Some(*page),
+                detail: format!(
+                    "{links} link(s) on page {page} of source {from} went to a page that is not \
+                     among the pages carried, because that document's page tree does not list it; \
+                     each is carried without its /Dest or /A (Table 176 makes both optional)"
+                ),
+            });
+        }
+        if self.cut_references > 0 {
+            report.warnings.push(Warning {
+                source: from,
+                page: None,
+                detail: format!(
+                    "{} other reference(s) from the carried pages named a page or a page-tree node \
+                     of source {from} that is not carried, and are null here (§7.3.10)",
+                    self.cut_references
+                ),
+            });
         }
     }
 
@@ -1513,7 +1626,7 @@ impl<'a> Carry<'a> {
                 stack.pop();
                 continue;
             };
-            if self.map.contains_key(&source) {
+            if !matches!(self.met(source), Met::New) {
                 continue;
             }
             let resolved = self.incoming.get(source);
@@ -1551,6 +1664,8 @@ impl<'a> Carry<'a> {
 
     /// [`Self::references_in`] over a dictionary's entries, as [`Self::dictionary`] carries them.
     fn references_in_dictionary(&self, dict: &Dictionary, depth: usize, out: &mut Vec<ObjectId>) {
+        let kept = self.without_a_lost_destination(dict);
+        let dict = kept.as_ref().unwrap_or(dict);
         for (key, value) in dict.iter() {
             if self.shifted(key, value).is_none() {
                 self.references_in(value, depth.saturating_add(1), out);
@@ -1568,8 +1683,13 @@ impl<'a> Carry<'a> {
         }
         Ok(match value {
             Object::Reference(source) => {
-                if let Some(known) = self.map.get(source) {
-                    return Ok(Object::Reference(*known));
+                match self.met(*source) {
+                    Met::Known(known) => return Ok(Object::Reference(known)),
+                    Met::LeftOut => {
+                        self.cut_references = self.cut_references.saturating_add(1);
+                        return Ok(Object::Null);
+                    }
+                    Met::New => {}
                 }
                 let resolved = self.incoming.get(*source);
                 refuse_an_undecrypted_stream(*source, &resolved)?;
@@ -1605,6 +1725,12 @@ impl<'a> Carry<'a> {
 
     /// One dictionary's entries, carried.
     fn dictionary(&mut self, dict: &Dictionary, depth: usize) -> Result<Dictionary, Refusal> {
+        let kept = self.without_a_lost_destination(dict);
+        if kept.is_some() {
+            let links = self.cut_links.entry(self.page).or_default();
+            *links = links.saturating_add(1);
+        }
+        let dict = kept.as_ref().unwrap_or(dict);
         let mut out = Dictionary::new();
         for (key, value) in dict.iter() {
             let value = match (self.shifted(key, value), value) {

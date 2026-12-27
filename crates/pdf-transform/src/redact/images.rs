@@ -12,12 +12,75 @@ use pdf_model::image::ImageError;
 use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
 use std::sync::Arc;
 
+use super::forms::Slot;
+use super::painting::named_operator;
 use super::{
     Decoded, ImageClear, ImageLayout, OwnRaster, Role, Source, StatedMask, StatedMasks, Walk,
     decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride, widened_decode,
 };
 
 impl Walk<'_> {
+    /// Clears an image `XObject` that meets the region at this placement, the `Do` at `at` drawing a
+    /// copy where another placement loses other samples of it or none ([`super::placements`]).
+    pub(super) fn clear_image(
+        &mut self,
+        name: &[u8],
+        (entry, object): (&Object, &Object),
+        at: (usize, usize),
+    ) -> Result<(), String> {
+        let mut clears = self.plan_image_clear(name, entry, object)?;
+        let from = self.clears.len();
+        let to = from.saturating_add(clears.len());
+        let Some(id) = entry.as_reference() else {
+            return Ok(());
+        };
+        if let Slot::Copy(copy) = self.image_placed(id, Some(from..to)) {
+            for clear in &mut clears {
+                clear.private = true;
+                match clear.role {
+                    Role::Picture => clear.copy = Some(copy),
+                    Role::SoftMask | Role::ExplicitMask => clear.of = Some((id, Some(copy))),
+                }
+            }
+            let known = self
+                .added_images
+                .iter()
+                .find(|(_, known, of)| (*known, *of) == (id, copy));
+            let name = if let Some((name, _, _)) = known {
+                name.clone()
+            } else {
+                let name = self.free_name("XObject", "RedactImage", |candidate| {
+                    self.added_images
+                        .iter()
+                        .any(|(name, _, _)| name == candidate)
+                });
+                self.added_images.push((name.clone(), id, copy));
+                name
+            };
+            self.edits.push((at.0, at.1, named_operator(&name, "Do")));
+        }
+        self.clears.extend(clears);
+        Ok(())
+    }
+
+    /// Notes a placement of an image clear of every region, which shows all of it: the picture, and
+    /// the masks that belong to it.
+    pub(super) fn image_missed(&mut self, entry: &Object, dict: &Dictionary) {
+        let Some(id) = entry.as_reference() else {
+            return;
+        };
+        self.image_placed(id, None);
+        let masks = ["SMask", "Mask"].map(|key| dict.get(key).and_then(Object::as_reference));
+        // A mask hides samples, and what decides whether an `/OC` group is shown is the reader's.
+        let is_plain = ["SMask", "Mask", "SMaskInData", "OC"]
+            .iter()
+            .all(|key| dict.get(key).is_none());
+        let is_shown_whole = is_plain && self.is_shown_whole(Some([0.0, 0.0, 1.0, 1.0]), self.ctm);
+        for id in masks.into_iter().flatten().chain([id]) {
+            *self.missed_images.entry(id).or_insert(false) |= is_shown_whole;
+        }
+    }
+
     /// Plans clearing an image `XObject` that meets the region (§12.5.6.23), or refuses by name.
     ///
     /// The clearing itself is deferred to [`super::cleared_image_samples`], because a page may draw one
@@ -82,7 +145,9 @@ impl Walk<'_> {
         }
         let mut clears = vec![picture];
         for mask in masks.stated {
-            clears.push(self.plan_mask_clear(&shown, &mask, private)?);
+            let mut clear = self.plan_mask_clear(&shown, &mask, private)?;
+            clear.of = Some((image_id, None));
+            clears.push(clear);
         }
         Ok(clears)
     }
@@ -261,6 +326,8 @@ impl Walk<'_> {
             role,
             source: Source::Packed,
             fill: None,
+            copy: None,
+            of: None,
         })
     }
 
@@ -374,6 +441,8 @@ impl Walk<'_> {
             role,
             source: Source::Filtered(data),
             fill: None,
+            copy: None,
+            of: None,
         })
     }
 
@@ -685,6 +754,8 @@ impl Walk<'_> {
                 own: Arc::new(own),
             }),
             fill: None,
+            copy: None,
+            of: None,
         })
     }
 

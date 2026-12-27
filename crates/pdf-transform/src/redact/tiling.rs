@@ -151,16 +151,7 @@ impl Walk<'_> {
     /// said.
     fn tiling_of(&self, stream: &Stream, base: Transform) -> Result<Tiling, &'static str> {
         let number = |key: &str| self.document.get_key(&stream.dict, key).as_number();
-        let bbox: Vec<f64> = self
-            .document
-            .get_key(&stream.dict, "BBox")
-            .as_array()
-            .map_or_default(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| self.document.resolve(item).as_number())
-                    .collect()
-            });
+        let bbox = super::stated::leading(self.document, &stream.dict, "BBox");
         let (Some(x_step), Some(y_step), [x0, y0, x1, y1]) =
             (number("XStep"), number("YStep"), bbox.as_slice())
         else {
@@ -262,14 +253,14 @@ impl Walk<'_> {
         // otherwise join the page's request, and the page's replacement lose what lies under a
         // tile.
         let located_before = std::mem::take(&mut self.located);
+        let asked_before = std::mem::take(&mut self.seen.asked);
         let groups_before = self.groups.len();
         let paths_before = self.paths_cut;
         let deferred_before = self.deferred.len();
         let mut rewritten = false;
         for tile in under {
             let saved = self.enter_frame(resources.clone(), *tile, None, false);
-            let bounds = super::numbers(self.document, &stream.dict, "BBox")
-                .and_then(|bounds| <[f32; 4]>::try_from(bounds).ok());
+            let bounds = super::stated::leading_box(self.document, &stream.dict, "BBox");
             self.enter_bounds(bounds, *tile);
             if let Some(id) = pattern_id {
                 self.forms_open.push(id);
@@ -284,22 +275,19 @@ impl Walk<'_> {
             if shared {
                 self.inside_shared = self.inside_shared.saturating_sub(1);
             }
-            let (edits, states, (named, overrides, masks), _) = self.leave_frame(saved);
+            let (edits, states, named, _) = self.leave_frame(saved);
             if pattern_id.is_some() {
                 self.forms_open.pop();
             }
             walked?;
-            rewritten |= !edits.is_empty()
-                || !states.is_empty()
-                || !named.is_empty()
-                || !overrides.is_empty()
-                || !masks.is_empty();
+            rewritten |= !edits.is_empty() || !states.is_empty() || !named.is_empty();
         }
         // The cell's paths are not cut by this walk, and a shading a cell paints is not
         // destroyed in it: what the walk asked of them only says whether they meet the region.
         self.paths_cut = paths_before;
         rewritten |= !self.located.is_empty();
         self.located = located_before;
+        self.seen.asked = asked_before;
         self.groups.truncate(groups_before);
         let cleared = self.clears.len() > clears_before;
         let why = if repeated && cleared {

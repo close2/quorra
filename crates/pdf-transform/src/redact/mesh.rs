@@ -144,15 +144,7 @@ pub(super) fn read(
         width("BitsPerFlag", &[2, 4, 8])
             .ok_or_else(|| refused("its /BitsPerFlag is not one Table 81 allows"))?
     };
-    let decode: Vec<(f64, f64)> = document
-        .get_key(dict, "Decode")
-        .as_array()
-        .map_or_default(|items| {
-            items
-                .iter()
-                .filter_map(|item| document.resolve(item).as_number())
-                .collect::<Vec<f64>>()
-        })
+    let decode: Vec<(f64, f64)> = super::stated::leading(document, dict, "Decode")
         .as_chunks::<2>()
         .0
         .iter()

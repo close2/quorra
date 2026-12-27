@@ -1573,3 +1573,467 @@ fn a_type_3_glyph_shows_the_pattern_its_description_paints_in() {
         the_cells_image_is_cleared_there(&out, &format!("{mode} Tr, {glyph}"));
     }
 }
+
+/// A grey picture of eight samples a side, every one of them the same.
+fn grey_picture(more: &str) -> String {
+    stream(
+        &format!(
+            "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray {more}"
+        ),
+        &"P".repeat(64),
+    )
+}
+
+/// Asserts that the written page is blank or black in the middle of `region`, and is the source's a
+/// point clear of every one of `regions`.
+fn cut_there_and_nowhere_else(case: &str, source: &[u8], region: [u32; 4]) -> Report {
+    let (report, out) = redacted(source);
+    let raster = support::oracle(&out, 0);
+    let [x0, y0, x1, y1] = region;
+    let grey = support::oracle(source, 0);
+    let at = |raster: &pdf_render::Raster| {
+        let column = u32::midpoint(x0, x1) * raster.width / 200;
+        let row = raster.height - 1 - u32::midpoint(y0, y1) * raster.height / 200;
+        let at = usize::try_from((row * raster.width + column) * 4).expect("an index");
+        raster.data[at]
+    };
+    assert_ne!(
+        at(&raster),
+        at(&grey),
+        "{case}: the region shows what it did"
+    );
+    unchanged_outside(source, &out, region);
+    report
+}
+
+/// **An object drawn twice is cut in the placement marked and nowhere else** (ISO 32000-2
+/// §12.5.6.23: "remove all content identified by the redaction annotation"). §8.10.1 and §8.9.5
+/// have each `Do` paint the whole object under its own transform, so what the region covers at one
+/// placement is content nobody marked at the other, whichever of the ways a page has to draw one
+/// image twice.
+#[test]
+fn an_image_drawn_twice_is_cut_where_it_was_marked() {
+    let near = "q 80 0 0 80 10 10 cm /Im Do Q";
+    let far = "q 80 0 0 80 110 110 cm /Im Do Q";
+    let region = [20, 20, 60, 60];
+    let shown = "20 20 60 60";
+    let image = grey_picture("");
+    for content in [format!("{near} {far}"), format!("{far} {near}")] {
+        let source = page(&content, "/XObject << /Im 6 0 R >>", shown, &[&image]);
+        cut_there_and_nowhere_else(&content, &source, region);
+    }
+
+    // One in a form, in the page's names or its own; both in one form drawn twice; and a form in a
+    // form.
+    for resources in ["", "/Resources << /XObject << /Im 6 0 R >> >>"] {
+        let form = stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] {resources}"),
+            near,
+        );
+        let outer = stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+             /Resources << /XObject << /X 7 0 R >> >>",
+            "q /X Do Q",
+        );
+        for content in [
+            format!("/X Do {far}"),
+            "/X Do q 1 0 0 1 100 100 cm /X Do Q".to_owned(),
+            "/Y Do q 1 0 0 1 100 100 cm /Y Do Q".to_owned(),
+            "q 1 0 0 1 100 100 cm /Y Do Q /Y Do".to_owned(),
+        ] {
+            let source = page(
+                &content,
+                "/XObject << /Im 6 0 R /X 7 0 R /Y 8 0 R >>",
+                shown,
+                &[&image, &form, &outer],
+            );
+            cut_there_and_nowhere_else(&format!("{resources} {content}"), &source, region);
+        }
+    }
+
+    // A cell and a glyph no region meets.
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] \
+         /XStep 100 /YStep 100 /Resources << /XObject << /Im 6 0 R >> >>",
+        "q 80 0 0 80 10 10 cm /Im Do Q",
+    );
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 100 100] /FontMatrix [0.01 0 0 0.01 0 0] \
+                /FirstChar 97 /LastChar 97 /Widths [100] /CharProcs << /a 9 0 R >> \
+                /Resources << /XObject << /Im 6 0 R >> >> /Encoding << /Differences [97 /a] >> >>";
+    let glyph = stream("", "100 0 d0 q 80 0 0 80 10 10 cm /Im Do Q");
+    for other in [
+        "/Pattern cs /P1 scn 100 100 100 100 re f",
+        "BT /F1 100 Tf 100 100 Td (a) Tj ET",
+    ] {
+        let source = page(
+            &format!("{near} {other}"),
+            "/XObject << /Im 6 0 R >> /Pattern << /P1 7 0 R >> /Font << /F1 8 0 R >>",
+            shown,
+            &[&image, &cell, font, &glyph],
+        );
+        cut_there_and_nowhere_else(other, &source, region);
+    }
+}
+
+/// Both placements marked, each in another part: each loses its own part and keeps the other's.
+#[test]
+fn an_image_marked_differently_at_two_placements_is_cut_each_way() {
+    let image = grey_picture("");
+    let source = String::from_utf8(page(
+        "q 80 0 0 80 10 10 cm /Im Do Q q 80 0 0 80 110 110 cm /Im Do Q",
+        "/XObject << /Im 6 0 R >>",
+        "10 10 50 90",
+        &[&image],
+    ))
+    .expect("text");
+    // The second region, over the upper half of the second placement, of the same length as the
+    // first's /Rect so that no offset moves.
+    let source = source.replace(
+        "/Rect [10 10 50 90]",
+        "/Rect [10 10 190 190] /QuadPoints [10 90 50 90 10 10 50 10 110 190 190 190 110 150 190 150]",
+    );
+    let (_, out) = redacted(source.as_bytes());
+    let raster = support::oracle(&out, 0);
+    let grey_at = |x: u32, y: u32| {
+        let column = x * raster.width / 200;
+        let row = raster.height - 1 - y * raster.height / 200;
+        let at = usize::try_from((row * raster.width + column) * 4).expect("an index");
+        raster.data[at] == b'P'
+    };
+    assert!(!grey_at(30, 70) && !grey_at(30, 30), "the left half went");
+    assert!(grey_at(70, 70) && grey_at(70, 30), "the right half stands");
+    assert!(
+        !grey_at(130, 170) && !grey_at(170, 170),
+        "the upper half went"
+    );
+    assert!(
+        grey_at(130, 130) && grey_at(170, 130),
+        "the lower half stands"
+    );
+}
+
+/// §11.6.5.2's soft mask and §8.9.6.3's explicit one belong to each picture that names them: two
+/// pictures of one mask, and the mask of the one not marked keeps its shape.
+#[test]
+fn a_mask_two_pictures_name_is_cut_for_the_one_marked() {
+    let soft = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        &"z".repeat(64),
+    );
+    let explicit = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 1 /ImageMask true \
+         /Decode [1 0] /Filter /ASCIIHexDecode",
+        "FFFFFFFFFFFFFFFF>",
+    );
+    for (key, mask) in [("SMask", &soft), ("Mask", &explicit)] {
+        let named = grey_picture(&format!("/{key} 6 0 R"));
+        for content in [
+            "q 80 0 0 80 10 10 cm /A Do Q q 80 0 0 80 110 110 cm /B Do Q",
+            "q 80 0 0 80 110 110 cm /B Do Q q 80 0 0 80 10 10 cm /A Do Q",
+            "q 80 0 0 80 10 10 cm /A Do Q q 80 0 0 80 110 110 cm /A Do Q",
+        ] {
+            let source = page(
+                content,
+                "/XObject << /A 7 0 R /B 8 0 R >>",
+                "20 20 60 60",
+                &[mask, &named, &named],
+            );
+            cut_there_and_nowhere_else(&format!("{key}: {content}"), &source, [20, 20, 60, 60]);
+        }
+    }
+}
+
+/// A shading's located data is each placement's own: a shading pattern the page's own path is cut
+/// in and a form names by the page's `/Resources` (§7.8.3) is placed by §8.7.3.1 against the form
+/// there; and one `sh` two placements of which are cut keeps at each what the other lost.
+#[test]
+fn a_shadings_data_are_destroyed_for_the_placement_marked() {
+    let samples = fine_samples();
+    let pattern = "<< /Type /Pattern /PatternType 2 /Matrix [100 0 0 100 0 0] /Shading \
+                   << /ShadingType 1 /ColorSpace /DeviceGray /Function 6 0 R >> >>";
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200]",
+        "/Pattern cs /P1 scn 0 0 100 100 re f",
+    );
+    let square = "/Pattern cs /P1 scn 0 0 100 100 re f";
+    let elsewhere = "q 1 0 0 1 100 100 cm /X Do Q";
+    for content in [
+        format!("{square} {elsewhere}"),
+        format!("{elsewhere} {square}"),
+    ] {
+        for entry in ["7 0 R", pattern] {
+            let source = page(
+                &content,
+                &format!("/Pattern << /P1 {entry} >> /XObject << /X 8 0 R >>"),
+                "10 10 70 70",
+                &[&samples, pattern, &form],
+            );
+            cut_there_and_nowhere_else(&format!("{entry}: {content}"), &source, [10, 10, 70, 70]);
+        }
+    }
+    // The same stroke colour, which a cut stroke is written back in as a fill.
+    let source = page(
+        &format!("/Pattern CS /P1 SCN 60 w 0 50 m 100 50 l S {elsewhere}"),
+        "/Pattern << /P1 7 0 R >> /XObject << /X 8 0 R >>",
+        "10 10 70 70",
+        &[&samples, pattern, &form],
+    );
+    cut_there_and_nowhere_else("stroked", &source, [10, 10, 70, 70]);
+
+    // One shading, cut by one region at two placements that leave it different parts.
+    let shading = "<< /ShadingType 1 /ColorSpace /DeviceGray /Function 6 0 R >>";
+    let own = |x: u32, y: u32| {
+        format!("q 1 0 0 1 {x} {y} cm 0 0 100 100 re W n 100 0 0 100 0 0 cm /Sh1 sh Q")
+    };
+    let paints = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+         /Resources << /Shading << /Sh1 7 0 R >> >>",
+        &own(0, 0),
+    );
+    let direct = stream(
+        &format!(
+            "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+             /Resources << /Shading << /Sh1 {shading} >> >>"
+        ),
+        &own(0, 0),
+    );
+    let twice = "/X Do q 1 0 0 1 100 0 cm /X Do Q";
+    for (content, form) in [
+        (format!("{} {}", own(0, 0), own(100, 0)), &paints),
+        (twice.to_owned(), &paints),
+        (twice.to_owned(), &direct),
+        (format!("{} q 1 0 0 1 100 0 cm /X Do Q", own(0, 0)), &paints),
+    ] {
+        let source = page(
+            &content,
+            "/Shading << /Sh1 7 0 R >> /XObject << /X 8 0 R >>",
+            "30 10 170 90",
+            &[&samples, shading, form],
+        );
+        cut_there_and_nowhere_else(&content, &source, [30, 10, 170, 90]);
+    }
+}
+
+/// **An array with an element that is no number is read by the redaction as the page reads it**
+/// (ADR 9988). A place in a dash array, a `/Matrix` or a `/BBox` has its own meaning, so a reader
+/// that closes the gap cuts something the page does not show, or leaves what it does.
+#[test]
+fn an_array_that_is_not_all_numbers_is_read_as_the_page_reads_it() {
+    // §8.4.3.6: "The dash array's elements shall be numbers". One that is not states no pattern,
+    // and the one in force stays (ADR 3335); a negative phase is incremented until positive.
+    let line = "40 w 0 50 m 200 50 l S";
+    for dash in [
+        "[30 (x) 30] 0 d",
+        "[30 /N 30] 0 d",
+        "[30 30] /N d",
+        "[30 [20] 30] 0 d",
+        "[9 9] [30 30] 0 d",
+        "[30 30] -20 d",
+        "[10 10] 0 d [30 (x) 30] 0 d",
+        "/G1 gs",
+        "/G2 gs",
+        "/G3 gs",
+        "[10 10] 0 d /G1 gs",
+    ] {
+        let source = page(
+            &format!("{dash} {line}"),
+            "/ExtGState << /G1 << /D [[30 (x) 30] 0] >> /G2 << /D [[30 30] -20] >> \
+             /G3 << /D [[30 30]] >> >>",
+            "10 10 30 90",
+            &[],
+        );
+        cut_there_and_nowhere_else(dash, &source, [10, 10, 30, 90]);
+    }
+
+    // Table 93: a form's `/Matrix` is six numbers and its `/BBox` four, each in its place, and an
+    // array longer than that is read as far (ADR 9883).
+    for entries in [
+        "/BBox [0 0 200 200] /Matrix [1 0 0 1 60 60 0]",
+        "/BBox [0 0 200 200] /Matrix [1 0 0 1 60 60 (x)]",
+        "/BBox [0 0 200 200 9] /Matrix [1 0 0 1 60 60]",
+        "/BBox [0 0 200 200] /Matrix [1 0 (x) 0 1 60 60]",
+    ] {
+        let form = stream(
+            &format!("/Type /XObject /Subtype /Form {entries}"),
+            ".5 g 0 0 100 100 re f",
+        );
+        let source = page("/X Do", "/XObject << /X 6 0 R >>", "70 70 90 90", &[&form]);
+        cut_there_and_nowhere_else(entries, &source, [70, 70, 90, 90]);
+    }
+
+    // Table 74's `/BBox` is a rectangle only as four numbers, and the page then clips the cell to
+    // none; a cell placed by numbers moved past the gap would be another cell.
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 (x) 20 20] \
+         /XStep 20 /YStep 20 /Resources << >>",
+        ".5 g 0 0 20 20 re f",
+    );
+    let source = page(
+        "/Pattern cs /P1 scn 0 0 100 100 re f",
+        "/Pattern << /P1 6 0 R >>",
+        "10 10 70 70",
+        &[&cell],
+    );
+    let (report, out) = redact(&source);
+    assert!(out.is_none(), "{report:?}");
+}
+
+/// **Text in a Type 3 font adds nothing to the clip**, so taking it out changes none and its page
+/// is cut like any other. §9.3.6: "If text rendering mode is set to a value of 4, 5, 6 or 7,
+/// nothing shall be added to the clipping path."
+#[test]
+fn type_3_text_in_a_clipping_mode_is_cut() {
+    let font = "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 1000 1000] \
+                /FontMatrix [0.001 0 0 0.001 0 0] /FirstChar 97 /LastChar 97 /Widths [1000] \
+                /CharProcs << /a 7 0 R >> /Encoding << /Differences [97 /a] >> >>";
+    let glyph = stream("", "1000 0 0 0 1000 1000 d1 0 0 1000 1000 re f");
+    for mode in 4..=7 {
+        let source = page(
+            &format!("BT {mode} Tr /F1 40 Tf 20 20 Td (aaa) Tj ET .5 g 0 150 200 40 re f"),
+            "/Font << /F1 6 0 R >>",
+            "65 25 95 55",
+            &[font, &glyph],
+        );
+        // The middle one of three, a point clear of its neighbours.
+        let (report, out) = redacted(&source);
+        assert!(report.refused.is_empty(), "{:?}", report.refused);
+        unchanged_outside(&source, &out, [59, 19, 101, 61]);
+        // Mode 7 paints nothing, so the count and not the picture says which went.
+        let told = format!("{:?}", report.outputs);
+        assert!(told.contains("glyphs: 1"), "{mode} Tr: {told}");
+    }
+}
+
+/// **A placement on a layer is not one the reader is certain to see** (§8.11.3): where the region
+/// takes an object at one placement and the other is in optional content, the producer's object
+/// stays in the file for a placement that may be hidden, and the report says so.
+#[test]
+fn an_original_kept_for_a_placement_on_a_layer_is_named() {
+    let layer = "<< /Type /OCG /Name (Layer) >>";
+    let image = grey_picture("");
+    let near = "q 80 0 0 80 10 10 cm /Im Do Q";
+    let far = "q 80 0 0 80 110 110 cm /Im Do Q";
+    let form = |entries: &str, content: &str| {
+        stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [0 0 200 200] {entries}"),
+            content,
+        )
+    };
+    let square = form("", ".5 g 10 10 80 80 re f");
+    let small = "q .5 0 0 .5 100 100 cm /X Do Q";
+    for (content, held, is_said) in [
+        (format!("{near} {far}"), form("", far), false),
+        (format!("{near} /OC /L BDC {far} EMC"), form("", far), true),
+        (format!("{near} /OC /L BDC /Y Do EMC"), form("", far), true),
+        (format!("{near} /Y Do"), form("/OC 6 0 R", far), true),
+        (format!("{near} /Y Do"), form("", far), false),
+        (format!("/X Do {small}"), form("", far), false),
+        (format!("/X Do /OC /L BDC {small} EMC"), form("", far), true),
+        ("/X Do /Y Do".to_owned(), form("/OC 6 0 R", small), true),
+    ] {
+        let source = page(
+            &content,
+            "/Properties << /L 6 0 R >> /XObject << /Im 7 0 R /X 8 0 R /Y 9 0 R >>",
+            "20 20 60 60",
+            &[layer, &image, &square, &held],
+        );
+        let (report, _) = redacted(&source);
+        let said = report
+            .warnings
+            .iter()
+            .any(|warning| warning.detail.contains("another placement on it"));
+        assert_eq!(said, is_said, "{content}: {:?}", report.warnings);
+    }
+}
+
+/// **Nothing of what was marked stays in the file beside the copies** (§12.5.6.23: "remove all
+/// traces of the specified content"). An image marked at each of two placements, one whole and one
+/// in its left half: its left samples are in no object of the file, whoever names it, nor are its
+/// variants, its packet, the page's thumbnail, or the revision before the last.
+#[test]
+fn an_image_marked_at_two_placements_leaves_nothing_of_it() {
+    let row = "LLLLRRRR";
+    let image = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray /SMask 7 0 R /Metadata 9 0 R \
+         /Alternates [<< /Image 8 0 R >>]",
+        &row.repeat(8),
+    );
+    let mask = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        &"MMMMNNNN".repeat(8),
+    );
+    let variant = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        &"AAAAAAAA".repeat(8),
+    );
+    let packet = stream("/Type /Metadata /Subtype /XML", "<x>XXXX a thumbnail</x>");
+    let form = stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 200 200] \
+         /Resources << /XObject << /Im 6 0 R /Unused 6 0 R >> >>",
+        "q 80 0 0 80 10 110 cm /Im Do Q",
+    );
+    let whole = "q 80 0 0 80 10 10 cm /Im Do Q";
+    for (content, name) in [
+        (
+            format!("{whole} q 80 0 0 80 10 110 cm /Im Do Q"),
+            "both on the page",
+        ),
+        (format!("{whole} /X Do"), "one in a form"),
+        (
+            format!("{whole} q 80 0 0 80 10 110 cm /Other Do Q"),
+            "under two names",
+        ),
+    ] {
+        let first = page(
+            &content,
+            "/XObject << /Im 6 0 R /Other 6 0 R /Never 6 0 R /X 10 0 R >>",
+            "0 0 100 100",
+            &[&image, &mask, &variant, &packet, &form],
+        );
+        // The region is a second revision's: the first has none, and is under it in the file.
+        let two = "<< /Type /Annot /Subtype /Redact /Rect [0 0 100 200] \
+                   /QuadPoints [0 100 100 100 0 0 100 0 0 200 50 200 0 100 50 100] >>";
+        let at = first.len();
+        let previous = String::from_utf8_lossy(&first)
+            .rsplit("startxref\n")
+            .next()
+            .and_then(|tail| tail.lines().next().map(str::to_owned))
+            .expect("an offset");
+        let mut source = first.clone();
+        source.extend_from_slice(format!("5 0 obj\n{two}\nendobj\n").as_bytes());
+        let xref = source.len();
+        source.extend_from_slice(
+            format!(
+                "xref\n5 1\n{at:010} 00000 n \ntrailer\n<< /Size 11 /Root 1 0 R /Prev {previous} \
+                 >>\nstartxref\n{xref}\n%%EOF\n"
+            )
+            .as_bytes(),
+        );
+        let (report, out) = redacted(&source);
+        let read = Document::open(out.clone()).expect("the output opens");
+        let mut kept = out;
+        for number in read.xref().object_numbers() {
+            let object = read.get(pdf_syntax::ObjectId::new(number, 0));
+            if let Some(data) = object
+                .as_stream()
+                .and_then(|stream| read.decoded_stream_data(stream))
+            {
+                kept.extend_from_slice(&data);
+            }
+        }
+        for trace in ["LLLL", "MMMM", "AAAA", "XXXX"] {
+            assert!(
+                !kept.windows(4).any(|bytes| bytes == trace.as_bytes()),
+                "{name}: {trace} is in the file: {:?}",
+                report.warnings
+            );
+        }
+        // What the second placement kept is there, so the traces were looked for where they are.
+        assert!(kept.windows(4).any(|bytes| bytes == b"RRRR"), "{name}");
+    }
+}

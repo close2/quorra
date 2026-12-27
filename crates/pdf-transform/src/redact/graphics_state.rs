@@ -128,24 +128,7 @@ impl Walk<'_> {
             Object::Null => {}
             mask => self.graphics.soft_masked = mask.as_dict().is_some(),
         }
-        let dash = self.document.get_key(dict, "D");
-        if let Some([array, phase]) = dash.as_array() {
-            let array = self.document.resolve(array);
-            let dashes: Vec<f64> = array.as_array().map_or_default(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| self.document.resolve(item).as_number())
-                    .collect()
-            });
-            if dashes.iter().any(|dash| *dash < 0.0) || dashes.iter().all(|dash| *dash == 0.0) {
-                self.graphics.dashes = Vec::new();
-                self.graphics.dash_phase = 0.0;
-            } else {
-                self.graphics.dashes = dashes;
-                self.graphics.dash_phase =
-                    self.document.resolve(phase).as_number().unwrap_or_default();
-            }
-        }
+        self.graphics.dash_entry(self.document, dict);
         Ok(())
     }
 }

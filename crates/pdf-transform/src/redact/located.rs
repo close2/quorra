@@ -48,21 +48,22 @@
 //! producer's dictionary with the destroyed parts replaced — and the resource entry naming it in
 //! the stream that painted it is given the new object. The producer's object stays for whatever
 //! else names it, so a placement elsewhere that draws it outside the region draws what the producer
-//! wrote; two placements on one page naming the same entry take the union of what each destroys,
-//! as two placements of one image do (ADR 1277). One stream can paint an entry under a region and
-//! again outside every one, by `sh` under another transform: the draws under the region then name
-//! the replacement under a name of its own, and the entry stays for the other
-//! ([`Walk::settle_shadings`], ADR 9666).
+//! wrote. Two placements on one page that lose the same data name one replacement; two that lose
+//! different data name one each, and a placement that loses none keeps the producer's
+//! ([`super::placements`], ADR 10450), as two placements of one image do. Which draw names which is
+//! written in the stream: its `sh`, `scn` or `SCN` is given the replacement's own name.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashSet};
 
 use pdf_render::Transform;
 use pdf_render::geom::Point;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::serialize::flate_encode;
 
+use super::forms::Slot;
 use super::mesh::{self, Placement};
+use super::placements::bits;
 use super::{Walk, mapping};
 
 mod guard;
@@ -95,7 +96,8 @@ impl Category {
 pub(super) enum Key {
     /// An indirect object.
     Object(ObjectId),
-    /// A direct entry.
+    /// A direct entry: of the form's own resources, or of the page's where the form states none
+    /// (§7.8.3).
     Direct {
         form: Option<ObjectId>,
         category: Category,
@@ -104,21 +106,23 @@ pub(super) enum Key {
     /// No entry of the producer's: the transparency group a cut fill and stroke are painted as,
     /// by its place in the walk's list ([`super::painting`], ADR 9667).
     Group(usize),
+    /// One of the copies of the entry the key names, for the placements that lose the same data of
+    /// it and no other ([`super::placements`], ADR 10450).
+    Copy(Box<Key>, usize),
 }
 
-/// The entries a stream drew outside every region, each with the first placement drawn and whether
-/// another differed from it.
-pub(super) type DrawnOutside = HashMap<(Category, Vec<u8>), (Transform, bool)>;
-
-/// Where an edit writes back the producer's `sh` with its operand.
-pub(super) struct Operand {
-    /// The edit, by its place in the stream's edits.
-    pub(super) edit: usize,
-    /// Where in the edit's replacement the operand starts.
-    pub(super) at: usize,
-    /// The name it states, decoded.
-    pub(super) name: Vec<u8>,
+impl Key {
+    /// The producer's entry the replacement is of.
+    pub(super) fn entry(&self) -> &Self {
+        match self {
+            Self::Copy(entry, _) => entry,
+            other => other,
+        }
+    }
 }
+
+/// The entries a stream drew outside every region, as the producer wrote them.
+pub(super) type DrawnOutside = HashSet<(Category, Vec<u8>)>;
 
 /// One entry some placement asked to have its located data destroyed, with every placement.
 pub(super) struct Request {
@@ -127,6 +131,18 @@ pub(super) struct Request {
     entry: Object,
     /// Each placement's map from the shading's space into the display list's.
     placements: Vec<Transform>,
+}
+
+/// One producer's entry with every placement that asked for data of it, which
+/// [`super::placements`] decides from.
+pub(super) struct Asking {
+    pub(super) key: Key,
+    category: Category,
+    entry: Object,
+    /// Each placement once, in the order first asked.
+    pub(super) placements: Vec<Transform>,
+    /// The same, by their bits.
+    pub(super) known: HashSet<[u32; 6]>,
 }
 
 /// A replacement object, in the source document's terms except where it holds an object of its
@@ -234,21 +250,23 @@ impl Walk<'_> {
         self.request(Category::Shading, name, entry, self.ctm);
     }
 
-    /// Asks for a shading pattern's located data to be destroyed at a painted path's placement.
+    /// Asks for a shading pattern's located data to be destroyed where the stream running now
+    /// places it.
+    pub(super) fn request_pattern(&mut self, name: &[u8], entry: &Object) {
+        let placement = self.pattern_placement(entry);
+        self.request(Category::Pattern, name, entry, placement);
+    }
+
+    /// Where the stream running now places the pattern `entry`.
     ///
     /// §8.7.3.1: a pattern's `/Matrix` "maps pattern space to the default coordinate space of
     /// the pattern's parent content stream", which is the space the stream running now began in.
-    pub(super) fn request_pattern(&mut self, name: &[u8], entry: &Object) {
+    fn pattern_placement(&self, entry: &Object) -> Transform {
         let pattern = self.document.resolve(entry);
         let matrix = pattern.as_dict().map_or(Transform::IDENTITY, |pattern| {
             super::stated_matrix(self.document, pattern)
         });
-        self.request(
-            Category::Pattern,
-            name,
-            entry,
-            matrix.then(self.stream_base),
-        );
+        matrix.then(self.stream_base)
     }
 
     fn request(&mut self, category: Category, name: &[u8], entry: &Object, to_display: Transform) {
@@ -256,11 +274,34 @@ impl Walk<'_> {
             return;
         }
         let key = self.key_of(category, name, entry);
+        let place = bits(to_display);
+        if let Some(asking) = self.seen.asked.iter_mut().find(|asking| asking.key == key) {
+            if asking.known.insert(place) {
+                asking.placements.push(to_display);
+            }
+        } else {
+            self.seen.asked.push(Asking {
+                key: key.clone(),
+                category,
+                entry: entry.clone(),
+                placements: vec![to_display],
+                known: HashSet::from([place]),
+            });
+        }
+        // A copy is named where a stream draws it ([`Self::copy_drawn`]).
+        let key = if let Some(Slot::Copy(copy)) = self.plan.located_at(&key, to_display)
+            && !self.in_cell
+        {
+            Key::Copy(Box::new(key), copy)
+        } else {
+            self.override_entry(category, name, &key);
+            key
+        };
         if let Some((_, request)) = self.located.iter_mut().find(|(known, _)| *known == key) {
             request.placements.push(to_display);
         } else {
             self.located.push((
-                key.clone(),
+                key,
                 Request {
                     category,
                     entry: entry.clone(),
@@ -268,151 +309,133 @@ impl Walk<'_> {
                 },
             ));
         }
-        if !self
+    }
+
+    /// Gives this stream's entry `name` the replacement `key`.
+    fn override_entry(&mut self, category: Category, name: &[u8], key: &Key) {
+        let known = self
             .added_overrides
             .iter()
-            .any(|(known, named, _)| *known == category && named.as_slice() == name)
-        {
-            self.added_overrides.push((category, name.to_vec(), key));
+            .any(|(known, named, _)| *known == category && named.as_slice() == name);
+        if !known {
+            self.added_overrides
+                .push((category, name.to_vec(), key.clone()));
         }
+    }
+
+    /// The name this stream draws the entry `name` by at `placement`, where that is a copy's: one
+    /// of its own, which the stream's resources gain. A cell's stream is not rewritten, and names
+    /// none.
+    fn copy_drawn(
+        &mut self,
+        category: Category,
+        (name, entry): (&[u8], &Object),
+        placement: Transform,
+    ) -> Option<Vec<u8>> {
+        if self.reading_back || self.in_cell {
+            return None;
+        }
+        let key = self.key_of(category, name, entry);
+        let Some(Slot::Copy(copy)) = self.plan.located_at(&key, placement) else {
+            return None;
+        };
+        let key = Key::Copy(Box::new(key), copy);
+        let named = self
+            .added_overrides
+            .iter()
+            .find(|(_, _, known)| *known == key);
+        if let Some((_, fresh, _)) = named {
+            return Some(fresh.clone());
+        }
+        let stem = match category {
+            Category::Shading => "RedactShading",
+            Category::Pattern | Category::Group => "RedactPattern",
+        };
+        let fresh = self.free_name(category.key(), stem, |candidate| {
+            let mut overrides = self.added_overrides.iter();
+            overrides.any(|(known, named, _)| *known == category && named == candidate)
+        });
+        self.added_overrides.push((category, fresh.clone(), key));
+        Some(fresh)
+    }
+
+    /// The name an `sh` of `name` under the transform in force is given, where it draws a copy.
+    pub(super) fn shading_copy(&mut self, name: &[u8], entry: &Object) -> Option<Vec<u8>> {
+        self.copy_drawn(Category::Shading, (name, entry), self.ctm)
+    }
+
+    /// The name an `scn` or `SCN` of `name` is given in the stream running now, where it selects a
+    /// copy.
+    pub(super) fn pattern_copy(&mut self, name: &[u8], entry: &Object) -> Option<Vec<u8>> {
+        let placement = self.pattern_placement(entry);
+        self.copy_drawn(Category::Pattern, (name, entry), placement)
     }
 
     /// Records that a draw through this stream's resources painted the entry `name` of
     /// `category` and asked for none of its data destroyed — a draw outside every region.
-    ///
-    /// The stream's own record is what [`Walk::settle_shadings`] keeps the entry by. In the page's
-    /// ([`Walk::unasked_draws`]) only a direct entry of the page's own resources is recorded, reached from the page's
-    /// content or a form that states no `/Resources` (§7.8.3): it is the one
-    /// [`Walk::override_fallen_back`] would replace in the page's resources, and an entry named by
-    /// reference keeps its own object for every draw that asked for nothing.
     pub(super) fn drawn_unasked(&mut self, category: Category, name: &[u8]) {
         if self.reading_back {
             return;
         }
-        // §8.7.3.1 places a pattern against its parent content stream, whatever transform the
-        // draw is made under, so every draw of one in a stream has one placement.
+        let Some(entry) = self.named_entry(category.key(), name) else {
+            return;
+        };
         let placement = match category {
             Category::Shading => self.ctm,
-            Category::Pattern | Category::Group => self.stream_base,
+            Category::Pattern | Category::Group => self.pattern_placement(&entry),
         };
-        let note = |draws: &mut DrawnOutside| {
-            draws
-                .entry((category, name.to_vec()))
-                .and_modify(|(first, several)| *several |= *first != placement)
-                .or_insert((placement, false));
-        };
-        note(&mut self.drawn_outside);
-        if !self.resources_held.of_page {
+        let key = self.key_of(category, name, &entry);
+        let copied = matches!(self.plan.located_at(&key, placement), Some(Slot::Copy(_)));
+        self.seen
+            .drawn
+            .entry(key)
+            .or_default()
+            .insert(bits(placement));
+        if copied && !self.in_cell {
             return;
         }
-        note(&mut self.page_names_outside);
-        let table = self.document.get_key(&self.resources, category.key());
-        let direct = table
-            .as_dict()
-            .and_then(|table| table.get_by_name(&Name::new(name)))
-            .is_some_and(|entry| entry.as_reference().is_none());
-        if direct
-            && !self
-                .unasked_draws
-                .iter()
-                .any(|(known, named)| *known == category && named.as_slice() == name)
-        {
-            self.unasked_draws.push((category, name.to_vec()));
+        self.drawn_outside.insert((category, name.to_vec()));
+        if self.resources_held.of_page {
+            self.page_names_outside.insert((category, name.to_vec()));
         }
     }
 
-    /// Decides, once a stream is walked, which of its entries stay beside their replacements.
+    /// Notes, once a stream is walked, which entries it still draws as the producer wrote them.
     ///
-    /// §12.5.6.23 identifies the content in the region and no other. An `sh` outside every region
-    /// under the transform the ones inside it were painted under shows none of the data destroyed,
-    /// which is located in the region alone; under any other transform it would show the holes. So
-    /// there the replacement is added under a new name, which the operands of the draws in the
-    /// region are rewritten to, and the producer's entry stays for the rest (ADR 9666). An axial
-    /// shading has no located data and no replacement, so nothing is renamed for it. A pattern's
-    /// placement is one for the whole stream, so its replacement serves every draw there.
-    ///
-    /// Where no `sh` in the region left a part to paint, no operand names the replacement, and the
-    /// producer's entry stays with nothing beside it.
-    ///
-    /// An entry drawn outside a region and not replaced here is noted for the page, so that its
-    /// object is not given another stream's replacement ([`super::undrawn`]).
+    /// §12.5.6.23 identifies the content in the region and no other, so an object something draws
+    /// outside every region is not given another stream's replacement ([`super::undrawn`]). A form
+    /// that states no `/Resources` and is written as it was resolves its names in the page's
+    /// (§7.8.3), so its draws show whatever the page's entries become and are the page's to note.
     pub(super) fn settle_shadings(&mut self) {
-        let operands = std::mem::take(&mut self.shading_operands);
         let outside = std::mem::take(&mut self.drawn_outside);
-        if self.reading_back {
+        if self.reading_back || (self.resources_held.of_page && self.edits.is_empty()) {
             return;
         }
-        let mut renamed: HashMap<Vec<u8>, Vec<u8>> = HashMap::new();
-        let mut outside: Vec<_> = outside.into_iter().collect();
-        outside.sort_unstable_by(|((a, one), _), ((b, other), _)| (a, one).cmp(&(b, other)));
-        for ((category, name), (first, several)) in &outside {
-            let requested = self
+        for (category, name) in outside {
+            let replaced = self
                 .added_overrides
                 .iter()
-                .position(|(known, named, _)| known == category && named == name);
-            if let Some(at) = requested {
-                let one_placement = !several && self.cut_only_at(at, *first);
-                if *category != Category::Shading || one_placement || self.is_axial(name) {
-                    continue;
-                }
-                if !operands.iter().any(|operand| operand.name == *name) {
-                    let (_, _, key) = self.added_overrides.remove(at);
-                    self.still_shown.insert(key);
-                    continue;
-                }
-                let fresh = self.free_name("Shading", "RedactShading", |candidate| {
-                    renamed.values().any(|name| name == candidate)
-                });
-                if let Some((_, named, key)) = self.added_overrides.get_mut(at) {
-                    named.clone_from(&fresh);
-                    self.still_shown.insert(key.clone());
-                }
-                renamed.insert(name.clone(), fresh);
-            } else if let Some(key) = self.entry_key(*category, name) {
+                .any(|(known, named, _)| *known == category && *named == name);
+            if !replaced && let Some(key) = self.entry_key(category, &name) {
                 self.still_shown.insert(key);
             }
         }
-        for operand in operands {
-            let Some(fresh) = renamed.get(&operand.name) else {
-                continue;
-            };
-            if let Some((_, _, bytes)) = self.edits.get_mut(operand.edit) {
-                bytes.truncate(operand.at);
-                bytes.push(b'/');
-                bytes.extend_from_slice(fresh);
-                bytes.extend_from_slice(b" sh\nQ\n");
+    }
+
+    /// [`Self::settle_shadings`] for the page, once it is walked: its own content's draws, and
+    /// those of every stream that resolves its names in the page's resources.
+    pub(super) fn settle_page_shadings(&mut self) {
+        self.override_fallen_back();
+        let outside = std::mem::take(&mut self.page_names_outside);
+        for (category, name) in outside {
+            let replaced = self
+                .added_overrides
+                .iter()
+                .any(|(known, named, _)| *known == category && *named == name);
+            if !replaced && let Some(key) = self.entry_key(category, &name) {
+                self.still_shown.insert(key);
             }
         }
-    }
-
-    /// Decides for the page's own stream, once the whole page is walked.
-    ///
-    /// A form that states no `/Resources` resolves its names in the page's (§7.8.3), so its draws
-    /// show whatever the page's entries become, and count here as the page's own do.
-    pub(super) fn settle_page_shadings(&mut self) {
-        self.drawn_outside = std::mem::take(&mut self.page_names_outside);
-        self.settle_shadings();
-    }
-
-    /// Whether every placement the replacement at `at` of [`Walk::added_overrides`] was cut for is
-    /// `placement`, an `sh` the region took whole among them.
-    fn cut_only_at(&self, at: usize, placement: Transform) -> bool {
-        self.added_overrides
-            .get(at)
-            .and_then(|(_, _, key)| self.located.iter().find(|(known, _)| known == key))
-            .is_some_and(|(_, request)| request.placements.iter().all(|cut| *cut == placement))
-    }
-
-    /// Whether the shading this stream's resources name is §8.7.4.5.3's axial one.
-    fn is_axial(&self, name: &[u8]) -> bool {
-        let table = self.document.get_key(&self.resources, "Shading");
-        table
-            .as_dict()
-            .and_then(|table| table.get_by_name(&Name::new(name)))
-            .map(|entry| self.document.resolve(entry))
-            .as_ref()
-            .and_then(Object::as_dict)
-            .is_some_and(|dict| self.document.integer_key(dict, "ShadingType") == Some(2))
     }
 
     /// The key a destruction of this stream's entry `name` would be written under.
@@ -427,7 +450,9 @@ impl Walk<'_> {
         match entry {
             Object::Reference(id) => Key::Object(*id),
             _ => Key::Direct {
-                form: self.forms_open.last().copied(),
+                form: (!self.resources_held.of_page)
+                    .then(|| self.forms_open.last().copied())
+                    .flatten(),
                 category,
                 name: name.to_vec(),
             },
@@ -467,48 +492,23 @@ impl Walk<'_> {
     /// it names, wherever the page is written (ADR 3873). An entry the page's own content replaced
     /// already keeps the page's replacement, which is the one its draws need.
     ///
-    /// An entry something else drew through the page's resources outside every region keeps the
-    /// producer's entry there: the replacement's data were destroyed where the form placed them,
-    /// and under that other placement the destroyed data would land outside the region, on a mark
-    /// the annotation did not identify (2391-Y05, ADR 4038). The form's copy still names the
-    /// replacement in resources of its own ([`super::build_form`]), and the producer's entry stays
-    /// for the draw that shows it, as the module's rule keeps it for any placement elsewhere.
-    pub(super) fn override_fallen_back(&mut self) {
+    /// An entry another placement keeps is no such one: its copies have names of their own, and the
+    /// page's entry stays the producer's (2391-Y05, ADR 4038, ADR 10450).
+    fn override_fallen_back(&mut self) {
         let fallen: Vec<(Category, Vec<u8>, Key)> = self
             .located
             .iter()
             .filter_map(|(key, _)| match key {
                 Key::Direct {
-                    form: Some(form),
+                    form: None,
                     category,
                     name,
-                } if self.document.get(*form).as_stream().is_some_and(|stream| {
-                    self.document
-                        .get_key(&stream.dict, "Resources")
-                        .as_dict()
-                        .is_none()
-                }) =>
-                {
-                    Some((*category, name.clone(), key.clone()))
-                }
+                } => Some((*category, name.clone(), key.clone())),
                 _ => None,
             })
             .collect();
         for (category, name, key) in fallen {
-            if self
-                .unasked_draws
-                .iter()
-                .any(|(known, named)| *known == category && *named == name)
-            {
-                continue;
-            }
-            if !self
-                .added_overrides
-                .iter()
-                .any(|(known, named, _)| *known == category && *named == name)
-            {
-                self.added_overrides.push((category, name, key));
-            }
+            self.override_entry(category, &name, &key);
         }
     }
 
@@ -517,16 +517,11 @@ impl Walk<'_> {
     pub(super) fn finish_located(&self) -> Result<BTreeMap<Key, Built>, String> {
         let mut out = BTreeMap::new();
         for (key, request) in &self.located {
-            let built = match request.category {
-                Category::Shading => self.build_shading(&request.entry, &request.placements)?,
-                Category::Pattern => self.build_pattern(&request.entry, &request.placements)?,
-                Category::Group => None,
-            };
+            let built = self.build_entry(request.category, &request.entry, &request.placements)?;
             if let Some(built) = built {
                 out.insert(key.clone(), built);
-            } else if self.still_shown.contains(key) {
-                // A stream's edits may name this one by a name of its own, which has to be
-                // defined whether or not any of its data was located in the region.
+            } else if matches!(key, Key::Copy(..)) {
+                // A stream names this one, so it is defined whatever it lost.
                 out.insert(key.clone(), Built::Source(request.entry.clone()));
             }
         }
@@ -534,6 +529,29 @@ impl Walk<'_> {
             out.insert(Key::Group(index), group.clone());
         }
         Ok(out)
+    }
+
+    /// What `asking`'s entry becomes for `placements` of it, or `None` where nothing of it is
+    /// located in the region alone.
+    pub(super) fn build(
+        &self,
+        asking: &Asking,
+        placements: &[Transform],
+    ) -> Result<Option<Built>, String> {
+        self.build_entry(asking.category, &asking.entry, placements)
+    }
+
+    fn build_entry(
+        &self,
+        category: Category,
+        entry: &Object,
+        placements: &[Transform],
+    ) -> Result<Option<Built>, String> {
+        match category {
+            Category::Shading => self.build_shading(entry, placements),
+            Category::Pattern => self.build_pattern(entry, placements),
+            Category::Group => Ok(None),
+        }
     }
 
     fn build_pattern(

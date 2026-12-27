@@ -8,11 +8,30 @@
 use pdf_render::Transform;
 use pdf_syntax::object::{Dictionary, Name, Object};
 
+use super::forms::Asked;
 use super::{
-    AddedForms, AddedMasks, AddedStates, Edits, Entered, FormEdit, Frame, GraphicsState, InForce,
-    MAX_DEPTH, Operand, Overrides, Saved, TextState, Walk, apply_edits, holds, overlaps,
-    page_resources, stated_matrix, stated_resources,
+    AddedForms, AddedImages, AddedMasks, AddedStates, Edits, Entered, FormEdit, Frame,
+    GraphicsState, InForce, MAX_DEPTH, Operand, Overrides, Saved, TextState, Walk, apply_edits,
+    holds, overlaps, page_resources, stated_resources,
 };
+
+/// What a stream's edits name that its producer's resources do not hold.
+pub(super) struct Named {
+    forms: AddedForms,
+    images: AddedImages,
+    overrides: Overrides,
+    masks: AddedMasks,
+}
+
+impl Named {
+    /// Whether they name nothing new.
+    pub(super) fn is_empty(&self) -> bool {
+        self.forms.is_empty()
+            && self.images.is_empty()
+            && self.overrides.is_empty()
+            && self.masks.is_empty()
+    }
+}
 
 impl Walk<'_> {
     /// `Do`: an image that meets the region is cleared (§12.5.6.23); a form or an image the
@@ -63,11 +82,14 @@ impl Walk<'_> {
                 self.stencil_painted(dict, placed)?;
                 if !self.regions.iter().any(|region| overlaps(*region, placed)) {
                     // The image is nowhere near a redaction: it crosses the output untouched.
+                    self.image_missed(&entry, dict);
                     return Ok(());
                 }
-                let clears = self.plan_image_clear(&name, &entry, &object)?;
-                self.clears.extend(clears);
-                Ok(())
+                self.clear_image(
+                    &name,
+                    (&entry, &object),
+                    (name_start, keyword_start.saturating_add(2)),
+                )
             }
             b"Form" => self.run_form(
                 &name,
@@ -148,22 +170,14 @@ impl Walk<'_> {
             ));
         };
 
-        let matrix = stated_matrix(self.document, &stream.dict);
+        let matrix = super::stated::form_matrix(self.document, &stream.dict);
         let resources = self.resources_of(&stream.dict);
-        let group = self
-            .document
-            .get_key(&stream.dict, "Group")
-            .as_dict()
-            .is_some_and(|group| {
-                self.document
-                    .get_key(group, "S")
-                    .as_name()
-                    .is_some_and(|name| name.as_bytes() == b"Transparency")
-            });
+        let group = self.is_a_transparency_group(&stream.dict);
         let placed = matrix.then(self.ctm);
         // Table 93: the form is clipped to its `/BBox`.
-        let bounds = super::numbers(self.document, &stream.dict, "BBox")
-            .and_then(|bounds| <[f32; 4]>::try_from(bounds).ok());
+        let bounds = super::stated::form_box(self.document, &stream.dict);
+        let optional = usize::from(stream.dict.get("OC").is_some());
+        self.optional_forms = self.optional_forms.saturating_add(optional);
         let is_shown_whole = self.is_shown_whole(bounds, placed);
         let saved = self.enter_frame(resources, placed, Some(entered), group);
         self.enter_bounds(bounds, placed);
@@ -185,23 +199,25 @@ impl Walk<'_> {
         }
         // Left while the form is still the innermost open one, whose direct entries the frame
         // settles under its own key.
-        let (edits, states, (named, overrides, masks), resources) = self.leave_frame(saved);
+        let (edits, states, named, resources) = self.leave_frame(saved);
         if form_id.is_some() {
             self.forms_open.pop();
         }
+        self.optional_forms = self.optional_forms.saturating_sub(optional);
         walked?;
 
         let edited = (!edits.is_empty()).then(|| apply_edits(&data, edits));
-        if let Some(id) = form_id {
-            self.form_outcomes.push((id, edited.clone()));
-        }
         let Some(content) = edited else {
+            if let Some(id) = form_id {
+                self.seen.forms.push((id, None));
+            }
             // Nothing of this form falls under the region: its stream crosses the output byte
             // for byte, and so does the `Do` that draws it.
             return match form_id {
-                Some(id) if self.split.contains_key(&id) => {
+                Some(id) if self.plan.forms.contains_key(&id) => {
                     *self.missed_forms.entry(id).or_insert(false) |= is_shown_whole;
-                    self.place_split(id, None, (entered, reached_from))
+                    self.place_split(id, None, (entered, reached_from));
+                    Ok(())
                 }
                 _ => Ok(()),
             };
@@ -221,15 +237,29 @@ impl Walk<'_> {
             private,
             resources,
             states,
-            forms: named,
-            overrides,
-            masks,
+            forms: named.forms,
+            images: named.images,
+            overrides: named.overrides,
+            masks: named.masks,
             placement_copy: false,
         };
-        if self.split.contains_key(&id) {
-            return self.place_split(id, Some(edit), (entered, reached_from));
+        self.seen.forms.push((id, Some(Asked::of(&edit))));
+        if self.plan.forms.contains_key(&id) {
+            self.place_split(id, Some(edit), (entered, reached_from));
+        } else {
+            self.record_form_edit(edit, reached_from);
         }
-        self.record_form_edit(edit, reached_from)
+        Ok(())
+    }
+
+    /// Whether a form states §11.6.6's transparency group.
+    fn is_a_transparency_group(&self, form: &Dictionary) -> bool {
+        let group = self.document.get_key(form, "Group");
+        group.as_dict().is_some_and(|group| {
+            let kind = self.document.get_key(group, "S");
+            kind.as_name()
+                .is_some_and(|name| name.as_bytes() == b"Transparency")
+        })
     }
 
     /// Sets the page's per-stream state aside and starts a form's, returning what to put back.
@@ -261,10 +291,10 @@ impl Walk<'_> {
             current_state: self.current_state.clone(),
             added_states: std::mem::take(&mut self.added_states),
             added_forms: std::mem::take(&mut self.added_forms),
+            added_images: std::mem::take(&mut self.added_images),
             added_overrides: std::mem::take(&mut self.added_overrides),
             added_masks: std::mem::take(&mut self.added_masks),
             drawn_outside: std::mem::take(&mut self.drawn_outside),
-            shading_operands: std::mem::take(&mut self.shading_operands),
             stream_base: std::mem::replace(&mut self.stream_base, ctm),
             stream_graphics: self.stream_graphics.clone(),
             scope: self.scope,
@@ -292,23 +322,17 @@ impl Walk<'_> {
 
     /// Puts the enclosing stream's state back, returning the form's edits, the graphics states
     /// its edits name and the resources its names were resolved in.
-    pub(super) fn leave_frame(
-        &mut self,
-        saved: Frame,
-    ) -> (
-        Edits,
-        AddedStates,
-        (AddedForms, Overrides, AddedMasks),
-        Dictionary,
-    ) {
+    pub(super) fn leave_frame(&mut self, saved: Frame) -> (Edits, AddedStates, Named, Dictionary) {
         self.settle_shadings();
         self.drawn_outside = saved.drawn_outside;
-        self.shading_operands = saved.shading_operands;
         let edits = std::mem::replace(&mut self.edits, saved.edits);
         let states = std::mem::replace(&mut self.added_states, saved.added_states);
-        let named = std::mem::replace(&mut self.added_forms, saved.added_forms);
-        let overrides = std::mem::replace(&mut self.added_overrides, saved.added_overrides);
-        let masks = std::mem::replace(&mut self.added_masks, saved.added_masks);
+        let named = Named {
+            forms: std::mem::replace(&mut self.added_forms, saved.added_forms),
+            images: std::mem::replace(&mut self.added_images, saved.added_images),
+            overrides: std::mem::replace(&mut self.added_overrides, saved.added_overrides),
+            masks: std::mem::replace(&mut self.added_masks, saved.added_masks),
+        };
         self.stream_base = saved.stream_base;
         self.stream_graphics = saved.stream_graphics;
         self.scope = saved.scope;
@@ -319,7 +343,7 @@ impl Walk<'_> {
         self.current_state = saved.current_state;
         self.restore(saved.state);
         self.answer_deferred();
-        (edits, states, (named, overrides, masks), resources)
+        (edits, states, named, resources)
     }
 
     /// Records one form's edited content in the form's own place, the walk's sequences from
@@ -327,32 +351,20 @@ impl Walk<'_> {
     ///
     /// A form drawn twice on the page is one stream, so this place can hold it only one way: two
     /// placements asking for the same edit are one edit. Two asking for different ones are what
-    /// the first walk of a page notes and the second splits ([`super::forms`], ADR 1363), so on the
-    /// first walk the disagreement is left for [`super::forms::split`] to find.
+    /// one walk of a page notes and the next splits ([`super::forms`], ADR 1363), so here the
+    /// disagreement is left for [`super::forms::split`] to find.
     ///
     /// A form the page does not own is written as a copy for the page (ADR 1196), and the
     /// sequences the placement reached are then in the copy's stream rather than the form's,
     /// which every other placement still draws: they are recorded as the copy's, so that the
     /// structure tree and the copy's own parent-tree entry find them there (ADR 3849).
-    pub(super) fn record_form_edit(
-        &mut self,
-        edit: FormEdit,
-        reached_from: usize,
-    ) -> Result<(), String> {
+    pub(super) fn record_form_edit(&mut self, edit: FormEdit, reached_from: usize) {
         let (id, private) = (edit.id, edit.private);
-        if let Some(earlier) = self
+        let known = self
             .form_edits
             .iter()
-            .find(|earlier| earlier.id == edit.id && !earlier.placement_copy)
-        {
-            if earlier.content != edit.content && !self.split.is_empty() {
-                return Err(format!(
-                    "§8.10.1: the second walk of the page asked form object {} for an edit the \
-                     first did not; the page is refused rather than written from two readings",
-                    edit.id.number
-                ));
-            }
-        } else {
+            .any(|earlier| earlier.id == id && !earlier.placement_copy);
+        if !known {
             self.form_edits.push(edit);
         }
         if private
@@ -367,7 +379,6 @@ impl Walk<'_> {
                 }
             }
         }
-        Ok(())
     }
 
     /// The resources a form's or a cell's stream resolves its names in: the ones its dictionary

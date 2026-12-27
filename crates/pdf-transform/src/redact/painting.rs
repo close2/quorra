@@ -8,9 +8,8 @@ use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::located::{Built, Category, Key};
 use super::{
-    ARC_TOLERANCE, ArrayElement, GraphicsState, Operand, PathObject, Walk, admits_a_cut,
-    cut_to_complement, mapping, overlaps, paths, paths_again, plain_numbers, split_open,
-    split_subpaths,
+    ARC_TOLERANCE, GraphicsState, Operand, PathObject, Walk, admits_a_cut, cut_to_complement,
+    mapping, overlaps, paths, paths_again, plain_numbers, split_open, split_subpaths,
 };
 
 /// Which transparency group §11.7.4.4 encloses a combined fill and stroke in.
@@ -60,7 +59,7 @@ fn union(one: Option<kurbo::Rect>, other: Option<kurbo::Rect>) -> Option<kurbo::
 }
 
 /// One operator whose operand is a resource name.
-fn named_operator(name: &[u8], keyword: &str) -> Vec<u8> {
+pub(super) fn named_operator(name: &[u8], keyword: &str) -> Vec<u8> {
     let mut out = b"/".to_vec();
     out.extend_from_slice(name);
     out.push(b' ');
@@ -147,33 +146,6 @@ impl Walk<'_> {
         if let Some(path) = self.path.as_mut() {
             path.close();
         }
-    }
-
-    /// `d` (§8.4.3.6): the dash pattern and phase.
-    ///
-    /// The pattern decides which stretches of a path are marked at all, so it is applied
-    /// **before** the outline is cut: `kurbo::stroke` takes it in the style and emits each dash
-    /// as its own contour of the outline, which the cut then treats like any other geometry.
-    /// A malformed array — one with a negative entry, or one whose entries are all zero — leaves
-    /// the solid line §8.4.3.6 says a conforming file would have written.
-    pub(super) fn set_dash(&mut self, operands: &[(Operand, usize)]) {
-        let Some((Operand::Array(items), _)) = operands.first() else {
-            return;
-        };
-        let dashes: Vec<f64> = items
-            .iter()
-            .filter_map(|item| match item {
-                ArrayElement::Number(value) => Some(*value),
-                ArrayElement::Str(_) => None,
-            })
-            .collect();
-        if dashes.iter().any(|dash| *dash < 0.0) || dashes.iter().all(|dash| *dash == 0.0) {
-            self.graphics.dashes = Vec::new();
-            self.graphics.dash_phase = 0.0;
-            return;
-        }
-        self.graphics.dashes = dashes;
-        self.graphics.dash_phase = plain_numbers(operands).first().copied().unwrap_or_default();
     }
 
     /// Opens a path object if none is open, remembering where its first operand starts — the

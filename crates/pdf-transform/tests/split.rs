@@ -908,6 +908,40 @@ fn a_page_key_the_source_tree_never_entered_is_not_carried() {
     );
 }
 
+/// Table 355's `/Ref` is an array of references to structure elements. A split that does not carry
+/// the page of one it names cannot name it, so the reference goes, and the report counts it; one
+/// whose element is carried stays, and is not counted.
+#[test]
+fn a_reference_to_an_element_the_split_did_not_carry_is_counted() {
+    let content = "/P << /MCID 0 >> BDC\nEMC\n";
+    let stream = format!(
+        "<< /Length {} >>\nstream\n{content}endstream",
+        content.len()
+    );
+    let bytes = tagged_file(&[
+        "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 6 0 R /MarkInfo << /Marked true >> >>",
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 5 0 R /StructParents 0 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >> \
+         /Contents 5 0 R /StructParents 1 >>",
+        &stream,
+        "<< /Type /StructTreeRoot /K [7 0 R] /ParentTree << /Nums [0 [8 0 R] 1 [9 0 R]] >> \
+         /ParentTreeNextKey 2 >>",
+        "<< /Type /StructElem /S /Sect /P 6 0 R /K [8 0 R 9 0 R] >>",
+        "<< /Type /StructElem /S /P /P 7 0 R /Pg 3 0 R /K [0] /Ref [7 0 R 9 0 R] >>",
+        "<< /Type /StructElem /S /Note /P 7 0 R /Pg 4 0 R /K [0] /Ref [7 0 R] >>",
+    ]);
+    let (report, _) = split(&bytes, "1", Pieces::EachPage);
+    assert!(
+        said(&report).contains("Table 355: 1 /Ref reference(s)"),
+        "{:?}",
+        said(&report)
+    );
+    let (report, _) = split(&bytes, "2", Pieces::EachPage);
+    assert!(!said(&report).contains("/Ref"), "{:?}", said(&report));
+}
+
 /// Table 355 makes `/P` "( Required; shall be an indirect reference )", so an element written
 /// directly into its parent's `/K` is one the carry, which rebuilds the hierarchy by reference,
 /// does not write. Its page is carried, so the report names the element's form as the reason

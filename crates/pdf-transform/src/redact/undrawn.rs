@@ -156,7 +156,8 @@ pub(super) fn adopt(
             }
         }
         for image in &mut page.images {
-            if image.private && !drawn.contains(&image.id) && taken.insert(image.id) {
+            let kept = image.copy.is_some() || page.names.missed_images.contains_key(&image.id);
+            if !kept && image.private && !drawn.contains(&image.id) && taken.insert(image.id) {
                 image.private = false;
             }
         }
@@ -310,7 +311,9 @@ fn copied(page: &AppliedPage) -> Vec<ObjectId> {
         .iter()
         .filter(|form| form.private && !form.placement_copy)
         .map(|form| form.id);
-    let images = page.images.iter().filter(|image| image.private);
+    let images = page.images.iter().filter(|image| {
+        image.private && image.copy.is_none() && !page.names.missed_images.contains_key(&image.id)
+    });
     forms
         .chain(images.map(|image| image.id))
         .chain(located(page))
@@ -345,7 +348,7 @@ pub(super) fn kept(
         .located
         .iter()
         .filter(|(_, built)| matches!(built, Built::New(_)))
-        .filter_map(|(key, _)| match key {
+        .filter_map(|(key, _)| match key.entry() {
             Key::Object(id) => {
                 let replaced = applied
                     .iter()
@@ -353,8 +356,8 @@ pub(super) fn kept(
                 (!replaced).then(|| format!("the shading or pattern object {}", id.number))
             }
             Key::Direct { name, .. } => {
-                let is_kept = page.names.still_shown.contains(key)
-                    || direct_entry(document, page, key, counts).is_some_and(|found| {
+                let is_kept = page.names.still_shown.contains(key.entry())
+                    || direct_entry(document, page, key.entry(), counts).is_some_and(|found| {
                         !applied.iter().any(|page| {
                             page.direct_in_place.iter().any(|replaced| {
                                 replaced.holder == found.holder && replaced.path == found.path
@@ -368,10 +371,11 @@ pub(super) fn kept(
                     )
                 })
             }
-            Key::Group(_) => None,
+            Key::Group(_) | Key::Copy(..) => None,
         })
         .collect();
     named.sort_unstable();
+    named.dedup();
     named
 }
 

@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 use super::{
     ArrayElement, Codes, CompositeCodes, Operand, Type3Marks, Walk, bbox_of_points, linear,
-    mapping, narrow, numbers, overlaps, plain_numbers, split_codes, write_number, write_pdf_string,
+    mapping, narrow, overlaps, plain_numbers, split_codes, write_number, write_pdf_string,
 };
 
 /// Which font a `Tf` selected, for [`Walk::fonts_read`]: its object where `/Resources /Font`
@@ -35,7 +35,7 @@ const STROKING_MODES: [f64; 4] = [1.0, 2.0, 5.0, 6.0];
 /// §9.3.6's modes in which a Type 3 font's glyph descriptions are not rendered.
 const UNSEEN_MODES: [f64; 2] = [3.0, 7.0];
 /// §9.3.6 Table 104's modes that add the glyphs to the path for clipping.
-pub(super) const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
+const CLIPPING_MODES: [f64; 4] = [4.0, 5.0, 6.0, 7.0];
 
 impl Walk<'_> {
     /// `Tf`: reads the font and settles how many bytes one of its codes is (§9.6, §9.7.5).
@@ -127,8 +127,10 @@ impl Walk<'_> {
         if let Some(font) = self.font {
             if inside {
                 self.fonts_inside.insert(font);
-            } else {
-                self.fonts_outside.insert(font);
+            } else if self.fonts_outside.insert(font) && matches!(self.codes, Some(Codes::Type3(_)))
+            {
+                // Its descriptions are streams of their own, and draw what its resources hold.
+                self.drawn_unread(&Object::Reference(font));
             }
         }
     }
@@ -156,6 +158,13 @@ impl Walk<'_> {
         }
         self.font_readings = self.font_readings.saturating_add(1);
         let codes = self.named_font_codes(name)?;
+        // One written in the resources has no object to be known by where a code is shown.
+        if entry.is_none()
+            && matches!(codes, Codes::Type3(_))
+            && let Some(font) = self.named_entry("Font", name)
+        {
+            self.drawn_unread(&font);
+        }
         self.fonts_read.insert(key, codes.clone());
         Ok(codes)
     }
@@ -239,21 +248,14 @@ impl Walk<'_> {
                     "§9.6.4: the Type 3 font /{shown} cannot be read ({error}); the page is refused"
                 )
             })?;
-        let font_box = numbers(self.document, font, "FontBBox")
-            .and_then(|values| match values.as_slice() {
-                [llx, lly, urx, ury] => Some([
-                    f64::from(*llx),
-                    f64::from(*lly),
-                    f64::from(*urx),
-                    f64::from(*ury),
-                ]),
-                _ => None,
-            })
+        let font_box = super::stated::leading_box(self.document, font, "FontBBox")
+            .map(|values| values.map(f64::from))
             .filter(|values| values.iter().any(|value| *value != 0.0))
             .map(|[llx, lly, urx, ury]| [llx.min(urx), lly.min(ury), llx.max(urx), lly.max(ury)]);
         Ok(Codes::Type3(Arc::new(Type3Marks {
             font: read,
             font_box,
+            known: std::sync::Mutex::default(),
         })))
     }
 
@@ -360,6 +362,14 @@ impl Walk<'_> {
         Ok(())
     }
 
+    /// Whether text shown now joins the clipping path its `ET` sets.
+    ///
+    /// §9.3.6 of a Type 3 font: "If text rendering mode is set to a value of 4, 5, 6 or 7, nothing
+    /// shall be added to the clipping path."
+    pub(super) fn adds_to_the_clip(&self) -> bool {
+        CLIPPING_MODES.contains(&self.text_mode) && !matches!(self.codes, Some(Codes::Type3(_)))
+    }
+
     /// Rewrites a show operator's elements, deleting the codes that meet the region and
     /// restoring their advance as adjustments. `None` means nothing was removed, so the source
     /// bytes are left untouched (the "outside byte-identical" guarantee).
@@ -384,7 +394,7 @@ impl Walk<'_> {
                  page is refused"
                     .to_owned(),
             )
-        } else if CLIPPING_MODES.contains(&self.text_mode) {
+        } else if self.adds_to_the_clip() {
             // A removed code takes its outline out of the clipping path ET sets, and with every
             // one gone "no clipping shall occur": what the glyphs clipped away would be drawn.
             // Restating the clip without the glyphs would be a clip this program composes, so the
@@ -418,6 +428,7 @@ impl Walk<'_> {
                 ArrayElement::Str(bytes) => {
                     any |= self.rewrite_string(bytes, &codes, &mut out)?;
                 }
+                ArrayElement::Null | ArrayElement::Other => {}
             }
         }
         out.push(']');
