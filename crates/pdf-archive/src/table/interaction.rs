@@ -894,8 +894,7 @@ const MAX_PARENT_LINKS: usize = pdf_syntax::serialize::MAX_FIELD_DEPTH;
 fn on_page(object: Option<ObjectId>, page: usize) -> Where {
     Where {
         object,
-        page: Some(page),
-        name: None,
+        ..Where::page(page)
     }
 }
 
@@ -1213,8 +1212,7 @@ fn follow_actions(
         let here = match crate::named(document, &entry) {
             Some(id) => Where {
                 object: Some(id),
-                page: place.page,
-                name: place.name.clone(),
+                ..place
             },
             None => place,
         };

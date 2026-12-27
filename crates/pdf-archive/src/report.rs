@@ -18,6 +18,7 @@ use core::fmt::Write as _;
 
 use crate::finding::Finding;
 use crate::target::Target;
+use pdf_syntax::ObjectId;
 
 /// What became of one requirement when the document was held to it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,6 +100,52 @@ impl Judgement {
             Outcome::Failed { places, total } => crate::tolerance::wholly_tolerated(places, *total),
             _ => false,
         }
+    }
+
+    /// This judgement as one of a copy of the document, `number_of` giving the number each object has
+    /// there.
+    ///
+    /// **The places a person reads and the lists a repair reads are translated together**, by this
+    /// function and no other: a number left as the document's names another object of the copy
+    /// (ISO 32000-2 §7.3.10), and the repair is made to that one (ADR 10691).
+    ///
+    /// A place of an object the copy does not hold is in neither, and is not counted: there is nothing
+    /// of it to repair, and without a number it would read as a place in a page or in the trailer.
+    /// [`crate::Named::left_out`] names it. Where no other place is left the count stands, with none
+    /// listed ([`Self::is_left_out`]).
+    #[must_use]
+    pub fn renumbered(&self, number_of: impl Fn(ObjectId) -> Option<ObjectId>) -> Self {
+        let named = self.named.renumbered(&number_of);
+        let outcome = match &self.outcome {
+            Outcome::Failed { places, total } => {
+                let held: Vec<Finding> = places
+                    .iter()
+                    .filter_map(|finding| finding.renumbered(&number_of))
+                    .collect();
+                let left_out = if named.is_left_out() {
+                    0
+                } else {
+                    places.len().saturating_sub(held.len())
+                };
+                Outcome::Failed {
+                    places: held,
+                    total: total.saturating_sub(left_out),
+                }
+            }
+            other => other.clone(),
+        };
+        Self {
+            outcome,
+            named,
+            ..self.clone()
+        }
+    }
+
+    /// Whether every place this requirement failed at was in an object that the copy judged does not
+    /// hold, so that writing the copy is what met it.
+    #[must_use]
+    pub fn is_left_out(&self) -> bool {
+        self.named.is_left_out()
     }
 }
 

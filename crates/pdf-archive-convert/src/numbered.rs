@@ -55,7 +55,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use pdf_archive::report::{Judgement, Outcome};
+use pdf_archive::report::Outcome;
 use pdf_archive::{Report, Target};
 use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
 use pdf_syntax::serialize::{
@@ -413,11 +413,15 @@ fn decrypted<'a>(document: &Document, edits: &'a Edits) -> Cow<'a, Edits> {
 /// with each chain of references the source's reading gave up.
 ///
 /// The places a source's judgement names are named still, by the numbers `as_numbered` gives them
-/// where the source was written whole ([`renumbered`]). What such a requirement is about, the bytes a
-/// value or the file was written in, is what the numbering wrote again. One that fails in both is
-/// judged as read, by the numbers a repair needs; one the source fails in its trailer alone keeps the
-/// source's count, since the update states the trailer again. The encryption's own is raised from the
-/// source by [`super::raised_judgements`] where the copy is in the clear.
+/// where the source was written whole ([`pdf_archive::Judgement::renumbered`]). An object the copy
+/// does not hold is one nothing leads to, or a length the copy states in the stream itself, and writing
+/// the copy is what met the requirement there.
+///
+/// What such a requirement is about, the bytes a value or the file was written in, is what the
+/// numbering wrote again. One that fails in both is judged as read, by the numbers a repair needs; one
+/// the source fails in its trailer alone keeps the source's count, since the update states the trailer
+/// again. The encryption's own is raised from the source by [`super::raised_judgements`] where the
+/// copy is in the clear.
 fn with_the_sources_findings(
     source: &Report,
     mut read: Report,
@@ -437,8 +441,10 @@ fn with_the_sources_findings(
                     || super::decision::only_the_trailer_is_past_a_limit(failed)
             })
         {
-            *judgement =
-                as_numbered.map_or_else(|| failed.clone(), |numbers| renumbered(failed, numbers));
+            *judgement = as_numbered.map_or_else(
+                || failed.clone(),
+                |numbers| failed.renumbered(|id| numbers.of(id)),
+            );
         }
     }
     // A chain past this reader's bound is the null it was read as in what was written, so nothing
@@ -455,30 +461,6 @@ fn with_the_sources_findings(
         }
     }
     read
-}
-
-/// `judgement` of the source with each object it names by the number it has in the copy.
-///
-/// A repair looks an object up by the number a finding gives, and a number of the source is another
-/// object of the copy or none. An object the copy does not hold is named by no number: nothing leads
-/// to it, so there is nothing of it to repair, and the finding says so.
-fn renumbered(judgement: &Judgement, numbers: &Numbers) -> Judgement {
-    let mut judgement = judgement.clone();
-    if let Outcome::Failed { places, .. } = &mut judgement.outcome {
-        for finding in places {
-            let Some(id) = finding.place.object else {
-                continue;
-            };
-            finding.place.object = numbers.of(id);
-            if finding.place.object.is_none() {
-                finding.what = format!(
-                    "{} (in object {} of the source, which nothing in the document leads to)",
-                    finding.what, id.number
-                );
-            }
-        }
-    }
-    judgement
 }
 
 /// The source's bytes with each object of `edits` after them, for a source whose table was rebuilt.
@@ -859,6 +841,7 @@ fn is_the_files_structure(dict: &Dictionary) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pdf_archive::{Findings, Where};
     use pdf_syntax::object::Name;
 
     use super::*;
@@ -1031,8 +1014,9 @@ mod tests {
     const HEXADECIMAL: &str = "file-structure/hexadecimal-string-digits";
 
     /// **What the source's judgement names is named by the copy's own numbers** (§7.3.10 finds an
-    /// object by its number and nothing else). The source opens with a password alone, so it is
-    /// written whole, and object 3, which nothing names, moves every number after it.
+    /// object by its number and nothing else), in the places a person reads and in the lists a repair
+    /// reads. The source opens with a password alone, so it is written whole, and object 3, which
+    /// nothing names, moves every number after it.
     #[test]
     fn a_judgement_of_the_source_names_the_objects_of_the_copy() {
         let target = Target::Four(pdf_archive::Flavour::Plain);
@@ -1042,41 +1026,67 @@ mod tests {
             "<< /Unused true >>",
             "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>",
         ]));
-        let mut input = pdf_archive::check(&source, target);
-        let judgement = input
-            .judgements
-            .iter_mut()
-            .find(|judgement| judgement.id == HEXADECIMAL)
-            .expect("the row binds the target");
-        let found = |number: u32| pdf_archive::finding::Finding {
-            place: pdf_archive::finding::Where::object(ObjectId::new(number, 0)),
-            what: "an odd count".to_owned(),
-            tolerated: None,
+        let judged = |failed: &[Where]| {
+            let mut input = pdf_archive::check(&source, target);
+            let judgement = input
+                .judgements
+                .iter_mut()
+                .find(|judgement| judgement.id == HEXADECIMAL)
+                .expect("the row binds the target");
+            let mut findings = Findings::default();
+            for place in failed {
+                findings.record(place.clone(), "an odd count");
+            }
+            judgement.named = findings.named().clone();
+            judgement.outcome = Outcome::Failed {
+                places: findings.kept().to_vec(),
+                total: findings.seen(),
+            };
+            let (copy, judged) = numbered(&source, &input, target)
+                .expect("no link is held")
+                .expect("one is numbered");
+            assert!(!copy.is_encrypted());
+            let failed = judged
+                .failures()
+                .find(|judgement| judgement.id == HEXADECIMAL)
+                .expect("the source's judgement stands")
+                .clone();
+            (copy, failed)
         };
-        judgement.outcome = Outcome::Failed {
-            places: vec![found(4), found(3)],
-            total: 2,
-        };
-        let (copy, judged) = numbered(&source, &input, target)
-            .expect("no link is held")
-            .expect("one is numbered");
-        assert!(!copy.is_encrypted());
-        let failed = judged
-            .failures()
-            .find(|judgement| judgement.id == HEXADECIMAL)
-            .expect("the source's judgement stands");
+        let id = |number| ObjectId::new(number, 0);
+        let spoken = |number| Where::file().speaking_of("a font in ", id(number));
+        let (copy, failed) = judged(&[Where::object(id(4)), Where::object(id(3)), spoken(4)]);
         let Outcome::Failed { places, total } = &failed.outcome else {
             panic!("it failed");
         };
-        assert_eq!(*total, 2);
-        let page = copy.get(places[0].place.object.expect("the page is in the copy"));
+        assert_eq!((places.len(), *total), (2, 2));
+        let there = places[0].place.object.expect("the page is in the copy");
+        assert_ne!(there, id(4));
         assert_eq!(
-            page.as_dict()
+            copy.get(there)
+                .as_dict()
                 .and_then(|page| page.get("Type").and_then(Object::as_name).cloned()),
             Some(Name::new(&b"Page"[..]))
         );
-        assert_eq!(places[1].place.object, None);
-        assert!(places[1].what.contains("object 3 of the source"));
+        let stated: Vec<Where> = places.iter().map(|finding| finding.place.clone()).collect();
+        assert_eq!(stated[1], Where::file().speaking_of("a font in ", there));
+        assert_eq!(failed.named.places(), stated);
+        assert_eq!(Vec::from_iter(failed.named.objects()), [&there]);
+        assert_eq!(Vec::from_iter(failed.named.left_out()), [&id(3)]);
+        assert!(failed.named.elsewhere(), "the font names no object");
+
+        // Where the copy holds none of them, no place is listed, and none reads as the trailer's.
+        let (_, failed) = judged(&[Where::object(id(3)), spoken(3)]);
+        assert!(failed.is_left_out() && !failed.named.elsewhere());
+        assert_eq!(
+            failed.outcome,
+            Outcome::Failed {
+                places: Vec::new(),
+                total: 2
+            }
+        );
+        let (_, failed) = judged(&[Where::file()]);
+        assert!(!failed.is_left_out() && failed.named.elsewhere());
     }
 
     /// The title is the document's however its trailer reaches it: through a link, whose number then

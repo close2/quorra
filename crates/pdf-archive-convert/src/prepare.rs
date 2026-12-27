@@ -748,8 +748,12 @@ impl FailedRows {
         provenance: &Provenance<'_>,
         remedies: &super::remedies::Remedies,
     ) -> Self {
-        let mut failed: BTreeSet<&'static str> =
-            input.failures().map(|judgement| judgement.id).collect();
+        // A row whose every object the file written whole left out has nothing to prepare (ADR 10691).
+        let mut failed: BTreeSet<&'static str> = input
+            .failures()
+            .filter(|judgement| !judgement.is_left_out())
+            .map(|judgement| judgement.id)
+            .collect();
         if provenance.packet_takes_no_entry {
             failed.insert(metadata::PACKET_ROW);
         }

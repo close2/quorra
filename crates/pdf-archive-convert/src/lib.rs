@@ -2038,6 +2038,10 @@ fn decision_for(
     judgement: &pdf_archive::Judgement,
     prepared: &Prepared,
 ) -> Decision {
+    // Every object it failed at is one the file, written whole, does not hold (ADR 10691).
+    if judgement.is_left_out() {
+        return Decision::Mechanical(Rewrite::WholeFileRewritten);
+    }
     decided_by_the_file(judgement.id, prepared)
         .or_else(|| decision::kept_as_a_picture(judgement, plan, prepared))
         .or_else(|| appended_pages(remedies, judgement.id, prepared))

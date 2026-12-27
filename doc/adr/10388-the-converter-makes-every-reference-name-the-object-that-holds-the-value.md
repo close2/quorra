@@ -30,9 +30,9 @@ so is one over a source whose cross-reference table had to be rebuilt.
 
 **The file written whole is read back too** (`read_back::copied`). Its objects have numbers of their own, so the two files are walked side by side from the
 catalog and the information dictionary, and each reference pairs one object of the source with one of the copy: a second pairing that says otherwise, or a
-value that differs, and there is no copy. The pairs are also the translation of what the source's judgement names. The findings that are laid over the
-copy's report, and the cuts, are given the copy's numbers, because every repair looks an object up by the number it is given. An object nothing leads to is
-not in the copy; its finding names no object and says which one of the source it was.
+value that differs, and there is no copy. The pairs are also the translation of what the source's judgement names: the findings that are laid over the
+copy's report, and the cuts, are given the copy's numbers, because every repair looks an object up by the number it is given. ADR 10691 has the rule for the
+findings, and what becomes of one at an object the copy does not hold.
 
 The information dictionary is copied from the number the trailer names. Where that is a link, the numbering has put the value there, and starting at the
 number the value had before copied a null.

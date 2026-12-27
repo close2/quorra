@@ -1054,3 +1054,71 @@ fn what_looks_like_a_header_after_an_object_is_no_newer_writing() {
     );
     permitted(&compared(text.into_bytes()), Modification::None);
 }
+
+/// `bytes` with the newest entry of the last object that begins with `header` naming a place some
+/// bytes past the last `to` instead.
+fn led_past(bytes: Vec<u8>, header: &str, to: &str) -> Vec<u8> {
+    let text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind(header).expect("the object");
+    let near = text.rfind(to).expect("the place").saturating_add(3);
+    text.replace(&format!("{at:010} 00000 n"), &format!("{near:010} 00000 n"))
+        .into_bytes()
+}
+
+/// **Nor is one in a string that is itself the object, in a string of another object, or in a
+/// comment** (ISO 32000-2 §7.3.4.2, §7.2.4): what is an object's header is the syntax's to say.
+#[test]
+fn what_looks_like_a_header_in_any_string_or_comment_is_no_writing() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents 8 0 R /Rect [1 1 2 2] >>";
+    let of_itself = "(see 8 0 obj [)";
+    let of_the_note = "(see 7 0 obj [)";
+    for (text, written, moved) in [
+        (of_itself, vec![(8, of_itself)], "8 0 obj\n("),
+        (
+            of_the_note,
+            vec![(7, note), (8, of_the_note)],
+            "7 0 obj\n<<",
+        ),
+        // The string's object states no `endobj`, and the comment stands between two objects.
+        (
+            "(see it)",
+            vec![(7, note), (60, "(see 7 0 obj [)\n61 0 obj\ntrue")],
+            "7 0 obj\n<<",
+        ),
+        (
+            "(see it)",
+            vec![(7, note), (60, "true\nendobj\n% 7 0 obj [\n61 0 obj\ntrue")],
+            "7 0 obj\n<<",
+        ),
+    ] {
+        let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note, text]);
+        update(&mut bytes, &written, &[], 1);
+        permitted(&compared(led_past(bytes, moved, moved)), Modification::None);
+    }
+}
+
+/// **What a string only seems to hold is a writing all the same.** A string that nothing closes holds
+/// nothing of what stands after it, and an entry that leads into a string or a comment shows what stands
+/// there to a program that looks for the header near it.
+#[test]
+fn a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let owed = "7 0 obj << /Type /Annot /Subtype /Text /Contents (Owed) /Rect [1 1 2 2] /Bad ] >>";
+    let own = "7 0 obj\n<<";
+    for (body, to) in [
+        (format!("(never closed\nendobj\n{owed}"), own),
+        (format!("(see {owed} )"), "7 0 obj <<"),
+        (
+            format!("true\nendobj\n%{owed}\n61 0 obj\ntrue"),
+            "7 0 obj <<",
+        ),
+    ] {
+        let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note]);
+        update(&mut bytes, &[(7, note), (60, &body)], &[], 1);
+        refused_at_every_level(&led_past(bytes, own, to));
+    }
+}

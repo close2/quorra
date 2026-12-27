@@ -1356,7 +1356,7 @@ fn order_lists_every_group(exam: &Examination<'_>, findings: &mut Findings) {
     }
     for missing in groups.difference(&listed) {
         findings.record(
-            Where::file().named(format!("object {} {}", missing.number, missing.generation)),
+            Where::file().speaking_of("", *missing),
             "the OCProperties dictionary's OCGs array does not list an optional content group the \
              file references",
         );
@@ -1374,9 +1374,7 @@ fn order_lists_every_group(exam: &Examination<'_>, findings: &mut Findings) {
         };
         for missing in groups.difference(&referenced) {
             findings.record(
-                place
-                    .clone()
-                    .named(format!("object {} {}", missing.number, missing.generation)),
+                place.clone().speaking_of("", *missing),
                 "an Order array does not reference every optional content group in the file",
             );
         }

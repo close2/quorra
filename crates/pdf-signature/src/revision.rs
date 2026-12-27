@@ -2318,7 +2318,7 @@ impl<'a> Evidence<'a> {
             Some(FoundAt::Offset(found)) => entry.is_some_and(|entry| {
                 found < end
                     || found != entry && self.entry_leads_to_it(number, entry)
-                    || self.unread_headers().has_one_after(number, found)
+                    || self.unread_headers().has_one_after(number, found, entry)
             }),
             Some(FoundAt::AMember) => false,
         }

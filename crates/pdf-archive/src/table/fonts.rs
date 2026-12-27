@@ -712,16 +712,11 @@ impl FontSite {
         if self.own {
             Where::object(self.object).named(entry)
         } else {
-            Where::file().named(format!("{entry}, in {}", self.held()))
+            Where::file().speaking_of(
+                &format!("{entry}, in a font written directly inside "),
+                self.object,
+            )
         }
-    }
-
-    /// The words that say where a direct font is.
-    fn held(self) -> String {
-        format!(
-            "a font written directly inside object {} {}",
-            self.object.number, self.object.generation
-        )
     }
 }
 

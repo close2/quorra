@@ -2,9 +2,10 @@
 //! inside its parent (ISO 32000-2 §7.3.10, ADR 9853).
 
 use pdf_archive::{Flavour, Level, Target, Verdict};
-use pdf_archive_convert::{Authorisations, Converted};
-use pdf_syntax::object::Object;
+use pdf_archive_convert::{Authorisations, Converted, Decision, Rewrite};
+use pdf_syntax::object::{Object, ObjectId};
 use pdf_syntax::{Document, Limits};
+use pdf_transform::{Budget, MemorySinks, Policy, Source};
 
 use super::shared::Conforming;
 use super::{conversion, convert, holds, stream};
@@ -694,4 +695,123 @@ fn a_link_to_nothing_and_one_to_a_later_generation_are_followed() {
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
         assert_eq!(conversion(&report).removed_annotations.len(), removed);
     }
+}
+
+/// `bytes` encrypted so that they open with a password alone, every object under the number it had:
+/// no update can follow such a source, so the converter writes it whole (ADR 10388).
+fn under_a_password(bytes: &[u8]) -> Vec<u8> {
+    use pdf_syntax::serialize::{Assembly, Form, Options};
+    let source = Document::open_with_limits(bytes.to_vec(), Limits::DEFAULT).expect("it opens");
+    let mut assembly = Assembly::new(vec![&source]);
+    let numbers: std::collections::BTreeSet<u32> = source.xref().object_numbers().collect();
+    for number in numbers.into_iter().filter(|number| *number > 0) {
+        assembly
+            .copy(0, ObjectId::new(number, 0))
+            .expect("it is taken");
+    }
+    assembly.set_root(ObjectId::new(1, 0));
+    let mut out = Vec::new();
+    pdf_syntax::serialize_encrypted(
+        &assembly,
+        pdf_syntax::Version { major: 2, minor: 0 },
+        Options::new(Form::of(&source)),
+        &pdf_syntax::Protection {
+            user_password: "reader",
+            ..pdf_syntax::Protection::owner_only("owner")
+        },
+        &mut pdf_syntax::SystemEntropy,
+        &mut out,
+    )
+    .expect("it is encrypted");
+    out
+}
+
+/// A page that draws an image, object 14, and holds a link written in it, with `left` from object `at`
+/// on: what an editor left behind, which nothing in the document leads to.
+fn with_what_an_editor_left(at: usize, left: &[&str]) -> Vec<u8> {
+    let mut objects = vec!["<< /Unused true >>".to_owned(); 8];
+    for (object, body) in objects.iter_mut().skip(at.saturating_sub(6)).zip(left) {
+        (*body).clone_into(object);
+    }
+    let image = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8 /Length 1";
+    objects.push(String::from_utf8(stream(image, b"\x40")).expect("ascii"));
+    let source = Conforming {
+        page: "/Annots [<< /Type /Annot /Subtype /Link /Rect [10 10 50 50] /F 4 >>]".to_owned(),
+        resources: "/XObject << /X0 14 0 R >>".to_owned(),
+        contents: Some((String::new(), b"q 10 0 0 10 0 0 cm /X0 Do Q".to_vec())),
+        objects,
+        ..Conforming::default()
+    }
+    .build();
+    under_a_password(&source)
+}
+
+/// **What an editor left behind costs the page nothing** (ISO 32000-2 §7.3.10 finds an object by its
+/// number). A requirement fails at an object nothing leads to, and the file is written whole, where
+/// another object has that number: the repair is not made to that one, whichever it is.
+#[test]
+fn an_object_nothing_leads_to_has_no_repair_made_to_another() {
+    let target = Target::Four(Flavour::Plain);
+    let undecodable = "<< /Filter /XXXDecode /Length 3 >>\nstream\nxyz\nendstream";
+    let packet = "<< /Length 1 >>\nstream\nx\nendstream";
+    let mut wrong = Vec::new();
+    for at in 6..=12 {
+        let owner = format!("<< /Metadata {} 0 R >>", at + 1);
+        // The packet states neither its `/Type` nor its `/Subtype`, which is two places.
+        for (row, left, places) in [
+            (
+                "file-structure/stream-filters-are-standard",
+                vec![undecodable],
+                1,
+            ),
+            (
+                "metadata/metadata-streams-state-their-type",
+                vec![owner.as_str(), packet],
+                2,
+            ),
+        ] {
+            let plan = super::annotation_flags::shipped("as-shown", target);
+            let sinks = MemorySinks::new();
+            let report = pdf_archive_convert::convert(
+                &plan,
+                &[&Source::with_password(
+                    with_what_an_editor_left(at, &left),
+                    pdf_transform::Secret::from("reader".to_owned()),
+                )],
+                &sinks,
+                &Policy::default(),
+                &Budget::default(),
+            )
+            .expect("the conversion applies");
+            let decided = conversion(&report)
+                .decided
+                .iter()
+                .find(|decided| decided.requirement == row)
+                .map(|decided| (decided.places, decided.decision.clone()));
+            let Some((_, output)) = sinks.into_outputs().pop() else {
+                wrong.push(format!("{row} at {at}: refused, {decided:?}"));
+                continue;
+            };
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            let document = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+            let page = pdf_model::Pages::new(&document)
+                .get(0)
+                .expect("a page")
+                .dict;
+            let resources = document.get_key(&page, "Resources");
+            let named = document.get_key(resources.as_dict().expect("resources"), "XObject");
+            let image = document.get_key(named.as_dict().expect("a table"), "X0");
+            let image = image.as_stream().expect("a stream");
+            let samples = document.decoded_stream_data(image);
+            if samples.as_deref() != Some(&b"\x40"[..]) {
+                wrong.push(format!("{row} at {at}: the image is {:?}", image.dict));
+            }
+            let expected = (places, Decision::Mechanical(Rewrite::WholeFileRewritten));
+            if decided.as_ref() != Some(&expected) {
+                wrong.push(format!("{row} at {at}: {decided:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
