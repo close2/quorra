@@ -557,7 +557,7 @@ fn an_image_in_a_refused_ink_is_drawn_as_the_operator_is() {
 /// where its attributes dictionary gives a process space that is refused (§8.6.6.5).
 #[test]
 fn a_refused_space_displaces_nothing_the_file_says_better() {
-    let objects = |default: &str| {
+    let objects = |default: &str, content: &str| {
         vec![
             b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
             b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
@@ -566,19 +566,41 @@ fn a_refused_space_displaces_nothing_the_file_says_better() {
                  /Resources << /ColorSpace << {default} >> >> /Contents 4 0 R >>"
             )
             .into_bytes(),
-            hostile_shapes::stream("", b"/DeviceCMYK cs 1 0 0 0 scn 0 0 10 10 re f"),
+            hostile_shapes::stream("", content.as_bytes()),
         ]
     };
-    let page = |default: &str| {
-        let file = hostile_shapes::file(&objects(default), 1, "");
+    let page = |default: &str, content: &str| {
+        let file = hostile_shapes::file(&objects(default, content), 1, "");
         read(&Document::open(file).expect("the table is exact"))
     };
-    let refused = page(&format!(
-        "/DefaultCMYK [/DeviceN [/A /B /C /D] /DeviceRGB {MISFIT}]"
-    ));
-    assert_eq!(middle(&refused), middle(&page("")));
-    let said = format!("{:?}", refused.unsupported);
-    assert!(said.contains("WithoutTheDefault"), "{said}");
+    // Review 3394's C03: `k` and `K` select the space as `cs` does, and said nothing of it. A page
+    // that does both says it once.
+    for content in [
+        "/DeviceCMYK cs 1 0 0 0 scn 0 0 10 10 re f",
+        "1 0 0 0 k 0 0 10 10 re f",
+        "1 0 0 0 K 10 w 0 5 m 10 5 l S",
+        "1 0 0 0 k /DeviceCMYK cs 1 0 0 0 scn 0 0 10 10 re f",
+    ] {
+        let refused = page(
+            &format!("/DefaultCMYK [/DeviceN [/A /B /C /D] /DeviceRGB {MISFIT}]"),
+            content,
+        );
+        assert_eq!(middle(&refused), middle(&page("", content)), "{content}");
+        assert_eq!(refused.unsupported.len(), 1, "{:?}", refused.unsupported);
+        let said = format!("{:?}", refused.unsupported);
+        assert!(said.contains("WithoutTheDefault"), "{content}: {said}");
+    }
+    for (family, content) in [
+        ("Gray", "0.5 g 0 0 10 10 re f"),
+        ("RGB", "1 0 0 rg 0 0 10 10 re f"),
+    ] {
+        let refused = page(
+            &format!("/Default{family} [/Separation /A /DeviceRGB {MISFIT}]"),
+            content,
+        );
+        let said = format!("{:?}", refused.unsupported);
+        assert!(said.contains("WithoutTheDefault"), "{content}: {said}");
+    }
 
     let green = "<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 1 0] /N 1 >>";
     let (drawn, said) = inked(
@@ -593,8 +615,14 @@ fn a_refused_space_displaces_nothing_the_file_says_better() {
     assert!(said.contains("WithoutTheDescription"), "{said}");
 }
 
-/// A one-page file under an output intent whose `/DestOutputProfile` is `profile`, painting red.
+/// A one-page file under an output intent whose `/DestOutputProfile` is `profile`, painting six
+/// tenths of each of `DeviceRGB`'s components.
 fn under_an_intent(profile: &str, rest: &[Vec<u8>]) -> Document {
+    intended(profile, "", "0.6 0.6 0.6 rg 0 0 10 10 re f", rest)
+}
+
+/// The same with `entries` in the page's dictionary and its content given.
+fn intended(profile: &str, entries: &str, content: &str, rest: &[Vec<u8>]) -> Document {
     let mut objects = vec![
         format!(
             "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent \
@@ -602,8 +630,9 @@ fn under_an_intent(profile: &str, rest: &[Vec<u8>]) -> Document {
         )
         .into_bytes(),
         b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R >>".to_vec(),
-        hostile_shapes::stream("", b"0.6 g 0 0 10 10 re f"),
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R {entries} >>")
+            .into_bytes(),
+        hostile_shapes::stream("", content.as_bytes()),
     ];
     objects.extend(rest.iter().cloned());
     Document::open(hostile_shapes::file(&objects, 1, "")).expect("the table is exact")
@@ -755,4 +784,375 @@ fn an_intents_table_that_ends_early_is_passed_over_and_said() {
     );
     let drawn = repaired(&document, "colour/icc-table-passed-over", object(6));
     assert_eq!(drawn, GREY_OF_LIGHT);
+}
+
+/// A table for another intent that states more entries than this reader reads of one: it is a bound
+/// of this reader's and no damage, so the document records a cut, the page says no repair, and the
+/// colour's own transform is used (ADR 10420).
+#[test]
+fn an_intents_table_past_the_bound_is_a_cut_and_the_colour_is_drawn() {
+    let mut tags = straight_rgb();
+    // 255 grid points a side are 255³ × 3 entries, over 2^22.
+    tags.push((
+        *b"A2B2",
+        [
+            b"mft2\0\0\0\0\x03\x03\xFF\0".as_slice(),
+            &[0; 36],
+            &[0, 2, 0, 2],
+        ]
+        .concat(),
+    ));
+    let data = profile(2, *b"mntr", *b"RGB ", &tags);
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "/Saturation ri 0.6 0.6 0.6 sc",
+        &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+    );
+    let page = read(&document);
+    assert_eq!(told(&page), Vec::<&str>::new());
+    assert_eq!(middle(&page), GREY_OF_LIGHT);
+    let cuts: Vec<_> = document.cuts().iter().map(|cut| cut.bound.name).collect();
+    assert_eq!(cuts, ["colour/icc-clut-entries"]);
+}
+
+/// `data` as one stored block of deflate data in its zlib wrapper (RFC 1950, RFC 1951), under its
+/// own check value or, where `right` is false, under one that is not its own.
+fn zlib(data: &[u8], right: bool) -> Vec<u8> {
+    let length = u16::try_from(data.len()).expect("one block");
+    let mut out = vec![0x78, 0x01, 0x01];
+    out.extend(length.to_le_bytes());
+    out.extend((!length).to_le_bytes());
+    out.extend(data);
+    let (mut a, mut b) = (1u32, 0u32);
+    for byte in data {
+        a = (a + u32::from(*byte)) % 65_521;
+        b = (b + a) % 65_521;
+    }
+    let sum = ((b << 16) | a) ^ u32::from(!right);
+    out.extend(sum.to_be_bytes());
+    out
+}
+
+/// The repairs a page says.
+fn told(page: &Interpretation) -> Vec<&'static str> {
+    page.repaired.iter().map(|class| class.name).collect()
+}
+
+/// **Review 3394's C01.** An intent states no `/Alternate`, so declining a profile whose stream
+/// decoded to its end under a wrong check value loses what the producer said of every device colour.
+/// It is used and said (ADR 10522). A stream that stops short is a prefix of a directory whose tables
+/// lie further on, and is not. An `ICCBased` space of the same bytes has its alternate (§8.6.5.5).
+#[test]
+fn an_intents_profile_under_a_wrong_check_value_is_used_and_said() {
+    let whole = profile(2, *b"mntr", *b"RGB ", &straight_rgb());
+    let flate = |data: &[u8]| profile_object("/N 3 /Filter /FlateDecode", data);
+    let sound = read(&under_an_intent("5 0 R", &flate(&zlib(&whole, true))));
+    assert_eq!(middle(&sound), GREY_OF_LIGHT);
+    assert_eq!(told(&sound), Vec::<&str>::new());
+
+    let document = under_an_intent("5 0 R", &flate(&zlib(&whole, false)));
+    let page = read(&document);
+    assert!(page.is_complete(), "{:?}", page.unsupported);
+    assert_eq!(middle(&page), GREY_OF_LIGHT);
+    assert_eq!(told(&page), ["model/output-intent-profile-doubted"]);
+
+    let mut short = zlib(&whole, true);
+    short.truncate(200);
+    let page = read(&under_an_intent("5 0 R", &flate(&short)));
+    assert_eq!(middle(&page), GREY_OF_THE_DEVICE);
+    assert_eq!(told(&page), ["model/output-intent-profile-unusable"]);
+
+    // One stream under both readings, in either order.
+    let page = "/Resources << /ColorSpace << /Cs1 [/ICCBased 5 0 R] >> >>";
+    for (content, wanted) in [
+        (
+            "0.6 0.6 0.6 rg 0 0 10 10 re f /Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f",
+            0,
+        ),
+        (
+            "/Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f 0.6 0.6 0.6 rg 0 0 10 10 re f",
+            1,
+        ),
+    ] {
+        let document = intended("5 0 R", page, content, &flate(&zlib(&whole, false)));
+        let page = read(&document);
+        // The device space of `/N` is itself read under no intent (Table 65).
+        assert_eq!(
+            middle(&page),
+            [GREY_OF_THE_DEVICE, GREY_OF_LIGHT][wanted],
+            "{content}"
+        );
+        assert_eq!(
+            told(&page),
+            [
+                "colour/icc-profile-unusable",
+                "model/output-intent-profile-doubted"
+            ]
+        );
+    }
+}
+
+/// A sound profile of a version this reader does not read, over `space`.
+fn of_a_later_version(space: [u8; 4], n: u8) -> Vec<Vec<u8>> {
+    profile_object(
+        &format!("/N {n}"),
+        &profile(5, *b"mntr", space, &straight_rgb()),
+    )
+}
+
+/// **Review 3394's C02.** §14.11.5: "PDF processors are free to disregard it". A page that paints no
+/// colour the intent would have decided is drawn as it would have been with it, so it is whole,
+/// whatever it selects and does not paint (ADR 10523).
+#[test]
+fn a_page_an_unread_intent_decides_nothing_of_is_whole() {
+    let resources = "/Resources << /ColorSpace << \
+                     /Cs1 [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> >>";
+    let by_default = "/Resources << /ColorSpace << \
+                      /DefaultRGB [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> >>";
+    for (entries, content) in [
+        (resources, "/Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f"),
+        (resources, "1 0 0 rg /Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f"),
+        ("", "0.6 g 0 0 10 10 re f"),
+        ("", "0 0 0 1 k 0 0 10 10 re f"),
+        (by_default, "0.6 0.6 0.6 rg 0 0 10 10 re f"),
+        ("", ""),
+    ] {
+        let page = read(&intended(
+            "5 0 R",
+            entries,
+            content,
+            &of_a_later_version(*b"RGB ", 3),
+        ));
+        assert!(page.is_complete(), "{content}: {:?}", page.unsupported);
+        assert!(page.repaired.is_empty(), "{content}: {:?}", page.repaired);
+    }
+    // Nor is one told of an intent that is damaged.
+    let page = read(&intended(
+        "5 0 R",
+        resources,
+        "/Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f",
+        &profile_object("/N 3", b"no profile"),
+    ));
+    assert!(page.repaired.is_empty(), "{:?}", page.repaired);
+}
+
+/// The other half: wherever a page paints a colour the intent would have decided, it is told, once.
+#[test]
+fn a_page_that_paints_what_an_unread_intent_decides_is_told() {
+    let axial = "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 10 0] /Extend [true true] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [1 0 0] /N 1 >> >>";
+    let resources = format!(
+        "/Resources << /ColorSpace << /Ink [/Separation /Spot /DeviceRGB << /FunctionType 2 \
+         /Domain [0 1] /C0 [1 1 1] /C1 [1 0 0] /N 1 >>] /Table [/Indexed /DeviceRGB 0 <FF0000>] \
+         /Poured [/Pattern /DeviceRGB] >> /Shading << /Sh1 {axial} >> \
+         /Pattern << /Shaded << /PatternType 2 /Shading {axial} >> /Cell 6 0 R >> \
+         /XObject << /Im1 7 0 R >> >>"
+    );
+    let cell = hostile_shapes::stream(
+        "/PatternType 1 /PaintType 2 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 \
+         /Resources << >>",
+        b"0 0 10 10 re f",
+    );
+    let image = hostile_shapes::stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceRGB",
+        &[255, 0, 0],
+    );
+    let mut rest = of_a_later_version(*b"RGB ", 3);
+    rest.extend([cell, image]);
+    for content in [
+        "1 0 0 rg 0 0 10 10 re f 0 1 0 rg 0 0 10 10 re f",
+        "1 0 0 RG 0 5 m 10 5 l S",
+        "/DeviceRGB cs 1 0 0 sc 0 0 10 10 re f",
+        "/Ink cs 1 scn 0 0 10 10 re f",
+        "/Table cs 0 sc 0 0 10 10 re f",
+        "/Sh1 sh",
+        "/Pattern cs /Shaded scn 0 0 10 10 re f",
+        "/Poured cs 1 0 0 /Cell scn 0 0 10 10 re f",
+        "q 10 0 0 10 0 0 cm /Im1 Do Q",
+        "1 0 0 rg q 10 0 0 10 0 0 cm BI /W 1 /H 1 /IM true ID \x00 EI Q",
+    ] {
+        let page = read(&intended("5 0 R", &resources, content, &rest));
+        assert_eq!(
+            page.unsupported.len(),
+            1,
+            "{content}: {:?}",
+            page.unsupported
+        );
+        let said = format!("{:?}", page.unsupported);
+        assert!(said.contains("WithoutTheIntent"), "{content}: {said}");
+    }
+}
+
+/// Four components: a grey is the press's black ink (§10.3.2), a page whose group is `DeviceCMYK` is
+/// composited in the press (§11.4.7), and an intent past a bound of this reader's names it.
+#[test]
+fn an_unread_press_is_told_of_where_it_would_have_composited() {
+    let cal = "/Resources << /ColorSpace << \
+               /Cs1 [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> >>";
+    let group = format!("{cal} /Group << /S /Transparency /CS /DeviceCMYK >>");
+    let paint = "/Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f";
+    for (entries, content, whole) in [
+        (cal, paint, true),
+        (group.as_str(), paint, false),
+        (cal, "0.6 g 0 0 10 10 re f", false),
+        (cal, "0 0 0 1 k 0 0 10 10 re f", false),
+        (cal, "1 0 0 rg 0 0 10 10 re f", true),
+    ] {
+        let page = read(&intended(
+            "5 0 R",
+            entries,
+            content,
+            &of_a_later_version(*b"CMYK", 4),
+        ));
+        let said = format!("{:?}", page.unsupported);
+        assert_eq!(page.is_complete(), whole, "{entries} {content}: {said}");
+        assert_eq!(said.contains("WithoutTheIntent"), !whole, "{said}");
+    }
+
+    let mut tags = straight_rgb();
+    tags[3].1 = [
+        b"curv\0\0\0\0".as_slice(),
+        &((1u32 << 17) + 1).to_be_bytes(),
+    ]
+    .concat();
+    let past = profile(2, *b"mntr", *b"RGB ", &tags);
+    let page = read(&under_an_intent("5 0 R", &profile_object("/N 3", &past)));
+    let said = format!("{:?}", page.unsupported);
+    assert!(
+        said.contains("WithoutTheIntent") && said.contains("colour/icc-curve-points"),
+        "{said}"
+    );
+}
+
+/// **Review 3394's C06.** Where a profile is not used, Table 65's `/Alternate` is drawn, and a device
+/// space there is what the dictionary in force says it is (§8.6.5.6). The page's `/DefaultRGB` is of
+/// gamma 2.2 and the form states none, so the form's grey is the device's.
+#[test]
+fn an_alternate_is_read_under_the_dictionary_that_names_it() {
+    let form = |number: u32| {
+        hostile_shapes::stream(
+            &format!(
+                "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+                 /Resources << /ColorSpace << /C {number} 0 R >> >>"
+            ),
+            b"/C cs 0.6 0.6 0.6 sc 0 0 10 10 re f",
+        )
+    };
+    let page = |content: &[u8]| {
+        let objects = vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << /ColorSpace << \
+              /C 6 0 R /DefaultRGB [/CalRGB << /WhitePoint [0.9505 1 1.089] /Gamma [5 5 5] >>] >> \
+              /XObject << /Fm1 5 0 R >> >> /Contents 4 0 R >>"
+                .to_vec(),
+            hostile_shapes::stream("", content),
+            form(6),
+            b"[/ICCBased 7 0 R]".to_vec(),
+            hostile_shapes::stream("/N 3 /Alternate /DeviceRGB", b"no profile"),
+        ];
+        read(&Document::open(hostile_shapes::file(&objects, 1, "")).expect("the table is exact"))
+    };
+    assert_eq!(middle(&page(b"/Fm1 Do")), GREY_OF_THE_DEVICE);
+    let after = page(b"/C cs 0.6 0.6 0.6 sc 0 0 10 10 re f /Fm1 Do");
+    assert_eq!(middle(&after), GREY_OF_THE_DEVICE);
+    let before = page(b"/Fm1 Do /C cs 0.6 0.6 0.6 sc 0 0 10 10 re f");
+    assert_ne!(middle(&before), GREY_OF_THE_DEVICE);
+}
+
+/// **Review 3394's C07.** The page's own group and a soft mask's state a `/CS` that no operator
+/// names, and the page is told of its profile.
+#[test]
+fn a_page_groups_and_a_soft_masks_spaces_are_heard() {
+    let data = profile(2, [0; 4], *b"RGB ", &straight_rgb());
+    let mask = hostile_shapes::stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+         /Group << /S /Transparency /CS [/ICCBased 6 0 R] >>",
+        b"1 g 0 0 10 10 re f",
+    );
+    for (entries, content) in [
+        (
+            "/Group << /S /Transparency /CS [/ICCBased 6 0 R] >>",
+            "0.5 g 0 0 10 10 re f",
+        ),
+        (
+            "/Resources << /ExtGState << /Gs1 << /SMask << /S /Luminosity /G 7 0 R >> >> >> >>",
+            "/Gs1 gs 0.5 g 0 0 10 10 re f",
+        ),
+    ] {
+        let document = intended(
+            "null",
+            entries,
+            content,
+            &[
+                b"null".to_vec(),
+                hostile_shapes::stream("/N 3", &data),
+                mask.clone(),
+            ],
+        );
+        assert_eq!(
+            said(&read(&document)),
+            ["colour/icc-device-class"],
+            "{entries}"
+        );
+    }
+}
+
+/// The same finding: a shading in a refused `Separation` is drawn by its ink, full ink black and
+/// none white (ADR 10474).
+#[test]
+fn a_shading_in_a_refused_ink_is_drawn_by_it() {
+    for (tint, wanted) in [(1, [0; 3]), (0, [255; 3])] {
+        let document = intended(
+            "null",
+            &format!(
+                "/Resources << /Shading << /Sh1 << /ShadingType 2 /Coords [0 0 10 0] \
+                 /ColorSpace [/Separation /Spot /DeviceRGB {MISFIT}] /Extend [true true] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [{tint}] /C1 [{tint}] /N 1 >> \
+                 >> >> >>"
+            ),
+            "/Sh1 sh",
+            &[],
+        );
+        let page = read(&document);
+        assert_eq!(middle(&page), wanted);
+        assert_eq!(page.unsupported.len(), 1, "{:?}", page.unsupported);
+    }
+}
+
+/// **Review 3171's G05.** §8.6.8 reserves four names of those `cs` takes, and §8.9.7's `G`, `RGB` and
+/// `CMYK` are an inline image's. A resource a producer named so is that resource; one that is not
+/// there is drawn as the family its name abbreviates, and said (ADR 10526).
+#[test]
+fn a_resource_named_as_an_inline_images_space_is_the_resource() {
+    let green = "[/Separation /Spot /DeviceRGB \
+                 << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 1 0] /N 1 >>]";
+    let class = "colour/family-named-in-short";
+    for name in ["G", "RGB", "CMYK", "CalGray", "CalRGB"] {
+        let entries = format!("/Resources << /ColorSpace << /{name} {green} >> >>");
+        let content = format!("/{name} cs 1 scn 0 0 10 10 re f");
+        let page = read(&intended("null", &entries, &content, &[]));
+        assert!(page.is_complete(), "{:?}", page.unsupported);
+        assert_eq!(middle(&page), [0, 255, 0], "{name}");
+        assert!(page.repaired.is_empty(), "{:?}", page.repaired);
+    }
+    for (content, wanted) in [
+        ("/RGB cs 1 0 0 sc 0 0 10 10 re f", [255, 0, 0]),
+        ("/G cs 0.6 sc 0 0 10 10 re f", GREY_OF_THE_DEVICE),
+    ] {
+        let page = read(&intended("null", "", content, &[]));
+        assert!(page.is_complete(), "{:?}", page.unsupported);
+        assert_eq!(middle(&page), wanted);
+        assert_eq!(said(&page), [class]);
+    }
+    // In an inline image the short name is the device family, whatever the resources hold.
+    let page = read(&intended(
+        "null",
+        &format!("/Resources << /ColorSpace << /G {green} >> >>"),
+        "q 10 0 0 10 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID \x7F EI Q",
+        &[],
+    ));
+    assert!(page.repaired.is_empty(), "{:?}", page.repaired);
+    assert_eq!(middle(&page), [127; 3]);
 }

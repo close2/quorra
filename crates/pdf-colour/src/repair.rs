@@ -75,6 +75,12 @@ classes! {
     /// A profile whose header names no device class.
     ICC_DEVICE_CLASS = "colour/icc-device-class", "ISO 32000-2 §8.6.5.5",
         "an ICC profile whose header names no device class was read by what its tags are";
+    /// A colour space named by an inline image's word for its family outside one, or by the name of a
+    /// CIE-based family without its dictionary, where the resources define nothing under that name.
+    FAMILY_NAMED_IN_SHORT = "colour/family-named-in-short", "ISO 32000-2 §8.6.8",
+        "a colour space named G, RGB, CMYK or I outside an inline image, or CalGray or CalRGB \
+         without a dictionary, and defined by no resource, was read as the device space or the \
+         Indexed space the name comes nearest";
     /// A `CalGray`, `CalRGB` or `Lab` space without a usable `/WhitePoint`.
     WHITE_POINT_UNUSABLE = "colour/white-point-unusable", "ISO 32000-2 §8.6.5.3",
         "a CIE-based colour space whose /WhitePoint is missing, or is not three positive numbers, \

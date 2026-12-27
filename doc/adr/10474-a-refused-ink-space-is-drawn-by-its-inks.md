@@ -31,7 +31,8 @@ sentence is one that is true of all of them.
 **It displaces nothing the file says better.** A `/DefaultCMYK` or another default space that is refused so leaves the device space it was
 to replace (§8.6.5.6). An `NChannel` space whose attributes dictionary gives a refused space for its process colours or for one of its
 inks is read without that, by its tint transform (§8.6.6.5). The page is told either (`ColourSpace::parse_or_else`,
-`Refused::DefaultSpace` and `Refused::InkDescription`).
+`Refused::DefaultSpace` and `Refused::InkDescription`), at `g`, `rg` and `k` as at `cs`
+([ADR 10524](10524-a-default-space-that-is-refused-is-said-at-every-operator.md)).
 
 **A press is not told the choice.** A colourant whose space was refused still has no plane of its own (ADR 1329).
 

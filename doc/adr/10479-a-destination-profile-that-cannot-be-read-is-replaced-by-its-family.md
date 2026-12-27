@@ -15,13 +15,17 @@ profile is shipped (ADR 2701), and an RGB intent licenses `DeviceGray`.
 
 ## Decision
 
-The family is the one the profile's header names; where the header names none, RGB if the stream states `/N 3`; else the file is refused
-as before.
+The family is the one the profile's header names, where the stream's `/N` does not contradict it; otherwise
+[ADR 10528](10528-the-family-of-an-unread-destination-profile.md) says how it is found.
 
 - **Grey** takes the shipped sRGB profile and loses nothing: this reader drew the greys as sRGB greys, and they are drawn so after.
+- **RGB** takes the shipped sRGB profile and loses nothing, for the same reason.
 - **CMYK** takes the profile of the assumed inks, or the operator's own. The `DeviceCMYK` colours stay under the first. A `DeviceGray`
   colour becomes the black ink alone and a transparent page may blend elsewhere, so a file with either is converted at the loss
   `destination-profile-replaced`, which the operator grants, and any other at none.
+
+Under a profile the operator names, the colours of its family move, and that is the same loss
+([ADR 10527](10527-a-supplied-profile-that-moves-a-colour-is-a-loss.md)).
 
 The unread profile is never made a default colour space, since nobody can say what it means.
 

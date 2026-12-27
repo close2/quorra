@@ -54,6 +54,26 @@ pub struct ProfileRead {
     pub over: Option<Overrun>,
     /// Where the stream departs from the specification, whether its profile is used or not.
     pub repaired: Vec<&'static RepairClass>,
+    /// Whether the stream's filters read the data to its end and reported an error over it
+    /// ([`pdf_syntax::Damage::questions_the_bytes`]): a check value that is not the bytes', say. The
+    /// profile is then what the bytes read as, and whoever asked decides whether to use it.
+    pub doubted: bool,
+}
+
+impl ProfileRead {
+    /// The answer for a reader that uses no profile over doubted bytes, which is an `ICCBased`
+    /// space's: Table 65 states what to draw in its place (§8.6.5.5; ADR 10522).
+    pub(super) fn undoubted(self) -> Self {
+        if !self.doubted {
+            return self;
+        }
+        Self {
+            profile: None,
+            over: None,
+            repaired: vec![&crate::repair::ICC_PROFILE_UNUSABLE],
+            doubted: true,
+        }
+    }
 }
 
 /// The most bytes of profile one document keeps: 64 MiB, four times what the largest profile's
@@ -298,6 +318,7 @@ mod tests {
     fn read(source: &Arc<[u8]>) -> ProfileRead {
         let profile = crate::icc::Profile::parse(source).expect("the fixture parses");
         ProfileRead {
+            doubted: false,
             profile: Some(Arc::new(profile.with_source(Arc::clone(source)))),
             over: None,
             repaired: Vec::new(),

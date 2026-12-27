@@ -7,7 +7,7 @@
 //! headings are `decision/colour_and_graphics`'s, section 4 of `doc/pdfa-blocking-issues.md`.
 
 use super::super::decision::{Because, Loss};
-use super::super::rejected_destination::{OF_ANOTHER_FAMILY, Rejected};
+use super::super::rejected_destination::{OF_ANOTHER_FAMILY, Rejected, draws_in};
 use super::super::{ArchivePlan, COMPRESSION_LEVEL};
 use super::{NO_SPARE_OBJECT, Spare};
 use pdf_archive::survey::{DeviceFamily, Survey};
@@ -364,10 +364,11 @@ pub(super) fn prepare_intent(
 /// file stated no intent. Writing the profile a file stating none would be given, at the object
 /// every entry names, therefore states the page as it was shown — the same statement the
 /// `OutputIntent` rewrite makes for a file with no array at all (`doc/adr/0948`, `doc/adr/2007`).
-/// The family is the one its header names, or RGB where that names none and the stream states
-/// `/N 3`. A grey one takes the shipped sRGB profile, which draws `DeviceGray` as this reader did;
-/// a CMYK one takes that of the inks this renderer assumed, under which a `DeviceGray` colour and a
-/// transparent page can move, so [`Rejected`] judges it (ADR 10479).
+/// [`family_of_the_unread`] says which family it answers for. A grey one takes the shipped sRGB
+/// profile, which draws `DeviceGray` as this reader did; a CMYK one takes that of the inks this
+/// renderer assumed, under which a `DeviceGray` colour and a transparent page can move; and a
+/// profile the operator supplied can move any colour of its own family. [`Rejected`] judges what
+/// moves (ADRs 10479, 10527).
 ///
 /// A profile this reader *does* draw through is the one its colours are seen by, and
 /// [`Rejected`] says what becomes of it (ADR 9816).
@@ -383,7 +384,7 @@ pub(crate) struct ReplacedDestination {
     assumed_inks: bool,
     /// What the report says about the profile written.
     reported: DestinationProfile,
-    /// The producer's profile, where this reader drew through it.
+    /// The producer's profile, and what became of the colours of the page.
     pub(crate) rejected: Option<Rejected>,
 }
 
@@ -400,13 +401,14 @@ impl ReplacedDestination {
     }
 }
 
-/// Why an unreadable destination profile outside an RGB slot is not replaced.
-const DESTINATION_NOT_RGB: &str = "the destination profile this file's own output intent carries \
-     is not one this reader can draw through, so the page was drawn as though no intent were \
-     stated - but its header names none of grey, RGB and CMYK and its stream states no /N of 3, \
-     so nothing says which family of device colour the profile written in its place is to answer \
-     for: a CMYK profile would put every DeviceCMYK colour through it where this reader drew ISO \
-     32000-2 10.4.2.5's conversion (doc/adr/2007, doc/adr/10479)";
+/// Why an unreadable destination profile that names no family is not replaced in a file painting
+/// in two.
+const DESTINATION_OF_NO_FAMILY: &str = "the destination profile this file's own output intent \
+     carries is not one this reader can draw through, so the page was drawn as though no intent \
+     were stated - but its header names none of grey, RGB and CMYK, and the file paints in \
+     DeviceRGB and in DeviceCMYK, and ISO 19005 section 6.2.4.3 lets one output intent answer for \
+     only one of the two, so nothing says which of them the profile written in its place is for \
+     (doc/adr/10528)";
 
 /// Why a destination profile not named alike by every entry, or named from a page, is not
 /// replaced.
@@ -462,6 +464,37 @@ pub(crate) fn the_destination_object(
     Ok((at, stream))
 }
 
+/// The family of device colour an unread destination profile is replaced for: the one its header
+/// `named`, where its stream's `/N` states the same number of components or none.
+///
+/// Where the header names none, or the two contradict each other, the file says nothing one can
+/// rely on, and what its marks need decides: `painted` answers whether they are in `DeviceRGB` and
+/// whether in `DeviceCMYK`, of which an intent licenses one. A file painting in neither is given
+/// grey, which each part licenses through an intent of any family. `None` where it paints in both
+/// and the header names neither (ADR 10528).
+fn family_of_the_unread(
+    named: Option<DeviceFamily>,
+    n: Option<i64>,
+    painted: impl FnOnce() -> (bool, bool),
+) -> Option<DeviceFamily> {
+    // ISO 32000-2 §8.6.5.5, Table 65's `/N`.
+    let stated = match n {
+        Some(1) => Some(DeviceFamily::Gray),
+        Some(3) => Some(DeviceFamily::Rgb),
+        Some(4) => Some(DeviceFamily::Cmyk),
+        _ => None,
+    };
+    if named.is_some() && (stated.is_none() || stated == named) {
+        return named;
+    }
+    match painted() {
+        (true, false) => Some(DeviceFamily::Rgb),
+        (false, true) => Some(DeviceFamily::Cmyk),
+        (true, true) => named.filter(|family| *family != DeviceFamily::Gray),
+        (false, false) => Some(DeviceFamily::Gray),
+    }
+}
+
 /// The replacement, where every condition [`ReplacedDestination`] states holds.
 pub(super) fn replaced_destination(
     plan: &ArchivePlan,
@@ -471,29 +504,43 @@ pub(super) fn replaced_destination(
 ) -> Result<ReplacedDestination, Because> {
     let (at, stream) = the_destination_object(document, catalog)?;
     let data = document.decoded_stream_data(&stream);
-    let parsed = data.as_deref().and_then(pdf_model::icc::Profile::parse);
-    let (rejected, slot) = match (data, parsed) {
+    // The reading the page's own colours asked, so that a stream it stopped short in is no profile
+    // here either.
+    let read = pdf_model::colour::ColourSpace::read_profile_stream(
+        document,
+        &Object::Reference(at),
+        &stream,
+    );
+    let drawn_through = match (&data, &read.profile) {
         (Some(data), Some(parsed)) => {
             let no_number = Because::NotBuiltYet(NO_SPARE_OBJECT);
-            let rejected = Rejected::of(document, at, data, &parsed, &no_number, spare)?;
-            let family = rejected.family;
-            (Some(rejected), family)
+            Some(Rejected::of(
+                document,
+                at,
+                std::sync::Arc::clone(data),
+                parsed,
+                &no_number,
+                spare,
+            )?)
         }
-        (data, _) => {
-            let named = data
-                .as_deref()
+        _ => None,
+    };
+    let slot = match &drawn_through {
+        Some(rejected) => rejected.family,
+        None => family_of_the_unread(
+            data.as_deref()
                 .and_then(Identification::read)
-                .and_then(|stated| family_named(stated.space));
-            let of_three = document.get_key(&stream.dict, "N").as_integral() == Some(3);
-            let slot = named
-                .or_else(|| of_three.then_some(DeviceFamily::Rgb))
-                .ok_or(Because::NotBuiltYet(DESTINATION_NOT_RGB))?;
-            let assumed = plan.profile.is_none();
-            let rejected = data
-                .filter(|_| slot == DeviceFamily::Cmyk)
-                .map(|data| Rejected::never_drawn_through(at, data, assumed));
-            (rejected, slot)
-        }
+                .and_then(|stated| family_named(stated.space)),
+            document.get_key(&stream.dict, "N").as_integral(),
+            || {
+                let survey = Survey::of(document);
+                (
+                    draws_in(&survey, DeviceFamily::Rgb),
+                    draws_in(&survey, DeviceFamily::Cmyk),
+                )
+            },
+        )
+        .ok_or(Because::NotBuiltYet(DESTINATION_OF_NO_FAMILY))?,
     };
     let (source, bytes) = match (&plan.profile, slot) {
         (Some(supplied), _) => (ProfileSource::Supplied, supplied.to_vec()),
@@ -506,14 +553,18 @@ pub(super) fn replaced_destination(
     let wrong = Because::NotBuiltYet(NO_USABLE_PROFILE);
     let stated = Identification::read(&bytes).ok_or(wrong.clone())?;
     let family = family_of(&stated).ok_or(wrong)?;
-    let licensed = family == slot || (slot == DeviceFamily::Gray && family == DeviceFamily::Rgb);
+    // Each part licenses `DeviceGray` through an intent of any family. A grey profile this reader
+    // drew through is not answered with a CMYK one, which would take a transparent page's blending
+    // from it too.
+    let licensed = family == slot
+        || (slot == DeviceFamily::Gray && (family == DeviceFamily::Rgb || drawn_through.is_none()));
     if !licensed {
-        return Err(Because::NotBuiltYet(if rejected.is_some() {
-            OF_ANOTHER_FAMILY
-        } else {
-            DESTINATION_NOT_RGB
-        }));
+        return Err(Because::NotBuiltYet(OF_ANOTHER_FAMILY));
     }
+    let rejected = drawn_through.unwrap_or_else(|| {
+        let shipped = source == ProfileSource::Shipped;
+        Rejected::never_drawn_through(at, data.unwrap_or_default(), family, shipped)
+    });
     Ok(ReplacedDestination {
         at,
         written: profile_stream(&bytes, family),
@@ -525,7 +576,7 @@ pub(super) fn replaced_destination(
             describes: stated.description,
             copyright: stated.copyright,
         },
-        rejected,
+        rejected: Some(rejected),
     })
 }
 

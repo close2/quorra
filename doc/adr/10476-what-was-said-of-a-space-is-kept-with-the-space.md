@@ -16,7 +16,8 @@ answered. Whether a page was told depended on who had read the space first.
 
 ## Decision
 
-**A space is remembered with what was said of it.** Every answer from a memory says it again. The page's report is a set, so the page has
+**A space is remembered with what was said of it**, by its stream where the stream's profile is used and by its name otherwise
+([ADR 10525](10525-an-alternate-is-held-by-the-dictionary-that-named-it.md)). Every answer from a memory says it again. The page's report is a set, so the page has
 it once. It has to be said again rather than once: a run may be taken back, its report with it, while the memory stays.
 
 **A group's `/CS` is heard where the group is drawn**, and the page's where the page is finished. The functions that choose what a group is

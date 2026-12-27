@@ -17,10 +17,11 @@
 //!   `destination-profile-replaced`, and the rejected profile is filed as an attachment at the two
 //!   targets that hold a file unchanged.
 //!
-//! **A CMYK profile this reader could not read is replaced the same way** (ADR 10479). The page was
-//! drawn as though the file stated no intent, and `DeviceCMYK` through the inks this program
-//! assumes, whose profile is written in its place: those colours stay, and what the replacement can
-//! move is what the next paragraph names.
+//! **A profile this reader could not read is replaced the same way** (ADRs 10479, 10527). The page
+//! was drawn as though the file stated no intent, `DeviceRGB` and `DeviceGray` as sRGB and
+//! `DeviceCMYK` through the inks this program assumes. The profiles this program writes in its
+//! place state those colours, and what they can move is what the next paragraph names; a profile
+//! the operator supplied states its own, so the colours of its family move.
 //!
 //! **What the default colour space cannot reach is that loss too.** Under a four-component intent
 //! this reader draws `DeviceGray` as the press's black ink (ISO 19005-2 section 6.2.4.3), and a
@@ -84,7 +85,7 @@ pub(super) const NOTHING_THROUGH_IT: &str = "the destination profile this file's
 pub(super) const OF_ANOTHER_FAMILY: &str = "the destination profile this file's own output intent \
      names is not one ISO 19005 section 6.2.3 admits, and the profile named with \
      --output-intent-profile is of another colour family, which licenses none of the device colour \
-     this reader drew through it. Naming a profile of the same family, or none, converts the file \
+     the file's own was for. Naming a profile of the same family, or none, converts the file \
      (ADR 9816)";
 
 /// The producer's profile as a default colour space, and the two objects that takes.
@@ -98,12 +99,23 @@ pub(super) struct DefaultSpace {
     pub(super) written: [(ObjectId, Object); 2],
 }
 
+/// What replacing a profile this reader could not read asserts where no colour moves
+/// (`doc/adr/2007`).
+pub(super) const UNREAD: &str = "the destination profile this file's own output \
+     intent names is not an output or a monitor profile over grey, RGB or CMYK, and this reader \
+     cannot draw through it, so it drew the page as though no intent were stated - which ISO \
+     32000-2 14.11.5 permits, the intent being for informational purposes only. The profile a \
+     file stating no intent would be given is written at the object every entry names, so the \
+     device colours are stated as this reader showed them. What changes is for a processor that \
+     could read the producer's profile, and the producer's own identification of the output \
+     condition is kept beside a profile it did not choose. The report names the profile written";
+
 /// How this reader drew the family's device colours in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drawn {
     /// Through the producer's profile.
     ThroughIt,
-    /// Without it, since it could not be read, and by the inks whose profile takes its place.
+    /// Without it, since it could not be read, and as the profile that takes its place states them.
     AsReplaced,
     /// Without it, since it could not be read, and otherwise than by the profile written in its
     /// place.
@@ -115,9 +127,10 @@ enum Drawn {
 pub(super) struct Rejected {
     /// The profile stream's object in the source.
     at: ObjectId,
-    /// The profile, decoded.
+    /// The profile, as far as its stream decodes: empty where it does not.
     pub(super) profile: Arc<[u8]>,
-    /// The colour family of the device space this reader drew through it.
+    /// The colour family of the device space that can move: the one this reader drew through the
+    /// profile, or the one the profile written in its place decides, where it could not be read.
     pub(super) family: DeviceFamily,
     /// The profile as a default colour space, where it can be one.
     pub(super) moved: Option<DefaultSpace>,
@@ -191,16 +204,21 @@ impl Rejected {
         })
     }
 
-    /// The profile at `at` over CMYK, which this reader could not read. `assumed` is whether the
-    /// profile written in its place is that of the inks this renderer drew the page's `DeviceCMYK`
-    /// by, for want of one.
-    pub(super) fn never_drawn_through(at: ObjectId, profile: Arc<[u8]>, assumed: bool) -> Self {
+    /// The profile at `at`, which this reader could not read, replaced by one over `written`.
+    /// `shipped` is whether that is one of this program's own, which state the device colours as it
+    /// draws them for want of an intent.
+    pub(super) fn never_drawn_through(
+        at: ObjectId,
+        profile: Arc<[u8]>,
+        written: DeviceFamily,
+        shipped: bool,
+    ) -> Self {
         Self {
             at,
             profile,
-            family: DeviceFamily::Cmyk,
+            family: written,
             moved: None,
-            drawn: if assumed {
+            drawn: if shipped {
                 Drawn::AsReplaced
             } else {
                 Drawn::Otherwise
@@ -251,8 +269,18 @@ impl Rejected {
             survey.is_none_or(|survey| survey.stopped_short() || self.moves(survey, pages));
         self.filed = self.moved.is_none()
             && (granted || !self.moves_colours)
+            && !self.profile.is_empty()
             && matches!(target, Target::Four(Flavour::F | Flavour::E))
             && dated;
+    }
+
+    /// What the replacement asserts where it costs nothing.
+    pub(super) fn reinterprets(&self) -> &'static str {
+        match (&self.moved, self.drawn) {
+            (Some(_), _) => MOVED,
+            (None, Drawn::ThroughIt) => NOTHING_THROUGH_IT,
+            (None, Drawn::AsReplaced | Drawn::Otherwise) => UNREAD,
+        }
     }
 
     /// Whether a colour the survey found is drawn through the intent and not through a default
@@ -273,7 +301,7 @@ impl Rejected {
     pub(super) fn sentence(&self) -> String {
         let stated = Identification::read(&self.profile);
         let class = stated.as_ref().map_or_else(String::new, |stated| {
-            stated.class.escape_ascii().to_string()
+            format!(", of device class '{}'", stated.class.escape_ascii())
         });
         let named = stated
             .and_then(|stated| stated.description)
@@ -298,6 +326,11 @@ impl Rejected {
             (None, true) => "is replaced, and the device colours drawn through it are drawn \
                              through the profile written in its place (destination-profile-replaced)"
                 .to_owned(),
+            (None, false) if self.drawn != Drawn::ThroughIt => {
+                "is replaced: it could not be read, so no colour was drawn through it, and each \
+                 colour is drawn as before"
+                    .to_owned()
+            }
             (None, false) => "is replaced, and no page drew a colour through it".to_owned(),
         };
         let modes = if self.modes.costs_nothing() {
@@ -315,7 +348,7 @@ impl Rejected {
             String::new()
         };
         format!(
-            "the destination profile object {} {}{named}, of device class '{class}', {became}{modes}{kept}",
+            "the destination profile object {} {}{named}{class}, {became}{modes}{kept}",
             self.at.number, self.at.generation
         )
     }
@@ -347,7 +380,7 @@ impl Rejected {
 
 /// Whether a page draws `family`'s device space, as a colour or as a transparency group's `CS`,
 /// with no default colour space standing in for it.
-fn draws_in(survey: &Survey, family: DeviceFamily) -> bool {
+pub(super) fn draws_in(survey: &Survey, family: DeviceFamily) -> bool {
     survey
         .device_colours()
         .iter()

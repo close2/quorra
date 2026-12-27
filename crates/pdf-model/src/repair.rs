@@ -400,6 +400,10 @@ classes! {
     OUTPUT_INTENT_PROFILE_UNUSABLE = "model/output-intent-profile-unusable", "ISO 32000-2 §14.11.5",
         "an output intent whose /DestOutputProfile is damaged, or is no profile of a kind this \
          reader reads, was read as one that states no profile";
+    /// An output intent's profile whose filters read it to the end and reported an error over it.
+    OUTPUT_INTENT_PROFILE_DOUBTED = "model/output-intent-profile-doubted", "ISO 32000-2 §14.11.5",
+        "an output intent's profile whose stream decoded to its end with an error over the bytes, \
+         such as a check value that is not theirs, was used as it decoded";
     /// A JPEG 2000 image's own ICC profile that is damaged or is none.
     JPX_PROFILE_UNUSABLE = "model/jpx-profile-unusable", "ISO 32000-2 §7.4.9",
         "a JPEG 2000 image's own ICC profile that is damaged was not used, and its next colour \

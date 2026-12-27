@@ -742,6 +742,25 @@ fn a_damaged_profile_of_the_data_gives_way_and_is_said() {
     assert_eq!(told(image(&[srgb])), Vec::<&str>::new());
 }
 
+/// A profile of the data that states more tags than this reader reads gives way the same, and is a
+/// refusal of this reader's: the page is told of the bound, and is not complete (ADR 10477).
+#[test]
+fn a_profile_of_the_data_past_a_bound_gives_way_and_leaves_the_page_incomplete() {
+    sandbox();
+    let mut crowded = linear_srgb_profile();
+    // ICC.1:2022 clause 7.3.2: the tag count follows the 128 bytes of the header.
+    crowded[128..132].copy_from_slice(&5000u32.to_be_bytes());
+    let srgb = enumerated(0, 16, &[]);
+    let image = |colours: &[Vec<u8>]| image_page(4, &jpx(THREE, (4, 3), colours), "");
+    let (pixels, unsupported) = render(image(&[any_icc(1, &crowded), srgb.clone()]));
+    let said = format!("{unsupported:?}");
+    assert!(
+        said.contains("colour/icc-tags") && said.contains("NextSpecification"),
+        "{said}"
+    );
+    assert_eq!(pixels, render(image(&[srgb])).0);
+}
+
 /// e-sRGB (20) is drawn as PIMA 7667 defines it, at sixteen bits and at twelve.
 ///
 /// The expected pixels are Annex A's equation A2, the standard's conversion of n-bit e-sRGB to

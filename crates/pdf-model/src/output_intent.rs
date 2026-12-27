@@ -78,6 +78,20 @@ pub(crate) struct Selected {
     pub(crate) space: ColourSpace,
 }
 
+/// One thing reading a page's output intents had to say, and which colours it is about.
+///
+/// The page is told it where it paints one of them, and not otherwise: §14.11.5 leaves a processor
+/// "free to disregard" an intent, and a page the intent decides nothing of has lost nothing
+/// (ADR 10523).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct News {
+    /// What there is to say.
+    pub(crate) told: Told,
+    /// How many components the intent's profile has, or its stream states in `/N` where the profile
+    /// was not used: whose device colours it decides. `None` where neither says.
+    pub(crate) components: Option<usize>,
+}
+
 /// Reads the output intent in force for this page, where one names a usable profile.
 ///
 /// Only a profile whose own space is one a PDF can name is useful here; an output intent
@@ -117,14 +131,14 @@ pub(crate) fn selected(document: &Document, page: Option<&Dictionary>) -> Option
 /// names the same intent, and its profile is commonly a press's of a megabyte or more. `across` is
 /// the interpretation's per-document cache, whose memo is made only where a profile is asked for.
 ///
-/// What reading the profiles had to say is added to `told`, for the page: one that is damaged or no
-/// profile leaves the page's device colours without the statement its producer made of them, which
-/// the reader of the page is owed (ADR 10477).
+/// What reading the profiles had to say is added to `told`: one that is damaged or no profile leaves
+/// the device colours it was to decide without the statement their producer made of them, which the
+/// reader of a page that paints one is owed (ADR 10477, [`News`]).
 pub(crate) fn selected_remembering(
     document: &Document,
     page: Option<&Dictionary>,
     across: Option<&crate::content::FontCache>,
-    told: &mut Vec<Told>,
+    told: &mut Vec<News>,
 ) -> Option<Selected> {
     if let Some(page) = page {
         let own = document.get_key(page, "OutputIntents");
@@ -200,14 +214,17 @@ pub(crate) fn grey_reading(selected: &Selected) -> GreyReading {
 /// > 32000-2 and therefore PDF intentionally does not include a selector for choosing a
 /// > particular output intent from within the PDF file.
 ///
-/// With no selector stated, the first usable one is taken. A profile passed over because it is
-/// damaged is said in `told` whether or not a later intent's is used; one this reader's own limits
-/// refused is said where none is, since the page is then drawn without any.
+/// With no selector stated, the first usable one is taken. A profile whose stream decoded to its
+/// end is usable whatever a check value says of it: an intent states no alternative to draw
+/// instead, so declining it would lose what the producer said of every device colour (ADR 10522).
+/// A profile passed over because it is damaged is said in `told` whether or not a later intent's
+/// is used; one this reader's own limits refused is said where none is, since the page is then
+/// drawn without any.
 fn first_usable(
     document: &Document,
     intents: &Object,
     across: Option<&crate::content::FontCache>,
-    told: &mut Vec<Told>,
+    told: &mut Vec<News>,
 ) -> Option<Selected> {
     use crate::content::document_memo::ProfileKey;
     let mut refused = Vec::new();
@@ -222,7 +239,8 @@ fn first_usable(
         if let Some((fonts, id)) = remembered
             && let Some((space, said)) = fonts.memo().profile(document, ProfileKey::Intent(id))
         {
-            told.extend(said);
+            let components = Some(space.components());
+            told.extend(said.into_iter().map(|told| News { told, components }));
             return Some(Selected {
                 dictionary: dict.clone(),
                 space,
@@ -247,12 +265,17 @@ fn first_usable(
                 profile: None,
                 over: None,
                 repaired: vec![&pdf_colour::repair::ICC_PROFILE_UNUSABLE],
+                doubted: false,
             },
         };
+        let mut repaired = read.repaired;
+        if read.doubted && read.profile.is_some() {
+            repaired.push(&crate::repair::OUTPUT_INTENT_PROFILE_DOUBTED);
+        }
         if let Some(over) = read.over {
             document.record_cut(over.cut_at(site));
         }
-        for class in &read.repaired {
+        for class in &repaired {
             // The class of an `ICCBased` space's profile says that its alternate was drawn, which
             // an intent has none of.
             let class = if class.name == pdf_colour::repair::ICC_PROFILE_UNUSABLE.name {
@@ -264,16 +287,24 @@ fn first_usable(
             said.push(Told::Repaired(class));
         }
         let Some(profile) = read.profile else {
+            let components = resolved
+                .as_stream()
+                .and_then(|stream| document.integer_key(&stream.dict, "N"))
+                // not a repair: an `/N` Table 65 does not admit says nothing of the count.
+                .and_then(|count| usize::try_from(count).ok())
+                .filter(|count| matches!(count, 1 | 3 | 4));
             if said.is_empty() {
-                refused.push(Told::Refused(Refusal {
+                let told = Told::Refused(Refusal {
                     refused: Refused::Profile,
                     bound: read.over.map(|over| over.bound.name),
                     fallback: Fallback::WithoutTheIntent,
-                }));
+                });
+                refused.push(News { told, components });
             }
-            told.extend(said);
+            told.extend(said.into_iter().map(|told| News { told, components }));
             continue;
         };
+        let components = Some(profile.channels());
         // An `ICCBased` space may name the same stream, and its colours are not the family's.
         let space = ColourSpace::Icc {
             profile: profile.of_its_own(),
@@ -283,7 +314,7 @@ fn first_usable(
                 .memo()
                 .keep_profile(document, ProfileKey::Intent(id), &space, &said);
         }
-        told.extend(said);
+        told.extend(said.into_iter().map(|told| News { told, components }));
         return Some(Selected {
             dictionary: dict.clone(),
             space,

@@ -7,7 +7,7 @@ use pdf_syntax::Object;
 
 use super::{
     Cmyk, Context, DeviceFamily, Route, Selected, SpaceKind, State, ThroughDefault, Walk, classify,
-    icc_profile, is_pattern, names_a_family, reaches_process_cmyk, resolve_space,
+    icc_profile, is_pattern, reaches_process_cmyk, resolve_space,
 };
 
 impl Walk<'_> {
@@ -63,7 +63,7 @@ impl Walk<'_> {
             return;
         }
         let object = Object::Name(Name::new(name.to_vec()));
-        let resolved = if names_a_family(name) {
+        let resolved = if pdf_model::colour::reserved(name) {
             object
         } else {
             match self.look_up("ColorSpace", name, context, context.what) {

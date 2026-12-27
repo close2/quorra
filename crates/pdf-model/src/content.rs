@@ -1744,13 +1744,13 @@ impl<'a> Interpreter<'a> {
             PagePress::Beyond(beyond) => Some(beyond),
             PagePress::Device | PagePress::In(_) => None,
         };
-        let mut told = Vec::new();
+        let mut of_the_intent = Vec::new();
         let (output_intent, grey) = colour::output_intent_reading(
             document,
             Some(&page.dict),
             state.separation_simulation(),
             Some(across),
-            &mut told,
+            &mut of_the_intent,
         );
         // §6.3.2.2's "unless otherwise instructed" is a host's control standing on the screen in
         // a widget's place; a sheet of paper or an exported file holds no control, so a page made
@@ -1766,7 +1766,7 @@ impl<'a> Interpreter<'a> {
             )
             | (_, crate::view::WidgetAppearances::Drawn) => BTreeSet::new(),
         };
-        let mut interpreter = Self {
+        Self {
             document,
             page_id: page.id,
             list: DisplayList::new(size),
@@ -1850,6 +1850,7 @@ impl<'a> Interpreter<'a> {
             met_objects: skipped::MetObjects::default(),
             stream_structures: BTreeMap::new(),
             output_intent,
+            of_the_intent,
             grey,
             cmyk_group: page_cmyk_group(document, page),
             optional_content: state.optional_content().cloned(),
@@ -1889,9 +1890,7 @@ impl<'a> Interpreter<'a> {
             presses,
             blending_beyond: beyond,
             ledger,
-        };
-        interpreter.note_refused_named(colour::OF_THE_INTENT, &told);
-        interpreter
+        }
     }
 
     /// Everything this interpretation has accumulated, so that a later run can carry on from here.
@@ -1933,6 +1932,7 @@ impl<'a> Interpreter<'a> {
             enclosing: _,
             tagged: _,
             output_intent: _,
+            of_the_intent: _,
             grey: _,
             cmyk_group: _,
             optional_content: _,
@@ -3491,6 +3491,10 @@ struct Interpreter<'a> {
     /// can say how its device colours are calibrated, so it is what a device space means
     /// when nothing nearer to hand says otherwise.
     output_intent: Option<ColourSpace>,
+    /// What reading [`Self::output_intent`]'s profile, or one passed over for it, had to say: said
+    /// where a colour it decides is painted ([`Self::hear_the_intent`], ADR 10523). Empty for every
+    /// sound document.
+    of_the_intent: Vec<crate::output_intent::News>,
     /// What `DeviceGray` means beside [`Self::output_intent`]: the press's black ink alone where
     /// the intent is a CMYK profile (§10.3.2 and §14.11.5, ADR 2765), the assumed press's black
     /// ink alone on §10.8.3's simulated press of a page with no such intent (ADR 3655), and this

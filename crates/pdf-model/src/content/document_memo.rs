@@ -741,3 +741,48 @@ fn used_again(
     *used = clock;
     order.insert((clock, serial), slot);
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    use pdf_syntax::{Document, ObjectId};
+
+    use super::{DocumentMemo, ProfileKey};
+    use crate::colour::ColourSpace;
+    use crate::icc::Profile;
+
+    /// ADR 10475: two streams that share a profile are both kept in a budget
+    /// that holds it once, and the charge passes on when the one that bears it leaves.
+    #[test]
+    fn a_profile_two_streams_share_is_charged_once_while_either_is_kept() {
+        let data = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../data/icc/sRGB2014.icc"
+        ));
+        let profile = Arc::new(Profile::parse(data).expect("the profile this project ships"));
+        let bytes = profile.held_bytes();
+        let budget = Arc::new(AtomicUsize::new(bytes.saturating_add(bytes / 2)));
+        let memo = DocumentMemo::new(budget);
+        let document = Document::open(
+            b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n"
+                .to_vec(),
+        )
+        .expect("recovered");
+        let keys = [5, 6].map(|number| ProfileKey::Space(ObjectId::new(number, 0), None));
+        for key in keys {
+            let space = ColourSpace::Icc {
+                profile: profile.of_its_own(),
+            };
+            memo.keep_profile(&document, key, &space, &[]);
+        }
+        assert_eq!((memo.report().profiles, memo.report().bytes), (2, bytes));
+
+        // The first bears the charge. What its leaving frees is nothing, and the other bears it.
+        let mut held = memo.held();
+        assert_eq!(held.without_the_profile(0), 0);
+        assert_eq!(held.profiles[0].bytes, bytes);
+        assert_eq!(held.without_the_profile(0), bytes);
+    }
+}

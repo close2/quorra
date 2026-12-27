@@ -16,11 +16,15 @@ colour specification. Neither was said, and both change every colour they reach.
 
 ## Decision
 
+**A damaged profile is one that is no profile, or whose stream stops inside its data.** One that decodes to its end under a wrong check
+value is used by an output intent, and that is said
+([ADR 10522](10522-an-intents-profile-under-a-wrong-check-value-is-used.md)).
+
 **A damaged profile is a repair, and the page is whole.** §14.11.5 leaves a processor "free to disregard" an output intent, and §7.4.9 names
 what follows an unsupported profile, so in both the page is drawn as the clause allows and the reader is told. Each has a class of its
 own, because the class of an `ICCBased` space says that the `/Alternate` was drawn.
 
-**A profile this reader's own limits refused is a refusal, and the page is incomplete.** So is a sound output intent profile of a later
+**A profile this reader's own limits refused is a refusal, and a page that paints a colour it decides is incomplete.** So is a sound output intent profile of a later
 version than this reader reads: the standard has a later profile replaced in an `ICCBased` space, and says nothing of the kind here. In
 a JPEG 2000 image it does, so there it is not said.
 
@@ -31,7 +35,7 @@ used.
 
 ## What it costs
 
-- A page that paints no device colour is told of its output intent's profile as well. Whether it paints one is not known when the intent
-  is chosen.
+- What an output intent has to say waits for the first mark whose colour it decides, and a page that paints none is not told
+  ([ADR 10523](10523-a-page-is-told-of-its-intent-where-the-intent-decides-a-colour-it-paints.md)).
 - The image's class is recorded at the whole file, as its other repairs are: the decoder is handed the image's dictionary and not its
   number.

@@ -797,6 +797,10 @@ pub fn drawn_as_a_number(word: &[u8]) -> bool {
 /// How many components the colour space `space` has, where a walk can count them from the
 /// object alone (§8.6.4 to §8.6.6, Table 61): `None` for a pattern space, whose `scn` takes a
 /// name, and for anything this cannot read.
+///
+/// A name is counted as the space the interpreter reads where the resources define nothing under
+/// it, so a caller that holds the resources asks them first of every name that is not
+/// [`crate::colour::reserved`] (§8.6.8).
 #[must_use]
 pub fn components(document: &Document, space: &Object) -> Option<usize> {
     let space = document.resolve(space);

@@ -19052,17 +19052,21 @@ fn a_destination_profile_this_reader_cannot_draw_through_is_written_as_srgb() {
 }
 
 #[test]
-fn an_unreadable_destination_profile_outside_an_rgb_slot_stays_refused() {
+fn an_unreadable_destination_profile_of_no_family_is_replaced_for_the_colour_the_page_paints() {
+    // Its header names no family ISO 19005 admits and its stream states four components, which the
+    // page's `DeviceRGB` contradicts: the profile is written for the colour that is painted.
     let row = "graphics/destination-profile-class-and-colour-space";
-    let (report, output) = to_part_two(&an_output_intent_over(
-        &a_destination_profile_over_no_admitted_space(),
-        4,
-    ));
-    let Decision::Refused(Because::NotBuiltYet(sentence)) = decision(&report, row) else {
-        panic!("refused: {:?}", decision(&report, row));
-    };
-    assert!(sentence.contains("10.4.2.5"), "{sentence}");
-    assert!(output.is_none());
+    let source = an_output_intent_over(&a_destination_profile_over_no_admitted_space(), 4);
+    let (report, output) = to_part_two(&source);
+    assert!(
+        matches!(decision(&report, row), Decision::Stated { .. }),
+        "{:?}",
+        decision(&report, row)
+    );
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    let held = holds(&output, Target::Two(Level::B));
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    assert_drawn_within(&drawn(&source), &drawn(&output), 1.0 / 255.0);
 }
 
 // --------------------------------------------------------------------------------------------

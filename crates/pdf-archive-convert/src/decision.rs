@@ -1372,8 +1372,9 @@ impl Loss {
             Self::DestinationProfileReplaced => {
                 "the output intent's destination profile, which the archive may not name and which \
                  cannot take the page's default colour space, is replaced by the profile named with \
-                 --output-intent-profile or by one this program ships, so the device colours drawn \
-                 through it are drawn through another profile and may look different; the report \
+                 --output-intent-profile or by one this program ships, so device colours are \
+                 drawn through another profile than before, or through one where this program \
+                 could not read the file's own, and may look different; the report \
                  and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep it as a \
                  file where the document states when it was last modified"
             }
@@ -3685,8 +3686,7 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
     }
 }
 
-/// The producer's destination profile the archive's intent stops naming, where this reader drew
-/// through it.
+/// The producer's destination profile the archive's intent stops naming.
 fn rejected_destination(prepared: &Prepared) -> Option<&super::rejected_destination::Rejected> {
     prepared
         .replaced_destination
@@ -3695,7 +3695,7 @@ fn rejected_destination(prepared: &Prepared) -> Option<&super::rejected_destinat
         .and_then(|replaced| replaced.rejected.as_ref())
 }
 
-/// The answer to a destination profile this reader draws through: its place taken by a profile the
+/// The answer to a destination profile neither part admits: its place taken by a profile the
 /// part admits, at no loss where every colour is still drawn as it was and at
 /// `destination-profile-replaced` where one is not. The profile is named in the file's history and
 /// filed where the target holds it (ADR 9816).
@@ -3718,11 +3718,7 @@ fn destination_drawn_through(prepared: &Prepared, authorised: Authorisations) ->
     }
     Decision::Stated {
         rewrite,
-        reinterprets: if rejected.moved.is_some() {
-            super::rejected_destination::MOVED
-        } else {
-            super::rejected_destination::NOTHING_THROUGH_IT
-        },
+        reinterprets: rejected.reinterprets(),
     }
 }
 

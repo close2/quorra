@@ -14,6 +14,20 @@ use crate::refusal::{Fallback, Refusal, Refused};
 /// values" (ADR 5808).
 const MAX_HIVAL: usize = 255;
 
+/// Whether `name` selects a colour space by itself wherever a colour space is named, and is never
+/// looked up in the resources.
+///
+/// ISO 32000-2 §8.6.8 reserves these four of the names `cs` and `CS` take. The short `G`, `RGB` and
+/// `CMYK` are §8.9.7's, for an inline image alone, so elsewhere a producer's resource of such a name
+/// is that resource (ADR 10526).
+#[must_use]
+pub fn reserved(name: &[u8]) -> bool {
+    matches!(
+        name,
+        b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" | b"Pattern"
+    )
+}
+
 impl ColourSpace {
     /// Resolves a colour space object.
     ///
@@ -101,7 +115,14 @@ impl ColourSpace {
             // parameters, so the two select one space; and §8.6.5.6 remaps a device space
             // "[r]egardless of how the colour space is specified". The array form therefore
             // takes the name's route (ADR 1001).
-            b"DeviceGray" | b"G" | b"DeviceRGB" | b"RGB" | b"DeviceCMYK" | b"CMYK" => {
+            // `G`, `RGB` and `CMYK` are an inline image's words (§8.9.7), and `crate::inline_image`'s
+            // reader has written them out by the time an array is read here, so one met here stands
+            // where the standard admits none. It is read as what it abbreviates, and said.
+            b"DeviceGray" | b"DeviceRGB" | b"DeviceCMYK" => {
+                Self::device_family(document, &family, resources, reading, depth)
+            }
+            b"G" | b"RGB" | b"CMYK" => {
+                reading.repaired(document, &crate::repair::FAMILY_NAMED_IN_SHORT, at);
                 Self::device_family(document, &family, resources, reading, depth)
             }
             b"CalGray" => Some(Self::parse_cal_gray(document, items.get(1), (reading, at))),
@@ -152,6 +173,9 @@ impl ColourSpace {
             }
             b"Indexed" | b"I" => {
                 let at = object.as_reference().map_or(Site::WholeFile, Site::Object);
+                if family == b"I" {
+                    reading.repaired(document, &crate::repair::FAMILY_NAMED_IN_SHORT, at);
+                }
                 Self::parse_indexed(document, items, resources, (reading, at), depth)
             }
             b"Separation" | b"DeviceN" => {
@@ -190,14 +214,15 @@ impl ColourSpace {
         // or 4". Both are below, and the page is told that the profile was not used (ADR 10418).
         //
         // **[`pdf_syntax::Damage::CheckValue`] is refused here too, and deliberately rather than
-        // by the sentence above.** ADR 0836 separated a `FlateDecode` stream that is whole by
-        // RFC 1951 and wrong by RFC 1950's check value from one that broke, and the prefix
-        // argument does not reach it — so this is a second decision and it turns on what a
-        // refusal costs. For a font program it costs the page its text, which is why ADR 0836
-        // admits one there and lets the program's own grammar judge it; here Table 65 states the
-        // producer's own alternative, so declining a profile whose bytes are not the ones that
-        // were compressed costs a *stated* space rather than a missing one. The population is
-        // `pdf-model --example damaged_stream_census`, which counts the profiles this reaches.
+        // by the sentence above** ([`ProfileRead::undoubted`]). ADR 0836 separated a `FlateDecode`
+        // stream that is whole by RFC 1951 and wrong by RFC 1950's check value from one that
+        // broke, and the prefix argument does not reach it — so this is a second decision and it
+        // turns on what a refusal costs. For a font program it costs the page its text, which is
+        // why ADR 0836 admits one there and lets the program's own grammar judge it; here Table 65
+        // states the producer's own alternative, so declining a profile whose bytes are not the
+        // ones that were compressed costs a *stated* space rather than a missing one. The
+        // population is `pdf-model --example damaged_stream_census`, which counts the profiles
+        // this reaches.
         // A stream missing only its RFC 1950 framing is not doubted ([`pdf_syntax::Damage::
         // questions_the_bytes`], ADR 3290).
         // Decoded no further than the largest profile `Profile::parse` reads, so a stream that
@@ -219,7 +244,8 @@ impl ColourSpace {
             profile,
             over,
             repaired,
-        } = Self::read_profile_stream(document, object, stream);
+            doubted: _,
+        } = Self::read_profile_stream(document, object, stream).undoubted();
         if let Some(over) = over {
             document.record_cut(over.cut_at(site));
         }
@@ -341,8 +367,15 @@ impl ColourSpace {
         // leaves the profile's own range standing — that entry's default is Table 68's row for the
         // profile's data colour space, which is what the profile already holds.
         let range = icc_range(document, &stream.dict);
-        let of_the_bytes = Self::read_profile(document, stream, &range, memo.as_deref());
+        let (of_the_bytes, doubted) = Self::read_profile(document, stream, &range, memo.as_deref());
         let mut read = of_the_bytes.clone();
+        // The doubt is this stream's: another may hold the same bytes under a right check value.
+        read.doubted = doubted;
+        if doubted && read.profile.is_none() && read.over.is_none() && read.repaired.is_empty() {
+            // A sound profile of a later version is passed over without a word, and nothing says
+            // that these bytes are one.
+            read.repaired.push(&crate::repair::ICC_PROFILE_UNUSABLE);
+        }
         // Table 65: "This number shall match the number of components actually in the ICC
         // profile." The profile is what states the space, and the alternate is for one that "is
         // not supported", so the profile is used and the difference is said (ADR 10421). An `/N`
@@ -362,21 +395,25 @@ impl ColourSpace {
 
     /// What a profile stream's bytes alone make of its profile — the profile with `range` applied, or
     /// `None` where the stream gives none this reader can use, the bound its reading reached and the
-    /// departures it met — from `kept` where another stream held the same bytes.
+    /// departures it met — from `kept` where another stream held the same bytes. Beside it, whether
+    /// the stream's filters reported an error over bytes they read to the end.
     fn read_profile(
         document: &Document,
         stream: &pdf_syntax::Stream,
         range: &[(f32, f32)],
         kept: Option<&Profiles>,
-    ) -> ProfileRead {
+    ) -> (ProfileRead, bool) {
+        let without = |over, repaired| {
+            let read = ProfileRead {
+                profile: None,
+                over,
+                repaired,
+                doubted: false,
+            };
+            (read, false)
+        };
         let decoded = match document.decoded_within(stream, crate::icc::MAX_PROFILE) {
-            Ok(decoded)
-                if !decoded
-                    .damage
-                    .is_some_and(pdf_syntax::Damage::questions_the_bytes) =>
-            {
-                decoded
-            }
+            Ok(decoded) if !decoded.damage.is_some_and(pdf_syntax::Damage::stops_short) => decoded,
             // The filter stopped at the bound the parse would have refused the bytes at, so it is
             // the same bound reached and is answered under its name (ADR 9541). How many bytes the
             // profile has is not known past it, so what is stated is one more than it admits.
@@ -384,33 +421,25 @@ impl ColourSpace {
                 why: pdf_syntax::filter::FilterRefusal::TooLarge { .. },
                 ..
             }) => {
-                return ProfileRead {
-                    profile: None,
-                    over: Some(crate::icc::Overrun::inflating_past_a_profile()),
-                    repaired: Vec::new(),
-                };
+                let over = crate::icc::Overrun::inflating_past_a_profile();
+                return without(Some(over), Vec::new());
             }
             // A chain this document's own budget did not run is a cut the document has recorded,
             // and says nothing of the bytes.
             Err(pdf_syntax::StreamRefusal::Cut(_)) => {
-                return ProfileRead {
-                    profile: None,
-                    over: None,
-                    repaired: Vec::new(),
-                };
+                return without(None, Vec::new());
             }
             // Bytes this reader has no filter for, or that the file damaged, are the file's defect
             // and no bound of this reader's.
             Ok(_) | Err(_) => {
-                return ProfileRead {
-                    profile: None,
-                    over: None,
-                    repaired: vec![&crate::repair::ICC_PROFILE_UNUSABLE],
-                };
+                return without(None, vec![&crate::repair::ICC_PROFILE_UNUSABLE]);
             }
         };
+        let doubted = decoded
+            .damage
+            .is_some_and(pdf_syntax::Damage::questions_the_bytes);
         if let Some(same) = kept.and_then(|kept| kept.same(&decoded.data, range)) {
-            return same;
+            return (same, doubted);
         }
         let mut met = crate::icc::Met::default();
         let parsed = crate::icc::Profile::parse_stated(&decoded.data, &mut met);
@@ -423,11 +452,13 @@ impl ColourSpace {
                     .with_source(Arc::clone(&decoded.data)),
             )
         });
-        ProfileRead {
+        let read = ProfileRead {
             profile,
             over: met.over,
             repaired: met.repaired,
-        }
+            doubted: false,
+        };
+        (read, doubted)
     }
 
     /// Reads a `CalGray` dictionary: ISO 32000-2 §8.6.5.2, Table 62.
@@ -566,22 +597,28 @@ impl ColourSpace {
         reading: Reading<'_>,
         depth: usize,
     ) -> Option<Self> {
-        if let Some(space) =
-            Self::device_family(document, name.as_bytes(), resources, reading, depth)
-        {
-            return Some(space);
-        }
-        // A bare `/Pattern` names no underlying space; the caller falls back on the
-        // operand count when one is needed.
-        if name.as_bytes() == b"Pattern" {
-            return Some(Self::Pattern { base: None });
+        if reserved(name.as_bytes()) {
+            // A bare `/Pattern` names no underlying space; the caller falls back on the
+            // operand count when one is needed.
+            return Self::device_family(document, name.as_bytes(), resources, reading, depth)
+                .or(Some(Self::Pattern { base: None }));
         }
         // Anything else is a name in the page's `/ColorSpace` resource dictionary — the
         // document's own name, so §7.3.5's exact binary match decides it (ADR 0439).
         let table = document.get_key(resources, "ColorSpace");
-        let table = table.as_dict()?;
-        let entry = table.get_by_name(name)?;
-        Self::parse_at(document, entry, resources, reading, depth.saturating_add(1))
+        if let Some(entry) = table.as_dict().and_then(|table| table.get_by_name(name)) {
+            return Self::parse_at(document, entry, resources, reading, depth.saturating_add(1));
+        }
+        // A name the resources do not define names nothing. An inline image's word for a device
+        // family, or a CIE-based family's own name without its dictionary, still says which device
+        // space comes nearest, and that is drawn and said (ADR 10526).
+        let space = Self::device_family(document, name.as_bytes(), resources, reading, depth)?;
+        reading.repaired(
+            document,
+            &crate::repair::FAMILY_NAMED_IN_SHORT,
+            Site::WholeFile,
+        );
+        Some(space)
     }
 
     /// What a device colour space family means on this page: four sources, in the order
@@ -610,10 +647,10 @@ impl ColourSpace {
     /// ordered, documented at [`super::device_cmyk::CMYK_CORNERS`].
     ///
     /// The families are ISO 32000-2's own names, so they are compared against literals — as
-    /// bytes, which is §7.3.5's rule by the shorter route. A bare `/CalGray` or `/CalRGB` is
-    /// not a colour space name §8.6.3 admits — those families take a dictionary — and is read
-    /// as the device family it would otherwise stand for, which is a recovery rather than a
-    /// reading.
+    /// bytes, which is §7.3.5's rule by the shorter route. A name of an inline image's, `/RGB`, and
+    /// a bare `/CalGray` or `/CalRGB`, whose families take a dictionary (§8.6.3), come here only
+    /// where the resources define nothing under them: a recovery rather than a reading, which
+    /// [`Self::by_name`] says.
     fn device_family(
         document: &Document,
         family: &[u8],
@@ -686,14 +723,14 @@ impl ColourSpace {
         }
         let resolved = document.resolve(object);
         if let Some(name) = resolved.as_name() {
-            if let Some((_, family)) = Self::family_named(name.as_bytes()) {
-                return Some(family);
-            }
-            if name.as_bytes() == b"Pattern" {
-                return None;
+            let family = || Self::family_named(name.as_bytes()).map(|(_, family)| family);
+            if reserved(name.as_bytes()) {
+                return family();
             }
             let table = document.get_key(resources, "ColorSpace");
-            let entry = table.as_dict()?.get_by_name(name)?;
+            let Some(entry) = table.as_dict().and_then(|table| table.get_by_name(name)) else {
+                return family();
+            };
             return Self::selected_device_family(
                 document,
                 entry,

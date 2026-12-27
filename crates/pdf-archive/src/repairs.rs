@@ -397,6 +397,8 @@ pub static MAPPING: &[Mapped] = &[
     base("colour/icc-components-unusable"),
     base("colour/icc-alternate-mismatched"),
     base("model/output-intent-profile-unusable"),
+    base("model/output-intent-profile-doubted"),
+    base("colour/family-named-in-short"),
     base("model/jpx-profile-unusable"),
 ];
 
