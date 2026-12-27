@@ -1,0 +1,90 @@
+[
+ {
+  "id": "3419-C01",
+  "kind": "typed text written over after a worker's restart; a regression of this patch",
+  "severity": "medium",
+  "principle": "ADR 10546, in the words of `WindowState::note_waits`: an editor is written over by no answer older than what it shows; CLAUDE.md principle 1",
+  "summary": "In GTK's confined window, a note's editor falls back to the file's old words when a new worker replaces a dead one, and a key typed then writes those over everything typed before. `start_worker` clears `note_in_the_batch`. The new worker's first answer gives the note as the file has it, because the kept edits go out only with the next exchange. `exchanged` calls `place_popups` on that answer; its `waits` looks at `note_in_the_batch` and `held` only, not at whether the kept list is still owed, so `NoteEditor::follow` puts the old text in. A key pressed before the list is answered sends `SetNoteText` of the old words and that key; it is held behind the list and then replaces what the list restored. Before the patch the editor kept its own text and the next key sent all of it. It needs a note whose window the file opens (`/Open true`), since a window opened by a click is not open in the new worker and its editor closes. An undo brings the text back. The fields' controls have the same gap from before the patch: `changed_in_the_batch` is cleared in the same place and the controls go back to the new worker's first reading.",
+  "code": "crates/viewer-gtk/src/confined.rs:979-982 and 1723-1749; crates/viewer-gtk/src/confined/filling.rs:300-328",
+  "source": "Read, not run. Tried to refute: `kept.goes_first` and `send_held` do put the list before the key, which is why the key wins. `note_in_the_batch` is set from the list's own commands, but only when the list is sent, after `place_popups` has run. The shortcut on `popups_shown` does not hold, because the old words differ from those shown. `quorra-confined` is not affected: its `must_hold` asks `kept.is_restoring()`. The tests in viewer-gtk/src/confined/tests/losing.rs wait until the list is through before they type. Not in the queue or an earlier review.",
+  "failing_test": "GTK confined window, a file with one text note `/Open true`, `/Contents (old)`: type `hello` in its editor, end the worker, and take the new worker's first answer. The editor still shows what was typed. Then type `x` before the kept list is answered: the note says the typed text with `x`, not `oldx`. The same for a text field.",
+  "fix_group": "G1, a new worker and what waits: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/filling.rs, crates/viewer-host/src/open_file.rs, crates/viewer-host/src/kept_edits.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/loading.rs, crates/viewer-gtk/src/confined/tests/losing.rs"
+ },
+ {
+  "id": "3419-C02",
+  "kind": "a dead worker's save number believed of the new worker's save; new with this patch",
+  "severity": "medium",
+  "principle": "ADR 10548 (\"the words of the old one's saves are not sent to the new one\")",
+  "summary": "A `Command::Written` held for a worker that dies goes to the worker that replaces it. `OpenFile::is_for_the_last_worker` does not name it, so `Goes::Answers` leaves it in both confined windows' queues. The new process counts its saves from 1 again. Case: save 1 is out; the person edits and saves again, so [SetField, Save] is held; save 1 is written and `Written(1)` is put behind them. `together` sends SetField alone and the worker dies on it. The new worker gets the kept list and then [Save, Written(1)] in one exchange. Its Save is number 1 as well, so `Written(1)` takes the unsaved mark off before the window has written those bytes. If that write then fails, for example on a full disk, the edit is in no file and closing does not ask.",
+  "code": "crates/viewer-host/src/open_file.rs:283-298; crates/viewer-host/src/kept_edits.rs:176-203; crates/viewer-core/src/saves.rs; reached from crates/viewer-gtk/src/confined.rs:2406 and crates/viewer-ui/src/bin/quorra-confined/worker.rs:501",
+  "source": "Read, not run. Tried to refute: `kept.saves` is cleared at the death, but that is the window's list, not its queue. The number is unique in one process only. `KeptEdits` already tells the new worker of the save on disk by `OnDisk`, so nothing is lost by dropping the word. If the second write succeeds, the mark is right by luck.",
+  "failing_test": "kept_edits.rs unit test: `Goes::Answers.takes(&Command::Written { document, save: SaveNumber::new(1) })` is true. Then the sequence above through a new worker, with the second write refused: the mark stays and closing asks.",
+  "fix_group": "G1, a new worker and what waits: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/filling.rs, crates/viewer-host/src/open_file.rs, crates/viewer-host/src/kept_edits.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/loading.rs, crates/viewer-gtk/src/confined/tests/losing.rs"
+ },
+ {
+  "id": "3419-C03",
+  "kind": "one key changes characters it did not touch",
+  "severity": "low",
+  "principle": "ADR 10547; ISO 32000-2 §12.5.6.2 as quoted in crates/pdf-model/src/popup.rs",
+  "summary": "In Qt, one key typed anywhere in a note or a field of several lines turns each U+2028 and U+2029 of the value into a line feed, and so into the note's carriage return. `typedIn` maps them so that Qt's own block separators compare equal, and what it answers is what is sent. ADR 10547 mended this for the no-break space and U+0000; `toPlainText` did the same to U+2028 before. GTK keeps the character.",
+  "code": "crates/viewer-qt/cpp/window.cpp:289-310, 4768, 4794",
+  "source": "Read, not run. The reverse is guarded: opening an editor writes nothing by itself, since both sides are compared in one spelling. `c_text::typed_over` keeps what a caller did not change, but this side does not call it for breaks.",
+  "failing_test": "window_checks.rs: a note `/Contents <FEFF006120280062>`; type `c` at its end; the note says U+0061 U+2028 U+0062 `c`.",
+  "fix_group": "G2, the Qt editor's line breaks: crates/viewer-qt/cpp/window.cpp, crates/viewer-qt/src/host/tests/window_checks.rs"
+ },
+ {
+  "id": "3419-C04",
+  "kind": "a queue the waiting test does not read",
+  "severity": "low",
+  "principle": "ADR 10546",
+  "summary": "`WindowState::note_waits` reads `behind_the_turn` and `due`, but not the commands `Order` holds back while a print job stands (`after_the_print`). `still_waits` beside it does count them, through `holds_some`. While a print job holds a `SetNoteText`, the in-process GTK and Qt editors are given the words from before it, and a key typed then builds on the older text. `fields_changed_behind` reads one queue and leaves out the same commands for the controls of fields.",
+  "code": "crates/viewer-host/src/native_window.rs:836-849; crates/viewer-host/src/in_order.rs:473-523; crates/viewer-host/src/loading.rs:999-1005",
+  "source": "Read, not run. Tried to refute: commands in the drain's hand do no harm in GTK, where the popups are placed after the drain; those behind a print outlast the drain. How often an answer comes to the window meanwhile was not measured.",
+  "failing_test": "native_window.rs unit test: with a print job standing, `SetNoteText` for note 5 comes to its turn and is held; `note_waits(5)` is true. The same for a field's change.",
+  "fix_group": "G1, a new worker and what waits: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/filling.rs, crates/viewer-host/src/open_file.rs, crates/viewer-host/src/kept_edits.rs, crates/viewer-host/src/native_window.rs, crates/viewer-host/src/in_order.rs, crates/viewer-host/src/loading.rs, crates/viewer-gtk/src/confined/tests/losing.rs"
+ },
+ {
+  "id": "3419-C05",
+  "kind": "a promise of the header kept for shown pages only",
+  "severity": "low",
+  "principle": "ADR 10547; crates/viewer-ffi/include/quorra.h:19-25",
+  "summary": "The header says that a value handed back with a change in it keeps each U+0000 the caller could not see. `typed_into_field` finds the value it compares with in `Query::Fields`, which lists the fields of the pages shown, while `quorra_set_field_text` sets a field of any page. A caller that read a value, turned the page and hands it back writes U+001A where the document has U+0000. `typed_into_note` reads the open windows of the page shown in the same way.",
+  "code": "crates/viewer-ffi/src/session/editing.rs:135-167",
+  "source": "Read, not run. `ViewState::set_field` goes by name over the whole field tree and asks nothing about a page. Without U+001A in the text nothing changes.",
+  "failing_test": "saves_and_empty_files.rs: two pages, page one's field `/V <FEFF004100000042>`. Read it, go to page two, set it to the read text and `C`: the field says U+0041 U+0000 U+0042 `C`.",
+  "fix_group": "G3, the C interface: crates/viewer-ffi/src/session.rs, crates/viewer-ffi/src/session/editing.rs, crates/viewer-ffi/src/events.rs, crates/viewer-ffi/src/abi/{edits,event_stream,queries,shared}.rs, crates/viewer-ffi/include/quorra.h, crates/viewer-ffi/tests/{saves_and_empty_files,unsafe_position}.rs"
+ },
+ {
+  "id": "3419-C06",
+  "kind": "a name past the limit it is cut to",
+  "severity": "low",
+  "principle": "ADR 10550",
+  "summary": "`EXPANDED_BYTES` keeps 5 bytes back for what `mask_name` adds. That is right where the image's name has an extension, which the mask's replaces. Where the pattern has none, `mask_name` adds `.mask.png`, 9 bytes, so a page label cut to fit gives a mask's name of 259 bytes. The image is written, the file system refuses the mask, and that is said.",
+  "code": "crates/pdf-transform/src/pattern.rs:372-374; crates/pdf-transform/src/images.rs:292-299",
+  "source": "Read, not run. `%t` is refused for images, `%l` is not. A pattern without an extension is allowed: quorra-transform/tests/verbs.rs:1168 expects `img-3.mask.png` of `img-3`.",
+  "failing_test": "pattern.rs: `out/%l` with a label of 300 letters: `mask_name` of the expanded name has a last component of at most 255 bytes.",
+  "fix_group": "G4, a mask's name: crates/pdf-transform/src/pattern.rs, crates/pdf-transform/src/images.rs, crates/quorra-transform/tests/verbs.rs"
+ },
+ {
+  "id": "3419-C07",
+  "kind": "a test that can no longer fail",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1; the brief's item 8",
+  "summary": "The end of the refused copy's test says `Written` with the number `u64::MAX` and asserts that the unsaved mark stays. No save has that number, so the assertion holds whatever a refused copy leaves waiting. Before the patch the word named only the document, and the assertion did test that.",
+  "code": "crates/viewer-core/tests/fresh_copy.rs:602-613",
+  "source": "By reading: `Waiting` drops a number it does not hold, so the assertion passes even if the refusal had put a save in the list.",
+  "failing_test": "Make a second, good save to learn a number past any the refusal could have used, and before its own word say `Written` for each number from 1 to the one before it: the mark stays. It must fail where a refused copy is put among the waiting.",
+  "fix_group": "G5, the core's comments and one test: crates/viewer-core/src/{saves,command,event}.rs, crates/viewer-core/src/open/edits.rs, crates/viewer-core/src/viewer/{editing,layout}.rs, crates/viewer-core/tests/{fresh_copy,unsaved_mark}.rs, crates/viewer-confined/src/protocol/event.rs"
+ },
+ {
+  "id": "3419-C08",
+  "kind": "comments that name the wrong decision",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 4",
+  "summary": "The numbers of the ADRs moved and many comments did not follow. A save's number is ADR 10548, and saves.rs:1, command.rs:863, event.rs:949, open/edits.rs:670, viewer/editing.rs:166, unsaved_mark.rs:365, protocol/event.rs:535, kept_edits.rs:2287, session.rs:58, session/editing.rs:312, events.rs:468, abi/edits.rs:401, abi/event_stream.rs:316, quorra.h:1186 and 1653, unsafe_position.rs:187 and saves_and_empty_files.rs:2 cite 10546, which is about editors. A length of nothing and a number that is none are ADR 10549, and viewer/layout.rs:116, abi/queries.rs:102, abi/shared.rs:184, abi/event_stream.rs:374, quorra.h:75, 1078 and 1648, unsafe_position.rs:188 and saves_and_empty_files.rs:2-3 cite 10548. The header is what other programs' authors read.",
+  "code": "the lines named; doc/adr/10546 to 10549",
+  "source": "Each line was compared with the title of the ADR it cites. Those not listed are right.",
+  "failing_test": "None can fail: a comment. `grep -rn 'ADR 1054[68]' crates` lists them. kept_edits.rs:2287 goes with G1 and the files of viewer-ffi with G3.",
+  "fix_group": "G5, the core's comments and one test: crates/viewer-core/src/{saves,command,event}.rs, crates/viewer-core/src/open/edits.rs, crates/viewer-core/src/viewer/{editing,layout}.rs, crates/viewer-core/tests/{fresh_copy,unsaved_mark}.rs, crates/viewer-confined/src/protocol/event.rs"
+ }
+]
