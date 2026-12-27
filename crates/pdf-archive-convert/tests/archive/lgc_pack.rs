@@ -18,7 +18,8 @@ use pdf_syntax::{Document, Limits};
 
 /// The fixture's one font: `Times-Roman` with a descriptor and no program, its codes 65 to 67
 /// naming Greek small beta, Latin small a with ogonek and Cyrillic capital Zhe by the Adobe Glyph
-/// List's names.
+/// List's names. Code 68 is declared and not shown: it is `WinAnsiEncoding`'s `D`, which the shipped
+/// face draws.
 fn a_serif_font_showing_greek_polish_and_cyrillic() -> Vec<u8> {
     a_serif_font_of("/Type1 /BaseFont /Times-Roman", "/Times-Roman")
 }
@@ -42,8 +43,8 @@ fn a_serif_font_of(subtype_and_name: &str, font_name: &str) -> Vec<u8> {
         )),
         objects: vec![
             format!(
-                "<< /Type /Font /Subtype {subtype_and_name} /FirstChar 65 /LastChar 67 \
-                 /Widths [500 444 900] /Encoding << /Type /Encoding /BaseEncoding \
+                "<< /Type /Font /Subtype {subtype_and_name} /FirstChar 65 /LastChar 68 \
+                 /Widths [500 444 900 722] /Encoding << /Type /Encoding /BaseEncoding \
                  /WinAnsiEncoding /Differences [65 /beta /aogonek /afii10024] >> \
                  /FontDescriptor 7 0 R >>"
             ),
@@ -72,7 +73,7 @@ impl PackFiles for Directory {
 /// machine that offers the window no face, which would be embedded ahead of the shipped face and
 /// the pack (`doc/adr/10018`).
 fn plan_with(pack: Option<LgcPack>) -> pdf_archive_convert::ArchivePlan {
-    super::no_face_of_this_machine();
+    super::no_machine_face_is_offered();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.lgc_pack = pack;
     let mut authorised = Authorisations::default();
@@ -85,6 +86,11 @@ fn plan_with(pack: Option<LgcPack>) -> pdf_archive_convert::ArchivePlan {
 #[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
             QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
 fn the_pack_draws_what_the_shipped_serif_face_cannot_as_the_named_loss_machine_face() {
+    if super::judged_without_machine_faces(
+        the_pack_draws_what_the_shipped_serif_face_cannot_as_the_named_loss_machine_face,
+    ) {
+        return;
+    }
     the_pack_draws_the_fixture(&a_serif_font_showing_greek_polish_and_cyrillic());
 }
 
@@ -94,6 +100,11 @@ fn the_pack_draws_what_the_shipped_serif_face_cannot_as_the_named_loss_machine_f
 #[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
             QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
 fn a_truetype_dictionary_is_refiled_as_type1_for_the_packs_bare_cff_face() {
+    if super::judged_without_machine_faces(
+        a_truetype_dictionary_is_refiled_as_type1_for_the_packs_bare_cff_face,
+    ) {
+        return;
+    }
     the_pack_draws_the_fixture(&a_truetype_serif_font_showing_greek_polish_and_cyrillic());
 }
 
@@ -222,6 +233,11 @@ fn a_standard_font_by_name_alone_showing_latin_extended_a_in(base_font: &str) ->
 #[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
             QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
 fn a_standard_font_stated_by_name_alone_takes_the_packs_face_and_a_descriptor_of_its_own() {
+    if super::judged_without_machine_faces(
+        a_standard_font_stated_by_name_alone_takes_the_packs_face_and_a_descriptor_of_its_own,
+    ) {
+        return;
+    }
     let directory = std::env::var_os("QUORRA_LGC_PACK")
         .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
     let pack = LgcPack::new(Arc::new(Directory(Some(directory.into()))));
@@ -292,6 +308,11 @@ fn a_standard_font_stated_by_name_alone_takes_the_packs_face_and_a_descriptor_of
 #[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
             QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
 fn an_italic_fixed_pitch_request_takes_the_packs_slanted_mono_face() {
+    if super::judged_without_machine_faces(
+        an_italic_fixed_pitch_request_takes_the_packs_slanted_mono_face,
+    ) {
+        return;
+    }
     let directory = std::env::var_os("QUORRA_LGC_PACK")
         .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
     for (base_font, program_name, face) in [
@@ -369,6 +390,11 @@ fn a_standard_font_by_name_alone_showing_a_beta() -> Vec<u8> {
 #[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
             QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
 fn a_name_the_standard_font_lacks_is_stated_at_the_pack_glyphs_own_advance() {
+    if super::judged_without_machine_faces(
+        a_name_the_standard_font_lacks_is_stated_at_the_pack_glyphs_own_advance,
+    ) {
+        return;
+    }
     let directory = std::env::var_os("QUORRA_LGC_PACK")
         .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
     let pack = LgcPack::new(Arc::new(Directory(Some(directory.into()))));
@@ -436,6 +462,11 @@ fn a_standard_font_by_name_alone_showing_a_delta() -> Vec<u8> {
 #[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
             QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
 fn a_name_the_list_once_mapped_twice_is_drawn_by_the_greek_letter() {
+    if super::judged_without_machine_faces(
+        a_name_the_list_once_mapped_twice_is_drawn_by_the_greek_letter,
+    ) {
+        return;
+    }
     let directory = std::env::var_os("QUORRA_LGC_PACK")
         .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
     let pack = LgcPack::new(Arc::new(Directory(Some(directory.into()))));

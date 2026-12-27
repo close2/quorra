@@ -193,17 +193,22 @@ jobs:
       #   for U+3042) and that search walks the whole catalogue, so any face carrying the
       #   character does.
       #
-      # **Both are on the runner already and this step is a no-op there today** — `ghostscript`
+      # * `fonts-urw-base35` carries `NimbusSans-Regular`, first on the SansSerif list and of
+      #   Helvetica's widths. The PDF/A converter's `machine_face` tests state those widths, and
+      #   DejaVu's wider face alone would go in narrowed, which is a loss they withhold. It is on
+      #   the runner because `ghostscript` asks for it.
+      #
+      # **All three are on the runner already and this step is a no-op there today** — `ghostscript`
       # pulls in `libgs10-common`, which *recommends* `fonts-droid-fallback`, and
       # `fontconfig-config` depends on an alternatives list whose first name is
-      # `fonts-dejavu-core`. Neither is a guarantee: a recommend is dropped by
+      # `fonts-dejavu-core`. None is a guarantee: a recommend is dropped by
       # `--no-install-recommends` and an alternative is whichever apt picks, and both of those
       # can change without this repository being touched. If the droid package ever goes,
       # `fonts-misaki` (306 kB) and `fonts-sawarabi-mincho` (841 kB) are the smallest packages
-      # in noble carrying hiragana in an `sfnt`; all three were checked by running these tests
+      # in noble carrying hiragana in an `sfnt`; those two and droid were checked by running these tests
       # against a mount namespace holding that package's files and nothing else.
       - name: Machine faces a composite font can be substituted from
-        run: sudo apt-get install -y fonts-dejavu-core fonts-droid-fallback
+        run: sudo apt-get install -y fonts-dejavu-core fonts-droid-fallback fonts-urw-base35
 
       # `cargo test --workspace`, and not the `cargo nextest` a local round runs since the
       # three-hundred-and-eighty-fifth session. They are the same 1309 tests; nextest's advantage
