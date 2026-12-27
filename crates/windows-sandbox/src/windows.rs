@@ -687,7 +687,7 @@ unsafe fn attributed(
             created = inheritable(&given);
         }
         if created.is_ok() {
-            created = process_created(token, name, line, &startup, &mut information);
+            created = process_created(token, sid.is_some(), name, line, &startup, &mut information);
         }
         // The worker holds its own copies now; this process's are closed before another thread may
         // start a program.
@@ -707,18 +707,25 @@ unsafe fn attributed(
 }
 
 /// What every worker this crate starts is given in place of its starter's environment and working
-/// directory: `SystemRoot` and `WINDIR` alone, as a double-NUL-terminated UTF-16 block, and the
-/// system's own directory (ADR 10614).
+/// directory: `SystemRoot` and `WINDIR`, and `LOCALAPPDATA` where it is to be `contained`, as a
+/// double-NUL-terminated UTF-16 block in the names' order, and the system's own directory (ADRs
+/// 10614 and 10690).
 ///
 /// A starter's variables hold whatever its person's session put there, and its directory may be the
 /// document's or a share's; a worker reads none of either. The two that are given name where Windows
-/// is, which the system's own libraries read.
-fn worker_environment() -> (Vec<u16>, Option<Vec<u16>>) {
+/// is, which the system's own libraries read. The third is read by the system itself while it creates
+/// a process in an `AppContainer`, which it gives the container's own folder under that name; where
+/// the block has none, the call fails with `ERROR_ENVVAR_NOT_FOUND` and no worker starts.
+fn worker_environment(contained: bool) -> (Vec<u16>, Option<Vec<u16>>) {
     let system_root =
         std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
     let windir = std::env::var_os("WINDIR").unwrap_or_else(|| system_root.clone());
+    let local = contained
+        .then(|| std::env::var_os("LOCALAPPDATA"))
+        .flatten();
+    let named = local.iter().map(|local| ("LOCALAPPDATA", local));
     let mut env = Vec::new();
-    for (key, value) in [("SystemRoot", &system_root), ("WINDIR", &windir)] {
+    for (key, value) in named.chain([("SystemRoot", &system_root), ("WINDIR", &windir)]) {
         env.extend(key.encode_utf16());
         env.push(u16::from(b'='));
         env.extend(value.encode_wide());
@@ -736,9 +743,11 @@ fn worker_environment() -> (Vec<u16>, Option<Vec<u16>>) {
 
 /// `CreateProcessAsUserW` with the restricted token where there is one, else `CreateProcessW`,
 /// each with the extended startup record, created suspended, with no console, and with a minimal
-/// environment and safe working directory.
+/// environment and safe working directory; `contained` where the record's attributes put it in an
+/// `AppContainer`.
 unsafe fn process_created(
     token: Option<&OwnedHandle>,
+    contained: bool,
     name: &[u16],
     line: &mut [u16],
     startup: &STARTUPINFOEXW,
@@ -748,7 +757,7 @@ unsafe fn process_created(
         | CREATE_SUSPENDED
         | DETACHED_PROCESS
         | CREATE_UNICODE_ENVIRONMENT;
-    let (environment, cwd) = worker_environment();
+    let (environment, cwd) = worker_environment(contained);
     let cwd_ptr = cwd
         .as_deref()
         .map_or(PCWSTR::null(), |wide| PCWSTR(wide.as_ptr()));

@@ -1,5 +1,7 @@
 # 10614 — A Windows worker is given the system's environment and directory, not its starter's
 
+> **Amended by ADR 10690**: a worker that starts in a container is given `LOCALAPPDATA` too, without which the system starts none.
+
 Status: accepted, 2026-12-27. Amends ADR 5285. Context: review 3414. Code: `crates/windows-sandbox/src/windows.rs` (`worker_environment`).
 
 ## The question

@@ -15,7 +15,8 @@
 //! - `start`: a program created suspended — win32k's system calls refused from creation, in an
 //!   `AppContainer` with no capability, under a restricted token made one with the container's —
 //!   held in a job object at the starter's `Ceilings`, and only then resumed, with the system's
-//!   directory and two variables in place of its starter's own (ADR 10614).
+//!   directory and two variables in place of its starter's own, and a third where it is in a container
+//!   (ADRs 10614 and 10690).
 //! - The read-backs a started process asks of itself: `win32k_refused`, `in_app_container`,
 //!   `token_is_restricted`, `job_memory_ceiling` and `job_processor_time`, so that a layer asked for and not applied
 //!   is reported as missing rather than assumed (ADR 5079).
