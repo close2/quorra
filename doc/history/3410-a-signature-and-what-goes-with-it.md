@@ -1,0 +1,18 @@
+# 3410 — Four honest signatures are permitted again, and a fifth is refused with its reason
+
+2026-12-27. ADRs 10594 to 10596. No question for the owner (Q2905 not used).
+
+Since round 3363 a certified document signed by one more person was told as broken in five held signatures. Four of them are permitted
+again at the levels that permit signing: a field may name its new signature as its default value too, and may state an entry of nobody's
+that holds nothing. The same holds for a field that was waiting for its signature, which may gain a `/DR` for its seal as well.
+
+Closed on the way: a signed field could name any default value at all, so that resetting the form put a signature there that nobody had
+signed by.
+
+The fifth, one signature in two fields with a seal each, stays refused by §12.7.5.5, and the report now says so.
+
+Files: `crates/pdf-signature/src/revision.rs`, `revision/claim.rs`, `revision/tests/what_a_signature_brings.rs` (new),
+`crates/viewer-core/src/notes.rs`.
+
+**Gates.** No gate ran (0 of 0): the build round runs them. Run here: every test of `pdf-signature`, clippy over its tests, and the
+comparison of 53 held files before and after.

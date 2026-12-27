@@ -3543,6 +3543,10 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         }
         Kind::CatalogReplaced => "the document's catalog, replaced by another",
         Kind::Unplaceable => "an object neither state's cross-reference table places",
+        Kind::SignatureAtTwoPlaces => {
+            "one signature shown at more than one place, which is no signature applied (§12.7.5.5: \
+             \"signature fields shall never refer to more than one annotation\")"
+        }
         Kind::Unclassified => "a change this program will not put a name to",
     }
 }
