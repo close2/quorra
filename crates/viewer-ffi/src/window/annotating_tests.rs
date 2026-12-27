@@ -135,10 +135,7 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
     // §12.5.6.15's file is the annotation's rather than §7.7.4's tree's, so the press is seen in
     // the edit log and on the page rather than in `Query::Attachments`' list.
     assert!(dirty(&window), "the press placed the file");
-    assert_eq!(
-        viewer_host::attaching::detachable(&window.state.viewer),
-        Vec::<String>::new()
-    );
+    assert_eq!(names(&window.state.viewer), Vec::<String>::new());
     let placed = [(4.0, 4.0), (4.0, -4.0), (-4.0, 4.0), (-4.0, -4.0)]
         .into_iter()
         .any(|(dx, dy)| {
@@ -163,7 +160,7 @@ fn a_carried_file_is_placed_where_the_next_press_is_through_the_window() {
         .map(|name| name.to_string_lossy().into_owned())
         .expect("the test's file has a name");
     assert_eq!(
-        viewer_host::attaching::detachable(&window.state.viewer),
+        names(&window.state.viewer),
         vec![name],
         "a file for the document is filed in its tree at once"
     );
@@ -197,7 +194,7 @@ fn a_file_chosen_for_one_document_goes_into_no_other_through_the_window() {
     }
     let filed_in = |window: &mut Window, tab| {
         window.choose_document(tab).expect("a tab");
-        viewer_host::attaching::detachable(&window.state.viewer).len()
+        names(&window.state.viewer).len()
     };
     assert_eq!((filed_in(&mut window, 1), filed_in(&mut window, 0)), (0, 0));
     assert_eq!(
@@ -239,7 +236,7 @@ fn a_removal_offered_for_one_document_takes_nothing_out_of_another() {
     for tab in [1, 0] {
         window.choose_document(tab).expect("a tab");
         assert_eq!(
-            viewer_host::attaching::detachable(&window.state.viewer).len(),
+            names(&window.state.viewer).len(),
             1,
             "tab {tab} keeps its file"
         );
@@ -267,7 +264,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
     let _ = in_process
         .handle(chosen.into_command(viewer_core::AttachHome::Document))
         .count();
-    let expected = viewer_host::attaching::detachable(in_process);
+    let expected = names(in_process);
     assert_eq!(expected.len(), 1, "the in-process tree holds the file");
 
     assert_eq!(window.offer_detach(), expected.len());
@@ -291,10 +288,7 @@ fn an_attached_file_is_removed_through_the_window_as_in_process() {
             }))
             .count();
     }
-    assert_eq!(
-        viewer_host::attaching::detachable(&window.state.viewer),
-        viewer_host::attaching::detachable(in_process),
-    );
+    assert_eq!(names(&window.state.viewer), names(in_process));
     assert_eq!(
         window.detach_offered(0),
         Err(Status::NoAnswer),
@@ -561,4 +555,9 @@ fn a_removal_offered_while_the_chosen_tab_waits_lists_its_own_files() {
     something_waits(&mut window, 20.0);
     window.choose_document(1).expect("the copy is chosen");
     assert_eq!(window.offer_detach(), 0, "the copy holds none");
+}
+
+/// The names a removal is chosen from in `viewer`.
+fn names(viewer: &viewer_core::Viewer) -> Vec<String> {
+    viewer_host::attaching::detachable(viewer).expect("a viewer in this process knows")
 }

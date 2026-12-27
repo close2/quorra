@@ -169,6 +169,8 @@ pub mod ffi {
         /// pixels arrive in, because `pdf_model::thumbnail` decodes a `/Thumb` into the raster
         /// every other image in this tree becomes.
         pixels: Vec<u8>,
+        /// The viewer has not said yet whether there is a picture, so the answer is not one to keep.
+        waiting: bool,
     }
 
     /// Where the pixels the viewer is holding belong, and how big they are.
@@ -784,7 +786,8 @@ pub mod ffi {
     #[derive(Debug, Clone)]
     struct QtPrintHold {
         /// 0: draw the job. 1: put the question below, and draw on its first button. 2: draw
-        /// nothing; the window has said why, and the job's last word says it again.
+        /// nothing; the window has said why, and the job's last word says it again. 3: the pages are
+        /// still being read and `reasons` says so; ask again while the loop turns.
         verdict: u8,
         /// The question's window title.
         title: String,
@@ -1110,6 +1113,8 @@ pub mod ffi {
         /// ADR 4337 point 5 over the `pages` the job prints (zero-based, in any order): the losses counted and the
         /// reader's `--print-losses=` applied, before a page is drawn (ADR 4797).
         fn print_hold(self: &mut Host, pages: Vec<usize>) -> QtPrintHold;
+        /// Ends a job `print_hold` still answers 3 for, on the reader's cancel.
+        fn print_stop_uncounted(self: &mut Host);
         /// The person's answer to [`QtPrintHold`]'s question: `false` makes the job's last word
         /// the marks it would have left out.
         fn print_answered(self: &mut Host, proceed: bool);

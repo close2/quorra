@@ -154,6 +154,18 @@ struct HeldPrint {
     declined: String,
 }
 
+/// A granted print whose pages the viewer has not answered for yet, so that nobody knows what it would
+/// leave out: held again at each [`Window::tick`] (ADR 10459).
+#[derive(Debug, Clone, Copy)]
+struct UncountedPrint {
+    /// The document's page count.
+    pages: usize,
+    /// The fidelity the core granted (ADR 1180).
+    fidelity: viewer_core::Fidelity,
+    /// Whether §12.2's `/Enforce` holds the print scaling (ADR 2840).
+    scaling_held: bool,
+}
+
 /// One native window's toolkit-free half, and the whole of what a `quorra_window *` points at.
 ///
 /// A plain struct with no interior mutability, for [`crate::Session`]'s reason: C owns it, every
@@ -178,6 +190,8 @@ pub struct Window {
     /// A granted print held on its losses at the *ask* level, waiting for the answer before its
     /// `PRINT` record is owed (ADR 4829); `None` while no such question is out.
     print_question: Option<HeldPrint>,
+    /// A granted print waiting for its count, `None` once it is counted or over.
+    print_uncounted: Option<UncountedPrint>,
     /// Which document §7.6.4.1's prompt now out is about; `None` while no prompt is out, so that a
     /// password nobody asked for opens nothing.
     prompting: Option<DocumentId>,
@@ -272,6 +286,7 @@ impl Window {
             question: None,
             questions_owed: 0,
             print_question: None,
+            print_uncounted: None,
             prompting: None,
             keys_told: pdf_model::view::Keys::default(),
             arrival_due: false,
@@ -350,6 +365,9 @@ impl Window {
         }
         self.take_the_answers();
         self.take_the_preparation();
+        if let Some(print) = self.print_uncounted.take() {
+            self.hold_the_print(print, true);
+        }
         self.look_for_the_withdrawal();
         // Annex O's search, one page per tick, as `viewer-qt`'s zero-length timer steps it.
         if let Some(step) = self.state.search_step() {
@@ -423,6 +441,10 @@ impl Window {
         if self.state.awaiting.is_some() {
             let tick = viewer_host::loading::TICK;
             interval = Some(interval.map_or(tick, |interval| interval.min(tick)));
+        }
+        if self.print_uncounted.is_some() {
+            let poll = viewer_host::printing::POLL;
+            interval = Some(interval.map_or(poll, |interval| interval.min(poll)));
         }
         // A script's question wakes the window once its wait has passed, to have it withdrawn
         // (ADR 1643): `viewer-gtk`'s one timeout, as an interval.
@@ -527,6 +549,10 @@ impl Window {
             }
             viewer_host::Decided::Say(sentence) => {
                 self.say(&sentence);
+                (ActKind::Nothing, 0.0)
+            }
+            viewer_host::Decided::NotYet => {
+                self.say(viewer_host::answering::NOT_ANSWERED_YET);
                 (ActKind::Nothing, 0.0)
             }
             viewer_host::Decided::Nothing => (ActKind::Nothing, 0.0),
@@ -852,9 +878,11 @@ impl Window {
         number
     }
 
-    /// Lets go of the losses' question of a print that has ended: a yes given later would owe a
-    /// `PRINT` for no standing job (ADR 4829). What waited behind it is owed now.
+    /// Lets go of the losses' question of a print that has ended, and of the count it waited for: a yes
+    /// or a count that comes later would owe a `PRINT` for no standing job (ADR 4829). What waited
+    /// behind the question is owed now.
     fn forget_the_print_question(&mut self) {
+        self.print_uncounted = None;
         if self.print_question.take().is_some() {
             viewer_host::PresentationPump::put_up_what_was_held(self);
         }
@@ -1320,6 +1348,50 @@ impl Window {
         true
     }
 
+    /// `print` held on its losses at the reader's level, and owed, put to the person or refused as that
+    /// comes out. Where the viewer has not answered for its pages yet the print stands and is held again
+    /// at the next [`Self::tick`]; `again` is whether it already waited, which is said once.
+    fn hold_the_print(&mut self, print: UncountedPrint, again: bool) {
+        let UncountedPrint {
+            pages,
+            fidelity,
+            scaling_held,
+        } = print;
+        let Ok(held) = viewer_host::printing::hold(
+            &self.state.viewer,
+            0..pages,
+            self.state.restrictions.print_losses(),
+        ) else {
+            self.print_uncounted = Some(print);
+            if !again {
+                self.say(viewer_host::printing::NOT_COUNTED_YET);
+            }
+            return;
+        };
+        match held {
+            viewer_host::printing::Held::Print { said } => {
+                if let Some(said) = said {
+                    self.say(&said);
+                }
+                self.owe_the_print(pages, fidelity, scaling_held);
+            }
+            viewer_host::printing::Held::Ask { question, declined } => {
+                let number = self.owe_a_question(
+                    viewer_host::printing::PRINT_LOSSES_TITLE,
+                    format!("{}\n\n{}", question.reasons, question.choice),
+                );
+                self.print_question = Some(HeldPrint {
+                    number,
+                    pages,
+                    fidelity,
+                    scaling_held,
+                    declined,
+                });
+            }
+            viewer_host::printing::Held::Refuse(said) => self.print_not_sent(&said),
+        }
+    }
+
     /// A print held on its losses and not sent: said, and the print ended as the caller's
     /// [`Window::print_finish`] would end it, so §8.11.4.5's groups revert and an arrival that
     /// waited opens (ADR 4363).
@@ -1597,33 +1669,12 @@ impl NativeWindow for Window {
         grant: viewer_host::print_submission::PrintGrant,
         scaling_held: bool,
     ) {
-        let fidelity = grant.fidelity();
-        match viewer_host::printing::hold(
-            &self.state.viewer,
-            0..pages,
-            self.state.restrictions.print_losses(),
-        ) {
-            viewer_host::printing::Held::Print { said } => {
-                if let Some(said) = said {
-                    self.say(&said);
-                }
-                self.owe_the_print(pages, fidelity, scaling_held);
-            }
-            viewer_host::printing::Held::Ask { question, declined } => {
-                let number = self.owe_a_question(
-                    viewer_host::printing::PRINT_LOSSES_TITLE,
-                    format!("{}\n\n{}", question.reasons, question.choice),
-                );
-                self.print_question = Some(HeldPrint {
-                    number,
-                    pages,
-                    fidelity,
-                    scaling_held,
-                    declined,
-                });
-            }
-            viewer_host::printing::Held::Refuse(said) => self.print_not_sent(&said),
-        }
+        let print = UncountedPrint {
+            pages,
+            fidelity: grant.fidelity(),
+            scaling_held,
+        };
+        self.hold_the_print(print, false);
     }
 
     fn to_clipboard(&mut self, text: String) {

@@ -191,6 +191,17 @@ fn a_queue_that_takes_pdf_in_colour_is_the_press_s_and_its_job_starts() {
         panic!("the press's route: {:?}", panel.said());
     };
     assert_eq!(route.queue(), "test");
+    // Pages nobody has answered for yet: the job is neither sent nor refused, and the next look hands
+    // the route out again, so that the window asks once more (ADR 10459).
+    assert!(panel.uncounted(route), "the wait is said");
+    assert!(panel.is_uncounted() && !panel.printing());
+    let Look::Press(route) = panel.look() else {
+        panic!("the job still waits for its count");
+    };
+    assert!(!panel.uncounted(route), "and said once");
+    let Look::Press(route) = panel.look() else {
+        panic!("the job still waits for its count");
+    };
     let route = panel
         .held(route, Held::Print { said: None }, [LETTER, LETTER])
         .expect("the level lets it print");

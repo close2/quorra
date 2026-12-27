@@ -43,7 +43,7 @@ use viewer_core::{
     Answer, FormField, Holding, PageGeometry, PageReadback, PageReports, PageStructure,
     PopupWindow, Query, Selected,
 };
-use viewer_host::answering::Answering;
+use viewer_host::answering::{Answering, NotYet};
 use viewer_host::attaching;
 use viewer_host::panel::{ListedFile, PanelRow, Tab};
 
@@ -739,8 +739,10 @@ impl Heard {
 }
 
 impl Answering for Heard {
-    fn query(&self, query: Query<'_>) -> Answer<'_> {
-        match query {
+    /// Always an answer: this window decides nothing out of a silence yet, and a question its worker was not
+    /// asked is [`Answer::None`] here (ADR 10459).
+    fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
+        Ok(match query {
             Query::Selection => match &self.selected {
                 Some((text, quads)) => Answer::Selected(Selected {
                     text: Cow::Borrowed(text),
@@ -847,7 +849,7 @@ impl Answering for Heard {
                 .as_ref()
                 .map_or(Answer::None, |reading| reading.answer(query)),
             _ => Answer::None,
-        }
+        })
     }
 }
 

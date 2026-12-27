@@ -237,6 +237,9 @@ enum Phase {
     Asking(Receiver<Result<PressRoute, String>>),
     /// The press's route is the chosen queue's, and the window is holding its losses.
     Routed,
+    /// The viewer has not answered for the job's pages yet, so the window asks again at its next look
+    /// ([`Panel::uncounted`]).
+    Uncounted(Box<PressRoute>),
     /// The reader's level asks about the marks the job leaves out.
     Holding {
         /// The route the job takes on *print*.
@@ -425,15 +428,41 @@ impl Panel {
     #[must_use]
     pub fn stage(&self) -> Stage {
         match self.phase {
-            Phase::Listing(_) | Phase::Asking(_) | Phase::Routed | Phase::Nothing => Stage::Waiting,
+            Phase::Listing(_)
+            | Phase::Asking(_)
+            | Phase::Routed
+            | Phase::Uncounted(_)
+            | Phase::Nothing => Stage::Waiting,
             Phase::Choosing => Stage::Choosing,
             Phase::Holding { .. } => Stage::Asking,
             Phase::Printing { .. } => Stage::Printing,
         }
     }
 
+    /// The job on `route` cannot be counted yet, because the viewer has not answered for its pages
+    /// ([`crate::answering::NotYet`]): the route is kept, and [`Self::look`] hands it out again, so the
+    /// window asks once more. The print stands meanwhile, since the pages are answered for inside it and
+    /// nowhere else (ADR 10459). Answers whether this is news, which the window then says.
+    pub fn uncounted(&mut self, route: PressRoute) -> bool {
+        let news = self.said.as_deref() != Some(crate::printing::NOT_COUNTED_YET);
+        self.said = Some(crate::printing::NOT_COUNTED_YET.to_owned());
+        self.phase = Phase::Uncounted(Box::new(route));
+        news
+    }
+
+    /// Whether the job waits for its count, in which case nobody wakes the window for it and it looks
+    /// again by itself.
+    #[must_use]
+    pub fn is_uncounted(&self) -> bool {
+        matches!(self.phase, Phase::Uncounted(_))
+    }
+
     /// Takes an answer that has arrived, without waiting for one that has not.
     pub fn look(&mut self) -> Look {
+        self.phase = match std::mem::replace(&mut self.phase, Phase::Routed) {
+            Phase::Uncounted(route) => return Look::Press(*route),
+            other => other,
+        };
         match &self.phase {
             Phase::Listing(answer) => match answer.try_recv() {
                 Err(TryRecvError::Empty) => Look::Same,
@@ -633,7 +662,7 @@ impl Panel {
                 lines.push(line(LISTING, LineLook::Body));
                 CLOSE_KEYS
             }
-            Phase::Choosing | Phase::Asking(_) | Phase::Routed => {
+            Phase::Choosing | Phase::Asking(_) | Phase::Routed | Phase::Uncounted(_) => {
                 lines.extend(self.shown_queues());
                 CHOOSING_KEYS
             }

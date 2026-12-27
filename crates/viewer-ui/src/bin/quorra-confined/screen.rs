@@ -43,10 +43,9 @@ use viewer_host::oversize::{self, Window};
 ///
 /// The confined counterpart of [`viewer_core::RenderRequest`], and the reason
 /// [`viewer_host::DrawRequest`] exists: the three facts a drawing needs are here, and the
-/// `RenderToken` a tier-1 request carries cannot be, because the viewer that mints tokens is on
-/// the far side of the pipe. Nothing is owed to that viewer for these pixels either — the worker
-/// recorded the page as [`viewer_core::Rendered::Listed`] when it shipped the marks (ADR 0640) —
-/// so what this request answers to is the screen alone.
+/// `RenderToken` a tier-1 request carries is not, because no viewer asked for these pixels. The
+/// worker recorded the page as [`viewer_core::Rendered::Listed`] when it shipped the marks (ADR
+/// 0640), so what this request answers to is the screen alone.
 #[derive(Debug, Clone)]
 pub(crate) struct Draw {
     /// Which page of the document, zero-based.

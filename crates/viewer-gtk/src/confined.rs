@@ -186,9 +186,9 @@ fn wake() {
 }
 
 /// One page's marks on their way to the drawing thread: `quorra-confined`'s `Draw`, for the
-/// reason it gives — the `RenderToken` an in-process request carries is minted on the far side of
-/// the pipe, and nothing is owed to that viewer for these pixels, since the worker recorded the
-/// page as [`Rendered::Listed`] when it shipped the marks (ADR 0640).
+/// reason it gives — no viewer asked for these pixels, so there is nobody a `RenderToken` would
+/// answer to: the worker recorded the page as [`Rendered::Listed`] when it shipped the marks (ADR
+/// 0640).
 #[derive(Debug, Clone)]
 struct Draw {
     /// Which page, zero-based.

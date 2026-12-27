@@ -517,14 +517,18 @@ struct Under {
 }
 
 impl viewer_host::answering::Answering for Under {
-    fn query(&self, query: Query<'_>) -> viewer_core::Answer<'_> {
-        match query {
+    /// Always an answer: both were heard before this was built.
+    fn ask(
+        &self,
+        query: Query<'_>,
+    ) -> Result<viewer_core::Answer<'_>, viewer_host::answering::NotYet> {
+        Ok(match query {
             Query::FieldAt(_) => viewer_core::Answer::Field {
                 name: self.name.clone(),
                 value: None,
             },
             Query::Fields => viewer_core::Answer::Fields(self.fields.clone()),
             _ => viewer_core::Answer::None,
-        }
+        })
     }
 }

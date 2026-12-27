@@ -16,12 +16,12 @@ only by keeping it somewhere first. For four of them there is no reason to keep 
 nothing is copied. `crates/viewer-core/tests/asking_copies_nothing.rs` counts it: each question is asked twice with both answers held, and what
 is not at one address in both was copied.
 
-**A page's pixels stay a plain borrow.** Two reasons:
+**A page's pixels stay a plain borrow, because whoever answers holds them anyway.** A window paints many times from one drawing: on a pointer move, an expose, a zoom's stand-in. A host behind a pipe
+that did not keep the pixels would fetch them for each. So it always has something to lend from, as the viewer has.
 
-- *Whoever answers holds them anyway.* A window paints many times from one drawing: on a pointer move, an expose, a zoom's stand-in. A host behind a pipe
-  that did not keep the pixels would fetch them for each. So it always has something to lend from, as the viewer has.
-- *An owned one could not be used.* Qt's window hands C++ a slice of the pixels that lives as long as the host is borrowed
-  (`frame_views`, `crates/viewer-qt/src/host/stand_in.rs`), and `viewer-ffi`'s `frame_pixels` does the same for C. Pixels inside the answer end with the answer.
+An owned one would also need two signatures changed: `frame_views` of Qt's host (`crates/viewer-qt/src/host/stand_in.rs`) and `frame_pixels` of
+`viewer-ffi` return slices of pixels out of an answer they have consumed. No slice leaves the call that asked in either: Qt copies inside it, and
+C is given a copy in its own buffer.
 
 So the interface that stands in every window must hold its frames where the window's own thread can borrow them, and not behind a lock. They may
 be *moved* there from the thread that reads the pipe, which copies nothing.

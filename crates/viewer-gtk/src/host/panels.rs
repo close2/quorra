@@ -6,6 +6,7 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use viewer_core::{Answer, Command, PageTarget, Query};
 
+use viewer_host::answering::NotYet;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::panel::{self, RowAction, Tab};
 use viewer_host::trace::Topic;
@@ -328,19 +329,20 @@ impl Host {
             let Ok(host) = host.try_borrow() else {
                 return tree::Preview::Busy;
             };
-            let picture = held
-                .borrow_mut()
-                .picture(name, || {
-                    panel::attachment_preview(&host.state.viewer, name).and_then(|image| {
-                        page::thumbnail(&image)
-                            .inspect_err(|error| {
-                                viewer_host::say!("note: cannot show {name:?}'s preview: {error}");
-                            })
-                            .ok()
-                    })
-                })
-                .cloned();
-            tree::Preview::Drawn(picture)
+            // One the viewer has not said yet is asked again in the same way.
+            match held.borrow_mut().picture_heard(name, || {
+                let image = panel::attachment_preview(&host.state.viewer, name)?;
+                Ok(image.and_then(|image| {
+                    page::thumbnail(&image)
+                        .inspect_err(|error| {
+                            viewer_host::say!("note: cannot show {name:?}'s preview: {error}");
+                        })
+                        .ok()
+                }))
+            }) {
+                Ok(picture) => tree::Preview::Drawn(picture.cloned()),
+                Err(NotYet) => tree::Preview::Busy,
+            }
         })
     }
 

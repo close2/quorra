@@ -39,8 +39,8 @@ pub(crate) type Previews = Rc<dyn Fn(&str) -> Preview>;
 pub(crate) enum Preview {
     /// The file's own picture, or `None` where it has none or never will.
     Drawn(Option<gtk4::gdk::MemoryTexture>),
-    /// The host is held by a command and can answer later, so the row is asked again once it is
-    /// free (review 2393, H13).
+    /// The host is held by a command, or its viewer has not said yet, and can answer later, so the row
+    /// is asked again (review 2393, H13).
     Busy,
 }
 

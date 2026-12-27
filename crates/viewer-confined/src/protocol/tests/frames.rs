@@ -4,8 +4,7 @@ use super::*;
 
 /// One frame carrying ADR 0607's list arm, written the way [`encode_answer`] writes it.
 ///
-/// Hand-built rather than taken off a [`Marks`], because [`viewer_core::RenderToken`] is
-/// opaque and nothing outside its own crate can mint one — which is correct and is why the
+/// Hand-built rather than taken off a [`Marks`], which is filled from a viewer's own requests: the
 /// *choosing* half is tested end to end, against the real worker, in `tests/confined.rs`.
 /// What is under test here is the half a hostile worker controls: the bytes.
 fn a_list_frame(width: u32, height: u32) -> Vec<u8> {
@@ -365,8 +364,8 @@ fn a_page_drawn_as_pixels_says_its_draw_declined_a_mark() {
 /// was in that answer because the worker had drawn a raster it then threw away, so an empty
 /// `Answer::Frame` produced an empty reply.
 ///
-/// Driven by a real [`viewer_core::Viewer`] because [`viewer_core::RenderToken`] is opaque
-/// and nothing outside that crate can mint one. The document is the committed note, which
+/// Driven by a real [`viewer_core::Viewer`], so that the request is one it made and its answer one it
+/// takes. The document is the committed note, which
 /// every checkout has, and its first page is sparse — which is what makes [`Carries::Marks`]
 /// the answer rather than an assumption.
 #[test]

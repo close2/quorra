@@ -20,6 +20,7 @@
 //! that a redirect is not followed — on a [`crate::submit::Submitter`] thread of its own, collected
 //! on the window's timer as every other fetch is.
 
+use crate::answering::{Answering, NotYet};
 use crate::policy::{Sending, Submissions};
 use pdf_signature::revocation::wanted::Wanted;
 
@@ -97,12 +98,15 @@ impl RevocationLocations {
 
 /// The locations the focused document's certificates name, each once and at most
 /// [`MOST_REVOCATION_FETCHES`] of them ([`RevocationLocations::of`]); none where nothing is open.
-#[must_use]
-pub fn revocation_locations(viewer: &dyn crate::answering::Answering) -> RevocationLocations {
-    match viewer.query(viewer_core::Query::RevocationLocations) {
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said, which is not that the certificates name no location.
+pub fn revocation_locations(viewer: &dyn Answering) -> Result<RevocationLocations, NotYet> {
+    Ok(match viewer.ask(viewer_core::Query::RevocationLocations)? {
         viewer_core::Answer::RevocationLocations(wanted) => RevocationLocations::of(&wanted),
         _ => RevocationLocations::default(),
-    }
+    })
 }
 
 /// Whether the revocation material at `locations` may be fetched, at the reader's `level`.

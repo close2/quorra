@@ -130,6 +130,10 @@ impl Host {
                 self.say(&said);
                 true
             }
+            viewer_host::Decided::NotYet => {
+                self.say(viewer_host::answering::NOT_ANSWERED_YET);
+                true
+            }
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
                     self.dispatch(command);

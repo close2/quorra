@@ -953,6 +953,9 @@ impl App {
                 self.dispatch(Command::Activate(annotation));
             }
             viewer_host::Decided::Say(said) => tell!("note: {said}"),
+            viewer_host::Decided::NotYet => {
+                tell!("note: {}", viewer_host::answering::NOT_ANSWERED_YET);
+            }
             viewer_host::Decided::Send(command) => self.send(command),
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {

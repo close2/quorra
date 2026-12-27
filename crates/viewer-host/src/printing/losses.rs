@@ -25,10 +25,14 @@ pub const PRINT_LOSSES: &str = "--print-losses=";
 /// The title of the window [`Held::Ask`]'s question is put in.
 pub const PRINT_LOSSES_TITLE: &str = "Marks this print would leave out";
 
-/// What a window says of a job whose pages have not all been read, so that nobody knows yet what they
-/// would leave out.
-pub const NOT_COUNTED_YET: &str = "nothing was printed: the pages are still being read; print again \
-                                   in a moment";
+/// What a window says of a job that waits because its pages have not all been read, so that nobody knows
+/// yet what they would leave out ([`hold`]).
+pub const NOT_COUNTED_YET: &str = "the pages are still being read, so what this print would leave out \
+                                   is not known yet; the print goes on when they are";
+
+/// What a window says of a job the person stopped while it waited for its count.
+pub const STOPPED_UNCOUNTED: &str = "nothing was printed: the print was stopped while its pages were \
+                                     still being read";
 
 /// `CLAUDE.md`'s four levels over one act: printing a job one of whose pages would not carry a
 /// mark its producer specified (ADR 4337 point 5).
@@ -165,18 +169,27 @@ pub fn counted(
 /// dialogue mode.
 ///
 /// Asked after the print dialogue, when the pages are known, and before the first page is drawn,
-/// so that a job is spooled whole or not at all. A job whose pages cannot be counted yet is therefore
-/// spooled at no level, and [`NOT_COUNTED_YET`] says so.
-#[must_use]
+/// so that a job is spooled whole or not at all.
+///
+/// **At [`PrintLosses::Print`] nothing is counted**: the job prints whatever the count would be, so there
+/// is nothing to ask and nothing to wait for.
+///
+/// # Errors
+///
+/// [`NotYet`] where a page has not been answered for. **The job is not over**: the viewer answers
+/// [`Query::PrintPage`] inside the print it granted and nowhere else, so a window that ended it here would
+/// refuse every later one in the same way. It says [`NOT_COUNTED_YET`], leaves the print standing and asks
+/// this again when the pages have been heard (ADR 10459).
 pub fn hold(
     viewer: &dyn Answering,
     pages: impl IntoIterator<Item = usize>,
     level: PrintLosses,
-) -> Held {
-    match counted(viewer, pages) {
-        Ok(losses) => hold_counted(losses, level),
-        Err(NotYet) => Held::Refuse(NOT_COUNTED_YET.to_owned()),
-    }
+) -> Result<Held, NotYet> {
+    let losses = match level {
+        PrintLosses::Print => Vec::new(),
+        PrintLosses::Refuse | PrintLosses::Ask | PrintLosses::Warn => counted(viewer, pages)?,
+    };
+    Ok(hold_counted(losses, level))
 }
 
 /// [`hold`] over losses a window counted itself: the same decision, worded the same way.
@@ -399,7 +412,7 @@ mod tests {
             "{}",
             losses[0].sentence
         );
-        let Held::Ask { question, declined } = hold(&viewer, [0], PrintLosses::Ask) else {
+        let Ok(Held::Ask { question, declined }) = hold(&viewer, [0], PrintLosses::Ask) else {
             panic!("ask holds the job for a question");
         };
         assert!(
@@ -408,17 +421,17 @@ mod tests {
             question.reasons
         );
         assert!(declined.contains("object 4"), "{declined}");
-        let Held::Refuse(said) = hold(&viewer, [0], PrintLosses::Refuse) else {
+        let Ok(Held::Refuse(said)) = hold(&viewer, [0], PrintLosses::Refuse) else {
             panic!("refuse holds the job");
         };
         assert!(said.contains("object 4"), "{said}");
-        let Held::Print { said: Some(said) } = hold(&viewer, [0], PrintLosses::Warn) else {
+        let Ok(Held::Print { said: Some(said) }) = hold(&viewer, [0], PrintLosses::Warn) else {
             panic!("warn prints and says");
         };
         assert!(said.contains("object 4"), "{said}");
         assert_eq!(
             hold(&viewer, [0], PrintLosses::Print),
-            Held::Print { said: None }
+            Ok(Held::Print { said: None })
         );
     }
 
@@ -428,7 +441,7 @@ mod tests {
         let viewer = printing(written("", &[]));
         assert_eq!(counted(&viewer, [0]), Ok(Vec::new()));
         for level in PrintLosses::ALL {
-            assert_eq!(hold(&viewer, [0], level), Held::Print { said: None });
+            assert_eq!(hold(&viewer, [0], level), Ok(Held::Print { said: None }));
         }
     }
 

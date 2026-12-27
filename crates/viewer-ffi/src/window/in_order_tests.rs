@@ -355,7 +355,11 @@ fn files_that_wait_for_a_second_read_go_to_the_tabs_they_were_given_for() {
     window.choose_document(1).expect("the copy is chosen");
     window.attach_chosen(&filed, false);
     std::fs::remove_file(filed).expect("the test's file is removed");
-    let attached = |window: &Window| viewer_host::attaching::detachable(&window.state.viewer).len();
+    let attached = |window: &Window| {
+        viewer_host::attaching::detachable(&window.state.viewer)
+            .expect("a viewer in this process knows")
+            .len()
+    };
 
     let mut queue = std::collections::VecDeque::new();
     window.land_the_turn(&mut queue);

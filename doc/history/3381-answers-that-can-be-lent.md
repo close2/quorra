@@ -5,8 +5,7 @@ every file in the sandbox. ADRs 10458 to 10460.
 
 - **Four of the five borrowed answers can be owned** ([ADR 10458](../adr/10458-an-answer-is-lent-or-owned-and-pixels-are-always-lent.md)):
   sentences, text, trusted lists, revocation locations. In this process they are still lent, and a test counts what is copied.
-- **The fifth, a page's pixels, stays lent.** Whoever answers for them holds them between two paints, and Qt and C borrow them for longer than
-  an answer lives.
+- **The fifth, a page's pixels, stays lent.** Whoever answers for them holds them between two paints.
 - **Thirteen public functions of `viewer-host` ask through `Answering`** instead of a `Viewer`, and five helpers of `in_order.rs` with them. The rest need
   the file's identity, what is read, or the viewer itself.
 - **"Not yet" is told apart from "nothing"** ([ADR 10459](../adr/10459-not-yet-is-told-apart-from-nothing.md)): a key, a markup, a script's timer and

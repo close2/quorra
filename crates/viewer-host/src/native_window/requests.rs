@@ -589,7 +589,10 @@ pub(super) fn trusted_lists<W: NativeWindow + ?Sized>(window: &mut W) {
         may_fetch_trusted_lists, referenced_lists, trusted_lists_declined,
     };
     let directory = window.state().trusting.trusted_lists.clone();
-    let references = referenced_lists(&window.state().viewer);
+    let Ok(references) = referenced_lists(&window.state().viewer) else {
+        window.say(&trusted_lists_declined(crate::answering::NOT_ANSWERED_YET));
+        return;
+    };
     match may_fetch_trusted_lists(
         directory.as_deref(),
         &references,
@@ -659,7 +662,10 @@ fn start_refresh<W: NativeWindow + ?Sized>(
 pub(super) fn revocation<W: NativeWindow + ?Sized>(window: &mut W) {
     use crate::revocation_fetch::{may_fetch_revocation, revocation_locations};
     let document = window.state().documents.focused();
-    let locations = revocation_locations(&window.state().viewer);
+    let Ok(locations) = revocation_locations(&window.state().viewer) else {
+        window.say(&revocation_declined(crate::answering::NOT_ANSWERED_YET));
+        return;
+    };
     let sending = may_fetch_revocation(&locations, window.state().restrictions.submissions());
     // The question names what the bound left out itself; a fetch that asks nothing says it here
     // (ADR 8367).

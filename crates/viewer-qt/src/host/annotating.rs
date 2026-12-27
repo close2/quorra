@@ -13,6 +13,7 @@
 //! shows the page as a picture the core drew, and the core draws the annotation from what it says.
 //! So the text is typed into Qt's own multi-line editor and the page redraws when it is accepted.
 
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{OpenedOver, Pointed, Topic, annotating};
@@ -34,8 +35,12 @@ impl Host {
     pub(super) fn ask_for_files(&mut self, files: Files) {
         let names = OpenedOver::now(self, |host| match files {
             Files::Detach => attaching::detachable(&host.state.viewer),
-            Files::AttachToDocument | Files::AttachToPage => Vec::new(),
+            Files::AttachToDocument | Files::AttachToPage => Ok(Vec::new()),
         });
+        let Some(names) = names.known() else {
+            self.say(NOT_ANSWERED_YET);
+            return;
+        };
         if files == Files::Detach && names.what().is_empty() {
             self.say(attaching::NOTHING_TO_DETACH);
             return;

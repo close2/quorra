@@ -25,7 +25,7 @@ use viewer_core::{
     RestrictionScope, Viewer,
 };
 
-use crate::answering::Answering;
+use crate::answering::{Answering, NotYet};
 use crate::{Key, Modifiers};
 
 /// What a window says of a key, a press or a change that was made for something which is no longer there
@@ -34,16 +34,20 @@ pub const NOT_THERE_ANY_MORE: &str = "what this was meant for is no longer there
                                       page or document came first; nothing was done";
 
 /// The annotation §12.5.1's focus is on.
-fn focus(viewer: &dyn Answering) -> Option<ObjectId> {
-    match viewer.query(Query::Focus) {
+fn focus(viewer: &dyn Answering) -> Result<Option<ObjectId>, NotYet> {
+    Ok(match viewer.ask(Query::Focus)? {
         Answer::Focus { object, .. } => Some(object),
         _ => None,
-    }
+    })
 }
 
-/// The control `key` operates as the viewer stands, by the annotation the focus is on.
-fn operates(viewer: &dyn Answering, key: Key, held: Modifiers) -> Option<ObjectId> {
-    crate::pressed(viewer, key, held).and_then(|_| focus(viewer))
+/// The control `key` operates as the viewer stands, by the annotation the focus is on, or [`NotYet`]
+/// where the viewer has not said which that is.
+fn operates(viewer: &dyn Answering, key: Key, held: Modifiers) -> Result<Option<ObjectId>, NotYet> {
+    match crate::form::operated_by(viewer, key, held)? {
+        Some(_) => focus(viewer),
+        None => Ok(None),
+    }
 }
 
 /// What a command, a press or a key was given for: the document that was in front, and what stood on its
@@ -103,8 +107,10 @@ enum On {
     /// A control, which has to be on the screen, and the place of the click that turned it, which has to
     /// be where it was: Table 240's `IncludeCoordinates` submits it.
     Control(ObjectId, Option<Box<Self>>),
-    /// The control a key operated, where it operated one.
-    Key(Key, Modifiers, Option<ObjectId>),
+    /// The control a key operated, where it operated one. [`NotYet`] is a key pressed before anybody had
+    /// said whether it did: what it was meant for is never known, so it is still there on no account
+    /// (ADR 10459).
+    Key(Key, Modifiers, Result<Option<ObjectId>, NotYet>),
 }
 
 impl On {
@@ -126,10 +132,13 @@ impl On {
                         .as_ref()
                         .is_none_or(|at| at.stands(viewer, same_document))
             }
-            Self::Key(_, _, Some(was)) => same_document && focus(viewer) == Some(*was),
+            Self::Key(_, _, Err(NotYet)) => false,
+            Self::Key(_, _, Ok(Some(was))) => same_document && focus(viewer) == Ok(Some(*was)),
             // A key that operated nothing is the page's, and may be the control's that what waited gave
             // the focus to; not another document's.
-            Self::Key(key, held, None) => same_document || operates(viewer, *key, *held).is_none(),
+            Self::Key(key, held, Ok(None)) => {
+                same_document || operates(viewer, *key, *held) == Ok(None)
+            }
         }
     }
 }
@@ -597,20 +606,44 @@ pub fn key_waits(
 /// The page under a point of the viewport and where it stands, which is what a person who presses there
 /// is looking at.
 fn standing_at(viewer: &dyn Answering, at: (f32, f32)) -> Option<(usize, PageGeometry)> {
-    let Answer::Count(pages) = viewer.query(Query::PageCount) else {
-        return None;
-    };
-    (0..pages).find_map(|page| match viewer.query(Query::PageGeometry(page)) {
-        Answer::Geometry(placed) => {
-            let (x, y) = (at.0 - placed.origin.0, at.1 - placed.origin.1);
-            #[expect(
-                clippy::cast_precision_loss,
-                reason = "a page's raster in device pixels, which is thousands"
-            )]
-            let within =
-                x >= 0.0 && y >= 0.0 && x < placed.width as f32 && y < placed.height as f32;
-            within.then_some((page, placed))
-        }
-        _ => None,
+    shown(viewer).into_iter().find(|(_, placed)| {
+        let (x, y) = (at.0 - placed.origin.0, at.1 - placed.origin.1);
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a page's raster in device pixels, which is thousands"
+        )]
+        let within = x >= 0.0 && y >= 0.0 && x < placed.width as f32 && y < placed.height as f32;
+        within
     })
 }
+
+/// The pages on the screen and where each stands, in page order, asked about no other page: behind a
+/// pipe each question may be a wait, and a book has a thousand pages (ADR 10459).
+///
+/// Table 29's arrangements show consecutive pages, the current one among them, so the question goes out
+/// from there until a page is not shown. That finds every one while a read is out, because the viewer
+/// places every page of the arrangement then. At other times it places those it has read, which may
+/// leave a gap, and [`Query::Reports`] has an entry for exactly those.
+fn shown(viewer: &dyn Answering) -> Vec<(usize, PageGeometry)> {
+    let Answer::Page { index, of, .. } = viewer.query(Query::CurrentPage) else {
+        return Vec::new();
+    };
+    let placed = |page: usize| match viewer.query(Query::PageGeometry(page)) {
+        Answer::Geometry(placed) => Some((page, placed)),
+        _ => None,
+    };
+    let mut found: Vec<_> = (index..of).map_while(placed).collect();
+    found.extend((0..index).rev().map_while(placed));
+    if let Answer::Reports(read) = viewer.query(Query::Reports) {
+        for entry in &read {
+            if !found.iter().any(|(page, _)| *page == entry.page) {
+                found.extend(placed(entry.page));
+            }
+        }
+    }
+    found.sort_unstable_by_key(|(page, _)| *page);
+    found
+}
+
+#[cfg(test)]
+mod tests;

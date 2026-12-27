@@ -19,6 +19,7 @@
 use std::path::Path;
 
 use viewer_core::PointerAction;
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::native_window::NativeWindow as _;
 use viewer_host::{OpenedOver, Pointed, annotating, attaching};
 
@@ -105,9 +106,16 @@ impl Window {
 
     /// "Remove an attached file…": the names the removal is chosen from, kept for
     /// [`Self::detach_offered`] and their count answered. None is the in-process windows'
-    /// sentence, said, and a count of zero (ADR 8494).
+    /// sentence, said, and a count of zero (ADR 8494); so is a list the viewer has not given yet, with
+    /// the sentence that says so.
     pub fn offer_detach(&mut self) -> usize {
         let names = OpenedOver::now(self, |window| attaching::detachable(&window.state.viewer));
+        let Some(names) = names.known() else {
+            self.shown.offered_removal = None;
+            self.say(NOT_ANSWERED_YET);
+            self.settle();
+            return 0;
+        };
         let count = names.what().len();
         self.shown.offered_removal = (count > 0).then_some(names);
         if count == 0 {

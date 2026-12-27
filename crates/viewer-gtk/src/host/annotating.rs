@@ -19,6 +19,7 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use pdf_syntax::ObjectId;
 use viewer_core::PointerAction;
+use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::NativeWindow;
 use viewer_host::{OpenedOver, Pointed, Topic, annotating};
@@ -36,10 +37,12 @@ impl Host {
             }
             Files::Detach => {
                 let names = OpenedOver::now(self, |host| attaching::detachable(&host.state.viewer));
-                if names.what().is_empty() {
-                    self.say(attaching::NOTHING_TO_DETACH);
-                } else {
-                    self.choose_a_file_to_remove(names);
+                match names.known() {
+                    None => self.say(NOT_ANSWERED_YET),
+                    Some(names) if names.what().is_empty() => {
+                        self.say(attaching::NOTHING_TO_DETACH);
+                    }
+                    Some(names) => self.choose_a_file_to_remove(names),
                 }
             }
         }

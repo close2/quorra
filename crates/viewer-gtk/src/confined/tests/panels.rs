@@ -316,9 +316,11 @@ fn the_files_panel_through_the_worker_is_the_in_process_panel() {
     turn_until(&window, "held the worker's preview", |window| {
         window.side.previews.borrow().get("inner.pdf").is_some()
     });
-    let in_process = panel::attachment_preview(&viewer, "inner.pdf").map(|image| {
-        samples_of(&crate::page::thumbnail(&image).expect("the in-process preview converts"))
-    });
+    let in_process = panel::attachment_preview(&viewer, "inner.pdf")
+        .expect("a viewer here knows")
+        .map(|image| {
+            samples_of(&crate::page::thumbnail(&image).expect("the in-process preview converts"))
+        });
     assert!(
         in_process.is_some(),
         "inner.pdf's first page states a /Thumb"

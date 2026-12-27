@@ -9,6 +9,7 @@
 //! What the line's answer becomes is `viewer_host::attaching`'s in every window: the file read by
 //! `read_to_attach`, the removal by `detach` (ADRs 4147, 8662, 8887).
 
+use viewer_host::answering::{NOT_ANSWERED_YET, NotYet};
 use viewer_host::attaching::{self, Files};
 use winit::keyboard::{Key, NamedKey};
 
@@ -40,11 +41,20 @@ impl App {
     /// The band holds one bar at a time, so the find bar and Ctrl + O's line close first, as
     /// [`Self::choose_a_document`] closes the find bar.
     pub(crate) fn ask_for_files(&mut self, files: Files) {
-        let names = attaching::detachable(&self.viewer);
-        if files == Files::Detach && names.is_empty() {
-            viewer_host::tell!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
-            return;
-        }
+        let names = match files {
+            Files::Detach => match attaching::detachable(&self.viewer) {
+                Ok(names) if names.is_empty() => {
+                    viewer_host::tell!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
+                    return;
+                }
+                Ok(names) => names,
+                Err(NotYet) => {
+                    viewer_host::tell!("note: {NOT_ANSWERED_YET}");
+                    return;
+                }
+            },
+            Files::AttachToDocument | Files::AttachToPage => Vec::new(),
+        };
         self.close_the_find_bar();
         if self.opener.shown {
             self.opener.toggle();

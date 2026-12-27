@@ -832,7 +832,13 @@ impl App {
     pub(crate) fn fetch_revocation(&mut self) {
         use viewer_host::revocation_fetch::{may_fetch_revocation, revocation_locations};
         let document = self.documents.focused();
-        let locations = revocation_locations(&self.viewer);
+        let Ok(locations) = revocation_locations(&self.viewer) else {
+            viewer_host::tell!(
+                "note: revocation: not fetched — {}",
+                viewer_host::answering::NOT_ANSWERED_YET
+            );
+            return;
+        };
         let sending = may_fetch_revocation(&locations, self.restrictions.submissions());
         // The question names what the bound left out itself; a fetch that asks nothing says it
         // here (ADR 8367).
@@ -898,7 +904,13 @@ impl App {
             may_fetch_trusted_lists, referenced_lists, trusted_lists_declined,
         };
         let directory = self.trusting.trusted_lists.clone();
-        let references = referenced_lists(&self.viewer);
+        let Ok(references) = referenced_lists(&self.viewer) else {
+            viewer_host::tell!(
+                "{}",
+                trusted_lists_declined(viewer_host::answering::NOT_ANSWERED_YET)
+            );
+            return;
+        };
         match may_fetch_trusted_lists(
             directory.as_deref(),
             &references,

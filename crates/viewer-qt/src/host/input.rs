@@ -93,6 +93,7 @@ impl Host {
                 self.dispatch(Command::Activate(annotation));
             }
             viewer_host::Decided::Say(said) => self.say(&said),
+            viewer_host::Decided::NotYet => self.say(viewer_host::answering::NOT_ANSWERED_YET),
             viewer_host::Decided::Send(command) => self.dispatch(command),
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {

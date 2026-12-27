@@ -12,6 +12,7 @@
 //! **The file, not the tab and not its name**: a [`Sitting`] is one file's stay in a window, so a tab
 //! whose file was replaced in place is another one.
 
+use crate::answering::NotYet;
 use crate::native_window::{NativeWindow, Sitting, WindowState};
 
 /// Something opened over the file a window shows, which acts later and on that file only.
@@ -21,6 +22,16 @@ pub struct OpenedOver<T> {
     sitting: Sitting,
     /// What was opened, or what it is to be done to.
     what: T,
+}
+
+impl<T> OpenedOver<Result<T, NotYet>> {
+    /// What was opened, over the file it was opened over, or nothing where the viewer had not said yet
+    /// what that is.
+    #[must_use]
+    pub fn known(self) -> Option<OpenedOver<T>> {
+        let Self { sitting, what } = self;
+        what.ok().map(|what| OpenedOver { sitting, what })
+    }
 }
 
 impl<T> OpenedOver<T> {

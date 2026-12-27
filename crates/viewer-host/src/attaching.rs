@@ -19,7 +19,7 @@ use std::path::Path;
 
 use viewer_core::{Answer, AttachHome, Command, Edit, Query};
 
-use crate::answering::Answering;
+use crate::answering::{Answering, NotYet};
 
 use crate::panel::ListedFile;
 use crate::policy::CHOSEN_FILE_LIMIT;
@@ -133,12 +133,16 @@ pub fn read_to_attach(path: &Path) -> Result<Chosen, String> {
 /// which of them `Edit::Detach` can reach, and it says so by name for the one it cannot
 /// (`viewer_core::Edit::Detach`), which is better than a list that hides a file a person can see in
 /// the panel. The list is [`names_of`] over the viewer's answer, as it is over a confined worker's.
-#[must_use]
-pub fn detachable(viewer: &dyn Answering) -> Vec<String> {
-    match viewer.query(Query::Attachments) {
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said, which a window says as
+/// [`NOT_ANSWERED_YET`](crate::answering::NOT_ANSWERED_YET) and not as [`NOTHING_TO_DETACH`].
+pub fn detachable(viewer: &dyn Answering) -> Result<Vec<String>, NotYet> {
+    Ok(match viewer.ask(Query::Attachments)? {
         Answer::Attachments(files) => names_of(&files),
         _ => Vec::new(),
-    }
+    })
 }
 
 /// The names a removal is chosen from, out of `files` as some viewer listed them: each file's

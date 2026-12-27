@@ -240,7 +240,7 @@ fn an_attached_file_is_removed_through_the_worker_as_in_process() {
     let _ = viewer
         .handle(chosen.into_command(AttachHome::Document))
         .count();
-    let expected = attaching::detachable(&viewer);
+    let expected = attaching::detachable(&viewer).expect("a viewer here knows");
     assert_eq!(expected.len(), 1, "the in-process tree holds the file");
 
     window.borrow_mut().ask_for_files(Files::Detach);
@@ -266,7 +266,7 @@ fn an_attached_file_is_removed_through_the_worker_as_in_process() {
             name: expected.first().cloned().unwrap_or_default(),
         }))
         .count();
-    assert_eq!(attaching::detachable(&viewer), Vec::<String>::new());
+    assert_eq!(attaching::detachable(&viewer), Ok(Vec::new()));
 
     window.borrow_mut().ask_for_files(Files::Detach);
     super::turn_until(&window, "said there is nothing to remove", |window| {

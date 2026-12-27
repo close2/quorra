@@ -411,7 +411,8 @@ impl Host {
     ///
     /// A warning is said here; a refusal is the job's last word, said by [`Self::print_finish`]
     /// once the C++ side ends the job; a question is handed to the C++ side, whose answer comes
-    /// back as [`Self::print_answered`].
+    /// back as [`Self::print_answered`]. Where the viewer has not answered for a page yet the C++ side
+    /// asks this again while its loop turns, and the print stands meanwhile (ADR 10459).
     pub(crate) fn print_hold(&mut self, mut pages: Vec<usize>) -> QtPrintHold {
         // The marks are named in the document's order, whichever end the job starts from.
         pages.sort_unstable();
@@ -420,6 +421,14 @@ impl Host {
             pages,
             self.state.restrictions.print_losses(),
         );
+        let Ok(decision) = decision else {
+            return QtPrintHold {
+                verdict: 3,
+                title: viewer_host::printing::PRINT_LOSSES_TITLE.to_owned(),
+                reasons: viewer_host::printing::NOT_COUNTED_YET.to_owned(),
+                choice: String::new(),
+            };
+        };
         let mut hold = QtPrintHold {
             verdict: 0,
             title: viewer_host::printing::PRINT_LOSSES_TITLE.to_owned(),
@@ -525,6 +534,15 @@ impl Host {
             && let Some(page) = job.last_begun
         {
             job.cut_short.get_or_insert(CutShort::Stopped(page));
+        }
+    }
+
+    /// Ends the job before its first page, while it waits to be counted ([`Self::print_hold`]): the
+    /// reader's cancel, which [`Self::print_finish`] then says.
+    pub(crate) fn print_stop_uncounted(&mut self) {
+        if let Some(job) = self.print.as_mut() {
+            job.held_back = Some(viewer_host::printing::STOPPED_UNCOUNTED.to_owned());
+            job.refused = true;
         }
     }
 

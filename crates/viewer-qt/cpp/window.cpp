@@ -36,6 +36,7 @@
 #include <QAccessible>
 #include <QDragEnterEvent>
 #include <QDropEvent>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QMimeData>
@@ -618,11 +619,14 @@ QPixmap PanelModel::pictureFor(const QtRow& row) const
                 picture = QPixmap::fromImage(image.copy());
             }
             // A file with no picture is held as one, so the same embedded document is not opened
-            // again on the next paint; the bound is the bridge's, not a second number here.
-            if (previews_.size() >= static_cast<int>(host_->kept_miniatures())) {
-                previews_.clear();
+            // again on the next paint; the bound is the bridge's, not a second number here. One the
+            // viewer has not said yet is not held, and is asked again on that paint (ADR 10459).
+            if (!preview.waiting) {
+                if (previews_.size() >= static_cast<int>(host_->kept_miniatures())) {
+                    previews_.clear();
+                }
+                previews_.insert(key, picture);
             }
-            previews_.insert(key, picture);
             if (!picture.isNull()) {
                 return picture;
             }
@@ -2657,6 +2661,8 @@ namespace {
 /// How long the print loop waits for a page's draw before it turns the window's loop once more:
 /// `viewer_host::printing::POLL`'s figure, short enough that a cancel is read within a frame or two.
 constexpr int kPrintPoll = 20;
+/// `QtPrintHold::verdict` of a job whose pages the viewer has not answered for yet.
+constexpr std::uint8_t kPrintUncounted = 3;
 /// How long a job draws before its progress dialogue is put up: a page that draws in less is
 /// printed without one flashing over the window.
 constexpr int kPrintProgressAfter = 400;
@@ -2884,7 +2890,26 @@ void MainWindow::runThePrintDialogue()
     // would leave out are counted and the reader's level applied on the Rust side, by the one
     // decision every print route asks (viewer_host::printing::hold, ADR 4797). A question is put
     // here; a job declined or refused spools nothing, and print_finish's last word names its marks.
-    const QtPrintHold hold = host_->print_hold(printed);
+    QtPrintHold hold = host_->print_hold(printed);
+    if (hold.verdict == kPrintUncounted) {
+        // The pages are answered for inside this print and nowhere else, so it stands while the loop
+        // turns and brings the answers, and the count is asked again (ADR 10459).
+        QProgressDialog counting(text(hold.reasons), QStringLiteral("Cancel"), 0, 0, this);
+        counting.setWindowModality(Qt::WindowModal);
+        counting.setMinimumDuration(kPrintProgressAfter);
+        while (hold.verdict == kPrintUncounted && !counting.wasCanceled()) {
+            QEventLoop turn;
+            QTimer::singleShot(kPrintPoll, &turn, &QEventLoop::quit);
+            turn.exec();
+            hold = host_->print_hold(printed);
+        }
+        if (hold.verdict == kPrintUncounted) {
+            host_->print_stop_uncounted();
+            host_->print_finish();
+            applyUpdates();
+            return;
+        }
+    }
     if (hold.verdict == 1) {
         QDialog question(this);
         question.setWindowTitle(text(hold.title));

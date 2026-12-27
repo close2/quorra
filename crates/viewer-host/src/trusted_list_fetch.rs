@@ -43,6 +43,7 @@ use pdf_signature::trusted_list::refresh::{self, Fate, Refresh, RefreshRefusal};
 use pdf_signature::x509::Instant;
 
 use crate::Sending;
+use crate::answering::{Answering, NotYet};
 use crate::policy::Submissions;
 
 /// Whether the lists may be **fetched** into `directory`, at `level`.
@@ -321,12 +322,18 @@ pub fn refresh_note(directory: &Path, references: &[String]) -> String {
 
 /// The trusted lists the focused document's bound signature policies reference, as the core
 /// answers `viewer_core::Query::TrustedListReferences`; none where nothing is open (ADR 2936).
-#[must_use]
-pub fn referenced_lists(viewer: &dyn crate::answering::Answering) -> Vec<String> {
-    match viewer.query(viewer_core::Query::TrustedListReferences) {
-        viewer_core::Answer::TrustedListReferences(locations) => locations.into_owned(),
-        _ => Vec::new(),
-    }
+///
+/// # Errors
+///
+/// [`NotYet`] where the viewer has not said. A refresh started on that would leave the policies' lists
+/// out without a word, so none is started.
+pub fn referenced_lists(viewer: &dyn Answering) -> Result<Vec<String>, NotYet> {
+    Ok(
+        match viewer.ask(viewer_core::Query::TrustedListReferences)? {
+            viewer_core::Answer::TrustedListReferences(locations) => locations.into_owned(),
+            _ => Vec::new(),
+        },
+    )
 }
 
 /// The transport a [`Refresher`] hands the procedure: a location in, octets or a sentence out.

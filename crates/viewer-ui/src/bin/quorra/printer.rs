@@ -59,8 +59,8 @@ impl App {
 
     /// The panel and its job looked at once: an answer taken where one has arrived, the next page
     /// started, the job ended on its sentence. Answers whether a page of the job is still to
-    /// come, so that the loop comes round again at [`viewer_host::printing::POLL`] — the job's
-    /// threads wake nobody.
+    /// come, or the job still to be counted, so that the loop comes round again at
+    /// [`viewer_host::printing::POLL`] — the job's threads wake nobody.
     pub(crate) fn look_at_the_printing(&mut self) -> bool {
         if let Some(panel) = self.print_panel.as_mut() {
             match panel.look() {
@@ -74,21 +74,30 @@ impl App {
                 Look::Press(route) => self.hold_the_press_job(route),
             }
         }
-        self.mind_the_press_print()
+        let uncounted = self.print_panel.as_ref().is_some_and(Panel::is_uncounted);
+        self.mind_the_press_print() || uncounted
     }
 
     /// ADR 4337 point 5 for the panel's job: its pages' losses counted and the reader's
     /// `--print-losses=` applied by the one decision every print route asks, and the paper they
-    /// need settled, before anything is drawn for the printer (ADRs 4797, 9680).
+    /// need settled, before anything is drawn for the printer (ADRs 4797, 9680). Where the pages have
+    /// not been answered for yet the panel keeps the job and this is asked again at the next look
+    /// (ADR 10459).
     pub(crate) fn hold_the_press_job(&mut self, route: PressRoute) {
         let Some(panel) = self.print_panel.as_mut() else {
             return;
         };
-        let held = viewer_host::printing::hold(
+        let Ok(held) = viewer_host::printing::hold(
             &self.viewer,
             panel.pages().to_vec(),
             self.restrictions.print_losses(),
-        );
+        ) else {
+            if panel.uncounted(route) {
+                viewer_host::tell!("note: {}", viewer_host::printing::NOT_COUNTED_YET);
+                self.redraw();
+            }
+            return;
+        };
         let sizes = panel.pages().to_vec().into_iter().filter_map(|page| {
             match self.viewer.query(Query::PrintSize(page)) {
                 Answer::PrintSize(size) => Some(size),

@@ -534,9 +534,8 @@ fn a_conversion_s_grant_crosses_without_the_document_s_bytes() {
 /// indistinguishable from a viewer that did nothing.
 #[test]
 fn the_two_messages_that_stay_where_they_are_say_so() {
-    // A real render request, because a `RenderToken` cannot be constructed outside
-    // `viewer-core` — which is itself the point: the token is the confined process's own
-    // bookkeeping, and there is no way for a host to make one up.
+    // A real render request, with the token the viewer gave it: that is the confined process's own
+    // bookkeeping, which has no business on the wire.
     let bytes = std::fs::read(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"),
     )

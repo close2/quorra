@@ -234,7 +234,8 @@ impl App {
         let viewer = &self.viewer;
         let previews = &mut self.previews;
         for name in wanted.get(shown).unwrap_or_default() {
-            let _ = previews.picture(name, || {
+            // One not heard of yet is held as nothing, so it is asked about at the next refresh.
+            let _ = previews.picture_heard(name, || {
                 viewer_host::panel::attachment_preview(viewer, name)
             });
         }

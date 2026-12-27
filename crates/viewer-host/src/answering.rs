@@ -26,25 +26,25 @@ use crate::keys::{Decided, SELECT_FIRST};
 
 /// A viewer a window can ask questions of: in this process, or behind a confined worker's pipe.
 ///
-/// [`Self::query`] is [`viewer_core::Viewer::query`]'s signature, so the in-process answer is the
-/// viewer's own and a decision written against this reads the same either side of the pipe.
+/// [`Self::ask`] is the one a host writes, so a host that does not say what it knows does not compile,
+/// and [`Self::query`] cannot disagree with it (ADR 10459).
 pub trait Answering {
-    /// What the viewer answers to `query` — [`Answer::None`] where it has nothing to say.
-    fn query(&self, query: Query<'_>) -> Answer<'_>;
-
-    /// [`Self::query`] for an asker that would do something wrong on a silence: "there is nothing"
-    /// is an [`Answer::None`] and "nobody has said yet" is [`NotYet`] (ADR 10459).
+    /// What the viewer answers to `query`: "there is nothing" is an [`Answer::None`], and "nobody has
+    /// said yet" is [`NotYet`].
     ///
-    /// A viewer in this process always knows, which is what is written here. **Whoever answers for a
-    /// viewer behind a pipe writes this one itself**, and never waits in it for the worker: a window's
-    /// thread returns from every question at once.
+    /// A viewer in this process always knows. Whoever answers for a viewer behind a pipe never waits
+    /// in here for the worker: a window's thread returns from every question at once.
     ///
     /// # Errors
     ///
     /// [`NotYet`] where the viewer has not been heard on this question since what it is about last
     /// changed.
-    fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
-        Ok(self.query(query))
+    fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet>;
+
+    /// [`Self::ask`] for an asker to whom a silence and [`Answer::None`] are the same, which is one
+    /// that draws the answer and draws it again when it comes.
+    fn query(&self, query: Query<'_>) -> Answer<'_> {
+        self.ask(query).unwrap_or(Answer::None)
     }
 }
 
@@ -56,24 +56,24 @@ pub trait Answering {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotYet;
 
-/// What a window says of a key or a menu entry that would have been decided out of an answer it does
-/// not have yet.
+/// What a window says of a key, a menu entry or an act that would have been decided out of an answer it
+/// does not have yet.
 pub const NOT_ANSWERED_YET: &str = "the document is still being read, so nothing was done; \
                                     try this again in a moment";
 
 impl Answering for Viewer {
-    fn query(&self, query: Query<'_>) -> Answer<'_> {
-        Viewer::query(self, query)
+    fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
+        Ok(Viewer::query(self, query))
     }
 }
 
 /// What a window does with `markup`, one of §12.5.6.10's, which mark up a selection: sends it where
-/// something is selected, and says so where nothing is.
+/// something is selected, and says so where nothing is. [`Decided::NotYet`] where nobody has said which.
 pub(crate) fn mark_up(viewer: &dyn Answering, markup: Command) -> Decided {
     match viewer.ask(Query::Selection) {
         Ok(Answer::Selected(selection)) if !selection.quads.is_empty() => Decided::Send(markup),
         Ok(_) => Decided::Say(SELECT_FIRST.to_owned()),
-        Err(NotYet) => Decided::Say(NOT_ANSWERED_YET.to_owned()),
+        Err(NotYet) => Decided::NotYet,
     }
 }
 
@@ -136,7 +136,7 @@ mod tests {
 
     use viewer_core::{Answer, Query, Selected};
 
-    use super::{Answering, Marked, marked};
+    use super::{Answering, Marked, NotYet, marked};
 
     const QUAD: [f32; 8] = [0.0, 0.0, 4.0, 0.0, 4.0, 2.0, 0.0, 2.0];
 
@@ -147,8 +147,8 @@ mod tests {
     }
 
     impl Answering for Held {
-        fn query(&self, query: Query<'_>) -> Answer<'_> {
-            match query {
+        fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
+            Ok(match query {
                 Query::Selection if self.selected => Answer::Selected(Selected {
                     text: Cow::Borrowed("held"),
                     quads: vec![QUAD],
@@ -157,7 +157,7 @@ mod tests {
                     Answer::Found(vec![vec![QUAD], vec![QUAD, QUAD]])
                 }
                 _ => Answer::None,
-            }
+            })
         }
     }
 
