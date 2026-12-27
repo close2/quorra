@@ -164,7 +164,8 @@ The steps for an object, in the order a reader takes them:
    same moment: a stream's address is what stage 3's image caches and resident account take as its
    identity (ADR 8936). A writer that holds an object's number and not the reference follows the same
    chain of references with `Document::value_of`, and `place_of` answers the object that holds the
-   value (§7.3.10, ADR 10362).
+   value (§7.3.10, ADR 10362). Whether two references lead to one object is asked with
+   `Document::same_object` (ADR 10398).
 
 The document is immutable once opened. An edit is a log beside it, never a change to it
 (`CLAUDE.md`, the authoring exclusion), which is what lets stages 2 to 4 be pure functions.
@@ -214,8 +215,8 @@ pages, and §7.7.3.4 lets `/Resources`, `/MediaBox`, `/CropBox` and `/Rotate` be
 `Pages::get` finds a page **lazily** — it walks the tree on demand rather than building a list at
 open time, because time-to-first-page is what a person perceives (`CLAUDE.md` principle 2). The walk
 is bounded in depth and in nodes visited, a kid named through a chain of references is read where
-the chain ends (§7.3.10, ADR 10362), and a node met again beneath itself stands for no pages
-(ADR 1496). What a walk stepped over on its way is noted beside the document, so the next lookup
+the chain ends (§7.3.10, ADR 10362), and a node met again beneath itself stands for no pages (ADR 1496). Whatever names a page is
+answered by the page its chain of references leads to (`page.rs::index_in`, ADR 10399). What a walk stepped over on its way is noted beside the document, so the next lookup
 does not read those siblings again (`crates/pdf-model/src/page/passed.rs`, ADR 9985). Where the tree cannot be walked and a scan of the file found page objects, `Pages::get`
 answers with the *n*-th recovered page instead, in ascending object number — a documented choice,
 because a file whose tree is gone has stated no order. A page an import added to what a person has open (§12.7.8.3.3) is in no tree: it stands after the tree's own pages (`Pages::with_added`), and whoever asks the open document for its pages gets both (ADR 10227). A `/CropBox` a node states that encloses no area (`[0 0 0 0]`, as damaged files write it) is read as absent where the node states it, so the ancestor's box applies, or the media box where none does (`stated_crop_box`, ADR 7861). A `Page` carries the inherited values already applied, and its `/Contents` — one
@@ -668,7 +669,9 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    onto the screen unread — a turn, a link followed, or a scroll, zoom or resize that uncovers it
    — which the window handles with `handle_unread` and whose read `Viewer::read_out` hands to a
    thread the window spawns (ADRs 2344, 8342, 8365), or goes on being read where the page was
-   being read ahead already (`Viewer::read_ahead_arrived`, ADR 10247). A turn then waits for that read; what waits is carried out once it is in, and a command whose
+   being read ahead already (`Viewer::read_ahead_arrived`, ADR 10247). The page
+   read ahead is the one the last scroll went toward, read for the size it will be drawn at when
+   reached (ADRs 10246, 10404), and a page that ended a confined worker is left out (ADR 10406). A turn then waits for that read; what waits is carried out once it is in, and a command whose
    document or page has gone by then is said and not carried out (`crates/viewer-host/src/in_order.rs`,
    ADR 10262); a scroll, a
    zoom or a resize goes on moving the pages already read, and reads nothing itself

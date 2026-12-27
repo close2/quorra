@@ -718,7 +718,9 @@ would leave out something the person did is refused whole and nothing is written
    of the PDF field objects" makes the save replace the `datasets` packet's stream too, with each
    changed field's data value holding its new `/V` and every other byte the producer's
    (`ViewState::write_xfa_data`, ADR 2396); `Written::xfa_unkept` names a field it could not
-   follow. A save with nothing to write appends nothing (`Written::unchanged`, ADR 4021).
+   follow. An attached file taken out of the document leaves its
+   objects in use where anything else names them, and the person is told what does (ADR 10396).
+   A save with nothing to write appends nothing (`Written::unchanged`, ADR 4021).
 4. **The bytes are §7.5.6's.** `crates/pdf-syntax/src/write.rs::update_section` returns what is
    appended: the new objects, a cross-reference section for them and for any object the update
    frees, and a trailer whose `/Prev` points at the old one. It returns with them the length and the

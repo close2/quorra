@@ -139,7 +139,11 @@ those bytes still hash to what the signature recorded?
    reachable from nowhere else. A usage rights signature is referenced from `/Perms` alone, so a
    later update that wrote a catalog without it would hide it; `signature.rs::usage_rights_signatures`
    therefore reads `/Perms /UR3` from the current catalog and then from every earlier revision,
-   newest first, each signature once (ADR 4063).
+   newest first, each signature once (ADR 4063). A signature that only an earlier revision names,
+   one an update took out of the form or out of `/Perms`, stays in the report
+   (`signature.rs::earlier_signatures`, ADR 10384); revisions the cross-reference chain does not
+   come to are looked for where the file shows that it holds one (ADRs 10439, 10466), and each
+   revision ends at its `startxref`, with or without an `%%EOF` (ADR 10467).
 3. **What the range covers needs no cryptography.** `Signature::coverage` is arithmetic over the
    pairs against the file's length: `Coverage::WholeFile`, `Coverage::Unsigned` with the number of
    bytes after the range — an incremental update appended after signing, which §12.8.1's NOTE 1
@@ -428,7 +432,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    scope takes the certificate under no point says nothing about it
    (`Undetermined::ScopedByDistributionPoint`, RFC 5280 section 6.3.3 (b)), and a delta list is set aside because
    `use-deltas` is false here, said as `Undetermined::DeltaNotApplied` where nothing else answers (ADR 8629). The times the
-   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630), and from the OCSP responses that name its issuer as well as its serial number (ADR 9706). One whose
+   report states for the signer's certificate come from those same lists, by the same section 6.3.3 (b) test (ADR 8630), and from the OCSP responses that name its issuer as well as its serial number (ADR 9706). A value
+   no scheme could have written, and an algorithm of another family than the issuer's key, are
+   nobody's signature and are not reported as one that was not checked (ADR 10381). One whose
    signature this program could not check is reported as what a list under the issuer's name states, not
    as the issuer's statement (ADR 10359), and a carried certificate counts as the issuer only where it
    signed the signer's (ADR 10360). A store that repeats the same bytes is read
@@ -659,8 +665,12 @@ or when a broken constraint stops withholding the verdict of stage 5.
    stream and under its own page tree node (ADR 10358), and two objects that each erase what the other
    said by trading dates are a change (ADR 10356). What changed is ranked by what each object was
    in the signed revision and by every way that revision reaches it
-   (`crates/pdf-signature/src/revision/reach.rs`), never by what the update calls it. An object that
-   revision names and does not define was null there (§7.3.10), so one an update supplies under its
+   (`crates/pdf-signature/src/revision/reach.rs`), never by what the update calls it. The comparison starts from every difference between the two states, the trailer's among them,
+   and each is unplaced until an admission has looked at it (ADR 10378). What an added signature
+   field, annotation or button has to name is admitted with it by its own table (ADR 10434),
+   items chosen in a list and a rich text value are filling in (ADR 10435), a second seal is
+   counted wherever it may show (ADR 10436), and what a field's `/AP` names is an appearance or it
+   is a change (ADR 10440). An object that revision names and does not define was null there (§7.3.10), so one an update supplies under its
    number is ranked by what it was named for (ADR 9830), a `/P` or `/Pg` that only names a page
    excepted. An object the update adds that nothing in the document leads to is no change (ADR 9957),
    and two states whose reading has no one answer are not compared (ADR 9959), nor are two whose
@@ -706,7 +716,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    a `crates/viewer-host/src/report.rs::Due`, armed when a document opens, and once the window has
    presented a frame `Due::after_a_frame` says the report is due: the `quorra` window then sends
    `Command::Report` itself (`crates/viewer-ui/src/bin/quorra/surface.rs`), and the native windows
-   send the two commands `report.rs::owed` names. A document holding a PAdES signature is
+   send the two commands `report.rs::owed` names. A file that states an earlier revision is also
+   reported on a thread of its own, and says nothing while it waits, since nothing says that it was
+   signed (ADR 10466). A document holding a PAdES signature is
    reported by the first `Command::Presented` too, §12.8.3.4.5's open, unless `Command::Report` was
    answered first, so the sentences are said once (`crates/viewer-core/src/viewer/scripts.rs::presented`,
    ADR 9942); and a confined window whose worker was replaced opens the same file with
