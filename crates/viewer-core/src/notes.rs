@@ -3555,6 +3555,10 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
              show it, which is no signing: §12.7.5.5 gives a signature field one annotation, since \
              where a signature stands may bear on what it means"
         }
+        Kind::SignatureFlags => {
+            "the form's flags about its signatures (§12.7.3, Table 225), changed with no signature \
+             applied that accounts for it"
+        }
         Kind::Unclassified => "a change this program will not put a name to",
     }
 }
@@ -5842,6 +5846,35 @@ mod tests {
         assert!(!twice.contains("a signature applied"), "{twice}");
         let once = said("6 0 R");
         assert!(!once.contains("more than one place"), "{once}");
+    }
+
+    /// Flags written after the signature, with nobody signing: Table 257 lists no such change, and
+    /// the note says what it was without calling it a signature (ADR 10597).
+    #[test]
+    fn flags_written_after_a_signature_are_not_called_a_signature_applied() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 2 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = |flags: &str| {
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                 /AcroForm << /Fields [5 0 R] {flags} >> >>"
+            )
+        };
+        let mut bytes = signed_document(&catalog(""), signature);
+        append(&mut bytes, &[(1, catalog("/SigFlags 3").as_str())]);
+        let document = Document::open(bytes).expect("a valid file");
+        let said = about(&document, &crate::TrustPolicy::default())
+            .notes
+            .join("\n");
+        assert!(
+            said.contains("1 the form's flags about its signatures"),
+            "{said}"
+        );
+        assert!(!said.contains("a signature applied"), "{said}");
+        assert!(!said.contains("will not put a name to"), "{said}");
     }
 
     /// **The catalog need not be written to take a signature out**, since it names one by reference
