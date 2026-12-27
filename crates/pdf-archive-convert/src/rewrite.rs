@@ -42,6 +42,7 @@ use pdf_transform::Refusal;
 
 use super::fonts::{Metrics, Substitutes};
 use super::jpeg2000::Specifications;
+use super::page_colours::PageColours;
 use super::prepare::{
     Appearances, Cleaned, DefaultCmyk, ExtraAppearanceStates, FieldAppearances, FieldsDescribed,
     ForbiddenAnnotations, Fresh, Headers, HiddenAnnotations, Intent, Metadata, Prepared, Respelled,
@@ -2131,7 +2132,8 @@ impl Rewrite {
                  destination profile another entry of that array names is pointed at that one \
                  object, which is the same profile byte for byte; or the profile such an entry \
                  names has its header restated as what its own bytes are, every tag and colour in \
-                 it unchanged"
+                 it unchanged; or, where the profile is not one ISO 19005 admits under any header, \
+                 another of its colour family is written in its place"
             }
             Self::SpotColorantEntry => {
                 "a DeviceN colour space's Colorants dictionary gains the entry a spot colourant \
@@ -2663,7 +2665,7 @@ pub(super) fn convert(
     remedies: &super::remedies::Remedies,
 ) -> Result<Serialized, Refusal> {
     let root = pdf_transform::optimize::catalog_of(document)?;
-    let sites = Sites::of(document, root, wanted);
+    let sites = Sites::of(document, root, wanted, prepared.owed.page_colours.as_ref());
     let mut rewriter = Rewriter::of(document, target, wanted, sites, remedies, prepared);
     rewriter.removed_structure = removed_structure(document, wanted, prepared)?;
     rewriter.claim_cut = claim_cut(document, target, wanted, prepared);
@@ -2884,6 +2886,7 @@ impl<'a> Rewriter<'a> {
             page_resources: prepared.owed.page_resources.as_ref().ok(),
             parent_tree: prepared.parent_tree.as_ref().ok(),
             form_resources: prepared.owed.form_resources.as_ref().ok(),
+            page_colours: prepared.owed.page_colours.as_ref(),
             defined_resources: prepared.owed.defined_resources.as_ref().ok(),
             undecodable: prepared.undecodable(),
             page_counts: prepared
@@ -3249,6 +3252,7 @@ fn enter(
     }
     let mut here = BTreeMap::new();
     let rewritten = rewriter.rewrite(id, &value, &mut here);
+    let rewritten = rewriter.naming_the_copies(id, &value, rewritten);
     applied.take(id, here);
     match rewritten {
         Rewritten::Carried if pruned.is_some() => {
@@ -3388,7 +3392,12 @@ struct Sites {
 
 impl Sites {
     /// The positions, read off the document.
-    fn of(document: &Document, catalog: ObjectId, wanted: &BTreeSet<Rewrite>) -> Self {
+    fn of(
+        document: &Document,
+        catalog: ObjectId,
+        wanted: &BTreeSet<Rewrite>,
+        colours: Option<&PageColours>,
+    ) -> Self {
         let names = document
             .get(catalog)
             .as_dict()
@@ -3405,7 +3414,7 @@ impl Sites {
             || wanted.contains(&Rewrite::SuppliedDefaultCmyk)
             || wanted.contains(&Rewrite::DestinationProfileReplaced)
         {
-            DefaultSites::of(document, &tree)
+            DefaultSites::of(document, &tree, colours)
         } else {
             // Nothing is walked that no failed requirement asked for, which is `doc/adr/0947`'s
             // first rule applied to a *reading* rather than to a rewrite.
@@ -3539,8 +3548,8 @@ struct DefaultSites {
     /// by reference, and a copy of the dictionary otherwise. Neither changes what any name on
     /// that page resolves to.
     pages: BTreeMap<ObjectId, Object>,
-    /// Form `XObject`s stating no `/Resources` whose content names no resource, each to be given
-    /// an empty dictionary of its own that the default is then written into (ADR 2804).
+    /// Form `XObject`s stating no `/Resources` whose content references no resource, each to be
+    /// given a dictionary of its own that the default is then written into (ADR 2804).
     ///
     /// ISO 32000-2 §7.8.3 asks a writer to "include a Resources entry in the stream's dictionary
     /// specifying the resource dictionary which contains all the resources used by that content
@@ -3580,7 +3589,7 @@ const MAX_RESOURCE_SITES: usize = 65_536;
 
 impl DefaultSites {
     /// The four dictionaries A003 names, reached from every page.
-    fn of(document: &Document, tree: &Pages<'_>) -> Self {
+    fn of(document: &Document, tree: &Pages<'_>, colours: Option<&PageColours>) -> Self {
         let mut found = Self::default();
         let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
         let mut queue: VecDeque<Object> = VecDeque::new();
@@ -3617,58 +3626,36 @@ impl DefaultSites {
             };
             found.holder(document, id, dict, None, &mut seen, &mut queue);
         }
-        found.keep_the_pages_defaults(document, tree);
+        found.keep_the_pages_defaults(document, colours);
         found
     }
 
-    /// Gives each form in [`Self::unresourced`] the default colour spaces of its page.
+    /// Gives each form that states no `/Resources` and references none a dictionary holding the
+    /// default colour spaces it is drawn through (`super::page_colours`).
     ///
-    /// ISO 32000-2 §7.8.3 reads such a form against "the resource dictionary of the page on which
-    /// they are used", and §8.6.5.6 finds `DefaultGray`, `DefaultRGB` and `DefaultCMYK` in the
-    /// same dictionary's `/ColorSpace`, so a page's own default colours the form although the form
-    /// names nothing. A form drawn on pages whose defaults differ is given no dictionary here:
-    /// one cannot say both. It is written once for each page's instead
-    /// (`super::reader_resources::assign`), and where that cannot be done the requirement stays
-    /// failed rather than one of the pages being recoloured (ADR 10509).
-    fn keep_the_pages_defaults(&mut self, document: &Document, tree: &Pages<'_>) {
-        if self.unresourced.is_empty() {
-            return;
-        }
-        let defaults: Vec<Dictionary> = tree
-            .every()
-            .into_iter()
-            .map(|page| page.map_or_else(Dictionary::new, |page| defaults_of(document, &page)))
-            .collect();
-        if defaults.iter().all(Dictionary::is_empty) {
-            return;
-        }
-        let reaching = super::fenced::Reaching::of(document, super::fenced::From::Drawn);
-        let mut torn = Vec::new();
-        for (form, own) in &mut self.unresourced {
-            let mut stated = reaching
-                .pages([*form])
-                .into_iter()
-                .filter_map(|page| defaults.get(page));
-            // A form no page draws has no colours to keep, unless the walk stopped at its bound,
-            // which leaves its pages unknown.
-            let Some(first) = stated.next() else {
-                if reaching.cut {
-                    torn.push(*form);
-                }
+    /// Where one dictionary would recolour the form on some page, it is given none, and the
+    /// requirement stays failed rather than a page being recoloured in silence (ADR 10509).
+    fn keep_the_pages_defaults(&mut self, document: &Document, colours: Option<&PageColours>) {
+        let read;
+        let colours = if let Some(colours) = colours {
+            colours
+        } else {
+            read = PageColours::stated(document);
+            &read
+        };
+        for form in std::mem::take(&mut self.unresourced).into_keys() {
+            if !colours.references_nothing(form) && !names_no_resource(document, form) {
+                continue;
+            }
+            let Some(stated) = colours.colours(form) else {
                 continue;
             };
-            if reaching.cut || stated.any(|other| other != first) {
-                torn.push(*form);
-            } else if !first.is_empty() {
-                own.insert(
-                    Name::new(&b"ColorSpace"[..]),
-                    Object::Dictionary(first.clone()),
-                );
+            let mut own = Dictionary::new();
+            if !stated.is_empty() {
+                own.insert(Name::new(&b"ColorSpace"[..]), Object::Dictionary(stated));
             }
-        }
-        for form in torn {
-            self.unresourced.remove(&form);
-            self.direct.remove(&form);
+            self.unresourced.insert(form, own);
+            self.direct.insert(form);
         }
     }
 
@@ -3701,11 +3688,8 @@ impl DefaultSites {
             _ => {
                 if let Some(page) = page {
                     self.inherited(document, (id, page), seen, queue);
-                } else if Wanted::Form.matches(document, &Object::Reference(id))
-                    && names_no_resource(document, id)
-                {
+                } else if Wanted::Form.matches(document, &Object::Reference(id)) {
                     self.unresourced.insert(id, Dictionary::new());
-                    self.direct.insert(id);
                 }
             }
         }
@@ -4086,6 +4070,9 @@ struct Rewriter<'a> {
     parent_tree: Option<&'a super::parent_tree::Rebuilt>,
     /// The dictionary each form, pattern or appearance that states none is given.
     form_resources: Option<&'a ReaderResources>,
+    /// The colours of the forms that state no resources, and the copies of those that pages colour
+    /// differently.
+    page_colours: Option<&'a PageColours>,
     /// The empty resources that define the names nothing defined.
     defined_resources: Option<&'a ReaderResources>,
     /// The streams no reader of the standard decodes, written absent by their role

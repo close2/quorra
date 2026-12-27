@@ -79,6 +79,13 @@ impl Interpreter<'_> {
         false
     }
 
+    /// Says that `content` is not run because it is inside itself.
+    fn note_cycle(&mut self, content: &NestedContent) {
+        self.note(Unsupported::NestingCycle {
+            stream: content.detail().to_owned(),
+        });
+    }
+
     /// Executes a content stream with the given initial state.
     ///
     /// The operator dispatch is deliberately one flat `match` rather than several
@@ -94,17 +101,26 @@ impl Interpreter<'_> {
         resources: &Dictionary,
         initial: &GraphicsState,
     ) {
-        // A stream invoking itself as it was begun has no end the standard gives it, so it is cut
-        // where it closes and named (`super::closed_chain`, ADR 10506). Asked first, because every
-        // kind of nested stream enters through this one door, and because a stream not entered is
-        // charged to no allowance.
-        let begun = self.begun(initial);
-        if self.closes_a_chain(content, &begun) {
-            self.note(Unsupported::NestingCycle {
-                stream: content.detail().to_owned(),
-            });
-            return;
+        let cell_begins = self.cell_begins.take();
+        let circumstance = self.circumstance(cell_begins);
+        // A stream inside itself begun as it was before has no end the standard gives it, so it is
+        // cut where it closes and named (`super::closed_chain`, ADR 10506). Asked first, because
+        // every kind of nested stream enters through this one door, and because a stream not
+        // entered is charged to no allowance.
+        let inside_itself = content.identity().filter(|stream| self.is_inside(*stream));
+        if let Some(stream) = inside_itself {
+            if self.closes_a_chain(stream, initial, circumstance) {
+                self.note_cycle(content);
+                return;
+            }
+            // Each round is clipped by the ones around it, and where they leave nothing between
+            // them no mark of this round or of any inside it lands (§8.5.4): the chain has ended,
+            // with everything it draws drawn.
+            if self.is_clipped_away(initial) {
+                return;
+            }
         }
+        let again = inside_itself.is_some();
         if !self.admit_form_entry() {
             return;
         }
@@ -113,25 +129,23 @@ impl Interpreter<'_> {
         // one that came back in another state each time; it is named, since no value of the bound
         // is known to finish it (ADR 1411).
         if self.nesting >= MAX_FORM_DEPTH {
-            let reentered = content.identity().is_some_and(|identity| {
-                self.chain
-                    .iter()
-                    .any(|running| running.stream == Some(identity))
-            });
-            self.note(if reentered {
-                Unsupported::NestingCycle {
-                    stream: content.detail().to_owned(),
-                }
+            if again {
+                self.note_cycle(content);
             } else {
-                Unsupported::LimitReached {
+                self.note(Unsupported::LimitReached {
                     limit: "MAX_FORM_DEPTH",
-                }
-            });
+                });
+            }
+            return;
+        }
+        // A chain that forks at every round has more of them than anybody waits for, and the depth
+        // bounds only how far each goes: the page's count of rounds ends it.
+        if again && self.rounds.are_spent() {
+            self.note_cycle(content);
             return;
         }
         self.nesting = self.nesting.saturating_add(1);
-        self.chain
-            .push(super::closed_chain::Running::new(content, begun));
+        self.rounds.enter(again);
         let mut reader = content.reader();
         // What the run has to have produced *nothing* against, for the one fact below to travel.
         let operations = self.operations;
@@ -147,6 +161,11 @@ impl Interpreter<'_> {
             &mut self.pattern_initial,
             super::pattern::PatternInitial::of(initial),
         );
+        self.chain.push(super::closed_chain::Running::new(
+            content,
+            std::rc::Rc::clone(&self.pattern_initial.stream),
+            circumstance,
+        ));
         self.run_reader(&mut reader, resources, initial);
         // A nested stream's reader keeps the classes lexing it needed, and the stream is this
         // run's: logged at its site before the caller leaves it (ADR 3541).
@@ -159,6 +178,7 @@ impl Interpreter<'_> {
         }
         self.pattern_initial = outer;
         self.nesting = self.nesting.saturating_sub(1);
+        self.rounds.leave(again);
         self.chain.pop();
         let mut reached = None;
         for issue in reader.take_issues() {

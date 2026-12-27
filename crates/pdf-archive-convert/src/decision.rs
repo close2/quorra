@@ -1374,8 +1374,9 @@ impl Loss {
                  cannot take the page's default colour space, is replaced by the profile named with \
                  --output-intent-profile or by one this program ships, so the device colours drawn \
                  through it are drawn through another profile and may look different; the report \
-                 and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep it as a \
-                 file where the document states when it was last modified"
+                 and the file's history name the profile, and PDF/A-4f and PDF/A-4e keep the \
+                 document's as a file where the document states when it was last modified, and a \
+                 page's own not"
             }
             Self::ProgramRedrawn => {
                 "a font whose embedded program no rewrite brings to the archive's rules is written \
@@ -3499,6 +3500,21 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 .is_ok_and(|followed| followed.removes_an_unshown_program);
             let rewrite = Rewrite::CompactFontLayoutFollowed;
             format_followed(rewrite, Losses::default(), removes, prepared, authorised)
+        }
+        // A page's destination profile no restatement answers is replaced, and the colours drawn
+        // through it with it (ADR 10510).
+        Answer::Mechanical(rewrite @ Rewrite::PageSharedDestinationProfile)
+            if prepared
+                .owed
+                .page_profiles
+                .as_ref()
+                .is_ok_and(|profiles| !profiles.losses().is_empty()) =>
+        {
+            losing(
+                Losses::one(Loss::DestinationProfileReplaced),
+                rewrite,
+                authorised,
+            )
         }
         Answer::Mechanical(rewrite) => prepared
             .obstacle(rewrite)

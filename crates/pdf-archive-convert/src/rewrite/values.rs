@@ -1234,27 +1234,9 @@ impl Rewriter<'_> {
         true
     }
 
-    /// §8.6.5.6's `/DefaultCMYK`, `/DefaultRGB` and `/DefaultGray`, each written wherever [`DefaultSites`] found
-    /// a place for it, where this conversion writes it.
-    ///
-    /// Four places, and they are one rule read through four shapes a document can take: the
-    /// `/ColorSpace` subdictionary itself where it is an object, the resource dictionary where
-    /// that subdictionary is direct or absent, the holder where the resource dictionary itself is
-    /// direct, and a page that has no resource dictionary of its own at all.
-    ///
-    /// **An entry the producer already wrote is never replaced.** A default in the file is the
-    /// producer saying how their device colour is to be read, and overwriting it would be
-    /// changing what the file says rather than adding what ISO 19005 requires it to say. Where
-    /// such an entry is one the clause does not license, the requirement stays failed and
-    /// `doc/adr/0947`'s third stage refuses to write the file.
-    ///
-    /// [`DefaultSites`]: super::DefaultSites
-    pub(super) fn write_defaults(
-        &self,
-        id: ObjectId,
-        out: &mut Dictionary,
-        applied: &mut BTreeMap<Rewrite, usize>,
-    ) -> bool {
+    /// The default colour spaces this conversion writes, in the order they are written: the rewrite
+    /// that asks for each, its entry of §8.6.5.6 and the space it names.
+    pub(super) fn defaults_written(&self) -> [Option<(Rewrite, &'static str, ObjectId)>; 5] {
         let cmyk = self
             .default_cmyk
             .filter(|_| self.wants(Rewrite::DefaultCmyk))
@@ -1288,8 +1270,33 @@ impl Rewriter<'_> {
                     default.space,
                 )
             });
+        [moved, cmyk, supplied, rgb, gray]
+    }
+
+    /// §8.6.5.6's `/DefaultCMYK`, `/DefaultRGB` and `/DefaultGray`, each written
+    /// wherever [`DefaultSites`] found a place for it, where this conversion writes it.
+    ///
+    /// Four places, and they are one rule read through four shapes a document can take: the
+    /// `/ColorSpace` subdictionary itself where it is an object, the resource dictionary where
+    /// that subdictionary is direct or absent, the holder where the resource dictionary itself is
+    /// direct, and a page that has no resource dictionary of its own at all.
+    ///
+    /// **An entry the producer already wrote is never replaced.** A default in the file is the
+    /// producer saying how their device colour is to be read, and overwriting it would be
+    /// changing what the file says rather than adding what ISO 19005 requires it to say. Where
+    /// such an entry is one the clause does not license, the requirement stays failed and
+    /// `doc/adr/0947`'s third stage refuses to write the file.
+    ///
+    /// [`DefaultSites`]: super::DefaultSites
+    pub(super) fn write_defaults(
+        &self,
+        id: ObjectId,
+        out: &mut Dictionary,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> bool {
+        let defaults = self.defaults_written();
         let mut changed = false;
-        for (rewrite, key, space) in [moved, cmyk, supplied, rgb, gray].into_iter().flatten() {
+        for (rewrite, key, space) in defaults.into_iter().flatten() {
             if self.write_default(id, out, key, space) {
                 count(applied, rewrite);
                 changed = true;
@@ -1298,10 +1305,21 @@ impl Rewriter<'_> {
         // A page given an inherited dictionary whose own `/ColorSpace` is another object has
         // still been changed: the entry itself goes into that object.
         changed
-            || [moved, cmyk, supplied, rgb, gray]
-                .iter()
-                .any(Option::is_some)
-                && self.sites.defaults.pages.contains_key(&id)
+            || defaults.iter().any(Option::is_some) && self.sites.defaults.pages.contains_key(&id)
+    }
+
+    /// A form's resource dictionary holding the default colour spaces `stated`, and each default this
+    /// conversion writes for a family they leave out.
+    pub(super) fn with_the_defaults(&self, stated: Dictionary) -> Dictionary {
+        let mut spaces = stated;
+        for (_, key, space) in self.defaults_written().into_iter().flatten() {
+            if spaces.get(key).is_none() {
+                spaces.insert(Name::new(key.as_bytes()), Object::Reference(space));
+            }
+        }
+        let mut resources = Dictionary::new();
+        resources.insert(Name::new(&b"ColorSpace"[..]), Object::Dictionary(spaces));
+        resources
     }
 
     /// One default, `key` naming `space`, written at `id` where the sites put one; whether it

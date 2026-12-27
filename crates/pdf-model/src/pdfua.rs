@@ -1116,6 +1116,19 @@ pub enum Unmet {
         /// The rule.
         rule: FontRule,
     },
+    /// A page's content was not read to its end, so that no rule was asked of the rest: it runs more
+    /// nested content streams, or shows more text, than a reading nobody watches allows (ADR 10507).
+    /// Whether the file meets the part is then not known, and a claim is of what is known.
+    #[error(
+        "page {page}: its content was not read to its end, so what it marks past there is judged \
+         by no rule of ISO 14289-{part}"
+    )]
+    ContentUnread {
+        /// The part claimed.
+        part: u32,
+        /// The page, counted from 1.
+        page: usize,
+    },
     /// Page content stands in no tagged sequence and no artifact (part 1 section 7.1 with ISO
     /// 32000-1:2008 14.8.2.2.2, part 2 section 8.3.1).
     #[error(

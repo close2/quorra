@@ -274,8 +274,9 @@ pub(super) const REMEDIES: &[Remedy] = &[
     },
     // ISO 19005-4 section 6.2.3: a page's own `OutputIntents` array, held to the catalog's
     // rules. Mechanical on the same proof — an entry is pointed at another's object only where the
-    // two carry the same profile — and every other way a page's array fails is refused in
-    // `super::super::sites` by its own sentence (`doc/adr/5573`).
+    // two carry the same profile (`doc/adr/5573`) — and where a profile's header is restated as what
+    // its bytes are; a profile that is not one the clause admits is replaced, as `CONDITIONAL` says
+    // (ADR 10510).
     Remedy {
         requirement: "graphics/page-output-intents-have-the-same-shape",
         answer: Answer::Mechanical(Rewrite::PageSharedDestinationProfile),
@@ -626,6 +627,12 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // what no default reaches, the loss is `destination-profile-replaced` (ADR 9816).
     (
         super::super::rejected_destination::SITE,
+        Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),
+    ),
+    // A page's own destination profile is restated where its header alone is wrong, and otherwise
+    // replaced, at the same loss where a page draws a device colour (ADR 10510).
+    (
+        "graphics/page-output-intents-have-the-same-shape",
         Conditional::PerDocument(Losses::one(Loss::DestinationProfileReplaced)),
     ),
     // A bare blend mode name the standard does not define is restated as the `Normal` this

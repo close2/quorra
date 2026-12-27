@@ -86,7 +86,13 @@ pub(super) fn content(document: &Document, part: u32, unmet: &mut Vec<Unmet>) {
                 unmet.push(breach);
             }
         }
-        truncated |= survey.truncated();
+        if survey.truncated() {
+            truncated = true;
+            unmet.push(Unmet::ContentUnread {
+                part,
+                page: index.saturating_add(1),
+            });
+        }
         for (form, painted) in survey.forms() {
             let merged: &mut Painted = forms.entry(form).or_default();
             merged.times = merged.times.saturating_add(painted.times);

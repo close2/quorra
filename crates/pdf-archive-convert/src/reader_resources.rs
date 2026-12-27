@@ -206,6 +206,9 @@ pub(super) struct ReaderResources {
     /// The copy made of each form for each resources object, so that pages sharing one object
     /// share one copy.
     copied_for: BTreeMap<(ObjectId, ObjectId), ObjectId>,
+    /// The copy each page reaches for a form, by the page and the form, which is what a structure
+    /// element that names the form on that page is to name (ISO 32000-2 §14.7.5.3).
+    pub(super) on_page: BTreeMap<(ObjectId, ObjectId), ObjectId>,
     /// The holders whose table is made to name a copy of each form, so that one is filed once.
     retargeted: BTreeSet<(ObjectId, ObjectId)>,
     /// The stored bytes of the forms copied so far.
@@ -216,14 +219,11 @@ pub(super) struct ReaderResources {
     /// dictionary's text, so that pages stating equal dictionaries share one object.
     shared_by_content: BTreeMap<String, ObjectId>,
     /// The object a page's direct dictionary was written as, by page index.
-    shared_by_page: BTreeMap<usize, ObjectId>,
+    pub(super) shared_by_page: BTreeMap<usize, ObjectId>,
     /// Whether a colour space, pattern or shading name was defined as what this reader drew for
     /// it, and not as anything its producer stated, so the row costs `content-as-drawn` (ADR 8733,
     /// ADR 8773).
     pub(super) defined_as_drawn: bool,
-    /// Whether a form is given a dictionary here for its colours alone, which is made whether or
-    /// not a requirement about resource dictionaries failed ([`torn_forms`], ADR 10509).
-    pub(super) keeps_defaults: bool,
     /// Where each glyph procedure of a Type 3 font that was given resources now reads its names,
     /// by the procedure's object (`doc/adr/2746`).
     pub(super) glyph_resources: BTreeMap<ObjectId, GlyphResources>,
@@ -423,6 +423,19 @@ impl ReaderResources {
         };
         self.retargeted.insert((at, form));
         for name in names {
+            // The object written for a page's direct dictionary is what the page's forms read their
+            // names against, so a form in one of them is the page's copy as well.
+            if resources != at {
+                self.file(
+                    resources,
+                    Edit::Retarget {
+                        place: Place::Itself,
+                        name: name.clone(),
+                        from: form,
+                        to: copy,
+                    },
+                );
+            }
             self.file(
                 at,
                 Edit::Retarget {
@@ -470,29 +483,17 @@ fn location_of(document: &Document, pages: &EveryPage<'_>, index: usize) -> Opti
 /// `inherited_copies` is the plan that writes on a page the dictionary it inherits from the page
 /// tree (`super::sites::page_resources`), where one was made: a form reached from such a page is
 /// given its copy in that page's copy (`doc/adr/8381`).
-///
-/// `asked` is which streams: those that name resources, those whose pages colour them differently,
-/// or both.
 pub(super) fn assign(
     document: &Document,
     survey: &Survey,
     spare: &mut Spare,
     inherited_copies: Option<&PageResources>,
-    asked: AssignedStreams,
 ) -> Result<ReaderResources, Because> {
     if survey.stopped_short() {
         return Err(Because::NotBuiltYet(SURVEY_STOPPED));
     }
     let pages = EveryPage::of(document);
-    let torn = if asked.torn {
-        torn_forms(document, &pages, survey)
-    } else {
-        BTreeSet::new()
-    };
-    let mut found = ReaderResources {
-        keeps_defaults: !torn.is_empty(),
-        ..ReaderResources::default()
-    };
+    let mut found = ReaderResources::default();
     let mut given: BTreeMap<ObjectId, Object> = BTreeMap::new();
     let stated_by_streams: BTreeSet<ObjectId> = survey
         .opened_streams()
@@ -506,16 +507,13 @@ pub(super) fn assign(
         .collect();
     let mut glyphs: BTreeMap<ObjectId, BTreeSet<usize>> = BTreeMap::new();
     for opened in survey.opened_streams() {
-        if opened.own_resources {
+        if !opened.referenced || opened.own_resources {
             continue;
         }
         let Some(object) = opened.object else {
             // A page's own contents are the page rewrite's; a soft mask's group is held resolved.
             continue;
         };
-        if !(asked.naming && opened.referenced || torn.contains(&object)) {
-            continue;
-        }
         if opened.what == GLYPH {
             glyphs.entry(object).or_default().insert(opened.page);
             continue;
@@ -571,6 +569,15 @@ pub(super) fn assign(
                     &holder,
                     &stated_by_streams,
                 )?;
+                let (CopyHolder::Object(resources)
+                | CopyHolder::InPage {
+                    shared: resources, ..
+                }) = holder;
+                if let Some(copy) = found.copied_for.get(&(object, resources)).copied()
+                    && let Some(page) = pages.get(opened.page).and_then(|page| page.id)
+                {
+                    found.on_page.insert((page, object), copy);
+                }
             }
             Some(_) => {}
             None => {
@@ -583,59 +590,6 @@ pub(super) fn assign(
         give_type3_fonts(document, &pages, survey, spare, &glyphs, &mut found)?;
     }
     Ok(found)
-}
-
-/// Which streams stating no `/Resources` [`assign`] is asked about.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct AssignedStreams {
-    /// Those that name a resource, which ISO 19005 section 6.2.2 asks an explicit dictionary of.
-    pub(super) naming: bool,
-    /// Forms that name none and that two of their pages colour differently ([`torn_forms`]).
-    pub(super) torn: bool,
-}
-
-/// The forms that state no `/Resources`, name none, and are drawn on pages whose default colour
-/// spaces differ.
-///
-/// ISO 32000-2 §8.6.5.6 finds `DefaultRGB` in the page's dictionary for such a form, so one form
-/// is two colours, and a dictionary of its own could state one of them. It is written once for
-/// each page's dictionary, as a form naming a resource two pages bind differently is (ADR 2523,
-/// ADR 10509). Only a form every page reaches through its own `XObject` table, in a dictionary
-/// that is the page's, is taken: that table is what is made to name the copy.
-fn torn_forms(document: &Document, pages: &EveryPage<'_>, survey: &Survey) -> BTreeSet<ObjectId> {
-    let mut first: BTreeMap<ObjectId, Dictionary> = BTreeMap::new();
-    let mut torn = BTreeSet::new();
-    let mut unreachable = BTreeSet::new();
-    let mut held: BTreeMap<usize, Option<Dictionary>> = BTreeMap::new();
-    for opened in survey.opened_streams() {
-        let Some(form) = opened.object else { continue };
-        if opened.own_resources || opened.referenced || opened.what == GLYPH {
-            continue;
-        }
-        let defaults = held.entry(opened.page).or_insert_with(|| {
-            match location_of(document, pages, opened.page)? {
-                Location::Object(_) | Location::InPage(..) => pages
-                    .get(opened.page)
-                    .map(|page| super::rewrite::defaults_of(document, page)),
-                Location::Inherited(_) | Location::Shared(..) => None,
-            }
-        });
-        let Some(defaults) = defaults.as_ref().filter(|_| opened.through_page_table) else {
-            unreachable.insert(form);
-            continue;
-        };
-        match first.get(&form) {
-            Some(stated) if stated != defaults => {
-                torn.insert(form);
-            }
-            Some(_) => {}
-            None => {
-                first.insert(form, defaults.clone());
-            }
-        }
-    }
-    torn.retain(|form| !unreachable.contains(form));
-    torn
 }
 
 /// The page object of page `index`, where the plan writes on it the very dictionary it inherits.
@@ -658,10 +612,10 @@ fn written_on_page(
 }
 
 /// What the survey calls a Type 3 glyph procedure.
-const GLYPH: &str = "a Type 3 glyph procedure";
+pub(super) const GLYPH: &str = "a Type 3 glyph procedure";
 
 /// What the survey calls a tiling pattern's cell.
-const TILING_PATTERN: &str = "a tiling pattern";
+pub(super) const TILING_PATTERN: &str = "a tiling pattern";
 
 /// Gives each Type 3 font stating no `/Resources` the dictionary its glyph procedures were read
 /// against (`doc/adr/2746`).
@@ -1631,11 +1585,7 @@ mod tests {
         let survey = Survey::of(&document);
         let mut spare = Spare { next: 1_000 };
         let (assigned, walked) = during(Work::TreeWalked, || {
-            let asked = super::AssignedStreams {
-                naming: true,
-                torn: false,
-            };
-            super::assign(&document, &survey, &mut spare, None, asked)
+            super::assign(&document, &survey, &mut spare, None)
         });
         assert_eq!(
             assigned

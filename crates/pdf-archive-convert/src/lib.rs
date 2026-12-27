@@ -191,6 +191,7 @@ mod larger_units;
 mod lowering;
 mod numbered;
 mod overprint;
+mod page_colours;
 mod parent_tree;
 mod prepare;
 mod preserve;
@@ -3661,6 +3662,20 @@ fn apply_the_decisions(
             .rejected
             .as_ref()
             .map(rejected_destination::Rejected::sentence);
+    }
+    // ADR 10510: and so is one a page's own output intent named.
+    if wanted.contains(&Rewrite::PageSharedDestinationProfile)
+        && let Some(said) = prepared
+            .owed
+            .page_profiles
+            .as_ref()
+            .ok()
+            .and_then(sites::PageProfiles::sentence)
+    {
+        conversion.rejected_destination = Some(match conversion.rejected_destination.take() {
+            Some(before) => format!("{before}; {said}"),
+            None => said,
+        });
     }
     // ADR 9815: a removed font program leaves a descriptor naming none, so each is named with its
     // fonts and where its data stopped.

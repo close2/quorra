@@ -156,14 +156,16 @@ type FormKey = (usize, usize);
 /// What the report a reading leaves of a chain that does not end depends on: the depth the form's
 /// content is read at, and those of the streams on the chain above it that the form can reach —
 /// sorted, as `Interpreter::run`'s question of the chain is one of membership (ADR 4167) — with
-/// whether each was begun as the form is being begun, which decides where the chain is cut (ADR
-/// 10506).
+/// whether each was begun as the form is being begun, and whether the clip admits anything, which
+/// decide where the chain is cut and where it ends (ADR 10506).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Bound {
     /// `Interpreter::nesting` at the `Do`.
     nesting: usize,
     /// The chain's streams the form reaches, as identities, and whether each was begun alike.
     reached_on_chain: Box<[(usize, bool)]>,
+    /// Whether the clip the form is begun in admits nothing.
+    clipped_away: bool,
 }
 
 /// The form a `Do` names, as the page's reports of its one reading know it: the question it was
@@ -449,11 +451,14 @@ impl Interpreter<'_> {
         }
     }
 
-    /// Whether `Interpreter::run` refuses the form before reading it: at the depth bound, or where
-    /// it closes a chain on itself (`super::closed_chain`).
+    /// Whether `Interpreter::run` refuses the form before reading it: at the depth bound, where it
+    /// closes a chain on itself, or where the page has had its rounds (`super::closed_chain`).
     fn run_refuses(&self, stream: &Arc<Stream>, state: &GraphicsState) -> bool {
+        let identity = stream.data.as_ptr().addr();
         self.nesting >= MAX_FORM_DEPTH
-            || self.is_running(stream.data.as_ptr().addr(), &self.begun(state))
+            || (self.is_inside(identity)
+                && (self.rounds.are_spent()
+                    || self.closes_a_chain(identity, state, self.circumstance(None))))
     }
 
     /// How a form `question` answered yes of, `below` forms deep and leaving `reports`, is read at
@@ -474,6 +479,7 @@ impl Interpreter<'_> {
             Some(Bound {
                 nesting: self.nesting,
                 reached_on_chain: self.reached_on_chain(question, form, state),
+                clipped_away: self.is_clipped_away(state),
             })
         } else if reports {
             None
@@ -535,13 +541,13 @@ impl Interpreter<'_> {
                 .insert((question, form), Arc::clone(&reached));
             reached
         };
-        let begun = self.begun(state);
+        let circumstance = self.circumstance(None);
         let mut on_chain: Vec<(usize, bool)> = self
             .chain
             .iter()
             .filter_map(|running| Some((running.stream?, running)))
             .filter(|(stream, _)| reached.contains(stream))
-            .map(|(stream, running)| (stream, running.is(stream, &begun)))
+            .map(|(stream, running)| (stream, self.begins_alike(running, state, circumstance)))
             .collect();
         on_chain.sort_unstable();
         on_chain.dedup();

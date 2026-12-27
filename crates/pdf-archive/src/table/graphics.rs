@@ -1761,6 +1761,10 @@ fn missing_required_tags(edition: IccEdition, data: &[u8], class: &[u8]) -> Vec<
 /// `graphics/page-output-intents-have-the-same-shape`, because ISO 19005-4 section 6.2.3 defines a
 /// PDF/A output intent once, with a valid ICC profile stream, and lets it sit in either place.
 ///
+/// **A valid profile is asked of a PDF/A output intent, and of every entry of an array that holds
+/// more than one**, which are the two sentences of the clause that say *valid*. A lone entry of
+/// another subtype answers to the standard that defines it.
+///
 /// The visitor is handed only the profiles whose header names an edition this project holds; the
 /// rest are the unchecked remainder and are not judged by a neighbouring text.
 fn for_each_destination_profile(
@@ -1769,7 +1773,11 @@ fn for_each_destination_profile(
     mut visit: impl FnMut(Where, IccEdition, &[u8]),
 ) {
     for array in arrays {
+        let several = array.len() > 1;
         for (place, intent) in array {
+            if !several && !is_pdfa_output_intent(document, &intent) {
+                continue;
+            }
             let Object::Stream(stream) = document.get_key(&intent, "DestOutputProfile") else {
                 continue;
             };

@@ -243,7 +243,7 @@ record = ["report", "history"]   # no "page": the removal takes no loss to state
 remedy = "preserve"
 record = ["report", "history", "page"]
 
-# No row for the three destination-profile sites, nor for an ICC profile claiming no permitted edition
+# No row for the destination-profile sites, a page's own among them, nor for an ICC profile claiming no permitted edition
 # or stating the wrong component count: every profile has them restated where that moves no colour,
 # and refused by name where it would, so there is nothing to choose (ADR 9850). Keeping the producer's
 # profile as an attached file beside its replacement is a mitigation nothing here builds.

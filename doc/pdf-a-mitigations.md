@@ -861,8 +861,13 @@ entries carry one profile** (ADR 5573) · **corrected in session 966**
   are the same bytes name the first, a dictionary written directly in the page's array is corrected
   in the array. The pages are not brought to each other's profile or the document's, since the
   clause asks that of no two arrays. Still refused, each by its own sentence: profiles that differ,
-  a page's PDF/A entry with no profile stream, a profile of a class or space not admitted, and one
-  intent object two arrays list whose proofs would point it at two copies.
+  a page's PDF/A entry with no profile stream, and one intent object two arrays list whose proofs
+  would point it at two copies.
+- **What ADR 10510 built, at a page's profile.** One whose header misstates it is restated and
+  nothing is lost. One no header makes valid — short of a tag its edition requires, or of a class or
+  colour space the clause does not admit — is replaced by the shipped profile of its colour family,
+  at the loss `destination-profile-replaced` where a page draws a device colour. A valid profile is
+  asked of a PDF/A entry and of each of several entries, as the clause has it.
 
 #### `graphics/destination-profile-class-and-colour-space`
 #### `graphics/destination-profile-carries-the-tags-its-class-requires`

@@ -183,13 +183,16 @@ impl Interpreter<'_> {
             &mut self.cell_box,
             tiling.bbox.map(|corners| (corners, to_page)),
         );
+        let outer_region = std::mem::replace(&mut self.cell_region, outer);
         self.enter_ledger_frame(crate::content::ledger::Route::TilingPattern, tiling.source);
         let enclosing_reading = self.open_reading_scope(cell.alpha_is_shape);
+        self.cell_begins = Some(tiling.step);
         self.run(&tiling.content, &tiling.resources, &cell);
         let (reading, _) = self.close_reading_scope(enclosing_reading);
         self.leave_ledger_frame();
         self.base = outer_base;
         self.cell_box = outer_box;
+        self.cell_region = outer_region;
         self.uncoloured = saved_uncoloured;
         self.shape_only_glyph = saved_shape_only;
         (box_clip, reading)

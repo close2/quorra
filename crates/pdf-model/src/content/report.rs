@@ -160,14 +160,14 @@ pub enum Unsupported {
     /// The page entered more nested content streams than the host's allowance, and every stream
     /// it asked for after that was refused; see [`FormEntryRefusal`].
     FormEntryAllowance(FormEntryRefusal),
-    /// The nesting bound was reached by a chain of content streams that re-enters one it is
-    /// already running, so no value of the bound would have finished it.
+    /// A content stream was not run inside itself: it was begun as it had been before, or it came
+    /// back in a new state until the nesting bound or the page's count of rounds was reached, so no
+    /// value of either would have finished it (ADR 10506).
     ///
     /// §9.6.4, as Errata Collection 3 inserts it, says of the Type 3 case that "\[t]he result in
     /// all such cases is implementation-dependent", and §C.2's Table C.1 says as much of nested
-    /// `XObject`s; this is that result, said by name. The run is refused at `MAX_FORM_DEPTH`
-    /// exactly as [`Self::LimitReached`]'s is — ADR 0793 is why a re-entry is not refused sooner
-    /// — and what differs is that the report says which stream the chain came back to (ADR 1411).
+    /// `XObject`s; this is that result, said by name: which stream
+    /// the chain came back to (ADR 1411).
     NestingCycle {
         /// The stream the chain re-entered, as the interpreter names it.
         stream: String,

@@ -1726,9 +1726,10 @@ pub struct Conversion {
     /// `None` for every conversion that wrote no such default, which is nearly every conversion
     /// (`doc/adr/2518`).
     pub press_assumed: Option<DestinationProfile>,
-    /// The destination profile this reader drew through that the archive's output intent may not
-    /// name, and what became of it: the page's default colour space, or replaced at the loss
-    /// `destination-profile-replaced`. `None` for every conversion that rejected none (ADR 9816).
+    /// Each destination profile this reader drew through that the archive's output intent, or a
+    /// page's own, may not name, and what became of it: the page's default colour space, or
+    /// replaced at the loss `destination-profile-replaced`. `None` for every conversion that
+    /// rejected none (ADR 9816, ADR 10510).
     pub rejected_destination: Option<String>,
     /// The rewrites the file's own `xmpMM:History` does not name because its XMP packet takes no
     /// entry, each of which this report and the file's bytes alone state. Empty for every

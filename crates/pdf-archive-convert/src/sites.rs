@@ -3541,6 +3541,76 @@ pub(super) struct PageProfiles {
     /// Each profile object a page's array names whose header misstates it, and the stream written
     /// there: the same profile, its header saying what it is (`super::destination`, ADR 10510).
     pub(super) restated: BTreeMap<ObjectId, Object>,
+    /// Each profile object of [`Self::restated`] that another profile was written over, because the
+    /// clause admits it under no header, with what the report says of it.
+    pub(super) replaced: BTreeMap<ObjectId, String>,
+    /// Whether a page draws a device colour, which a profile of [`Self::replaced`] may have moved:
+    /// the loss `destination-profile-replaced`.
+    moves_colours: bool,
+}
+
+impl PageProfiles {
+    /// What bringing the pages' arrays to the clause costs.
+    pub(super) fn losses(&self) -> Losses {
+        if self.replaced.is_empty() || !self.moves_colours {
+            Losses::default()
+        } else {
+            Losses::one(super::Loss::DestinationProfileReplaced)
+        }
+    }
+
+    /// Settles what becomes of the profile `id`, which an output intent of the page at `index` names
+    /// and which is held to `valid`.
+    fn answer(
+        &mut self,
+        document: &Document,
+        id: ObjectId,
+        valid: bool,
+        index: usize,
+    ) -> Result<(), Because> {
+        let Object::Stream(stream) = document.get(id) else {
+            return Ok(());
+        };
+        if self.restated.contains_key(&id) {
+            return Ok(());
+        }
+        match super::destination::on_a_page(document, &stream, valid)? {
+            super::destination::OnAPage::Kept => {}
+            super::destination::OnAPage::Restated(written) => {
+                self.restated.insert(id, written);
+            }
+            super::destination::OnAPage::Replaced { written, named } => {
+                self.restated.insert(id, written);
+                self.replaced.insert(
+                    id,
+                    format!(
+                        "the destination profile object {} {}{named} of page {}'s own output \
+                         intent is replaced, because it is not one ISO 19005-4 section 6.2.3 \
+                         admits",
+                        id.number,
+                        id.generation,
+                        index.saturating_add(1)
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The report's and the history's sentence about the profiles replaced, where one was.
+    pub(super) fn sentence(&self) -> Option<String> {
+        if self.replaced.is_empty() {
+            return None;
+        }
+        let each: Vec<&str> = self.replaced.values().map(String::as_str).collect();
+        let became = if self.moves_colours {
+            "the device colours of the pages that name it are drawn through the profile written in \
+             its place (destination-profile-replaced)"
+        } else {
+            "no page draws a device colour through it"
+        };
+        Some(format!("{}; {became}", each.join("; ")))
+    }
 }
 
 /// Every page's own `OutputIntents` array, each brought to one shared profile object.
@@ -3558,14 +3628,27 @@ pub(super) struct PageProfiles {
 /// # Where it stops
 ///
 /// - Entries naming profiles that differ: [`DESTINATION_PROFILES_DIFFER`], as for the catalog.
-/// - A page's PDF/A entry stating no profile stream, or a profile of a class or space the clause
-///   does not admit: the sentences below, because sharing an object answers neither.
+/// - A page's PDF/A entry stating no profile stream: the sentence below, because sharing an object
+///   does not answer it.
 /// - One output intent object two arrays both list, where the two arrays' proofs would point it
 ///   at two different objects: whichever it names afterwards, the other array keeps two.
-/// - A profile short of a tag its own edition requires, where the header is not what is wrong: the
-///   catalog's refusal ([`super::destination`]).
-pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfiles, Because> {
-    let mut out = PageProfiles::default();
+/// - A profile the clause does not admit whose colour family nothing states.
+///
+/// Every other profile the clause does not admit is restated or replaced
+/// ([`super::destination::on_a_page`]).
+pub(super) fn page_destination_profiles(
+    document: &Document,
+    survey: Option<&Survey>,
+) -> Result<PageProfiles, Because> {
+    let mut out = PageProfiles {
+        // A document no survey read to the end is taken to draw one.
+        moves_colours: survey.is_none_or(|survey| {
+            survey.stopped_short()
+                || !survey.device_colours().is_empty()
+                || !survey.group_spaces().is_empty()
+        }),
+        ..PageProfiles::default()
+    };
     // Every intent object an array lists that states a profile, and the object it names once
     // that array is shared. The catalog's array is seeded first, by the same proof its own rewrite
     // takes, so a page cannot point an object the catalog also lists somewhere else.
@@ -3601,17 +3684,21 @@ pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfi
             settle(&stated, profile)?;
         }
     }
-    for page in Pages::new(document).every().into_iter().flatten() {
+    for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+        let Some(page) = page else { continue };
         let stated = super::prepare::output_intent_entries(document, &page.dict);
+        let mut naming = 0_usize;
         for entry in &stated {
-            admitted_on_a_page(document, entry)?;
-            if let Some(id) = destination_profile(document, entry)?
-                && !out.restated.contains_key(&id)
-                && let Object::Stream(stream) = document.get(id)
-                && let Some(written) = super::destination::restated_on_a_page(document, &stream)?
-            {
-                out.restated.insert(id, written);
-            }
+            let valid = states_a_pdfa_profile(document, entry)? || stated.len() > 1;
+            let Some(id) = destination_profile(document, entry)? else {
+                continue;
+            };
+            naming = naming.saturating_add(1);
+            out.answer(document, id, valid, index)?;
+        }
+        // One entry has nothing to share its profile with.
+        if naming < 2 {
+            continue;
         }
         let Some(profile) = shared_by(document, &stated)? else {
             continue;
@@ -3650,31 +3737,22 @@ pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfi
     Ok(out)
 }
 
-/// Refuses an entry of a page's array that sharing a profile object would not bring to the
-/// clause: a PDF/A entry with no profile stream, or a profile of a class or space not admitted.
-fn admitted_on_a_page(document: &Document, entry: &Object) -> Result<(), Because> {
+/// Whether an entry of a page's array is a PDF/A output intent, which states a profile.
+///
+/// # Errors
+///
+/// It is one and states no profile stream.
+fn states_a_pdfa_profile(document: &Document, entry: &Object) -> Result<bool, Because> {
     let Some(intent) = document.resolve(entry).as_dict().cloned() else {
-        return Ok(());
+        return Ok(false);
     };
-    let pdfa = matches!(document.get_key(&intent, "S"), Object::Name(name) if name.as_bytes() == b"GTS_PDFA1");
-    let Object::Stream(stream) = document.get_key(&intent, "DestOutputProfile") else {
-        return if pdfa {
-            Err(Because::NotBuiltYet(PAGE_INTENT_STATES_NO_PROFILE))
-        } else {
-            Ok(())
-        };
-    };
-    let data = document
-        .decoded_stream_data(&stream)
-        .ok_or(Because::NotBuiltYet(DESTINATION_PROFILE_NOT_DECODED))?;
-    let admitted = pdf_model::icc::Identification::read(&data).is_some_and(|stated| {
-        matches!(&stated.class, b"prtr" | b"mntr")
-            && matches!(&stated.space, b"GRAY" | b"RGB " | b"CMYK")
-    });
-    if admitted {
-        Ok(())
-    } else {
-        Err(Because::NotBuiltYet(PAGE_PROFILE_NOT_ADMITTED))
+    if !matches!(document.get_key(&intent, "S"), Object::Name(name) if name.as_bytes() == b"GTS_PDFA1")
+    {
+        return Ok(false);
+    }
+    match document.get_key(&intent, "DestOutputProfile") {
+        Object::Stream(_) => Ok(true),
+        _ => Err(Because::NotBuiltYet(PAGE_INTENT_STATES_NO_PROFILE)),
     }
 }
 
@@ -3685,13 +3763,6 @@ const PAGE_INTENT_STATES_NO_PROFILE: &str = "a page of this file states a PDF/A 
      conversion's own entry would name; a page's intent is the facility the clause offers for \
      pages whose colour destination differs from the document's, so no profile in hand is known \
      to be the one that page meant";
-
-/// Why a page's destination profile of a class or space the clause does not admit is kept.
-const PAGE_PROFILE_NOT_ADMITTED: &str = "a page of this file states an output intent whose \
-     destination profile is not an output or monitor profile in grey, RGB or CMYK, which ISO \
-     19005-4 section 6.2.3 requires of every OutputIntents array, the page's as well as the \
-     document's. Pointing the page's entries at one object answers the array's other rule and \
-     not this one, and replacing the profile changes what every device colour on that page means";
 
 /// Why an output intent object two arrays list is not repointed.
 const PAGE_INTENT_LISTED_TWICE: &str = "one output intent object is listed by two OutputIntents \

@@ -1104,6 +1104,19 @@ mod tests {
         assert_eq!(data, vec![0xF1, 0x80]);
     }
 
+    /// The proof is of the integers under the depth stated, so a layout that is not theirs fails it:
+    /// one left in the two-byte field a deeper opacity channel gave the samples, and one of the
+    /// right length holding others.
+    #[test]
+    fn a_layout_that_is_not_the_samples_is_not_proved() {
+        let mut deep = samples(2, &[8], vec![0, 7, 0, 9]);
+        deep.precision = 16;
+        assert!(holds_the_samples(&[7, 9], 8, &deep));
+        assert!(!holds_the_samples(&[0, 7, 0, 9], 8, &deep));
+        assert!(!holds_the_samples(&[0, 7], 8, &deep));
+        assert!(!holds_the_samples(&[9, 7], 8, &deep));
+    }
+
     /// Depths that differ, or one Table 87 cannot state, go in the widest's field, each pair
     /// widened from its own depth so that every integer keeps its value.
     #[test]

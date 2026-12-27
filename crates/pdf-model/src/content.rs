@@ -179,7 +179,8 @@ const MAX_OPERANDS: usize = 1 << 16;
 /// description, because §9.6.4 makes every such case implementation-dependent whether or not it
 /// would end (ADR 1792, `Interpreter::descriptions_running`). What reaches this bound is a chain
 /// of distinct streams, `LimitReached`, or one whose stream came back in a new state every time,
-/// `Unsupported::NestingCycle`. `examples/nesting_census` counts the
+/// `Unsupported::NestingCycle`; one that forks at every round is ended by the page's count of
+/// rounds first. `examples/nesting_census` counts the
 /// two over a population, and that census is what says the value cuts no finite chain the
 /// population holds (ADR 1411).
 ///
@@ -381,6 +382,25 @@ struct TextState {
     /// seen: `false` asks for exactly what we do, and `true`, which is the initial value,
     /// asks for §11.4.6's knockout compositing, which we do not have.
     knockout: bool,
+}
+
+impl TextState {
+    /// Whether text shown under the two is the same text: the font and Table 102's parameters.
+    #[expect(
+        clippy::float_cmp,
+        reason = "a parameter set to the same number is the same, and one a rounding apart is another state"
+    )]
+    fn sets_as(&self, other: &Self) -> bool {
+        self.font_origin == other.font_origin
+            && self.size == other.size
+            && self.char_spacing == other.char_spacing
+            && self.word_spacing == other.word_spacing
+            && self.horizontal_scale == other.horizontal_scale
+            && self.leading == other.leading
+            && self.rise == other.rise
+            && self.render_mode == other.render_mode
+            && self.knockout == other.knockout
+    }
 }
 
 impl Default for TextState {
@@ -1817,6 +1837,7 @@ impl<'a> Interpreter<'a> {
             codes_without_a_character: UnnamedCodes::default(),
             operations: 0,
             form_entries: 0,
+            rounds: closed_chain::Rounds::default(),
             reach_scanned: 0,
             list_budget: list_budget::ListBudget::default(),
             resident: resident::Resident::default(),
@@ -1843,6 +1864,8 @@ impl<'a> Interpreter<'a> {
             recorded_tiling: None,
             recorded_shape: None,
             tiling_cells_running: 0,
+            cell_region: None,
+            cell_begins: None,
             cell_box: None,
             image_marks: Vec::new(),
             tiled_fills: Vec::new(),
@@ -2009,6 +2032,8 @@ impl<'a> Interpreter<'a> {
             recorded_tiling: _,
             recorded_shape: _,
             tiling_cells_running: _,
+            cell_region: _,
+            cell_begins: _,
             cell_box: _,
             descriptions_running: _,
             glyph_readings: _,
@@ -2026,6 +2051,7 @@ impl<'a> Interpreter<'a> {
             codes_without_a_character,
             operations,
             form_entries,
+            rounds,
             reach_scanned,
             list_budget,
             resident,
@@ -2096,6 +2122,7 @@ impl<'a> Interpreter<'a> {
             codes_without_a_character: *codes_without_a_character,
             operations: *operations,
             form_entries: *form_entries,
+            rounds: *rounds,
             reach_scanned: *reach_scanned,
             list_budget: *list_budget,
             resident: resident.clone(),
@@ -2166,6 +2193,7 @@ impl<'a> Interpreter<'a> {
             codes_without_a_character,
             operations,
             form_entries,
+            rounds,
             reach_scanned,
             list_budget,
             resident,
@@ -2222,6 +2250,7 @@ impl<'a> Interpreter<'a> {
         self.codes_without_a_character = codes_without_a_character;
         self.operations = operations;
         self.form_entries = form_entries;
+        self.rounds = rounds;
         self.reach_scanned = reach_scanned;
         self.list_budget = list_budget;
         self.resident = resident;
@@ -2315,6 +2344,8 @@ struct Checkpoint {
     operations: usize,
     /// See [`Interpreter::form_entries`].
     form_entries: u64,
+    /// See [`Interpreter::rounds`].
+    rounds: closed_chain::Rounds,
     /// See [`Interpreter::reach_scanned`].
     reach_scanned: usize,
     /// See [`Interpreter::list_budget`].
@@ -3361,6 +3392,9 @@ struct Interpreter<'a> {
     /// and a host with no person has asked to bound (ADR 6709). Where no allowance is stated it is
     /// a figure, [`Interpretation::form_entries`].
     form_entries: u64,
+    /// How often this page has begun a stream inside itself, each time in another state, which is
+    /// bounded for the page ([`closed_chain::Rounds`], ADR 10506).
+    rounds: closed_chain::Rounds,
     /// Edge tests spent proving which sites of a tiling its fill can reach; see
     /// [`Interpreter::MAX_REACH_SCAN`], which is the page-wide bound on this.
     reach_scanned: usize,
@@ -3667,6 +3701,13 @@ struct Interpreter<'a> {
     /// since the commands it would name are the cell's, which the tiling copies and folds after
     /// the record is taken (ADR 5031).
     tiling_cells_running: usize,
+    /// The clip the innermost of those cells is run inside: the painted area's, and `None` where
+    /// that has none. What it leaves of the one site a cell is run at is not what it leaves of the
+    /// others ([`Interpreter::is_clipped_away`]).
+    cell_region: Option<ClipId>,
+    /// The steps of the tiling whose cell is about to be run, for [`Interpreter::run`] to take: what
+    /// tells the cell from every stream begun inside it ([`Interpreter::circumstance`]).
+    cell_begins: Option<(f32, f32)>,
     /// Table 74's `/BBox` of the tiling cell being interpreted and the transform that places it:
     /// what a `sh` with no bounds of its own paints on inside the cell
     /// ([`Interpreter::shading_surface`]). `None` outside a cell, and in one whose pattern states
@@ -3742,8 +3783,8 @@ struct Interpreter<'a> {
     /// the run at [`MAX_FORM_DEPTH`] — one counter for every kind, because the thing it
     /// bounds is one stack.
     nesting: usize,
-    /// Which stream each of those [`Self::nesting`] runs is, outermost first, and what it was begun
-    /// under.
+    /// Which stream each of those [`Self::nesting`] runs is, outermost first, and the state it was
+    /// begun in.
     ///
     /// A stream about to be run that is here already, begun alike, invokes itself without end and
     /// is refused there ([`closed_chain`], ADR 10506). One here already and begun otherwise may

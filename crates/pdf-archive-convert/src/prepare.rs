@@ -22,8 +22,9 @@ use super::decision::{Because, Loss};
 use super::destination::RestatedDestination;
 use super::fonts::{self, Metrics, Substitutes};
 use super::jpeg2000::{self, Specifications};
+use super::page_colours::PageColours;
 use super::preserve::{self, Composed};
-use super::reader_resources::{self, AssignedStreams, ReaderResources};
+use super::reader_resources::{self, ReaderResources};
 use super::rewrite::Rewrite;
 use super::signatures::{self, ForeignHandlers, Signatures, Site};
 use super::sites::{
@@ -1168,6 +1169,8 @@ struct Definitions {
     page_resources: Result<PageResources, Because>,
     /// The copies of a form's resources a page reaching it is given.
     form_resources: Result<ReaderResources, Because>,
+    /// The colours of the forms that state no resources, where the streams were surveyed.
+    page_colours: Option<PageColours>,
     /// The names the resources row defines.
     defined_resources: Result<ReaderResources, Because>,
     /// The fonts this reader draws from its own faces that the definitions name.
@@ -1195,28 +1198,23 @@ impl Definitions {
                 || !sites::boxes_substituted(document).is_empty(),
             || sites::page_resources(document, input, survey),
         );
-        let streams = AssignedStreams {
-            naming: wanted(Rewrite::PageResources),
-            torn: [
-                Rewrite::DefaultGray,
-                Rewrite::DefaultRgb,
-                Rewrite::DefaultCmyk,
-                Rewrite::SuppliedDefaultCmyk,
-                Rewrite::DestinationProfileReplaced,
-            ]
-            .into_iter()
-            .any(wanted),
-        };
-        let form_resources = asked(streams.naming || streams.torn, || {
+        let form_resources = asked(wanted(Rewrite::PageResources), || {
             let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-            reader_resources::assign(
-                document,
-                survey,
-                spare,
-                page_resources.as_ref().ok(),
-                streams,
-            )
+            reader_resources::assign(document, survey, spare, page_resources.as_ref().ok())
         });
+        let page_colours = survey
+            .filter(|_| {
+                [
+                    Rewrite::DefaultGray,
+                    Rewrite::DefaultRgb,
+                    Rewrite::DefaultCmyk,
+                    Rewrite::SuppliedDefaultCmyk,
+                    Rewrite::DestinationProfileReplaced,
+                ]
+                .into_iter()
+                .any(wanted)
+            })
+            .map(|survey| PageColours::of(document, survey, spare, form_resources.as_ref().ok()));
         let defined_resources = asked(wanted(Rewrite::EmptyResourceDefined), || {
             let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
             reader_resources::supply(document, survey, spare, form_resources.as_ref().ok())
@@ -1245,6 +1243,7 @@ impl Definitions {
         Self {
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             standard_fonts,
             raised,
@@ -2542,6 +2541,7 @@ impl Prepared {
         let Definitions {
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             standard_fonts,
             raised,
@@ -3048,6 +3048,17 @@ impl Prepared {
                         rejected.history(plan.target),
                     )
                 }),
+        );
+        // So is one a page's own intent named (ADR 10510).
+        let page_profiles = asked(wanted(Rewrite::PageSharedDestinationProfile), || {
+            sites::page_destination_profiles(document, survey.as_ref())
+        });
+        named_rewrites.extend(
+            page_profiles
+                .as_ref()
+                .ok()
+                .and_then(PageProfiles::sentence)
+                .map(|said| (Rewrite::PageSharedDestinationProfile, said)),
         );
         named_rewrites.extend(unshown_programs.history(plan.target).map(|entry| {
             let removed = Rewrite::UnshownProgramRemoved;
@@ -3594,6 +3605,7 @@ impl Prepared {
             transfers,
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             truetype,
             undecodable,
@@ -3602,6 +3614,7 @@ impl Prepared {
             font_maps,
             metrics: metrics.as_ref().ok(),
             unshown_programs,
+            page_profiles,
         };
         let owed = Owed::of(
             plan,
@@ -4094,6 +4107,12 @@ impl Prepared {
         for (id, object) in defaults.into_iter().chain([moved]).flatten().flatten() {
             out.insert(*id, object.clone());
         }
+        // A form's copy for each set of defaults is built where the walk meets it, from the object it is a copy of.
+        if let Some(colours) = &self.owed.page_colours {
+            for id in colours.copies.keys() {
+                out.insert(*id, Object::Null);
+            }
+        }
     }
 
     pub(super) fn added(&self) -> BTreeMap<ObjectId, Object> {
@@ -4232,6 +4251,9 @@ pub(super) struct Owed {
     /// The forms, patterns and appearances given the dictionary of their page, or why none are
     /// (`doc/adr/2500`).
     pub(super) form_resources: Result<ReaderResources, Because>,
+    /// The colours of the forms that state no resources, where the streams were surveyed, and the
+    /// copies of those that pages colour differently (ADR 10509).
+    pub(super) page_colours: Option<PageColours>,
     /// The empty resources that define the names nothing defined, or why none do (`doc/adr/2500`).
     pub(super) defined_resources: Result<ReaderResources, Because>,
     /// The page tree nodes whose `/Count` is restated, or why none are (`doc/adr/2456`).
@@ -4383,6 +4405,7 @@ impl Owed {
             transfers,
             page_resources,
             form_resources,
+            page_colours,
             defined_resources,
             truetype,
             undecodable,
@@ -4391,6 +4414,7 @@ impl Owed {
             font_maps,
             metrics,
             unshown_programs,
+            page_profiles,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -4421,6 +4445,7 @@ impl Owed {
             page_resources,
             defined_resources,
             form_resources,
+            page_colours,
             page_counts: asked(wanted(Rewrite::PageCountRestated), || {
                 pdf_transform::page_tree::restated(document).map_err(Because::from)
             }),
@@ -4522,9 +4547,7 @@ impl Owed {
                     .map_err(|_| Because::NotBuiltYet(NO_CATALOG))?;
                 sites::shared_destination_profile(document, &catalog)
             }),
-            page_profiles: asked(wanted(Rewrite::PageSharedDestinationProfile), || {
-                sites::page_destination_profiles(document)
-            }),
+            page_profiles,
             colorants: asked(wanted(Rewrite::SpotColorantEntry), || {
                 sites::colorant_entries(document, input, spare)
             }),
@@ -4709,6 +4732,8 @@ pub(super) struct Already<'a> {
     page_resources: Result<PageResources, Because>,
     /// The resources given to the forms that state none, prepared before the fonts they define.
     form_resources: Result<ReaderResources, Because>,
+    /// The colours of those forms, prepared after what they are given.
+    page_colours: Option<PageColours>,
     /// The names defined as empty resources, prepared before the fonts they define.
     defined_resources: Result<ReaderResources, Because>,
     /// The four TrueType preparations, made before the packet because the restated `cmap` is
@@ -4729,6 +4754,9 @@ pub(super) struct Already<'a> {
     /// The damaged font programs no page shows text with, found before the packet that records
     /// them (ADR 9815).
     unshown_programs: super::unshown_programs::Unshown,
+    /// The pages' own destination profiles, prepared before the packet that records one replaced
+    /// (ADR 10510).
+    page_profiles: Result<PageProfiles, Because>,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.
@@ -4751,7 +4779,8 @@ struct TrueTypeRoutes {
 ///
 /// Every one of them needs `pdf_archive::survey::Survey`, which walks each page's content
 /// streams — so the walk is made once where any of them is wanted and not at all where none is.
-const SURVEYED: [Rewrite; 18] = [
+const SURVEYED: [Rewrite; 19] = [
+    Rewrite::PageSharedDestinationProfile,
     Rewrite::DestinationProfileReplaced,
     Rewrite::IntegerWrittenAsReal,
     Rewrite::InlineInterpolationOff,

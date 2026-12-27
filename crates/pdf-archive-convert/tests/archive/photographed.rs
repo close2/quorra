@@ -1764,6 +1764,11 @@ fn a_page_whose_form_invokes_itself_twice_ends_and_is_never_a_wait() {
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     assert_eq!(conversion(&report).photographed.len(), 1);
+    // What ended the page is the chain closing and not the allowance running out, which would end
+    // it as well and a million readings later.
+    let said = conversion(&report).render();
+    assert!(said.contains("NestingCycle"), "{said}");
+    assert!(!said.contains("FormEntryAllowance"), "{said}");
 }
 
 #[test]

@@ -1351,6 +1351,7 @@ struct PieceRun {
     notes_raised: usize,
     operations: usize,
     form_entries: u64,
+    rounds: super::closed_chain::Rounds,
     segments_without_a_current_point: usize,
     reach_scanned: usize,
     budget: super::list_budget::ListBudget,
@@ -1492,6 +1493,14 @@ impl Interpreter<'_> {
         self.notes_raised = self.notes_raised.saturating_add(run.notes_raised);
         self.operations = self.operations.saturating_add(run.operations);
         self.form_entries = self.form_entries.saturating_add(run.form_entries);
+        // The rounds a page may ask for are the page's (ADR 10506), and every piece counts from
+        // nothing.
+        self.rounds = self.rounds.joined(run.rounds);
+        if self.rounds.may_differ_when_divided() {
+            return Err(Declined(
+                "the pieces together ran streams inside themselves as often as a page may",
+            ));
+        }
         self.segments_without_a_current_point = self
             .segments_without_a_current_point
             .saturating_add(run.segments_without_a_current_point);
@@ -1626,6 +1635,9 @@ impl Interpreter<'_> {
         if self.list_budget.reached() {
             return Some("a piece reached its share of the list's bound");
         }
+        if self.rounds.may_differ_when_divided() {
+            return Some("a piece ran streams inside themselves as often as a page may");
+        }
         None
     }
 }
@@ -1751,6 +1763,7 @@ fn run_piece(
         notes_raised: piece.notes_raised,
         operations: piece.operations,
         form_entries: piece.form_entries,
+        rounds: piece.rounds,
         segments_without_a_current_point: piece.segments_without_a_current_point,
         reach_scanned: piece.reach_scanned,
         budget: piece.list_budget,

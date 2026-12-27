@@ -46,7 +46,7 @@ pub(in crate::content) struct Tiling {
     pub(super) bbox: Option<[f32; 4]>,
     /// Maps pattern space to page space, through the parent content stream's default space
     /// (§8.7.2).
-    pub(super) to_page: Transform,
+    pub(in crate::content) to_page: Transform,
     /// The graphics state the pattern's parent content stream began with, which the cell starts
     /// from (ISO 32000-2 §8.7.3.1's second step).
     ///
@@ -62,7 +62,7 @@ pub(in crate::content) struct Tiling {
     /// The colour an uncoloured pattern is poured through, if it is uncoloured.
     ///
     /// `/PaintType 2` cells carry no colour of their own; the colour comes from `scn`.
-    pub(super) tint: Option<Rc<TintSource>>,
+    pub(in crate::content) tint: Option<Rc<TintSource>>,
 }
 
 /// Immutable source selected alongside an uncoloured tiling pattern.

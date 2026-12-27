@@ -353,6 +353,44 @@ fn a_page_level_profile_without_a_tag_its_class_requires_fails() {
     );
 }
 
+/// The clause asks a valid profile of a PDF/A output intent and, where an array holds more than
+/// one entry, of all of them. A lone entry of another subtype is neither, in a page or in the
+/// catalog; the same entry beside a second one is.
+#[test]
+fn a_profile_no_pdfa_intent_names_is_asked_for_only_among_several_entries() {
+    let without_a_copyright = icc(
+        (2, 2, 0),
+        *b"mntr",
+        *b"RGB ",
+        &[*b"desc", *b"wtpt", *b"kTRC"],
+    );
+    let entry = "<< /Type /OutputIntent /S /GTS_PDFX /DestOutputProfile 5 0 R >>";
+    for (catalog, in_the_page, row) in [
+        (
+            false,
+            true,
+            "graphics/page-output-intents-have-the-same-shape",
+        ),
+        (
+            true,
+            false,
+            "graphics/destination-profile-carries-the-tags-its-class-requires",
+        ),
+    ] {
+        let stating = |count: usize| {
+            let array = format!("/OutputIntents [{}]", entry.repeat(count));
+            page(
+                if catalog { &array } else { "" },
+                if in_the_page { &array } else { "" },
+                "",
+                vec![stream(5, "/N 3", &without_a_copyright)],
+            )
+        };
+        passes(&stating(1), PART_FOUR, row);
+        fails(&stating(2), PART_FOUR, row);
+    }
+}
+
 /// ISO 15076-1 clause 7.2.18: the Profile ID field, bytes 84 to 99, is zero or the MD5 of the
 /// profile. The same profile with the field left at zero passes.
 #[test]
