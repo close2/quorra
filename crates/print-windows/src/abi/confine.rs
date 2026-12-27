@@ -8,7 +8,7 @@
 use std::ffi::OsStr;
 use std::os::windows::io::OwnedHandle;
 
-pub(crate) use windows_sandbox::{Job, Layers, NotStarted, Started, start};
+pub(crate) use windows_sandbox::{Ceilings, Job, Layers, NotStarted, Started, start};
 
 use crate::Error;
 
@@ -21,6 +21,16 @@ pub(crate) fn container_may_run(program: &OsStr, container: &str) -> Result<bool
 /// The most memory any process in the job has committed.
 pub(crate) fn peak(job: &Job) -> Result<u64, Error> {
     windows_sandbox::peak(job).map_err(Error::from)
+}
+
+/// `job`'s worker held to `ceilings` from now on (ADR 10610).
+pub(crate) fn allow_processor_time(job: &Job, ceilings: Ceilings) -> Result<(), Error> {
+    windows_sandbox::allow_processor_time(job, ceilings).map_err(Error::from)
+}
+
+/// The processor time the worker has used in user mode, over all its threads.
+pub(crate) fn processor_time(process: &OwnedHandle) -> Result<std::time::Duration, Error> {
+    windows_sandbox::processor_time(process).map_err(Error::from)
 }
 
 /// The worker's exit code, after it has ended; with `end`, it is terminated first.
@@ -47,6 +57,11 @@ pub(crate) fn token_is_restricted() -> Result<(), Error> {
 /// Whether this process may enable the privilege whose `winnt.h` value is `privilege`.
 pub(crate) fn enables_privilege(privilege: u32) -> Result<(), Error> {
     windows_sandbox::enables_privilege(privilege).map_err(Error::from)
+}
+
+/// Full path of the executable or DLL holding this code.
+pub(crate) fn module_path() -> Result<std::path::PathBuf, Error> {
+    windows_sandbox::module_path().map_err(Error::from)
 }
 
 /// Whether this process may open a device context on `printer`.

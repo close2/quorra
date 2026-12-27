@@ -1,5 +1,7 @@
 # 5197 — The install grants the print worker's AppContainer, and the broker reads the grant first
 
+> **Amended by ADR 10612**: the grant is on each shipped worker by name, not on the folder, and is made again after each unpacking.
+
 Session 2624. Status: **accepted and built** (`quorra-print --install`, `confined::container_may_run`,
 `abi::confine::container_may_run`, the Windows snapshot's `quorra-print` and its README). RFC 0017
 section 4.4; `doc/todo/35`'s printer item 1; ADRs 2374, 5159, 5160.

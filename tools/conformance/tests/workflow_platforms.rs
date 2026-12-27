@@ -204,6 +204,62 @@ fn a_published_archive_says_what_confines_a_worker_on_its_system() {
     }
 }
 
+/// A person grants the `AppContainer` once, by `quorra-print --install`, to the workers
+/// `shipped-workers.txt` names (ADR 10612). So the list is the Windows archive's workers, no more and
+/// no fewer, and each program of the tree's that is a worker is either in it or named here: a worker
+/// added later cannot be left without its container by nobody noticing.
+#[test]
+fn the_workers_an_install_grants_are_those_the_windows_archive_ships() {
+    let list = read("crates/print-windows/src/confined/shipped-workers.txt");
+    let granted: BTreeSet<String> = list
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    let rows = shipped(&read(".github/workflows/ci.yml"));
+    let workers: BTreeSet<String> = rows
+        .iter()
+        .find(|(target, _)| target.contains("-windows-"))
+        .map(|(_, bins)| bins)
+        .expect("a snapshot is made for Windows")
+        .iter()
+        .filter(|name| name.ends_with("-worker"))
+        .cloned()
+        .collect();
+    assert_eq!(granted, workers, "the grant's list and the Windows archive");
+
+    // A worker is a program whose name says so, by its source file or by its manifest.
+    let mut built = BTreeSet::new();
+    for parent in ["crates", "tools"] {
+        for package in entries(&repository_root().join(parent)) {
+            for file in entries(&package.join("src/bin")) {
+                if let Some(name) = file.file_stem().and_then(|name| name.to_str())
+                    && name.ends_with("-worker")
+                {
+                    built.insert(name.to_owned());
+                }
+            }
+            let manifest = std::fs::read_to_string(package.join("Cargo.toml")).unwrap_or_default();
+            for section in manifest.split("[[bin]]").skip(1) {
+                let name = section
+                    .lines()
+                    .map(str::trim)
+                    .take_while(|line| !line.starts_with('['))
+                    .find_map(|line| line.strip_prefix("name = \""))
+                    .and_then(|rest| rest.split('"').next());
+                if let Some(name) = name.filter(|name| name.ends_with("-worker")) {
+                    built.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    assert_eq!(
+        built, granted,
+        "a worker the tree builds that no install would grant, or one it no longer builds"
+    );
+}
+
 /// The reader of the test above finds both false sentences it was written for, and passes the true
 /// ones beside them.
 #[test]

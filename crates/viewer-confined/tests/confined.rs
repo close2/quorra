@@ -511,6 +511,9 @@ fn a_document_open_on_disk_crosses_as_a_descriptor_and_draws_the_same_page() {
 /// A save of a document on disk brings back what the update appends and none of the document (ADR
 /// 10158): the window opened the file, and copies it there. Before, the pipe carried the file whole.
 /// What the two make together is what a viewer in this process saves of the same bytes.
+///
+/// Windows passes no descriptor beside a frame, so there the document crossed as its bytes, the
+/// worker holds no file on disk, and its save is the whole file: the same one, to the byte.
 #[test]
 fn a_save_of_a_document_on_disk_crosses_as_the_section_alone() {
     let original = pdf_syntax::FileBytes::on_disk(&specification_path()).expect("opens");
@@ -542,30 +545,41 @@ fn a_save_of_a_document_on_disk_crosses_as_the_section_alone() {
         here.handle(edit).for_each(drop);
     }
     let events = confined.handle(&Command::Save).expect("a save crosses");
-    let update = events
-        .iter()
-        .find_map(|event| match event {
-            Event::Appended { update, .. } => Some(update),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("{events:?}"));
-    println!(
-        "a save of {} bytes brought {} back",
-        original.len(),
-        update.section.len()
-    );
-    assert!(
-        !update.section.is_empty() && update.section.len() < original.len() / 4,
-        "{} bytes of a document of {}",
-        update.section.len(),
-        original.len()
-    );
-    let mut written = Vec::new();
-    update
-        .prefix
-        .copy(&original, &mut written)
-        .expect("the file is the one the worker read");
-    written.extend_from_slice(&update.section);
+    let written = if cfg!(unix) {
+        let update = events
+            .iter()
+            .find_map(|event| match event {
+                Event::Appended { update, .. } => Some(update),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no section came back: {events:?}"));
+        println!(
+            "a save of {} bytes brought {} back",
+            original.len(),
+            update.section.len()
+        );
+        assert!(
+            !update.section.is_empty() && update.section.len() < original.len() / 4,
+            "{} bytes of a document of {}",
+            update.section.len(),
+            original.len()
+        );
+        let mut written = Vec::new();
+        update
+            .prefix
+            .copy(&original, &mut written)
+            .expect("the file is the one the worker read");
+        written.extend_from_slice(&update.section);
+        written
+    } else {
+        events
+            .iter()
+            .find_map(|event| match event {
+                Event::Saved { bytes, .. } => Some(bytes.clone()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no file came back: {events:?}"))
+    };
     let whole = here.handle(Command::Save).find_map(|event| match event {
         Event::Saved { bytes, .. } => Some(bytes),
         _ => None,

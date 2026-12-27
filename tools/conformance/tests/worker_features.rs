@@ -448,8 +448,7 @@ fn every_snapshot_target_ships_what_the_install_builds_less_its_named_exceptions
         .collect();
     // The platform's own: `quorra-print`, its worker and `quorrafs-projected` speak Windows' print
     // system and Projected File System (ADRs 5197, 5477); the toolkit hosts and the FUSE mount
-    // bind Linux's development files; `quorra-transform-worker` is the transform suite's
-    // confinement off Windows.
+    // bind Linux's development files.
     let windows_only = ["quorra-print", "quorra-print-worker", "quorrafs-projected"];
     let linux_only = ["quorra-gtk", "quorra-qt", "quorrafs"];
     let exceptions: BTreeMap<&str, Vec<&str>> = BTreeMap::from([
@@ -458,14 +457,7 @@ fn every_snapshot_target_ships_what_the_install_builds_less_its_named_exceptions
             "aarch64-apple-darwin",
             windows_only.iter().chain(&linux_only).copied().collect(),
         ),
-        (
-            "x86_64-pc-windows-msvc",
-            linux_only
-                .iter()
-                .copied()
-                .chain(["quorra-transform-worker"])
-                .collect(),
-        ),
+        ("x86_64-pc-windows-msvc", linux_only.to_vec()),
     ]);
     let mut target = None;
     let mut seen = BTreeSet::new();

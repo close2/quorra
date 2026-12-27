@@ -1,5 +1,8 @@
 # 5254 — The C ABI's print job is held in the confined worker and driven a step at a time
 
+> **Amended by ADR 10611**: each step may ask only what the table in `confined/policy.rs` gives it.
+> **Amended by ADR 10613**: decision 5 stops where the queue has taken the job; that job is reported as sent.
+
 Session 2631. Status: **accepted and built** (`print_windows::confined::stepped`,
 `print_windows::job::carried`, `PrintJob::open_confined`, `quorra_print_job_open_in`,
 `quorra_print_job_confinement`). RFC 0017 section 4.4's phase 4; `doc/todo/35`'s last printer item.

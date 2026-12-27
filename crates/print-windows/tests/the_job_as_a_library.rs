@@ -323,3 +323,89 @@ fn a_type3_line_keeps_its_profile_and_a_pattern_line_sends_none() {
         );
     }
 }
+
+#[test]
+fn trays_queries_the_jobs_configured_print_system() {
+    use print_job::capabilities::{BinFeature, InputBin};
+    use print_windows::system::{BandJob, PrintSystem};
+    use print_windows::{
+        DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog,
+    };
+
+    struct TraySystem;
+    impl PrintSystem for TraySystem {
+        fn printers(&mut self) -> Result<Vec<String>, Error> {
+            Ok(vec!["Lab".to_owned()])
+        }
+        fn default_printer(&mut self) -> Result<Option<String>, Error> {
+            Ok(Some("Lab".to_owned()))
+        }
+        fn queue_defaults(&mut self, _printer: &str) -> Result<QueueDefaults, Error> {
+            Err(Error::NotWindows)
+        }
+        fn input_bins(&mut self, printer: &str) -> Result<Vec<InputBin>, Error> {
+            assert_eq!(printer, "Lab");
+            Ok(vec![InputBin {
+                feature: BinFeature::Job,
+                namespace: "http://example.com/bins".to_owned(),
+                name: "Upper".to_owned(),
+                written: "ns0:Upper".to_owned(),
+                display_name: Some("Upper Tray".to_owned()),
+            }])
+        }
+        fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
+            Err(Error::NotWindows)
+        }
+        fn device_papers(
+            &mut self,
+            _printer: &str,
+            _ticket: JobTicket<'_>,
+            _papers: &[Option<SheetPaper>],
+        ) -> Result<Vec<DevicePaper>, Error> {
+            Err(Error::NotWindows)
+        }
+        fn choose(&mut self, _request: &dialog::Request) -> Result<dialog::Answer, Error> {
+            Err(Error::NotWindows)
+        }
+        fn ask(&mut self, _title: &str, _question: &str, _detail: &str) -> Result<bool, Error> {
+            Err(Error::NotWindows)
+        }
+        fn spool(&mut self, _job: &Job<'_>) -> Result<Spooled, Error> {
+            Err(Error::NotWindows)
+        }
+        fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, Error> {
+            Err(Error::NotWindows)
+        }
+    }
+
+    let job = PrintJob::open_with(
+        "fixture.pdf",
+        fixtures::vector_page(),
+        None,
+        Box::new(TraySystem),
+    );
+    let bins = job.trays().expect("reads trays from custom PrintSystem");
+    assert_eq!(bins.len(), 1);
+    assert_eq!(bins[0].name, "Upper");
+}
+
+/// §12.2 Table 147's `/PrintPageRange`: a pair written backwards names no pages and is left out, as
+/// ADR 9441 leaves out one that names a page the document has not, and the pairs beside it print
+/// their pages. Pages 1 to 3 of ten, and not all ten.
+#[test]
+fn a_backwards_pair_beside_a_whole_one_prints_the_whole_ones_pages() {
+    let bytes = fixtures::framed_pages(&[(200, 300); 10]);
+    let text = String::from_utf8(bytes).expect("the fixture is ASCII");
+    let catalog = "<< /Type /Catalog /Pages 2 0 R";
+    assert!(text.contains(catalog));
+    // The offsets after it move, so the document is read by its repaired cross-references.
+    let stated = text.replacen(
+        catalog,
+        &format!("{catalog} /ViewerPreferences << /PrintPageRange [1 3 6 5] >>"),
+        1,
+    );
+    let mut job = job(stated.into_bytes(), None);
+    assert_eq!(job.prepare(), Ok(Prepared::Ready), "{:?}", job.report());
+    let said = job.report().join("\n");
+    assert!(said.contains("3 of 10"), "{said}");
+}

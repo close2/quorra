@@ -69,7 +69,7 @@ impl PackFiles for NotThePack {
 /// no face, which would be embedded ahead of the pack (`doc/adr/10018`), and `machine-face` is
 /// authorised, as `at-least-a-scan` authorises it.
 fn refusal_of(pack: Option<CjkPack>) -> String {
-    super::no_face_of_this_machine();
+    super::no_machine_face_is_offered();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.cjk_pack = pack;
     plan.authorised.authorise(Loss::MachineFace);
@@ -83,6 +83,11 @@ fn refusal_of(pack: Option<CjkPack>) -> String {
 
 #[test]
 fn a_collections_font_without_the_pack_names_the_pack_as_what_is_missing() {
+    if super::judged_without_machine_faces(
+        a_collections_font_without_the_pack_names_the_pack_as_what_is_missing,
+    ) {
+        return;
+    }
     // The pack is a second download, and a person who has not made it is told so in the refusal
     // rather than told that no program could ever answer the font.
     for pack in [None, Some(CjkPack::new(Arc::new(Directory(None))))] {
@@ -96,6 +101,11 @@ fn a_collections_font_without_the_pack_names_the_pack_as_what_is_missing() {
 
 #[test]
 fn a_pack_file_that_is_not_this_trees_program_is_refused_rather_than_embedded() {
+    if super::judged_without_machine_faces(
+        a_pack_file_that_is_not_this_trees_program_is_refused_rather_than_embedded,
+    ) {
+        return;
+    }
     let sentence = refusal_of(Some(CjkPack::new(Arc::new(NotThePack))));
     assert!(sentence.contains("SHA-256"), "{sentence}");
 }
@@ -110,7 +120,11 @@ fn the_pack_answers_a_collections_font_as_the_named_loss_machine_face() {
     let source = a_japanese_font_not_embedded();
 
     // A face of this machine's would go in ahead of the pack (`doc/adr/10018`, `machine_cid.rs`).
-    super::no_face_of_this_machine();
+    if super::judged_without_machine_faces(
+        the_pack_answers_a_collections_font_as_the_named_loss_machine_face,
+    ) {
+        return;
+    }
     // `as-shown`'s yardstick: the window drew another face, so the loss is not admitted.
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.cjk_pack = Some(pack.clone());
@@ -202,6 +216,7 @@ fn the_pack() -> CjkPack {
 
 /// `source` converted to PDF/A-2b with the pack and the loss `machine-face` authorised, opened.
 fn converted_with_the_pack(source: &[u8]) -> Document {
+    super::no_machine_face_is_offered();
     let mut plan = a_supplied_font(Target::Two(Level::B), "NotThisFont", &[]);
     plan.cjk_pack = Some(the_pack());
     let mut authorised = Authorisations::default();
@@ -254,6 +269,11 @@ fn descendants_and_descriptors(
 #[ignore = "needs the CJK pack, a second download that is not part of a checkout: \
             QUORRA_CJK_PACK=<dir> names it (doc/cjk-pack.md)"]
 fn a_descendant_stating_no_descriptor_is_given_one_measured_off_the_pack_program() {
+    if super::judged_without_machine_faces(
+        a_descendant_stating_no_descriptor_is_given_one_measured_off_the_pack_program,
+    ) {
+        return;
+    }
     // Table 117 makes a CIDFont's /FontDescriptor required and an indirect reference; this one
     // states none, so the converter writes one, every Table 120 entry the table requires present.
     let source = Conforming {
@@ -314,6 +334,11 @@ fn a_descendant_stating_no_descriptor_is_given_one_measured_off_the_pack_program
 #[ignore = "needs the CJK pack, a second download that is not part of a checkout: \
             QUORRA_CJK_PACK=<dir> names it (doc/cjk-pack.md)"]
 fn descendants_sharing_a_descriptor_at_two_widths_are_each_given_their_own() {
+    if super::judged_without_machine_faces(
+        descendants_sharing_a_descriptor_at_two_widths_are_each_given_their_own,
+    ) {
+        return;
+    }
     // §9.7.4.3: /DW is the advance of every CID /W does not list, so CID 843 is 1000 units wide
     // in one descendant and 500 in the other. A program states one advance per glyph (§9.2.4),
     // so the two cannot share one; each is given a descriptor and a subset of its own.
@@ -380,6 +405,11 @@ fn descendants_sharing_a_descriptor_at_two_widths_are_each_given_their_own() {
 #[ignore = "needs the CJK pack, a second download that is not part of a checkout: \
             QUORRA_CJK_PACK=<dir> names it (doc/cjk-pack.md)"]
 fn a_descendant_nothing_shows_keeps_a_descriptor_stating_its_own_name() {
+    if super::judged_without_machine_faces(
+        a_descendant_nothing_shows_keeps_a_descriptor_stating_its_own_name,
+    ) {
+        return;
+    }
     // Table 120: a descriptor's /FontName "shall be the same as the value of BaseFont in the font
     // or CIDFont dictionary that refers to this font descriptor." The shown descendant is
     // renamed to the subset it now holds, and with it the descriptor it names; the descendant

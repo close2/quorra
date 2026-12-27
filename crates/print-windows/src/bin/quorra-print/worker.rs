@@ -94,14 +94,28 @@ fn worker() -> i32 {
             }
         }
         // The broker parsed the same command line before it started the worker.
-        Err(refusal) => Finished {
-            lines: vec![format!(
-                "the broker's command line does not read: {refusal:?}"
-            )],
-            status: Status::Usage.code(),
-            report: serde_json::Value::Null,
-            package: None,
-        },
+        Err(refusal) => {
+            let why = format!("the broker's command line does not read: {refusal:?}");
+            let lines = vec![
+                format!("document: {}", start.path),
+                format!("confinement: {}", start.confinement),
+                why.clone(),
+            ];
+            let report = run::not_run(
+                &start.path,
+                Status::Usage,
+                &why,
+                &lines,
+                &options::Options::default(),
+                &start.confinement,
+            );
+            Finished {
+                lines,
+                status: Status::Usage.code(),
+                report,
+                package: None,
+            }
+        }
     };
     match finish(&mut std::io::stdout(), &finished) {
         Ok(()) => Status::Printed.code(),

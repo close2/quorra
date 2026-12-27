@@ -94,7 +94,11 @@ fn every_bundled_foxit_face_carries_its_verbatim_notice_on_its_program_stream() 
 
 #[test]
 fn only_metric_modified_liberation_programs_are_renamed_in_both_embedding_routes() {
-    no_face_of_this_machine();
+    if judged_without_machine_faces(
+        only_metric_modified_liberation_programs_are_renamed_in_both_embedding_routes,
+    ) {
+        return;
+    }
     // A550 chooses the OFL condition-3 rename for Modified Versions, not an alteration of
     // unmodified embedding. Exact equality to the renamed program also holds glyph tables.
     let original = include_bytes!("../../../../data/standard-fonts/LiberationSans-Regular.ttf");

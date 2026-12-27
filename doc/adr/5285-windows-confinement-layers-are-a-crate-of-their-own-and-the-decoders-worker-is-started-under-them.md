@@ -1,5 +1,7 @@
 # 5285 — Windows' confinement layers are a crate of their own, and the decoder's worker is started under them
 
+> **Amended by ADR 10614**: a worker has the system's environment and directory.
+
 Session 2635. Status: **accepted and built** (`crates/windows-sandbox`, `pdf_sandbox::lockdown`'s
 Windows start in `src/windows_start.rs` and read-back in `src/lockdown_windows.rs`,
 `print-windows`' `abi::confine`). ADRs 0194, 4521, 4522, 5078, 5079, 5157, 5159, 5197, 5221;

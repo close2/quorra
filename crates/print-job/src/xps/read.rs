@@ -144,6 +144,11 @@ pub struct ReadPage {
     /// page is on a sheet of its own, and shared where pages are placed several to a sheet (ADR
     /// 4869), each of which is read as a page of its own in its own space.
     pub sheet: usize,
+    /// The enclosing `FixedPage`'s size in points.
+    pub sheet_size: Size,
+    /// Transforms a point in `list`'s cell space into the enclosing sheet's point space (origin at
+    /// the sheet's lower-left corner); identity when the page occupies its own sheet unscaled.
+    pub on_sheet: Transform,
 }
 
 /// A part's XML as a tree: the element's local name (with any `x:` prefix kept, as `x:Key`),
@@ -681,11 +686,17 @@ impl<'a> PageReader<'a> {
                 clippy::cast_possible_truncation,
                 reason = "the writer's own f32 sizes, scaled and scaled back"
             )]
-            let size = if own {
-                sheet
+            let (size, on_sheet) = if own {
+                (sheet, Transform::IDENTITY)
             } else {
                 let width = f64::from(sheet.width) * names::UNITS_PER_POINT;
-                Size::new(((width - left) / scale) as f32, (top / scale) as f32)
+                let cell_scale = (scale / names::UNITS_PER_POINT) as f32;
+                let dx = (left / names::UNITS_PER_POINT) as f32;
+                let dy = ((height - top) / names::UNITS_PER_POINT) as f32;
+                (
+                    Size::new(((width - left) / scale) as f32, (top / scale) as f32),
+                    Transform::new(cell_scale, 0.0, 0.0, cell_scale, dx, dy),
+                )
             };
             reader.list = DisplayList::new(size);
             reader.glyphs = Vec::new();
@@ -698,6 +709,8 @@ impl<'a> PageReader<'a> {
                 glyphs: std::mem::take(&mut reader.glyphs),
                 device_profile: None,
                 sheet: 0,
+                sheet_size: sheet,
+                on_sheet,
             });
         }
         Ok(pages)

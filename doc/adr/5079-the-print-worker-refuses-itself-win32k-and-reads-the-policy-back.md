@@ -1,5 +1,7 @@
 # 5079 — The print worker refuses itself win32k, and reads the policy back
 
+> **Amended by ADR 10616**: a print worker whose policy does not read back as refused is ended.
+
 Session 2609. Status: **accepted and built** (`abi::confine::disallow_win32k`,
 `confined::Win32k::lock_down`). RFC 0017 section 4.4; ADRs 4521, 5077.
 

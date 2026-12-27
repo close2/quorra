@@ -85,6 +85,9 @@ unsafe fn check_png(printer: &str, sample: &[u8]) -> Result<bool, Error> {
 /// `QUERYESCSUPPORT` for `CHECKPNGFORMAT`, then `CHECKPNGFORMAT` of `png`, whose answer is 1 where
 /// the driver takes the image.
 unsafe fn png_taken(context: HDC, png: &[u8]) -> bool {
+    if i32::try_from(png.len()).is_err() {
+        return false;
+    }
     let escape = CHECKPNGFORMAT.cast_signed();
     if ExtEscape(
         context,
@@ -151,9 +154,9 @@ unsafe fn opened_devmode(name: &HSTRING, ticket: JobTicket<'_>) -> Result<Vec<u6
 /// followed by its number.
 unsafe fn spool_bands(job: &GdiJob<'_>) -> Result<Spooled, Error> {
     let name = HSTRING::from(job.printer);
-    let mut devmode = opened_devmode(&name, job.ticket)?;
+    let devmode = opened_devmode(&name, job.ticket)?;
     let context = device_context(&name, Some(&devmode))?;
-    let printed = print_document(context, &mut devmode, job);
+    let printed = print_document(context, &devmode, job);
     let _ = DeleteDC(context);
     let (pages, number) = printed?;
     let waited = job.wait.map(|ceiling| {
@@ -194,23 +197,23 @@ unsafe fn job_devmode(
 /// number.
 unsafe fn print_document(
     context: HDC,
-    devmode: &mut [u64],
+    devmode: &[u64],
     job: &GdiJob<'_>,
 ) -> Result<(u32, u32), Error> {
-    if job.png {
-        for (number, sheet) in job.sheets.iter().enumerate() {
-            for strip in &sheet.sheet.strips {
-                if !png_taken(context, strip.bits) {
-                    return Err(refused(
-                        "CHECKPNGFORMAT",
-                        format!(
-                            "the driver does not take the PNG strip at row {} of sheet {}, so \
-                             nothing was sent",
-                            strip.top,
-                            number.saturating_add(1)
-                        ),
-                    ));
-                }
+    for (number, sheet) in job.sheets.iter().enumerate() {
+        for strip in &sheet.sheet.strips {
+            if (job.png || strip.format == print_job::gdi::StripFormat::Png)
+                && !png_taken(context, strip.bits)
+            {
+                return Err(refused(
+                    "CHECKPNGFORMAT",
+                    format!(
+                        "the driver does not take the PNG strip at row {} of sheet {}, so \
+                         nothing was sent",
+                        strip.top,
+                        number.saturating_add(1)
+                    ),
+                ));
             }
         }
     }
@@ -225,8 +228,17 @@ unsafe fn print_document(
         return Err(last_error("StartDocW"));
     }
     let mut pages = 0_u32;
+    let mut scratch = Vec::new();
+    let mut paper_overridden = false;
     for sheet in &job.sheets {
-        if let Err(error) = print_sheet(context, devmode, sheet, job.dpi) {
+        if let Err(error) = print_sheet(
+            context,
+            devmode,
+            &mut scratch,
+            &mut paper_overridden,
+            sheet,
+            job.dpi,
+        ) {
             let _ = AbortDoc(context);
             return Err(error);
         }
@@ -271,15 +283,26 @@ unsafe fn reset_paper(context: HDC, devmode: &mut [u64], paper: SheetPaper) -> R
     Ok(())
 }
 
-/// One sheet: the paper it asks for, then a page of its strips.
+/// One sheet: the paper it asks for (or the base job `DEVMODE` restored), then a page of its
+/// strips.
 unsafe fn print_sheet(
     context: HDC,
-    devmode: &mut [u64],
+    base_devmode: &[u64],
+    scratch: &mut Vec<u64>,
+    paper_overridden: &mut bool,
     sheet: &GdiSheet<'_>,
     dpi: f32,
 ) -> Result<(), Error> {
     if let Some(paper) = sheet.paper {
-        reset_paper(context, devmode, paper)?;
+        scratch.clear();
+        scratch.extend_from_slice(base_devmode);
+        reset_paper(context, scratch, paper)?;
+        *paper_overridden = true;
+    } else if *paper_overridden && !base_devmode.is_empty() {
+        if ResetDCW(context, base_devmode.as_ptr().cast::<DEVMODEW>()).is_invalid() {
+            return Err(last_error("ResetDCW"));
+        }
+        *paper_overridden = false;
     }
     if StartPage(context) <= 0 {
         return Err(last_error("StartPage"));

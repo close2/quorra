@@ -4,10 +4,9 @@ use std::num::NonZeroU64;
 use std::time::Duration;
 
 use pdf_model::restriction::Operation;
-use print_windows::job::RASTER_REFUSES_NOTHING;
 use print_windows::job::{
-    DPI_RANGE, Level, PagesPerSheet, Route, Scaling, TrayAsked, page_ranges, pages_per_sheet,
-    paper_named, route_named, scaling_named, spool_size, tray_asked,
+    DPI_RANGE, Level, PagesPerSheet, RASTER_REFUSES_NOTHING, Route, Scaling, Tray, TrayAsked,
+    page_ranges, pages_per_sheet, paper_named, route_named, scaling_named, spool_size, tray_asked,
 };
 use print_windows::wait::DEFAULT_CEILING;
 use print_windows::{Duplex, Paper};
@@ -18,7 +17,7 @@ pub(crate) const USAGE: &str = "usage: quorra-print [--printer NAME] [--choose] 
      [--paper A3|A4|A5|Letter|Legal|Tabloid|auto] [--tray auto|manual|cassette|tractor|sheet-feeder|NAME] \
      [--scale fit|actual|shrink] [--n-up 1|2|4] \
      [--dpi N] [--jpeg-passthrough] [--native-colour] [--restrictions LIST] [--wait[=SECONDS]] \
-     [--max-spool SIZE] [--no-fallback] [--raster] [--route auto|xps|gdi] [--password-stdin] [--confined|--unconfined] [--dry-run OUT] [--report text|json] \
+     [--max-spool SIZE] [--max-cpu-time SECONDS] [--no-fallback] [--raster] [--route auto|xps|gdi] [--password-stdin] [--confined|--unconfined] [--dry-run OUT] [--report text|json] \
      FILE.pdf...\n\
      SIZE is a number of bytes, or one followed by kB, MB, GB (powers of 1000) or KiB, MiB, GiB \
      (powers of 1024); the default is 512MB.\n\
@@ -26,10 +25,12 @@ pub(crate) const USAGE: &str = "usage: quorra-print [--printer NAME] [--choose] 
      OPERATION:LEVEL pairs and losses:LEVEL, the level for a page that would print without a \
      mark; with no level for losses a job without --choose refuses such a page.\n\
      On Windows each document is read in a confined worker unless --unconfined is given; \
-     `quorra-print --install` grants the worker's AppContainer its program, once, after unpacking.";
+     `quorra-print --install` lets the AppContainer of each worker in this folder run it, once \
+     after each unpacking. --max-cpu-time is the processor time that worker may use over all its \
+     threads; without it the time grows with the pages and their resolution.";
 
 /// What the command line asked for.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq)]
 #[expect(
     clippy::struct_excessive_bools,
     reason = "each is one flag RFC 0017 section 4.2's command line states, read once"
@@ -76,6 +77,9 @@ pub(crate) struct Options {
     /// `--max-spool SIZE`: the spool budget (RFC 0017 section 3.8, ADR 4709); the job's default
     /// where absent.
     pub(crate) max_spool: Option<NonZeroU64>,
+    /// `--max-cpu-time SECONDS`: the confined worker's whole budget of processor time; one that
+    /// grows with the job where absent (ADR 10610).
+    pub(crate) max_cpu_time: Option<Duration>,
     /// `--no-fallback`: refuse rather than send a region as the oracle's raster (ADR 4710).
     pub(crate) no_fallback: bool,
     /// `--raster`: every page as the oracle's raster, at `--dpi` or the printer's resolution (RFC
@@ -101,7 +105,8 @@ pub(crate) enum Reading {
     /// broker opens (ADR 5238); in this process on another system, where nothing confines one.
     #[default]
     AsDefault,
-    /// `--confined`: in a confined worker, or not at all.
+    /// `--confined`: on Windows, in a worker confined by every requested layer or not at all; off
+    /// Windows, in the worker process to exercise the broker protocol, where nothing spools.
     Confined,
     /// `--unconfined`: in this process, and the report says it was asked for.
     Unconfined,
@@ -114,6 +119,136 @@ impl Options {
             Reading::Confined => true,
             Reading::Unconfined => false,
             Reading::AsDefault => cfg!(windows),
+        }
+    }
+
+    /// The command line the worker reads its job from: every option but `--max-cpu-time`, which is
+    /// its broker's to hold it to. Serializes these options canonically as `--key=value` and boolean flags followed by `--`
+    /// and `path`, so option values or paths equal to `--confined` or `--unconfined` cannot
+    /// corrupt worker argument parsing.
+    pub(crate) fn worker_arguments(&self, path: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        self.push_selection_args(&mut out);
+        self.push_output_args(&mut out);
+        out.push("--".to_owned());
+        out.push(path.to_owned());
+        out
+    }
+
+    fn push_selection_args(&self, out: &mut Vec<String>) {
+        if let Some(printer) = &self.printer {
+            out.push(format!("--printer={printer}"));
+        }
+        if let Some(copies) = self.copies {
+            out.push(format!("--copies={copies}"));
+        }
+        if let Some(duplex) = self.duplex {
+            let word = match duplex {
+                Duplex::Simplex => "none",
+                Duplex::FlipLongEdge => "long",
+                Duplex::FlipShortEdge => "short",
+            };
+            out.push(format!("--duplex={word}"));
+        }
+        if let Some(pages) = &self.pages {
+            let ranges: Vec<String> = pages
+                .iter()
+                .map(|&(first, last)| {
+                    if first == last {
+                        first.to_string()
+                    } else {
+                        format!("{first}-{last}")
+                    }
+                })
+                .collect();
+            out.push(format!("--pages={}", ranges.join(",")));
+        }
+        if let Some(paper) = self.paper {
+            out.push(format!("--paper={paper:?}"));
+        } else if self.paper_by_page {
+            out.push("--paper=auto".to_owned());
+        }
+        if self.collate {
+            out.push("--collate".to_owned());
+        }
+        if let Some(tray) = &self.tray {
+            let word = match tray {
+                TrayAsked::Keyword(Tray::Auto) => "auto",
+                TrayAsked::Keyword(Tray::Manual) => "manual",
+                TrayAsked::Keyword(Tray::Cassette) => "cassette",
+                TrayAsked::Keyword(Tray::Tractor) => "tractor",
+                TrayAsked::Keyword(Tray::SheetFeeder) => "sheet-feeder",
+                TrayAsked::Keyword(Tray::Offered(bin)) => bin.name.as_str(),
+                TrayAsked::Queue(name) => name.as_str(),
+            };
+            out.push(format!("--tray={word}"));
+        }
+        if let Some(scaling) = self.scaling {
+            let word = match scaling {
+                Scaling::FitToPage => "fit",
+                Scaling::ActualSize => "actual",
+                Scaling::ShrinkToFit => "shrink",
+            };
+            out.push(format!("--scale={word}"));
+        }
+        if self.per_sheet != PagesPerSheet::One {
+            out.push(format!("--n-up={}", self.per_sheet.count()));
+        }
+        if let Some(dpi) = self.dpi {
+            out.push(format!("--dpi={dpi}"));
+        }
+    }
+
+    fn push_output_args(&self, out: &mut Vec<String>) {
+        if self.jpeg_passthrough {
+            out.push("--jpeg-passthrough".to_owned());
+        }
+        if self.native_colour {
+            out.push("--native-colour".to_owned());
+        }
+        if !self.operations.is_empty() || self.losses.is_some() {
+            let level_word = |level: Level| match level {
+                Level::Off => "off",
+                Level::Warn => "warn",
+                Level::Ask => "ask",
+                Level::On => "on",
+            };
+            let mut entries: Vec<String> = self
+                .operations
+                .iter()
+                .map(|&(operation, level)| format!("{}:{}", operation.word(), level_word(level)))
+                .collect();
+            if let Some(losses) = self.losses {
+                entries.push(format!("{LOSSES}:{}", level_word(losses)));
+            }
+            out.push(format!("--restrictions={}", entries.join(",")));
+        }
+        if let Some(dry_run) = &self.dry_run {
+            out.push(format!("--dry-run={dry_run}"));
+        }
+        if self.choose {
+            out.push("--choose".to_owned());
+        }
+        if let Some(wait) = self.wait {
+            out.push(format!("--wait={}", wait.as_secs()));
+        }
+        if let Some(max_spool) = self.max_spool {
+            out.push(format!("--max-spool={}", max_spool.get()));
+        }
+        if self.no_fallback {
+            out.push("--no-fallback".to_owned());
+        }
+        if self.raster {
+            out.push("--raster".to_owned());
+        }
+        if self.route != Route::Xps {
+            out.push(format!("--route={}", self.route.word()));
+        }
+        if self.json {
+            out.push("--report=json".to_owned());
+        }
+        if self.password_stdin {
+            out.push("--password-stdin".to_owned());
         }
     }
 }
@@ -137,6 +272,9 @@ pub(crate) enum Refusal {
 /// The longest `--wait=SECONDS` takes: a day, past which a job is not waited for but forgotten.
 const MAX_WAIT_SECONDS: u64 = 86_400;
 
+/// The longest `--max-cpu-time=SECONDS` takes: a week of processor time.
+const MAX_CPU_SECONDS: u64 = 604_800;
+
 /// The options RFC 0017 section 4.2 states that a later phase of RFC 0017 section 6 builds, with that
 /// phase: the transports past native XPS and GDI, each with its reason in ADR 4869 — a route by
 /// its word, `--route=ipp` and `--route=raw`, as a value is matched spelled with its option.
@@ -156,6 +294,10 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Refusal> {
     let mut options = Options::default();
     let mut rest = arguments.iter();
     while let Some(argument) = rest.next() {
+        if argument == "--" {
+            options.files.extend(rest.cloned());
+            break;
+        }
         if !argument.starts_with("--") {
             options.files.push(argument.clone());
             continue;
@@ -224,6 +366,7 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Refusal> {
             "--dry-run" => options.dry_run = Some(value),
             "--route" => options.route = route_named(&value).ok_or_else(bad)?,
             "--max-spool" => options.max_spool = Some(spool_size(&value).ok_or_else(bad)?),
+            "--max-cpu-time" => options.max_cpu_time = Some(cpu_time(&value).ok_or_else(bad)?),
             "--report" => {
                 options.json = match value.as_str() {
                     "text" => false,
@@ -235,6 +378,14 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Refusal> {
         }
     }
     consistent(options)
+}
+
+/// `--max-cpu-time`'s whole number of seconds, from 1 to [`MAX_CPU_SECONDS`].
+fn cpu_time(value: &str) -> Option<Duration> {
+    let seconds = value.parse::<u64>().ok()?;
+    (1..=MAX_CPU_SECONDS)
+        .contains(&seconds)
+        .then(|| Duration::from_secs(seconds))
 }
 
 /// The key `--restrictions`' list sets a loss's level under: an annotation a printed page would
@@ -330,6 +481,11 @@ fn consistent(options: Options) -> Result<Options, Refusal> {
     if options.raster && options.no_fallback {
         return Err(Refusal::Usage(RASTER_REFUSES_NOTHING.to_owned()));
     }
+    if options.max_cpu_time.is_some() && options.reading == Reading::Unconfined {
+        return Err(Refusal::Usage(
+            "--max-cpu-time holds the confined worker, and --unconfined starts none".to_owned(),
+        ));
+    }
     if options.dry_run.is_some() && options.files.len() > 1 {
         return Err(Refusal::Usage(
             "--dry-run writes one package, so it takes one document".to_owned(),
@@ -405,8 +561,8 @@ fn flag(name: &str, inline: Option<&str>, options: &mut Options) -> Result<bool,
             );
         }
         (
-            "--jpeg-passthrough" | "--native-colour" | "--choose" | "--password-stdin"
-            | "--confined" | "--unconfined" | "--no-fallback" | "--raster",
+            "--jpeg-passthrough" | "--native-colour" | "--collate" | "--choose"
+            | "--password-stdin" | "--confined" | "--unconfined" | "--no-fallback" | "--raster",
             Some(_),
         ) => {
             return Err(Refusal::Usage(format!("{name} takes no value")));
@@ -718,6 +874,10 @@ mod tests {
     fn a_malformed_line_is_a_usage_error() {
         for line in [
             "a.pdf --copies 0",
+            "a.pdf --max-cpu-time 0",
+            "a.pdf --max-cpu-time 604801",
+            "a.pdf --max-cpu-time 1.5",
+            "a.pdf --max-cpu-time 60 --unconfined",
             "a.pdf --duplex sideways",
             "a.pdf --pages 3-1",
             "a.pdf --pages 0",
@@ -730,5 +890,72 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn collate_takes_no_value() {
+        assert_eq!(
+            parse(&words("--collate=yes a.pdf")).err(),
+            Some(Refusal::Usage("--collate takes no value".to_owned()))
+        );
+    }
+
+    /// ADR 10610: the budget is the broker's, which holds the worker to it; the worker is not told.
+    #[test]
+    fn the_processor_time_stated_stays_with_the_broker() {
+        let options = parse(&words("--max-cpu-time=90 a.pdf")).expect("parses");
+        assert_eq!(options.max_cpu_time, Some(Duration::from_secs(90)));
+        assert!(
+            !options
+                .worker_arguments("a.pdf")
+                .iter()
+                .any(|argument| argument.contains("cpu"))
+        );
+        assert_eq!(parse(&words("a.pdf")).expect("parses").max_cpu_time, None);
+    }
+
+    #[test]
+    fn end_of_options_and_worker_arguments_preserve_flag_shaped_values() {
+        let parsed = parse(&[
+            "--printer=--confined".to_owned(),
+            "--tray=--unconfined".to_owned(),
+            "--copies=3".to_owned(),
+            "--duplex=short".to_owned(),
+            "--pages=1-2,5".to_owned(),
+            "--paper=A4".to_owned(),
+            "--collate".to_owned(),
+            "--scale=fit".to_owned(),
+            "--n-up=2".to_owned(),
+            "--dpi=300".to_owned(),
+            "--jpeg-passthrough".to_owned(),
+            "--native-colour".to_owned(),
+            "--restrictions=print:warn,losses:ask".to_owned(),
+            "--dry-run=--confined.xps".to_owned(),
+            "--max-spool=1000000".to_owned(),
+            "--raster".to_owned(),
+            "--route=gdi".to_owned(),
+            "--report=json".to_owned(),
+            "--password-stdin".to_owned(),
+            "--".to_owned(),
+            "--unconfined.pdf".to_owned(),
+        ])
+        .expect("parses adversarial options");
+        assert_eq!(parsed.printer.as_deref(), Some("--confined"));
+        assert_eq!(
+            parsed.tray,
+            Some(TrayAsked::Queue("--unconfined".to_owned()))
+        );
+        assert_eq!(parsed.dry_run.as_deref(), Some("--confined.xps"));
+        assert_eq!(parsed.files, vec!["--unconfined.pdf".to_owned()]);
+
+        let forwarded = parsed.worker_arguments("--unconfined.pdf");
+        let reparsed = parse(&forwarded).expect("worker arguments round-trip");
+        assert_eq!(reparsed, parsed);
+
+        let choosing =
+            parse(&words("--choose --wait=45 -- --confined.pdf")).expect("parses choose options");
+        let reparsed = parse(&choosing.worker_arguments("--confined.pdf"))
+            .expect("choose worker arguments round-trip");
+        assert_eq!(reparsed, choosing);
     }
 }

@@ -310,11 +310,13 @@ fn opening_binding(offered: Option<&str>) -> String {
     )
 }
 
-/// `text` as an attribute value between double quotes.
+/// `text` escaped for an XML attribute value or element text.
 fn escaped(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
+        .replace('>', "&gt;")
         .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 /// A `PrintTicket` that states no setting: the empty ticket section 17.1 attaches to a part for
@@ -342,6 +344,7 @@ pub(crate) fn page(profile: Option<&str>, media: Option<SheetMedia>) -> String {
     let mut out = opening();
     // Writing to a `String` cannot fail.
     if let Some(profile) = profile {
+        let profile = escaped(profile);
         let _ = write!(
             out,
             "<psf:Feature name=\"psk:PageDeviceColorSpaceUsage\">\
@@ -447,6 +450,7 @@ impl Ticket {
                 Tray::Offered(bin) => bin.name.as_str(),
                 keyword => keyword.keyword().unwrap_or_default(),
             };
+            let option = escaped(option);
             let _ = write!(
                 out,
                 "<psf:Feature name=\"{feature}\"><psf:Option name=\"{prefix}:{option}\"/>\
@@ -593,5 +597,40 @@ mod tests {
             ticket.contains(">/Documents/1/Metadata/0.icc</psf:Value>"),
             "{ticket}"
         );
+    }
+
+    #[test]
+    fn xml_special_characters_in_tray_names_and_profiles_are_escaped() {
+        let bin = InputBin {
+            feature: crate::capabilities::BinFeature::Page,
+            namespace: "http://schemas.example.com/printing/contoso".to_owned(),
+            name: "Tray\"/><injected attr='&".to_owned(),
+            written: "ns0000:Tray".to_owned(),
+            display_name: None,
+        };
+        let ticket = Ticket {
+            tray: Some(Tray::Offered(bin)),
+            ..Ticket::default()
+        }
+        .markup();
+        assert!(
+            ticket.contains("name=\"qbin:Tray&quot;/&gt;&lt;injected attr=&apos;&amp;\""),
+            "{ticket}"
+        );
+        for token in xmlparser::Tokenizer::from(ticket.as_str()) {
+            assert!(token.is_ok(), "malformed ticket XML: {token:?} in {ticket}");
+        }
+
+        let page_ticket = page(Some("/Documents/1/<bad>&\"'"), None);
+        assert!(
+            page_ticket.contains(">/Documents/1/&lt;bad&gt;&amp;&quot;&apos;</psf:Value>"),
+            "{page_ticket}"
+        );
+        for token in xmlparser::Tokenizer::from(page_ticket.as_str()) {
+            assert!(
+                token.is_ok(),
+                "malformed page ticket XML: {token:?} in {page_ticket}"
+            );
+        }
     }
 }

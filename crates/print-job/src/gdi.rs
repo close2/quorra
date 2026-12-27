@@ -692,12 +692,26 @@ pub fn read(stream: &[u8]) -> Result<Stream<'_>, ReadError> {
         return Err(ReadError("the magic is not QGDIBND1".to_owned()));
     }
     let dpi = f32::from_bits(cursor.word("the resolution")?);
+    if !(dpi.is_finite() && dpi > 0.0) {
+        return Err(ReadError(
+            "the resolution is not finite and positive".to_owned(),
+        ));
+    }
     let mut sheets: Vec<SheetRead<'_>> = Vec::new();
     while cursor.at < stream.len() {
         match cursor.word("a record's tag")? {
             SHEET => {
                 let width = cursor.word("a sheet's width")?;
                 let height = cursor.word("a sheet's height")?;
+                if width == 0
+                    || height == 0
+                    || i32::try_from(width).is_err()
+                    || i32::try_from(height).is_err()
+                {
+                    return Err(ReadError(
+                        "a sheet of no pixels or past i32::MAX".to_owned(),
+                    ));
+                }
                 sheets.push(SheetRead {
                     width,
                     height,
@@ -710,7 +724,11 @@ pub fn read(stream: &[u8]) -> Result<Stream<'_>, ReadError> {
                     .last_mut()
                     .ok_or_else(|| ReadError("a strip before any sheet".to_owned()))?;
                 if strip.width != sheet.width
-                    || strip.top.saturating_add(strip.height) > sheet.height
+                    || strip.height == 0
+                    || strip
+                        .top
+                        .checked_add(strip.height)
+                        .is_none_or(|bottom| bottom > sheet.height)
                 {
                     return Err(ReadError(format!(
                         "a strip of {} by {} at row {} does not lie in its sheet of {} by {}",

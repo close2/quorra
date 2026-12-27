@@ -28,8 +28,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use windows::core::{HSTRING, w};
 
 use super::{
-    aligned, devmode_bytes, failed, last_error, mirror, printer_names, queue_devmode, refused,
-    resolutions, stream_of, validate_devmode, write_mirror,
+    aligned, devmode_bytes, failed, last_error, mirror, on_own_thread, printer_names,
+    queue_devmode, refused, resolutions, stream_of, validate_devmode, write_mirror,
 };
 use crate::Error;
 use crate::dialog::{Answer, Choice, MAX_RANGES, Request, devnames, devnames_entry};
@@ -38,16 +38,13 @@ use crate::dialog::{Answer, Choice, MAX_RANGES, Request, devnames, devnames_entr
 /// single-threaded apartment as a window's thread must, so the caller's thread — the one a job is
 /// spooled from in the multithreaded apartment — is never asked to change its own.
 pub(crate) fn choose(request: &Request) -> Result<Answer, Error> {
-    let request = request.clone();
-    std::thread::spawn(move || {
+    on_own_thread("PrintDlgExW", || {
         // SAFETY: `dialog_in_apartment` leaves the apartment only when its own `CoInitializeEx`
         // succeeded; it frees every global block and destroys the window it made on every path,
         // gives `PrintDlgExW` a structure of its own size whose range buffer outlives the call,
         // and reads the blocks the dialog returns only within the sizes `GlobalSize` reports.
-        unsafe { dialog_in_apartment(&request) }
+        unsafe { dialog_in_apartment(request) }
     })
-    .join()
-    .unwrap_or_else(|_| Err(refused("PrintDlgExW", "the dialog's thread stopped")))
 }
 
 /// `CoInitializeEx` for a single-threaded apartment, the dialog, then `CoUninitialize` — once the
@@ -307,7 +304,8 @@ unsafe fn run_dialog(
 /// The reader's choice under Print: the printer `DEVNAMES` names, the whole `DEVMODE`, the ranges
 /// where Pages was chosen, and the driver's resolutions under that `DEVMODE`.
 unsafe fn read_answer(dialog: &PRINTDLGEXW, ranges: &[PRINTPAGERANGE]) -> Result<Choice, Error> {
-    let chosen = global_bytes(dialog.hDevMode);
+    let mut chosen = global_bytes(dialog.hDevMode);
+    crate::devmode::end_names(&mut chosen);
     let names = global_bytes(dialog.hDevNames);
     let units: Vec<u16> = names
         .as_chunks::<2>()

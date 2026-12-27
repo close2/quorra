@@ -283,3 +283,27 @@ fn no_function_only_a_manifest_provides_is_imported_statically() {
     }
     assert_eq!(imported, Vec::<String>::new(), "a version-6-only import");
 }
+
+/// `std::thread::spawn` and a thread scope's own `spawn` panic where the system gives no thread, and
+/// this library is linked into the host's own process, so it starts a thread by a `Builder`, whose
+/// refusal is an error the caller reads.
+#[test]
+fn nothing_here_starts_a_thread_that_panics_where_none_is_given() {
+    for path in sources() {
+        let relative = path.to_string_lossy().replace('\\', "/");
+        if relative.contains("/src/bin/") || relative.ends_with("/tests.rs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("a source file of this crate");
+        for line in text.lines().map(code_only) {
+            // `.spawn()` is a process's, which answers an error already.
+            let bare = line.contains(".spawn(")
+                && !line.contains(".spawn()")
+                && !line.contains("Builder::new()");
+            assert!(
+                !bare && !line.contains("thread::spawn"),
+                "{relative}: {line}"
+            );
+        }
+    }
+}

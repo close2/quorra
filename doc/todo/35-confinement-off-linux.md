@@ -70,13 +70,19 @@ imports neither `user32.dll` nor `gdi32.dll` — which its broker creates suspen
 system calls refused from creation (ADR 5157), in the AppContainer `quorra-print-worker` with no
 capability (ADR 5159) and under a restricted token made one with the container's (ADR 5221), and
 holds in a job object (5 GiB of committed memory per process, ended with
-the broker, ADR 5078) before it runs; the worker reads the policy and its token back (ADR 5079)
-and every call into the print system is the broker's (ADR 5077). The report's line names each
+the broker, ADR 5078, and a budget of processor time that grows with the pages, which no other
+worker has, ADR 10610) before it runs, with an environment and a directory of the system's own as
+every Windows worker has (ADR 10614); the worker reads the policy and its token back (ADR 5079)
+and every call into the print system is the broker's (ADR 5077), which holds the worker to what
+the person asked, step by step: the table and its rules are `confined/policy.rs`'s (ADR 10611). A job
+the queue took is reported as sent whatever becomes of the worker (ADR 10613). The report's line names each
 layer that holds and each that does not. It is the default (ADR 5199): `--unconfined` reads in the
 process and says so; `--choose`'s dialog is the broker's, its answer carried into the worker
 (ADR 5238). The container runs only
-what `ALL APPLICATION PACKAGES` may read and execute, which `quorra-print --install` grants on its
-own folder and the broker reads before it starts a worker, refusing by name (ADR 5197). A warm
+what `ALL APPLICATION PACKAGES` may read and execute, which `quorra-print --install` grants on each
+shipped worker beside it, by name from `confined/shipped-workers.txt`, once after each unpacking, and
+which the broker reads before it starts a worker, refusing by name (ADRs 5197, 10612). A print worker
+that any of its layers is missing from is not used (ADR 10616). A warm
 start costs about 21 ms over the in-process job on a two-core notebook (ADR 5198), and each
 stage is held to its machine's band in `doc/checks/print-start.toml` (ADR 5223), CI's row taken
 over the fourteen warm starts of seven runs and judged by the median of a run's two (ADR 6190). The worker delay-loads the three libraries only a decoder's start names,

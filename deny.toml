@@ -6,6 +6,10 @@
 [advisories]
 version = 2
 yanked = "deny"
+# Written out because the tool's versions disagree on it: `cargo deny` 0.22 looks for unmaintained
+# crates among the workspace's own dependencies only, and then reports every such line below as
+# `advisory-not-detected`, which is the signal the lines' own revisit conditions wait for.
+unmaintained = "all"
 # An accepted advisory is recorded here with a comment explaining why it does not apply,
 # so that the exception is reviewable rather than invisible.
 ignore = [
@@ -48,6 +52,20 @@ ignore = [
     "RUSTSEC-2026-0370", # zvariant unmaintained (merged into zbus 6), via accesskit_unix
     "RUSTSEC-2026-0371", # zbus_names unmaintained (merged into zbus 6), via accesskit_unix
     "RUSTSEC-2026-0372", # zvariant_derive unmaintained (merged into zbus 6), via accesskit_unix
+
+    # A vulnerability, by the same route, so its argument is its own (ADR 10670). `zbus` before 6.9.0
+    # stops reading its connection at a message whose header holds a field it does not know. No
+    # `zbus` 5 is patched, and nothing newer leaves `zbus` 5: `accesskit_unix` 0.24.2 asks `zbus
+    # ^5.19`, read on crates.io on 2026-12-27.
+    #
+    # What the ignore costs: a peer on the session bus, which runs under the same user, can end this
+    # program's accessibility until it is started again, where the bus passes such a field on. The
+    # advisory rates it as availability alone; nothing is read or written by it, no document can
+    # send the message, and the window goes on working. The alternative is to ship no accessibility
+    # on Linux at all, which is the same loss for everybody and always.
+    #
+    # Revisit when an `accesskit_unix` release reaches `zbus` 6: it goes with the three above.
+    "RUSTSEC-2026-0724", # zbus 5 stops at an unknown header field, via accesskit_unix
 
     # `chrono` reaches the tree only through `rxing` 0.9.4, a dev-dependency of `xfa-barcode`: the
     # independent decoder every barcode symbol is read back by in that crate's tests (ADRs 2877,

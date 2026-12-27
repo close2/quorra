@@ -25,15 +25,11 @@ use serde_json::Value;
 
 use super::wire::{self, Frame};
 use super::{
-    ANY_PACKAGE, APP_CONTAINER, Confined, ConfinedError, DOCUMENT_LIMIT, MEMORY_CEILING,
-    PACKAGE_LIMIT, Start, TokenAtStart, Win32kAtStart, answer, container_may_run,
+    ANY_PACKAGE, APP_CONTAINER, Asked, Confined, ConfinedError, DOCUMENT_LIMIT, MEMORY_CEILING,
+    PACKAGE_LIMIT, Policy, ProcessorTime, Queued, Start, TokenAtStart, Turn, Win32kAtStart,
+    container_may_run,
 };
 use crate::system::PrintSystem;
-
-/// `pdf_sandbox::WORKER_PROGRAM`, the decoder a worker starts for JBIG2 and JPEG 2000, which runs
-/// in the worker's `AppContainer` and is looked for beside it; this crate does not link
-/// `pdf-sandbox` to read the name.
-pub const DECODER_PROGRAM: &str = "pdf-sandbox-worker";
 
 /// The program named `name` beside this process's own: where `quorra-print` finds its worker, and
 /// where a C caller's job finds it unless the caller names another.
@@ -47,36 +43,56 @@ pub fn beside_this_program(name: &str) -> Result<PathBuf, String> {
         .map_err(|error| format!("this program's own path is not known: {error}"))
 }
 
-/// ADR 5197's check, before anything is created: the container may run `worker`, and the decoder
-/// beside it where there is one, or the reason it may not, naming the grant and the two ways on.
+/// The program named `name` beside the loaded module (DLL or executable) containing this code,
+/// falling back to [`beside_this_program`] when no sibling sits beside the module.
+///
+/// # Errors
+///
+/// Why, where neither module nor executable path is known.
+pub fn beside_this_module(name: &str) -> Result<PathBuf, String> {
+    #[cfg(windows)]
+    {
+        let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
+        let module = crate::abi::confine::module_path()
+            .map(|own| own.with_file_name(&file))
+            .map_err(|error| format!("this module's own path is not known: {error}"));
+        match module {
+            Ok(path) if path.exists() => Ok(path),
+            Ok(path) => match beside_this_program(name) {
+                Ok(exe_sibling) if exe_sibling.exists() => Ok(exe_sibling),
+                _ => Ok(path),
+            },
+            Err(module_error) => beside_this_program(name).map_err(|_| module_error),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        beside_this_program(name)
+    }
+}
+
+/// ADR 5197's check, before anything is created: the container may run `worker`, or the reason it
+/// may not, naming the grant and the two ways on. `quorra-print-worker` decodes images in-process
+/// (ADR 5289), so no separate decoder executable is checked.
 ///
 /// # Errors
 ///
 /// The reason, as a report's line.
 pub fn granted(worker: &Path) -> Result<(), String> {
-    let decoder =
-        worker.with_file_name(format!("{DECODER_PROGRAM}{}", std::env::consts::EXE_SUFFIX));
-    let programs = std::iter::once(worker).chain(decoder.exists().then_some(decoder.as_path()));
-    for program in programs {
-        match container_may_run(program, APP_CONTAINER) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(format!(
-                    "the AppContainer {APP_CONTAINER} may not run {}: ALL APPLICATION PACKAGES \
-                     ({ANY_PACKAGE}) is not granted read and execute on it (ADR 5197); \
-                     `quorra-print --install` grants it on that program's directory",
-                    program.display()
-                ));
-            }
-            Err(error) => {
-                return Err(format!(
-                    "the grant on {} cannot be read: {error}",
-                    program.display()
-                ));
-            }
-        }
+    match container_may_run(worker, APP_CONTAINER) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(format!(
+            "the AppContainer {APP_CONTAINER} may not run {}: ALL APPLICATION PACKAGES \
+             ({ANY_PACKAGE}) is not granted read and execute on it (ADR 5197); \
+             `quorra-print --install`, run in its folder, grants it to every worker there, and is \
+             run again after the folder is unpacked anew",
+            worker.display()
+        )),
+        Err(error) => Err(format!(
+            "the grant on {} cannot be read: {error}",
+            worker.display()
+        )),
     }
-    Ok(())
 }
 
 /// The broker's half of a stepped job: the worker, held, and the confinement line it was found
@@ -85,6 +101,8 @@ pub fn granted(worker: &Path) -> Result<(), String> {
 pub(crate) struct Stepped {
     worker: Confined,
     confinement: String,
+    /// What the broker holds of the job from step to step (ADR 10611).
+    policy: Policy,
 }
 
 impl Stepped {
@@ -110,6 +128,8 @@ impl Stepped {
         let mut confined = Confined::start(
             &mut Command::new(worker),
             MEMORY_CEILING,
+            // The host's setters come after this start, and none of them states a time.
+            ProcessorTime::of(None),
             Win32kAtStart::Refused,
             TokenAtStart::Restricted,
             Some(APP_CONTAINER),
@@ -130,6 +150,7 @@ impl Stepped {
         Ok(Self {
             worker: confined,
             confinement,
+            policy: Policy::default(),
         })
     }
 
@@ -138,17 +159,25 @@ impl Stepped {
         &self.confinement
     }
 
-    /// `step` sent, each call the worker puts while it takes it answered by `system`, and the
-    /// state it left read.
+    /// The job the queue took, where the worker sent one.
+    pub(crate) fn queued(&self) -> Option<&Queued> {
+        self.policy.queued()
+    }
+
+    /// `step` sent, each call the worker puts while it takes it answered by `system` as far as
+    /// `turn` permits it under what the host `asked`, and the state it left read.
     ///
     /// # Errors
     ///
-    /// [`ConfinedError`] where a frame does not read, comes out of turn, or the worker ends.
+    /// [`ConfinedError`] where a frame does not read, is not `turn`'s to send, or the worker ends.
     pub(crate) fn step(
         &mut self,
         step: &Value,
+        turn: Turn,
+        asked: Asked,
         system: &mut dyn PrintSystem,
     ) -> Result<Frame, ConfinedError> {
+        self.policy.begin(turn, asked);
         if let Err(error) = wire::write(&mut self.worker.input, step, &[]) {
             return Err(self.worker.ended(&error.to_string()));
         }
@@ -157,10 +186,7 @@ impl Stepped {
             if frame.header.get("state").is_some() {
                 return Ok(frame);
             }
-            let (answer, payload) = answer(&frame, system)?;
-            if let Err(error) = wire::write(&mut self.worker.input, &answer, &payload) {
-                return Err(self.worker.ended(&error.to_string()));
-            }
+            self.worker.answer(&frame, &mut self.policy, system)?;
         }
     }
 }

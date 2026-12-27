@@ -136,10 +136,66 @@ pub fn predict(sheets: &[DisplayList], dpi: f32) -> Prediction {
             sheet,
             scale,
             to_device,
-            page,
+            sheet_to_device: to_device,
+            bounds: page,
             prediction: &mut prediction,
         };
         for command in list.commands() {
+            walk.command(command);
+        }
+    }
+    prediction.bytes = prediction
+        .flattenings
+        .iter()
+        .fold(0_u64, |sum, flattening| {
+            sum.saturating_add(flattening.bytes)
+        });
+    prediction
+}
+
+/// The prediction for `pages` returned by [`crate::xps::read_pages()`], placing each cell on its
+/// actual `FixedPage` sheet at its scaled size and true zero-based sheet index.
+#[must_use]
+pub fn predict_pages(pages: &[crate::xps::ReadPage], dpi: f32) -> Prediction {
+    let scale = dpi / 72.0;
+    let mut prediction = Prediction::default();
+    for page in pages {
+        let sheet_to_device =
+            Transform::new(scale, 0.0, 0.0, -scale, 0.0, scale * page.sheet_size.height);
+        let to_device = Transform::new(
+            scale * page.on_sheet.a,
+            0.0,
+            0.0,
+            -scale * page.on_sheet.d,
+            scale * page.on_sheet.e,
+            scale * (page.sheet_size.height - page.on_sheet.f),
+        );
+        let sheet_rect = Rect::from_corners(
+            pdf_render::Point::new(0.0, 0.0),
+            pdf_render::Point::new(page.sheet_size.width, page.sheet_size.height),
+        );
+        let bounds = match page.list.content_clip() {
+            Some(clip) => {
+                let placed_clip = Rect::from_corners(
+                    page.on_sheet.apply(clip.min),
+                    page.on_sheet.apply(clip.max),
+                );
+                match sheet_rect.intersection(placed_clip) {
+                    Some(clipped) => clipped,
+                    None => continue,
+                }
+            }
+            None => sheet_rect,
+        };
+        let mut walk = Walk {
+            sheet: page.sheet,
+            scale,
+            to_device,
+            sheet_to_device,
+            bounds,
+            prediction: &mut prediction,
+        };
+        for command in page.list.commands() {
             walk.command(command);
         }
     }
@@ -157,7 +213,8 @@ struct Walk<'a> {
     sheet: usize,
     scale: f32,
     to_device: Transform,
-    page: Rect,
+    sheet_to_device: Transform,
+    bounds: Rect,
     prediction: &'a mut Prediction,
 }
 
@@ -227,12 +284,12 @@ impl Walk<'_> {
         }
     }
 
-    /// The command's marked rectangle on the sheet, in points, clipped to the sheet.
+    /// The command's marked rectangle on the sheet, in points, clipped to the sheet and cell.
     fn rect(&self, command: &Command) -> Option<Rect> {
         let device = marked_bounds(command, self.to_device)?;
-        let back = self.to_device.invert()?;
+        let back = self.sheet_to_device.invert()?;
         let corners = Rect::from_corners(back.apply(device.min), back.apply(device.max));
-        corners.intersection(self.page)
+        corners.intersection(self.bounds)
     }
 
     /// The command's device area at the printer's resolution, as a bitmap of `construct`.

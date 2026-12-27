@@ -1,5 +1,7 @@
 # 5309 — The viewer's other workers are started under Windows' layers, each profile in a container of its own
 
+> **Amended by ADR 10612**: `--install` grants each profile's worker by name.
+
 Session 2638. Status: **accepted and built** (`crates/confined-transport/src/host.rs`'s
 `Host::start_under`, `crates/pdf-sandbox/src/windows_start.rs`). ADRs 5078, 5157, 5159, 5197,
 5221, 5285, 5286, 5287; `doc/todo/35`.

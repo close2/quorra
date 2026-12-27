@@ -192,11 +192,13 @@ mod tests {
     /// which is read to the end of the file, and as many of those behind an integer, which are read
     /// to see that it begins no reference. What the pass came to is what each reads as alone,
     /// and an object it did not come to is not said to be read within anything.
+    ///
+    /// Under miri there are 200 of each: the interpreter is there for the pass's reading of
+    /// objects over one another, which every header past the first repeats, and at 200 a pass that
+    /// read each to its end would read fifty times the file, which the last assertion refuses.
     #[test]
     fn objects_that_run_to_one_end_cost_the_file_once() {
-        // The interpreter takes minutes over each shape at the full count. What is judged is how
-        // often the file is read, and the pass ends early at either count (ADR 10270).
-        const HEADERS: usize = if cfg!(miri) { 60 } else { 20_000 };
+        const HEADERS: usize = if cfg!(miri) { 200 } else { 20_000 };
         const CLOSE: &str = "\nendobj\n";
         let last = u32::try_from(HEADERS + 9).expect("a number of the file");
         let closed = ")".repeat(HEADERS);

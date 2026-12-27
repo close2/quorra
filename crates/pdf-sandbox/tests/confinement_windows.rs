@@ -239,6 +239,33 @@ fn a_confined_process_cannot_commit_past_its_ceiling() {
     assert_refused_and_allowed("commit");
 }
 
+/// No worker of this crate's is ended for the processor time it has used (ADR 10610): a page worker
+/// lives as long as its window, and a film as long as it plays. The starter is the one place a time
+/// is stated, so each profile's own job object is read from inside it.
+#[test]
+fn no_profile_s_worker_is_held_to_a_processor_time() {
+    for profile in [
+        Profile::Decoder,
+        Profile::Interpreter,
+        Profile::Script,
+        Profile::Media,
+    ] {
+        let ended = pdf_sandbox::lockdown::run_under(
+            profile,
+            &this_binary(),
+            &[
+                OsStr::new("windows_probe"),
+                OsStr::new("--exact"),
+                OsStr::new("--nocapture"),
+                OsStr::new("--test-threads=1"),
+                OsStr::new(&format!("{PROBE}no-processor-time")),
+            ],
+        )
+        .expect("the probe runs");
+        assert_eq!(ended, ALLOWED, "{profile:?}");
+    }
+}
+
 /// A program started beside a worker holds none of the worker's pipes (ADR 9740): each worker's
 /// output ends when the worker does, however many programs that outlive it another thread is
 /// starting. One that held an end would keep [`run_under`]'s read waiting until it closed.
@@ -318,6 +345,8 @@ fn windows_probe() {
             .arg("--list")
             .output()
             .is_ok_and(|listed| listed.status.success())
+    } else if probe == "no-processor-time" {
+        windows_sandbox::job_processor_time() == Ok(None)
     } else if probe == "commit" {
         // A quarter more than the ceiling, committed by the allocator in one reservation.
         let past = usize::try_from(CEILING + CEILING / 4).unwrap_or(usize::MAX);

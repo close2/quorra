@@ -215,10 +215,16 @@ impl Devmode {
 
 /// `wingdi.h`'s `DEVMODEW` without a driver's part, in bytes.
 const FIXED_BYTES: usize = 220;
+/// Where `dmDeviceName` starts and ends (32 UTF-16 code units).
+const DEVICE_NAME_AT: usize = 0;
+const DEVICE_NAME_END: usize = 64;
 /// Where `dmSize` is in it: after `dmDeviceName`'s 32 characters and two version numbers.
 const SIZE_AT: usize = 68;
 /// Where `dmDriverExtra` is, beside it.
 const DRIVER_EXTRA_AT: usize = 70;
+/// Where `dmFormName` starts and ends (32 UTF-16 code units).
+const FORM_NAME_AT: usize = 102;
+const FORM_NAME_END: usize = 166;
 
 /// Why a buffer is not a whole `DEVMODE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -226,6 +232,9 @@ pub enum NotWhole {
     /// It ends inside the fixed structure.
     #[error("the DEVMODE is {0} bytes, shorter than a DEVMODEW's 220")]
     Short(usize),
+    /// `dmSize` itself is shorter than a `DEVMODEW`'s fixed 220 bytes.
+    #[error("the DEVMODE states dmSize {0}, shorter than a DEVMODEW's 220")]
+    Header(usize),
     /// `dmSize` and `dmDriverExtra` together are not the bytes there are.
     #[error("the DEVMODE states {stated} bytes, and {held} were given")]
     Stated {
@@ -234,10 +243,39 @@ pub enum NotWhole {
         /// The buffer's length.
         held: usize,
     },
+    /// A fixed UTF-16 name array holds no NUL terminator.
+    #[error("the DEVMODE's {0} is not NUL-terminated")]
+    Unterminated(&'static str),
 }
 
-/// Whether `bytes` are one whole `DEVMODEW`: the fixed structure, and `dmSize` and `dmDriverExtra`
-/// summing to exactly the length given.
+/// The two fixed UTF-16 name arrays, each with its member's name.
+const NAMES: [(std::ops::Range<usize>, &str); 2] = [
+    (DEVICE_NAME_AT..DEVICE_NAME_END, "dmDeviceName"),
+    (FORM_NAME_AT..FORM_NAME_END, "dmFormName"),
+];
+
+/// Ends in place a name that fills its whole array, by its last character; every other byte stays.
+///
+/// For the dialog's own answer and nothing a worker sent. A queue on a server often has a name past
+/// 31 characters, and a driver that fills the array with it has answered a choice the person made:
+/// [`whole`] would refuse the print for the name's 32nd character, which nothing here reads.
+pub fn end_names(bytes: &mut [u8]) {
+    for (range, _) in NAMES {
+        let Some(name) = bytes.get_mut(range) else {
+            continue;
+        };
+        let (units, _) = name.as_chunks_mut::<2>();
+        if !units.contains(&[0, 0])
+            && let Some(last) = units.last_mut()
+        {
+            *last = [0, 0];
+        }
+    }
+}
+
+/// Whether `bytes` are one whole `DEVMODEW`: the fixed structure with `dmSize >= 220`,
+/// NUL-terminated `dmDeviceName` and `dmFormName` arrays, and `dmSize + dmDriverExtra` summing to
+/// exactly the length given.
 ///
 /// `CreateDCW` and `ResetDCW` take a `DEVMODE` by its address alone, and `wingdi.h`'s page promises
 /// a driver "a DEVMODEW buffer that is no smaller than (dmSize + dmDriverExtra) bytes"
@@ -247,7 +285,7 @@ pub enum NotWhole {
 ///
 /// # Errors
 ///
-/// [`NotWhole`], saying which of the two fails.
+/// [`NotWhole`], saying which check failed.
 pub fn whole(bytes: &[u8]) -> Result<(), NotWhole> {
     let word = |at: usize| {
         bytes
@@ -261,15 +299,25 @@ pub fn whole(bytes: &[u8]) -> Result<(), NotWhole> {
     if bytes.len() < FIXED_BYTES {
         return Err(NotWhole::Short(bytes.len()));
     }
+    if size < FIXED_BYTES {
+        return Err(NotWhole::Header(size));
+    }
     let stated = size.saturating_add(extra);
-    if stated == bytes.len() {
-        Ok(())
-    } else {
-        Err(NotWhole::Stated {
+    if stated != bytes.len() {
+        return Err(NotWhole::Stated {
             stated,
             held: bytes.len(),
-        })
+        });
     }
+    for (range, field) in NAMES {
+        let terminated = bytes
+            .get(range)
+            .is_some_and(|slice| slice.as_chunks::<2>().0.contains(&[0, 0]));
+        if !terminated {
+            return Err(NotWhole::Unterminated(field));
+        }
+    }
+    Ok(())
 }
 
 /// `dmPaperSize`'s number as a [`PaperSize`].
@@ -427,6 +475,40 @@ mod tests {
         }
         assert_eq!(whole(&stating(156, 156, 0)), Err(NotWhole::Short(156)));
         assert_eq!(whole(&[]), Err(NotWhole::Short(0)));
+        assert_eq!(whole(&stating(220, 156, 64)), Err(NotWhole::Header(156)));
+
+        let mut bad_device = stating(220, 220, 0);
+        bad_device[DEVICE_NAME_AT..DEVICE_NAME_END].fill(b'A');
+        assert_eq!(
+            whole(&bad_device),
+            Err(NotWhole::Unterminated("dmDeviceName"))
+        );
+
+        let mut bad_form = stating(220, 220, 0);
+        bad_form[FORM_NAME_AT..FORM_NAME_END].fill(b'F');
+        assert_eq!(whole(&bad_form), Err(NotWhole::Unterminated("dmFormName")));
+    }
+
+    /// The dialog's answer with a name of 32 characters is ended by its last one and is then whole,
+    /// with every other byte as the driver wrote it; an ended one is not touched.
+    #[test]
+    fn a_name_that_fills_its_array_is_ended_and_nothing_else_moves() {
+        let mut filled = vec![7_u8; 300];
+        filled[SIZE_AT..DRIVER_EXTRA_AT].copy_from_slice(&220_u16.to_le_bytes());
+        filled[DRIVER_EXTRA_AT..72].copy_from_slice(&80_u16.to_le_bytes());
+        assert!(whole(&filled).is_err());
+        let mut ended = filled.clone();
+        end_names(&mut ended);
+        assert_eq!(whole(&ended), Ok(()));
+        let moved: Vec<usize> = (0..filled.len())
+            .filter(|&at| filled[at] != ended[at])
+            .collect();
+        assert_eq!(moved, [62, 63, 164, 165]);
+        let again = ended.clone();
+        end_names(&mut ended);
+        assert_eq!(ended, again);
+        // Too short to hold them: `whole` says so, and nothing is written.
+        end_names(&mut [1_u8; 10]);
     }
 
     #[test]

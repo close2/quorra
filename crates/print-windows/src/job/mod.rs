@@ -46,6 +46,7 @@ pub use print_job::capabilities::InputBin;
 pub use print_job::sheet::{PagesPerSheet, Scaling};
 pub use print_job::ticket::Tray;
 
+use crate::confined::{Asked, Queued, Turn};
 use crate::system::{PrintSystem, ThisProcess};
 use crate::{Duplex, Paper, Spooled};
 
@@ -314,8 +315,9 @@ pub struct PrintJob {
     stop: Option<Stop>,
     spooled: Option<Spooled>,
     /// What the job asks of Windows' print system: this process's own, or a confined worker's
-    /// broker (ADR 5077).
-    system: Box<dyn PrintSystem>,
+    /// broker (ADR 5077). Guarded by a mutex so `&self` queries such as [`Self::trays`] consult
+    /// the job's configured print system rather than bypassing it.
+    system: std::sync::Mutex<Box<dyn PrintSystem>>,
     /// Where the job is held in a confined worker and driven a step at a time (ADR 5254): the
     /// worker, and what it sent back that this process's job would otherwise hold itself.
     carried: Option<carried::Carried>,
@@ -364,7 +366,7 @@ impl PrintJob {
             stage: Stage::Opened,
             stop: None,
             spooled: None,
-            system,
+            system: std::sync::Mutex::new(system),
             carried: None,
         };
         match steps::open(bytes, password) {
@@ -404,12 +406,12 @@ impl PrintJob {
             stage: Stage::Opened,
             stop: None,
             spooled: None,
-            system: Box::new(ThisProcess),
+            system: std::sync::Mutex::new(Box::new(ThisProcess)),
             carried: None,
         };
         let worker = match worker {
             Some(worker) => Ok(worker.to_path_buf()),
-            None => crate::confined::stepped::beside_this_program(crate::confined::WORKER_PROGRAM),
+            None => crate::confined::stepped::beside_this_module(crate::confined::WORKER_PROGRAM),
         };
         let started = worker.and_then(|worker| {
             crate::confined::stepped::Stepped::start(
@@ -449,12 +451,34 @@ impl PrintJob {
     }
 
     /// `step` taken by the job's worker, where it has one; `None` where the job is this process's.
-    /// A worker that does not answer is a stop, and the job has no worker after it.
+    /// A worker that does not answer is a stop, and the job has no worker after it — but a job the
+    /// queue already holds is said to be there, so that nobody prints it again (ADR 10613).
     fn stepped(&mut self, step: carried::Step) -> Option<Result<carried::Outcome, Stop>> {
         let carried = self.carried.as_mut()?;
+        let turn = match step {
+            carried::Step::State => Turn::State,
+            carried::Step::Choose => Turn::Choose,
+            carried::Step::Prepare => Turn::Prepare,
+            carried::Step::Answer(yes) => Turn::Answer(yes),
+            carried::Step::Deliver => Turn::Deliver,
+            carried::Step::Run => Turn::Run,
+        };
+        let asked = Asked {
+            printer: self.settings.printer.clone(),
+            to_queue: self.settings.output == Output::Queue,
+            person: self.settings.interactive,
+            max_spool: self.settings.max_spool().get(),
+            wait: self.settings.wait,
+        };
+        let mut system = self
+            .system
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let answered = carried::step_to(step, &self.settings)
             .map_err(crate::confined::ConfinedError::from)
-            .and_then(|header| carried.worker.step(&header, self.system.as_mut()));
+            .and_then(|header| carried.worker.step(&header, turn, asked, system.as_mut()));
+        drop(system);
+        let queued = carried.worker.queued().cloned();
         let outcome = answered.and_then(|frame| {
             carried::take_state(self, step, &frame.header["state"], frame.payload)
                 .map_err(crate::confined::ConfinedError::from)
@@ -463,11 +487,44 @@ impl PrintJob {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.carried = None;
-                Err(self.stopped(Stop {
-                    status: Status::Unopened,
-                    why: format!("the confined worker that held the job did not answer: {error}"),
-                }))
+                let why = format!("the confined worker that held the job did not answer: {error}");
+                match queued {
+                    Some(queued) => self.sent_unreported(step, &queued, &why),
+                    None => Err(self.stopped(Stop {
+                        status: Status::Unopened,
+                        why,
+                    })),
+                }
             }
+        })
+    }
+
+    /// The job as the queue holds it, its worker gone before it reported `step`: delivered, with
+    /// what is not known said, or stopped where the queue itself said it failed or still waits.
+    fn sent_unreported(
+        &mut self,
+        step: carried::Step,
+        queued: &Queued,
+        why: &str,
+    ) -> Result<carried::Outcome, Stop> {
+        if self.spooled.is_some() {
+            // Reported when it was sent. No step follows a delivered job, here as in the process.
+            return Err(self.out_of_order(&format!("the job is in the queue already, and {why}")));
+        }
+        self.record.printer = Some(queued.printer.clone());
+        self.record.lines.extend(queued.lines(why));
+        self.spooled = Some(queued.spooled.clone());
+        if let Some(stop) = queued.stop() {
+            return Err(self.stopped(stop));
+        }
+        self.stage = Stage::Delivered;
+        self.record.status = self.record.status.max(queued.status());
+        Ok(match step {
+            carried::Step::Deliver => {
+                carried::Outcome::Delivered(Delivered::Spooled(queued.spooled.clone()))
+            }
+            // Only these two steps send anything (`confined::policy`'s table).
+            _ => carried::Outcome::Ran(self.record.status),
         })
     }
 
@@ -540,10 +597,11 @@ impl PrintJob {
     /// A [`Stop`] with [`Status::Unsent`] where the queue is not found or its capabilities cannot
     /// be read, every system but Windows among them.
     pub fn trays(&self) -> Result<Vec<InputBin>, Stop> {
-        // Read from this process's own print system: a job is asked for its trays by the process
-        // that holds the queues — the executable, a C caller, a confined worker's broker — and a
-        // worker, which takes a silent job's settings from its broker, never lists them.
-        steps::trays(&self.settings, &mut ThisProcess)
+        let mut system = self
+            .system
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        steps::trays(&self.settings, system.as_mut())
     }
 
     /// The resolution fallback regions are drawn at; the printer's, held to 150–600, where `None`
@@ -679,7 +737,7 @@ impl PrintJob {
     /// The print system the job asks — the queues, the dialog, the question and the spooler:
     /// this process's own by default, or a confined worker's broker (ADR 5077).
     pub fn set_system(&mut self, system: Box<dyn PrintSystem>) {
-        self.system = system;
+        self.system = std::sync::Mutex::new(system);
     }
 
     /// The system's print dialog, opened on the named or the default printer and offered the
@@ -710,12 +768,14 @@ impl PrintJob {
         let Some(document) = &self.document else {
             return Err(self.out_of_order("the document is not open"));
         };
-        match steps::choose(
-            &self.settings,
-            document,
-            self.system.as_mut(),
-            &mut self.record,
-        ) {
+        let chosen = {
+            let mut system = self
+                .system
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            steps::choose(&self.settings, document, system.as_mut(), &mut self.record)
+        };
+        match chosen {
             Ok(plan) => {
                 self.plan = Some(plan);
                 self.stage = Stage::Chosen;
@@ -747,13 +807,20 @@ impl PrintJob {
             return Err(self.out_of_order("the document is not open"));
         };
         let plan = self.plan.take();
-        match steps::prepare(
-            &self.settings,
-            document,
-            plan,
-            self.system.as_mut(),
-            &mut self.record,
-        ) {
+        let prepared = {
+            let mut system = self
+                .system
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            steps::prepare(
+                &self.settings,
+                document,
+                plan,
+                system.as_mut(),
+                &mut self.record,
+            )
+        };
+        match prepared {
             Ok((ready, None)) => {
                 self.ready = Some(ready);
                 self.stage = Stage::Ready;
@@ -805,13 +872,20 @@ impl PrintJob {
             self.stage = Stage::Delivered;
             return Ok(Delivered::Package);
         }
-        match steps::deliver(
-            &self.name,
-            &self.settings,
-            ready,
-            self.system.as_mut(),
-            &mut self.record,
-        ) {
+        let delivered = {
+            let mut system = self
+                .system
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            steps::deliver(
+                &self.name,
+                &self.settings,
+                ready,
+                system.as_mut(),
+                &mut self.record,
+            )
+        };
+        match delivered {
             Ok(spooled) => {
                 self.spooled = Some(spooled.clone());
                 self.stage = Stage::Delivered;
@@ -838,10 +912,15 @@ impl PrintJob {
         if self.stage == Stage::Asking
             && let Some(question) = &self.question
         {
-            let asked = self
-                .system
-                .ask("quorra-print", question.headline(), &question.detail())
-                .map_err(|error| error.to_string());
+            let asked = {
+                let mut system = self
+                    .system
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                system
+                    .ask("quorra-print", question.headline(), &question.detail())
+                    .map_err(|error| error.to_string())
+            };
             drop(self.concluded(asked));
         }
         if self.stage == Stage::Ready {

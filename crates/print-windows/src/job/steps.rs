@@ -12,12 +12,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
 use pdf_model::restriction::Operation;
-use pdf_render::Rasterizer as _;
 use pdf_render::{BackendError, TargetSpec};
 use print_job::capabilities::{self, InputBin};
 use print_job::job::{Decision, Level, Loss, Mode};
 use print_job::ticket::Tray;
-use render_cpu::CpuRasterizer;
 use viewer_core::{
     Answer, Command, DocumentId, Event, PrintPage, Printing, Query, Rendered, RestrictionLevel,
     RestrictionPolicy, RestrictionScope, Secret, Sheet, Viewer,
@@ -184,6 +182,8 @@ pub(super) fn choose(
     system: &mut dyn PrintSystem,
     record: &mut Record,
 ) -> Result<Plan, Stop> {
+    // Before the dialog opens, so that nobody chooses a printer for a job that cannot be one.
+    not_contradictory(settings)?;
     let Some(destination) = destination(settings, system, record)? else {
         return Err(stop(
             Status::Usage,
@@ -235,6 +235,34 @@ fn not_contradictory(settings: &Settings) -> Result<(), Stop> {
     Ok(())
 }
 
+/// Selects the document pages to print from `plan`, falling back to every page when a document's
+/// `/PrintPageRange` names none of its pages while keeping `Status::Usage` for caller ranges.
+fn select_plan_pages(
+    plan: &mut Plan,
+    page_count: usize,
+    record: &mut Record,
+) -> Result<Vec<usize>, Stop> {
+    let selected = selected_pages(plan.ranges.value.as_deref(), page_count);
+    if !selected.is_empty() {
+        return Ok(selected);
+    }
+    if plan.ranges.from == Source::Document && page_count > 0 {
+        record.say(format!(
+            "the document's /PrintPageRange names no page of its {page_count}, so every page is \
+             printed"
+        ));
+        plan.ranges = Chosen {
+            value: None,
+            from: Source::Queue,
+        };
+        return Ok((0..page_count).collect());
+    }
+    Err(stop(
+        Status::Usage,
+        format!("no page of the document's {page_count} is in the range asked for"),
+    ))
+}
+
 /// Everything before the package leaves this tree: the queue and what it states where the dialog
 /// has not chosen, the pages, the package written and checked, and the job's one decision on its
 /// losses — with the question it puts, where it puts one.
@@ -251,17 +279,11 @@ pub(super) fn prepare(
         page_count,
     } = document;
     not_contradictory(settings)?;
-    let plan = match plan {
+    let mut plan = match plan {
         Some(plan) => plan,
         None => silent(settings, &preferences, system, record)?,
     };
-    let selected = selected_pages(plan.ranges.value.as_deref(), page_count);
-    if selected.is_empty() {
-        return Err(stop(
-            Status::Usage,
-            format!("no page of the document's {page_count} is in the range asked for"),
-        ));
-    }
+    let selected = select_plan_pages(&mut plan, page_count, record)?;
     say_plan(&plan, (selected.len(), page_count), settings.raster, record);
     let mode = if plan.devmode.is_some() || settings.interactive {
         Mode::Dialog
@@ -297,7 +319,14 @@ pub(super) fn prepare(
         .collect::<Result<Vec<_>, Stop>>()?;
     let (arranged, orientation) =
         arrangement(settings, &plan, &preferences, scaling_held, &sizes, record)?;
-    let pages = drawn(&mut viewer, &selected, &arranged.media, plan.dpi.0)?;
+    let pages = drawn(
+        &mut viewer,
+        &selected,
+        &sizes,
+        &arranged.media,
+        plan.dpi.0,
+        system,
+    )?;
     for page in &pages {
         for report in &page.reports {
             record.say(format!("page {}: {report}", page.page.saturating_add(1)));
@@ -424,17 +453,27 @@ fn arrangement(
 fn drawn(
     viewer: &mut Viewer,
     selected: &[usize],
+    sizes: &[(f32, f32)],
     media: &[arrange::PageMedia],
     dpi: f32,
+    system: &mut dyn PrintSystem,
 ) -> Result<Vec<Box<PrintPage>>, Stop> {
     let mut current = start_sheet(dpi);
     let mut pages: Vec<Box<PrintPage>> = Vec::new();
-    for (&index, placed) in selected.iter().zip(media) {
+    for ((&index, &(width, height)), placed) in selected.iter().zip(sizes).zip(media) {
         let sheet = Sheet {
             media: placed.media,
             scale: pixels_per_unit(dpi) * placed.page_scale,
             page_scale: placed.page_scale,
         };
+        // A confined worker's budget of processor time grows by the page it is about to read.
+        let megapixels = f64::from(width * sheet.scale) * f64::from(height * sheet.scale) / 1e6;
+        system.page_begun(megapixels).map_err(|error| {
+            stop(
+                Status::Unsent,
+                format!("page {} was not begun: {error}", index.saturating_add(1)),
+            )
+        })?;
         if sheet != current {
             let events: Vec<Event> = viewer
                 .handle(Command::Print(Printing::Paper(sheet)))
@@ -1104,13 +1143,7 @@ fn ask_the_dialog(
         }
     };
     record.say(format!("printer: {} (the dialog)", choice.printer));
-    // The queue read before the dialog says whether its driver takes XPS; a queue the reader
-    // chose in the dialog instead was not read, and is taken to keep the package.
-    let v3 = destination
-        .queue
-        .as_ref()
-        .filter(|_| destination.printer == choice.printer)
-        .and_then(v3_dpi);
+    let v3 = chosen_v3_dpi(destination, &choice, system, record);
     record.say(queue_line("the dialog's DEVMODE", choice.fields, None));
     let stated = choice.fields.settings();
     Ok(Plan {
@@ -1148,6 +1181,46 @@ fn ask_the_dialog(
         devmode: Some(choice.devmode),
         v3_dpi: v3,
     })
+}
+
+/// Whether the queue chosen in the dialog is a v3 GDI driver, and the resolution it renders at:
+/// the dialog's own `DEVMODE` resolution when valid, else the queue's default, else `DPI`.
+fn chosen_v3_dpi(
+    destination: &Destination,
+    choice: &crate::dialog::Choice,
+    system: &mut dyn PrintSystem,
+    record: &mut Record,
+) -> Option<f32> {
+    let chosen_queue = if destination.printer == choice.printer {
+        destination.queue.clone()
+    } else {
+        match system.queue_defaults(&choice.printer) {
+            Ok(queue) => {
+                record.say(queue_line(
+                    "the chosen queue's DEVMODE",
+                    queue.devmode,
+                    queue.xps_driver,
+                ));
+                Some(queue)
+            }
+            Err(error) => {
+                record.say(format!("the chosen queue's DEVMODE was not read: {error}"));
+                None
+            }
+        }
+    };
+    chosen_queue
+        .as_ref()
+        .filter(|queue| queue.xps_driver == Some(false))
+        .map(|queue| {
+            choice
+                .fields
+                .resolution()
+                .and_then(|(x, y)| u16::try_from(x.max(y)).ok())
+                .map(f32::from)
+                .or_else(|| v3_dpi(queue))
+                .unwrap_or(DPI)
+        })
 }
 
 /// Where `queue`'s driver is known not to take XPS — a v3 GDI driver, whose queue converts the
@@ -1396,14 +1469,15 @@ fn v3_past_budget(
     budget: u64,
     record: &mut Record,
 ) -> Result<Option<u64>, Stop> {
-    let read =
-        print_job::xps::read(package, &print_job::xps::Limits::default()).map_err(|error| {
+    let read = print_job::xps::read_pages(package, &print_job::xps::Limits::default()).map_err(
+        |error| {
             stop(
                 Status::Refused,
                 format!("the package written does not read back: {error}"),
             )
-        })?;
-    let prediction = print_job::xgc::predict(&read, dpi);
+        },
+    )?;
+    let prediction = print_job::xgc::predict_pages(&read, dpi);
     let size = u64::try_from(package.len()).unwrap_or(u64::MAX);
     let predicted = size.saturating_add(prediction.bytes);
     let parts: Vec<String> = prediction
@@ -1871,23 +1945,37 @@ pub(super) fn deliver(
         }),
     }
     .map_err(|error| stop(Status::Unsent, format!("not spooled: {error}")))?;
-    record.say(format!(
-        "spooled: {} pages as {:?} to {printer}{}",
-        spooled.pages,
-        spooled.target,
-        spooled
-            .job
-            .map_or_else(String::new, |job| format!(", job {job}"))
-    ));
-    match &spooled.waited {
-        None => Ok(spooled),
-        Some(Ended::Printed(how)) => {
-            record.say(format!("printed: {how}"));
-            Ok(spooled)
-        }
-        Some(Ended::Failed(how)) => Err(stop(Status::Unsent, format!("not printed: {how}"))),
-        Some(Ended::StillQueued(how)) => {
-            Err(stop(Status::StillQueued, format!("not yet printed: {how}")))
+    record.say(spooled.sentence(printer));
+    if let Some(stop) = spooled.stop() {
+        return Err(stop);
+    }
+    if let Some(Ended::Printed(how)) = &spooled.waited {
+        record.say(format!("printed: {how}"));
+    }
+    Ok(spooled)
+}
+
+impl Spooled {
+    /// The report's line for a job the queue `printer` took: said by the job that sent it, and by a
+    /// broker whose worker did not live to say it.
+    pub(crate) fn sentence(&self, printer: &str) -> String {
+        format!(
+            "spooled: {} pages as {:?} to {printer}{}",
+            self.pages,
+            self.target,
+            self.job
+                .map_or_else(String::new, |job| format!(", job {job}"))
+        )
+    }
+
+    /// The stop a followed job's end is, where it did not print within the wait.
+    pub(crate) fn stop(&self) -> Option<Stop> {
+        match &self.waited {
+            None | Some(Ended::Printed(_)) => None,
+            Some(Ended::Failed(how)) => Some(stop(Status::Unsent, format!("not printed: {how}"))),
+            Some(Ended::StillQueued(how)) => {
+                Some(stop(Status::StillQueued, format!("not yet printed: {how}")))
+            }
         }
     }
 }
@@ -2083,21 +2171,17 @@ fn restriction_level(level: Level) -> RestrictionLevel {
     }
 }
 
-/// Answers whatever renders the events asked for, so that the viewer holds a frame.
+/// Answers each render request as presented without rasterizing a screen frame, since print
+/// interpretation reads pages via `Query::PrintPage`.
 fn settle(viewer: &mut Viewer, events: Vec<Event>) {
     for event in events {
         let Event::NeedsRender(request) = event else {
             continue;
         };
-        // A page the processor cannot draw leaves the viewer without that frame, which the print
-        // interpretation does not need: it is asked for by `Query::PrintPage`, not drawn here.
-        let Ok(raster) = CpuRasterizer::new().rasterize(&request.list, request.target) else {
-            continue;
-        };
         let more: Vec<Event> = viewer
             .handle(Command::RenderReady {
                 token: request.token,
-                rendered: Rendered::Raster(raster),
+                rendered: Rendered::Presented,
             })
             .collect();
         settle(viewer, more);
@@ -2609,5 +2693,165 @@ mod tests {
         let pages = selected_pages(Some(&ranges), 10_000);
         assert_eq!(pages, (0..10_000).collect::<Vec<usize>>());
         assert!(pages.capacity() <= 20_000, "{}", pages.capacity());
+    }
+
+    #[test]
+    fn print_page_range_outside_document_falls_back_to_all_pages_unless_caller_asked() {
+        use std::fmt::Write as _;
+
+        let mut pdf = String::from("%PDF-2.0\n");
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences << /PrintPageRange [5 6] >> >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        ];
+        let mut offsets = Vec::new();
+        for (index, body) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            let _ = writeln!(pdf, "{} 0 obj\n{body}\nendobj", index + 1);
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 4\n0000000000 65535 f \n");
+        for offset in offsets {
+            let _ = writeln!(pdf, "{offset:010} 00000 n ");
+        }
+        let _ = write!(
+            pdf,
+            "trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        );
+
+        let settings = Settings {
+            output: Output::Package,
+            ..Settings::default()
+        };
+        let opened = open(pdf.as_bytes().to_vec(), None).expect("opens");
+        let mut record = Record::new();
+        let (ready, _) = prepare(
+            &settings,
+            opened,
+            None,
+            &mut crate::system::ThisProcess,
+            &mut record,
+        )
+        .expect("out-of-bounds /PrintPageRange falls back to all pages");
+        assert_ne!(ready.package, [] as [u8; 0]);
+        assert!(
+            record
+                .lines
+                .iter()
+                .any(|line| line.contains("/PrintPageRange names no page")),
+            "{:?}",
+            record.lines
+        );
+
+        let explicit = Settings {
+            output: Output::Package,
+            pages: Some(vec![(5, 6)]),
+            ..Settings::default()
+        };
+        let opened = open(pdf.into_bytes(), None).expect("opens");
+        let mut record = Record::new();
+        let refused = prepare(
+            &explicit,
+            opened,
+            None,
+            &mut crate::system::ThisProcess,
+            &mut record,
+        )
+        .expect_err("explicit --pages outside document is still a usage error");
+        assert_eq!(refused.status, Status::Usage);
+    }
+
+    #[test]
+    fn switching_to_a_v3_queue_in_the_dialog_uses_its_driver_and_dialog_dpi() {
+        struct Switching;
+        impl PrintSystem for Switching {
+            fn printers(&mut self) -> Result<Vec<String>, crate::Error> {
+                Ok(vec!["V4".to_owned(), "V3".to_owned()])
+            }
+            fn default_printer(&mut self) -> Result<Option<String>, crate::Error> {
+                Ok(Some("V4".to_owned()))
+            }
+            fn queue_defaults(
+                &mut self,
+                printer: &str,
+            ) -> Result<crate::QueueDefaults, crate::Error> {
+                let is_v3 = printer == "V3";
+                Ok(crate::QueueDefaults {
+                    devmode: Devmode {
+                        fields: crate::devmode::DM_PRINTQUALITY,
+                        print_quality: 300,
+                        ..Devmode::default()
+                    },
+                    resolutions: vec![(300, 300), (600, 600)],
+                    xps_driver: Some(!is_v3),
+                })
+            }
+            fn input_bins(&mut self, _printer: &str) -> Result<Vec<InputBin>, crate::Error> {
+                Ok(Vec::new())
+            }
+            fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, crate::Error> {
+                Ok(false)
+            }
+            fn device_papers(
+                &mut self,
+                _printer: &str,
+                _ticket: JobTicket<'_>,
+                _papers: &[Option<crate::SheetPaper>],
+            ) -> Result<Vec<crate::DevicePaper>, crate::Error> {
+                Ok(Vec::new())
+            }
+            fn choose(
+                &mut self,
+                _request: &crate::dialog::Request,
+            ) -> Result<DialogAnswer, crate::Error> {
+                Ok(DialogAnswer::Print(crate::dialog::Choice {
+                    printer: "V3".to_owned(),
+                    devmode: vec![0_u8; 220],
+                    fields: Devmode {
+                        fields: crate::devmode::DM_PRINTQUALITY,
+                        print_quality: 600,
+                        ..Devmode::default()
+                    },
+                    ranges: None,
+                    resolutions: vec![(600, 600)],
+                }))
+            }
+            fn ask(
+                &mut self,
+                _title: &str,
+                _question: &str,
+                _detail: &str,
+            ) -> Result<bool, crate::Error> {
+                Ok(true)
+            }
+            fn spool(&mut self, _job: &crate::Job<'_>) -> Result<Spooled, crate::Error> {
+                Err(crate::Error::NotWindows)
+            }
+            fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, crate::Error> {
+                Err(crate::Error::NotWindows)
+            }
+        }
+        let destination = Destination {
+            printer: "V4".to_owned(),
+            queue: Some(crate::QueueDefaults {
+                devmode: Devmode::default(),
+                resolutions: Vec::new(),
+                xps_driver: Some(true),
+            }),
+        };
+        let mut record = Record::new();
+        let plan = ask_the_dialog(
+            &Settings::default(),
+            &pdf_model::viewer_preferences::ViewerPreferences::default(),
+            1,
+            &destination,
+            None,
+            &mut Switching,
+            &mut record,
+        )
+        .expect("dialog succeeds");
+        assert_eq!(plan.printer.as_deref(), Some("V3"));
+        assert_eq!(plan.v3_dpi, Some(600.0));
     }
 }
