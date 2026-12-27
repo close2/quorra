@@ -2173,3 +2173,141 @@ fn a_trailer_of_rings_and_long_chains_is_answered() {
         }
     }
 }
+
+/// `bytes`, an encrypted fixture, whose encryption dictionary states the string at each of `keys`
+/// by a reference: to object 10, 11 and so on.
+fn with_strings_by_reference(bytes: &[u8], keys: &[&str]) -> Vec<u8> {
+    let start = bytes
+        .windows(8)
+        .position(|window| window == b"\n7 0 obj")
+        .expect("object 7 is the encryption dictionary");
+    let dictionary = String::from_utf8_lossy(&bytes[start..]).into_owned();
+    let (_, dictionary) = dictionary.split_once("obj\n").expect("its body");
+    let (dictionary, _) = dictionary.split_once("\nendobj").expect("its end");
+    let mut dictionary = dictionary.to_owned();
+    let mut objects = Vec::new();
+    for (number, key) in (10..).zip(keys) {
+        let name = format!("/{key} <");
+        let at = dictionary.find(&name).expect("the entry is there") + name.len() - 1;
+        let end = at + dictionary[at..].find('>').expect("a hex string") + 1;
+        objects.push((number, dictionary.as_bytes()[at..end].to_vec()));
+        dictionary.replace_range(at..end, &format!("{number} 0 R"));
+    }
+    objects.push((7, dictionary.into_bytes()));
+    let id = hex_string(&ID0);
+    updated_by_hand(
+        bytes,
+        &objects,
+        &format!("/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID [{id} {id}]"),
+    )
+}
+
+/// §7.6.2 encrypts no "strings in an Encrypt dictionary", and has them "be direct objects". A file
+/// that states one through a reference made its key of that string as it is written, so a whole copy
+/// that keeps the file's encryption states the same one: both passwords open it.
+#[test]
+fn a_copy_of_a_file_whose_key_strings_are_objects_of_their_own_opens() {
+    let aes = aesv2_filters("StdCF", "StdCF");
+    let of_4 = older_document(REVISION_4, 4, &aes, (Method::Aes128, Method::Aes128)).bytes;
+    let of_6 = revision_6_document(USER, OWNER, -3904);
+    for (revision, bytes, keys) in [
+        (4, &of_4, &["O"][..]),
+        (4, &of_4, &["O", "U"]),
+        (6, &of_6, &["U"]),
+        (6, &of_6, &["O", "U", "OE", "UE", "Perms"]),
+    ] {
+        let stated = with_strings_by_reference(bytes, keys);
+        let copy = copied(&stated).expect("the copy is made");
+        for password in [USER, OWNER] {
+            let opened = open(&copy, password)
+                .unwrap_or_else(|error| panic!("revision {revision} {keys:?} {password}: {error}"));
+            assert_eq!(title(&opened), TITLE);
+            assert_eq!(page_content(&opened), CONTENT);
+            assert!(opened.unbound_permissions().is_none(), "{keys:?}");
+        }
+    }
+}
+
+/// The key is made of such a string, so an update that would write another over it is refused: no
+/// reader could open what it left.
+#[test]
+fn an_update_over_a_string_the_key_is_made_of_is_refused() {
+    let bytes = with_strings_by_reference(&revision_6_document(USER, OWNER, -3904), &["U"]);
+    let document = open(&bytes, USER).expect("it opens");
+    let write = |value: Object| {
+        pdf_syntax::write::incremental_update(
+            &document,
+            &std::collections::BTreeMap::from([(ObjectId::new(10, 0), value)]),
+        )
+    };
+    assert!(write(Object::String(b"typed"[..].into())).is_err());
+    let same = write(document.get(ObjectId::new(10, 0))).expect("the same string");
+    assert_eq!(title(&open(&same, USER).expect("it opens")), TITLE);
+}
+
+/// §7.6.2 exempts "[t]he values for the ID entry in the trailer", and a stream or a dictionary that a
+/// damaged or hostile `/ID` names is none. At revision 6 the key needs no identifier (Algorithm 2.A),
+/// so the file opens, and the object is decrypted and written as any other is.
+#[test]
+fn what_a_wrong_identifier_names_is_enciphered_as_any_object_is() {
+    let whole = revision_6_document(USER, OWNER, -3904);
+    let secret = b"what the person typed";
+    for entry in ["4 0 R", "[4 0 R 4 0 R]", "8 0 R"] {
+        let bytes = updated_by_hand(
+            &whole,
+            &[(8, b"4 0 R".to_vec())],
+            &format!("/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID {entry}"),
+        );
+        let document = open(&bytes, USER).expect("it opens");
+        assert_eq!(page_content(&document), CONTENT, "/ID {entry}");
+        let mut field = pdf_syntax::Dictionary::new();
+        field.insert(
+            pdf_syntax::Name::new(&b"V"[..]),
+            Object::String(secret[..].into()),
+        );
+        let written = std::collections::BTreeMap::from([(
+            ObjectId::new(4, 0),
+            Object::Dictionary(field.clone()),
+        )]);
+        let saved = pdf_syntax::write::incremental_update(&document, &written).expect("it saves");
+        assert!(
+            !saved.windows(secret.len()).any(|window| window == secret),
+            "/ID {entry}: the value is in the file as it was typed"
+        );
+        let again = open(&saved, USER).expect("it opens again");
+        assert_eq!(
+            again.get(ObjectId::new(4, 0)),
+            Object::Dictionary(field),
+            "/ID {entry}"
+        );
+    }
+}
+
+/// An identifier that is an object of its own and becomes another value in an update is that value to
+/// whoever reads the update, whose trailer states the identifier itself.
+#[test]
+fn an_object_that_was_the_identifier_is_enciphered_when_it_is_written_again() {
+    let id = hex_string(&ID0);
+    let bytes = updated_by_hand(
+        &revision_6_document(USER, OWNER, -3904),
+        &[
+            (8, format!("[{id} 9 0 R]").into_bytes()),
+            (9, id.clone().into_bytes()),
+        ],
+        "/Root 1 0 R /Info 6 0 R /Encrypt 7 0 R /ID 8 0 R",
+    );
+    let document = open(&bytes, USER).expect("it opens");
+    let secret = b"what the person typed";
+    let value = Object::String(secret[..].into());
+    let written = [8, 9].map(|number| (ObjectId::new(number, 0), value.clone()));
+    let saved =
+        pdf_syntax::write::incremental_update(&document, &written.into()).expect("it saves");
+    assert!(!saved.windows(secret.len()).any(|window| window == secret));
+    let again = open(&saved, USER).expect("it opens again");
+    assert_eq!(again.get(ObjectId::new(8, 0)), value);
+    assert_eq!(again.get(ObjectId::new(9, 0)), value);
+    assert_eq!(
+        pdf_syntax::serialize::permanent_identifier(&again).as_deref(),
+        Some(&ID0[..])
+    );
+}

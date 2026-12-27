@@ -514,8 +514,11 @@ impl ViewState {
                 (&resource.locales, &resource.config),
                 &changes,
             );
-            if let Some(text) = kept.text {
-                update.state_datasets(document, &resource, text.into_bytes());
+            if let Some(text) = kept.text
+                && let Err(why) = update.state_datasets(document, &resource, text.into_bytes())
+            {
+                changes.retain(|(name, _)| kept.unkept.iter().all(|(named, _)| named != name));
+                unkept.extend(changes.into_iter().map(|(name, _)| (name, why.to_owned())));
             }
             unkept.extend(kept.unkept);
         }
@@ -2142,50 +2145,47 @@ impl<'a> Update<'a> {
     /// array names no `datasets` packet, in a new stream the array then names (ADR 10535).
     ///
     /// The array is written back where it stands: under its own number, inside the interactive form
-    /// dictionary, or inside the catalog that holds that dictionary directly.
+    /// dictionary, or inside the catalog that holds that dictionary directly. A form that has no
+    /// place for it is left as it is, and no stream is written that nothing names.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing was written, as the rest of a sentence after "because".
     fn state_datasets(
         &mut self,
         document: &Document,
         resource: &crate::xfa::Resource,
         text: Vec<u8>,
-    ) {
-        use crate::xfa::DatasetsStated;
-        match resource.datasets_stated {
-            DatasetsStated::Packet | DatasetsStated::NotInTheStream => {
-                let id = resource.datasets_stream;
-                let stream = replaced_stream(document, id, text);
-                self.put(id, stream);
+    ) -> Result<(), &'static str> {
+        use crate::xfa::{DatasetsStated, with_datasets_packet};
+        if resource.datasets_stated != DatasetsStated::NoPacket {
+            let id = resource.datasets_stream;
+            let stream = replaced_stream(document, id, text);
+            self.put(id, stream);
+            return Ok(());
+        }
+        let root = document
+            .trailer()
+            .get("Root")
+            .and_then(Object::as_reference)
+            .ok_or("the document's catalog is no object of its own, so no update can change it")?;
+        let gone = "the document's interactive form dictionary does not read";
+        let mut catalog = self.current(root).ok_or(gone)?;
+        let (held_at, form) = self.held(catalog.get("AcroForm"));
+        let mut form = form.ok_or(gone)?;
+        let id = self.allocate();
+        match form.get("XFA").cloned() {
+            Some(Object::Reference(array)) => {
+                let Object::Array(packets) = self.current_object(array) else {
+                    return Err(gone);
+                };
+                self.put(array, with_datasets_packet(document, &packets, id)?);
             }
-            DatasetsStated::NoPacket => {
-                let id = self.allocate();
-                self.put(id, plain_stream(Dictionary::new(), text));
-                let with_packet =
-                    |packets: &[Object]| crate::xfa::with_datasets_packet(packets, id);
-                let Some(root) = document
-                    .trailer()
-                    .get("Root")
-                    .and_then(Object::as_reference)
-                else {
-                    return;
-                };
-                let Some(mut catalog) = self.current(root) else {
-                    return;
-                };
-                let (held_at, Some(mut form)) = self.held(catalog.get("AcroForm")) else {
-                    return;
-                };
-                match form.get("XFA").cloned() {
-                    Some(Object::Reference(array)) => {
-                        if let Object::Array(packets) = self.current_object(array) {
-                            self.put(array, with_packet(&packets));
-                        }
-                        return;
-                    }
-                    Some(Object::Array(packets)) => {
-                        form.insert(Name::new(&b"XFA"[..]), with_packet(&packets));
-                    }
-                    _ => return,
-                }
+            Some(Object::Array(packets)) => {
+                form.insert(
+                    Name::new(&b"XFA"[..]),
+                    with_datasets_packet(document, &packets, id)?,
+                );
                 if let Some(held_at) = held_at {
                     self.put(held_at, Object::Dictionary(form));
                 } else {
@@ -2193,7 +2193,10 @@ impl<'a> Update<'a> {
                     self.put(root, Object::Dictionary(catalog));
                 }
             }
+            _ => return Err(gone),
         }
+        self.put(id, plain_stream(Dictionary::new(), text));
+        Ok(())
     }
 
     /// Records the value a reference to `id` now leads to, replacing anything already recorded for

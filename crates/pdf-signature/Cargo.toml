@@ -38,7 +38,7 @@ bp384.workspace = true
 # too: one implementation of each, and the `crypto-bigint` seam they share with `pkcs1.rs`.
 pdf-pki.workspace = true
 # §12.8.1's `/ByteRange` is a range of the file's bytes and Table 255 is a dictionary, so the
-# object reader is what this crate is built over. Together with `pdf-pki` it is the only internal dependency, and
+# object reader is what this crate is built over. It, `pdf-pki` and `xfa-form` are the internal dependencies, and
 # `pdf-model` is deliberately not among them: a signature is read from the object graph, never
 # from the page tree (ADR 1020).
 pdf-syntax.workspace = true
@@ -65,6 +65,9 @@ thiserror.workspace = true
 # ETSI TS 119 172-2's XML signature policies, read by `policy_rules/ts_119_172_2.rs` with the
 # tokenizer XMP, XFDF and XFA are read with; see the workspace manifest and ADR 0186.
 xmlparser.workspace = true
+# §K.2's data of a form filled in after it was certified, which the comparison of two revisions
+# makes again from the signed template. It names no PDF type and stands below `pdf-model` (ADR 10602).
+xfa-form.workspace = true
 
 [dev-dependencies]
 # `examples/signature_algorithm_census.rs` reads every corpus document; the walk is

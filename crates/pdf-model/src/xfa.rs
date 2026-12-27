@@ -317,16 +317,35 @@ fn with_its_data(
 
 /// The array §K.2 states a resource's packets in, with a `datasets` packet in stream `id`.
 ///
-/// "Each packet represents a complete XML element, with the exception of the first and last packet,
-/// which specify begin and end tags for the xdp:xdp element", so it goes before the end tag, which
-/// the clause's EXAMPLE 1 names `/xdp:xdp`, and at the end of an array that states none.
-pub(crate) fn with_datasets_packet(packets: &[Object], id: ObjectId) -> Object {
+/// > Each packet represents a complete XML element, with the exception of the first and last
+/// > packet, which specify begin and end tags for the xdp:xdp element
+///
+/// so the new element goes before the last packet, whatever that packet is called: the clause
+/// makes it the end tag by its position, and its EXAMPLE 1 alone names it `/xdp:xdp`. An array
+/// whose first and last packets are not those two tags is not the array the sentence describes, and
+/// no place in it is known to be inside the element, so it gets none (ADR 10535).
+///
+/// # Errors
+///
+/// Why the array has no place for the packet, as the rest of a sentence after "because".
+pub(crate) fn with_datasets_packet(
+    document: &Document,
+    packets: &[Object],
+    id: ObjectId,
+) -> Result<Object, &'static str> {
+    if packets.as_chunks::<2>().0.iter().any(
+        |[name, _]| matches!(name, Object::String(name) if pdf_syntax::text_string(name) == "datasets"),
+    ) {
+        return Err("the XFA resource's array names a datasets packet that is no stream");
+    }
+    if !enclosed(document, packets) {
+        return Err(
+            "the first and last packets of the XFA resource's array are not the begin and end \
+             tags of its xdp:xdp element, so no place in it is known to be inside that element",
+        );
+    }
     let mut packets = packets.to_vec();
-    let end_tag = match packets.as_slice() {
-        [.., Object::String(name), _] if pdf_syntax::text_string(name).starts_with(['/', '<']) => 2,
-        _ => 0,
-    };
-    let at = packets.len().saturating_sub(end_tag);
+    let at = packets.len().saturating_sub(2);
     packets.splice(
         at..at,
         [
@@ -334,7 +353,31 @@ pub(crate) fn with_datasets_packet(packets: &[Object], id: ObjectId) -> Object {
             Object::Reference(id),
         ],
     );
-    Object::Array(packets.into())
+    Ok(Object::Array(packets.into()))
+}
+
+/// Whether the first and last packets of `packets` "specify begin and end tags for the xdp:xdp
+/// element" (§K.2), read from their texts: an element put between the two is a child of that
+/// root. Their names say nothing about it.
+fn enclosed(document: &Document, packets: &[Object]) -> bool {
+    let (pairs, odd) = packets.as_chunks::<2>();
+    let [
+        [Object::String(_), Object::Reference(first)],
+        ..,
+        [Object::String(_), Object::Reference(last)],
+    ] = pairs
+    else {
+        return false;
+    };
+    let text = |id: ObjectId| {
+        let object = document.value_of(id);
+        // not a repair: a tag that does not decode is no tag, and the caller says what is owed.
+        decoded_within_bound(document, object.as_stream()?, MAX_PACKET_BYTES, "XDP").ok()
+    };
+    let (Some(first), Some(last)) = (text(*first), text(*last)) else {
+        return false;
+    };
+    odd.is_empty() && xfa_form::encloses(&first, &last)
 }
 
 /// What XFA 3.3's validations before a print found (page 1340's `prePrint`; ADR 7182).
@@ -601,8 +644,8 @@ fn noted(document: &Document, id: ObjectId, locales: LocaleSet) -> LocaleSet {
 /// The whole resource as one XDP document (§K.2: "\[t]he format of an XFA resource is described in
 /// the XML Data Package (XDP) Specification"): the stream of the first form, or the packets of the
 /// second in the array's order, whose first and last "specify begin and end tags for the xdp:xdp
-/// element", so that their texts together are the document. An array whose first packet is not
-/// that begin tag still names the packets the resource is made of, and they are read inside the
+/// element", so that their texts together are the document. An array whose first packet is neither
+/// that begin tag ([`enclosed`]) nor named as it still names the packets the resource is made of, and they are read inside the
 /// root page 1041 of XFA 3.3 names, declared as its page 1035 asks — a reading of a file §K.2's
 /// sentence does not describe, so that its form is still submitted whole. `None` where the form
 /// dictionary states no resource. The whole is held to [`MAX_PACKET_BYTES`].
@@ -611,7 +654,8 @@ fn resource_text(document: &Document) -> Option<Result<(String, xml::Tree), Pack
         Entry::Stream(id) => return Some(packet(document, id, "XDP")),
         Entry::Packets(packets) => packets,
     };
-    let rooted = matches!(packets.first(), Some(Object::String(name)) if pdf_syntax::text_string(name) == "xdp:xdp");
+    let rooted = matches!(packets.first(), Some(Object::String(name)) if pdf_syntax::text_string(name) == "xdp:xdp")
+        || enclosed(document, &packets);
     let mut whole = Vec::new();
     if !rooted {
         whole.extend_from_slice(b"<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">");

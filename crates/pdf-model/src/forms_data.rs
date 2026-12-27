@@ -1034,7 +1034,9 @@ impl FormsData {
             source: source
                 .as_ref()
                 .and_then(crate::file_spec::FileSpec::display_name),
-            identifier: identifier(document, &fdf),
+            identifier: fdf
+                .get("ID")
+                .and_then(|entry| pdf_syntax::serialize::stated_identifier(document, entry)),
             fields,
             // Table 246 types `/Status` a PDFDocEncoded string, §7.9.2.3, so a leading
             // 254 255 is two characters of that encoding and selects no Unicode form.
@@ -1456,20 +1458,6 @@ fn push_once(owed: &mut Vec<&'static str>, why: &'static str) {
     if !owed.contains(&why) {
         owed.push(why);
     }
-}
-
-/// Table 246's `/ID`, "an array of two byte strings".
-///
-/// `None` unless the array has both elements as strings: a one-element or malformed `/ID`
-/// identifies nothing, and half an identifier compared against a whole one would answer.
-fn identifier(document: &Document, fdf: &Dictionary) -> Option<[Vec<u8>; 2]> {
-    let stated = document.get_key(fdf, "ID");
-    let array = stated.as_array()?;
-    let [first, second] = array else { return None };
-    Some([
-        document.resolve(first).as_string()?.to_vec(),
-        document.resolve(second).as_string()?.to_vec(),
-    ])
 }
 
 /// What one carried entry is allowed to cost, in references followed and in stream bytes.
@@ -3260,6 +3248,25 @@ mod tests {
             Some([vec![1, 2], vec![3, 4]]),
             "two byte strings, §14.4's permanent identifier first"
         );
+    }
+
+    /// Table 246's `/ID` is read as every other file identifier is: the two strings it opens with,
+    /// each through its reference, and an array of one string identifies nothing (ADR 10531).
+    #[test]
+    fn an_identifier_is_the_two_strings_its_array_opens_with() {
+        let read = |stated: &str| {
+            let document = fdf(&format!(
+                "1 0 obj\n<< /FDF << /ID {stated} >> >>\nendobj\n2 0 obj\n(b)\nendobj"
+            ));
+            FormsData::read(&document)
+                .expect("an FDF catalog")
+                .identifier
+        };
+        let both = Some([b"a".to_vec(), b"b".to_vec()]);
+        assert_eq!(read("[(a) (b)]"), both);
+        assert_eq!(read("[(a) (b) (c)]"), both);
+        assert_eq!(read("[(a) 2 0 R]"), both);
+        assert_eq!(read("[(a)]"), None);
     }
 
     /// A `/Kids` cycle is a file a reader must survive, and Table 249's permission for an

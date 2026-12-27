@@ -45,9 +45,9 @@ pub use cache::DecodedStreamCache;
 use cache::DecodedStreams;
 pub use decoding::{MAX_FILTER_STAGES, MalformedChain};
 pub(crate) use decoding::{chain_of, stated_stages};
-use encryption::EmbeddedFileStreams;
 pub use encryption::StreamRole;
 pub(crate) use encryption::is_signature_dictionary;
+use encryption::{EmbeddedFileStreams, InTheClear};
 use objects::Readings;
 pub use objects::place_of;
 pub use repair::FoundAt;
@@ -266,9 +266,10 @@ pub struct Document {
     /// > The absence of this entry from the trailer dictionary means that a PDF processor
     /// > shall consider the document to be not encrypted.
     encryption: Option<Encryption>,
-    /// The numbers of the objects the trailer reaches the two values through that §7.6.2 exempts
-    /// from encryption: the encryption dictionary, and an `/ID` stated by reference.
-    in_the_clear: BTreeSet<u32>,
+    /// The objects that hold the values §7.6.2 exempts from encryption, and which each holds: the
+    /// encryption dictionary with those of its strings that are objects of their own, and an `/ID`
+    /// stated by reference.
+    in_the_clear: BTreeMap<u32, InTheClear>,
     /// Whether the file key hashed a first file identifier the trailer does not state: the
     /// standard handler at revision 2, 3 or 4 (§7.6.4.3.2 Algorithm 2 step (e)) over a trailer
     /// with no `/ID`. An update cannot keep that key and state Table 15's `/ID`
@@ -542,7 +543,7 @@ impl Document {
             refused_decodes: RwLock::new(RefusedDecodes::under(limits)),
             recovered_compressed: CompressedRecovery::default(),
             encryption: None,
-            in_the_clear: BTreeSet::new(),
+            in_the_clear: BTreeMap::new(),
             key_hashed_no_identifier: false,
             opened_by_entry: None,
             embedded_files: EmbeddedFileStreams::default(),

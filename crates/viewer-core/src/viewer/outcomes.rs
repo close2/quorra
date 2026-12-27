@@ -138,6 +138,12 @@ impl Viewer {
         bytes: &[u8],
         events: &mut Vec<Event>,
     ) {
+        // Whatever becomes of the answer, the request it answers is held no longer.
+        if answers == crate::Answered::Submission
+            && let Some(open) = self.documents.get_mut(&document)
+        {
+            open.submitted.ended();
+        }
         // A signed revision's view is read-only (ADR 3992): §12.7.8's values from a server would
         // be values nobody signed shown under the signature's name, so they are refused out loud
         // as a typed value is (ADR 8183).
@@ -438,6 +444,8 @@ impl Viewer {
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
+        // Before the events, which may submit again.
+        open.submitted.ended();
         if open.view.activate_form_after_submit(&open.document, None) {
             open.stale();
         }

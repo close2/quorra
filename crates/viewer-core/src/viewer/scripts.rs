@@ -491,6 +491,7 @@ impl Viewer {
                     &open.document,
                     &mut open.view,
                     submit,
+                    &mut open.submitted,
                     &mut outcome,
                 );
             }
@@ -552,6 +553,7 @@ impl Viewer {
                             &open.document,
                             &mut open.view,
                             &action,
+                            &mut open.submitted,
                             &mut outcome,
                         );
                     }

@@ -55,4 +55,4 @@ pub mod rich_text;
 pub mod template;
 pub mod xml;
 
-pub use packet::{MAX_PACKET_BYTES, PacketError};
+pub use packet::{MAX_PACKET_BYTES, PacketError, encloses};
