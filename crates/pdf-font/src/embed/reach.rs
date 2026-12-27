@@ -490,6 +490,82 @@ impl<'a> Reached<'a> {
     }
 }
 
+/// How many bytes the operand that begins with a byte takes, that byte among them; 0 where the
+/// byte is an operator (Adobe Technical Note #5177, section 3.2, Table 1).
+static OPERAND_BYTES: [u8; 256] = {
+    let mut bytes = [0; 256];
+    let mut b0 = 0;
+    while b0 < bytes.len() {
+        bytes[b0] = match b0 {
+            28 => 3,
+            32..=246 => 1,
+            247..=254 => 2,
+            255 => 5,
+            _ => 0,
+        };
+        b0 += 1;
+    }
+    bytes
+};
+
+/// Whether one loop over `code`'s bytes is enough to say that the walk finds no [`Defect`] in it.
+///
+/// Most glyphs of an embedded subset call nothing and use no escaped operator, and such a
+/// charstring needs no operand's value: what [`type2_operands_missing`] is asked is how many
+/// operands are held, and a mask's length follows from how many the stem hints took. So this
+/// counts where [`Reached::walk`] keeps a stack. `false` says nothing about the glyph: the walk is
+/// then asked, for a call, an escape, a reserved operator, and an operator without its operands,
+/// which the walk names.
+///
+/// `true` is the walk's own answer because the count here is the depth of the walk's stack at
+/// every operator both reach, and the walk only ever stops sooner: at its operation budget, past
+/// [`EVALUATOR_STACK`] operands, or inside an operand the bytes end in, after which there is no
+/// operator to ask about.
+///
+/// Every glyph drawn is asked, so this is on the path to page one: over the 130 glyphs of a
+/// first page's four fonts the walk executed 369 thousand instructions, and this executes 126
+/// thousand (ADR 10578). [`OPERAND_BYTES`] is a fifth of what is left: in a program of this loop
+/// alone, matching each byte's range instead took 126 thousand where the table takes 101. What it
+/// costs a reader is a second loop that knows Type 2's tokens; the tests below hold the two to one
+/// answer.
+pub(crate) fn plainly_sound(code: &[u8]) -> bool {
+    // None of the three passes a few times the length of `code`, so none can wrap: the plain
+    // addition is what keeps an operand to a handful of instructions.
+    let mut at = 0usize;
+    let mut held = 0usize;
+    let mut stems = 0usize;
+    while let Some(&b0) = code.get(at) {
+        let operand = OPERAND_BYTES[usize::from(b0)];
+        if operand > 0 {
+            held = held.wrapping_add(1);
+            at = at.wrapping_add(usize::from(operand));
+            continue;
+        }
+        at = at.wrapping_add(1);
+        match b0 {
+            // hstem, vstem, hstemhm, vstemhm.
+            1 | 3 | 18 | 23 => stems = stems.wrapping_add(held / 2),
+            // hintmask, cntrmask: an implied vstem, then a bit for each stem.
+            19 | 20 => {
+                stems = stems.wrapping_add(held / 2);
+                at = at.wrapping_add(stems.div_ceil(8));
+            }
+            // The path construction operators.
+            4..=8 | 21 | 22 | 24..=27 | 30 | 31 => {
+                if type2_operands_missing(u16::from(b0), held).is_some() {
+                    return false;
+                }
+            }
+            // endchar and return end the walk, whatever follows them.
+            14 => return type2_operands_missing(14, held).is_none(),
+            11 => return true,
+            _ => return false,
+        }
+        held = 0;
+    }
+    true
+}
+
 /// The operand whose first byte `b0` is, read from `code` where its further bytes begin at `at`
 /// (Adobe Technical Note #5177, section 3.2), with where the next token begins; `None` where `b0`
 /// is an operator.
@@ -526,7 +602,8 @@ fn operand(code: &[u8], at: usize, b0: u8) -> Result<Option<(f64, usize)>, Walk>
 
 #[cfg(test)]
 mod tests {
-    use super::{CHARSTRING_OPERATIONS, EVALUATOR_STACK, Reached, Walk};
+    use super::{CHARSTRING_OPERATIONS, EVALUATOR_STACK, Reached, Walk, plainly_sound};
+    use crate::upstream_defect::Defect;
 
     /// Ten global subroutines, each calling the next `k` times by its biased number.
     fn fan_out(k: usize) -> Vec<Vec<u8>> {
@@ -602,5 +679,162 @@ mod tests {
         let reached = |charstring: &[u8]| Reached::new(&none, &none).walk(charstring);
         assert_eq!(reached(&charstring(100_000)), Walk::Unfollowable);
         assert_eq!(reached(&charstring(EVALUATOR_STACK - 1)), Walk::Followed);
+    }
+
+    /// What the walk finds in `charstring`, over a program with one global subroutine that ends
+    /// the glyph and one local one that draws a line.
+    fn walked(charstring: &[u8]) -> Option<Defect> {
+        let global: Vec<&[u8]> = vec![&[14]];
+        let local: Vec<&[u8]> = vec![&[149, 5, 11]];
+        let mut reached = Reached::for_defects(&global, &local);
+        reached.walk(charstring);
+        reached.defect
+    }
+
+    /// A xorshift generator from a fixed seed, so that a failure is the same on every machine.
+    struct Numbers(u64);
+
+    impl Numbers {
+        fn below(&mut self, end: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            let end = u64::try_from(end).expect("small");
+            usize::try_from(self.0.checked_rem(end).expect("a range of one or more"))
+                .expect("small")
+        }
+
+        fn byte(&mut self) -> u8 {
+            u8::try_from(self.below(256)).expect("below 256")
+        }
+    }
+
+    /// Up to thirty operators of Technical Note #5177 that the one loop knows, each after up to
+    /// fourteen operands in any of section 3.2's encodings, so that sound and missing operands
+    /// both occur; a mask is followed by the bytes its stems ask for.
+    fn whole_tokens(numbers: &mut Numbers) -> Vec<u8> {
+        const OPERATORS: [u8; 20] = [
+            1, 3, 18, 23, 19, 20, 4, 5, 6, 7, 8, 21, 22, 24, 25, 26, 27, 30, 31, 14,
+        ];
+        let mut charstring = Vec::new();
+        let mut stems = 0usize;
+        for _ in 0..=numbers.below(30) {
+            let operands = numbers.below(15);
+            for _ in 0..operands {
+                match numbers.below(6) {
+                    0 => charstring.extend([28, numbers.byte(), numbers.byte()]),
+                    1 => charstring.extend([
+                        255,
+                        numbers.byte(),
+                        numbers.byte(),
+                        numbers.byte(),
+                        numbers.byte(),
+                    ]),
+                    2 => charstring
+                        .extend([247u8.saturating_add(numbers.byte() % 8), numbers.byte()]),
+                    _ => charstring.push(32u8.saturating_add(numbers.byte() % 215)),
+                }
+            }
+            let operator = OPERATORS[numbers.below(OPERATORS.len())];
+            charstring.push(operator);
+            if matches!(operator, 1 | 3 | 18 | 23 | 19 | 20) {
+                stems = stems.saturating_add(operands / 2);
+            }
+            if matches!(operator, 19 | 20) {
+                charstring.extend((0..stems.div_ceil(8)).map(|_| numbers.byte()));
+            }
+        }
+        charstring
+    }
+
+    /// Over charstrings whose every token the one loop knows, it and the walk give one answer,
+    /// both ways round: nothing the loop knows is left to the walk without cause.
+    #[test]
+    fn one_loop_and_the_walk_agree_on_every_charstring_of_plain_tokens() {
+        let mut numbers = Numbers(0x3407);
+        let mut sound = 0usize;
+        for _ in 0..50_000 {
+            let charstring = whole_tokens(&mut numbers);
+            let defect = walked(&charstring);
+            assert_eq!(
+                plainly_sound(&charstring),
+                defect.is_none(),
+                "{defect:?} in {charstring:?}"
+            );
+            sound += usize::from(defect.is_none());
+        }
+        assert!((5_000..45_000).contains(&sound), "{sound} were sound");
+    }
+
+    /// Over the same charstrings with a byte lost, changed or added, and over bytes of no pattern —
+    /// where a mask, an escape, a call or a cut token may be anything — the loop never answers for
+    /// a glyph the walk refuses.
+    #[test]
+    fn one_loop_never_answers_for_a_glyph_the_walk_refuses() {
+        let mut numbers = Numbers(0x2345);
+        let mut answered = 0usize;
+        let mut refused = 0usize;
+        for round in 0..100_000 {
+            let mut charstring = if round % 4 == 0 {
+                (0..numbers.below(40)).map(|_| numbers.byte()).collect()
+            } else {
+                whole_tokens(&mut numbers)
+            };
+            if !charstring.is_empty() {
+                let at = numbers.below(charstring.len());
+                match round % 3 {
+                    0 => drop(charstring.remove(at)),
+                    1 => charstring[at] = numbers.byte(),
+                    _ => charstring.insert(at, numbers.byte() % 32),
+                }
+            }
+            let defect = walked(&charstring);
+            let plain = plainly_sound(&charstring);
+            assert!(
+                !plain || defect.is_none(),
+                "{defect:?} in {charstring:?}, answered for without a walk"
+            );
+            answered += usize::from(plain);
+            refused += usize::from(defect.is_some());
+        }
+        assert!(answered > 5_000 && refused > 5_000, "{answered}, {refused}");
+    }
+
+    /// The forms the loop has to leave to the walk, and the edges it answers for itself.
+    #[test]
+    fn one_loop_leaves_a_call_an_escape_and_a_missing_operand_to_the_walk() {
+        let left: [(&str, &[u8]); 6] = [
+            ("callsubr", &[139, 22, 32, 10, 14]),
+            ("callgsubr", &[139, 22, 32, 29, 14]),
+            ("flex", &[139, 22, 149, 12, 35, 14]),
+            ("reserved", &[139, 22, 2, 14]),
+            ("hmoveto of nothing", &[22, 14]),
+            ("endchar of two", &[139, 139, 14]),
+        ];
+        for (what, charstring) in left {
+            assert!(!plainly_sound(charstring), "{what}");
+        }
+        let answered: [(&str, &[u8]); 9] = [
+            ("nothing", &[]),
+            ("a short number cut", &[139, 22, 28, 0]),
+            ("a two-byte number cut", &[139, 22, 247]),
+            ("a fixed number cut", &[139, 22, 255, 0, 0, 0]),
+            ("a mask cut", &[139, 139, 1, 19]),
+            ("a mask of no stem", &[19, 139, 22, 14]),
+            // Nine stems take two bytes, here the bytes of an `hmoveto` with nothing under it.
+            (
+                "a mask of nine stems",
+                &[
+                    139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 139, 139,
+                    139, 139, 18, 19, 22, 22, 139, 22, 14,
+                ],
+            ),
+            ("bytes after endchar", &[14, 22]),
+            ("endchar's accented form", &[139, 139, 139, 139, 14]),
+        ];
+        for (what, charstring) in answered {
+            assert!(plainly_sound(charstring), "{what}");
+            assert_eq!(walked(charstring), None, "{what}");
+        }
     }
 }

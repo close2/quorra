@@ -236,7 +236,10 @@ name starts being answered from the machine in more than the one case above.
   that selects none and the Font DICT INDEX holds one, that one, since every index the format can
   state is then 0 (`selected_font_dict`, ADR 7806) — refuses the glyph by name where its charstring
   reaches a construction `read-fonts`' Type 2 evaluator draws wrong (ADR 4027, said in stage 3),
-  and otherwise runs the evaluator into a pen. A face this program substituted is not walked.
+  and otherwise runs the evaluator into a pen. Every glyph is asked: one loop over its bytes
+  answers for a plain one, and a walk that follows its calls for the rest
+  (`crates/pdf-font/src/embed/reach.rs::plainly_sound`, ADR 10578). A face this program substituted
+  is not asked.
 - **A Type 1 program** goes to `crates/pdf-font/src/type1.rs::draw`, over the program parsed once
   when the font loaded. Its `/FontMatrix` is read once, all six elements, by
   `crates/pdf-font/src/type1_matrix.rs`: `read-fonts` refuses a zero fourth element (a quarter
@@ -282,12 +285,13 @@ deep by Adobe's limit, so a few hundred bytes can ask for billions of operations
 counts every operand and operator a glyph's evaluation reads, inside its subroutines, and stops the
 glyph at a million (ADR 2572). This crate's own walks over charstrings spend the same number,
 `crates/pdf-font/src/cff.rs::CHARSTRING_OPERATIONS`: `calls_local_subr` (the repair's question)
-and `crates/pdf-font/src/embed/reach.rs::walk` (the subset writer's), each of which answers on its
-own safe side when the budget runs out — the repair counts the glyph as calling a local
-subroutine, the writer keeps every subroutine. A Type 1 program's charstrings reach the same evaluator
+and `crates/pdf-font/src/embed/reach.rs::walk` (the subset writer's, and the check above), each of
+which answers on its own safe side when the budget runs out — the repair counts the glyph as calling
+a local subroutine, the writer keeps every subroutine, the check leaves the glyph to the evaluator,
+which stops it at the same count. A Type 1 program's charstrings reach the same evaluator
 through `crates/pdf-font/src/type1.rs::draw`, and that file's tests hold the same pair as the CFF
 ones in `crates/pdf-font/src/cff_budget_tests.rs`: a fan-out past the budget is refused, a modest
-one is evaluated to its answer. No static pre-scan exists: it would be a second
+one is evaluated to its answer. Nothing measures a glyph's cost ahead of its evaluation: that would be a second
 charstring interpreter in a crate that reads them through `read-fonts` precisely to have one.
 `crates/pdf-font/src/cff_conformance.rs`, mounted from `cff.rs` as `cff::conformance`, is not on
 this path either: it is the PDF/A validator's reader of a bare CFF's layout against Technical Note
@@ -341,7 +345,7 @@ flowchart TD
 `crates/pdf-font/src/charstring_points.rs`, `crates/pdf-font/src/embed/reach.rs`,
 `crates/pdf-font/src/loading.rs`, `crates/pdf-font/src/metrics.rs`,
 `crates/pdf-font/src/substituted.rs`, `crates/pdf-font/src/cff_budget_tests.rs`, the `read-fonts`
-and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806, 7813, 7837 and 8800. Redraw it when a program kind gains an evaluator of this tree's
+and `skrifa` versions in `Cargo.toml`, and ADRs 0396, 0727, 2180, 2330, 2572, 3894, 7662, 7710, 7806, 7813, 7837, 8800 and 10578. Redraw it when a program kind gains an evaluator of this tree's
 own, when the budget stops being the evaluator's, or when a substitute stops being re-wound.
 
 ## Stage 3 — the outline is kept, and a refused glyph is said out loud (`pdf-font`, `pdf-model`)

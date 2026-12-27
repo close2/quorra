@@ -635,23 +635,29 @@ fn no_shipped_face_reaches_a_defect() {
             include_bytes!("../../../../data/standard-fonts/FoxitSymbol.pfb"),
         ),
     ];
+    let mut plainly = 0usize;
     for (name, data) in faces {
         let glyphs = skrifa::raw::ps::cff::CffFontRef::new_cff(data, 0, None)
             .expect("a shipped face is a CFF program")
             .num_glyphs();
         assert!(glyphs > 1, "{name} holds glyphs");
         for glyph in 0..u16::try_from(glyphs).expect("a CFF holds at most 65 535 glyphs") {
+            let (defect, plain) = crate::cff::walked_whole(data, glyph).unwrap_or_else(|| {
+                panic!("{name} glyph {glyph} is walked to its end, so the answer covers all of it")
+            });
             assert_eq!(
-                crate::cff::upstream_defect(data, glyph, None),
-                None,
+                defect, None,
                 "{name} glyph {glyph} reaches a defect: walk it at run time, or draw it otherwise"
             );
-            assert!(
-                crate::cff::walked_whole(data, glyph),
-                "{name} glyph {glyph} is walked to its end, so the answer covers all of it"
-            );
+            plainly += usize::from(plain);
         }
     }
+    // One loop over the bytes answered for some of these as the walk did (ADR 10578): were it to
+    // answer for none, the comparison above would be of nothing.
+    assert!(
+        plainly > 500,
+        "{plainly} glyphs were answered for without a walk"
+    );
 }
 
 #[test]

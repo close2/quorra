@@ -1,5 +1,7 @@
 # 10425 — How a damaged charstring, an accent and a flex are drawn
 
+> **Amended by ADR 10578**: every glyph is still checked, and one loop over its bytes answers for most of them without the walk.
+
 Status: accepted. Session 3376. Findings 2345-T09, T10 and T05. Extends ADR 4027 by a fifth construction. Adobe Type 1 Font Format
 chapters 6 and 8; Adobe Technical Notes #5015 section 6, #5176 Table 9 and #5177 section 4.1.
 
