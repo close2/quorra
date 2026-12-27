@@ -704,6 +704,7 @@ extern "C" {
 #define QUORRA_STRUCTURE_CUT_TABLE_ROWS 64u  /* a long table's later cells state no row or column */
 #define QUORRA_STRUCTURE_CUT_FIELD_TEXT 128u /* the page's fields: text past 1048576 bytes left out */
 #define QUORRA_STRUCTURE_CUT_CELL_HEADERS 256u /* table cells after 131072 headers name none */
+#define QUORRA_STRUCTURE_CUT_STATED_TEXT 512u /* descriptions, titles, languages past 8388608 bytes */
 
 /* Which order quorra_structure_drawn's text is in. NONE is a page its structure reaches, a page not
  * yet read, or one that drew no text; PAGE_CONTENT is §14.8.2.5.1's order of the content stream;

@@ -62,6 +62,23 @@ pub enum VfsError {
         /// The document, as the face names it.
         document: String,
     },
+    /// Another program holds the document's lock and kept it for as long as a write waits.
+    ///
+    /// The lock is what keeps two programs' updates from discarding each other
+    /// ([`crate::FileBacking`]), and any program that may read the file may hold it. The write that
+    /// needs it waits for [`crate::Config::lock_wait`] and is then refused, and nothing else of
+    /// the mount waits with it (ADR 10484).
+    #[error(
+        "{path}: another program holds the lock on the document and did not let it go within \
+         {} seconds, so nothing was written; write it again once that program is done",
+        waited.as_secs()
+    )]
+    Held {
+        /// Which path was being written.
+        path: String,
+        /// How long the write waited.
+        waited: std::time::Duration,
+    },
     /// An attribute the document carries that a commit's replacement could not be given (review
     /// 2395's F07): its group, an ACL or an extended attribute. Refused by name, and the
     /// document is untouched.
@@ -194,7 +211,9 @@ impl VfsError {
                 // `EIO` and not `EINVAL`, because the caller's *request* was well formed and it
                 // is the bytes that were not — which is what a `cp` of a truncated PDF into
                 // `pages/` is, and the one a `close(2)` should report.
+                WorkerError::Overran { .. } => Errno::TimedOut,
                 WorkerError::Refused(_)
+                | WorkerError::NotAsked
                 | WorkerError::Declined { .. }
                 | WorkerError::Mismatched { .. }
                 | WorkerError::Transport(_) => Errno::InputOutput,
@@ -209,6 +228,7 @@ impl VfsError {
             // finishing another write gives back.
             Self::TooLarge { .. } => Errno::TooBig,
             Self::InFlightFull { .. } => Errno::NoSpace,
+            Self::Held { .. } => Errno::Busy,
             Self::Unnameable { .. } => Errno::Invalid,
             // The name is filed, or the pages are in: either way the thing exists already.
             Self::AlreadyFiled { .. } | Self::InsertedAlready { .. } => Errno::Exists,

@@ -9,6 +9,7 @@ use super::Viewer;
 use super::page_fields::PageFields;
 #[cfg(doc)]
 use crate::Query;
+use crate::accessibility::StatedText;
 use crate::open::Open;
 use crate::page_index::PageIndex;
 use crate::query::PageStructure;
@@ -34,8 +35,10 @@ impl Viewer {
                 let fields = PageFields::of(open, &on_screen.object);
                 let (nodes, widgets, tagging, cut) = match self.structure(open, on_screen, &fields)
                 {
-                    Some((nodes, named, mut cut)) => {
-                        let widgets = self.unreached_annotations(open, on_screen, &fields, &named);
+                    Some((nodes, named, mut cut, stated)) => {
+                        let widgets =
+                            self.unreached_annotations(open, on_screen, &fields, &stated, &named);
+                        cut.stated_text |= stated.cut();
                         cut.options |= fields.options_cut();
                         cut.field_text |= fields.text_cut();
                         let tagging = if !structured {
@@ -50,16 +53,23 @@ impl Viewer {
                     // A page not yet interpreted has no elements to answer, and on a tagged page
                     // which widgets they reach is unknown until it has; an untagged page's
                     // widgets are reached by nothing whatever the interpreter says.
-                    None if !structured => (
-                        Vec::new(),
-                        self.unreached_annotations(open, on_screen, &fields, &BTreeSet::new()),
-                        crate::Tagging::Untagged,
-                        crate::StructureCut {
+                    None if !structured => {
+                        let stated = StatedText::new();
+                        let widgets = self.unreached_annotations(
+                            open,
+                            on_screen,
+                            &fields,
+                            &stated,
+                            &BTreeSet::new(),
+                        );
+                        let cut = crate::StructureCut {
                             options: fields.options_cut(),
                             field_text: fields.text_cut(),
+                            stated_text: stated.cut(),
                             ..crate::StructureCut::default()
-                        },
-                    ),
+                        };
+                        (Vec::new(), widgets, crate::Tagging::Untagged, cut)
+                    }
                     None => (
                         Vec::new(),
                         Vec::new(),
@@ -229,6 +239,7 @@ impl Viewer {
         open: &Open,
         on_screen: &crate::open::OnScreen,
         fields: &PageFields,
+        stated: &StatedText,
         named: &BTreeSet<ObjectId>,
     ) -> Vec<crate::AccessibilityNode> {
         let page = &on_screen.object;
@@ -247,7 +258,7 @@ impl Viewer {
         if left_out.is_empty() {
             return Vec::new();
         }
-        let referenced = referenced_objects(open, &on_screen.object);
+        let referenced = referenced_objects(open, &on_screen.object, stated);
         let links: BTreeMap<ObjectId, pdf_model::link::Link> =
             pdf_model::link::links(&open.document, &on_screen.object)
                 .into_iter()
@@ -285,7 +296,12 @@ impl Viewer {
                         };
                         self.annotation_node(open, on_screen.page, &referenced, &named, annotation)
                     })?;
-                Some(crate::AccessibilityNode { language, ..node })
+                // not a repair: a name that did not fit is empty, and the page says it was cut.
+                Some(crate::AccessibilityNode {
+                    language: language.and_then(|tag| stated.name(tag)),
+                    name: stated.words(node.name).unwrap_or_default(),
+                    ..node
+                })
             })
             .collect()
     }
@@ -413,11 +429,17 @@ impl Viewer {
         Vec<crate::AccessibilityNode>,
         BTreeSet<ObjectId>,
         crate::StructureCut,
+        StatedText,
     )> {
         let readback = on_screen.readback(open)?;
         // Table 355's `/Pg` names a page *object*, and what this crate holds is an index.
         let Some(page) = on_screen.object.id else {
-            return Some((Vec::new(), BTreeSet::new(), crate::StructureCut::default()));
+            return Some((
+                Vec::new(),
+                BTreeSet::new(),
+                crate::StructureCut::default(),
+                StatedText::new(),
+            ));
         };
         let index = on_screen.page;
         // The catalog's `/Lang` itself where the readback carries none: a page that drew no text
@@ -426,7 +448,8 @@ impl Viewer {
             .language
             .clone()
             .or_else(|| pdf_model::structure::document_language(&open.document));
-        let (gathered, cut) = crate::accessibility::nodes(&open.document, page, default.as_deref());
+        let (gathered, cut, stated) =
+            crate::accessibility::nodes(&open.document, page, default.as_deref());
         let mut indexed = PageIndex::of(readback);
         // An annotation a person deleted is withheld as one §8.11 hid is: the object reference
         // that named it is what a save takes out of its element (ADR 8165), and the element is
@@ -460,7 +483,7 @@ impl Viewer {
             .iter()
             .any(|(_, element)| !element.objects.is_empty())
         {
-            referenced_objects(open, &on_screen.object)
+            referenced_objects(open, &on_screen.object, &stated)
         } else {
             Referenced::default()
         };
@@ -471,6 +494,7 @@ impl Viewer {
             languages: &referenced.languages,
             fields,
             contents: &referenced.contents,
+            stated: &stated,
             glyphs: &|widget| open.view.field_glyphs(&open.document, widget),
         };
         // Where each element's children stand among its own content items, collected before the
@@ -500,7 +524,7 @@ impl Viewer {
                 )
             })
             .collect();
-        Some((nodes, named, cut))
+        Some((nodes, named, cut, stated))
     }
 }
 
@@ -568,17 +592,25 @@ fn appearance_streams(open: &Open, annotation: &pdf_syntax::Object, out: &mut BT
 /// Takes the page the arrangement is already holding rather than an index into the page tree:
 /// under a column this is asked once per page on the screen, and `Pages::get` is the walk ADR
 /// 0124 cached `OnScreen::object` to avoid.
-fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
+///
+/// The strings are read to a bound of their own, because they are copied once more into the nodes
+/// that state them, and `stated` is told where one did not fit.
+fn referenced_objects(open: &Open, shown: &pdf_model::Page, stated: &StatedText) -> Referenced {
     // The page as shown (ADR 8165): a moved annotation's element is placed where it now is.
     let places =
         pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, shown);
     let narrowed = narrowed_links(open, shown, &places);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
+    let read = StatedText::new();
+    let contents = annotation_contents(open, shown, &read);
+    if languages.truncated || read.cut() {
+        stated.was_cut();
+    }
     Referenced {
         places,
         narrowed,
-        languages,
-        contents: annotation_contents(open, shown),
+        languages: languages.items.into_iter().collect(),
+        contents,
     }
 }
 
@@ -589,7 +621,11 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page) -> Referenced {
 /// `crate::accessibility::finish`). Decoded as §7.9.2.2's text string, its language escapes taken
 /// out. An empty one says nothing and is left out, so an element whose annotation states one is
 /// not named by an empty string over its other names.
-fn annotation_contents(open: &Open, shown: &pdf_model::Page) -> BTreeMap<ObjectId, String> {
+fn annotation_contents(
+    open: &Open,
+    shown: &pdf_model::Page,
+    read: &StatedText,
+) -> BTreeMap<ObjectId, String> {
     let mut out = BTreeMap::new();
     let entry = pdf_model::page_annots(&open.document, &shown.dict);
     let added: BTreeMap<ObjectId, &pdf_syntax::Dictionary> = open
@@ -616,7 +652,9 @@ fn annotation_contents(open: &Open, shown: &pdf_model::Page) -> BTreeMap<ObjectI
             open.document
                 .text_string(&bytes, pdf_syntax::Site::WholeFile)
         };
-        if !text.trim().is_empty() {
+        if !text.trim().is_empty()
+            && let Some(text) = read.words(text)
+        {
             out.insert(object, text);
         }
     }

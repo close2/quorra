@@ -20,7 +20,7 @@ impl Vfs {
     /// [`VfsError::NoSuchPath`] for a path the layout does not name or the document does not
     /// have, [`VfsError::NotADirectory`] for a file, and the backing's or the worker's own.
     pub fn list(&self, path: &str) -> Result<Vec<DirEntry>, VfsError> {
-        self.listed(path, true)
+        Self::asked(|| self.listed(path, true))
     }
 
     /// What is in a directory, asked to resolve a name rather than shown to anybody: the entries
@@ -39,7 +39,7 @@ impl Vfs {
     ///
     /// As [`Vfs::list`].
     pub fn names(&self, path: &str) -> Result<Vec<DirEntry>, VfsError> {
-        self.listed(path, false)
+        Self::asked(|| self.listed(path, false))
     }
 
     /// [`Vfs::list`] and [`Vfs::names`], which differ in whether `pages/` is renumbered.
@@ -229,6 +229,11 @@ impl Vfs {
     ///
     /// As [`Vfs::open`], plus [`VfsError::NoSuchPath`].
     pub fn stat(&self, path: &str) -> Result<Attributes, VfsError> {
+        Self::asked(|| self.attributes_of(path))
+    }
+
+    /// [`Vfs::stat`], once.
+    fn attributes_of(&self, path: &str) -> Result<Attributes, VfsError> {
         // The document's file first, for the reason [`Vfs::open`] gives.
         match self.stat_in_document(path) {
             Err(VfsError::NoSuchPath(missing)) => self

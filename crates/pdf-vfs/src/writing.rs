@@ -3,11 +3,14 @@
 //!
 //! The transaction's state is [`crate::commit`]'s; what is here is each verb's path through the
 //! layout, and [`Vfs::flush`], which holds the mount's one lock across reading the generation,
-//! computing the update, replacing the file and building the next generation.
+//! computing the update, replacing the file and building the next generation. It lets go of it for
+//! one thing, another program's lock on the document, and then asks again what it had read
+//! (ADR 10484).
 
-use std::sync::Arc;
+use std::sync::{Arc, MutexGuard};
+use std::time::Instant;
 
-use crate::commit::{Abandoned, Committed, OwnKey, Pending, Staged, StagedId};
+use crate::commit::{Abandoned, Committed, Landed, OwnKey, Pending, Staged, StagedId};
 use crate::consent::Consenting;
 use crate::error::{Refused, VfsError};
 use crate::generation::CommitError;
@@ -51,6 +54,11 @@ impl Vfs {
     /// for an embedded file whose name §7.7.4's tree already holds, and the backing's or the
     /// worker's own.
     pub fn create(&self, path: &str) -> Result<StagedId, VfsError> {
+        Self::asked(|| self.created(path))
+    }
+
+    /// [`Vfs::create`], once.
+    fn created(&self, path: &str) -> Result<StagedId, VfsError> {
         let mut held = self.held();
         let current = self.current_in(&mut held)?;
         let canonical = canonical_path(path)?;
@@ -80,11 +88,16 @@ impl Vfs {
     ///
     /// As [`Vfs::create`].
     pub fn create_replacing(&self, path: &str) -> Result<StagedId, VfsError> {
+        Self::asked(|| self.created_replacing(path))
+    }
+
+    /// [`Vfs::create_replacing`], once.
+    fn created_replacing(&self, path: &str) -> Result<StagedId, VfsError> {
         let mut held = self.held();
         let current = self.current_in(&mut held)?;
         let Some((canonical, captures)) = Self::replacement(&held, &current, path)? else {
             drop(held);
-            return self.create(path);
+            return self.created(path);
         };
         Ok(Self::stage(
             &mut held,
@@ -108,6 +121,11 @@ impl Vfs {
     ///
     /// As [`Vfs::create_replacing`]: what it would refuse the write with is what this answers.
     pub fn overwrite_meaning(&self, path: &str) -> Result<Write, VfsError> {
+        Self::asked(|| self.meaning_over(path))
+    }
+
+    /// [`Vfs::overwrite_meaning`], once.
+    fn meaning_over(&self, path: &str) -> Result<Write, VfsError> {
         let mut held = self.held();
         let current = self.current_in(&mut held)?;
         if Self::replacement(&held, &current, path)?.is_some() {
@@ -178,6 +196,8 @@ impl Vfs {
                 touched: false,
                 committed: false,
                 filed: false,
+                landed: None,
+                revision: 0,
             },
         );
         StagedId(token)
@@ -231,6 +251,7 @@ impl Vfs {
             .ok_or(VfsError::NoSuchWrite(id.0))?
             .copy_from_slice(bytes);
         staged.committed = false;
+        staged.revision = staged.revision.saturating_add(1);
         serving.staged_bytes = in_flight;
         Ok(bytes.len())
     }
@@ -261,6 +282,7 @@ impl Vfs {
         staged.bytes.resize(to, 0);
         staged.touched = true;
         staged.committed = false;
+        staged.revision = staged.revision.saturating_add(1);
         serving.staged_bytes = in_flight;
         Ok(())
     }
@@ -308,6 +330,41 @@ impl Vfs {
     /// levels that do not proceed.
     pub fn flush(&self, id: StagedId) -> Result<Committed, VfsError> {
         let mut held = self.held();
+        let mut until = None;
+        loop {
+            let update = match Self::asked(|| self.prepared(&mut held, id))? {
+                Prepared::Nothing(committed) => return Ok(committed),
+                Prepared::Update(update) => update,
+            };
+            let landed;
+            (held, landed) = self.land(held, &update, &mut until);
+            match landed {
+                Landing::Done(committed) => {
+                    if let Some(staged) = held.staged.get_mut(&id.0) {
+                        // Bytes written while the commit waited for the document's lock are not in
+                        // what it wrote, and the close that follows them files them.
+                        staged.committed = staged.revision == update.revision;
+                        staged.filed = true;
+                        staged.landed = update.landed(&committed);
+                    }
+                    return Ok(committed);
+                }
+                // The document moved while the lock was waited for, and whose edit it was decides
+                // what this write now means. That is what `prepared` asks of any write, so it is
+                // asked again — and where another close of this handle committed it meanwhile, there
+                // is nothing left to do.
+                Landing::Moved { waited: true } => {}
+                Landing::Moved { waited: false } => {
+                    return Err(VfsError::Changed { path: update.path });
+                }
+                Landing::Failed(error) => return Err(error),
+            }
+        }
+    }
+
+    /// The update a `flush` of `id` is about to write, computed; or what it answers where there
+    /// is nothing to write.
+    fn prepared(&self, held: &mut Serving, id: StagedId) -> Result<Prepared, VfsError> {
         let (path, mut meaning, mut captures, generation, foreign_edits, touched, committed, filed) = {
             let staged = held.staged.get(&id.0).ok_or(VfsError::NoSuchWrite(id.0))?;
             (
@@ -321,7 +378,7 @@ impl Vfs {
                 staged.filed,
             )
         };
-        let current = self.current_in(&mut held)?;
+        let mut current = self.current_in(held)?;
         // Nothing to do, twice over. `committed` is the second `close(2)` of a file the kernel
         // opened twice; `!touched` is a handle opened for writing that nobody wrote to or
         // truncated, which [`Staged::touched`] says is not a write at all. Both mark the write
@@ -330,7 +387,7 @@ impl Vfs {
             if let Some(staged) = held.staged.get_mut(&id.0) {
                 staged.committed = true;
             }
-            return Ok(Committed {
+            return Ok(Prepared::Nothing(Committed {
                 path,
                 meaning,
                 from: current.generation,
@@ -338,7 +395,7 @@ impl Vfs {
                 pages: current.pages,
                 warnings: Vec::new(),
                 unserved: None,
-            });
+            }));
         }
         // A replacement filed once has put its pages where the page was, so filing again would
         // replace the first of them: the same double filing, for the same reason.
@@ -417,17 +474,23 @@ impl Vfs {
             steps.push(Query::Detach { ordinal });
         }
         steps.push(target.query(bytes, self.config.language.clone()));
-        let outcome = self.apply_update(&mut held, &current, &path, &steps);
+        let moves = target_moves(&steps);
+        let computed = self.computed(held, &mut current, &steps);
         let bytes = steps.pop().map_or_default(Target::bytes_of);
-        if let Some(staged) = held.staged.get_mut(&id.0) {
+        let revision = held.staged.get_mut(&id.0).map_or_default(|staged| {
             staged.bytes = bytes;
-        }
-        let outcome = outcome?;
-        if let Some(staged) = held.staged.get_mut(&id.0) {
-            staged.committed = true;
-            staged.filed = true;
-        }
-        Ok(Committed { meaning, ..outcome })
+            staged.revision
+        });
+        let (bytes, warnings) = computed?;
+        Ok(Prepared::Update(Update {
+            current,
+            path,
+            meaning,
+            moves,
+            bytes,
+            warnings,
+            revision,
+        }))
     }
 
     /// Drops a staged write.
@@ -443,7 +506,48 @@ impl Vfs {
             path: staged.path,
             size: u64::try_from(staged.bytes.len()).unwrap_or(u64::MAX),
             meaning: staged.meaning,
+            filed: staged.filed || staged.landed.is_some(),
         })
+    }
+
+    /// Lets go of a write's bytes and keeps its token, for a face whose file outlives its close:
+    /// what is written to the token after this replaces what the write filed.
+    ///
+    /// A kernel's file handle is gone with its last close. Windows' projection keeps the file, and
+    /// a program that opens it again and writes is writing the same file, whose first close is in
+    /// the document already. So the write stays in the mount, holding nothing, shown by no listing
+    /// and abandoned by no [`Vfs::release`], until it is written to again (ADR 10482):
+    ///
+    /// - an embedded file and the information dictionary are filed again, as after a duplicate's
+    ///   close (ADR 4136);
+    /// - a page is replaced where this write put it, bound to that position in the generation it
+    ///   left, so a document anybody has changed since is [`VfsError::Changed`];
+    /// - several pages stay refused as [`VfsError::InsertedAlready`]: no verb replaces a run of
+    ///   them;
+    /// - a write that was refused is written as if for the first time.
+    ///
+    /// # Errors
+    ///
+    /// [`VfsError::NoSuchWrite`].
+    pub fn rest(&self, id: StagedId) -> Result<(), VfsError> {
+        let mut held = self.held();
+        let serving = &mut *held;
+        let staged = serving
+            .staged
+            .get_mut(&id.0)
+            .ok_or(VfsError::NoSuchWrite(id.0))?;
+        serving.staged_bytes = serving.staged_bytes.saturating_sub(staged.bytes.len());
+        staged.bytes = Vec::new();
+        staged.touched = false;
+        staged.committed = true;
+        staged.revision = staged.revision.saturating_add(1);
+        if let Some(Landed { at, count: 1, to }) = staged.landed {
+            staged.meaning = Write::ReplacePage;
+            staged.captures.page = Some(at);
+            staged.generation = to;
+            staged.filed = false;
+        }
+        Ok(())
     }
 
     /// A handle onto a write in flight at this path, where there is one.
@@ -492,10 +596,26 @@ impl Vfs {
     /// and the worker's own.
     pub fn remove(&self, path: &str) -> Result<Committed, VfsError> {
         let mut held = self.held();
-        let current = self.current_in(&mut held)?;
+        // Asked again, where it must be, without letting go of the mount: a listing in between
+        // would renumber the names, and the page deleted would be another one.
+        let update = Self::asked(|| self.removal(&mut held, path))?;
+        let (held, landed) = self.land(held, &update, &mut None);
+        drop(held);
+        match landed {
+            Landing::Done(committed) => Ok(committed),
+            // Never computed again after a wait, for the same reason: the page was decided when it
+            // was asked for.
+            Landing::Moved { .. } => Err(VfsError::Changed { path: update.path }),
+            Landing::Failed(error) => Err(error),
+        }
+    }
+
+    /// The update a deletion of `path` is about to write, computed.
+    fn removal(&self, held: &mut Serving, path: &str) -> Result<Update, VfsError> {
+        let mut current = self.current_in(held)?;
         // A name under `pages/` is the page the last listing showed under it (A1404), so a
         // selection deleted one name at a time deletes the pages that were selected.
-        let canonical = Self::as_listed(&held, &current, &canonical_path(path)?)?;
+        let canonical = Self::as_listed(held, &current, &canonical_path(path)?)?;
         let (route, captures) =
             locate_in(&current, &canonical, &self.config.resolutions, &self.cache)?;
         let query = match route.write.on_delete {
@@ -528,45 +648,97 @@ impl Vfs {
                 return Err(refusal_for(&canonical, Verb::Delete)?.into());
             }
         };
-        let outcome = self.apply_update(
-            &mut held,
-            &current,
-            &canonical,
-            std::slice::from_ref(&query),
-        )?;
-        Ok(Committed {
+        let steps = [query];
+        let moves = target_moves(&steps);
+        let (bytes, warnings) = self.computed(held, &mut current, &steps)?;
+        Ok(Update {
+            current,
+            path: canonical,
             meaning: route.write.on_delete,
-            ..outcome
+            moves,
+            bytes,
+            warnings,
+            revision: 0,
         })
     }
 
-    /// The whole commit: ask the worker, check §7.5.6's property, replace the file, and step the
-    /// generation on — all under the lock the caller already holds.
-    fn apply_update(
-        &self,
-        held: &mut Serving,
-        current: &Current,
-        path: &str,
-        steps: &[Query],
-    ) -> Result<Committed, VfsError> {
-        let (bytes, mut warnings) = self.computed(current, steps)?;
-        // The generation the worker computed from is the one the file must still be, checked
-        // under whatever exclusion the backing holds across the replacement (review 2395's F02).
-        self.backing
-            .commit_over(&current.generation, &bytes, &|original| {
-                check_appended(original, &bytes)
-            })
-            .map_err(|error| match error {
-                CommitError::Moved => VfsError::Changed {
-                    path: path.to_owned(),
-                },
+    /// Puts `update` over the document: checks §7.5.6's property, replaces the file, and steps
+    /// the generation on, under the lock the caller hands over and gets back.
+    ///
+    /// **The lock is let go for one thing: while another program holds the document's own**
+    /// ([`Backing::until_free`](crate::generation::Backing::until_free)). Nothing has been written
+    /// then, and the update is still an update of the generation it was computed from or it is
+    /// not written at all, so a listing or a read in between sees the document as it is. `until`
+    /// is when the waiting ends, set by the first wait and shared by every one after it.
+    fn land<'mount>(
+        &'mount self,
+        mut held: MutexGuard<'mount, Serving>,
+        update: &Update,
+        until: &mut Option<Instant>,
+    ) -> (MutexGuard<'mount, Serving>, Landing) {
+        let mut waited = false;
+        loop {
+            // The generation the worker computed from is the one the file must still be, checked
+            // under whatever exclusion the backing holds across the replacement (review 2395's
+            // F02).
+            let refused = match self.backing.commit_over(
+                &update.current.generation,
+                &update.bytes,
+                &|original| check_appended(original, &update.bytes),
+            ) {
+                Ok(()) => {
+                    let committed = self.landed(&mut held, update);
+                    return (held, Landing::Done(committed));
+                }
+                Err(refused) => refused,
+            };
+            let error = match refused {
+                CommitError::Held => {
+                    let until = *until.get_or_insert_with(|| {
+                        let now = Instant::now();
+                        now.checked_add(self.config.lock_wait).unwrap_or(now)
+                    });
+                    drop(held);
+                    let free = self.backing.until_free(until);
+                    held = self.held();
+                    waited = true;
+                    match free {
+                        Ok(true) if Instant::now() < until => continue,
+                        Ok(_) => VfsError::Held {
+                            path: update.path.clone(),
+                            waited: self.config.lock_wait,
+                        },
+                        Err(error) => self.backing_refused(error),
+                    }
+                }
+                CommitError::Moved => return (held, Landing::Moved { waited }),
                 CommitError::Refused(sentence) => VfsError::Worker(WorkerError::Refused(sentence)),
                 CommitError::Unkept(unkept) => VfsError::Unkept(unkept),
-                CommitError::Io(error) => VfsError::Backing {
-                    document: self.backing.describe(),
-                    error,
-                },
-            })?;
+                CommitError::Io(error) => self.backing_refused(error),
+            };
+            return (held, Landing::Failed(error));
+        }
+    }
+
+    /// The file system's `error`, with the document it is about.
+    fn backing_refused(&self, error: std::io::Error) -> VfsError {
+        VfsError::Backing {
+            document: self.backing.describe(),
+            error,
+        }
+    }
+
+    /// What follows a replacement that has happened: the next generation, and the names that
+    /// moved.
+    fn landed(&self, held: &mut Serving, update: &Update) -> Committed {
+        let Update {
+            current,
+            path,
+            meaning,
+            moves,
+            ..
+        } = update;
+        let mut warnings = update.warnings.clone();
         let from = current.generation;
         let foreign_before = held.foreign_edits;
         // The old generation goes now and the new one is built before the lock is let go, so no
@@ -583,8 +755,7 @@ impl Vfs {
             // tree's (ADR 6509).
             Err(error) => {
                 held.ours = OwnKey::Unread;
-                let document = self.backing.describe();
-                (from, Err(VfsError::Backing { document, error }))
+                (from, Err(self.backing_refused(error)))
             }
         };
         let next = match next {
@@ -608,57 +779,55 @@ impl Vfs {
                      failed: {error}; the next operation reads it again{counted}"
                 );
                 if held.foreign_edits == foreign_before {
-                    match steps.last() {
-                        Some(Query::DeletePage { page }) => held.page_deleted(current, *page),
+                    match moves {
+                        Moves::Deleted(page) => held.page_deleted(current, *page),
                         // How many pages arrived is what the unread file would say, so the names
                         // under `pages/` become positions now rather than follow a guess.
-                        Some(Query::InsertPages { .. } | Query::ReplacePage { .. }) => {
-                            held.renumbered();
-                        }
-                        _ => {}
+                        Moves::Inserted(_) | Moves::Replaced(_) => held.renumbered(),
+                        Moves::Nothing => {}
                     }
                 }
                 warnings.push(sentence.clone());
-                return Ok(Committed {
-                    path: path.to_owned(),
-                    meaning: Write::Refused(Reason::LayoutIsNotWritable),
+                return Committed {
+                    path: path.clone(),
+                    meaning: *meaning,
                     from,
                     to,
                     pages: current.pages,
                     warnings,
                     unserved: Some(sentence),
-                });
+                };
             }
         };
         // The names under `pages/` follow the pages this edit moved, until the next listing
         // (A1404). A generation that arrived as somebody else's has ended the binding already.
         if held.foreign_edits == foreign_before {
-            match steps.last() {
-                Some(Query::DeletePage { page }) => held.page_deleted(current, *page),
-                Some(Query::InsertPages { at, .. }) => {
+            match moves {
+                Moves::Deleted(page) => held.page_deleted(current, *page),
+                Moves::Inserted(at) => {
                     held.pages_inserted(current, *at, next.pages.saturating_sub(current.pages));
                 }
                 // The first carried page takes the replaced page's name and position, and the
                 // rest push everything after it on by one each.
-                Some(Query::ReplacePage { page, .. }) => held.pages_inserted(
+                Moves::Replaced(page) => held.pages_inserted(
                     current,
                     page.saturating_add(1),
                     next.pages
                         .saturating_sub(current.pages.saturating_sub(1))
                         .saturating_sub(1),
                 ),
-                _ => {}
+                Moves::Nothing => {}
             }
         }
-        Ok(Committed {
-            path: path.to_owned(),
-            meaning: Write::Refused(Reason::LayoutIsNotWritable),
+        Committed {
+            path: path.clone(),
+            meaning: *meaning,
             from,
             to: next.generation,
             pages: next.pages,
             warnings,
             unserved: None,
-        })
+        }
     }
 
     /// The updated document `steps` make, each step computed over the one before.
@@ -668,16 +837,33 @@ impl Vfs {
     /// is asked of a worker of its own over those bytes, for that one question — and the result
     /// is still one update of the document as it is on disk, appended after it, which is what
     /// [`check_appended`] holds the commit to.
+    ///
+    /// Where the generation's worker ended under a reader's question before this one reached it,
+    /// `current` becomes the same generation with a new worker and the step is asked of that:
+    /// under the lock the caller holds, so that nothing the update was decided from has moved.
     fn computed(
         &self,
-        current: &Current,
+        held: &mut Serving,
+        current: &mut Arc<Current>,
         steps: &[Query],
     ) -> Result<(Vec<u8>, Vec<String>), VfsError> {
         let mut warnings = Vec::new();
         let mut written: Option<Vec<u8>> = None;
         for step in steps {
             let answer = match written.take() {
-                None => current.ask(step)?,
+                None => Self::asked(|| {
+                    let asked = current.ask(step);
+                    if matches!(asked, Err(VfsError::Worker(WorkerError::NotAsked))) {
+                        let again = self.current_in(held)?;
+                        if again.generation != current.generation {
+                            return Err(VfsError::Rewritten {
+                                document: self.backing.describe(),
+                            });
+                        }
+                        *current = again;
+                    }
+                    asked
+                })?,
                 Some(previous) => Consenting::new(
                     self.workers.spawn(
                         pdf_syntax::FileBytes::from(previous),
@@ -795,6 +981,86 @@ impl Vfs {
         }
         .into())
     }
+}
+
+/// A write computed and not yet written.
+struct Update {
+    /// The generation it was computed from, which the document must still be.
+    current: Arc<Current>,
+    /// The path that was written or deleted.
+    path: String,
+    /// What the write means.
+    meaning: Write,
+    /// Which pages it moves.
+    moves: Moves,
+    /// The whole updated document.
+    bytes: Vec<u8>,
+    /// What the worker said on the way.
+    warnings: Vec<String>,
+    /// [`Staged::revision`] of the bytes it was computed from.
+    revision: u64,
+}
+
+impl Update {
+    /// The pages this update put into the document, where it put any and the document it made
+    /// could be read back.
+    fn landed(&self, committed: &Committed) -> Option<Landed> {
+        let (at, had) = match self.moves {
+            Moves::Inserted(at) => (at, self.current.pages),
+            Moves::Replaced(page) => (page, self.current.pages.saturating_sub(1)),
+            Moves::Deleted(_) | Moves::Nothing => return None,
+        };
+        committed.unserved.is_none().then(|| Landed {
+            at,
+            count: committed.pages.saturating_sub(had),
+            to: committed.to,
+        })
+    }
+}
+
+/// Which pages an update moves, for the names under `pages/`.
+#[derive(Debug, Clone, Copy)]
+enum Moves {
+    /// This page is gone.
+    Deleted(usize),
+    /// Pages arrived at this position.
+    Inserted(usize),
+    /// Pages arrived in place of this one.
+    Replaced(usize),
+    /// None.
+    Nothing,
+}
+
+/// Which pages the last of `steps` moves.
+fn target_moves(steps: &[Query]) -> Moves {
+    match steps.last() {
+        Some(Query::DeletePage { page }) => Moves::Deleted(*page),
+        Some(Query::InsertPages { at, .. }) => Moves::Inserted(*at),
+        Some(Query::ReplacePage { page, .. }) => Moves::Replaced(*page),
+        _ => Moves::Nothing,
+    }
+}
+
+/// What a `flush` found to do.
+enum Prepared {
+    /// Nothing, and this is its answer.
+    Nothing(Committed),
+    /// This.
+    Update(Update),
+}
+
+/// What became of an update.
+enum Landing {
+    /// It is the document.
+    Done(Committed),
+    /// The document is no longer the one it was computed from; nothing was written.
+    Moved {
+        /// Whether the mount's lock was let go in between, so that the edit may be this mount's
+        /// own.
+        waited: bool,
+    },
+    /// It was not written.
+    Failed(VfsError),
 }
 
 /// What a staged write files, decided before its bytes are moved into the question.

@@ -2063,6 +2063,13 @@ fn cut_notes(cut: viewer_core::StructureCut) -> Vec<String> {
             viewer_core::StructureCut::CELL_HEADERS
         ));
     }
+    if cut.stated_text {
+        notes.push(format!(
+            "the descriptions, titles and languages stated on this page are more than {} bytes \
+             between them, and what comes after that is not read out",
+            viewer_core::StructureCut::STATED_TEXT
+        ));
+    }
     notes
 }
 

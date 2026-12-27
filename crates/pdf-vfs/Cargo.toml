@@ -58,6 +58,11 @@ thiserror.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["fs"] }
 
+# The replacement's Windows half: the access list, the integrity label and the streams the document
+# carries, given to the file that replaces it. The calls are `unsafe` and that crate's (ADR 10486).
+[target.'cfg(windows)'.dependencies]
+windows-sandbox.workspace = true
+
 [dev-dependencies]
 corpus-classes.workspace = true
 png.workspace = true

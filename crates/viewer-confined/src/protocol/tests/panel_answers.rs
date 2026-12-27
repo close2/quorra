@@ -1281,6 +1281,7 @@ fn every_panel_answer_round_trips() {
                 table_rows: true,
                 field_text: false,
                 cell_headers: true,
+                stated_text: true,
             },
         },
         viewer_core::PageStructure {
@@ -1309,6 +1310,7 @@ fn every_panel_answer_round_trips() {
                 table_rows: false,
                 field_text: true,
                 cell_headers: false,
+                stated_text: false,
             },
         },
     ];
@@ -1770,12 +1772,13 @@ fn a_cut_with_a_bit_no_build_writes_is_refused() {
         table_rows: true,
         field_text: true,
         cell_headers: true,
+        stated_text: true,
     };
     let mut encoded = encode_answer(&Answer::Accessibility(page(every)), &Marks::default())
         .expect("this answer crosses");
     assert_eq!(
         encoded.last_chunk(),
-        Some(&0b1_1111_1111_u32.to_be_bytes()),
+        Some(&0b11_1111_1111_u32.to_be_bytes()),
         "the cut is the page's last word"
     );
     let Ok(Reply::Accessibility(read)) = decode_answer(&encoded) else {
@@ -1783,11 +1786,11 @@ fn a_cut_with_a_bit_no_build_writes_is_refused() {
     };
     assert_eq!(read.first().map(|page| page.cut), Some(every));
     if let Some(last) = encoded.last_chunk_mut() {
-        *last = (1_u32 << 9).to_be_bytes();
+        *last = (1_u32 << 10).to_be_bytes();
     }
     assert!(
         decode_answer(&encoded).is_err(),
-        "a tenth flag is no cut this build knows"
+        "an eleventh flag is no cut this build knows"
     );
 }
 

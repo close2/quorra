@@ -147,6 +147,7 @@ fn a_confined_worker_answers_the_projection() {
         pdf_transform::Policy::default(),
         pdf_transform::Budget::default(),
         pdf_vfs::MachineFaces::Withheld,
+        pdf_vfs::AnswerWithin::default(),
     )
     .expect("a confined worker starts");
     let confinement = worker.confinement();

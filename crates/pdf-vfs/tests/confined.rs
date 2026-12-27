@@ -111,6 +111,7 @@ fn started(bytes: &pdf_syntax::FileBytes) -> pdf_vfs::Confined {
         pdf_transform::Policy::default(),
         pdf_transform::Budget::default(),
         pdf_vfs::MachineFaces::Withheld,
+        pdf_vfs::AnswerWithin::default(),
     )
     .unwrap_or_else(|error| {
         panic!(
@@ -408,6 +409,7 @@ impl Workers for Recording {
             policy,
             budget,
             pdf_vfs::MachineFaces::Withheld,
+            pdf_vfs::AnswerWithin::default(),
         )?);
         *LAST
             .lock()
@@ -830,9 +832,11 @@ fn a_face_this_broker_can_look_up_reaches_a_generator_that_cannot() {
     let here = drawn(Box::new(OneStrip));
     let offered = drawn(Box::new(ConfinedWorkers {
         faces: pdf_vfs::MachineFaces::Offered,
+        ..ConfinedWorkers::default()
     }));
     let withheld = drawn(Box::new(ConfinedWorkers {
         faces: pdf_vfs::MachineFaces::Withheld,
+        ..ConfinedWorkers::default()
     }));
 
     assert_eq!(

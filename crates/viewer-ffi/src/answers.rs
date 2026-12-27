@@ -547,6 +547,10 @@ pub const STRUCTURE_CUT_FIELD_TEXT: u32 = 1 << 7;
 /// `viewer_core::StructureCut::cell_headers`: the page's table cells have more headers than
 /// `viewer_core::StructureCut::CELL_HEADERS`, and the cells after them name none (ADR 10037).
 pub const STRUCTURE_CUT_CELL_HEADERS: u32 = 1 << 8;
+/// `viewer_core::StructureCut::stated_text`: the page's elements state more than
+/// `viewer_core::StructureCut::STATED_TEXT` bytes of descriptions, titles and languages, and what
+/// comes after was left out (ADR 10487).
+pub const STRUCTURE_CUT_STATED_TEXT: u32 = 1 << 9;
 
 /// `viewer_core::DrawnText` is absent: the page's structure reaches it, or it drew no text.
 pub const DRAWN_NONE: i32 = 0;
@@ -645,6 +649,7 @@ impl Structure {
             (cut.table_rows, STRUCTURE_CUT_TABLE_ROWS),
             (cut.field_text, STRUCTURE_CUT_FIELD_TEXT),
             (cut.cell_headers, STRUCTURE_CUT_CELL_HEADERS),
+            (cut.stated_text, STRUCTURE_CUT_STATED_TEXT),
         ]
         .into_iter()
         .filter(|(set, _)| *set)

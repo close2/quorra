@@ -53,6 +53,15 @@ use fuser::{INodeNo, MountOption, Notifier, SessionACL};
 use pdf_fuse::{Face, Mount};
 use pdf_vfs::{ConfinedWorkers, FileBacking, MachineFaces, Secret, Vfs, untrusted};
 
+/// How many of the kernel's questions are answered at once.
+///
+/// `fuser` answers one at a time unless told otherwise, and then a write that waits for another
+/// program's lock on the document holds up every listing and read of the mount for as long as it
+/// waits ([`pdf_vfs::Config::lock_wait`], ADR 10484). The threads stand idle but for that: a
+/// question to the worker is one at a time whatever their number, so there are as many as programs
+/// that may be waiting together and no more.
+const KERNEL_THREADS: usize = 8;
+
 /// How often the notifier thread asks whether the document has changed.
 ///
 /// **A poll rather than an inotify watch, and it is a stated choice.** RFC 0003 section 5.4 names
@@ -240,6 +249,7 @@ fn run(arguments: &Arguments) -> Result<(), String> {
     // the worker can reach on its own.
     let workers = Box::new(ConfinedWorkers {
         faces: arguments.faces,
+        ..ConfinedWorkers::default()
     });
     let config = pdf_vfs::Config {
         language: arguments.language.clone(),
@@ -270,6 +280,8 @@ fn run(arguments: &Arguments) -> Result<(), String> {
         MountOption::NoSuid,
         MountOption::NoAtime,
     ];
+    // `fuser` refuses any other number than one off Linux, where the mount waits as it always did.
+    config.n_threads = cfg!(target_os = "linux").then_some(KERNEL_THREADS);
     if arguments.allow_other {
         // The access-control list is where `allow_other` belongs; passing the mount option
         // beside it is what `fuser` rejects as a conflict.

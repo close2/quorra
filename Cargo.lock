@@ -4374,6 +4374,7 @@ dependencies = [
  "rayon",
  "rustix 1.1.6",
  "thiserror 2.0.21",
+ "windows-sandbox",
 ]
 
 [[package]]

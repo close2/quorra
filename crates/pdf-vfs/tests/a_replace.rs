@@ -404,3 +404,135 @@ fn an_answer_read_while_the_document_is_written_into_is_not_served() {
     assert_ne!(handle.generation(), served);
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+/// Review 3208's B15: another program holding the document's lock holds up the write that needs
+/// it and nothing else, for a stated time, and the refusal names the lock.
+#[test]
+fn a_lock_another_program_holds_stops_one_write_and_no_reading() {
+    let directory = directory("held-lock");
+    let document = directory.join("d.pdf");
+    let bytes =
+        std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"))
+            .expect("a committed document");
+    std::fs::write(&document, &bytes).expect("written");
+    let other = std::fs::File::open(&document).expect("opened by another program");
+    other.lock().expect("locked by it");
+
+    let vfs = Arc::new(mounted(&document));
+    assert_eq!(vfs.pages().expect("counted"), 5);
+    let (sent, removed) = std::sync::mpsc::channel();
+    let deleting = Arc::clone(&vfs);
+    std::thread::spawn(move || {
+        let _ = sent.send(deleting.remove("/pages/0002.pdf"));
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let (sent, read) = std::sync::mpsc::channel();
+    let reading = Arc::clone(&vfs);
+    std::thread::spawn(move || {
+        let listed = reading.list("/pages").map(|entries| entries.len());
+        let _ = sent.send((listed, reading.stat("/text/0001.txt").is_ok()));
+    });
+    let (listed, stated) = read
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("a listing and a read go on while the write waits");
+    assert_eq!((listed.expect("listed"), stated), (5, true));
+
+    let refused = removed
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("the write is answered")
+        .expect_err("nothing was written");
+    assert!(refused.to_string().contains("lock"), "{refused}");
+    assert_eq!(std::fs::read(&document).expect("read"), bytes);
+
+    // Let go, and the same delete goes through.
+    drop(other);
+    assert_eq!(vfs.remove("/pages/0002.pdf").expect("deleted").pages, 4);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// While a write waits for another program's lock the mount goes on, and so may the write: a
+/// second close of the same file waits beside the first and files nothing twice, and what is
+/// written meanwhile is filed by the close that follows it, never dropped (ADR 10484).
+#[test]
+fn a_write_that_waits_for_a_lock_is_filed_once_and_whole() {
+    let directory = directory("waited-lock");
+    let document = directory.join("d.pdf");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf"),
+        &document,
+    )
+    .expect("a committed document");
+    let other = std::fs::File::open(&document).expect("opened by another program");
+    other.lock().expect("locked by it");
+    let vfs = Arc::new(Vfs::new(
+        Box::new(FileBacking::new(&document)),
+        Box::new(InProcessWorkers),
+        Config {
+            lock_wait: std::time::Duration::from_secs(60),
+            ..Config::default()
+        },
+    ));
+    let id = vfs.create("/attachments/note.txt").expect("begun");
+    vfs.write_at(id, 0, b"half").expect("staged");
+    let closes: Vec<_> = (0..2)
+        .map(|_| {
+            let vfs = Arc::clone(&vfs);
+            std::thread::spawn(move || vfs.flush(id))
+        })
+        .collect();
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    vfs.write_at(id, 4, b" and half")
+        .expect("staged while the close waits");
+    drop(other);
+    for close in closes {
+        close
+            .join()
+            .expect("joined")
+            .expect("both closes are answered");
+    }
+    vfs.flush(id).expect("the close after the last bytes");
+    assert!(vfs.release(id).is_none(), "nothing written is left out");
+    assert_eq!(
+        vfs.open("/attachments/note.txt").expect("filed").bytes(),
+        b"half and half"
+    );
+    assert_eq!(vfs.list("/attachments").expect("listed").len(), 1);
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+/// The document replaced by another program while a write waits for its lock: the write is of a
+/// document that is gone, so it is refused, and what the other program put there stands.
+#[test]
+fn a_document_replaced_while_a_write_waits_is_not_written_over() {
+    let directory = directory("replaced-while-waiting");
+    let document = directory.join("d.pdf");
+    let note = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../doc/PDF20_AN001-BPC.pdf");
+    std::fs::copy(&note, &document).expect("a committed document");
+    let other = std::fs::File::open(&document).expect("opened by another program");
+    other.lock().expect("locked by it");
+    let vfs = Arc::new(Vfs::new(
+        Box::new(FileBacking::new(&document)),
+        Box::new(InProcessWorkers),
+        Config {
+            lock_wait: std::time::Duration::from_secs(60),
+            ..Config::default()
+        },
+    ));
+    let id = vfs.create("/attachments/note.txt").expect("begun");
+    vfs.write_at(id, 0, b"a note").expect("staged");
+    let closing = {
+        let vfs = Arc::clone(&vfs);
+        std::thread::spawn(move || vfs.flush(id))
+    };
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let mut theirs = std::fs::read(&note).expect("read");
+    theirs.extend_from_slice(b"\n% theirs\n");
+    let beside = directory.join("theirs.pdf");
+    std::fs::write(&beside, &theirs).expect("written");
+    std::fs::rename(&beside, &document).expect("renamed over");
+    let refused = closing.join().expect("joined").expect_err("not theirs");
+    assert_eq!(refused.errno(), Errno::Stale, "{refused}");
+    assert_eq!(std::fs::read(&document).expect("read"), theirs);
+    assert!(vfs.release(id).is_some(), "said to be abandoned");
+    let _ = std::fs::remove_dir_all(&directory);
+}

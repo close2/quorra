@@ -262,6 +262,7 @@ impl Mount {
                 Box::new(FileBacking::new(std::path::PathBuf::from(document))),
                 Box::new(ConfinedWorkers {
                     faces: machine_faces(),
+                    ..ConfinedWorkers::default()
                 }),
                 config,
             ),

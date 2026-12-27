@@ -216,7 +216,7 @@ impl Face {
     /// answer rather than a guess.
     #[must_use]
     pub fn modified_nanos(&self) -> Option<i128> {
-        self.vfs.generation().ok()?.modified_nanos
+        self.vfs.key().ok()?.modified_nanos
     }
 
     /// The tree underneath, for the binary's notifier thread.
@@ -276,10 +276,11 @@ impl Face {
     /// The notifier thread's whole question. RFC 0003 section 5.4 makes the generation key the
     /// truth about that — "(mtime, size, last `startxref` offset)" — and the core validates it
     /// before every answer anyway, so a face that polls it is asking the same question the next
-    /// operation would.
+    /// operation would. It is asked of the file alone, so the answer does not wait for a question
+    /// to the worker or for a write.
     #[must_use]
     pub fn changed_since(&self, key: Option<pdf_vfs::generation::Generation>) -> Option<Changed> {
-        let now = self.vfs.generation().ok()?;
+        let now = self.vfs.key().ok()?;
         if key == Some(now) {
             return None;
         }
@@ -522,10 +523,10 @@ impl Face {
     /// [`crate::Mount`]'s own `setattr` refuses `chmod` for: `: > mnt/pages/0002.pdf` then exited
     /// 0 having changed neither the file nor the document, and said nothing anywhere (ADR 0864).
     ///
-    /// So it is resolved against the writes in flight, by path. There is exactly one — a second
-    /// `create` at the same path is refused by the core before it is staged — and finding none
-    /// means somebody truncated a file they had not opened for writing, which is a modification
-    /// of a generated file and has no meaning here.
+    /// So it is resolved against the writes in flight, by path. Two programs may each have one at
+    /// a name, and the last is meant: the kernel sends the truncation right after the open it
+    /// belongs to. Finding none means somebody truncated a file they had not opened for writing,
+    /// which is a modification of a generated file and has no meaning here.
     ///
     /// # Errors
     ///
@@ -537,10 +538,15 @@ impl Face {
             .vfs
             .pending()
             .into_iter()
-            .find(|pending| pending.path == path)
+            // The last, which is the one just opened where two programs write one name: the
+            // kernel sends this right after the open it belongs to, and cutting the other one's
+            // would leave zeros where its bytes were.
+            .rfind(|pending| pending.path == path)
         else {
             (self.sink)(&format!(
-                "truncate: {path}: a file here is generated whole from the document, so its                  length is the document's answer and not a thing to set; replace it by writing                  to it instead [EPERM]"
+                "truncate: {path}: a file here is generated whole from the document, so its \
+                 length is the document's answer and not a thing to set; replace it by writing \
+                 to it instead [EPERM]"
             ));
             return Err(Errno::OperationNotPermitted);
         };

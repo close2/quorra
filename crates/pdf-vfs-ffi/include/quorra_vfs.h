@@ -77,7 +77,7 @@ extern "C" {
  * This is what stands in for the Rust rule that a new refusal fails to compile in every consumer.
  * It cannot fail a build, so it fails a startup instead, once, naming the number that moved.
  */
-#define QUORRA_VFS_ERRNO_KIND_COUNT 14u
+#define QUORRA_VFS_ERRNO_KIND_COUNT 16u
 
 /* What an entry point returns. QUORRA_VFS_OK is zero; everything else is a refusal or a mistake. */
 #define QUORRA_VFS_OK                    0
