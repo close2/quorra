@@ -1,0 +1,68 @@
+[
+ {
+  "id": "3408-C01",
+  "kind": "a map beside an encoding is given up in silence",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §9.10.2, which reads the character by the glyph's name only where the font has no ToUnicode CMap to use; ADR 10514: a map goes beside the names wherever a code shown would read otherwise than in the source, and the report has a line for each",
+  "summary": "`map_beside` answers `None` for two different things: the archive reads as the source does, and the producer's map holds something this reader did not read (an entry, a named map, the rest of a chain past the depth). Both callers ADR 10514 added take the second for the first. The names of the program's charset, or the names this viewer assumed, are then left to answer every code the producer's map does not, and the report has no line. One malformed entry for a code the page never shows is enough, unless the operator chose to have the map as read.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/beside_encoding.rs:65-94 (`keeps_what_was_not_read`, `map_beside`); font_files.rs:217-245 (`keep_the_characters`, `else { continue }`); font_files/type1_names.rs:76-93; fonts/assumed_names.rs:65-75; the same silence, older, at sites.rs:2827",
+  "source": "Tried to refute: the module's own reason is sound for the map (the unread entry may name the code, so none can be written), but not for the silence. The report's general sentence that a part of a map was not read does not say that codes now read by other names. In `assumed_names.rs` a font that states a map is left alone where the entries bring one, so the retyped font is the route met first.",
+  "failing_test": "tests/archive/truetype_over_cff.rs: the fixture that sends /Alpha to the glyph the charset calls A, with /Differences [65 /Alpha] and a /ToUnicode of one entry <30> <0030> and one malformed entry for a code not shown. The source reads U+0391 for code 65 and the archive reads A: the report must name the font and the codes, or the archive must read as the source. The same with a chain of six maps joined by /UseCMap.",
+  "fix_group": "G1-the-map-beside-the-names (crates/pdf-archive-convert/src/to_unicode/beside_encoding.rs, font_files.rs, font_files/type1_names.rs, fonts/assumed_names.rs, sites.rs, to_unicode/added.rs)"
+ },
+ {
+  "id": "3408-C02",
+  "kind": "a damaged object of the last update is not noticed",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.5.6: \"it shall build its cross-reference information in such a way that the most recent copy of each object shall be the one accessed from the PDF file\"; ADR 10499, decision 1",
+  "summary": "Where an update's object cannot be read and an earlier update wrote the same number readably, the reader falls back to the earlier one. `is_written_unreadably` learns of the newer writing only from `damaged_dictionaries`, which holds dictionaries. A newer writing that is an array or another value that did not parse is not there, so the earlier update's object is taken for the document's. If that one repeats the signed object, the comparison says that nothing changed, at every level, while a program that repairs the array shows what the last update wrote: a page's /Contents array, for example.",
+  "code": "crates/pdf-signature/src/revision.rs:2218-2236 (`is_written_unreadably`, `is_older`); crates/pdf-syntax/src/document/repair.rs:55-70 (`load_by_header`), :79-99 (`found_at`); crates/pdf-syntax/src/xref.rs:3695 (`scan`, which keeps only headers whose object parses); parser.rs:368, :434-469",
+  "source": "Tried to refute: with one update the object found stands in the signed bytes, and `found < end` refuses it; so two updates are needed. An entry a few bytes off its own object must stay permitted (ADR 10499, decision 3), so a differing offset alone does not decide; whether a header of that number stands at the entry, or after the object found, does. Low, as 3390-C03 was, whose remainder this is.",
+  "failing_test": "revision/tests/what_reads_otherwise.rs, beside `a_signed_object_read_in_place_of_a_damaged_one_is_changed`: a signed page whose /Contents is 8 0 R and object 8 is [6 0 R]. Update 1 writes 8 as [6 0 R] again; update 2 writes 8 as [9 0 R >> ] at its own entry, with 9 a new content stream. `refused_at_every_level` must hold.",
+  "fix_group": "G2-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-syntax/src/document/repair.rs, revision/tests/what_reads_otherwise.rs)"
+ },
+ {
+  "id": "3408-C03",
+  "kind": "cost a hostile file sets",
+  "severity": "low",
+  "principle": "CLAUDE.md, principle 3: explicit memory and time budgets guard against pathological content",
+  "summary": "`past_the_depth` goes on past the reader's depth of five by reading each further map as a font's own, up to 256 times, and each reading takes in up to five maps again. Nothing is kept between fonts, so many small fonts that name one long chain each pay for all of it: over a thousand map readings a font.",
+  "code": "crates/pdf-archive-convert/src/to_unicode/added.rs:31 (`MOST_CUTS_FOLLOWED`), :57, :108-134",
+  "source": "Tried to refute: the bound of 256 holds for one font, and object data is cached, but the maps are parsed anew. The cost was reasoned from the code and not measured.",
+  "failing_test": "A test that counts the calls of `pdf_font::to_unicode` in `past_the_depth`: one chain of 300 maps named by 1 font and by 50 fonts. The count must not grow fiftyfold.",
+  "fix_group": "G1-the-map-beside-the-names (as 3408-C01)"
+ },
+ {
+  "id": "3408-C04",
+  "kind": "work repeated at each mark",
+  "severity": "low",
+  "principle": "CLAUDE.md, principle 2; ADR 10523",
+  "summary": "Where the page's output intent has something to say, each image and shading drawn has its colour space parsed again to ask whether the intent decides it. The parse is not kept, so an image drawn a thousand times, whose raster is made once, parses its space a thousand times, a Separation's sampled function included. Draft 3396's second doubt bounds this by the memo of profiles, which holds neither functions nor tint tables.",
+  "code": "crates/pdf-model/src/content/colour.rs:440-463 (`hear_the_intent_of_an_entry`, `hear_the_intent_of_a_shading`), :505, :539",
+  "source": "Tried to refute: `of_the_intent` is empty for a page whose intent was read, so an ordinary file pays nothing, page one included. Under an unread one the news is kept to the end of the page, even once it has been told, so each mark pays. Not measured.",
+  "failing_test": "tests/damaged_colour_spaces.rs: a page under an unread RGB intent draws one image in a Separation over DeviceCMYK with a sampled tint function, once and 200 times; the bytes decoded or the functions parsed must be the same in both.",
+  "fix_group": "G3-the-intent-heard (crates/pdf-model/src/content/colour.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+ },
+ {
+  "id": "3408-C05",
+  "kind": "a report that names the wrong object",
+  "severity": "low",
+  "principle": "The doc comment of `with_the_sources_findings`: \"every object keeps its number\"",
+  "summary": "That is so for the appended update and not for `written_whole`, which copies what the catalog and the information dictionary lead to into a new assembly with numbers of its own. The source's judgements are laid over the new file's all the same, so the places they name are other objects there. Round 3395 takes this way more often: for a rebuilt source that holds a link, and for each update that does not read back.",
+  "code": "crates/pdf-archive-convert/src/numbered.rs:297, :361, :367-374, :430-452",
+  "source": "Tried to refute: a judgement carried over is of a requirement the copy passes, so no repair is led astray that was found; what suffers is the report's object numbers. That the file written whole is not read back is 3395-N04 and already open.",
+  "failing_test": "tests/archive/numbered.rs: a rebuilt source with an unused object before the catalog, a link, and an object that fails a requirement the copy passes. The object number the report names must be the source's and be said to be the source's.",
+  "fix_group": "G4-the-file-written-whole (crates/pdf-archive-convert/src/numbered.rs, numbered/read_back.rs)"
+ },
+ {
+  "id": "3408-C06",
+  "kind": "a sentence that says what was not done",
+  "severity": "low",
+  "principle": "ADR 2007; draft 3396, doubt 4",
+  "summary": "The sentence `UNREAD` says that the profile a file stating no intent would be given is written. Where the operator supplied a profile and no device colour moves, the operator's is written, and the sentence stands as it is. It does not say either that the profile's header and /N were overruled by what the page paints.",
+  "code": "crates/pdf-archive-convert/src/rejected_destination.rs:102-111 (`UNREAD`)",
+  "source": "Tried to refute: the sentence ends by saying that the report names the profile written, and it does, so a reader can find out; the sentence is still wrong.",
+  "failing_test": "tests/archive_damaged_destination.rs: an unread RGB destination, a page with no device colour, and a supplied profile. The line must not claim the profile of a file that states no intent.",
+  "fix_group": "G5-the-replaced-destination (crates/pdf-archive-convert/src/rejected_destination.rs, tests/archive_damaged_destination.rs)"
+ }
+]
