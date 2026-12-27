@@ -18,6 +18,7 @@ fn copied(text: &str) -> Event {
 fn saved() -> Event {
     Event::Saved {
         document: DOCUMENT,
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"%PDF-".to_vec(),
     }
 }
@@ -193,6 +194,7 @@ fn a_save_is_answered_once() {
     };
     let copy = || Event::FreshCopy {
         document: DOCUMENT,
+        save: viewer_core::SaveNumber::new(1),
         bytes: Vec::new(),
     };
     let (through, _) = split(asked.admit(&Command::Report, vec![saved(), offered()]));

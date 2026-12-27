@@ -54,6 +54,9 @@ pub struct Session {
     /// `quorra_save_fresh_copy` copies whichever document is focused by then (review 2470's V05,
     /// ADR 8417).
     fresh_copy_for: Option<viewer_core::DocumentId>,
+    /// The last save handed over of each open document, which `quorra_written` speaks of without
+    /// naming it (ADR 10546).
+    last_saves: std::collections::BTreeMap<viewer_core::DocumentId, viewer_core::SaveNumber>,
     /// The last page a print operation asked for, rasterised — see [`Session::print_page`].
     ///
     /// Held for the reason a frame is: C's two-call idiom asks for the size and then for the
@@ -119,6 +122,7 @@ impl Session {
             restrictions: viewer_core::RestrictionPolicy::default(),
             trust: viewer_core::TrustPolicy::default(),
             fresh_copy_for: None,
+            last_saves: std::collections::BTreeMap::new(),
             printed: None,
             print_held: None,
             archived: None,
@@ -198,6 +202,14 @@ impl Session {
                     ..
                 } => self.copied = viewer_host::copied(logical.clone(), page_order),
                 Event::FreshCopyOffered { document, .. } => self.fresh_copy_for = Some(*document),
+                Event::Saved { document, save, .. }
+                | Event::Appended { document, save, .. }
+                | Event::FreshCopy { document, save, .. } => {
+                    self.last_saves.insert(*document, *save);
+                }
+                Event::Closed(document) => {
+                    self.last_saves.remove(document);
+                }
                 _ => {}
             }
         }

@@ -14,12 +14,16 @@ use std::path::PathBuf;
 
 use pdf_model::view::{Entered, QualifiedName};
 use pdf_syntax::FileBytes;
-use viewer_core::{Command, DocumentId, Edit, Event, Viewer};
+use viewer_core::{Command, DocumentId, Edit, Event, SaveNumber, Viewer};
 
 const DOCUMENT: DocumentId = DocumentId(1);
 /// A signed document whose signer names two lists (`fetched_crl_signer`'s).
 const SIGNED: &[u8] = include_bytes!("fixtures/fetched_crl_signer/signed.pdf");
+const ROOT: &[u8] = include_bytes!("fixtures/fetched_crl_signer/root.der");
 const ROOT_CRL: &[u8] = include_bytes!("fixtures/fetched_crl_signer/root.crl");
+
+/// Within the fixture's certificates, as `fetched_crl_signer.rs` has it.
+const AT: i64 = 1_790_812_800;
 
 /// One page with one text field.
 fn form() -> Vec<u8> {
@@ -71,6 +75,25 @@ fn typed(text: &str) -> Command {
     })
 }
 
+/// The host's word about the last save, whose number [`saves_agree`] puts in.
+fn on_disk_now() -> Command {
+    Command::Written {
+        document: DOCUMENT,
+        save: SaveNumber::new(0),
+    }
+}
+
+/// `command`, about the save `last` where it is the host's word about one.
+fn about(command: Command, last: Option<SaveNumber>) -> Command {
+    match command {
+        Command::Written { document, .. } => Command::Written {
+            document,
+            save: last.expect("a save was made before the word about it"),
+        },
+        other => other,
+    }
+}
+
 /// Runs `commands` over `source` held in memory and over it on disk, and holds every save among
 /// them to the same file and every save's word to the host to the same notes.
 fn saves_agree(name: &str, source: &[u8], commands: impl Fn() -> Vec<Command>) {
@@ -79,9 +102,12 @@ fn saves_agree(name: &str, source: &[u8], commands: impl Fn() -> Vec<Command>) {
     let mut held = viewer_of(source.to_vec().into());
     let mut on_disk = viewer_of(FileBytes::on_disk(&path).expect("opens"));
     let mut saves = Vec::new();
+    let mut last = (None, None);
     for (of_held, of_disk) in commands().into_iter().zip(commands()) {
-        let whole: Vec<Event> = held.handle(of_held).collect();
-        let parts: Vec<Event> = on_disk.handle(of_disk).collect();
+        let whole: Vec<Event> = held.handle(about(of_held, last.0)).collect();
+        let parts: Vec<Event> = on_disk.handle(about(of_disk, last.1)).collect();
+        last.0 = whole.iter().find_map(Event::save).or(last.0);
+        last.1 = parts.iter().find_map(Event::save).or(last.1);
         let notes = |events: &[Event]| -> Vec<Vec<String>> {
             events
                 .iter()
@@ -98,7 +124,9 @@ fn saves_agree(name: &str, source: &[u8], commands: impl Fn() -> Vec<Command>) {
             _ => None,
         });
         let parts = parts.into_iter().find_map(|event| match event {
-            Event::Appended { document, update } => {
+            Event::Appended {
+                document, update, ..
+            } => {
                 let file = on_disk.file_of(document).expect("the document is open");
                 let mut copied = Vec::new();
                 update.prefix.copy(&file, &mut copied).expect("copied");
@@ -129,7 +157,7 @@ fn a_field_an_annotation_and_a_second_save_are_the_file_written_whole() {
         vec![
             typed("Ada"),
             Command::Save,
-            Command::Written { document: DOCUMENT },
+            on_disk_now(),
             typed("Grace"),
             Command::Save,
         ]
@@ -153,13 +181,24 @@ fn a_field_an_annotation_and_a_second_save_are_the_file_written_whole() {
 fn a_signed_documents_store_is_appended_to_the_file_on_disk() {
     saves_agree("a-signature", SIGNED, || {
         vec![
+            // A list is read only where a certificate on a path to an anchor names its location.
+            Command::Trust(viewer_core::TrustPolicy {
+                anchors: pdf_signature::trust::Supply::of(
+                    vec![("root.der".to_owned(), ROOT.to_vec())],
+                    "the fixture's root".to_owned(),
+                    pdf_signature::x509::Instant::from_unix_seconds(AT),
+                ),
+                acceptance: pdf_signature::verdict::Acceptance::RevocationMustBeGood,
+                lists: pdf_signature::trusted_list::Lists::none(),
+                suites: pdf_signature::verdict::SuiteConstraint::default(),
+            }),
             Command::RevocationMaterial {
                 document: DOCUMENT,
                 url: "http://crl.example.test/root.crl".to_owned(),
                 material: ROOT_CRL.to_vec(),
             },
             Command::SaveRevocation,
-            Command::Written { document: DOCUMENT },
+            on_disk_now(),
             Command::Save,
         ]
     });

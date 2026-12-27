@@ -249,13 +249,13 @@ impl ConfinedWindow {
             };
             let relisted = standing.lists_other_options_than(&made);
             let field = made.key.0.clone();
-            let was = std::mem::replace(standing, made).widget;
-            let now = &standing.widget;
+            let replaced = std::mem::replace(standing, made);
+            let (was, now) = (&replaced.widget, &standing.widget);
             self.overlay.add_overlay(now);
             // In the old one's turn of the drawing order, under the windows and the chrome.
-            now.insert_after(&self.overlay, Some(&was));
-            controls::takes_over(&was, now, focused.as_ref(), &self.suppress);
-            self.overlay.remove_overlay(&was);
+            now.insert_after(&self.overlay, Some(was));
+            controls::takes_over(&replaced, standing, focused.as_ref(), &self.suppress);
+            self.overlay.remove_overlay(was);
             if relisted && self.give_up_held_choices(&field) {
                 self.say(&format!(
                     "the options of {field} changed before the choice reached it, so nothing was \
@@ -299,7 +299,14 @@ impl ConfinedWindow {
     /// (ADR 1782); a window that closed or scrolled away takes its editor with it.
     pub(super) fn place_popups(&mut self) {
         let popups = viewer_host::popup::open(&self.heard);
-        if popups == self.popups_shown {
+        let waits = self.note_editor.as_ref().is_some_and(|editor| {
+            self.note_in_the_batch == Some(editor.note)
+                || self.held.iter().any(|command| {
+                    viewer_host::loading::note_changed_by(command) == Some(editor.note)
+                })
+        });
+        let stands = |editor: &crate::host::NoteEditor| waits || editor.shows_what(&popups);
+        if popups == self.popups_shown && self.note_editor.as_ref().is_none_or(stands) {
             return;
         }
         for placed in self.popups_put.drain(..) {
@@ -314,7 +321,7 @@ impl ConfinedWindow {
                 .as_mut()
                 .filter(|editor| window.note == Some(editor.note))
             {
-                let at = editor.follow(window, scale);
+                let at = editor.follow(window, scale, waits);
                 let frame = editor.frame.clone().upcast();
                 self.put_the_editor(frame, at);
                 continue;

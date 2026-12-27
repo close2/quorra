@@ -6,6 +6,7 @@ use crate::shapes::Quads;
 use crate::status::Status;
 use pdf_model::view::FieldAddress;
 use viewer_core::{Answer, Command, Edit, Query};
+use viewer_host::c_text;
 
 impl Session {
     /// The selected text, as the pages read back.
@@ -126,6 +127,43 @@ impl Session {
             field: field.addressed(),
             value,
         }))
+    }
+
+    /// `typed` as the text of the field `qualified`, whose value the caller was given as a C string
+    /// holds it: what they did not change is the value's own characters (ADR 10547).
+    #[must_use]
+    pub fn typed_into_field(&self, qualified: &str, typed: String) -> String {
+        if !typed.contains(c_text::SUBSTITUTE) {
+            return typed;
+        }
+        let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
+            return typed;
+        };
+        fields
+            .iter()
+            .find(|field| field.name.qualified == qualified)
+            .and_then(|field| field.value.as_ref())
+            .filter(|value| !value.obscured)
+            .map_or(typed.clone(), |value| {
+                c_text::typed_over(&value.text, &typed)
+            })
+    }
+
+    /// [`Self::typed_into_field`] for the words of a text note, whose window the caller reads.
+    #[must_use]
+    pub fn typed_into_note(&self, number: u32, generation: u16, typed: String) -> String {
+        if !typed.contains(c_text::SUBSTITUTE) {
+            return typed;
+        }
+        let note = pdf_syntax::ObjectId::new(number, generation);
+        let Answer::Popups(windows) = self.viewer.query(Query::Popups) else {
+            return typed;
+        };
+        windows
+            .iter()
+            .find(|window| window.note == Some(note))
+            .and_then(|window| window.text.as_deref())
+            .map_or(typed.clone(), |held| c_text::typed_over(held, &typed))
     }
 
     /// §12.5.6.10: mark up what is selected, in one of the clause's four ways.
@@ -260,13 +298,23 @@ impl Session {
         }
     }
 
-    /// The caller's word that the bytes of the last [`viewer_core::Event::Saved`] or
-    /// [`viewer_core::Event::FreshCopy`] for `document` are on disk, which is what takes its
-    /// unsaved mark off (review 2470's V01, ADR 8415).
+    /// The caller's word that the bytes of the last save handed over for `document` are on disk,
+    /// which is what takes its unsaved mark off (review 2470's V01, ADR 8415). With none handed
+    /// over, nothing changes.
     #[must_use]
     pub fn written(&mut self, document: u64) -> Events {
+        match self.last_saves.get(&viewer_core::DocumentId(document)) {
+            Some(save) => self.written_save(document, save.get()),
+            None => Events::new(Vec::new()),
+        }
+    }
+
+    /// [`Self::written`] for the save of that number, whichever was handed over last (ADR 10546).
+    #[must_use]
+    pub fn written_save(&mut self, document: u64, save: u64) -> Events {
         self.handle(Command::Written {
             document: viewer_core::DocumentId(document),
+            save: viewer_core::SaveNumber::new(save),
         })
     }
 

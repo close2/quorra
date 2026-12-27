@@ -160,14 +160,20 @@ impl Viewer {
         );
     }
 
-    /// [`crate::Command::Written`]: the host's word that the bytes it was last handed for
-    /// `document` are on disk, so the unsaved mark comes off now and not at the handing
-    /// (review 2470's V01, ADR 8415). A document not open, or with nothing handed, does nothing.
-    pub(super) fn written(&mut self, document: DocumentId, events: &mut Vec<Event>) {
+    /// [`crate::Command::Written`]: the host's word that the bytes of `save` are on disk, so the
+    /// unsaved mark comes off now and not at the handing (review 2470's V01, ADR 8415), where
+    /// nothing has changed since those bytes were made. A document not open, or a number no save of
+    /// it waits under, does nothing (ADR 10546).
+    pub(super) fn written(
+        &mut self,
+        document: DocumentId,
+        save: crate::SaveNumber,
+        events: &mut Vec<Event>,
+    ) {
         let Some(open) = self.documents.get_mut(&document) else {
             return;
         };
-        open.written();
+        open.written(save);
         say_the_mark(document, open, events);
     }
 
@@ -192,7 +198,7 @@ impl Viewer {
         let section = open.document.bytes().is_on_disk() && !stores;
         let saved = written_with_scripts(open, fresh_copy.map(HeldCopy::protection), section);
         match saved {
-            Ok(mut written) => {
+            Ok((mut written, save)) => {
                 if store == Store::Fetched {
                     open.revocation_stored = true;
                 }
@@ -287,7 +293,7 @@ impl Viewer {
                 say_what_is_unsigned(id, written.unsigned_copy.as_ref(), events);
                 let whole = fresh_copy.is_some();
                 events.push(handed_to_the_host(
-                    id,
+                    (id, save),
                     open,
                     written.bytes,
                     written.onto,
@@ -2073,7 +2079,7 @@ fn written_with_scripts(
     open: &mut Open,
     fresh_copy: Option<&crate::CopyProtection>,
     section: bool,
-) -> Result<pdf_model::view::Written, pdf_model::view::SaveError> {
+) -> Result<(pdf_model::view::Written, crate::SaveNumber), pdf_model::view::SaveError> {
     use pdf_syntax::write::CopyEncryption;
     let page = open.page_index;
     let mut entropy = pdf_syntax::SystemEntropy;
@@ -2099,27 +2105,29 @@ fn written_with_scripts(
             entropy: &mut entropy,
         },
     };
-    let saved = open.view.save_with(&open.document, saving);
-    if saved.is_ok() {
-        // Handed over, not yet written: the host owns the filesystem and its write can still fail,
-        // so the mark comes off at `Command::Written`, the host's word that the bytes are on
-        // disk, and not here (review 2470's V01, ADR 8415). Kept before the scripts below, whose
-        // changes are not in the bytes.
-        open.handing();
-        let ran = open.view.run_document_scripts(
-            &open.document,
-            pdf_model::view::DocumentTrigger::DidSave,
-            page,
-        );
-        if open.view.activate_form_after_save(&open.document) || ran.changed {
-            open.stale();
+    let written = match open.view.save_with(&open.document, saving) {
+        Ok(written) => written,
+        Err(error) => {
+            // A copy may be offered in its place, and a save of that copy is another, with a
+            // `preSave` and a `postSave` of its own.
+            not_written(open);
+            return Err(error);
         }
-    } else {
-        // A copy may be offered in its place, and a save of that copy is another, with a
-        // `preSave` and a `postSave` of its own.
-        not_written(open);
+    };
+    // Handed over, not yet written: the host owns the filesystem and its write can still fail, so
+    // the mark comes off at `Command::Written`, the host's word that the bytes are on disk, and
+    // not here (review 2470's V01, ADR 8415). Kept before the scripts below, whose changes are not
+    // in the bytes.
+    let save = open.handing();
+    let ran = open.view.run_document_scripts(
+        &open.document,
+        pdf_model::view::DocumentTrigger::DidSave,
+        page,
+    );
+    if open.view.activate_form_after_save(&open.document) || ran.changed {
+        open.stale();
     }
-    saved
+    Ok((written, save))
 }
 
 /// Says which signatures a whole copy left out: §12.8.1's byte range covers the bytes a signature
@@ -2145,7 +2153,7 @@ fn say_what_is_unsigned(
 /// the writer answered the section alone, `onto` that file, or the file it had to build; as
 /// [`Event::Saved`] where the document is held in memory.
 fn handed_to_the_host(
-    id: DocumentId,
+    (id, save): (DocumentId, crate::SaveNumber),
     open: &Open,
     bytes: Vec<u8>,
     onto: Option<crate::Prefix>,
@@ -2154,6 +2162,7 @@ fn handed_to_the_host(
     if whole {
         return Event::FreshCopy {
             document: id,
+            save,
             bytes,
         };
     }
@@ -2167,12 +2176,14 @@ fn handed_to_the_host(
         None => {
             return Event::Saved {
                 document: id,
+                save,
                 bytes,
             };
         }
     };
     Event::Appended {
         document: id,
+        save,
         update,
     }
 }

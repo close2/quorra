@@ -1343,14 +1343,22 @@ answers in two places"
                 fragment,
             } => self.extracted(document, asked, &name, bytes, fragment),
             // The mark comes off when the bytes are on disk, which only this side knows (ADR 8415).
-            Event::Saved { document, bytes } => {
+            Event::Saved {
+                document,
+                save,
+                bytes,
+            } => {
                 if self.write_saved(document, &bytes) {
-                    queue.push_back(Command::Written { document });
+                    queue.push_back(Command::Written { document, save });
                 }
             }
-            Event::Appended { document, update } => {
+            Event::Appended {
+                document,
+                save,
+                update,
+            } => {
                 if self.write_appended(document, &update) {
-                    queue.push_back(Command::Written { document });
+                    queue.push_back(Command::Written { document, save });
                 }
             }
             // ADR 4219's offer, put on the question card: its default answer, the copy under the
@@ -1361,9 +1369,13 @@ answers in two places"
                 refusal,
                 carried,
             } => self.offer_fresh_copy(document, &refusal, carried),
-            Event::FreshCopy { document, bytes } => {
+            Event::FreshCopy {
+                document,
+                save,
+                bytes,
+            } => {
                 if self.write_fresh_copy(document, &bytes) {
-                    queue.push_back(Command::Written { document });
+                    queue.push_back(Command::Written { document, save });
                 }
             }
             // The title is marked, and a close asks first (`App::may_close`).

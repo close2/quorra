@@ -380,11 +380,20 @@ impl FileSinks {
 /// The hidden sibling `name` is written as: in its directory, so the rename is within one file
 /// system, and named by this process and the output's position so two runs never share one.
 fn hidden_beside(name: &Path, position: usize) -> PathBuf {
+    hidden_as(name, position, "partial")
+}
+
+/// `name`'s hidden sibling with the ending `role`, the name in it cut where it would leave the
+/// process, the position and the role no room: a name a directory holds has a hidden one beside it
+/// (ADR 10550).
+fn hidden_as(name: &Path, position: usize, role: &str) -> PathBuf {
     let file = name
         .file_name()
         .map_or_else(|| "output".into(), |file| file.to_string_lossy());
-    let hidden = format!(".{file}.{}-{position}.partial", std::process::id());
-    name.with_file_name(hidden)
+    name.with_file_name(pdf_transform::pattern::fitted(
+        &format!(".{file}"),
+        &format!(".{}-{position}.{role}", std::process::id()),
+    ))
 }
 
 impl Sinks for FileSinks {
@@ -586,10 +595,7 @@ fn keep(name: &Path, position: usize) -> std::io::Result<Option<PathBuf>> {
         Ok(metadata) if metadata.is_dir() => return Ok(None),
         Ok(_) => {}
     }
-    let file = name
-        .file_name()
-        .map_or_else(|| "output".into(), |file| file.to_string_lossy());
-    let kept = name.with_file_name(format!(".{file}.{}-{position}.kept", std::process::id()));
+    let kept = hidden_as(name, position, "kept");
     if std::fs::hard_link(name, &kept).is_err() {
         std::fs::copy(name, &kept)?;
     }
@@ -692,6 +698,22 @@ mod tests {
             "a failed pass wrote over the file at its name"
         );
         assert_eq!(listed(&at), ["out.pdf"], "the staged part was left behind");
+        let _ = std::fs::remove_dir_all(&at);
+    }
+
+    /// 3206-W08: a name as long as a directory takes is staged, kept and replaced like any other.
+    #[test]
+    fn a_name_at_the_limit_is_written_over_and_nothing_is_left_beside_it() {
+        let at = directory("long-name");
+        let name = at.join(format!("{}.pdf", "é".repeat(125)));
+        std::fs::write(&name, b"the file the person had").expect("the earlier file");
+        let sinks = FileSinks::default();
+        let mut writer = sinks.open(&name.to_string_lossy()).expect("it opens");
+        writer.write_all(b"%PDF-2.0").expect("it is written");
+        drop(writer);
+        sinks.commit().expect("it is put in place");
+        assert_eq!(std::fs::read(&name).expect("it reads"), b"%PDF-2.0");
+        assert_eq!(listed(&at).len(), 1, "a hidden file was left behind");
         let _ = std::fs::remove_dir_all(&at);
     }
 

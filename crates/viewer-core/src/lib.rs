@@ -104,6 +104,7 @@ mod questions;
 mod readback;
 mod recipient;
 mod report;
+mod saves;
 mod script_question;
 mod scripting;
 mod search;
@@ -151,6 +152,7 @@ pub use query::{
 pub use questions::{A_READ_ONLY_PRESS, ONE_QUESTION_AT_A_TIME, QuestionNumber, Wanted};
 pub use readback::ReadbackCache;
 pub use recipient::RecipientSecret;
+pub use saves::SaveNumber;
 pub use script_question::{AlertButton, AlertButtons, AlertIcon, ScriptAnswer, ScriptQuestion};
 pub use scripting::{ScriptAsks, ScriptRunners, Scripting};
 // §7.6.4.1's password is `pdf-syntax`'s type, named here for the hosts that hand it on

@@ -52,8 +52,12 @@ use pdf_syntax::ObjectId;
 use viewer_core::{
     A_READ_ONLY_PRESS, AttachHome, Command, Committing, DocumentId, Edit, Event,
     ONE_QUESTION_AT_A_TIME, PointerAction, Printing, Purpose, QuestionNumber, RestrictionLevel,
-    RestrictionOverride, RestrictionPolicy, RestrictionScope, Selection, Viewing,
+    RestrictionOverride, RestrictionPolicy, RestrictionScope, SaveNumber, Selection, Viewing,
 };
+
+/// How many saves wait for the window to say that their bytes are on the disk. One that failed is
+/// never spoken of, so past this the oldest is let go, and its edits count as in no file.
+const SAVES_WAITING: usize = 16;
 
 /// The most commands kept for one document.
 ///
@@ -629,8 +633,8 @@ struct Out {
     acts: Vec<Kept>,
     /// The person's *yes* to the question about [`KeptEdits::asked`].
     granted: bool,
-    /// How many of `acts` were before the command a save answers.
-    save_at: Option<usize>,
+    /// How many of `acts` were before each of the commands a save may answer.
+    save_at: Vec<usize>,
     /// Whether a save itself is among the commands.
     saves: bool,
     /// Whether form data is, which ends the keeping once the worker has answered for it.
@@ -713,8 +717,9 @@ pub struct KeptEdits {
     sent_at: Told,
     /// How many entries the last save that reached the disk wrote.
     written: Option<usize>,
-    /// Where a save answered by the exchange just taken in stands in the list.
-    save_point: usize,
+    /// Where in the list each save stands whose bytes are not known to be on the disk, oldest
+    /// first, by the number the worker gave it.
+    saves: Vec<(SaveNumber, usize)>,
     /// Whether the worker says its document holds unsaved work.
     worker_dirty: bool,
     /// Whether the worker has just been given again what its predecessor had, so that its word about
@@ -844,7 +849,7 @@ impl KeptEdits {
                 }
             }
             // The question may have been about a save.
-            self.out.save_at.get_or_insert(self.out.acts.len());
+            self.out.save_at.push(self.out.acts.len());
             return;
         }
         match command.bare() {
@@ -855,10 +860,10 @@ impl KeptEdits {
             Command::CancelField { field } => self.send_plain(Act::Cancel(field.clone())),
             Command::Undo => self.send_plain(Act::Undo),
             Command::Redo => self.send_plain(Act::Redo),
-            Command::Save | Command::SaveFreshCopy { .. } => {
+            Command::Save | Command::SaveFreshCopy { .. } | Command::SaveRevocation => {
                 self.send_plain(Act::CommitsAll);
                 self.out.saves = true;
-                self.out.save_at.get_or_insert(self.out.acts.len());
+                self.out.save_at.push(self.out.acts.len());
             }
             // What is printed is the committed value, as what is saved is.
             Command::Print(Printing::Start(_)) => self.send_plain(Act::CommitsAll),
@@ -1144,20 +1149,15 @@ impl KeptEdits {
             matches!(event, Event::Reported { notes, .. }
                 if notes.iter().any(|note| note.contains(ONE_QUESTION_AT_A_TIME)))
         });
-        let saved = events.iter().any(|event| {
-            matches!(
-                event,
-                Event::Saved { .. } | Event::Appended { .. } | Event::FreshCopy { .. }
-            )
-        });
+        let mut saves = events.iter().filter_map(Event::save);
         if granted && let Some((_, kept)) = self.asked.take() {
             self.push(kept);
         }
         let mut held = false;
         let sent = acts.len();
         for (index, kept) in acts.into_iter().enumerate() {
-            if save_at == Some(index) {
-                self.saved_here(saved);
+            for _ in save_at.iter().filter(|at| **at == index) {
+                self.saved_here(saves.next());
             }
             if kept.act == Act::Left {
                 self.left(focus);
@@ -1177,8 +1177,8 @@ impl KeptEdits {
                 self.push(kept);
             }
         }
-        if save_at == Some(sent) {
-            self.saved_here(saved);
+        for _ in save_at.iter().filter(|at| **at == sent) {
+            self.saved_here(saves.next());
         }
         // Asked of a widget the view does not show, the worker answers none, and it is there still.
         if focus.is_some() {
@@ -1201,11 +1201,20 @@ impl KeptEdits {
         }
     }
 
-    /// The place in the list of a save.
-    fn saved_here(&mut self, saved: bool) {
-        if saved {
-            self.save_point = self.entries.len();
+    /// The place in the list of the save of that number, where one answered.
+    ///
+    /// Where fewer saves answered than were asked for, a save is given the place of the earliest
+    /// command it may answer, and a number that already has a place keeps it: the worker chooses
+    /// the numbers, and one it gives twice counts no edit as written that the first did not hold.
+    fn saved_here(&mut self, save: Option<SaveNumber>) {
+        let Some(save) = save else { return };
+        if self.stopped.is_some() || self.saves.iter().any(|(known, _)| *known == save) {
+            return;
         }
+        if self.saves.len() >= SAVES_WAITING {
+            self.saves.remove(0);
+        }
+        self.saves.push((save, self.entries.len()));
     }
 
     /// Keeps a command the worker carried out.
@@ -1284,13 +1293,19 @@ impl KeptEdits {
         }
         self.bytes = 0;
         self.typed.clear();
+        self.saves.clear();
         self.written = None;
     }
 
-    /// The bytes a save answered with are on the disk.
-    pub fn saved(&mut self) {
-        if self.stopped.is_none() {
-            self.written = Some(self.save_point);
+    /// The bytes `save` answered with are on the disk. A number no save here has changes nothing.
+    pub fn saved(&mut self, save: SaveNumber) {
+        let Some(at) = self.saves.iter().position(|(known, _)| *known == save) else {
+            return;
+        };
+        // The newest file is the one the list is measured against (`Command::Written`), so those
+        // before it go with it.
+        if let Some((_, place)) = self.saves.drain(..=at).next_back() {
+            self.written = Some(place);
         }
     }
 
@@ -1356,6 +1371,8 @@ impl KeptEdits {
         );
         // The new worker says its own of the list; until it does, nothing is known of it.
         self.worker_dirty = false;
+        // It numbers its saves from the first again, so a number of the dead one's says nothing.
+        self.saves.clear();
         self.first.clear();
         self.pressed = Button::Idle;
         self.focus = None;
@@ -1765,7 +1782,7 @@ pub fn take_what_waits_for_the_last_file(
             front = *next;
         }
         let about = match &command {
-            Command::Written { document }
+            Command::Written { document, .. }
             | Command::OnDisk { document }
             | Command::SaveFreshCopy { document, .. }
             | Command::Respond { document, .. }
@@ -1904,7 +1921,7 @@ mod tests {
     use viewer_core::{
         Command, Committing, DocumentId, Edit, Event, FocusMove, ONE_QUESTION_AT_A_TIME,
         PointerAction, Purpose, QuestionNumber, RestrictionLevel, RestrictionOverride,
-        RestrictionPolicy, RestrictionScope, Selection, Viewing, Zoom,
+        RestrictionPolicy, RestrictionScope, SaveNumber, Selection, Viewing, Zoom,
     };
 
     use super::{
@@ -1937,9 +1954,10 @@ mod tests {
         }
     }
 
-    fn saved() -> Event {
+    fn saved(number: u64) -> Event {
         Event::Saved {
             document: DOCUMENT,
+            save: SaveNumber::new(number),
             bytes: Vec::new(),
         }
     }
@@ -2231,8 +2249,8 @@ mod tests {
     fn a_save_then_an_edit_are_both_sent_again() {
         let mut kept = KeptEdits::default();
         let _ = exchange(&mut kept, filled("a", "1"), &[]);
-        let _ = exchange(&mut kept, Command::Save, &[saved()]);
-        kept.saved();
+        let _ = exchange(&mut kept, Command::Save, &[saved(1)]);
+        kept.saved(SaveNumber::new(1));
         let _ = exchange(&mut kept, filled("b", "2"), &[]);
         let _ = kept.told(true);
         let (sent, _) = sent_again(&mut kept);
@@ -2252,9 +2270,9 @@ mod tests {
             let mut kept = KeptEdits::default();
             let _ = exchange(&mut kept, filled("a", "1"), &[]);
             let _ = kept.told(true);
-            let _ = exchange(&mut kept, Command::Save, &[saved()]);
+            let _ = exchange(&mut kept, Command::Save, &[saved(1)]);
             if reached {
-                kept.saved();
+                kept.saved(SaveNumber::new(1));
                 assert_eq!(kept.told(false), Some(false));
             }
             let (sent, _) = sent_again(&mut kept);
@@ -2264,6 +2282,55 @@ mod tests {
             assert_eq!(kept.moved_mark(), Some(!reached));
             assert_eq!(kept.moved_mark(), None, "and is stated once");
         }
+    }
+
+    /// **Each of two saves in flight has a place of its own** (ADR 10546): the new worker is told of
+    /// the newest whose bytes reached the disk, whichever word came last, and a number the worker
+    /// made up or gave twice counts nothing the file does not hold.
+    #[test]
+    fn a_new_worker_is_told_of_the_newest_save_that_reached_the_disk() {
+        // The numbers the two saves answer with, those the window says are on the disk, and how
+        // many edits stand ahead of the word to the new worker.
+        for (numbers, reached, ahead) in [
+            ([1, 2], &[1][..], Some(1)),
+            ([1, 2], &[2], Some(2)),
+            ([1, 2], &[1, 2], Some(2)),
+            ([1, 2], &[2, 1], Some(2)),
+            ([1, 2], &[3], None),
+            ([1, 2], &[], None),
+            ([7, 7], &[7], Some(1)),
+            ([7, 7], &[7, 7], Some(1)),
+        ] {
+            let mut kept = KeptEdits::default();
+            for (edit, number) in ["1", "2"].into_iter().zip(numbers) {
+                let _ = exchange(&mut kept, filled("a", edit), &[]);
+                let _ = exchange(&mut kept, Command::Save, &[saved(number)]);
+            }
+            for number in reached {
+                kept.saved(SaveNumber::new(*number));
+            }
+            let (sent, _) = sent_again(&mut kept);
+            let told = sent.iter().position(|command| command.contains("OnDisk"));
+            let edits = told.map(|at| {
+                sent[..at]
+                    .iter()
+                    .filter(|command| command.contains("SetField"))
+                    .count()
+            });
+            assert_eq!(edits, ahead, "{numbers:?} {reached:?}: {sent:?}");
+        }
+    }
+
+    /// The first save of a worker that replaced another has the number the dead one's first had, and
+    /// a word that comes late is about bytes this list no longer places.
+    #[test]
+    fn a_dead_workers_save_is_not_taken_for_the_new_ones() {
+        let mut kept = KeptEdits::default();
+        let _ = exchange(&mut kept, filled("a", "1"), &[]);
+        let _ = exchange(&mut kept, Command::Save, &[saved(1)]);
+        let _ = sent_again(&mut kept);
+        kept.saved(SaveNumber::new(1));
+        assert_eq!(kept.written, None);
     }
 
     /// **What waited in the window goes the way of the list** (ADR 9938): a change is taken out of
@@ -2798,7 +2865,10 @@ mod tests {
         let mut queue = std::collections::VecDeque::from([
             filled("a", "1"),
             Command::Copy,
-            Command::Written { document: other },
+            Command::Written {
+                document: other,
+                save: SaveNumber::new(1),
+            },
             Command::Focus(other),
             filled("b", "2"),
             Command::Unanswered { document: DOCUMENT },

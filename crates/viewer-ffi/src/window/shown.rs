@@ -21,6 +21,7 @@
 use pdf_model::view::Entered;
 use pdf_syntax::ObjectId;
 use viewer_core::{Answer, Command, FormField, Query};
+use viewer_host::c_text;
 use viewer_host::form::{Built, Remake, remake};
 use viewer_host::native_window::NativeWindow;
 
@@ -34,7 +35,7 @@ use crate::{Matches, Reads, Status};
 pub(super) struct Shown {
     /// The free text annotation whose editor the window owes or the caller has up, which
     /// `quorra_window_set_free_text` names back (ADR 8430), with the file it is an object of.
-    pub(super) typing_into: Option<viewer_host::OpenedOver<ObjectId>>,
+    pub(super) typing_into: Option<viewer_host::OpenedOver<(ObjectId, String)>>,
     /// The names `quorra_window_offer_detach` offered, which `quorra_window_detach` chooses from by
     /// position (ADR 8494), with the file whose they are: a name alone is another file's
     /// attachment as soon as that file is in front (ADR 9743).
@@ -126,6 +127,11 @@ impl Window {
             return Ok(());
         }
         let kind = viewer_host::control_kind(&found.control);
+        // The caller was given the value as a C string holds it (ADR 10547).
+        let text = match &found.value {
+            Some(value) if !value.obscured => c_text::typed_over(&value.text, &text),
+            _ => text,
+        };
         let edit = self.state.showing.typed_paths.typed(
             Some(&kind),
             &found.name.qualified,

@@ -112,7 +112,11 @@ impl Viewer {
         let Some(open) = self.focused_mut() else {
             return;
         };
-        open.scroll = view.scroll;
+        // A scroll that is not finite is no place on the page, for the reason [`Self::scroll`] gives
+        // (ADR 10548); the page and the magnification are the view's still.
+        if view.scroll.0.is_finite() && view.scroll.1.is_finite() {
+            open.scroll = view.scroll;
+        }
         events.push(damage(viewport));
     }
 

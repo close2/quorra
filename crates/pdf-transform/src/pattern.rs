@@ -139,8 +139,40 @@ impl Pattern {
     /// the verb has no title — expands to its ordinal, so a name is always produced; a verb
     /// checks [`Self::names_a_page`] and [`Self::names_a_title`] up front and refuses the
     /// pattern where that matters.
+    ///
+    /// A last component past `EXPANDED_BYTES` is made to fit by cutting what the document wrote
+    /// in it, `%t`'s and `%l`'s text and never the pattern's own or a number, so the name is still
+    /// one [`Self::admits`] takes and the ordinal that tells two outputs apart stays. A pattern too
+    /// long by itself is left as it was typed: the operator's name is not this program's to change,
+    /// and the file system refuses it in its own words.
     #[must_use]
     pub fn expand(&self, fill: &Fill<'_>) -> Expanded {
+        let whole = self.expanded(fill, usize::MAX);
+        let component = |name: &str| name.rsplit('/').next().unwrap_or(name).len();
+        if component(&whole.name) <= EXPANDED_BYTES {
+            return whole;
+        }
+        // The longest text each document-chosen piece may keep, found by halving: a piece shorter
+        // than it is left whole, so a short label beside a long title is not cut for the title.
+        let (mut fits, mut too_long) = (1_usize, EXPANDED_BYTES);
+        while fits.saturating_add(1) < too_long {
+            let tried = fits.midpoint(too_long);
+            if component(&self.expanded(fill, tried).name) <= EXPANDED_BYTES {
+                fits = tried;
+            } else {
+                too_long = tried;
+            }
+        }
+        let cut = self.expanded(fill, fits);
+        if component(&cut.name) <= EXPANDED_BYTES {
+            cut
+        } else {
+            whole
+        }
+    }
+
+    /// [`Self::expand`], each text the document wrote cut to `room` bytes.
+    fn expanded(&self, fill: &Fill<'_>, room: usize) -> Expanded {
         let mut name = String::new();
         let mut sanitised = false;
         for piece in &self.pieces {
@@ -157,6 +189,7 @@ impl Pattern {
                 Piece::Label => match fill.label {
                     Some(label) => {
                         let clean = sanitise(label);
+                        let clean = shortened(&clean, room);
                         sanitised |= clean != label;
                         name.push_str(&clean);
                     }
@@ -165,6 +198,7 @@ impl Pattern {
                 Piece::Title => match fill.title {
                     Some(title) => {
                         let clean = sanitise(title);
+                        let clean = shortened(&clean, room);
                         sanitised |= clean != title;
                         name.push_str(&clean);
                     }
@@ -330,6 +364,70 @@ pub fn sanitise(text: &str) -> String {
     }
 }
 
+/// The longest file name this project writes, in bytes: the most ext4, XFS and Btrfs take in one
+/// component, and under the 255 UTF-16 units NTFS and APFS take, so a name written on one system
+/// is one it could have written on the others (ADR 9049).
+pub const COMPONENT_BYTES: usize = 255;
+
+/// The longest name [`Pattern::expand`] makes out of a document's text: [`COMPONENT_BYTES`] less
+/// what `crate::images::mask_name` puts in a mask's name beyond its image's.
+const EXPANDED_BYTES: usize = COMPONENT_BYTES.saturating_sub(".mask".len());
+
+/// The longest extension [`split_extension`] calls one, in bytes with its full stop; a longer
+/// one is part of the name rather than a type.
+const EXTENSION_BYTES: usize = 16;
+
+/// `stem` and `ending` as one file name of at most [`COMPONENT_BYTES`], the stem cut on a
+/// character where the two are longer and the ending kept whole — what a file manager opens the
+/// file by, or the ordinal that tells it from its neighbour. **Every name this project makes out
+/// of another one is made here** (ADR 10550).
+///
+/// An ending that leaves no room for a stem is cut itself, so that the answer always fits.
+#[must_use]
+pub fn fitted(stem: &str, ending: &str) -> String {
+    let ending = cut_to(ending, COMPONENT_BYTES);
+    let room = COMPONENT_BYTES.saturating_sub(ending.len());
+    let kept = cut_to(stem, room);
+    if ending.is_empty() && kept.len() < stem.len() {
+        // Windows drops a trailing full stop or space, so a cut may not leave one last.
+        return kept.trim_end_matches(['.', ' ']).to_owned();
+    }
+    format!("{kept}{ending}")
+}
+
+/// `text` in at most `room` bytes, its extension kept where there is room for one: `%t` is an
+/// embedded file's whole name where the verb takes attachments out.
+fn shortened(text: &str, room: usize) -> String {
+    if text.len() <= room {
+        return text.to_owned();
+    }
+    let (stem, extension) = split_extension(text);
+    match room.checked_sub(extension.len()) {
+        Some(left) if left > 0 => format!("{}{extension}", cut_to(stem, left)),
+        _ => cut_to(text, room).to_owned(),
+    }
+}
+
+/// A file name's stem and its extension with the full stop, `("report", ".pdf")`; the extension is
+/// empty where the only full stop is the first character or what follows the last one is too long
+/// to be a type.
+#[must_use]
+pub fn split_extension(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(at) if at > 0 && name.len().saturating_sub(at) <= EXTENSION_BYTES => name.split_at(at),
+        _ => (name, ""),
+    }
+}
+
+/// The first `room` bytes of `text`, fewer where that would end inside a character.
+fn cut_to(text: &str, room: usize) -> &str {
+    let mut end = room.min(text.len());
+    while !text.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    text.get(..end).unwrap_or("")
+}
+
 impl FromStr for Pattern {
     type Err = PatternError;
 
@@ -445,7 +543,10 @@ mod tests {
         assert!(literal.admits("report.pdf"));
         assert!(!literal.admits("report.pdf2"));
     }
-    use super::{Fill, Pattern, PatternError, sanitise};
+    use super::{
+        COMPONENT_BYTES, EXPANDED_BYTES, Fill, Pattern, PatternError, fitted, sanitise,
+        split_extension,
+    };
 
     fn fill(ordinal: usize, count: usize, label: Option<&str>) -> Fill<'_> {
         Fill {
@@ -527,5 +628,75 @@ mod tests {
             let pattern: Pattern = text.parse().expect("parses");
             assert_eq!(pattern.to_string(), text);
         }
+    }
+
+    #[test]
+    fn a_name_made_of_two_parts_fits_and_keeps_its_ending() {
+        assert_eq!(fitted("form", ".edited.pdf"), "form.edited.pdf");
+        for letter in ["a", "é", "€", "𝔸"] {
+            let made = fitted(&letter.repeat(300), " (1000).pdf");
+            assert!(made.len() <= COMPONENT_BYTES, "{}", made.len());
+            assert!(made.len() > COMPONENT_BYTES - 4, "{}", made.len());
+            assert!(made.ends_with(&format!("{letter} (1000).pdf")), "{made}");
+        }
+        // An ending of 400 bytes is cut to 254, the last whole character inside 255, and one byte
+        // is left for the stem.
+        assert_eq!(
+            fitted("a", &"é".repeat(200)),
+            format!("a{}", "é".repeat(127))
+        );
+        assert_eq!(split_extension("a.b.pdf"), ("a.b", ".pdf"));
+        assert_eq!(split_extension(".profile"), (".profile", ""));
+        assert_eq!(
+            split_extension("a.an ending no type has"),
+            ("a.an ending no type has", "")
+        );
+    }
+
+    /// 3206-W08 where the name is a title's: what the document wrote is cut, and the ordinal and
+    /// the extension the operator typed stay, so a broker still admits the name.
+    #[test]
+    fn a_long_title_is_cut_and_the_rest_of_the_name_is_not() {
+        let pattern: Pattern = "out/%t-%l-%d.pdf".parse().expect("a pattern");
+        let title = "é".repeat(400);
+        let made = pattern.expand(&Fill {
+            ordinal: 7,
+            count: 12,
+            page: Some(3),
+            label: Some("iii"),
+            title: Some(&title),
+        });
+        let component = made.name.strip_prefix("out/").expect("the directory");
+        assert!(component.len() <= EXPANDED_BYTES, "{}", component.len());
+        assert!(component.len() + 2 > EXPANDED_BYTES, "{}", component.len());
+        assert!(component.ends_with("é-iii-07.pdf"), "{component}");
+        assert!(made.sanitised, "the caller is told the title was changed");
+        assert!(pattern.admits(&made.name));
+
+        // An attachment's name is the title, and what opens it is its extension.
+        let pattern: Pattern = "%t".parse().expect("a pattern");
+        let made = pattern.expand(&Fill {
+            ordinal: 1,
+            count: 1,
+            page: None,
+            label: None,
+            title: Some(&format!("{}.xlsx", "€".repeat(200))),
+        });
+        assert!(made.name.ends_with("€.xlsx"), "{}", made.name);
+        assert!(made.name.len() <= EXPANDED_BYTES);
+
+        let typed = format!("{}-%t", "x".repeat(300));
+        let pattern: Pattern = typed.parse().expect("a pattern");
+        let fill = Fill {
+            ordinal: 1,
+            count: 1,
+            page: None,
+            label: None,
+            title: Some("one"),
+        };
+        assert_eq!(
+            pattern.expand(&fill).name,
+            format!("{}-one", "x".repeat(300))
+        );
     }
 }

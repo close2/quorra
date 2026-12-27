@@ -34,7 +34,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use pdf_model::view::WidgetAppearances;
-use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, Viewer};
+use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber, Viewer};
 
 use crate::in_order::{Behind, Given};
 use crate::opened_for::OpenedOver;
@@ -837,6 +837,17 @@ impl WindowState {
         !self.behind_the_turn.is_empty() || !self.due.is_empty() || self.order.holds_some()
     }
 
+    /// Whether words typed into `note` wait to be carried out, so that its window says what the note
+    /// held before them: an editor is written over by no answer older than what it shows, as
+    /// [`crate::loading::fields_changed_behind`] says of a field (ADR 10546).
+    #[must_use]
+    pub fn note_waits(&self, note: pdf_syntax::ObjectId) -> bool {
+        self.behind_the_turn
+            .iter()
+            .chain(&self.due)
+            .any(|waiting| crate::loading::note_changed_by(waiting.command()) == Some(note))
+    }
+
     /// Whether the document in the window's front is still to be brought to the viewer's, by a command
     /// that waits or by the end of the drain ([`crate::in_order::Order`]), so that every answer of the viewer is about the other one. A window places no field's
     /// control and no popup meanwhile: placed then, they would stand for the document in front, and
@@ -1485,8 +1496,16 @@ pub trait NativeWindow {
                 bytes,
                 fragment,
             } => self.extracted(document, asked, &name, bytes, fragment),
-            Event::Saved { document, bytes } => self.write_saved(document, &bytes),
-            Event::Appended { document, update } => self.write_appended(document, &update),
+            Event::Saved {
+                document,
+                save,
+                bytes,
+            } => self.write_saved((document, save), &bytes),
+            Event::Appended {
+                document,
+                save,
+                update,
+            } => self.write_appended((document, save), &update),
             Event::FreshCopyOffered {
                 document,
                 refusal,
@@ -1495,7 +1514,11 @@ pub trait NativeWindow {
                 self.state_mut().fresh_copy_for = Some(document);
                 self.offer_fresh_copy(&crate::saving::fresh_copy_question(&refusal, carried));
             }
-            Event::FreshCopy { document, bytes } => self.write_fresh_copy(document, &bytes),
+            Event::FreshCopy {
+                document,
+                save,
+                bytes,
+            } => self.write_fresh_copy((document, save), &bytes),
             Event::Dirty { document, dirty } => self.dirtied(document, dirty),
             Event::Searched {
                 document,
@@ -2665,19 +2688,23 @@ pub trait NativeWindow {
     ///
     /// Beside `document`'s own file, which need not be the one in front, and the core is told once
     /// the bytes are on disk — the one thing that takes the unsaved mark off (ADR 8415).
-    fn write_saved(&mut self, document: DocumentId, bytes: &[u8]) {
+    fn write_saved(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
         let said = self
             .path_of(document)
             .ok_or_else(|| {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| crate::saving::saved(&path, bytes));
-        self.written(document, said);
+        self.written((document, save), said);
     }
 
     /// [`Self::write_saved`], for a document on disk: its file is copied from the handle the viewer
     /// reads it by, and the update written after it (ADR 10158).
-    fn write_appended(&mut self, document: DocumentId, update: &viewer_core::Appended) {
+    fn write_appended(
+        &mut self,
+        (document, save): (DocumentId, SaveNumber),
+        update: &viewer_core::Appended,
+    ) {
         let said = self
             .path_of(document)
             .zip(self.state().viewer.file_of(document))
@@ -2685,26 +2712,30 @@ pub trait NativeWindow {
                 "the document saved is no longer open, so nothing was written".to_owned()
             })
             .and_then(|(path, original)| crate::saving::appended(&path, &original, update));
-        self.written(document, said);
+        self.written((document, save), said);
     }
 
     /// The whole copy the reader asked for, written beside `document` by
     /// [`crate::saving::fresh_copy`] (ADR 4219), and the core told once it is on disk (ADR 8415).
-    fn write_fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
+    fn write_fresh_copy(&mut self, (document, save): (DocumentId, SaveNumber), bytes: &[u8]) {
         let said = self
             .path_of(document)
             .ok_or_else(|| {
                 "the document copied is no longer open, so nothing was written".to_owned()
             })
             .and_then(|path| crate::saving::fresh_copy(&path, bytes));
-        self.written(document, said);
+        self.written((document, save), said);
     }
 
     /// What a write said, and [`Command::Written`] where it is on disk; a refusal leaves the
     /// document's unsaved mark on (review 2470's V01, ADR 8415).
-    fn written(&mut self, document: DocumentId, said: Result<String, String>) {
+    fn written(
+        &mut self,
+        (document, save): (DocumentId, SaveNumber),
+        said: Result<String, String>,
+    ) {
         if said.is_ok() {
-            self.dispatch(Command::Written { document });
+            self.dispatch(Command::Written { document, save });
         }
         self.say(&said.unwrap_or_else(|refusal| refusal));
     }

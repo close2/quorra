@@ -15,7 +15,7 @@ use viewer_host::form::Remake;
 use super::{FieldChange, Placed, build_all, build_at, give_the_keyboard, stale, takes_over};
 
 /// A field with one widget, `number`, holding `value`.
-fn a_field(name: &str, number: u32, control: Control, value: &str) -> FormField {
+pub(super) fn a_field(name: &str, number: u32, control: Control, value: &str) -> FormField {
     FormField {
         name: FieldName {
             qualified: name.into(),
@@ -64,13 +64,13 @@ fn a_form(limit: Option<u32>, labels: &[&str]) -> [FormField; 2] {
 }
 
 /// What the controls sent.
-type Sent = Rc<RefCell<Vec<FieldChange>>>;
+pub(super) type Sent = Rc<RefCell<Vec<FieldChange>>>;
 
 /// Where a control sends what a person does.
-type Sink = Rc<dyn Fn(FieldChange)>;
+pub(super) type Sink = Rc<dyn Fn(FieldChange)>;
 
 /// The controls of `fields`, what they send, and where they send it.
-fn built(fields: &[FormField], suppress: &Rc<Cell<bool>>) -> (Vec<Placed>, Sent, Sink) {
+pub(super) fn built(fields: &[FormField], suppress: &Rc<Cell<bool>>) -> (Vec<Placed>, Sent, Sink) {
     let sent: Sent = Rc::default();
     let target = Rc::clone(&sent);
     let change: Sink = Rc::new(move |event| target.borrow_mut().push(event));
@@ -124,7 +124,7 @@ fn the_control_made_in_place_of_another_keeps_the_keyboard_and_commits_nothing()
     let made = build_at(&a_form(Some(8), &["a"]), 0, false, &suppress, &change).expect("the entry");
     page.put(&made.widget, 0.0, 0.0);
     let focused = GtkWindowExt::focus(&window);
-    takes_over(was, &made.widget, focused.as_ref(), &suppress);
+    takes_over(&placed[0], &made, focused.as_ref(), &suppress);
     page.remove(was);
     turn();
 

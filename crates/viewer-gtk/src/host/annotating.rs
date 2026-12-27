@@ -22,7 +22,7 @@ use viewer_core::PointerAction;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::attaching::{self, Files};
 use viewer_host::native_window::NativeWindow;
-use viewer_host::{OpenedOver, Pointed, Topic, annotating};
+use viewer_host::{OpenedOver, Pointed, Topic, annotating, c_text};
 
 use super::questions::closes_on_escape;
 use super::{Host, with};
@@ -276,13 +276,14 @@ pub(crate) fn free_text_editor(
     column.append(&prompt(&view, "What the annotation says:"));
     view.set_wrap_mode(gtk4::WrapMode::WordChar);
     view.set_vexpand(true);
-    view.buffer().set_text(text);
+    view.buffer().set_text(&c_text::shown(text));
+    let held = text.to_owned();
     column.append(&view);
     let accept = gtk4::Button::with_label("OK");
     let (dialogue, typed) = (dialog.clone(), view.buffer());
     accept.connect_clicked(move |_| {
         let (start, end) = typed.bounds();
-        accepted(typed.text(&start, &end, false).into());
+        accepted(c_text::typed_over(&held, &typed.text(&start, &end, false)));
         dialogue.close();
     });
     column.append(&buttons(&dialog, &accept));

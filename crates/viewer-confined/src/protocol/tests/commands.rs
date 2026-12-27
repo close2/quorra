@@ -317,6 +317,7 @@ fn every_carried_command_round_trips() {
         // The host's word that a save's bytes are on disk (ADR 8415).
         Command::Written {
             document: DocumentId(3),
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
         },
         // Where among the edits made again the last save was (ADR 9937).
         Command::OnDisk {

@@ -1004,6 +1004,15 @@ pub fn fields_changed_behind(behind: &VecDeque<Behind>) -> Vec<QualifiedName> {
         .collect()
 }
 
+/// The text note whose words `command` changes, where that is what it does.
+#[must_use]
+pub fn note_changed_by(command: &Command) -> Option<pdf_syntax::ObjectId> {
+    match command.bare() {
+        Command::Edit(Edit::SetNoteText { annotation, .. }) => Some(*annotation),
+        _ => None,
+    }
+}
+
 /// Whether an edit sent now would wait behind one of `behind` ([`waits`]). A window that makes an edit
 /// out of the value the viewer answers with takes the reads in first where this says so
 /// ([`Turning::land`]): the viewer answers with the value as it was before whatever waits, and the

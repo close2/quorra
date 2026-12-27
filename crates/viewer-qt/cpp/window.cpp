@@ -286,19 +286,27 @@ void writeTheLine(QLineEdit* entry, const QString& text)
     entry->setText(text);
 }
 
-/// `held` as a text editor holding it answers it.
+/// `held` with every break between its lines a line feed, which is how `typedIn` spells them.
 ///
-/// `QTextDocument::toPlainText` spells every line break a line feed and a no-break space a space,
-/// and a value keeps the ones its file states, so the two are compared in the editor's spelling: a
+/// A value keeps the breaks its file states, so the two are compared in the editor's spelling: a
 /// value written back because it differs takes the caret, the selection and the scrolling with it.
 QString asPlainText(QString held)
 {
     held.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
-    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator)}) {
+    for (const QChar ends : {QChar(u'\r'), QChar(QChar::LineSeparator), QChar(QChar::ParagraphSeparator),
+                             QChar(u'\uFDD0'), QChar(u'\uFDD1')}) {
         held.replace(ends, QChar(u'\n'));
     }
-    held.replace(QChar(QChar::Nbsp), QChar(u' '));
     return held;
+}
+
+/// What a text editor holds, its lines ended by line feeds.
+///
+/// Not `toPlainText`, which answers a no-break space as a space: a key pressed anywhere in a value
+/// would then write every one of the file's over (ADR 10547).
+QString typedIn(const QPlainTextEdit* editor)
+{
+    return asPlainText(editor->document()->toRawText());
 }
 
 /// The line of text a control is typed into: the line edit itself, or an editable combo box's.
@@ -4356,7 +4364,7 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
         const auto held = std::make_shared<qsizetype>(0);
         connect(entry, &QPlainTextEdit::textChanged, this, [this, index, entry, cap, held] {
             if (busy_ || writing_) {
-                *held = cap >= 0 ? entry->toPlainText().toUcs4().size() : 0;
+                *held = cap >= 0 ? typedIn(entry).toUcs4().size() : 0;
                 return;
             }
             Busy guard(busy_);
@@ -4371,7 +4379,7 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
                 const qsizetype most = std::max<qsizetype>(cap, *held);
                 QTextCursor cursor = entry->textCursor();
                 for (int pass = 0; pass < 2; ++pass) {
-                    const qsizetype excess = entry->toPlainText().toUcs4().size() - most;
+                    const qsizetype excess = typedIn(entry).toUcs4().size() - most;
                     if (excess <= 0) {
                         break;
                     }
@@ -4384,9 +4392,9 @@ QWidget* MainWindow::makeControl(std::size_t index, const QtControl& control)
                     cursor.removeSelectedText();
                 }
                 entry->setTextCursor(cursor);
-                *held = entry->toPlainText().toUcs4().size();
+                *held = typedIn(entry).toUcs4().size();
             }
-            const QByteArray utf8 = entry->toPlainText().toUtf8();
+            const QByteArray utf8 = typedIn(entry).toUtf8();
             host_->set_control(index, rust::Str(utf8.constData(), static_cast<std::size_t>(utf8.size())));
             applyUpdates();
         });
@@ -4629,7 +4637,7 @@ void MainWindow::makeControlsAgain(const rust::Vec<std::uint32_t>& places)
         }
         if (auto *from = qobject_cast<QPlainTextEdit*>(was), *into = qobject_cast<QPlainTextEdit*>(now);
             from != nullptr && into != nullptr) {
-            into->setPlainText(from->toPlainText());
+            into->setPlainText(typedIn(from));
             QTextCursor caret = into->textCursor();
             caret.setPosition(from->textCursor().position());
             into->setTextCursor(caret);
@@ -4757,7 +4765,7 @@ void MainWindow::editNote(const QtPopup& window, int position)
     noteEditor_ = editor;
     noteSaid_ = said;
     noteFaces_ = new NoteFaces(editor->document());
-    noteSent_ = editor->toPlainText();
+    noteSent_ = typedIn(editor);
     styleNote(window);
     // The character the press was on in the note's document, as a place in the editor's: a
     // rich note's is a place in `/Contents` the host finds (ADR 1770), and a plain note's document
@@ -4783,7 +4791,7 @@ void MainWindow::editNote(const QtPopup& window, int position)
             return;
         }
         // A format set over the text changes the document and no character of it.
-        const QString typed = editor->toPlainText();
+        const QString typed = typedIn(editor);
         if (typed == noteSent_) {
             return;
         }
@@ -4814,7 +4822,20 @@ void MainWindow::styleNote(const QtPopup& window)
     // text; and the faces are the window's, sized at the resolution it draws them at.
     std::vector<NoteFaces::Span> spans;
     const QString answered = asPlainText(text(window.text));
-    const bool same = noteEditor_->toPlainText() == answered;
+    // The window's text is the note's: an undo, a redo, a script's words or a refusal is what the
+    // editor shows next, or the next key would write the old words back. Not while something typed
+    // here waits, when the window still says what the note held before it (ADR 10546). As the text
+    // sent, so that the change is not one to send.
+    if (typedIn(noteEditor_) != answered && !host_->note_waits(noteNumber_, noteGeneration_)) {
+        const int caret = noteEditor_->textCursor().position();
+        noteSent_ = answered;
+        noteEditor_->setPlainText(answered);
+        QTextCursor put = noteEditor_->textCursor();
+        put.movePosition(QTextCursor::End);
+        put.setPosition(std::min(caret, put.position()));
+        noteEditor_->setTextCursor(put);
+    }
+    const bool same = typedIn(noteEditor_) == answered;
     const qreal pixelsPerPoint = noteEditor_->logicalDpiX() / 72.0;
     for (const QtNoteSpan& span : window.spans) {
         if (!same || span.paragraph >= window.rich.size()) {
@@ -4918,7 +4939,7 @@ void MainWindow::placeControls()
             break;
         case 1:
             if (auto* entry = qobject_cast<QPlainTextEdit*>(widget);
-                entry != nullptr && entry->toPlainText() != asPlainText(shows)) {
+                entry != nullptr && typedIn(entry) != asPlainText(shows)) {
                 const int caret = entry->textCursor().position();
                 entry->setPlainText(shows);
                 QTextCursor put = entry->textCursor();
@@ -5896,7 +5917,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
         }
     };
     over(7, code->text(), QStringLiteral("as opened"));
-    over(8, note->toPlainText(), QStringLiteral("as opened"));
+    over(8, typedIn(note), QStringLiteral("as opened"));
     code->setFocus();
     turn(20);
     code->setCursorPosition(2);
@@ -5906,7 +5927,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     inside.setPosition(2);
     note->setTextCursor(inside);
     note->insertPlainText(QStringLiteral("x"));
-    over(8, note->toPlainText(), QStringLiteral("after a refused character"));
+    over(8, typedIn(note), QStringLiteral("after a refused character"));
 
     // 3224-S05: a drop-down says a value that is none of its options, and chooses none.
     auto* size = qobject_cast<QComboBox*>(window.controls_[9]);
@@ -5916,6 +5937,43 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
                  .arg(size == nullptr ? QString() : size->placeholderText())
                  .arg(size == nullptr ? -2 : size->currentIndex()));
     }
+
+    // 3174-H24: a note's editor shows what the note says after an undo and after a redo, and the
+    // next key adds to that; a no-break space of the file's is still one after a key.
+    const auto says = [&window] {
+        for (const QtPopup& popup : window.host_->popups(9.0F)) {
+            if (popup.retypes) {
+                return asPlainText(text(popup.text));
+            }
+        }
+        return QString();
+    };
+    for (const QtPopup& popup : window.host_->popups(9.0F)) {
+        if (popup.retypes) {
+            window.editNote(popup, -1);
+        }
+    }
+    if (window.noteEditor_ == nullptr) {
+        fail(QStringLiteral("the note's window opened no editor"));
+        return failed;
+    }
+    const auto both = [&](const QString& expected, const QString& after) {
+        const QString shows = window.noteEditor_ == nullptr ? QStringLiteral("(no editor)")
+                                                            : typedIn(window.noteEditor_);
+        if (shows != expected || says() != expected) {
+            fail(QStringLiteral("%1, the note's editor shows \"%2\" and the note says \"%3\"")
+                     .arg(after, shows, says()));
+        }
+    };
+    const QString opened = QStringLiteral("a\u00A0b\nc");
+    both(opened, QStringLiteral("as opened"));
+    window.noteEditor_->insertPlainText(QStringLiteral("d"));
+    both(opened + QStringLiteral("d"), QStringLiteral("after a key"));
+    undo();
+    both(opened, QStringLiteral("after the undo"));
+    window.noteEditor_->moveCursor(QTextCursor::End);
+    window.noteEditor_->insertPlainText(QStringLiteral("e"));
+    both(opened + QStringLiteral("e"), QStringLiteral("after a key that follows an undo"));
     return failed;
 }
 

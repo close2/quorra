@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use pdf_syntax::{Document, Object, ObjectId};
 use viewer_core::{
     Answer, AttachHome, Command, CopyProtection, DocumentId, Edit, Event, Holding, PageTarget,
-    Purpose, Query, Selection, Viewer,
+    Purpose, Query, SaveNumber, Selection, Viewer,
 };
 
 const DOCUMENT: DocumentId = DocumentId(1);
@@ -431,6 +431,11 @@ fn act(viewer: &mut Viewer, what: Act) -> Vec<Event> {
 
 /// The file a save makes: the update, or the copy a refused update offers.
 fn saved(viewer: &mut Viewer) -> Result<Document, Vec<Event>> {
+    saved_under_its_number(viewer).map(|(document, _)| document)
+}
+
+/// [`saved`], with the number of the save.
+fn saved_under_its_number(viewer: &mut Viewer) -> Result<(Document, SaveNumber), Vec<Event>> {
     let mut events = does(viewer, Command::Save);
     if events
         .iter()
@@ -445,10 +450,12 @@ fn saved(viewer: &mut Viewer) -> Result<Document, Vec<Event>> {
         );
     }
     let made = events.iter().find_map(|event| match event {
-        Event::Saved { bytes, .. } | Event::FreshCopy { bytes, .. } => Some(bytes.clone()),
+        Event::Saved { bytes, save, .. } | Event::FreshCopy { bytes, save, .. } => {
+            Some((bytes.clone(), *save))
+        }
         _ => None,
     });
-    made.map(|bytes| Document::open(bytes).expect("what was saved opens"))
+    made.map(|(bytes, save)| (Document::open(bytes).expect("what was saved opens"), save))
         .ok_or(events)
 }
 
@@ -766,8 +773,15 @@ fn a_second_save_and_a_file_on_disk_hold_the_same() {
     for file in FILES {
         let mut viewer = opened(file, Page::Own);
         act(&mut viewer, Act::Note);
-        let first = held(&saved(&mut viewer).expect("it is saved"));
-        does(&mut viewer, Command::Written { document: DOCUMENT });
+        let (first, save) = saved_under_its_number(&mut viewer).expect("it is saved");
+        let first = held(&first);
+        does(
+            &mut viewer,
+            Command::Written {
+                document: DOCUMENT,
+                save,
+            },
+        );
         act(&mut viewer, Act::FileInTheDocument);
         let second = held(&saved(&mut viewer).expect("it is saved again"));
         assert_eq!(second.marks, first.marks, "{file:?}");

@@ -332,6 +332,7 @@ internal static partial class Native
     internal const uint QUORRA_DUPLEX_SIMPLEX = 0;
     internal const uint QUORRA_DUPLEX_FLIP_SHORT_EDGE = 1;
     internal const uint QUORRA_DUPLEX_FLIP_LONG_EDGE = 2;
+    internal const uint QUORRA_DUPLEX_INHERIT = 3;
 
     internal const uint QUORRA_SHORTFALL_EMPTY_MAPPING = 0;
     internal const uint QUORRA_SHORTFALL_INCOMPLETE_TO_UNICODE = 1;

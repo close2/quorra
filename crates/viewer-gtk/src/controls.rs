@@ -10,6 +10,7 @@
 //! entry and a person sees the field twice (ADR 0244). [`viewer_core::Command::Delegate`] asks for
 //! that page, and [`crate::Host`] sends it on every open (ADR 0245).
 
+use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -18,6 +19,7 @@ use pdf_model::form::Control;
 use pdf_model::view::{FieldName, QualifiedName};
 use pdf_syntax::ObjectId;
 use viewer_core::{Entered, FormField, FormWidget};
+use viewer_host::c_text;
 
 use viewer_host::form::{Built, Clicked, ControlKind, Remake, control_kind, remake};
 
@@ -146,6 +148,18 @@ struct Held {
     /// What the field displays where it holds none of its options, which a drop-down's own row
     /// shows: empty for a field that holds nothing.
     outside: RefCell<String>,
+    /// The text a text control stands for, which it shows as [`c_text::shown`] has it: what a
+    /// person's change is read against, so that it writes over nothing they did not change.
+    text: RefCell<String>,
+}
+
+impl Held {
+    /// What `typed`, now in the control, makes of the text it stood for, which it stands for next.
+    fn typed(&self, typed: &str) -> Entered {
+        let text = c_text::typed_over(&self.text.borrow(), typed);
+        self.text.replace(text.clone());
+        Entered::Text(text)
+    }
 }
 
 /// A control on the screen, and enough to know whether the next frame may keep it.
@@ -216,6 +230,12 @@ pub(crate) fn build(
         options: RefCell::new(options_held(field).to_vec()),
         shown: Cell::default(),
         outside: RefCell::new(outside_the_options(field).to_owned()),
+        text: RefCell::new(
+            field
+                .value
+                .as_ref()
+                .map_or_default(|shown| shown.text.clone()),
+        ),
     });
     let control: gtk4::Widget = match &kind {
         ControlKind::Entry {
@@ -235,6 +255,7 @@ pub(crate) fn build(
             // it adds to the control is a way to *choose* one, asked of the policy rather than of
             // the flag, so that this window and `commit_of` cannot disagree (ADR 1240).
             *file_select && viewer_host::may_choose_file(Some(&kind)).is_ok(),
+            &held,
             suppress,
             change,
         ),
@@ -346,15 +367,15 @@ fn names_itself(control: &gtk4::Widget, field: &FormField, described: bool) {
         return;
     }
     if described {
-        control.update_property(&[gtk4::accessible::Property::Description(
+        control.update_property(&[gtk4::accessible::Property::Description(&c_text::shown(
             &viewer_accessibility::control_name(&field.name, field.required),
-        )]);
+        ))]);
     }
     let name = field.name.clone();
     let required = field.required;
     control.set_has_tooltip(true);
     control.connect_query_tooltip(move |_, _, _, _, shown| {
-        shown.set_text(Some(&tooltip(&name, required)));
+        shown.set_text(Some(&c_text::shown(&tooltip(&name, required))));
         true
     });
 }
@@ -444,13 +465,11 @@ fn entry(
     field: &FormField,
     (multiline, password, max_len): (bool, bool, Option<u32>),
     choose_a_file: bool,
+    held: &Rc<Held>,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> gtk4::Widget {
-    let value = field
-        .value
-        .as_ref()
-        .map_or_default(|shown| shown.text.clone());
+    let value = c_text::shown(&held.text.borrow()).into_owned();
     let name = field.name.qualified.clone();
     if multiline {
         // Table 231 bit 13: "the field may contain multiple lines of text". A `GtkEntry` cannot
@@ -465,6 +484,7 @@ fn entry(
         commits_on_leaving(&view, &name, suppress, change);
         abandons_on_escape(&view, &name, change);
         holds_on_entering(&view, &name, change);
+        let held = Rc::clone(held);
         let suppress = Rc::clone(suppress);
         let change = Rc::clone(change);
         view.buffer().connect_changed(move |buffer| {
@@ -472,10 +492,9 @@ fn entry(
                 return;
             }
             let (start, end) = buffer.bounds();
-            let text = buffer.text(&start, &end, false).to_string();
             change(FieldChange::Set {
                 field: name.clone(),
-                value: Entered::Text(text),
+                value: held.typed(&buffer.text(&start, &end, false)),
             });
         });
         let scroller = gtk4::ScrolledWindow::new();
@@ -529,6 +548,7 @@ fn entry(
     }
     let writing = Rc::clone(suppress);
     let typed = Rc::clone(change);
+    let held = Rc::clone(held);
     let commits = name.clone();
     entry.connect_changed(move |entry| {
         if writing.get() {
@@ -536,7 +556,7 @@ fn entry(
         }
         typed(FieldChange::Set {
             field: name.clone(),
-            value: Entered::Text(entry.text().to_string()),
+            value: held.typed(&entry.text()),
         });
     });
     commits_on_enter(&entry, &commits, change);
@@ -893,9 +913,10 @@ fn combo(
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> gtk4::Widget {
     if editable {
-        return editable_combo(field, options, suppress, change);
+        return editable_combo(field, options, held, suppress, change);
     }
-    let shown: Vec<&str> = options.iter().map(String::as_str).collect();
+    let shown: Vec<Cow<'_, str>> = options.iter().map(|option| c_text::shown(option)).collect();
+    let shown: Vec<&str> = shown.iter().map(AsRef::as_ref).collect();
     let drop = gtk4::DropDown::from_strings(&shown);
     let count = options.len();
     show_the_option(&drop, count, held);
@@ -962,8 +983,9 @@ fn show_the_option(drop: &gtk4::DropDown, count: usize, held: &Held) {
     match (option, has_a_row_of_its_own(drop, count)) {
         (None, stands) => {
             let outside = held.outside.borrow();
-            if !stands || rows.string(0).as_deref() != Some(outside.as_str()) {
-                rows.splice(0, u32::from(stands), &[outside.as_str()]);
+            let outside = c_text::shown(&outside);
+            if !stands || rows.string(0).as_deref() != Some(outside.as_ref()) {
+                rows.splice(0, u32::from(stands), &[outside.as_ref()]);
             }
         }
         (Some(_), true) => rows.remove(0),
@@ -1064,6 +1086,7 @@ fn arrows_choose(drop: &gtk4::DropDown, suppress: &Rc<Cell<bool>>) -> Rc<Cell<bo
 fn editable_combo(
     field: &FormField,
     options: &[String],
+    held: &Rc<Held>,
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> gtk4::Widget {
@@ -1071,7 +1094,7 @@ fn editable_combo(
     let entry = gtk4::Entry::new();
     entry.set_hexpand(true);
     // Before the signal is connected, so that seeding the control is not a keystroke.
-    entry.set_text(field.value.as_ref().map_or("", |shown| shown.text.as_str()));
+    entry.set_text(&c_text::shown(&held.text.borrow()));
     // Table 227 bit 1 (ADR 8273): the text stays readable and copied, and the list that would
     // choose another value is not offered (the button below).
     entry.set_editable(!field.read_only);
@@ -1083,6 +1106,7 @@ fn editable_combo(
         let suppress = Rc::clone(suppress);
         let change = Rc::clone(change);
         let arrowed = Rc::clone(&arrowed);
+        let held = Rc::clone(held);
         entry.connect_changed(move |entry| {
             if suppress.get() {
                 return;
@@ -1090,14 +1114,14 @@ fn editable_combo(
             arrowed.set(None);
             change(FieldChange::Set {
                 field: name.clone(),
-                value: Entered::Text(entry.text().to_string()),
+                value: held.typed(&entry.text()),
             });
         });
     }
     let list = gtk4::ListBox::new();
     list.set_selection_mode(gtk4::SelectionMode::Single);
     for option in options {
-        let label = gtk4::Label::new(Some(option));
+        let label = gtk4::Label::new(Some(&c_text::shown(option)));
         label.set_xalign(0.0);
         let row = gtk4::ListBoxRow::new();
         row.set_child(Some(&label));
@@ -1293,7 +1317,8 @@ fn list(
     suppress: &Rc<Cell<bool>>,
     change: &Rc<dyn Fn(FieldChange)>,
 ) -> gtk4::Widget {
-    let shown: Vec<&str> = options.iter().map(String::as_str).collect();
+    let shown: Vec<Cow<'_, str>> = options.iter().map(|option| c_text::shown(option)).collect();
+    let shown: Vec<&str> = shown.iter().map(AsRef::as_ref).collect();
     let strings = gtk4::StringList::new(&shown);
     let selection: gtk4::SelectionModel = if multi {
         gtk4::MultiSelection::new(Some(strings)).upcast()
@@ -1552,12 +1577,15 @@ pub(crate) fn build_at(
 /// The characters are carried although the next placement writes the field's value: a password
 /// field answers no characters to write, and a worker's answer may be older than what was typed.
 pub(crate) fn takes_over(
-    was: &gtk4::Widget,
-    now: &gtk4::Widget,
+    was: &Placed,
+    now: &Placed,
     focused: Option<&gtk4::Widget>,
     suppress: &Rc<Cell<bool>>,
 ) {
     let held = suppress.replace(true);
+    // The characters are carried below, and with them the text they stand for.
+    now.held.text.replace(was.held.text.borrow().clone());
+    let (was, now) = (&was.widget, &now.widget);
     if let (Some(was), Some(now)) = (line_of(was), line_of(now)) {
         now.set_text(&was.text());
         now.set_position(was.position());
@@ -1757,6 +1785,8 @@ pub(crate) fn write_back(placed: &Placed, field: &FormField, widget: &FormWidget
     } else {
         field.displayed.as_deref().unwrap_or(value)
     };
+    written.clone_into(&mut placed.held.text.borrow_mut());
+    let written = &*c_text::shown(written);
     match &placed.kind {
         ControlKind::Entry {
             multiline: false, ..
@@ -1841,6 +1871,8 @@ mod max_len_audit;
 mod past_the_limit;
 #[cfg(test)]
 mod selection_commits;
+#[cfg(test)]
+mod zero_characters;
 
 #[cfg(test)]
 mod choices_follow;

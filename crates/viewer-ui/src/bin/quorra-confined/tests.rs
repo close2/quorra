@@ -664,13 +664,17 @@ fn an_update_is_written_after_the_file_the_worker_was_handed() {
     for other in [&b"%PDF-1.7 ORIGINAL\nupdate"[..], b"%PDF-1.7\nupdate"] {
         let length = other.len() - b"\nupdate".len();
         let of_another = viewer_core::Appended::of(other.to_vec(), length);
-        let said = host.write_appended(DocumentId(0), &of_another);
+        let said = host.write_appended(
+            (DocumentId(0), viewer_core::SaveNumber::new(1)),
+            &of_another,
+        );
         assert!(said.contains("does not hold the bytes"), "{said}");
         assert!(!edited.exists());
     }
 
     host.event(Event::Appended {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         update: update.clone(),
     });
     assert_eq!(
@@ -679,7 +683,7 @@ fn an_update_is_written_after_the_file_the_worker_was_handed() {
     );
 
     std::fs::write(&source, b"%PDF-1.7 original and more").expect("another program writes");
-    let said = host.write_appended(DocumentId(0), &update);
+    let said = host.write_appended((DocumentId(0), viewer_core::SaveNumber::new(1)), &update);
     assert!(said.contains("changed on disk"), "{said}");
     assert!(!directory.join("form.edited (2).pdf").exists());
     std::fs::remove_dir_all(&directory).expect("remove temporary directory");
@@ -697,7 +701,7 @@ fn a_saved_document_that_does_not_append_to_the_file_is_refused() {
     let mut host = a_host();
     holds(&mut host, &source);
     let said = host.write_saved(
-        DocumentId(0),
+        (DocumentId(0), viewer_core::SaveNumber::new(1)),
         b"%PDF-1.7 a file of the worker's composition",
     );
 
@@ -725,6 +729,7 @@ fn saved_bytes_go_to_edited_path_and_leave_ordinary_source_unchanged() {
     holds(&mut host, &source);
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: saved.to_vec(),
     });
 
@@ -746,6 +751,7 @@ fn already_edited_input_gets_a_second_suffix_and_is_preserved() {
     holds(&mut host, &source);
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: saved.to_vec(),
     });
 
@@ -772,6 +778,7 @@ fn saved_event_with_directory_at_destination_does_not_damage_source() {
     holds(&mut host, &source);
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"source-survives-failed-write and an update".to_vec(),
     });
 
@@ -909,6 +916,7 @@ fn the_offer_of_a_copy_is_put_on_the_card_and_a_yes_writes_it() {
     holds(&mut host, &source);
     let written = || Event::FreshCopy {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"%PDF-1.7 the copy".to_vec(),
     };
     for (key, expected) in [(NamedKey::Escape, false), (NamedKey::Enter, true)] {
@@ -1184,6 +1192,7 @@ fn a_linked_file_is_the_windows_only_once_it_has_opened() {
     assert_eq!(host.file.path(), linked);
     host.event(Event::Saved {
         document: DocumentId(0),
+        save: viewer_core::SaveNumber::new(1),
         bytes: b"%PDF-1.7 linked and an update".to_vec(),
     });
     assert_eq!(

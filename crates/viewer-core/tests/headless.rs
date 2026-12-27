@@ -354,6 +354,17 @@ fn zooming_rasterises_again_without_interpreting_again() {
 }
 
 /// Where the reader is looking, as this crate answers it.
+/// The host's word that the save among `events` is on disk.
+fn written(events: &[Event]) -> Command {
+    Command::Written {
+        document: DOCUMENT,
+        save: events
+            .iter()
+            .find_map(Event::save)
+            .expect("a save is numbered"),
+    }
+}
+
 fn viewing(viewer: &Viewer) -> viewer_core::Viewing {
     match viewer.query(Query::View) {
         Answer::View(view) => view,
@@ -411,6 +422,20 @@ fn a_view_answered_is_the_view_restored_exactly() {
 
     viewer.handle(Command::View(was)).for_each(drop);
     assert_eq!(viewing(&viewer), was, "and back, to the bit");
+}
+
+/// 3174-H25: a scroll that is no number places no page, and kept it would answer every later
+/// question about where one is. The viewer keeps the scroll it has.
+#[test]
+fn a_view_whose_scroll_is_no_number_leaves_the_scroll_as_it_is() {
+    let (mut viewer, _) = opened(800, 1000);
+    let was = viewing(&viewer);
+    for scroll in [(f32::NAN, 0.0), (0.0, f32::INFINITY)] {
+        viewer
+            .handle(Command::View(viewer_core::Viewing { scroll, ..was }))
+            .for_each(drop);
+        assert_eq!(viewing(&viewer), was);
+    }
 }
 
 #[test]
@@ -2576,9 +2601,8 @@ fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
         "{events:?}"
     );
     assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(true)));
-    let events: Vec<_> = viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .collect();
+    let on_disk = written(&events);
+    let events: Vec<_> = viewer.handle(on_disk).collect();
     assert!(
         events
             .iter()
@@ -2590,7 +2614,8 @@ fn a_save_takes_the_unsaved_mark_off_and_an_edit_puts_it_back() {
     // A second save has nothing to announce, and an undo across the saved point is a change to
     // the file again — the cursor's *distance* from the save is what unsaved means.
     let mut quiet: Vec<_> = viewer.handle(Command::Save).collect();
-    quiet.extend(viewer.handle(Command::Written { document: DOCUMENT }));
+    let on_disk = written(&quiet);
+    quiet.extend(viewer.handle(on_disk));
     assert!(
         !quiet
             .iter()
@@ -11328,9 +11353,8 @@ fn an_attached_file_is_listed_at_once_undone_redone_detached_and_saved() {
     );
     assert_eq!(files[0].checksum_matches(ATTACHED), Some(true));
     // The host's word that the update is on disk takes the mark off (ADR 8415).
-    viewer
-        .handle(Command::Written { document: DOCUMENT })
-        .for_each(drop);
+    let on_disk = written(&saved);
+    viewer.handle(on_disk).for_each(drop);
     assert!(matches!(viewer.query(Query::Dirty), Answer::Dirty(false)));
 
     // Detached: gone from the list now, dirty again, and a name nothing files is said.

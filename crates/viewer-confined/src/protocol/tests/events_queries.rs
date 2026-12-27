@@ -189,10 +189,12 @@ fn every_carried_event_round_trips() {
         },
         Event::Saved {
             document,
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
             bytes: b"%PDF-2.0 ...".to_vec(),
         },
         Event::Appended {
             document,
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
             update: viewer_core::Appended {
                 prefix: viewer_core::Prefix {
                     length: 67_109_609,
@@ -224,6 +226,7 @@ fn every_carried_event_round_trips() {
         },
         Event::FreshCopy {
             document,
+            save: viewer_core::SaveNumber::new(0x0102_0304_0506_0708),
             bytes: b"%PDF-1.4 ...".to_vec(),
         },
         // §13.2.4.2's three places a clip's data can be, each on the wire.

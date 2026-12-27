@@ -210,6 +210,8 @@ pub enum Event {
     Saved {
         /// Which document.
         document: DocumentId,
+        /// Which save, for [`crate::Command::Written`] once the bytes are on disk.
+        save: crate::SaveNumber,
         /// The file.
         bytes: Vec<u8>,
     },
@@ -224,6 +226,8 @@ pub enum Event {
     Appended {
         /// Which document.
         document: DocumentId,
+        /// Which save, for [`crate::Command::Written`] once the bytes are on disk.
+        save: crate::SaveNumber,
         /// The bytes to append, and what they follow.
         update: crate::Appended,
     },
@@ -256,6 +260,8 @@ pub enum Event {
     FreshCopy {
         /// Which document.
         document: DocumentId,
+        /// Which save, for [`crate::Command::Written`] once the bytes are on disk.
+        save: crate::SaveNumber,
         /// The file.
         bytes: Vec<u8>,
     },
@@ -936,4 +942,18 @@ pub struct RenderRequest {
     /// It says nothing about the *target*: the same ink at a new magnification is the same
     /// picture at a different size, which is exactly the case [`Self::list`] is shared for.
     pub ink: u64,
+}
+
+impl Event {
+    /// The save whose bytes this event hands over, for [`crate::Command::Written`], or `None` for
+    /// an event that hands over none (ADR 10546).
+    #[must_use]
+    pub const fn save(&self) -> Option<crate::SaveNumber> {
+        match self {
+            Self::Saved { save, .. }
+            | Self::Appended { save, .. }
+            | Self::FreshCopy { save, .. } => Some(*save),
+            _ => None,
+        }
+    }
 }

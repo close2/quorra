@@ -1081,10 +1081,10 @@ impl Viewer {
                 document,
                 protection,
             } => self.save_fresh_copy(document, protection, events),
-            Command::Written { document } => self.written(document, events),
+            Command::Written { document, save } => self.written(document, save, events),
             Command::OnDisk { document } => {
                 if let Some(open) = self.documents.get_mut(&document) {
-                    open.view.mark_saved();
+                    open.on_disk();
                 }
             }
             Command::OpenSignedRevision { id, of, signature } => {

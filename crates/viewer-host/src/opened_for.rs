@@ -48,6 +48,14 @@ impl<T> OpenedOver<T> {
         }
     }
 
+    /// The same with `beside` held next to it, such as the text an editor was put up with.
+    pub fn with<U>(self, beside: U) -> OpenedOver<(T, U)> {
+        OpenedOver {
+            sitting: self.sitting,
+            what: (self.what, beside),
+        }
+    }
+
     /// What was opened.
     pub const fn what(&self) -> &T {
         &self.what

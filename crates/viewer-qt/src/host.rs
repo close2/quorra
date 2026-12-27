@@ -219,6 +219,10 @@ pub struct Host {
     popups_shown: Vec<viewer_core::PopupWindow>,
     /// The file those are of: a copy's are equal to them, and are other notes (ADR 10348).
     popups_in: Option<viewer_host::native_window::Sitting>,
+    /// The note something was typed into since its window was last handed over: the next answer
+    /// that holds the typing is handed over even where it is what was shown before, since the
+    /// editor shows the typing, which may have been undone or refused (ADR 10546).
+    note_typed: Option<pdf_syntax::ObjectId>,
     /// What the pointer was last over: §12.5.6.5's activation region, the page's text, or neither.
     ///
     /// Kept so that the cursor is changed when the answer changes rather than on every motion
@@ -476,6 +480,7 @@ impl Host {
             placed_in: None,
             popups_shown: Vec::new(),
             popups_in: None,
+            note_typed: None,
             under: viewer_host::Under::Nothing,
             pointer_at: None,
             on_a_box: false,

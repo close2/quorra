@@ -466,6 +466,9 @@ pub struct ConfinedWindow {
     /// The fields the batch that is out gives a value to, whose answer is not heard yet: their
     /// controls show what the person did and `heard` what the field held before (ADR 9749).
     changed_in_the_batch: Vec<pdf_model::view::QualifiedName>,
+    /// The note the batch that is out gives words to, for the same reason (ADR 10546): one, since
+    /// a window has one editor.
+    note_in_the_batch: Option<pdf_syntax::ObjectId>,
     /// How many restarts in a row a breach is worth, and the view each goes back to.
     resuming: Resuming,
     /// Why the window takes no more commands, once it does not.
@@ -670,6 +673,7 @@ impl ConfinedWindow {
                 worker: None,
                 held: Vec::new(),
                 changed_in_the_batch: Vec::new(),
+                note_in_the_batch: None,
                 resuming: Resuming::new(),
                 stopped: None,
                 viewport: None,
@@ -975,6 +979,7 @@ impl ConfinedWindow {
         // A dead worker's batch is not sent again, so nothing answers the changes it carried and
         // the controls go back to what the new worker reads.
         self.changed_in_the_batch.clear();
+        self.note_in_the_batch = None;
         let canceller = Canceller::new();
         let (asks, asked) = mpsc::channel();
         let (tell, told) = mpsc::channel();
@@ -1134,6 +1139,10 @@ impl ConfinedWindow {
             .filter_map(viewer_host::loading::field_changed_by)
             .cloned()
             .collect();
+        self.note_in_the_batch = commands
+            .iter()
+            .rev()
+            .find_map(viewer_host::loading::note_changed_by);
         let batch = Batch {
             commands,
             needle: self.needle.clone(),
@@ -1721,6 +1730,7 @@ impl ConfinedWindow {
         } = exchanged;
         self.heard = heard;
         self.changed_in_the_batch.clear();
+        self.note_in_the_batch = None;
         if self.file.is_open()
             && events
                 .iter()

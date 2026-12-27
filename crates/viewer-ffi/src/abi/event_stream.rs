@@ -2,7 +2,7 @@
 //!
 //! The pointer contract and the one `unsafe` position are stated in [`super`] (ADR 2272).
 
-use super::shared::{caller_array, copy_name_out, copy_out, write_script_question};
+use super::shared::{caller_array, copy_file_out, copy_name_out, copy_out, write_script_question};
 use crate::events::Events;
 use crate::kinds::ScriptTextKind;
 use crate::status::Status;
@@ -309,6 +309,33 @@ pub unsafe extern "C" fn quorra_event_question(
     }
 }
 
+/// Which save the event at `index` hands over: a `QUORRA_EVENT_SAVED`, `QUORRA_EVENT_APPENDED` or
+/// `QUORRA_EVENT_FRESH_COPY`.
+///
+/// [`Status::WrongKind`] for an event that hands over none. The number goes to
+/// [`quorra_written_save`](super::quorra_written_save) once the bytes are on disk (ADR 10546).
+///
+/// # Safety
+///
+/// See the module documentation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn quorra_event_save(
+    events: *const Events,
+    index: usize,
+    save: *mut u64,
+) -> c_int {
+    let (Some(events), Some(save)) = (events.as_ref(), save.as_mut()) else {
+        return Status::NullArgument.code();
+    };
+    match events.save(index) {
+        Ok(number) => {
+            *save = number;
+            Status::Ok.code()
+        }
+        Err(status) => status.code(),
+    }
+}
+
 /// How many bytes of the document's own file a `QUORRA_EVENT_APPENDED`'s go after, which is the
 /// whole of it: what [`quorra_event_bytes`] hands is written after a copy of that file and is none
 /// by itself (ADR 10158).
@@ -343,7 +370,8 @@ pub unsafe extern "C" fn quorra_event_appended(
 /// **A byte buffer and not a string**, in the same two-call idiom: each carries a *file* or a
 /// body, and neither is text — §7.5.6's update is a PDF and an embedded file may be anything at
 /// all, so the NUL-terminated idiom would truncate any of them at its first zero byte. `needed` is the exact length
-/// and counts no terminator; nothing is written unless the whole file fits.
+/// and counts no terminator; nothing is written unless the whole file fits. An empty file is
+/// [`Status::Ok`] and `needed` 0, whatever `out` is (ADR 10548).
 ///
 /// # Safety
 ///
@@ -363,14 +391,7 @@ pub unsafe extern "C" fn quorra_event_bytes(
         Ok(bytes) => bytes,
         Err(status) => return status.code(),
     };
-    if let Some(needed) = needed.as_mut() {
-        *needed = bytes.len();
-    }
-    if out.is_null() || cap < bytes.len() {
-        return Status::BufferTooSmall.code();
-    }
-    core::slice::from_raw_parts_mut(out, bytes.len()).copy_from_slice(bytes);
-    Status::Ok.code()
+    copy_file_out(bytes, out, cap, needed)
 }
 
 /// A `QUORRA_EVENT_EXTRACTED`'s file name, and whether a person asked for it.

@@ -68,6 +68,8 @@ mod commands;
 mod drawing;
 #[cfg(test)]
 mod early_zoom_tests;
+#[cfg(test)]
+mod note_editor_tests;
 mod observation;
 #[cfg(test)]
 mod opening_panel_tests;

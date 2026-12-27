@@ -301,11 +301,19 @@ impl Host {
                 };
                 viewer_host::say!("note: {why}");
             }
-            Event::Saved { document, bytes } => {
-                viewer_host::say!("{}", self.write_saved(document, &bytes));
+            Event::Saved {
+                document,
+                save,
+                bytes,
+            } => {
+                viewer_host::say!("{}", self.write_saved((document, save), &bytes));
             }
-            Event::Appended { document, update } => {
-                viewer_host::say!("{}", self.write_appended(document, &update));
+            Event::Appended {
+                document,
+                save,
+                update,
+            } => {
+                viewer_host::say!("{}", self.write_appended((document, save), &update));
             }
             // ADR 4219's offer answers the save this window asked for, and is put on the card with
             // the one answer the card can give: the copy under the document's own handler, since
@@ -319,8 +327,12 @@ impl Host {
                 let words = viewer_host::saving::fresh_copy_question(&refusal, carried).on_a_card();
                 self.put_the_question(crate::asking::Asked::FreshCopy { document }, &words);
             }
-            Event::FreshCopy { document, bytes } => {
-                viewer_host::say!("{}", self.write_fresh_copy(document, &bytes));
+            Event::FreshCopy {
+                document,
+                save,
+                bytes,
+            } => {
+                viewer_host::say!("{}", self.write_fresh_copy((document, save), &bytes));
             }
             Event::Extracted { .. } => {
                 viewer_host::say!(

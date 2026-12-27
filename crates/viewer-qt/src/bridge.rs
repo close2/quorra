@@ -931,6 +931,8 @@ pub mod ffi {
         /// §12.5.6.4: a note's text was typed into in its popup window — the note a `QtPopup`
         /// named, and the whole of what it says now (ADR 1726).
         fn set_note(self: &mut Host, number: u32, generation: u16, text: &str);
+        /// Whether something typed into this note is not in its window's text yet.
+        fn note_waits(self: &Host, number: u32, generation: u16) -> bool;
         /// Whether the note whose editor is up is still one of the file that is shown; where it is not,
         /// the editor is taken down (ADR 10348).
         fn note_stands(self: &Host, number: u32, generation: u16) -> bool;

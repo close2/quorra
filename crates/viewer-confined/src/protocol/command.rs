@@ -653,8 +653,8 @@ pub(crate) fn encode_command(command: &Command) -> Result<Vec<u8>, Uncarried> {
         Command::SaveRevocation => {
             writer.u8(k::SAVE_REVOCATION);
         }
-        Command::Written { document } => {
-            writer.u8(k::WRITTEN).document(*document);
+        Command::Written { document, save } => {
+            writer.u8(k::WRITTEN).document(*document).u64(save.get());
         }
         Command::OnDisk { document } => {
             writer.u8(k::ON_DISK).document(*document);
@@ -1342,6 +1342,7 @@ pub(crate) fn decode_command_holding(
         }),
         k::WRITTEN => Command::Written {
             document: reader.document("the document whose save was written")?,
+            save: viewer_core::SaveNumber::new(reader.u64("a save's number")?),
         },
         k::ON_DISK => Command::OnDisk {
             document: reader.document("the document whose work is on disk")?,

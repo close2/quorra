@@ -186,7 +186,7 @@ impl Given {
             | Command::PolicyCopy { document, .. }
             | Command::RevocationMaterial { document, .. }
             | Command::SaveFreshCopy { document, .. }
-            | Command::Written { document }
+            | Command::Written { document, .. }
             | Command::OnDisk { document } => Some(Self {
                 document: Front::Named(Tab::of(viewer, *document)),
                 on: None,

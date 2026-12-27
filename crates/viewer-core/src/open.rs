@@ -1076,10 +1076,10 @@ impl Done {
 /// document *is* unsaved is [`Open::dirty`]'s, asked of the view state.
 #[derive(Debug, Default)]
 pub(crate) struct UnsavedMark {
-    /// The work the last save's bytes hold, from their making until the host says they are on
-    /// disk (`Command::Written`): the mark comes off only then, because a write the host could
-    /// not make leaves the reader's work unsaved (review 2470's V01, ADR 8415).
-    pub(crate) handed: Option<Box<pdf_model::view::Work>>,
+    /// The work each save's bytes hold, from their making until the host says they are on disk
+    /// (`Command::Written`): the mark comes off only then, because a write the host could not
+    /// make leaves the reader's work unsaved (review 2470's V01, ADRs 8415 and 10546).
+    pub(crate) waiting: crate::saves::Waiting,
     /// The mark as the host was last told it (`Event::Dirty`); a document opens without one.
     pub(crate) told: bool,
 }

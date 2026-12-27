@@ -18,7 +18,8 @@ use viewer_core::RenderRequest;
 /// A viewer for a viewport of this size, or null if it could not be made.
 ///
 /// `scale` is device pixels per logical pixel: 1.0 on an ordinary display, 2.0 on a doubled one.
-/// Release it with [`quorra_viewer_free`].
+/// A `scale` that is not a finite positive number is taken as 1.0. Release it with
+/// [`quorra_viewer_free`].
 #[unsafe(no_mangle)]
 pub extern "C" fn quorra_viewer_new(width: u32, height: u32, scale: f32) -> *mut Session {
     Box::into_raw(Box::new(Session::new(width, height, scale)))
@@ -66,9 +67,6 @@ pub unsafe extern "C" fn quorra_open(
     let (Some(viewer), Some(events)) = (viewer.as_mut(), events.as_mut()) else {
         return Status::NullArgument.code();
     };
-    if bytes.is_null() {
-        return Status::NullArgument.code();
-    }
     let (Ok(password), Ok(fragment)) = (owned_text(password), owned_text(fragment)) else {
         return Status::NotUtf8.code();
     };

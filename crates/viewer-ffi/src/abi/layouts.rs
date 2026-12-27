@@ -24,6 +24,14 @@ pub const QUORRA_ABI_VERSION: u32 = 2;
 /// number it does not define (ADR 1145).
 pub const QUORRA_RESTRICT_INHERIT: u32 = 4;
 
+/// The sides `quorra_print_job_set_duplex` takes to mean *none stated*: the document's own
+/// `/Duplex`, else the queue's.
+///
+/// **Not a fourth `QUORRA_DUPLEX_*` side**: it is the absence of one, valid in that entry point and
+/// nowhere else, and no preference is ever answered with it. A new number rather than 0, because 0
+/// is one-sided printing in every caller already compiled (ADR 10549).
+pub const QUORRA_DUPLEX_INHERIT: u32 = 3;
+
 /// A rich paragraph that states no `text-align`, which a caller starts at its own start edge
 /// (`quorra_rich_paragraph::align`, ADR 1655).
 pub const QUORRA_RICH_ALIGN_NONE: u32 = 0;

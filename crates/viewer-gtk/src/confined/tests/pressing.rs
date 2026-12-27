@@ -233,5 +233,26 @@ fn a_note_s_text_typed_through_the_worker_is_the_note_s_text_as_in_process() {
             .first()
             .is_some_and(|open| open.text.as_deref() == Some("one\rtwo"))
     });
+    // 3174-H24: an undo that does not come from the editor is shown in it, and the next key adds to
+    // the note's words and not to the ones taken back.
+    let shows = || {
+        buffer
+            .text(&buffer.start_iter(), &buffer.end_iter(), false)
+            .to_string()
+    };
+    window.borrow_mut().dispatch(Command::Undo);
+    turn_until(&window, "showed the undone note in its editor", |window| {
+        shows() != "one\ntwo"
+            && viewer_host::popup::open(&window.heard)
+                .first()
+                .is_some_and(|open| open.text.as_deref() == Some(shows().as_str()))
+    });
+    let more = format!("{}!", shows());
+    buffer.insert(&mut buffer.end_iter(), "!");
+    turn_until(&window, "heard the key after the undo", |window| {
+        viewer_host::popup::open(&window.heard)
+            .first()
+            .is_some_and(|open| open.text.as_deref() == Some(more.as_str()))
+    });
     let _ = std::fs::remove_file(&path);
 }

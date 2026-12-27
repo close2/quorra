@@ -204,7 +204,7 @@ fn every_entry_point_is_declared_once_in_the_header_and_nowhere_else() {
     let exported = exported_names();
     assert_eq!(
         exported.len(),
-        487,
+        489,
         "the count `unsafe_position.rs` also states"
     );
     let missing: Vec<&String> = exported.difference(&declared).collect();
@@ -1162,6 +1162,10 @@ fn the_other_half_of_the_queries(expected: &mut BTreeMap<String, i64>) {
     ] {
         expected.insert(name.to_owned(), kind as i64);
     }
+    expected.insert(
+        "QUORRA_DUPLEX_INHERIT".to_owned(),
+        i64::from(viewer_ffi::abi::QUORRA_DUPLEX_INHERIT),
+    );
     for (name, kind) in [
         (
             "QUORRA_SHORTFALL_EMPTY_MAPPING",

@@ -18,6 +18,7 @@ impl Host {
         let annotation = pdf_syntax::ObjectId::new(number, generation);
         let open = self.note_open.clone();
         if open.is_some_and(|open| *open.what() == annotation && open.still_shown(self)) {
+            self.note_typed = Some(annotation);
             self.dispatch(Command::Edit(Edit::SetNoteText {
                 annotation,
                 text: text.to_owned(),
@@ -25,6 +26,17 @@ impl Host {
         } else {
             self.say(viewer_host::annotating::TYPED_FOR_ANOTHER);
         }
+    }
+
+    /// Whether something typed into the note of this name is not in the answer yet, so that its
+    /// window says what the note held before and the editor keeps its own (ADR 10546).
+    pub(crate) fn note_waits(&self, number: u32, generation: u16) -> bool {
+        self.waits(pdf_syntax::ObjectId::new(number, generation))
+    }
+
+    /// [`Self::note_waits`], of the object.
+    pub(super) fn waits(&self, note: pdf_syntax::ObjectId) -> bool {
+        self.state.note_waits(note)
     }
 
     /// Whether the note being typed into is the one of this name in the file that is shown, so that

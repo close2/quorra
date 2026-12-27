@@ -21,7 +21,7 @@ use std::path::Path;
 use viewer_core::PointerAction;
 use viewer_host::answering::NOT_ANSWERED_YET;
 use viewer_host::native_window::NativeWindow as _;
-use viewer_host::{OpenedOver, Pointed, annotating, attaching};
+use viewer_host::{OpenedOver, Pointed, annotating, attaching, c_text};
 
 use super::Window;
 use super::owed::Owed;
@@ -45,7 +45,7 @@ impl Window {
             Pointed::Taken => {}
             Pointed::Arranged => self.repaint(),
             Pointed::Type(annotation, text) => {
-                self.shown.typing_into = Some(annotation);
+                self.shown.typing_into = Some(annotation.with(text.clone()));
                 self.owing.owe(Owed::FreeText(text));
             }
         }
@@ -61,9 +61,10 @@ impl Window {
     pub fn free_text_typed(&mut self, text: Option<&str>) -> Result<(), Status> {
         let typing = self.shown.typing_into.take().ok_or(Status::NoAnswer)?;
         if let Some(text) = text
-            && let Some(annotation) = typing.take(self, annotating::TYPED_FOR_ANOTHER)
+            && let Some((annotation, held)) = typing.take(self, annotating::TYPED_FOR_ANOTHER)
         {
-            self.dispatch(annotating::set_free_text(annotation, text));
+            let text = c_text::typed_over(&held, text);
+            self.dispatch(annotating::set_free_text(annotation, &text));
         }
         self.settle();
         Ok(())
