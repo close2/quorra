@@ -163,7 +163,7 @@ impl Viewer {
     /// [`crate::Command::Written`]: the host's word that the bytes of `save` are on disk, so the
     /// unsaved mark comes off now and not at the handing (review 2470's V01, ADR 8415), where
     /// nothing has changed since those bytes were made. A document not open, or a number no save of
-    /// it waits under, does nothing (ADR 10546).
+    /// it waits under, does nothing (ADR 10548).
     pub(super) fn written(
         &mut self,
         document: DocumentId,

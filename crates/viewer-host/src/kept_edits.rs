@@ -174,7 +174,8 @@ pub struct Death {
 /// and is carried out in no other (ADR 9993).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Goes {
-    /// The answers to what the last worker asked. The document is the same and has its edits.
+    /// The answers to what the last worker asked, and the word for a save it made. The document is the
+    /// same and has its edits.
     Answers,
     /// Those, the changes and the saves: the document is the same, and the edits they rest on are
     /// lost.
@@ -1371,7 +1372,7 @@ impl KeptEdits {
         );
         // The new worker says its own of the list; until it does, nothing is known of it.
         self.worker_dirty = false;
-        // It numbers its saves from the first again, so a number of the dead one's says nothing.
+        // The new one made none of the dead one's saves, so nothing is waited for of them.
         self.saves.clear();
         self.first.clear();
         self.pressed = Button::Idle;
@@ -1578,6 +1579,38 @@ impl KeptEdits {
     #[must_use]
     pub const fn is_restoring(&self) -> bool {
         !matches!(self.phase, Phase::Together | Phase::Reopening)
+    }
+
+    /// The changes a dead worker held that the one replacing it has not answered yet: until it has, what
+    /// it says of what they change is older than what the window shows.
+    fn owed(&self) -> impl Iterator<Item = &Edit> {
+        let owed = self.phase != Phase::Together;
+        self.entries
+            .iter()
+            .chain(&self.unanswered)
+            .chain(&self.out.acts)
+            .filter(move |_| owed)
+            .filter_map(|kept| match &kept.act {
+                Act::Edit(edit) => Some(edit),
+                _ => None,
+            })
+    }
+
+    /// The fields a new worker's answers are behind on, as [`crate::loading::fields_changed_behind`]
+    /// names those a queue is: a window writes nothing back into their controls (ADR 10619).
+    #[must_use]
+    pub fn fields_owed(&self) -> Vec<QualifiedName> {
+        self.owed()
+            .filter_map(crate::loading::field_changed)
+            .cloned()
+            .collect()
+    }
+
+    /// The same of the words typed into `note`, whose editor keeps its own (ADR 10619).
+    #[must_use]
+    pub fn owes_words_to(&self, note: ObjectId) -> bool {
+        self.owed()
+            .any(|edit| matches!(edit, Edit::SetNoteText { annotation, .. } if *annotation == note))
     }
 
     /// The next exchange that sends the list, the worker being free; `None` where none is owed.
@@ -2284,7 +2317,7 @@ mod tests {
         }
     }
 
-    /// **Each of two saves in flight has a place of its own** (ADR 10546): the new worker is told of
+    /// **Each of two saves in flight has a place of its own** (ADR 10548): the new worker is told of
     /// the newest whose bytes reached the disk, whichever word came last, and a number the worker
     /// made up or gave twice counts nothing the file does not hold.
     #[test]
@@ -2855,6 +2888,21 @@ mod tests {
         let handed = kept.handed_again(true, |_| vec![arrived()]);
         assert_eq!(handed.said, None, "said behind the list");
         assert_eq!(kept.untold.said, [ARRIVED]);
+    }
+
+    /// A dead worker's save is nothing to the one that replaces it, so the word that it is on disk goes
+    /// with the worker (review 3419's C02): the list tells the new one of that file by `OnDisk`.
+    #[test]
+    fn the_word_for_a_dead_workers_save_goes_with_the_worker() {
+        for goes in [Goes::Answers, Goes::Changes, Goes::Everything] {
+            assert!(
+                goes.takes(&Command::Written {
+                    document: DOCUMENT,
+                    save: SaveNumber::new(1),
+                }),
+                "{goes:?}"
+            );
+        }
     }
 
     /// **What waits for a file is not done to the one that opened in its tab** (ADR 9993), and what

@@ -860,7 +860,7 @@ pub enum Command {
     ///
     /// **It names the save**, because another may have been handed over since: the work counted as
     /// written is the work of that save's bytes. A number of no save that waits changes nothing
-    /// (ADR 10546).
+    /// (ADR 10548).
     Written {
         /// The document whose bytes were written.
         document: DocumentId,

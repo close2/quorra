@@ -71,7 +71,7 @@ impl Window {
     ///
     /// [`Status::NoAnswer`] where no document is focused.
     pub fn form(&self) -> Result<crate::form::Form, Status> {
-        let waiting = viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn);
+        let waiting = self.state.fields_waiting();
         Ok(self.reads().fields()?.marking(&waiting))
     }
 
@@ -373,7 +373,7 @@ impl Window {
         } else {
             remake(&self.shown.controls, &fields)
         };
-        let waiting = viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn);
+        let waiting = self.state.fields_waiting();
         let done = self
             .shown
             .waiting

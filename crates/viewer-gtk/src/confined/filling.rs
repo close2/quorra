@@ -283,12 +283,14 @@ impl ConfinedWindow {
     }
 
     /// The fields a person changed since what [`super::Heard`] holds was answered: those whose
-    /// change is in the batch that is out, and those whose change waits behind it (ADR 9749).
+    /// change is in the batch that is out, those whose change waits behind it (ADR 9749), and those a new
+    /// worker has yet to be given (ADR 10619).
     fn unanswered(&self) -> Vec<QualifiedName> {
         self.changed_in_the_batch
             .iter()
             .chain(self.held.iter().filter_map(field_changed_by))
             .cloned()
+            .chain(self.kept.fields_owed())
             .collect()
     }
 
@@ -301,6 +303,7 @@ impl ConfinedWindow {
         let popups = viewer_host::popup::open(&self.heard);
         let waits = self.note_editor.as_ref().is_some_and(|editor| {
             self.note_in_the_batch == Some(editor.note)
+                || self.kept.owes_words_to(editor.note)
                 || self.held.iter().any(|command| {
                     viewer_host::loading::note_changed_by(command) == Some(editor.note)
                 })
@@ -404,7 +407,7 @@ impl ConfinedWindow {
     /// window's editor ([`crate::host::NoteEditor`]), every change sent to the worker's viewer as
     /// `Edit::SetNoteText`, whose answer — the window's text and runs — comes back with the next
     /// exchange and is what the editor is drawn as (ADR 5165).
-    fn edit_note(&mut self, note: pdf_syntax::ObjectId, place: Option<usize>) {
+    pub(super) fn edit_note(&mut self, note: pdf_syntax::ObjectId, place: Option<usize>) {
         if self
             .note_editor
             .as_ref()

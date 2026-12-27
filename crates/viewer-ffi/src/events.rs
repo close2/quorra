@@ -465,7 +465,7 @@ impl Events {
     }
 
     /// Which save an [`Event::Saved`], an [`Event::Appended`] or an [`Event::FreshCopy`] hands over
-    /// (ADR 10546).
+    /// (ADR 10548).
     ///
     /// # Errors
     ///

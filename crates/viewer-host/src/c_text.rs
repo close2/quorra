@@ -66,9 +66,63 @@ pub fn typed_over(held: &str, typed: &str) -> String {
     )
 }
 
+/// The text a person made of `held` by typing in a control that spells every break between two lines as
+/// a line feed, and now shows `typed`: a U+2028 or a U+2029 of `held`'s that lies before or behind what
+/// they changed is itself again (ADR 10547).
+///
+/// A carriage return stays the line feed the control makes of it: which of the two ends a line is this
+/// program's to choose where it writes the value, and a separator is a character of the text.
+#[must_use]
+pub fn with_its_breaks(held: &str, typed: &str) -> String {
+    let separates = |held: char| matches!(held, '\u{2028}' | '\u{2029}');
+    if !held.contains(separates) {
+        return typed.to_owned();
+    }
+    let held: Vec<char> = held
+        .replace("\r\n", "\n")
+        .chars()
+        .map(|held| if held == '\r' { '\n' } else { held })
+        .collect();
+    let mut made: Vec<char> = typed.chars().collect();
+    // Written over as it goes: a separator is given back to a line feed and nothing else moves.
+    let give_back = |held: &mut dyn Iterator<Item = &char>,
+                     made: &mut dyn Iterator<Item = &mut char>|
+     -> usize {
+        held.zip(made)
+            .take_while(|(held, made)| **held == **made || (separates(**held) && **made == '\n'))
+            .map(|(held, made)| *made = *held)
+            .count()
+    };
+    let before = give_back(&mut held.iter(), &mut made.iter_mut());
+    give_back(
+        &mut held.iter().skip(before).rev(),
+        &mut made.iter_mut().skip(before).rev(),
+    );
+    made.into_iter().collect()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{shown, typed_over};
+    use super::{shown, typed_over, with_its_breaks};
+
+    #[test]
+    fn a_separator_nobody_touched_is_itself_again() {
+        let held = "a\u{2028}b\r\nc\u{2029}";
+        for (typed, made) in [
+            ("a\nb\nc\n", "a\u{2028}b\nc\u{2029}"),
+            ("a\nb\nc\nd", "a\u{2028}b\nc\u{2029}d"),
+            ("xa\nb\nc\n", "xa\u{2028}b\nc\u{2029}"),
+            ("a\nxb\nc\n", "a\u{2028}xb\nc\u{2029}"),
+            // Typed over, taken out, and a line feed typed where none was.
+            ("a b\nc\n", "a b\nc\u{2029}"),
+            ("ab\nc\n", "ab\nc\u{2029}"),
+            ("a\n\nb\nc\n", "a\u{2028}\nb\nc\u{2029}"),
+            ("", ""),
+        ] {
+            assert_eq!(with_its_breaks(held, typed), made, "{typed:?}");
+        }
+        assert_eq!(with_its_breaks("a\rb", "a\nbc"), "a\nbc");
+    }
 
     #[test]
     fn a_zero_character_is_shown_as_one_that_stands_for_it() {

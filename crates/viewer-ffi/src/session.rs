@@ -55,7 +55,7 @@ pub struct Session {
     /// ADR 8417).
     fresh_copy_for: Option<viewer_core::DocumentId>,
     /// The last save handed over of each open document, which `quorra_written` speaks of without
-    /// naming it (ADR 10546).
+    /// naming it (ADR 10548).
     last_saves: std::collections::BTreeMap<viewer_core::DocumentId, viewer_core::SaveNumber>,
     /// The last page a print operation asked for, rasterised — see [`Session::print_page`].
     ///

@@ -1,6 +1,6 @@
 //! What a C caller is told about a save and about bytes that are none: two saves of one document on
-//! their way at once (ADR 10546), a file of no bytes in either direction, a view no page has (ADR
-//! 10548), and the document's own `/Duplex` given back (ADR 10549, ISO 32000-2 Table 147).
+//! their way at once (ADR 10548), a file of no bytes in either direction, a view no page has (ADR
+//! 10549), and the document's own `/Duplex` given back (ADR 10549, ISO 32000-2 Table 147).
 
 #![expect(
     clippy::expect_used,
@@ -32,20 +32,25 @@ fn form(catalog: &str) -> Vec<u8> {
          /V <FEFF006100000062> >>",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ];
+    written(&objects)
+}
+
+/// A file of these objects, numbered from 1, the first its catalog.
+fn written(objects: &[&str]) -> Vec<u8> {
     let mut out = String::from("%PDF-2.0\n");
     let mut offsets = Vec::new();
     for (body, number) in objects.iter().zip(1_u32..) {
         offsets.push(out.len());
         let _ = write!(out, "{number} 0 obj\n{body}\nendobj\n");
     }
-    let xref = out.len();
-    out.push_str("xref\n0 6\n0000000000 65535 f \n");
+    let (xref, size) = (out.len(), objects.len().saturating_add(1));
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
     for offset in offsets {
         let _ = writeln!(out, "{offset:010} 00000 n ");
     }
     let _ = write!(
         out,
-        "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
     );
     out.into_bytes()
 }
@@ -62,8 +67,12 @@ impl Drop for Caller {
 
 impl Caller {
     fn new() -> Self {
+        Self::over(&form(""))
+    }
+
+    /// A session with the file of these bytes open.
+    fn over(bytes: &[u8]) -> Self {
         let caller = Self(abi::quorra_viewer_new(400, 400, 1.0));
-        let bytes = form("");
         caller.told(|viewer, events| {
             // SAFETY: `bytes` is readable for its length, and both pointers are live.
             unsafe {
@@ -396,4 +405,36 @@ fn a_value_handed_back_keeps_the_zero_character_the_caller_could_not_see() {
     // Read against what the field holds now, which has the character still.
     assert_eq!(typed("a\u{1A}bcd"), "a\0bcd");
     assert_eq!(typed("new"), "new");
+}
+
+/// The same where the caller has turned the page meanwhile (review 3419's C05): `quorra_set_field_text`
+/// sets a field of any page, and `quorra_set_note_text` the words of any note, so what each held is asked
+/// of the document and not of the page shown.
+#[test]
+fn a_value_of_a_page_not_shown_keeps_its_zero_character_as_well() {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) >> >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [5 0 R 6 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>",
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /F 4 /Rect [20 200 220 230] \
+         /V <FEFF004100000042> >>",
+        "<< /Type /Annot /Subtype /Text /Rect [20 20 40 40] /Contents <FEFF004100000042> >>",
+    ];
+    let caller = Caller::over(&written(&objects));
+    let typed = || {
+        // SAFETY: the session is live and nothing else refers to it here.
+        let session = unsafe { caller.0.as_ref() }.expect("a session");
+        (
+            session.typed_into_field("name", "A\u{1A}BC".to_owned()),
+            session.typed_into_note(6, 0, "A\u{1A}BC".to_owned()),
+        )
+    };
+    let kept = || ("A\0BC".to_owned(), "A\0BC".to_owned());
+    assert_eq!(typed().0, kept().0, "on the page shown");
+    caller.told(|viewer, events| {
+        // SAFETY: both pointers are live. The first number is `QUORRA_PAGE_INDEX`.
+        unsafe { abi::quorra_go_to_page(viewer, 0, 1, events) }
+    });
+    assert_eq!(typed(), kept(), "from the next page");
 }

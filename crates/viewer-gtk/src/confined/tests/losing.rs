@@ -602,3 +602,114 @@ fn a_close_over_a_print_job_ends_the_job() {
     assert_eq!(sheet.done(), ["defer", "cancel", "finish"]);
     let _ = std::fs::remove_file(&path);
 }
+
+/// One page with a §12.5.6.4 text note, `old`, that the file opens (Table 175's `/Open`), and the text
+/// field `name`, `old` as well.
+fn an_open_note_and_a_field() -> Vec<u8> {
+    let objects = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DR << /Font << /F1 6 0 R >> \
+         >> /DA (/F1 12 Tf 0 g) >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R] >>",
+        "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [20 250 40 270] /Open true /Contents (old) >>",
+        "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (name) /V (old) /F 4 \
+         /DA (/F1 12 Tf 0 g) /Rect [20 20 160 50] >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ];
+    let mut out = b"%PDF-2.0\n".to_vec();
+    let mut offsets = Vec::new();
+    for (index, body) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(
+            format!("{} 0 obj\n{body}\nendobj\n", index.saturating_add(1)).as_bytes(),
+        );
+    }
+    let (xref, size) = (out.len(), objects.len().saturating_add(1));
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
+    );
+    out
+}
+
+/// What the note says, as the worker last answered.
+fn note_says(window: &ConfinedWindow) -> Option<String> {
+    viewer_host::popup::open(&window.heard)
+        .into_iter()
+        .find(|popup| popup.note.is_some())
+        .and_then(|popup| popup.text)
+}
+
+/// **What was typed stays in its editor while another worker takes a dead one's place** (review 3419's
+/// C01): the new worker's first answers are the file's own words, the changes come behind them, and a key
+/// pressed meanwhile adds to what the person sees. In a note's editor and in a field's control.
+#[gtk4::test]
+fn a_restart_writes_the_files_words_over_nothing_that_was_typed() {
+    let path = written("typed-over-a-restart", &an_open_note_and_a_field());
+    let window = a_window(&path);
+    let entry = super::filling::control::<gtk4::Entry>(&window, "name");
+    turn_until(&window, "opened the note", |window| {
+        note_says(window).as_deref() == Some("old")
+    });
+    let note = window
+        .borrow()
+        .popups_shown
+        .iter()
+        .find_map(|popup| popup.note)
+        .expect("the note can be retyped");
+    window.borrow_mut().edit_note(note, None);
+    let buffer = window
+        .borrow()
+        .note_editor
+        .as_ref()
+        .expect("it has an editor")
+        .buffer();
+    settled(&window);
+    buffer.set_text("hello");
+    settled(&window);
+    entry.set_text("hello");
+    settled(&window);
+    assert_eq!(note_says(&window.borrow()).as_deref(), Some("hello"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("hello"));
+
+    // Everything either control shows from here on.
+    let seen: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = Rc::clone(&seen);
+    buffer.connect_changed(move |buffer| {
+        let (start, end) = buffer.bounds();
+        log.borrow_mut()
+            .push(format!("note {}", buffer.text(&start, &end, true)));
+    });
+    let log = Rc::clone(&seen);
+    entry.connect_changed(move |entry| log.borrow_mut().push(format!("field {}", entry.text())));
+    let pid = the_workers_process(&window.borrow()).expect("it has a worker");
+    let next = window.borrow().workers.saturating_add(1);
+    let kill = std::process::Command::new("kill")
+        .args(["-KILL", &pid.to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(kill.success());
+    turn_until(&window, "saw the killed worker end", |_| ended(pid));
+    window.borrow_mut().dispatch(Command::Report);
+    turn_until(&window, "heard the new worker's first answer", |window| {
+        window.workers == next && window.file.is_open()
+    });
+    buffer.insert(&mut buffer.end_iter(), "x");
+    entry.insert_text("x", &mut -1);
+    turn_until(&window, "sent the list", |window| {
+        !window.kept.is_restoring()
+    });
+    settled(&window);
+    assert_eq!(note_says(&window.borrow()).as_deref(), Some("hellox"));
+    assert_eq!(name_holds(&window.borrow()).as_deref(), Some("hellox"));
+    let seen = seen.borrow();
+    assert!(
+        seen.iter()
+            .all(|shown| shown.contains("hello") || shown.ends_with(' ')),
+        "the file's words came back: {seen:?}"
+    );
+    let _ = std::fs::remove_file(&path);
+}

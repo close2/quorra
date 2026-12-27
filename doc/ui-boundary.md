@@ -177,8 +177,9 @@ What follows is why each later addition passed the test.
   `FRAME_FORM_ANSWER` (ADR 5501).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF41`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
-`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when a
+does: it is `PDFVCF42`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+`tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
+that number began to take the bytes it needs in place of eight (ADR 10618), and before that when a
 save gained its number, which the three events that hand its bytes over carry and the word that it is on
 disk names (ADR 10548); it moved before that when the message that says the window rests began to carry the pages not to be read ahead (ADR 10406), and before that when a page
 that is the one last sent began to be named in place of being sent (ADR 10210), and before that when a

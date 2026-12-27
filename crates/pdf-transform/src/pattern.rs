@@ -370,8 +370,9 @@ pub fn sanitise(text: &str) -> String {
 pub const COMPONENT_BYTES: usize = 255;
 
 /// The longest name [`Pattern::expand`] makes out of a document's text: [`COMPONENT_BYTES`] less
-/// what `crate::images::mask_name` puts in a mask's name beyond its image's.
-const EXPANDED_BYTES: usize = COMPONENT_BYTES.saturating_sub(".mask".len());
+/// the most `crate::images::mask_name` puts in a mask's name beyond its image's, which is the whole
+/// ending where the operator's pattern gave the image no extension for it to replace.
+const EXPANDED_BYTES: usize = COMPONENT_BYTES.saturating_sub(".mask.png".len());
 
 /// The longest extension [`split_extension`] calls one, in bytes with its full stop; a longer
 /// one is part of the name rather than a type.
@@ -651,6 +652,29 @@ mod tests {
             split_extension("a.an ending no type has"),
             ("a.an ending no type has", "")
         );
+    }
+
+    /// A mask's name is its image's with an ending more, and where the operator's pattern states no
+    /// extension the whole ending comes on top: it fits too (review 3419's C06).
+    #[test]
+    fn a_masks_name_fits_beside_the_longest_image() {
+        use crate::{images::mask_name, render::ImageFormat};
+        let label = "a".repeat(300);
+        for (text, format) in [
+            ("out/%l", ImageFormat::Png),
+            ("out/%l", ImageFormat::Pgm),
+            ("out/%l.png", ImageFormat::Png),
+        ] {
+            let pattern: Pattern = text.parse().expect("a pattern");
+            let image = pattern.expand(&fill(1, 1, Some(&label))).name;
+            let mask = mask_name(&image, format);
+            let component = mask.strip_prefix("out/").expect("the directory");
+            assert!(
+                component.len() <= COMPONENT_BYTES,
+                "{text}: {}",
+                component.len()
+            );
+        }
     }
 
     /// 3206-W08 where the name is a title's: what the document wrote is cut, and the ordinal and

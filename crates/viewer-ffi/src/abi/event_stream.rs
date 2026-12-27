@@ -313,7 +313,7 @@ pub unsafe extern "C" fn quorra_event_question(
 /// `QUORRA_EVENT_FRESH_COPY`.
 ///
 /// [`Status::WrongKind`] for an event that hands over none. The number goes to
-/// [`quorra_written_save`](super::quorra_written_save) once the bytes are on disk (ADR 10546).
+/// [`quorra_written_save`](super::quorra_written_save) once the bytes are on disk (ADR 10548).
 ///
 /// # Safety
 ///
@@ -371,7 +371,7 @@ pub unsafe extern "C" fn quorra_event_appended(
 /// body, and neither is text — §7.5.6's update is a PDF and an embedded file may be anything at
 /// all, so the NUL-terminated idiom would truncate any of them at its first zero byte. `needed` is the exact length
 /// and counts no terminator; nothing is written unless the whole file fits. An empty file is
-/// [`Status::Ok`] and `needed` 0, whatever `out` is (ADR 10548).
+/// [`Status::Ok`] and `needed` 0, whatever `out` is (ADR 10549).
 ///
 /// # Safety
 ///

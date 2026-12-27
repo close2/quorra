@@ -136,17 +136,10 @@ impl Session {
         if !typed.contains(c_text::SUBSTITUTE) {
             return typed;
         }
-        let Answer::Fields(fields) = self.viewer.query(Query::Fields) else {
-            return typed;
-        };
-        fields
-            .iter()
-            .find(|field| field.name.qualified == qualified)
-            .and_then(|field| field.value.as_ref())
-            .filter(|value| !value.obscured)
-            .map_or(typed.clone(), |value| {
-                c_text::typed_over(&value.text, &typed)
-            })
+        match self.viewer.field_holds(&qualified.addressed()) {
+            Some(value) if !value.obscured => c_text::typed_over(&value.text, &typed),
+            _ => typed,
+        }
     }
 
     /// [`Self::typed_into_field`] for the words of a text note, whose window the caller reads.
@@ -156,14 +149,10 @@ impl Session {
             return typed;
         }
         let note = pdf_syntax::ObjectId::new(number, generation);
-        let Answer::Popups(windows) = self.viewer.query(Query::Popups) else {
-            return typed;
-        };
-        windows
-            .iter()
-            .find(|window| window.note == Some(note))
-            .and_then(|window| window.text.as_deref())
-            .map_or(typed.clone(), |held| c_text::typed_over(held, &typed))
+        match self.viewer.note_says(note) {
+            Some(held) => c_text::typed_over(&held, &typed),
+            None => typed,
+        }
     }
 
     /// §12.5.6.10: mark up what is selected, in one of the clause's four ways.
@@ -309,7 +298,7 @@ impl Session {
         }
     }
 
-    /// [`Self::written`] for the save of that number, whichever was handed over last (ADR 10546).
+    /// [`Self::written`] for the save of that number, whichever was handed over last (ADR 10548).
     #[must_use]
     pub fn written_save(&mut self, document: u64, save: u64) -> Events {
         self.handle(Command::Written {

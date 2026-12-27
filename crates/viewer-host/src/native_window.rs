@@ -842,10 +842,23 @@ impl WindowState {
     /// [`crate::loading::fields_changed_behind`] says of a field (ADR 10546).
     #[must_use]
     pub fn note_waits(&self, note: pdf_syntax::ObjectId) -> bool {
+        self.waiting()
+            .any(|waiting| crate::loading::note_changed_by(waiting.command()) == Some(note))
+    }
+
+    /// The fields whose last change waits to be carried out ([`crate::loading::fields_changed_behind`]),
+    /// for a window that places controls over them.
+    #[must_use]
+    pub fn fields_waiting(&self) -> Vec<pdf_model::view::QualifiedName> {
+        crate::loading::fields_changed_behind(self.waiting())
+    }
+
+    /// What was given and is not carried out: behind a read, come to its turn, or behind a print job.
+    fn waiting(&self) -> impl Iterator<Item = &Behind> {
         self.behind_the_turn
             .iter()
             .chain(&self.due)
-            .any(|waiting| crate::loading::note_changed_by(waiting.command()) == Some(note))
+            .chain(self.order.held_back())
     }
 
     /// Whether the document in the window's front is still to be brought to the viewer's, by a command

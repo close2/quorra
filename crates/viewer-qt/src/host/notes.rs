@@ -3,7 +3,7 @@
 //! and `/Contents`' bytes (ADRs 1466, 1722, 1782; filed here by ADR 1908).
 
 use viewer_core::{Command, Edit};
-use viewer_host::OpenedOver;
+use viewer_host::{OpenedOver, c_text};
 
 use crate::bridge::ffi::{QtNoteSpan, QtPopup, QtRichParagraph, QtRichRun, QtTab};
 
@@ -19,10 +19,15 @@ impl Host {
         let open = self.note_open.clone();
         if open.is_some_and(|open| *open.what() == annotation && open.still_shown(self)) {
             self.note_typed = Some(annotation);
-            self.dispatch(Command::Edit(Edit::SetNoteText {
-                annotation,
-                text: text.to_owned(),
-            }));
+            // The editor spells every break one way; those the person did not change are the note's.
+            let held = self
+                .popups_shown
+                .iter()
+                .find(|window| window.note == Some(annotation))
+                .and_then(|window| window.text.as_deref())
+                .unwrap_or_default();
+            let text = c_text::with_its_breaks(held, text);
+            self.dispatch(Command::Edit(Edit::SetNoteText { annotation, text }));
         } else {
             self.say(viewer_host::annotating::TYPED_FOR_ANOTHER);
         }

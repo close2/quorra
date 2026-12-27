@@ -192,6 +192,80 @@ fn a_length_larger_than_the_message_is_refused_before_anything_is_allocated() {
     assert!(matches!(error, ProtocolError::Overlong { .. }), "{error}");
 }
 
+/// A save's number takes the bytes it needs (ADR 10618): one for the saves a person makes, ten for the
+/// greatest number there is, and what was written is what is read.
+#[test]
+fn a_save_number_takes_the_bytes_it_needs() {
+    let written = |number: u64| Command::Written {
+        document: DocumentId(1),
+        save: viewer_core::SaveNumber::new(number),
+    };
+    let none = encode_command(&Command::OnDisk {
+        document: DocumentId(1),
+    })
+    .unwrap()
+    .len();
+    for (number, bytes) in [
+        (0, 1),
+        (1, 1),
+        (127, 1),
+        (128, 2),
+        (16_383, 2),
+        (16_384, 3),
+        (u64::from(u32::MAX), 5),
+        (u64::MAX, 10),
+    ] {
+        let encoded = encode_command(&written(number)).unwrap();
+        assert_eq!(encoded.len(), none + bytes, "{number}");
+        let read = decode_command(&encoded).unwrap();
+        assert!(
+            matches!(read, Command::Written { save, .. } if save == viewer_core::SaveNumber::new(number)),
+            "{number}: {read:?}"
+        );
+    }
+}
+
+/// A number is written one way: one longer than it need be, past what a number holds, or that never
+/// ends is refused, and the refusal names the save's number.
+#[test]
+fn a_save_number_written_too_long_is_refused_by_name() {
+    let mut start = encode_command(&Command::Written {
+        document: DocumentId(1),
+        save: viewer_core::SaveNumber::new(0),
+    })
+    .unwrap();
+    assert_eq!(start.pop(), Some(0), "the number is the last field");
+    let mut past = vec![0xFF; 9];
+    past.push(0x02);
+    for number in [
+        vec![0x80, 0x00],
+        vec![0x81, 0x80, 0x00],
+        past,
+        vec![0x80; 64],
+    ] {
+        let mut hostile = start.clone();
+        hostile.extend_from_slice(&number);
+        let error = decode_command(&hostile).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                ProtocolError::Unbuildable {
+                    what: "a save's number",
+                    ..
+                }
+            ),
+            "{number:x?}: {error}"
+        );
+    }
+    start.push(0x80);
+    assert!(matches!(
+        decode_command(&start).unwrap_err(),
+        ProtocolError::Truncated {
+            what: "a save's number"
+        }
+    ));
+}
+
 #[test]
 fn bytes_left_over_are_a_refusal_rather_than_a_silence() {
     let mut encoded = encode_command(&Command::Save).unwrap();

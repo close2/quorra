@@ -114,6 +114,7 @@ mod printing;
 mod protocol;
 mod relay;
 mod resume;
+mod saves_named;
 mod script_level;
 mod window_runners;
 mod worker;
@@ -984,6 +985,8 @@ pub struct Confined {
     /// What the person asked for that has an effect outside the window, which the worker's events
     /// are held against (ADR 10442).
     asked: asked::Asked,
+    /// What the saves this worker hands over are called here.
+    saves: saves_named::SavesNamed,
 }
 
 impl Confined {
@@ -1032,6 +1035,7 @@ impl Confined {
             memory: Memory::default(),
             opened: false,
             asked: asked::Asked::default(),
+            saves: saves_named::SavesNamed::default(),
         })
     }
 
@@ -1153,7 +1157,7 @@ impl Confined {
     /// See [`ConfinedError`]. [`ConfinedError::Uncarried`] for
     /// [`viewer_core::Command::RenderReady`], which the confined process answers itself.
     pub fn handle(&mut self, command: &Command) -> Result<Vec<Event>, ConfinedError> {
-        let payload = protocol::encode_command(command)?;
+        let payload = self.encoded(command)?;
         self.told(command);
         self.scripts.told(command);
         let (kind, payload) = self.exchange(
@@ -1162,6 +1166,16 @@ impl Confined {
             protocol::command_descriptor(command),
         )?;
         self.caused(command, kind, &payload)
+    }
+
+    /// `command` as it goes down the wire: a save is named there by the worker's own number for it.
+    fn encoded(&self, command: &Command) -> Result<Vec<u8>, Uncarried> {
+        protocol::encode_command(
+            self.saves
+                .as_the_worker_says(command)
+                .as_ref()
+                .unwrap_or(command),
+        )
     }
 
     /// The events of a frame that answers `command`, as far as `command` asked for them.
@@ -1175,7 +1189,9 @@ impl Confined {
             protocol::FRAME_EVENTS => {
                 let events = protocol::decode_events(payload)?;
                 self.scripts.heard(&events);
-                Ok(self.asked.admit(command, events))
+                let mut events = self.asked.admit(command, events);
+                self.saves.arrived(&mut events);
+                Ok(events)
             }
             protocol::FRAME_REFUSAL => Err(refusal(payload)),
             _ => Err(ConfinedError::UnrecognisedFrame),
@@ -1216,7 +1232,7 @@ impl Confined {
         }
         let encoded = commands
             .iter()
-            .map(protocol::encode_command)
+            .map(|command| self.encoded(command))
             .collect::<Result<Vec<_>, _>>()?;
         for (command, payload) in commands.iter().zip(&encoded) {
             self.told(command);

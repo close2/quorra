@@ -72,7 +72,7 @@ extern "C" {
  * of 0 is the empty file some malloc(0) gives, and NULL beside any other length is
  * QUORRA_NULL_ARGUMENT; quorra_supply and quorra_recipient_key alone take NULL to mean none. Where
  * a file goes OUT by the two-call idiom, one of 0 bytes is QUORRA_OK whatever the buffer is
- * (ADR 10548).
+ * (ADR 10549).
  *
  * A handle an entry point CONSUMES is consumed only when it answers QUORRA_OK: on any refusal it
  * stays the caller's, to pass again or to free. Handles are checked for NULL and for nothing else,
@@ -1075,7 +1075,7 @@ int32_t quorra_scroll(quorra_viewer *viewer, float dx, float dy, quorra_events *
 
 /* Puts the reader back where `quorra_view` said they were. QUORRA_WRONG_KIND for a `zoom` this
  * build does not define, QUORRA_NUMBER_OUT_OF_RANGE for a scroll that is not finite, or for such a
- * `scale` under QUORRA_ZOOM_SCALE, and the view is then as it was (ADR 10548). */
+ * `scale` under QUORRA_ZOOM_SCALE, and the view is then as it was (ADR 10549). */
 int32_t quorra_set_view(quorra_viewer *viewer, quorra_viewing view, quorra_events **events);
 
 /*
@@ -1183,7 +1183,7 @@ int32_t quorra_save_revocation(quorra_viewer *viewer, quorra_events **events);
  * that writes each save before it asks for the next, and for no other: with two on their way, the
  * first one's word would call the second one's work written, and a disk that is full by then would
  * lose it without a question. Two new functions beside it, so QUORRA_ABI_VERSION did not move
- * (ADR 10546). */
+ * (ADR 10548). */
 int32_t quorra_written(quorra_viewer *viewer, uint64_t document, quorra_events **events);
 int32_t quorra_written_save(quorra_viewer *viewer, uint64_t document, uint64_t save,
                             quorra_events **events);
@@ -1645,12 +1645,12 @@ int32_t quorra_event_question(const quorra_events *events, size_t index, uint64_
  * clip, a POSTER's movie file, or a SUBMIT's body. A BYTE buffer, not a string: none of them is
  * text — the NUL-terminated idiom would cut any of them at its first zero byte. `needed` counts no
  * terminator, and nothing is written unless the whole of it fits. An embedded file may be empty:
- * QUORRA_OK and `needed` 0, whatever `out` is (ADR 10548).
+ * QUORRA_OK and `needed` 0, whatever `out` is (ADR 10549).
  */
 int32_t quorra_event_bytes(const quorra_events *events, size_t index, uint8_t *out, size_t cap,
                          size_t *needed);
 /* Which save a SAVED, an APPENDED or a FRESH_COPY hands over, for quorra_written_save once its bytes
- * are on disk (ADR 10546). No save has the number 0. QUORRA_WRONG_KIND for any other event. */
+ * are on disk (ADR 10548). No save has the number 0. QUORRA_WRONG_KIND for any other event. */
 int32_t quorra_event_save(const quorra_events *events, size_t index, uint64_t *save);
 /* How many bytes of the document's own file an APPENDED's go after, which is the whole of it. */
 int32_t quorra_event_appended(const quorra_events *events, size_t index, size_t *after);

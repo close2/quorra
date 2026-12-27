@@ -62,10 +62,10 @@ fn choices_form() -> Vec<u8> {
     };
     written(&[
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R \
-         11 0 R 12 0 R 13 0 R 14 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
+         11 0 R 12 0 R 13 0 R 14 0 R 16 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R >> >> >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] \
-         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R] >>",
+         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R 17 0 R] >>",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
         &field("/FT /Ch /Ff 131072 /T (country) /Opt [(a) (b)]", 350),
         &field("/FT /Ch /Ff 393216 /T (city) /Opt [(a) (b)] /V (z)", 300),
@@ -92,6 +92,13 @@ fn choices_form() -> Vec<u8> {
         // `a`, a no-break space, `b`, a carriage return, `c`.
         "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [300 360 320 380] /Open true \
          /Contents <FEFF006100A00062000D0063> >>",
+        // `a`, U+2028, `b`, U+2029, `c`, and in the field one U+2028 more at the end.
+        &format!(
+            "<< {widget} /FT /Tx /Ff 4096 /T (breaks) /V <FEFF006120280062202900632028> \
+             /Rect [230 150 390 190] >>"
+        ),
+        "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [260 360 280 380] /Open true \
+         /Contents <FEFF00612028006220290063> >>",
     ])
 }
 

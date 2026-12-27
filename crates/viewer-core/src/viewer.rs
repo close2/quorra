@@ -1212,6 +1212,25 @@ impl Viewer {
             .map(|open| open.document.bytes().clone())
     }
 
+    /// What the field of that name holds in the document in front, on whichever page its widgets are:
+    /// [`crate::Query::Fields`] answers for the pages shown, and [`crate::Edit::SetField`] sets a field
+    /// of any.
+    #[must_use]
+    pub fn field_holds(
+        &self,
+        field: &pdf_model::view::QualifiedName,
+    ) -> Option<pdf_model::view::ShownValue> {
+        let open = self.focused()?;
+        open.view.field_value(&open.document, field.clone())
+    }
+
+    /// The same of a text note, whose words [`crate::Edit::SetNoteText`] sets on any page.
+    #[must_use]
+    pub fn note_says(&self, note: pdf_syntax::ObjectId) -> Option<String> {
+        let open = self.focused()?;
+        pdf_model::popup::note_says(&open.document, &open.view, note)
+    }
+
     /// The document in front, and the file it is of, where one is open: what a host holds beside a
     /// command that waits, to know when it is carried out whether it still reaches the document it was
     /// given for ([`InFront`]).

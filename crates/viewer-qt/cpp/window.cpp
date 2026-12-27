@@ -5736,7 +5736,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     MainWindow window(std::move(host));
     window.show();
     window.activateWindow();
-    constexpr std::size_t fields = 10;
+    constexpr std::size_t fields = 11;
     for (int look = 0; look < 250 && window.controls_.size() != fields; ++look) {
         turn(20);
     }
@@ -5951,6 +5951,7 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     for (const QtPopup& popup : window.host_->popups(9.0F)) {
         if (popup.retypes) {
             window.editNote(popup, -1);
+            break;
         }
     }
     if (window.noteEditor_ == nullptr) {
@@ -5974,6 +5975,37 @@ rust::Vec<rust::String> form_checks(rust::Box<Host> host)
     window.noteEditor_->moveCursor(QTextCursor::End);
     window.noteEditor_->insertPlainText(QStringLiteral("e"));
     both(opened + QStringLiteral("e"), QStringLiteral("after a key that follows an undo"));
+
+    // 3419-C03: a key changes the characters it touches, so a line separator and a paragraph
+    // separator of the file's are still themselves after one, in a note and in a field.
+    const auto keeps = [&fail](const QString& what, const QString& holds, const QString& expected) {
+        if (holds != expected) {
+            fail(QStringLiteral("after a key, %1 holds \"%2\"")
+                     .arg(what, QString::fromLatin1(holds.toUtf8().toPercentEncoding())));
+        }
+    };
+    for (const QtPopup& popup : window.host_->popups(9.0F)) {
+        if (popup.retypes && popup.note_number != window.noteNumber_) {
+            window.editNote(popup, -1);
+            break;
+        }
+    }
+    window.noteEditor_->moveCursor(QTextCursor::End);
+    window.noteEditor_->insertPlainText(QStringLiteral("d"));
+    for (const QtPopup& popup : window.host_->popups(9.0F)) {
+        if (popup.note_number == window.noteNumber_) {
+            keeps(QStringLiteral("the note"), text(popup.text),
+                  QStringLiteral("a\u2028b\u2029cd"));
+        }
+    }
+    auto* breaks = qobject_cast<QPlainTextEdit*>(window.controls_[10]);
+    if (breaks == nullptr) {
+        fail(QStringLiteral("the last field's control is not a QPlainTextEdit"));
+        return failed;
+    }
+    breaks->moveCursor(QTextCursor::End);
+    breaks->insertPlainText(QStringLiteral("d"));
+    keeps(QStringLiteral("the field"), held(10), QStringLiteral("a\u2028b\u2029c\u2028d"));
     return failed;
 }
 

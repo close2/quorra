@@ -500,6 +500,11 @@ impl Order {
         self.in_hand > 0 || !self.after_the_print.is_empty()
     }
 
+    /// What waits for a print job to be over, in the order it was given.
+    pub(crate) fn held_back(&self) -> impl Iterator<Item = &Behind> {
+        self.after_the_print.iter()
+    }
+
     /// The next command a drain carries out — one off its own `queue`, and where that is empty the one
     /// of `due`, which the drain holds, whose turn it is — for a window that stands as `window` says.
     /// `arrived` is what has come to its turn since and goes to the end of `due`; `behind` is as

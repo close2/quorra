@@ -946,7 +946,7 @@ pub struct RenderRequest {
 
 impl Event {
     /// The save whose bytes this event hands over, for [`crate::Command::Written`], or `None` for
-    /// an event that hands over none (ADR 10546).
+    /// an event that hands over none (ADR 10548).
     #[must_use]
     pub const fn save(&self) -> Option<crate::SaveNumber> {
         match self {

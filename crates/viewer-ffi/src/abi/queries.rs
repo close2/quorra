@@ -99,7 +99,7 @@ pub unsafe extern "C" fn quorra_view(viewer: *const Session, view: *mut PdfvView
 /// [`Status::WrongKind`] for a magnification code this build does not define, which is what every
 /// other entry point taking a kind answers. `QUORRA_NUMBER_OUT_OF_RANGE` for a scroll that is not
 /// finite, and for such a `scale` where the code is the one that reads it; the view is then as it
-/// was (ADR 10548).
+/// was (ADR 10549).
 ///
 /// # Safety
 ///

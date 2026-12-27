@@ -398,7 +398,7 @@ pub unsafe extern "C" fn quorra_save_revocation(
 ///
 /// For a caller that writes the bytes of one save before it asks for the next: called for an older
 /// save after a newer one was handed over, it marks the newer one's work as written.
-/// [`quorra_written_save`] names the save (ADR 10546).
+/// [`quorra_written_save`] names the save (ADR 10548).
 ///
 /// # Safety
 ///

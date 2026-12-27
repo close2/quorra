@@ -113,7 +113,7 @@ impl Viewer {
             return;
         };
         // A scroll that is not finite is no place on the page, for the reason [`Self::scroll`] gives
-        // (ADR 10548); the page and the magnification are the view's still.
+        // (ADR 10549); the page and the magnification are the view's still.
         if view.scroll.0.is_finite() && view.scroll.1.is_finite() {
             open.scroll = view.scroll;
         }

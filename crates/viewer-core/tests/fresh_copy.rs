@@ -599,18 +599,30 @@ fn a_copy_that_would_lack_an_edit_is_refused_by_name_and_the_edits_stay_unsaved(
         said.iter().any(|note| note.contains("ledger.txt")),
         "what it would lack is named: {said:?}"
     );
-    let written: Vec<Event> = viewer
-        .handle(Command::Written {
+    // No number of a save says that the refused copy is on disk. Another viewer's save has a number
+    // past any the refusal could have used, and before it are all that there are.
+    let mut another = refused_with_an_edit();
+    let past = another
+        .handle(Command::SaveFreshCopy {
             document: DOCUMENT,
-            save: viewer_core::SaveNumber::new(u64::MAX),
+            protection: CopyProtection::Carried,
         })
-        .collect();
-    assert!(
-        !written
-            .iter()
-            .any(|event| matches!(event, Event::Dirty { dirty: false, .. })),
-        "the mark stays: {written:?}"
-    );
+        .find_map(|event| event.save())
+        .expect("a good copy has a number");
+    let mut clears = |save| {
+        viewer
+            .handle(Command::Written {
+                document: DOCUMENT,
+                save,
+            })
+            .any(|event| matches!(event, Event::Dirty { dirty: false, .. }))
+    };
+    for number in (1..=past.get()).rev() {
+        assert!(
+            !clears(viewer_core::SaveNumber::new(number)),
+            "the mark stays: {number} of {past:?}"
+        );
+    }
 }
 
 /// A page whose dictionary stops part-way is shown as the entries that could be read, and an

@@ -362,7 +362,7 @@ fn a_save_the_host_could_not_write_leaves_the_mark() {
 }
 
 /// Two saves on their way at once, and every way the host's words about them can come: the mark is
-/// off only where the newest file on disk holds what the document does (ADR 10546).
+/// off only where the newest file on disk holds what the document does (ADR 10548).
 #[test]
 fn each_of_two_saves_in_flight_answers_for_its_own_work() {
     let two = || {

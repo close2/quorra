@@ -667,7 +667,7 @@ impl Open {
 
     /// The host's word that the bytes of `save` are on disk, so the file holds the work they were
     /// made of, whatever has changed since and whatever was handed over since. A number of no save
-    /// of this document that waits changes nothing (ADR 10546).
+    /// of this document that waits changes nothing (ADR 10548).
     pub(crate) fn written(&mut self, save: crate::SaveNumber) {
         if let Some(work) = self.mark.waiting.written(save) {
             self.view.mark_written(work);

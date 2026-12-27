@@ -181,7 +181,7 @@ pub(super) unsafe fn copy_floats(
 ///
 /// A file of no bytes is [`Status::Ok`] whatever `out` is: a caller that allocates what it was
 /// told is given null by some `malloc(0)`, and a refusal would be the same one at every call after
-/// it (ADR 10548).
+/// it (ADR 10549).
 ///
 /// # Safety
 ///

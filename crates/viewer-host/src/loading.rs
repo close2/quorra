@@ -967,9 +967,15 @@ pub fn documents_with_an_edit(behind: &VecDeque<Behind>, viewer: &Viewer) -> BTr
 /// what its widget does, or a file chosen for it.
 #[must_use]
 pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
-    let Command::Edit(edit) = command.bare() else {
-        return None;
-    };
+    match command.bare() {
+        Command::Edit(edit) => field_changed(edit),
+        _ => None,
+    }
+}
+
+/// [`field_changed_by`] of an edit.
+#[must_use]
+pub fn field_changed(edit: &Edit) -> Option<&QualifiedName> {
     // Every edit is named, so that one added to the vocabulary is placed here.
     match edit {
         Edit::SetField { field, .. }
@@ -996,9 +1002,11 @@ pub fn field_changed_by(command: &Command) -> Option<&QualifiedName> {
 /// character is added to what the control shows, and the next click turns what it shows, so an older
 /// value written there would lose the one and undo the other (ADRs 10192, 10262).
 #[must_use]
-pub fn fields_changed_behind(behind: &VecDeque<Behind>) -> Vec<QualifiedName> {
+pub fn fields_changed_behind<'a>(
+    behind: impl IntoIterator<Item = &'a Behind>,
+) -> Vec<QualifiedName> {
     behind
-        .iter()
+        .into_iter()
         .filter_map(|waiting| field_changed_by(waiting.command()))
         .cloned()
         .collect()

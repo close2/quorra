@@ -103,7 +103,7 @@ impl Host {
             fields,
             (scale, focused.as_ref()),
             // What waits behind a page's read is not in the viewer's answer yet (ADR 10192).
-            &viewer_host::loading::fields_changed_behind(&self.state.behind_the_turn),
+            &self.state.fields_waiting(),
             &self.suppress,
             |widget, (x, y)| fixed.move_(widget, x, y),
         );

@@ -85,6 +85,17 @@ pub(super) fn something_waits(window: &mut Window, dy: f32) {
     assert_eq!(window.state.behind_the_turn.len(), 1, "and this waits");
 }
 
+/// Which fields the caller is told are waiting for a change of theirs.
+fn marked(window: &Window) -> Vec<bool> {
+    let form = window.form().expect("a form is open");
+    (0..form.len())
+        .map(|field| {
+            let (_, flags) = form.control(field).expect("a field");
+            flags & crate::form::FLAG_CHANGE_WAITS != 0
+        })
+        .collect()
+}
+
 /// Whether the box is on.
 fn is_on(window: &Window) -> bool {
     let Answer::Fields(fields) = window.state.viewer.query(Query::Fields) else {
@@ -242,15 +253,6 @@ fn a_control_of_the_tab_that_was_left_changes_neither_document() {
 #[test]
 fn a_field_whose_change_waits_says_so() {
     let mut window = window("marked");
-    let marked = |window: &Window| -> Vec<bool> {
-        let form = window.form().expect("a form is open");
-        (0..form.len())
-            .map(|field| {
-                let (_, flags) = form.control(field).expect("a field");
-                flags & crate::form::FLAG_CHANGE_WAITS != 0
-            })
-            .collect()
-    };
     let told = |window: &mut Window| -> Option<Vec<bool>> {
         let owed = window.take_owed();
         let at = (0..owed.len()).find(|at| owed.kind(*at) == Some(super::OwedKind::Controls))?;
@@ -502,4 +504,34 @@ fn a_tab_chosen_after_a_print_that_waits_comes_to_the_front_after_the_job() {
     window.print_finish().expect("the job is over");
     window.catch_up();
     assert_eq!(fronts(&window), [second, second]);
+}
+
+/// **What a print job holds back waits as well** (review 3419's C04): the words typed into a note and the
+/// change to a field are not in the viewer's answers while the job stands, so neither control is written
+/// over by them.
+#[test]
+fn a_change_held_behind_a_print_job_waits() {
+    let mut window = window("behind-a-print");
+    let note = ObjectId::new(5, 0);
+    something_waits(&mut window, 20.0);
+    window.dispatch(Command::Edit(viewer_core::Edit::SetNoteText {
+        annotation: note,
+        text: "typed".to_owned(),
+    }));
+    window.dispatch(Command::Edit(viewer_core::Edit::SetField {
+        field: pdf_model::view::QualifiedName::root("t"),
+        value: pdf_model::view::Entered::Text("typed".to_owned()),
+    }));
+    let waits = |window: &Window| (window.state.note_waits(note), marked(window));
+    assert_eq!(waits(&window), (true, vec![false, true]), "behind the read");
+    window.state.printing = Some(window.state.documents.focused());
+    window.state.turning = None;
+    let state = &mut window.state;
+    state.due.append(&mut state.behind_the_turn);
+    window.drain(std::collections::VecDeque::new());
+    assert!(window.state.behind_the_turn.is_empty() && window.state.due.is_empty());
+    assert_eq!(waits(&window), (true, vec![false, true]), "behind the job");
+    window.state.printing = None;
+    window.drain(std::collections::VecDeque::new());
+    assert_eq!(waits(&window), (false, vec![false, false]), "carried out");
 }

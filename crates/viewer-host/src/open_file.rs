@@ -276,9 +276,10 @@ impl OpenFile {
         }
     }
 
-    /// Whether `command` answers something the last worker asked, or opens a file in it, and so is
-    /// nothing to a worker that replaces it: what is held of these goes with the worker they were
-    /// for. What a server answered is such an answer: the request was the last worker's.
+    /// Whether `command` answers something the last worker asked, opens a file in it, or speaks of a
+    /// save it made, and so is nothing to a worker that replaces it: what is held of these goes with
+    /// the worker they were for. What a server answered is such an answer: the request was the last
+    /// worker's.
     #[must_use]
     pub fn is_for_the_last_worker(command: &Command) -> bool {
         matches!(
@@ -294,6 +295,7 @@ impl OpenFile {
                 | Command::Unanswered { .. }
                 | Command::PolicyCopy { .. }
                 | Command::RevocationMaterial { .. }
+                | Command::Written { .. }
         )
     }
 

@@ -979,8 +979,8 @@ impl ConfinedWindow {
             // again: what stands on the screen is about the file as that worker held it.
             self.follow_the_file(&Event::Closed(DOCUMENT));
         }
-        // A dead worker's batch is not sent again, so nothing answers the changes it carried and
-        // the controls go back to what the new worker reads.
+        // Nothing answers a dead worker's batch. The changes it carried are the kept list's to give the
+        // new one, and the controls wait for them there (`KeptEdits::fields_owed`).
         self.changed_in_the_batch.clear();
         self.note_in_the_batch = None;
         let canceller = Canceller::new();
@@ -1760,7 +1760,13 @@ impl ConfinedWindow {
         self.hold_the_miniatures();
         self.hold_the_previews();
         self.take_the_presentation();
+        let making_again = self.kept.is_restoring();
         let kept = self.kept.answered(&events, self.heard.focused());
+        if making_again && !self.kept.is_restoring() {
+            // The worker has every change it was owed, so its answer is what the controls show.
+            self.place_fields();
+            self.place_popups();
+        }
         for event in events {
             if self.kept.withholds(&event) {
                 self.say(viewer_host::kept_edits::WITHHELD);

@@ -75,6 +75,20 @@ impl Writer {
         self
     }
 
+    /// A save's number, seven bits to a byte and the lowest first, each byte but the last with its top
+    /// bit set (ADR 10618). A count from one, so it is a byte or two where a fixed width is eight.
+    pub(super) fn save(&mut self, save: viewer_core::SaveNumber) -> &mut Self {
+        let mut left = save.get();
+        loop {
+            let [low, ..] = (left & 0x7F).to_le_bytes();
+            left >>= 7;
+            if left == 0 {
+                return self.u8(low);
+            }
+            self.u8(low | 0x80);
+        }
+    }
+
     /// An `f64` as its bits, for [`Writer::f32`]'s reason.
     pub(super) fn f64(&mut self, value: f64) -> &mut Self {
         self.out.extend_from_slice(&value.to_bits().to_be_bytes());
@@ -375,6 +389,31 @@ impl<'a> Reader<'a> {
             .try_into()
             .map_err(|_| ProtocolError::Truncated { what })?;
         Ok(u64::from_be_bytes(bytes))
+    }
+
+    /// What [`Writer::save`] writes. A number has one spelling: one of more bytes than it needs, or of
+    /// more bits than it has, is refused rather than read as the number it may stand for.
+    pub(super) fn save(&mut self) -> Result<viewer_core::SaveNumber, ProtocolError> {
+        const WHAT: &str = "a save's number";
+        let refused = |why| ProtocolError::Unbuildable { what: WHAT, why };
+        let mut number = 0_u64;
+        for place in 0..u64::BITS.div_ceil(7) {
+            let byte = self.u8(WHAT)?;
+            let bits = u64::from(byte & 0x7F);
+            let shift = place.saturating_mul(7);
+            let placed = bits << shift;
+            if placed >> shift != bits {
+                return Err(refused("it is past the greatest number there is"));
+            }
+            number |= placed;
+            if byte & 0x80 == 0 {
+                if bits == 0 && place > 0 {
+                    return Err(refused("it is written longer than it need be"));
+                }
+                return Ok(viewer_core::SaveNumber::new(number));
+            }
+        }
+        Err(refused("it does not end"))
     }
 
     pub(super) fn i64(&mut self, what: &'static str) -> Result<i64, ProtocolError> {

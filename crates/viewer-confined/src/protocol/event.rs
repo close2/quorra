@@ -237,7 +237,7 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             writer
                 .u8(k::SAVED)
                 .document(*document)
-                .u64(save.get())
+                .save(*save)
                 .bytes(bytes);
         }
         Event::Appended {
@@ -248,7 +248,7 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             writer
                 .u8(k::APPENDED)
                 .document(*document)
-                .u64(save.get())
+                .save(*save)
                 .usize(update.prefix.length)
                 .bytes(&update.prefix.digest)
                 .bytes(&update.section);
@@ -280,7 +280,7 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
             writer
                 .u8(k::FRESH_COPY)
                 .document(*document)
-                .u64(save.get())
+                .save(*save)
                 .bytes(bytes);
         }
         Event::Extracted {
@@ -532,11 +532,6 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
     Ok(writer.finish())
 }
 
-/// The number of a save whose bytes the worker hands over (ADR 10546).
-fn save_number(reader: &mut Reader<'_>) -> Result<viewer_core::SaveNumber, ProtocolError> {
-    Ok(viewer_core::SaveNumber::new(reader.u64("a save's number")?))
-}
-
 /// Reads one event.
 ///
 /// # Errors
@@ -667,12 +662,12 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
         },
         k::SAVED => Event::Saved {
             document: reader.document(what)?,
-            save: save_number(reader)?,
+            save: reader.save()?,
             bytes: reader.owned_bytes("a saved file")?,
         },
         k::APPENDED => {
             let document = reader.document(what)?;
-            let save = save_number(reader)?;
+            let save = reader.save()?;
             let length = reader.usize("the length of the file an update follows")?;
             let digest = reader.bytes("the digest of the file an update follows")?;
             Event::Appended {
@@ -728,7 +723,7 @@ fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
         },
         k::FRESH_COPY => Event::FreshCopy {
             document: reader.document(what)?,
-            save: save_number(reader)?,
+            save: reader.save()?,
             bytes: reader.owned_bytes("a fresh copy")?,
         },
         k::EXTRACTED => Event::Extracted {

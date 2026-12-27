@@ -1,4 +1,4 @@
-//! Which save a host speaks of when it says that bytes are on disk (ADR 10546).
+//! Which save a host speaks of when it says that bytes are on disk (ADR 10548).
 //!
 //! Rule 2 makes the host the writer, so the bytes of a save leave this crate before anybody knows
 //! whether they reach a file, and a person goes on working meanwhile. A second save can be asked
@@ -45,8 +45,10 @@ impl SaveNumber {
         self.0
     }
 
-    /// The next number no save has had.
-    fn next() -> Self {
+    /// A number no save of this process has had: for a save made here, and for one a window is handed
+    /// from another process, whose own numbers say nothing here (ADR 10618).
+    #[must_use]
+    pub fn fresh() -> Self {
         static LAST: AtomicU64 = AtomicU64::new(0);
         // 2^64 saves are never made, so the count does not come round.
         Self(LAST.fetch_add(1, Ordering::Relaxed).wrapping_add(1))
@@ -61,7 +63,7 @@ pub(crate) struct Waiting(VecDeque<(SaveNumber, Box<Work>)>);
 impl Waiting {
     /// `work` is handed over in the bytes of a save, whose number is answered.
     pub(crate) fn hand_over(&mut self, work: Work) -> SaveNumber {
-        let number = SaveNumber::next();
+        let number = SaveNumber::fresh();
         if self.0.len() >= MOST_WAITING {
             self.0.pop_front();
         }
