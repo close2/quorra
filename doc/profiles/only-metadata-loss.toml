@@ -38,6 +38,9 @@ default = "stop"
 # and part 4 the font is made symbolic instead, with no encoding, and keeps it. At Levels U and A such a
 # font owes a character for the code, so U+FFFD is written for it, the loss `unknown-character`,
 # which this profile does not accept, so the document is refused with the font named.
+# The same is asked where a TrueType font over a CFF program is written as Type1, at
+# "fonts/font-programs-filed-by-their-format", and where a face is embedded for a font that states no encoding, at
+# "fonts/font-programs-embedded": the names that select the glyphs answer for the code there too (doc/adr/10514).
 
 # A code the pages show of which neither the file nor the program it embeds states a character, such
 # as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every

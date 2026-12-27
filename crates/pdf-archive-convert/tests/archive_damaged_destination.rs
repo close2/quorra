@@ -233,7 +233,18 @@ fn a_supplied_rgb_profile_costs_the_loss_only_where_the_file_paints_in_rgb() {
     );
     let greys = under(*b"RGB ", 3, "0.4 g");
     let (decision, said, output) = converted_with(&greys, false, supplied());
-    assert!(matches!(decision, Decision::Stated { .. }), "{decision:?}");
+    let Decision::Stated { reinterprets, .. } = decision else {
+        panic!("{decision:?}");
+    };
+    // Finding 3408-C06: the profile written is the operator's, and the sentence says so.
+    assert!(
+        reinterprets.contains("the operator supplied"),
+        "{reinterprets}"
+    );
+    assert!(
+        !reinterprets.contains("a file stating no intent would be given"),
+        "{reinterprets}"
+    );
     let output = output.expect("nothing is lost");
     assert_eq!(painted(&greys), painted(&output));
     assert!(said.expect("named").contains("drawn as before"));
@@ -257,17 +268,24 @@ fn a_profile_with_no_header_is_replaced_for_the_components_its_stream_states() {
 }
 
 /// Where the header and `/N` contradict each other, the profile is written for the colour the file
-/// paints in, and no colour moves.
+/// paints in, and no colour moves. The report says that the page decided it.
 #[test]
 fn a_header_its_stream_contradicts_leaves_the_family_to_the_page() {
-    for (space, n, paint) in [
-        (*b"CMYK", 3, "0.4 0.2 0 rg"),
-        (*b"RGB ", 4, "0.4 0.2 0 0 k"),
-        (*b"CMYK", 3, "0.4 g"),
+    let decided = "what the pages paint decided that the profile written is for";
+    for (space, n, paint, family) in [
+        (*b"CMYK", 3, "0.4 0.2 0 rg", "DeviceRGB"),
+        (*b"RGB ", 4, "0.4 0.2 0 0 k", "DeviceCMYK"),
+        (*b"CMYK", 3, "0.4 g", "DeviceGray"),
     ] {
-        let decision = converts_unmoved(&under(space, n, paint), false);
+        let source = under(space, n, paint);
+        let decision = converts_unmoved(&source, false);
         assert!(matches!(decision, Decision::Stated { .. }), "{decision:?}");
+        let said = converted_with(&source, false, None).1.expect("named");
+        assert!(said.contains(&format!("{decided} {family}")), "{said}");
     }
+    let agreeing = under(*b"RGB ", 3, "0.4 0.2 0 rg");
+    let said = converted_with(&agreeing, false, None).1.expect("named");
+    assert!(!said.contains(decided), "{said}");
 }
 
 /// One output intent licenses `DeviceRGB` or `DeviceCMYK` and not both, so a file painting in both

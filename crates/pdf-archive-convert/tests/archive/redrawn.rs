@@ -1416,6 +1416,34 @@ fn a_character_the_producer_named_is_carried_where_the_encoding_selected_no_glyp
     the_same_page(&source, &output);
 }
 
+/// So is a character of the font's own `/ToUnicode` that only a map past the depth this reader follows
+/// states: ISO 32000-2 §9.10.3 bounds no chain of maps based on one another.
+#[test]
+fn a_character_named_past_the_depth_of_the_chain_is_carried() {
+    let subset = Subset {
+        flags: 4,
+        encoding: "/ToUnicode 11 0 R",
+        carries_map: false,
+        mapped: "",
+    };
+    let mut maps = vec!["<30> <0030>"; 7];
+    maps.push("<21> <0042>\n<22> <0043>");
+    for target in [TWO_B, Target::Two(Level::U), FOUR] {
+        let chain = super::to_unicode_chain("<00> <FF>", &maps, 11);
+        let source = a_whole_subset_and_objects(target, &subset, 3, None, chain);
+        let source = replacing(&source, &[0x5F, 0x0F, 0x3C, 0xF5], &[0; 4]);
+        let (report, output) = convert(&source, target, redrawing());
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(
+            stated_by_the_archive(&output),
+            [Some('B'), Some('C')],
+            "{target}"
+        );
+        the_same_marks(&source, &output);
+    }
+}
+
 /// ISO 19005-2 section 6.2.11.7.2 and ISO 19005-4 section 6.2.10.7 admit no U+0000, U+FEFF or U+FFFE
 /// as a value: a producer that wrote one stated no character. Copied into the font redrawn it would
 /// have the archive refused for a value nobody meant, so the code has none there, and at level U the

@@ -1900,7 +1900,11 @@ ISO 19005-2 6.2.11.4.1, ISO 19005-4 6.2.10.4.1 · all six · `Mechanical`, **bui
   and compared code by code for glyph and advance before anything is written. Those names select glyphs
   and are not the file's word for a character: where one reads differently from what the producer's
   dictionary gave a code, a `/ToUnicode` map states the producer's reading, and the report names the
-  font (ADR 10514). **The retyping ends
+  font (ADR 10514). A map of the producer's that this reader did not read whole, for an entry that is
+  no entry, a chain past its depth or ranges past its bound, costs nothing by itself: it stays, or what
+  was read of it is written, and a code shown that nothing read names is U+FFFD, with the part not read
+  named. A character this reader only counted on to is the loss `unknown-character` where a name of the
+  new encoding answers for its code. **The retyping ends
   section 6.2.11.6's TrueType rows at that font** (ADR 3089): they bind TrueType fonts alone, and a
   font written as `Type1` is outside their population, so their findings at it are taken out of the
   report their preparations read, and a row left with none takes this row's decision.

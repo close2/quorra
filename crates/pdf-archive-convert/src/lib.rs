@@ -3410,6 +3410,9 @@ fn apply_the_decisions(
             .restated_font_maps
             .extend(substitutes.said.iter().map(|(_, line)| line.clone()));
         conversion
+            .unknown_characters
+            .extend(substitutes.unknown.iter().map(|(_, lost)| lost.clone()));
+        conversion
             .photographed
             .clone_from(&substitutes.photographed);
         // **`doc/rfc/0007` section 5b.1's obligation, which `supply` carries and no other
@@ -3454,7 +3457,7 @@ fn apply_the_decisions(
             .extend(maps.unknown.values().cloned());
         conversion
             .restated_font_maps
-            .extend(maps.bases_left_out.iter().cloned());
+            .extend(maps.said.iter().cloned());
     }
     if wanted.contains(&Rewrite::StandardTrueTypeEncoding)
         && let Ok(encodings) = &prepared.owed.standard_encodings
@@ -3472,6 +3475,9 @@ fn apply_the_decisions(
         conversion
             .restated_font_maps
             .extend(refiled.said.iter().cloned());
+        conversion
+            .unknown_characters
+            .extend(refiled.unknown.values().cloned());
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))

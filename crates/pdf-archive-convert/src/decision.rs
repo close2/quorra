@@ -3386,6 +3386,21 @@ fn answer_of(answer: Answer, authorised: Authorisations, prepared: &Prepared) ->
                 prepared,
             )
         }
+        // ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section 6.2.10.4.1: so does the encoding of the
+        // `Type1` font a `TrueType` one over a CFF program is written as (ADR 10514).
+        Answer::Mechanical(Rewrite::FontProgramRefiled)
+            if prepared
+                .owed
+                .font_files
+                .as_ref()
+                .is_ok_and(|refiled| !refiled.unknown.is_empty()) =>
+        {
+            answer_of(
+                Answer::Loses(Loss::UnknownCharacter, Rewrite::FontProgramRefiled),
+                authorised,
+                prepared,
+            )
+        }
         // ISO 19005-2 section 6.6.2.3.3: a misspelled field is respelled, and a field the file
         // states nowhere costs the container and the properties it described, which the
         // preparation found per packet — so the row is the loss's where it did, as `CONDITIONAL`

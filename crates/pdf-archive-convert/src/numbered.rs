@@ -51,17 +51,21 @@
 mod links;
 mod read_back;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use pdf_archive::report::Outcome;
+use pdf_archive::report::{Judgement, Outcome};
 use pdf_archive::{Report, Target};
-use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
 use pdf_syntax::serialize::{
-    Assembly, Edits, Form, ObjectStreams, Options, Streams, copy_closure_with, place_edits,
+    Assembly, Edits, Form, ObjectStreams, Options, Streams, carried_stream_dictionary,
+    copy_closure_with, place_edits,
 };
+use pdf_syntax::{Document, Site};
 
 use self::links::Links;
+use self::read_back::Numbers;
 use super::Refusal;
 use super::prepare::wanted_by;
 use super::rewrite::Rewrite;
@@ -289,12 +293,16 @@ pub(super) fn numbered(
         Some(read) => Some(read),
         None => without(&links, document, target)?,
     };
-    let Some(read) = read else {
+    let Some(Read {
+        document: read,
+        as_numbered,
+    }) = read
+    else {
         return Ok(None);
     };
     let report = pdf_archive::check(&read, target);
     let decrypted = document.is_encrypted() && !read.is_encrypted();
-    let judged = with_the_sources_findings(input, report, decrypted);
+    let judged = with_the_sources_findings(input, report, decrypted, as_numbered.as_ref());
     Ok(Some((read, judged)))
 }
 
@@ -308,14 +316,10 @@ pub(super) fn straightened(
     document: &Document,
     target: Target,
 ) -> Result<Option<Document>, Refusal> {
-    without(&Links::of(document), document, target)
+    Ok(without(&Links::of(document), document, target)?.map(|read| read.document))
 }
 
-fn without(
-    links: &Links,
-    document: &Document,
-    target: Target,
-) -> Result<Option<Document>, Refusal> {
+fn without(links: &Links, document: &Document, target: Target) -> Result<Option<Read>, Refusal> {
     if links.is_empty() {
         return Ok(None);
     }
@@ -337,13 +341,22 @@ fn without(
         })
 }
 
+/// A source written again and opened.
+struct Read {
+    document: Document,
+    /// The numbers its objects have there, where they are not the source's.
+    as_numbered: Option<Numbers>,
+}
+
 /// The source with `edits`, opened: every object of it that `edits` does not hold is what it was,
 /// and every one it holds is what was written ([`read_back::holds`]).
 ///
 /// Where the bytes appended do not read back so, the source is written whole, from the values this
-/// reader holds of it. A rebuilt source is written so only where it holds a link: what it is found by
-/// is then no longer met in the copy, and a dictionary without a number is the smaller loss.
-fn written(document: &Document, links: &Links, edits: &Edits, target: Target) -> Option<Document> {
+/// reader holds of it, and is read back too ([`read_back::copied`]): its objects have other numbers,
+/// and what neither the catalog nor the information dictionary leads to is not in it. A rebuilt
+/// source is written so only where it holds a link: what it is found by is then no longer met in the
+/// copy, and a dictionary without a number is the smaller loss.
+fn written(document: &Document, links: &Links, edits: &Edits, target: Target) -> Option<Read> {
     let rebuilt = document.was_recovered() && !document.is_encrypted();
     // An update that cannot be made, or that asks for the password the source was opened with,
     // leaves the copy.
@@ -356,22 +369,61 @@ fn written(document: &Document, links: &Links, edits: &Edits, target: Target) ->
         .and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok())
         .filter(|read| read_back::holds(read, document, links.objects(), edits));
     if updated.is_some() || (rebuilt && links.is_empty()) {
-        return updated;
+        return updated.map(|document| Read {
+            document,
+            as_numbered: None,
+        });
     }
-    Document::open_with_limits(written_whole(document, edits, target)?, document.limits()).ok()
+    copied(document, edits, target)
+}
+
+/// The source with `edits` written whole and opened, with the numbers its objects have there;
+/// `None` where it cannot be written or does not hold what was to be written.
+fn copied(document: &Document, edits: &Edits, target: Target) -> Option<Read> {
+    let edits = decrypted(document, edits);
+    let bytes = written_whole(document, &edits, target)?;
+    let copy = Document::open_with_limits(bytes, document.limits()).ok()?;
+    let numbers = read_back::copied(&copy, document, &edits)?;
+    Some(Read {
+        document: copy,
+        as_numbered: Some(numbers),
+    })
+}
+
+/// `edits` for a file that is not encrypted: each stream of them without the stage that says how an
+/// encrypted source is decrypted (§7.4.10), which the serializer takes from the objects it copies.
+fn decrypted<'a>(document: &Document, edits: &'a Edits) -> Cow<'a, Edits> {
+    if !document.is_encrypted() {
+        return Cow::Borrowed(edits);
+    }
+    let carried = edits.iter().map(|(id, value)| {
+        let value = match value {
+            Object::Stream(stream) => Object::Stream(Arc::new(Stream {
+                dict: carried_stream_dictionary(document, &stream.dict),
+                ..Stream::clone(stream)
+            })),
+            other => other.clone(),
+        };
+        (*id, value)
+    });
+    Cow::Owned(carried.collect())
 }
 
 /// `read` with the source's own judgement of each requirement the source failed and it does not, and
 /// with each chain of references the source's reading gave up.
 ///
-/// The places a source's judgement names are named still: every object keeps its number, and what
-/// such a requirement is about, the bytes a value or the file was written in, is what the numbering
-/// wrote again. One that fails in both is judged as read, by the numbers a repair needs; one the
-/// source fails in its trailer alone keeps the source's count, since the update states the trailer
-/// again. The
-/// encryption's own is raised from the source by [`super::raised_judgements`] where the copy is in
-/// the clear.
-fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool) -> Report {
+/// The places a source's judgement names are named still, by the numbers `as_numbered` gives them
+/// where the source was written whole ([`renumbered`]). What such a requirement is about, the bytes a
+/// value or the file was written in, is what the numbering wrote again. One that fails in both is
+/// judged as read, by the numbers a repair needs; one the source fails in its trailer alone keeps the
+/// source's count, since the update states the trailer again. The encryption's own is raised from the
+/// source by [`super::raised_judgements`] where the copy is in the clear.
+fn with_the_sources_findings(
+    source: &Report,
+    mut read: Report,
+    decrypted: bool,
+    as_numbered: Option<&Numbers>,
+) -> Report {
     for failed in source.failures() {
         if decrypted && failed.id == super::NO_ENCRYPTION {
             continue;
@@ -385,19 +437,48 @@ fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool)
                     || super::decision::only_the_trailer_is_past_a_limit(failed)
             })
         {
-            *judgement = failed.clone();
+            *judgement =
+                as_numbered.map_or_else(|| failed.clone(), |numbers| renumbered(failed, numbers));
         }
     }
     // A chain past this reader's bound is the null it was read as in what was written, so nothing
     // there says that a value was not read.
     for cut in &source.cuts {
+        let mut cut = *cut;
+        if let (Site::Object(at), Some(numbers)) = (cut.at, as_numbered) {
+            cut.at = numbers.of(at).map_or(Site::WholeFile, Site::Object);
+        }
         if cut.bound.name == pdf_syntax::repair::REFERENCE_CHAIN_DEPTH.name
-            && !read.cuts.contains(cut)
+            && !read.cuts.contains(&cut)
         {
-            read.cuts.push(*cut);
+            read.cuts.push(cut);
         }
     }
     read
+}
+
+/// `judgement` of the source with each object it names by the number it has in the copy.
+///
+/// A repair looks an object up by the number a finding gives, and a number of the source is another
+/// object of the copy or none. An object the copy does not hold is named by no number: nothing leads
+/// to it, so there is nothing of it to repair, and the finding says so.
+fn renumbered(judgement: &Judgement, numbers: &Numbers) -> Judgement {
+    let mut judgement = judgement.clone();
+    if let Outcome::Failed { places, .. } = &mut judgement.outcome {
+        for finding in places {
+            let Some(id) = finding.place.object else {
+                continue;
+            };
+            finding.place.object = numbers.of(id);
+            if finding.place.object.is_none() {
+                finding.what = format!(
+                    "{} (in object {} of the source, which nothing in the document leads to)",
+                    finding.what, id.number
+                );
+            }
+        }
+    }
+    judgement
 }
 
 /// The source's bytes with each object of `edits` after them, for a source whose table was rebuilt.
@@ -433,8 +514,16 @@ fn written_whole(document: &Document, edits: &Edits, target: Target) -> Option<V
     assembly.set_permanent_identifier(super::rewrite::kept_permanent_identifier(document));
     let catalog = copy_closure_with(&mut assembly, document, root, true, None, edits).ok()?;
     assembly.set_root(catalog);
+    // Where the trailer names a link, `edits` has put the value at the number the trailer names.
+    let named = document
+        .trailer()
+        .get("Info")
+        .and_then(Object::as_reference);
     let information = pdf_transform::information::carry(document, |info| {
-        copy_closure_with(&mut assembly, document, info, true, None, edits).map(Some)
+        // not a repair: a dictionary in the trailer itself has no number, and each object it names is
+        // copied by its own.
+        let start = named.unwrap_or(info);
+        copy_closure_with(&mut assembly, document, start, true, None, edits).map(Some)
     })
     .and_then(|carried| carried.map(|info| info.place(&mut assembly)).transpose())
     .ok()?;
@@ -560,7 +649,7 @@ impl<'a> Numbering<'a> {
         let deeper = depth.saturating_add(1);
         match value {
             Object::Dictionary(dict) => Object::Dictionary(self.dictionary(dict, deeper)),
-            Object::Stream(stream) => Object::Stream(std::sync::Arc::new(Stream {
+            Object::Stream(stream) => Object::Stream(Arc::new(Stream {
                 dict: self.dictionary(&stream.dict, deeper),
                 data: stream.data.clone(),
                 decryption_failed: stream.decryption_failed,
@@ -770,6 +859,8 @@ fn is_the_files_structure(dict: &Dictionary) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use pdf_syntax::object::Name;
+
     use super::*;
 
     /// Every family asked for.
@@ -789,6 +880,11 @@ mod tests {
 
     /// A file of `objects`, numbered from 1, the first the catalog.
     fn document(objects: &[&str]) -> Document {
+        stating(objects, "")
+    }
+
+    /// [`document`], its trailer stating `entries` besides.
+    fn stating(objects: &[&str], entries: &str) -> Document {
         let mut out = b"%PDF-1.7\n".to_vec();
         let mut offsets = Vec::new();
         for (index, body) in objects.iter().enumerate() {
@@ -804,8 +900,10 @@ mod tests {
             out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
         }
         out.extend_from_slice(
-            format!("trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n")
-                .as_bytes(),
+            format!(
+                "trailer\n<< /Size {size} /Root 1 0 R {entries} >>\nstartxref\n{start}\n%%EOF\n"
+            )
+            .as_bytes(),
         );
         Document::open(out).expect("the file opens")
     }
@@ -828,7 +926,7 @@ mod tests {
         assert_eq!(numbers, [3, 4, 5]);
         assert_eq!(
             document_key(&edits, 4, "S"),
-            Some(Object::Name(pdf_syntax::object::Name::new(&b"Launch"[..])))
+            Some(Object::Name(Name::new(&b"Launch"[..])))
         );
         let written = pdf_syntax::write::incremental_update(&source, &edits).expect("an update");
         let read = Document::open(written).expect("it opens");
@@ -899,7 +997,137 @@ mod tests {
             read.get(annotation)
                 .as_dict()
                 .and_then(|dict| dict.get("Subtype").and_then(Object::as_name).cloned()),
-            Some(pdf_syntax::object::Name::new(&b"Movie"[..]))
+            Some(Name::new(&b"Movie"[..]))
         );
+    }
+
+    /// `source` encrypted, and opened with the user password it then asks for.
+    fn asking_for_a_password(source: &Document) -> Document {
+        let mut assembly = Assembly::new(vec![source]);
+        let numbers = source.xref().object_numbers().collect::<BTreeSet<_>>();
+        for number in numbers.into_iter().filter(|number| *number > 0) {
+            assembly
+                .copy(0, ObjectId::new(number, 0))
+                .expect("it is taken");
+        }
+        assembly.set_root(ObjectId::new(1, 0));
+        let mut out = Vec::new();
+        pdf_syntax::serialize_encrypted(
+            &assembly,
+            pdf_syntax::Version { major: 2, minor: 0 },
+            Options::new(Form::of(source)),
+            &pdf_syntax::Protection {
+                user_password: "user",
+                ..pdf_syntax::Protection::owner_only("owner")
+            },
+            &mut pdf_syntax::SystemEntropy,
+            &mut out,
+        )
+        .expect("it is encrypted");
+        Document::open_with_password(out, pdf_syntax::Limits::DEFAULT, "user").expect("it opens")
+    }
+
+    /// The row a judgement is laid over, whichever it is: what matters is the objects it names.
+    const HEXADECIMAL: &str = "file-structure/hexadecimal-string-digits";
+
+    /// **What the source's judgement names is named by the copy's own numbers** (§7.3.10 finds an
+    /// object by its number and nothing else). The source opens with a password alone, so it is
+    /// written whole, and object 3, which nothing names, moves every number after it.
+    #[test]
+    fn a_judgement_of_the_source_names_the_objects_of_the_copy() {
+        let target = Target::Four(pdf_archive::Flavour::Plain);
+        let source = asking_for_a_password(&document(&[
+            CATALOG,
+            "<< /Type /Pages /Count 1 /Kids [4 0 R] >>",
+            "<< /Unused true >>",
+            "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>",
+        ]));
+        let mut input = pdf_archive::check(&source, target);
+        let judgement = input
+            .judgements
+            .iter_mut()
+            .find(|judgement| judgement.id == HEXADECIMAL)
+            .expect("the row binds the target");
+        let found = |number: u32| pdf_archive::finding::Finding {
+            place: pdf_archive::finding::Where::object(ObjectId::new(number, 0)),
+            what: "an odd count".to_owned(),
+            tolerated: None,
+        };
+        judgement.outcome = Outcome::Failed {
+            places: vec![found(4), found(3)],
+            total: 2,
+        };
+        let (copy, judged) = numbered(&source, &input, target)
+            .expect("no link is held")
+            .expect("one is numbered");
+        assert!(!copy.is_encrypted());
+        let failed = judged
+            .failures()
+            .find(|judgement| judgement.id == HEXADECIMAL)
+            .expect("the source's judgement stands");
+        let Outcome::Failed { places, total } = &failed.outcome else {
+            panic!("it failed");
+        };
+        assert_eq!(*total, 2);
+        let page = copy.get(places[0].place.object.expect("the page is in the copy"));
+        assert_eq!(
+            page.as_dict()
+                .and_then(|page| page.get("Type").and_then(Object::as_name).cloned()),
+            Some(Name::new(&b"Page"[..]))
+        );
+        assert_eq!(places[1].place.object, None);
+        assert!(places[1].what.contains("object 3 of the source"));
+    }
+
+    /// The title is the document's however its trailer reaches it: through a link, whose number then
+    /// holds the dictionary, and written in the trailer itself.
+    #[test]
+    fn a_source_written_whole_keeps_its_information() {
+        let target = Target::Two(pdf_archive::Level::B);
+        let page = "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>";
+        for (objects, entries) in [
+            (vec!["5 0 R", "<< /Title 6 0 R >>", "(Kept)"], "/Info 4 0 R"),
+            (vec!["null", "<< /Title 6 0 R >>", "(Kept)"], "/Info 5 0 R"),
+            (vec!["null", "null", "(Kept)"], "/Info << /Title 6 0 R >>"),
+        ] {
+            let source = stating(&[&[CATALOG, TREE, page][..], &objects].concat(), entries);
+            let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("numbered");
+            let read = copied(&source, &edits, target).expect("it reads back alike");
+            let information = pdf_transform::information::stated(&read.document)
+                .expect("the copy states it")
+                .dictionary(&read.document);
+            assert_eq!(
+                read.document.get_key(&information, "Title"),
+                Object::String(b"Kept"[..].into()),
+                "{entries}"
+            );
+        }
+    }
+
+    /// A copy that lacks something the source holds is no copy of it, wherever that stands.
+    #[test]
+    fn a_copy_that_says_less_is_not_read_back_as_one() {
+        let target = Target::Two(pdf_archive::Level::B);
+        let page = "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Annots 5 0 R >>";
+        let content = "<< /Length 5 >>\nstream\n0 0 m\nendstream";
+        let whole = [CATALOG, TREE, page, content, "[<< /Subtype /Link >> null]"];
+        let source = document(&whole);
+        let bytes = written_whole(&source, &Edits::new(), target).expect("it is written");
+        let copy = Document::open(bytes).expect("it opens");
+        assert!(read_back::copied(&copy, &source, &Edits::new()).is_some());
+        for (at, other) in [
+            (0, "<< /Type /Catalog /Pages 2 0 R /Lang (en) >>"),
+            (3, "<< /Length 5 >>\nstream\n0 1 m\nendstream"),
+            (4, "[<< /Subtype /Link >> 4 0 R]"),
+            (4, "[<< /Subtype /Link >>]"),
+        ] {
+            let mut objects = whole;
+            objects[at] = other;
+            let source = document(&objects);
+            assert!(
+                read_back::copied(&copy, &source, &Edits::new()).is_none(),
+                "{other}"
+            );
+        }
     }
 }

@@ -36,6 +36,16 @@ fn a_truetype_font_over_cff_encoded(encoding: &str) -> Vec<u8> {
 
 /// The same over `program`.
 fn a_truetype_font_over(program: &[u8], encoding: &str) -> Vec<u8> {
+    a_truetype_font_over_beside(program, encoding, Vec::new())
+}
+
+/// The same with the streams `further` in the file, from object 9 on.
+fn a_truetype_font_over_beside(program: &[u8], encoding: &str, further: Vec<Vec<u8>>) -> Vec<u8> {
+    let mut binary_objects = vec![stream(
+        &format!("/Length {0} /Length1 {0}", program.len()),
+        program,
+    )];
+    binary_objects.extend(further);
     let widths = vec!["500"; 17].join(" ");
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
@@ -54,10 +64,7 @@ fn a_truetype_font_over(program: &[u8], encoding: &str) -> Vec<u8> {
              /ItalicAngle 0 /Ascent 800 /Descent -200 /CapHeight 700 /StemV 80 /FontFile2 8 0 R >>"
                 .to_owned(),
         ],
-        binary_objects: vec![stream(
-            &format!("/Length {0} /Length1 {0}", program.len()),
-            program,
-        )],
+        binary_objects,
         ..Conforming::part_two()
     }
     .build()
@@ -90,8 +97,18 @@ fn a_charset_naming_no_character() -> Vec<u8> {
 /// The fixture's program with a (3, 1) `cmap` that sends U+0391, the Greek capital, to the glyph the
 /// charset calls `A`, beside `2` and `B`.
 fn a_cmap_sending_alpha_to_the_a() -> Vec<u8> {
-    let (codes, glyphs) = ([0x32_u16, 0x42, 0x391, 0xFFFF], [1_u16, 4, 3, 0]);
-    let mut words = vec![0_u16, 1, 3, 1, 0, 12, 4, 48, 0, 8, 8, 2, 0];
+    a_windows_cmap(1, [0x32, 0x42, 0x391, 0xFFFF], [1, 4, 3, 0])
+}
+
+/// The fixture's program with a (3, 0) `cmap`, which sends the codes 50, 65 and 66 of a symbolic font to
+/// its glyphs from 0xF000 on (ISO 32000-2 §9.6.5.4) and says no character of any.
+fn a_symbol_cmap() -> Vec<u8> {
+    a_windows_cmap(0, [0xF032, 0xF041, 0xF042, 0xFFFF], [1, 3, 4, 0])
+}
+
+/// The fixture's program with the one `cmap` subtable (3, `encoding`), which sends `codes` to `glyphs`.
+fn a_windows_cmap(encoding: u16, codes: [u16; 4], glyphs: [u16; 4]) -> Vec<u8> {
+    let mut words = vec![0_u16, 1, 3, encoding, 0, 12, 4, 48, 0, 8, 8, 2, 0];
     words.extend(codes);
     words.push(0);
     words.extend(codes);
@@ -143,6 +160,112 @@ fn a_font_written_as_type1_reads_as_the_producers_encoding_has_it() {
             );
         }
     }
+}
+
+/// The `/Encoding` that names code 65 the Greek capital, and object 9 as the font's `/ToUnicode`.
+const GREEK_AND_A_MAP: &str = "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /Alpha] >> /ToUnicode 9 0 R";
+
+/// A `/ToUnicode` whose blocks of mappings are `blocks` (ISO 32000-2 §9.10.3).
+fn a_map_of(blocks: &str) -> Vec<u8> {
+    let program = format!(
+        "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Test def\n\
+         /CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n{blocks}\
+         endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n"
+    );
+    stream(&format!("/Length {}", program.len()), program.as_bytes())
+}
+
+/// A symbolic font over [`a_symbol_cmap`] with no `/Encoding` and the map `blocks`: nothing but that map
+/// says a character, while the `Type1` font it is written as names its glyphs `two`, `A` and `B`.
+fn a_symbolic_font_mapped(blocks: &str) -> Vec<u8> {
+    let mut source = a_truetype_font_over_beside(
+        &a_symbol_cmap(),
+        "null /ToUnicode 9 0 R",
+        vec![a_map_of(blocks)],
+    );
+    // As long as what it replaces, so that the cross-reference table stays exact.
+    let stated = b"/Flags 32";
+    let at = source
+        .windows(stated.len())
+        .position(|window| window == stated)
+        .expect("the fixture states it");
+    source.splice(
+        at..at.saturating_add(stated.len()),
+        b"/Flags 4 ".iter().copied(),
+    );
+    source
+}
+
+/// Three maps of which this reader reads less than they hold: one with an entry that is no entry, a
+/// chain it follows to a depth of its own, and one with more ranges than it reads. None says a word of
+/// the codes shown, so the page reads by the encoding's names (ISO 32000-2 §9.10.2) in the source, and
+/// a file is no worse for a flaw in what no page shows: it is converted and reads the same.
+#[test]
+fn a_map_not_read_whole_costs_no_character_the_encoding_names() {
+    let deep: Vec<String> = (0x30..0x38)
+        .map(|code| format!("<{code:02X}> <00{code:02X}>"))
+        .filter(|entry| !entry.starts_with("<32>"))
+        .collect();
+    let deep: Vec<&str> = deep.iter().map(String::as_str).collect();
+    let many = "1 beginbfrange\n<30> <30> <0030>\nendbfrange\n".repeat((1 << 14) + 1);
+    let not_read_whole = [
+        vec![a_map_of(
+            "2 beginbfchar\n<30> <0030>\n<31> <D800>\nendbfchar\n",
+        )],
+        to_unicode_chain("<00> <FF>", &deep, 9),
+        vec![a_map_of(&many)],
+    ];
+    for (at, maps) in not_read_whole.into_iter().enumerate() {
+        let source =
+            a_truetype_font_over_beside(&a_cmap_sending_alpha_to_the_a(), GREEK_AND_A_MAP, maps);
+        assert_eq!(interpreted(&source).1, "2\u{391}B", "the source, map {at}");
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
+            let output = output
+                .unwrap_or_else(|| panic!("{target}, map {at}: {}", conversion(&report).render()));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(interpreted(&output).1, "2\u{391}B", "{target}, map {at}");
+            assert_eq!(drawn(&output), drawn(&source), "{target}, map {at}");
+            assert_eq!(conversion(&report).unknown_characters, []);
+        }
+    }
+}
+
+/// A range that reaches past the last value of its low byte leaves the codes beyond it undefined, and
+/// this reader counts on for them (ISO 32000-2 §9.10.3). The name the `Type1` encoding gives the code
+/// would answer before that count, so the character it read as is lost: a loss that is asked before the
+/// font is written, and named with the font and the count after.
+#[test]
+fn a_counted_character_the_type1_encoding_answers_for_is_a_loss_that_is_asked() {
+    let target = Target::Two(Level::B);
+    let source = a_symbolic_font_mapped("1 beginbfrange\n<32> <42> <00F0>\nendbfrange\n");
+    assert_eq!(interpreted(&source).1, "\u{F0}\u{FF}\u{100}", "the source");
+
+    let (report, output) = convert(&source, target, Authorisations::default());
+    assert!(output.is_none(), "{:?}", decision(&report, FILED));
+    assert_eq!(
+        decision(&report, FILED),
+        Decision::Unauthorised {
+            losses: Losses::one(Loss::UnknownCharacter),
+            rewrite: Rewrite::FontProgramRefiled,
+        }
+    );
+    let mut authorised = Authorisations::default();
+    authorised.authorise(Loss::UnknownCharacter);
+    let (report, output) = convert(&source, target, authorised);
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let said = conversion(&report);
+    let [font] = said.unknown_characters.as_slice() else {
+        panic!("one font: {}", said.render());
+    };
+    assert_eq!((font.unknown, font.counted, font.codes), (1, 1, 3));
+    assert_eq!(interpreted(&output).1, "\u{F0}\u{FF}\u{FFFD}");
+    assert!(
+        said.render().contains(&font.describe()),
+        "{}",
+        said.render()
+    );
 }
 
 /// Page one's `/F1` in `bytes`, with the document holding it.

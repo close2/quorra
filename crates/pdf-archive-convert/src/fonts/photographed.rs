@@ -781,6 +781,7 @@ pub(super) fn photograph(
         let held = still_held(document, substitutes, &fonts);
         substitutes.done.retain(|font| held.contains(&font.font));
         substitutes.said.retain(|(font, _)| held.contains(font));
+        substitutes.unknown.retain(|(font, _)| held.contains(font));
     }
     Ok(())
 }

@@ -20,10 +20,14 @@ A program that repairs what this one gives up on shows what the update wrote. AD
 1. **An object the updates wrote and this reader could not read is one nobody can rank**, at every level, and the report says that a
    later update wrote it in a way this program cannot read.
 2. It is so where the reader finds the object nowhere, and where what it finds is an older writing than the one the entry is for: it stands
-   in the signed bytes although the entry points past them, or a damaged dictionary of that number stands after it. `Document::found_at`
-   answers where an object was found, and is asked only of a changed object that reads as null or was not found at its entry.
+   in the signed bytes although the entry points past them; or the entry leads to a header of that number whose object does not parse; or a
+   header of that number whose object does not parse stands after the one found. It makes no difference which kind of object it is: a page's
+   content may be an array and a note's text a string (`revision/unread.rs`). `Document::found_at` answers where an object was found, and is
+   asked only of a changed object that reads as null or was not found at its entry.
 3. **An entry that is some bytes off its own object leads to it all the same**: the object found stands among the updates.
-4. An object that nothing leads to stays outside the document, readable or not (ADR 9957).
+4. **An object of an object stream is written where its stream is** (§7.5.7). Where the stream of an update does not parse or does not decode,
+   and the reader answers with an older stream of that number, none of its objects can be ranked.
+5. An object that nothing leads to stays outside the document, readable or not (ADR 9957).
 
 ## Not chosen
 
@@ -34,5 +38,13 @@ A program that repairs what this one gives up on shows what the update wrote. AD
 An honest update refused by this is one whose program wrote a broken object, or an entry for an object that it never wrote and that the
 document names. Nothing can be said of what such an update did. An object damaged when it was signed, and left as it was, is no change.
 
-Tests: `what_reads_otherwise::an_object_an_update_wrote_unreadably_is_not_taken_away` and
-`::a_signed_object_read_in_place_of_a_damaged_one_is_changed`.
+Looking for headers can also refuse a sound update, where two things meet: the entry of an object is off, so that it was found by its header, and
+after it, among the updates, stands something that looks like a header of the same number and does not parse, in the data of a stream say. One
+in a string of the object itself is told apart, because the object that was read lies around it. Where every entry is right nothing is looked for.
+
+The search reads the updates' bytes once, and only where an object was found away from its entry. A header is read to the next one, and over the
+rest of the file only from an allowance of the file's length; past that it counts as unread.
+
+Tests, in `what_reads_otherwise`: `an_object_an_update_wrote_unreadably_is_not_taken_away`,
+`a_signed_object_read_in_place_of_a_damaged_one_is_changed`, `an_older_array_or_string_read_in_place_of_a_damaged_one_is_changed`,
+`members_of_an_older_stream_read_in_place_of_a_damaged_one_are_changed` and `what_looks_like_a_header_after_an_object_is_no_newer_writing`.

@@ -471,12 +471,12 @@ pub(crate) fn the_destination_object(
 /// rely on, and what its marks need decides: `painted` answers whether they are in `DeviceRGB` and
 /// whether in `DeviceCMYK`, of which an intent licenses one. A file painting in neither is given
 /// grey, which each part licenses through an intent of any family. `None` where it paints in both
-/// and the header names neither (ADR 10528).
+/// and the header names neither (ADR 10528). Beside it, whether it was the marks that decided.
 fn family_of_the_unread(
     named: Option<DeviceFamily>,
     n: Option<i64>,
     painted: impl FnOnce() -> (bool, bool),
-) -> Option<DeviceFamily> {
+) -> Option<(DeviceFamily, bool)> {
     // ISO 32000-2 §8.6.5.5, Table 65's `/N`.
     let stated = match n {
         Some(1) => Some(DeviceFamily::Gray),
@@ -485,14 +485,15 @@ fn family_of_the_unread(
         _ => None,
     };
     if named.is_some() && (stated.is_none() || stated == named) {
-        return named;
+        return named.map(|family| (family, false));
     }
-    match painted() {
+    let family = match painted() {
         (true, false) => Some(DeviceFamily::Rgb),
         (false, true) => Some(DeviceFamily::Cmyk),
         (true, true) => named.filter(|family| *family != DeviceFamily::Gray),
         (false, false) => Some(DeviceFamily::Gray),
-    }
+    };
+    family.map(|family| (family, true))
 }
 
 /// The replacement, where every condition [`ReplacedDestination`] states holds.
@@ -525,8 +526,8 @@ pub(super) fn replaced_destination(
         }
         _ => None,
     };
-    let slot = match &drawn_through {
-        Some(rejected) => rejected.family,
+    let (slot, by_the_marks) = match &drawn_through {
+        Some(rejected) => (rejected.family, false),
         None => family_of_the_unread(
             data.as_deref()
                 .and_then(Identification::read)
@@ -564,6 +565,7 @@ pub(super) fn replaced_destination(
     let rejected = drawn_through.unwrap_or_else(|| {
         let shipped = source == ProfileSource::Shipped;
         Rejected::never_drawn_through(at, data.unwrap_or_default(), family, shipped)
+            .for_what_is_painted(by_the_marks.then_some(slot))
     });
     Ok(ReplacedDestination {
         at,

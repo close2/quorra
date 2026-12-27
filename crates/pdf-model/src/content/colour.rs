@@ -402,13 +402,17 @@ impl Interpreter<'_> {
         if self.of_the_intent.is_empty() {
             return;
         }
-        let told: Vec<Told> = self
-            .of_the_intent
+        let told = self.what_the_intent_says_of(space);
+        self.note_refused_named(OF_THE_INTENT, &told);
+    }
+
+    /// What there is to say of the page's output intent where a colour of `space` is painted.
+    fn what_the_intent_says_of(&self, space: &ColourSpace) -> Vec<Told> {
+        self.of_the_intent
             .iter()
             .filter(|news| space.an_intent_decides(news.components, self.output_intent.as_ref()))
             .map(|news| news.told)
-            .collect();
-        self.note_refused_named(OF_THE_INTENT, &told);
+            .collect()
     }
 
     /// The same for one part of a painting operator, whose colours are in `space` or, where its
@@ -437,16 +441,45 @@ impl Interpreter<'_> {
     }
 
     /// The same for a mark whose colours are in the `/ColorSpace` `dict` states.
+    ///
+    /// The answer is remembered by that entry (`super::named_spaces`), because the space is read to ask
+    /// and an image is drawn as often as its page says, while its samples are converted once.
     fn hear_the_intent_of_an_entry(&mut self, dict: &Dictionary, resources: &Dictionary) {
         if self.of_the_intent.is_empty() || self.uncoloured {
             return;
         }
-        let stated = self.document.get_key(dict, "ColorSpace");
-        // not a repair: a space that is not read is reported where the image or shading is built.
-        let space = ColourSpace::parse_under(self.document, &stated, resources, self.reading());
-        if let Some(space) = space {
-            self.hear_the_intent(&space);
-        }
+        let Some(entry) = dict.get("ColorSpace") else {
+            return;
+        };
+        let under = Under::of(
+            self.output_intent.as_ref(),
+            self.cmyk_group.as_ref(),
+            self.grey,
+            self.separations(),
+        );
+        let remembered = under
+            .as_ref()
+            .and_then(|under| self.named_spaces.of_the_intent(resources, under, entry));
+        let told = remembered.unwrap_or_else(|| {
+            #[cfg(test)]
+            super::named_spaces::tests::count_a_read();
+            let stated = self.document.resolve(entry);
+            // not a repair: a space that is not read is reported where the image or shading is built.
+            let space = ColourSpace::parse_under(self.document, &stated, resources, self.reading());
+            let told: std::sync::Arc<[Told]> = space
+                .map_or_else(Vec::new, |space| self.what_the_intent_says_of(&space))
+                .into();
+            if let Some(under) = &under {
+                self.named_spaces.keep_of_the_intent(
+                    resources,
+                    under,
+                    entry.clone(),
+                    std::sync::Arc::clone(&told),
+                );
+            }
+            told
+        });
+        self.note_refused_named(OF_THE_INTENT, &told);
     }
 
     /// The same for a shading as a resource names it.
@@ -647,7 +680,7 @@ impl Interpreter<'_> {
                 told,
             }) = self.named_spaces.get(resources, under, &name).cloned()
         {
-            if !told.is_empty() {
+            if let Some(told) = told {
                 self.note_refused_named(&named(), &told);
             }
             self.take_colour_space(space, &initial, state, fill, false);
@@ -719,7 +752,7 @@ impl Interpreter<'_> {
                 let read = NamedSpace {
                     space: space.clone(),
                     initial: initial.clone(),
-                    told,
+                    told: (!told.is_empty()).then(|| told.into()),
                 };
                 self.named_spaces.keep(resources, under, name, read);
             }

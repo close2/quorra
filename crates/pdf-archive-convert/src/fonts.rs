@@ -753,6 +753,9 @@ pub(super) struct Substitutes {
     /// The report's line for each map written beside an encoding whose names this reader assumed
     /// ([`assumed_names`]), by the font it is for.
     pub(super) said: Vec<(Outcome, String)>,
+    /// The fonts where such a name answers for a code this reader counted on to a character for, which
+    /// the archive then does not give.
+    pub(super) unknown: Vec<(Outcome, super::to_unicode::unknown::UnknownCharacters)>,
     /// The annotations the photographs were drawn with, whose marks are in them and which no page
     /// of the output lists (`super::fenced::TakenAlong`).
     pub(super) along: BTreeSet<ObjectId>,
@@ -926,8 +929,17 @@ impl Substitutes {
             .done
             .iter()
             .flat_map(|font| font.losses.iter())
-            .fold(Losses::default(), Losses::with);
+            .fold(self.losses_of_assumed_names(), Losses::with);
         self.photograph_losses().iter().fold(losses, Losses::with)
+    }
+
+    /// What the names this reader gave the codes of a face cost ([`assumed_names`]).
+    fn losses_of_assumed_names(&self) -> Losses {
+        if self.unknown.is_empty() {
+            Losses::default()
+        } else {
+            Losses::one(Loss::UnknownCharacter)
+        }
     }
 
     /// The losses the fonts themselves incur: those of every face embedded, and of each page only a
@@ -938,7 +950,7 @@ impl Substitutes {
             .done
             .iter()
             .flat_map(|font| font.losses.iter())
-            .fold(Losses::default(), Losses::with);
+            .fold(self.losses_of_assumed_names(), Losses::with);
         faces.and(self.losses_of_pages(|page| page.requirements.is_empty()))
     }
 

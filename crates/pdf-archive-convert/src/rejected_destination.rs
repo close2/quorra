@@ -110,6 +110,17 @@ pub(super) const UNREAD: &str = "the destination profile this file's own output 
      could read the producer's profile, and the producer's own identification of the output \
      condition is kept beside a profile it did not choose. The report names the profile written";
 
+/// The same where the profile written is the operator's, which states colours of its own: no page
+/// paints one it decides (ADR 10527).
+pub(super) const UNREAD_AND_SUPPLIED: &str = "the destination profile this file's own output \
+     intent names is not an output or a monitor profile over grey, RGB or CMYK, and this reader \
+     cannot draw through it, so it drew the page as though no intent were stated - which ISO \
+     32000-2 14.11.5 permits, the intent being for informational purposes only. The profile the \
+     operator supplied is written at the object every entry names, and no page paints a device \
+     colour that it states otherwise than this reader showed it. What changes is for a processor \
+     that could read the producer's profile, and the producer's own identification of the output \
+     condition is kept beside a profile it did not choose. The report names both profiles";
+
 /// How this reader drew the family's device colours in the source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Drawn {
@@ -136,6 +147,9 @@ pub(super) struct Rejected {
     pub(super) moved: Option<DefaultSpace>,
     /// How this reader drew the family in the source.
     drawn: Drawn,
+    /// The family the pages' marks decided the profile written is for, where the header of the
+    /// producer's and its stream's `/N` name none between them (ADR 10528).
+    by_the_marks: Option<DeviceFamily>,
     /// Whether a colour this reader shows is drawn otherwise after the conversion: the loss
     /// `destination-profile-replaced`. True until [`Rejected::settle`] has read the survey.
     pub(super) moves_colours: bool,
@@ -198,6 +212,7 @@ impl Rejected {
             family,
             moved,
             drawn: Drawn::ThroughIt,
+            by_the_marks: None,
             moves_colours: true,
             modes: OverprintModes::default(),
             filed: false,
@@ -223,10 +238,18 @@ impl Rejected {
             } else {
                 Drawn::Otherwise
             },
+            by_the_marks: None,
             moves_colours: true,
             modes: OverprintModes::default(),
             filed: false,
         }
+    }
+
+    /// The same, the profile written being for `family` because the pages paint in it, where they
+    /// decided it.
+    pub(super) const fn for_what_is_painted(mut self, family: Option<DeviceFamily>) -> Self {
+        self.by_the_marks = family;
+        self
     }
 
     /// Reads off the survey whether a colour moves and whether an overprint mode goes with the
@@ -279,7 +302,8 @@ impl Rejected {
         match (&self.moved, self.drawn) {
             (Some(_), _) => MOVED,
             (None, Drawn::ThroughIt) => NOTHING_THROUGH_IT,
-            (None, Drawn::AsReplaced | Drawn::Otherwise) => UNREAD,
+            (None, Drawn::AsReplaced) => UNREAD,
+            (None, Drawn::Otherwise) => UNREAD_AND_SUPPLIED,
         }
     }
 
@@ -333,6 +357,13 @@ impl Rejected {
             }
             (None, false) => "is replaced, and no page drew a colour through it".to_owned(),
         };
+        let decided = self.by_the_marks.map_or_else(String::new, |family| {
+            format!(
+                "; its header and its stream's N name no one colour family between them, so what the \
+                 pages paint decided that the profile written is for {}",
+                family.name()
+            )
+        });
         let modes = if self.modes.costs_nothing() {
             String::new()
         } else {
@@ -348,7 +379,7 @@ impl Rejected {
             String::new()
         };
         format!(
-            "the destination profile object {} {}{named}{class}, {became}{modes}{kept}",
+            "the destination profile object {} {}{named}{class}, {became}{modes}{decided}{kept}",
             self.at.number, self.at.generation
         )
     }

@@ -32,6 +32,10 @@
 //! the page says it once, and a run whose report the page took back leaves the next one the same news
 //! (ADR 10476). A space that could not be read at all is not held.
 //!
+//! **What the page's output intent decides of a space an image or a shading states** is held beside it
+//! ([`NamedSpaces::of_the_intent`]): it is asked at each place one is drawn, and asking reads the space
+//! (ADR 10523).
+//!
 //! **It lives one interpretation**, never an open document's: `pdf_colour::function::watching`'s
 //! scope finds the faults of the functions *parsed inside it*, so a function handed on to another
 //! interpretation would meet §7.10.5.3's errors in silence.
@@ -39,7 +43,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pdf_syntax::{Dictionary, Name};
+use pdf_syntax::{Dictionary, Name, Object};
 
 use crate::colour::{ColourSpace, GreyReading, Separations};
 use crate::icc::Profile;
@@ -55,6 +59,10 @@ const DICTIONARIES: usize = 32;
 /// kibibytes.
 const HELD_BYTES: usize = 32 * 1024 * 1024;
 
+/// For how many `/ColorSpace` entries of one resource dictionary's images and shadings what the output
+/// intent decides is held, each a handle on a value the document holds. Past it the oldest goes.
+const ENTRIES: usize = 64;
+
 /// A named space as `cs` selects it.
 #[derive(Debug, Clone)]
 pub(super) struct NamedSpace {
@@ -63,8 +71,9 @@ pub(super) struct NamedSpace {
     /// §8.6.8's initial colour for the family the name selects, which is not always the space's own
     /// ([`ColourSpace::initial_colour_of`]).
     pub(super) initial: Vec<f32>,
-    /// What reading it had to say to the page.
-    pub(super) told: Vec<Told>,
+    /// What reading it had to say to the page, shared with each `cs` that names it again; `None` where
+    /// it had nothing to say, as of every sound space, so that such a `cs` copies no list.
+    pub(super) told: Option<Arc<[Told]>>,
 }
 
 impl NamedSpace {
@@ -73,7 +82,7 @@ impl NamedSpace {
         size_of::<Self>()
             .saturating_add(self.space.resident_bytes())
             .saturating_add(self.initial.len().saturating_mul(size_of::<f32>()))
-            .saturating_add(self.told.len().saturating_mul(size_of::<Told>()))
+            .saturating_add(self.told.as_deref().map_or(0, size_of_val))
     }
 }
 
@@ -127,6 +136,9 @@ struct Answers {
     resources: Dictionary,
     under: Under,
     spaces: BTreeMap<Name, NamedSpace>,
+    /// What there is to say of the output intent where a mark is painted in the space an image or a
+    /// shading states, by that entry as it is written: oldest first.
+    of_the_intent: Vec<(Object, Arc<[Told]>)>,
 }
 
 impl Answers {
@@ -180,11 +192,62 @@ impl NamedSpaces {
         if self.bytes.saturating_add(bytes) > HELD_BYTES {
             *self = Self::default();
         }
+        let Some(answers) = self.answers_of(resources, under) else {
+            return;
+        };
+        let before = answers.spaces.insert(name, space);
+        self.bytes = self.bytes.saturating_add(bytes);
+        if let Some(before) = before {
+            self.bytes = self.bytes.saturating_sub(before.bytes());
+        }
+    }
+
+    /// What there is to say of the output intent where a mark is painted in the space `entry` states,
+    /// `entry` being a `/ColorSpace` read against `resources` under `under`; `None` where it was not
+    /// asked before.
+    ///
+    /// The intent's own news is one interpretation's, as this table is, so it is no part of the key.
+    pub(super) fn of_the_intent(
+        &self,
+        resources: &Dictionary,
+        under: &Under,
+        entry: &Object,
+    ) -> Option<Arc<[Told]>> {
+        self.answers
+            .iter()
+            .rev()
+            .find(|answers| answers.are_of(resources, under))?
+            .of_the_intent
+            .iter()
+            .rev()
+            .find(|(asked, _)| asked == entry)
+            .map(|(_, told)| Arc::clone(told))
+    }
+
+    /// Holds `told` as [`Self::of_the_intent`]'s answer for `entry`.
+    pub(super) fn keep_of_the_intent(
+        &mut self,
+        resources: &Dictionary,
+        under: &Under,
+        entry: Object,
+        told: Arc<[Told]>,
+    ) {
+        if let Some(answers) = self.answers_of(resources, under) {
+            if answers.of_the_intent.len() >= ENTRIES {
+                answers.of_the_intent.remove(0);
+            }
+            answers.of_the_intent.push((entry, told));
+        }
+    }
+
+    /// The answers `resources` gave under `under`, made where there are none: past [`DICTIONARIES`]
+    /// the oldest dictionary's go.
+    fn answers_of(&mut self, resources: &Dictionary, under: &Under) -> Option<&mut Answers> {
         let at = self
             .answers
             .iter()
             .position(|answers| answers.are_of(resources, under));
-        let answers = if let Some(at) = at {
+        if let Some(at) = at {
             self.answers.get_mut(at)
         } else {
             if self.answers.len() >= DICTIONARIES {
@@ -198,14 +261,9 @@ impl NamedSpaces {
                 resources: resources.clone(),
                 under: under.clone(),
                 spaces: BTreeMap::new(),
+                of_the_intent: Vec::new(),
             });
             self.answers.last_mut()
-        };
-        if let Some(answers) = answers {
-            self.bytes = self.bytes.saturating_add(bytes);
-            if let Some(before) = answers.spaces.insert(name, space) {
-                self.bytes = self.bytes.saturating_sub(before.bytes());
-            }
         }
     }
 }
@@ -237,7 +295,7 @@ pub(super) mod tests {
                 high: 0,
             },
             initial: vec![0.0],
-            told: Vec::new(),
+            told: None,
         }
     }
 
@@ -282,6 +340,49 @@ pub(super) mod tests {
                 drawn.repaired
             );
             assert_eq!(drawn.unsupported.len(), refused, "{space}");
+        }
+    }
+
+    /// Finding 3408-C04: under an intent with something to say, the space of an image was read again at
+    /// each place it is drawn, to ask whether the intent decides it. It is read once, however it is
+    /// written, and the page is told where the intent decides it (§14.11.5).
+    #[test]
+    fn what_an_intent_decides_of_an_images_space_is_asked_once() {
+        let tint = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0 0 0] /C1 [0 1 1 0] /N 1 >>";
+        for (space, components, told) in [
+            (format!("[/Separation /Spot /DeviceCMYK {tint}]"), 3, 0),
+            (format!("[/Separation /Spot /DeviceCMYK {tint}]"), 4, 1),
+            ("7 0 R".to_owned(), 4, 1),
+        ] {
+            for times in [1_usize, 20] {
+                let content = "/Im Do ".repeat(times);
+                let bytes = format!(
+                    "%PDF-2.0\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /S \
+                     /GTS_PDFX /DestOutputProfile 6 0 R >>] >>\nendobj\n\
+                     2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+                     3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R \
+                     /Resources << /XObject << /Im 5 0 R >> >> >>\nendobj\n\
+                     4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+                     5 0 obj\n<< /Type /XObject /Subtype /Image /Width 1 /Height 1 \
+                     /BitsPerComponent 8 /ColorSpace {space} /Length 1 >>\nstream\nA\nendstream\n\
+                     endobj\n\
+                     6 0 obj\n<< /N {components} /Length 4 >>\nstream\nnone\nendstream\nendobj\n\
+                     7 0 obj\n[/Separation /Spot /DeviceCMYK {tint}]\nendobj\n\
+                     trailer\n<< /Root 1 0 R >>\n",
+                    content.len()
+                );
+                let document = pdf_syntax::Document::open(bytes.into_bytes()).expect("it opens");
+                let page = crate::Pages::new(&document).get(0).expect("page one");
+                READ.with(|read| read.set(0));
+                let drawn = crate::interpret(&document, &page);
+                assert_eq!(READ.with(Cell::get), 1, "{space} {components} {times}");
+                assert_eq!(
+                    drawn.repaired.len(),
+                    told,
+                    "{space} {components} {times}: {:?}",
+                    drawn.repaired
+                );
+            }
         }
     }
 

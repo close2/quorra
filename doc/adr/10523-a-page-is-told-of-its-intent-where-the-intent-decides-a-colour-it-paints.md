@@ -32,5 +32,5 @@ colours it shows are not what the file states. So the converter still declines t
 
 - One test of an empty list at each painting operator. Nothing else is done for a file whose intent has nothing to say, which is every
   sound file.
-- In a file whose intent has something to say, an image's and a shading's space is read once more at each mark, and the sentence is built
-  at each mark and kept once.
+- In a file whose intent has something to say, an image's and a shading's space is read once more, and what the intent decides of
+  it is remembered beside the space (`named_spaces.rs`): an image drawn a thousand times reads it once. The sentence is kept once.

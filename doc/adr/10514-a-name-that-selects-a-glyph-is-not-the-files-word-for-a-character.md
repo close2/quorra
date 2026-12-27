@@ -29,7 +29,20 @@ The rows about `/ToUnicode` write a map of their own at Levels U and A, and thei
 
 ## Consequences
 
-No profile changes. A retyped font needs the survey of what is shown, which is made for it where no other repair asked for one.
+A retyped font needs the survey of what is shown, which is made for it where no other repair asked for one.
 
 A code whose character this reader only counts on to (ADR 10218) loses it where the charset's name for the glyph is a character's name: the encoding cannot go, as it
-can from a `TrueType` font. The line in the report says how many. It is not asked as a loss, which `standard_encodings` does for the font it is given beside.
+can from a `TrueType` font. That is the loss `unknown-character`, asked at the row that has the font written so (`fonts/font-programs-filed-by-their-format`, and
+`fonts/font-programs-embedded` for the assumed names) as it is asked for an encoding this program gives. The profiles that take it there take it here:
+`as-shown`, `at-least-a-scan` and `state-every-loss`. The others refuse the file by the name of the font.
+
+**A producer's map this reader did not read whole costs none of this.** It may hold an entry that is no entry, be based on more maps than the reader follows, or state
+more ranges than it reads. The first answer was to refuse the file, because such a map may say something of a code shown. That is the most expensive answer there is, for
+a flaw that is mostly in codes no page shows. So:
+
+- The maps past the reader's depth are read (`to_unicode/chain.rs`, ADR 10390), so what they state is known.
+- Where the map goes on past a bound of this program's, it stays, and the characters it is not known to state go in beside it as entries.
+- Where it holds an entry nobody can read, the map written holds what was read. That row asks its own loss, `font-maps-as-read`.
+- A code shown that nothing read names is U+FFFD. The line about the font counts these codes and says which part of the map was not read and may name them.
+
+A map written again at part 4 leaves out codes nothing is stated for, and the names of the `Type1` encoding would speak for those. `beside_the_names` puts U+FFFD there.

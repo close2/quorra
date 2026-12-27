@@ -980,3 +980,77 @@ fn a_signed_object_read_in_place_of_a_damaged_one_is_changed() {
     );
     permitted(&compared(text.into_bytes()), Modification::None);
 }
+
+/// **Nor is one that is no dictionary.** A page's content is written again as an array that does not
+/// parse and that names what the update draws, and the reader answers with an older array: the signed
+/// one, or the one an update before wrote.
+#[test]
+fn an_older_array_or_string_read_in_place_of_a_damaged_one_is_changed() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 8 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents 9 0 R /Rect [1 1 2 2] >>";
+    let signed = || signed_with_page(CATALOG, page, &[CONTENT, note, "[6 0 R]", "(Paid)"]);
+    let other = "<< /Length 9 >>\nstream\n9 9 99 99\nendstream";
+    for (number, whole, damaged) in [(8, "[6 0 R]", "[10 0 R >> ]"), (9, "(Paid)", ") (Owed)")] {
+        let mut once = signed();
+        update(&mut once, &[(number, damaged), (10, other)], &[], 1);
+        refused_at_every_level(&once);
+        let mut twice = signed();
+        update(&mut twice, &[(number, whole)], &[], 1);
+        permitted(&compared(twice.clone()), Modification::None);
+        update(&mut twice, &[(number, damaged), (10, other)], &[], 1);
+        refused_at_every_level(&twice);
+        // The damaged one counts where its entry leads to it, whatever stands after it.
+        let mut covered = signed();
+        let hidden = format!("{damaged}\nendobj\n{number} 0 obj\n{whole}");
+        update(&mut covered, &[(number, &hidden), (10, other)], &[], 1);
+        refused_at_every_level(&covered);
+        // A later update that writes it whole is the one that counts.
+        update(&mut once, &[(number, whole)], &[], 1);
+        permitted(&compared(once), Modification::None);
+    }
+}
+
+/// **Nor are the members of an older object stream those of a damaged one**: the update's stream does
+/// not parse, and the reader finds the signed stream of that number by its header.
+#[test]
+fn members_of_an_older_stream_read_in_place_of_a_damaged_one_are_changed() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let signed = || signed_with_a_stream(page, &[(6, CONTENT)], &[7], &packed(&[(7, note)], ""));
+    let owed = note.replace("Paid", "Owed");
+    for (extra, body, is_read) in [
+        ("", note, true),
+        ("/Bad ]", note, false),
+        ("/Bad ]", owed.as_str(), false),
+        // It parses, and does not decode.
+        ("/Filter /FlateDecode", owed.as_str(), false),
+    ] {
+        let mut bytes = signed();
+        let stream = packed(&[(7, body)], extra);
+        under_a_table_stream(&mut bytes, &[(50, &stream)], &[(7, 2, 50, 0)], "");
+        if is_read {
+            permitted(&compared(bytes), Modification::None);
+        } else {
+            refused_at_every_level(&bytes);
+        }
+    }
+}
+
+/// **What looks like a header in a string is no writing of its object** where the entry was only off.
+#[test]
+fn what_looks_like_a_header_after_an_object_is_no_newer_writing() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (see 7 0 obj [) /Rect [1 1 2 2] >>";
+    let mut bytes = signed_with_page(CATALOG, page, &[CONTENT, note]);
+    update(&mut bytes, &[(7, note)], &[], 1);
+    let mut text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("7 0 obj\n<< /Type").expect("the copy");
+    text = text.replace(
+        &format!("{at:010} 00000 n"),
+        &format!("{:010} 00000 n", at + 3),
+    );
+    permitted(&compared(text.into_bytes()), Modification::None);
+}

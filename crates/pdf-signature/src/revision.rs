@@ -62,6 +62,7 @@ mod reach;
 mod reading;
 mod signing;
 mod steps;
+mod unread;
 mod view;
 
 use std::cell::OnceCell;
@@ -79,6 +80,7 @@ use form::Form;
 use part::{Part, is_a_form, is_an_appearance};
 use reach::{Reached, Ways};
 use signing::{Identity, Signatures, State};
+use unread::UnreadHeaders;
 
 use crate::signature::{
     self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
@@ -1937,6 +1939,8 @@ struct Evidence<'a> {
     /// The objects of the current state that were found by their own headers and not by their
     /// entries. Every changed object has been read by now ([`reading::are_read_within_the_files`]).
     misfiled: BTreeSet<u32>,
+    /// The updates' own writings of those that could not be read ([`Self::unread_headers`]).
+    unread_headers: OnceCell<UnreadHeaders>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// What the changed objects name.
@@ -1999,6 +2003,7 @@ impl<'a> Evidence<'a> {
             buckets: touched.iter().copied().collect(),
             signatures: Signatures::of(signed, current, touched),
             misfiled: current.misfiled_objects().into_iter().collect(),
+            unread_headers: OnceCell::new(),
             material: validation_material(current),
             named: Named::default(),
             carriers: carriers(current),
@@ -2288,24 +2293,59 @@ impl<'a> Evidence<'a> {
     /// Neither is what the update says. A program that repairs what this one gives up on shows it, so
     /// an object that reads so is not taken for one that was taken away, nor for the signed one written
     /// again (ADR 10499). An entry some bytes off its own object leads to that object all the same.
+    ///
+    /// An object of an object stream is written where its stream is (§7.5.7), so an older stream read
+    /// in place of a damaged one answers for its members no better than an older object for itself.
     fn is_written_unreadably(&self, number: u32, now: &Object) -> bool {
-        if !now.is_null() && !self.misfiled.contains(&number) {
-            return false;
+        if let Some(Location::InStream { stream, .. }) = self.current.xref().location(number)
+            && self.misfiled.contains(&stream)
+            && self.is_an_older_writing(stream)
+        {
+            return true;
         }
+        (now.is_null() || self.misfiled.contains(&number)) && self.is_an_older_writing(number)
+    }
+
+    /// Whether what this reader finds for object `number`, away from its entry or not at all, is not
+    /// the writing the updates' entry is for.
+    fn is_an_older_writing(&self, number: u32) -> bool {
         let end = self.signed.bytes().len();
-        let is_the_updates =
-            placement(self.current.xref(), number).is_some_and(|(offset, _)| offset >= end);
+        let entry = placement(self.current.xref(), number)
+            .map(|(offset, _)| offset)
+            .filter(|&offset| offset >= end);
         match self.current.found_at(number) {
-            None => is_the_updates || !self.before(number).is_null(),
-            Some(FoundAt::Offset(found)) => {
-                let is_older = || {
-                    let damaged = self.current.damaged_dictionaries();
-                    damaged.get(&number).is_some_and(|it| it.stopped_at > found)
-                };
-                is_the_updates && (found < end || is_older())
-            }
+            None => entry.is_some() || !self.before(number).is_null(),
+            Some(FoundAt::Offset(found)) => entry.is_some_and(|entry| {
+                found < end
+                    || found != entry && self.entry_leads_to_it(number, entry)
+                    || self.unread_headers().has_one_after(number, found)
+            }),
             Some(FoundAt::AMember) => false,
         }
+    }
+
+    /// Whether `entry`, where object `number` was not read, has that object's header all the same.
+    fn entry_leads_to_it(&self, number: u32, entry: usize) -> bool {
+        let bytes = self.current.bytes().whole();
+        bytes.is_ok_and(|bytes| unread::is_headed(bytes, entry, number))
+    }
+
+    /// The headers past the signed bytes that no object could be read from, looked for once and
+    /// only where an object was not found at its entry.
+    fn unread_headers(&self) -> &UnreadHeaders {
+        self.unread_headers.get_or_init(|| {
+            self.current
+                .bytes()
+                .whole()
+                .map_or(UnreadHeaders::NotLookedFor, |bytes| {
+                    UnreadHeaders::of(
+                        bytes,
+                        self.signed.bytes().len(),
+                        &self.misfiled,
+                        self.current.limits(),
+                    )
+                })
+        })
     }
 
     /// Whether object `number` is one the updates added under a number the signed revision named
@@ -2966,7 +3006,7 @@ impl Evidence<'_> {
             {
                 return Claim::judged(Kind::CrossReferenceStream, Exercise::Nothing);
             }
-            if self.carriers.contains(&number) {
+            if self.carriers.contains(&number) && !self.is_written_unreadably(number, &object) {
                 return Claim::judged(Kind::ObjectStream, Exercise::Nothing);
             }
         }

@@ -9,26 +9,34 @@
 //! map this reader did not come to names the same code, a reader that takes the last entry has the
 //! producer's. That order holds within one map only. An entry of the map in hand answers before every
 //! entry of the maps it is based on, so what a map past the depth says of a code is read first and is
-//! what goes in ([`past_the_depth`]).
-
-use std::collections::BTreeSet;
+//! what goes in ([`super::chain`]).
 
 use pdf_font::Code;
+use pdf_font::stated::unusable_values;
 use pdf_font::tounicode::{MapUnread, ToUnicode};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object};
 
 use super::by_code::spelling;
+use super::chain::Stated;
 use super::said::{Said, counted_by};
-use super::{BFCHAR_LIMIT, appended, said_unknown, stream_object_with, usable, utf16be};
+use super::{
+    BFCHAR_LIMIT, appended, placeholders, said_unknown, stream_object_with, usable, utf16be,
+};
 use crate::font_maps::{based_on, map_as_read};
 
 /// The keyword that ends the codespace of a `CMap` program (ISO 32000-2 §9.7.5.4).
 const CODESPACE_ENDS: &[u8] = b"endcodespacerange";
 
-/// How many times the chain of a map is taken up again where the depth this reader follows cut it: a
-/// bound on time, past which nothing is written.
-const MOST_CUTS_FOLLOWED: usize = 256;
+/// Whether the producer's map `stated` holds more than its reading does, and can stay in the archive
+/// with it: entries past a bound of this reader's, or a map past the depth it follows.
+///
+/// An entry that could not be read is not one of these. It costs the loss its own row asks for
+/// (`fonts/font-maps-read-as-written`), and no map written holds it.
+pub(super) fn holds_more(stated: &Stated) -> bool {
+    let read = stated.read();
+    read.truncated().is_some() || read.unread_map() == Some(MapUnread::PastTheDepth)
+}
 
 /// The `/ToUnicode` of `font`, read as `read`, with an entry for each code of `said` the file states a
 /// character for and that map does not; `None` where the font states no map whose program can take
@@ -54,18 +62,13 @@ pub(super) fn beside_the_producers(
         }
         stream.dict.get("UseCMap").cloned()
     };
-    let deeper = past_the_depth(document, &stream.dict, read)?;
-    let said: Vec<(Code, Said)> = said
-        .iter()
-        .map(|(code, said)| {
-            let theirs = said
-                .stated()
-                .filter(|_| usable(read, *code).is_none() && said_unknown(read, *code).is_none())
-                .and_then(|_| of_the_nearest(&deeper, *code));
-            (*code, theirs.map_or_else(|| said.clone(), Said::Stated))
-        })
-        .collect();
-    let program = map_as_read(&data, read).ok()?;
+    let mut program = map_as_read(&data, read).ok()?;
+    // A placeholder of the producer's is no character, and a map written again holds none.
+    if !unusable_values(read).is_empty()
+        && let Ok(without) = placeholders::restate(&program)
+    {
+        program = without.data;
+    }
     let missing: Vec<(Code, &str)> = said
         .iter()
         .filter_map(|(code, said)| Some((*code, said.stated()?)))
@@ -96,47 +99,6 @@ pub(super) fn beside_the_producers(
             Said::Counted(_) | Said::Unknown => counted_by(&now, *code) == counted_by(read, *code),
         })
         .then_some(written)
-}
-
-/// The maps the chain of `read`, the reading of the map whose dictionary `dict` is, goes on with past
-/// the depth this reader follows, nearest first and each read with what it is based on; `None` past
-/// [`MOST_CUTS_FOLLOWED`].
-///
-/// ISO 32000-2 §9.10.3 bounds no chain, so an entry past this reader's depth is the file's word for its
-/// code, and it comes before the name an encoding gives (§9.10.2). A chain that leads back to a map
-/// already read says nothing more.
-fn past_the_depth(
-    document: &Document,
-    dict: &Dictionary,
-    read: &ToUnicode,
-) -> Option<Vec<ToUnicode>> {
-    let mut maps = Vec::new();
-    let mut entered = BTreeSet::new();
-    let mut next = based_on(document, dict, read);
-    while let Some(base) = next {
-        if maps.len() == MOST_CUTS_FOLLOWED {
-            return None;
-        }
-        if base.as_reference().is_some_and(|at| !entered.insert(at)) {
-            break;
-        }
-        let Object::Stream(stream) = document.resolve(&base) else {
-            break;
-        };
-        let mut font = Dictionary::new();
-        font.insert(Name::new(b"ToUnicode".as_slice()), base);
-        let map = pdf_font::to_unicode(document, &font);
-        next = based_on(document, &stream.dict, &map);
-        maps.push(map);
-    }
-    Some(maps)
-}
-
-/// The character the first of `maps` to say anything of `code` gives it.
-fn of_the_nearest(maps: &[ToUnicode], code: Code) -> Option<String> {
-    maps.iter()
-        .find(|map| usable(map, code).is_some() || said_unknown(map, code).is_some())
-        .and_then(|map| usable(map, code))
 }
 
 /// `program` with `entries` after its codespace; `None` where it states none.

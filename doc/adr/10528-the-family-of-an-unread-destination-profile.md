@@ -19,6 +19,8 @@ over a stream that states three components was given a CMYK intent, which licens
 3. Where it paints in both, the family its header names. Where the header names none, the file is refused, and the reason says so: one
    output intent licenses one of the two.
 
+Where the marks decided, the report says so beside the profile it names.
+
 Grey is licensed under an intent of any family, so there any profile the operator names is taken.
 
 ## What it costs

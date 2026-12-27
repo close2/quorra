@@ -479,8 +479,15 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
                 .with(Loss::PageAsImage)
                 .with(Loss::TaggingOfPhotographedPages)
                 .with(Loss::OptionalContentOfPhotographedPages)
-                .with(Loss::UnreadableProgram),
+                .with(Loss::UnreadableProgram)
+                .with(Loss::UnknownCharacter),
         ),
+    ),
+    // A `TrueType` font whose program is a CFF one is written as `Type1`, and the names of the encoding
+    // it gains answer for a code this reader counted on to a character for (`doc/adr/10514`).
+    (
+        "fonts/font-programs-filed-by-their-format",
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
     ),
     // An absent entry restates ISO 32000-1's default where that edition describes the file, and
     // is written as this reader read the silence where ISO 32000-2 does (ADR 7157); a name other

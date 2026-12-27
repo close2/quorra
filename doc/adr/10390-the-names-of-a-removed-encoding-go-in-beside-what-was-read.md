@@ -19,8 +19,12 @@ One entry that no page showed was enough.
   does not: Table 118's `/UseCMap` has the map in hand answer before its base. So the maps past the depth are read too, as far as 256 times that depth, and
   where one of them states a character for a code, that character is the entry written and not the encoding's name. Past that the route refuses. A count for a shown code that can be written no other way
   is kept the same way.
+- **A chain is read once for a file, whichever fonts name it** (`to_unicode/chain.rs`). A thousand fonts may be based on one long chain, and each would
+  read it to the end. What is read past the depth is kept by the object it begins at, 64 MiB of it for one file, and past that a chain counts as not read
+  whole. Every route that asks what a code means asks this one reading: the encoding given, the encoding taken, the map written from every
+  source and the font redrawn.
 - What is written is read back, and each code must read as it did. Where neither map does, the route refuses by name and the next route is asked.
 
 ## Consequences
 
-Taking an encoding away has no loss of its own, so no profile changes. `map_beside`, for an encoding given, is as it was.
+Taking an encoding away has no loss of its own, so no profile changes. `map_beside`, for an encoding given, reads the same chain (ADR 10514).

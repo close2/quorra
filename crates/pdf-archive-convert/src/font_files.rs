@@ -93,7 +93,7 @@ use super::decision::Because;
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::to_unicode::DerivedMaps;
-use super::to_unicode::unknown::font_name;
+use super::to_unicode::unknown::{UnknownCharacters, font_name};
 
 /// The requirement a refiled program answers.
 pub(super) const REQUIREMENT: &str = "fonts/font-programs-filed-by-their-format";
@@ -194,6 +194,9 @@ pub(super) struct Refiled {
     pub(super) rekeyed: BTreeMap<ObjectId, glyph_indices::Rekeyed>,
     /// For each `Type0` font whose `/Encoding` is re-keyed, the `CMap` stream it names now.
     pub(super) encodings: BTreeMap<ObjectId, ObjectId>,
+    /// The fonts written as `Type1` whose encoding's names answer for a code this reader counted on to a
+    /// character for, which the archive then does not give.
+    pub(super) unknown: BTreeMap<ObjectId, UnknownCharacters>,
     /// The program streams that held a font collection, each now the one face its descriptor
     /// names, as a whole stream (ADR 2343).
     pub(super) faces: BTreeMap<ObjectId, Object>,
@@ -250,23 +253,18 @@ impl Refiled {
             let at = spare
                 .take(document)
                 .ok_or(Because::NotBuiltYet(NO_MAP_NUMBER))?;
-            let lost = map.lost.map_or_else(String::new, |lost| {
-                format!(
-                    "; {} of them read by counting on past the end of a ToUnicode range in the source, \
-                     which this map cannot say beside the encoding",
-                    lost.counted
-                )
-            });
             self.said.push(format!(
                 "font object {} {} ({}): a ToUnicode map beside the encoding of the Type1 font written, \
                  whose names are the program's and not the file's word for a character; of the {} codes \
-                 shown, {} read as unknown (U+FFFD){lost} and the others as they do in the source",
+                 shown, {} read as unknown (U+FFFD) and the others as they do in the source{}",
                 font.number,
                 font.generation,
                 font_name(document, &dict, "no BaseFont"),
                 map.shown,
                 map.unknown,
+                map.unread,
             ));
+            self.unknown.extend(map.lost.map(|lost| (*font, lost)));
             written.to_unicode = Some(at);
             self.maps.insert(at, map.stream);
         }

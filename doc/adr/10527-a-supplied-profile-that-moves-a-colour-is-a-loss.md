@@ -19,6 +19,7 @@ operator's own, those of its family do, wherever the file paints one that no def
 `destination-profile-replaced`. A CMYK profile of either kind moves the greys and the transparent pages beside it, as before.
 
 **The report names the rejected profile in every case**, and PDF/A-4f and PDF/A-4e keep it as a file where its stream decodes at all.
+Of the operator's profile it says that no page paints a colour it decides, and not that it states the colours as they were shown.
 
 **Whether the page was drawn through the profile is asked of the function the page asked**
 ([ADR 10522](10522-an-intents-profile-under-a-wrong-check-value-is-used.md)). The converter decoded the stream for itself and took a

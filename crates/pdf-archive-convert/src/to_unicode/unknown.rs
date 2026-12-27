@@ -38,8 +38,9 @@ use pdf_syntax::object::{Dictionary, Object};
 
 use super::super::decision::STANDARD_ENCODING;
 use super::by_code::gathered;
+use super::chain::Stated;
 use super::said::{Said, ShownCode, counted_by, every_shown_code};
-use super::{producer_map, stream_object};
+use super::stream_object;
 
 /// The three requirements a `/ToUnicode` map answers, each of which may take the loss.
 pub(in super::super) const UNICODE_REQUIREMENTS: [&str; 3] = [
@@ -83,7 +84,7 @@ impl UnknownCharacters {
     pub(super) fn of(
         document: &Document,
         (dict, name): (&Dictionary, &str),
-        producer: Option<&ToUnicode>,
+        producer: Option<&Stated>,
         (unknown, counted, codes): (usize, usize, usize),
     ) -> Self {
         Self {
@@ -92,9 +93,9 @@ impl UnknownCharacters {
             counted,
             codes,
             left_out: false,
-            map_cut_by: producer.and_then(ToUnicode::truncated),
-            map_entries_unread: producer.map_or(0, ToUnicode::unread_count),
-            map_unread: producer.and_then(ToUnicode::unread_map),
+            map_cut_by: producer.and_then(|map| map.read().truncated()),
+            map_entries_unread: producer.map_or(0, |map| map.read().unread_count()),
+            map_unread: producer.and_then(Stated::unread_map),
         }
     }
 
@@ -124,28 +125,11 @@ impl UnknownCharacters {
                 }
             );
         }
-        if let Some(bound) = self.map_cut_by {
-            let _ = write!(
-                out,
-                "; this reader stopped reading the font's ToUnicode map at a bound of its own \
-                 ({bound}), and the rest of that map may name them"
-            );
-        }
-        if self.map_entries_unread > 0 {
-            let _ = write!(
-                out,
-                "; {} entries of the font's ToUnicode map could not be read, and may have been \
-                 meant for them",
-                self.map_entries_unread
-            );
-        }
-        if let Some(why) = self.map_unread {
-            let _ = write!(
-                out,
-                "; part of the font's ToUnicode was not read, because {}, and may name them",
-                why.describe()
-            );
-        }
+        out.push_str(&what_was_not_read(
+            self.map_cut_by,
+            self.map_entries_unread,
+            self.map_unread,
+        ));
         let silent = self.unknown.saturating_sub(self.counted);
         if silent > 0
             && self.map_cut_by.is_none()
@@ -160,6 +144,39 @@ impl UnknownCharacters {
         }
         out
     }
+}
+
+/// What this reader did not read of a font's own `/ToUnicode`, each part with whose silence it is, to
+/// stand after a line on codes written as unknown; empty where it read it whole.
+pub(super) fn what_was_not_read(
+    cut_by: Option<&str>,
+    entries: usize,
+    map: Option<MapUnread>,
+) -> String {
+    let mut out = String::new();
+    // Writing into a `String` cannot fail.
+    if let Some(bound) = cut_by {
+        let _ = write!(
+            out,
+            "; this reader stopped reading the font's ToUnicode map at a bound of its own \
+             ({bound}), and the rest of that map may name them"
+        );
+    }
+    if entries > 0 {
+        let _ = write!(
+            out,
+            "; {entries} entries of the font's ToUnicode map could not be read, and may have been \
+             meant for them"
+        );
+    }
+    if let Some(why) = map {
+        let _ = write!(
+            out,
+            "; part of the font's ToUnicode was not read, because {}, and may name them",
+            why.describe()
+        );
+    }
+    out
 }
 
 /// The fonts with a code of no character, by what wrote their maps: each row's entry on the statement
@@ -183,8 +200,10 @@ impl UnknownByRow {
     pub(crate) fn at(&self, site: &str) -> &[UnknownCharacters] {
         if site == STANDARD_ENCODING {
             &self.beside_an_encoding
-        } else {
+        } else if UNICODE_REQUIREMENTS.contains(&site) {
             &self.by_their_maps
+        } else {
+            &[]
         }
     }
 }
@@ -217,7 +236,7 @@ pub(super) fn map_of_every_code(
     used: &SelectedFont,
     target: Target,
 ) -> Option<Read> {
-    let producer = producer_map(document, &used.dict);
+    let producer = Stated::of(document, &used.dict);
     let shown = every_shown_code(document, used, producer.as_ref(), target)?;
     let codes = shown.len();
     let named: BTreeSet<u32> = shown
@@ -237,7 +256,12 @@ pub(super) fn map_of_every_code(
         .into_iter()
         .map(|shown| (shown.code, shown.said))
         .collect();
-    let written = gathered(producer.as_ref(), &said, |_| placeholder, false)?;
+    let written = gathered(
+        producer.as_ref().map(Stated::read),
+        &said,
+        |_| placeholder,
+        false,
+    )?;
     let unknown = (unknown > 0 && placeholder).then(|| {
         UnknownCharacters::of(
             document,
@@ -267,8 +291,8 @@ pub(super) fn left_without(
     target: Target,
     written: &ToUnicode,
 ) -> Option<UnknownCharacters> {
-    let producer = producer_map(document, &used.dict)?;
-    if producer.counts_not_in(written).is_empty() {
+    let producer = Stated::of(document, &used.dict)?;
+    if producer.read().counts_not_in(written).is_empty() {
         return None;
     }
     let shown = every_shown_code(document, used, Some(&producer), target)?;

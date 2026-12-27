@@ -28,6 +28,15 @@ through, stays a link. No link that is still named is written as null. §7.5.7 l
 null entry an absent one, and a stream's `/Length` says how it is stored. An update that does not read back alike is replaced by the file written whole, and
 so is one over a source whose cross-reference table had to be rebuilt.
 
+**The file written whole is read back too** (`read_back::copied`). Its objects have numbers of their own, so the two files are walked side by side from the
+catalog and the information dictionary, and each reference pairs one object of the source with one of the copy: a second pairing that says otherwise, or a
+value that differs, and there is no copy. The pairs are also the translation of what the source's judgement names. The findings that are laid over the
+copy's report, and the cuts, are given the copy's numbers, because every repair looks an object up by the number it is given. An object nothing leads to is
+not in the copy; its finding names no object and says which one of the source it was.
+
+The information dictionary is copied from the number the trailer names. Where that is a link, the numbering has put the value there, and starting at the
+number the value had before copied a null.
+
 **A chain past the reader's bound** of 64 is read as null, and the report of the conversion says so. The rewritten source no longer holds it, so the cut
 found in the source is carried over.
 
@@ -51,7 +60,9 @@ written in and have no such file; the test names them with the reason.
 
 **The cost**, measured on ITU-T H.264 (15.5 MB, 114 684 objects, no link among them), in an unoptimised build: 0.30 s to follow every reference and 0.39 s
 for the walk that numbers, where one check of the same document takes 14.5 s. A conversion checks at least twice, so the two are under three hundredths of it. A document
-that holds a link pays for the copy as well, written, opened and compared object by object; that was not measured.
+that holds a link pays for the copy as well, written, opened and compared object by object. For the file written whole that is 1.4 s to write the same document,
+0.01 s to open it and 1.6 s to read all of it back, on a loaded machine where one check took 16.7 s: the reading back is under a tenth of one check, and
+only a source that no update can follow pays it.
 
 A repair of a link's own definition, an entry that places it wrongly or the reference it consists of inside an object stream, stays at the link in the
 validator's report: there the link is what is wrong.

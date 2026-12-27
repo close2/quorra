@@ -77,15 +77,24 @@ pub(super) fn said_unknown(
         .ok_or(Because::NotBuiltYet(NO_SPARE_OBJECT))?;
     substitutes.written.insert(at, map.stream);
     entries.insert(Name::new(b"ToUnicode".as_slice()), Object::Reference(at));
+    substitutes
+        .unknown
+        .extend(map.lost.map(|lost| (selected(used), lost)));
     substitutes.said.push((
         selected(used),
         format!(
             "font {}: a ToUnicode map beside its embedded face, whose glyphs are selected by names this \
-             viewer chose; of the {} codes shown, {} read as unknown (U+FFFD), because the file \
-             states no character for them, and the others as they do in the source",
+             viewer chose; of the {} codes shown, {} read as unknown (U+FFFD), because {} no character \
+             for them, and the others as they do in the source{}",
             font_name(document, &used.dict, &used.name),
             map.shown,
             map.unknown,
+            if map.unread.is_empty() {
+                "the file states"
+            } else {
+                "this converter found"
+            },
+            map.unread,
         ),
     ));
     Ok(())

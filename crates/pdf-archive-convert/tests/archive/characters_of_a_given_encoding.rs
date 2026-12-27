@@ -444,6 +444,34 @@ fn a_character_named_past_the_depth_of_the_chain_is_kept_over_the_encodings() {
     }
 }
 
+/// A producer's map of which this reader reads a part, for an entry that is no entry, for the depth it
+/// follows a chain to or for the ranges it reads, is no reason to refuse a font its encoding. What it
+/// states stays, and a code shown that nothing states a character for is said to be unknown, beside what
+/// was not read.
+#[test]
+fn a_map_not_read_whole_goes_in_beside_the_encoding() {
+    let many = format!(
+        "1 beginbfchar\n<21> <0041>\nendbfchar\n{}",
+        "1 beginbfrange\n<30> <30> <0030>\nendbfrange\n".repeat((1 << 14) + 1)
+    );
+    for target in TARGETS {
+        for (at, map) in [
+            "2 beginbfchar\n<21> <0041>\n<30> <D800>\nendbfchar\n",
+            many.as_str(),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let source = mapped(target, map, &[0x21, 0x22]);
+            let (report, output) = convert_with_plan(&source, &shipped("as-shown", target));
+            let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+            assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+            assert_eq!(interpreted(&output).1, "A\u{FFFD}", "{target}, map {at}");
+            assert_eq!(conversion(&report).unknown_characters, []);
+        }
+    }
+}
+
 /// A map with an entry this reader could not read is written as read, and a count it holds goes on
 /// beside the encoding from there: the loss of the unread entry is the caller's, and no other is taken.
 #[test]
