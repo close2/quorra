@@ -21,10 +21,12 @@ impl Rewriter<'_> {
         out: &mut Dictionary,
         applied: &mut BTreeMap<Rewrite, usize>,
     ) -> bool {
-        if !self.wants(Rewrite::PageResources) {
-            return false;
-        }
-        let Some(edits) = self.form_resources.and_then(|found| found.at.get(&id)) else {
+        let asked = self.wants(Rewrite::PageResources);
+        let Some(edits) = self
+            .form_resources
+            .filter(|found| asked || found.keeps_defaults)
+            .and_then(|found| found.at.get(&id))
+        else {
             return false;
         };
         let mut changed = false;
@@ -32,7 +34,9 @@ impl Rewriter<'_> {
             match edit {
                 Edit::Assign(value) if out.get("Resources").is_none() => {
                     out.insert(Name::new(&b"Resources"[..]), value.clone());
-                    count(applied, Rewrite::PageResources);
+                    if asked {
+                        count(applied, Rewrite::PageResources);
+                    }
                     changed = true;
                 }
                 Edit::Retarget {
@@ -41,7 +45,9 @@ impl Rewriter<'_> {
                     from,
                     to,
                 } if retarget_at(place, out, name, *from, *to) => {
-                    count(applied, Rewrite::PageResources);
+                    if asked {
+                        count(applied, Rewrite::PageResources);
+                    }
                     changed = true;
                 }
                 Edit::Assign(_) | Edit::Retarget { .. } | Edit::Define(..) => {}

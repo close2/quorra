@@ -23,7 +23,7 @@ pub(in crate::content) struct Tiling {
     /// re-interpreted per site: a decode the memo declines is windowed, and a window is read
     /// once here rather than four thousand times. ADR 0427's exception ends with the loop that
     /// caused it.
-    pub(super) content: crate::content::reader::NestedContent,
+    pub(in crate::content) content: crate::content::reader::NestedContent,
     /// The resources its operators name.
     pub(super) resources: Dictionary,
     /// The pattern stream's own object, where the `/Pattern` entry named it by reference.
@@ -58,7 +58,7 @@ pub(in crate::content) struct Tiling {
     /// selected on a page and painted in a form or a Type 3 glyph that inherits the colour is
     /// still the page's pattern, so its cell starts from the page's beginning state and not the
     /// form's (ADR 8063).
-    pub(super) starts_from: Rc<GraphicsState>,
+    pub(in crate::content) starts_from: Rc<GraphicsState>,
     /// The colour an uncoloured pattern is poured through, if it is uncoloured.
     ///
     /// `/PaintType 2` cells carry no colour of their own; the colour comes from `scn`.

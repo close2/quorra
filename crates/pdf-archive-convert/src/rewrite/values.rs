@@ -1314,6 +1314,7 @@ impl Rewriter<'_> {
         space: ObjectId,
     ) -> bool {
         let sites = &self.sites.defaults;
+        let mut keeps_the_pages = false;
         let written = if sites.spaces.contains(&id) {
             with_default(out, key, space).map(|spaces| {
                 *out = spaces;
@@ -1331,10 +1332,14 @@ impl Rewriter<'_> {
             {
                 out.insert(Name::new(&b"Resources"[..]), resources.clone());
             }
-            if sites.unresourced.contains(&id) && out.get("Resources").is_none() {
+            if let Some(own) = sites.unresourced.get(&id)
+                && out.get("Resources").is_none()
+            {
+                // The page's own default answers the requirement here, with nothing added to it.
+                keeps_the_pages = spaces_state(own, key);
                 out.insert(
                     Name::new(&b"Resources"[..]),
-                    Object::Dictionary(Dictionary::new()),
+                    Object::Dictionary(own.clone()),
                 );
             }
             sites
@@ -1347,7 +1352,7 @@ impl Rewriter<'_> {
                     out.insert(Name::new(&b"Resources"[..]), Object::Dictionary(resources));
                 })
         };
-        written.is_some()
+        written.is_some() || keeps_the_pages
     }
 
     /// ISO 19005-2 section 6.7.4 at a dictionary: the catalog's `/Lang`, a structure element's,
@@ -1428,6 +1433,14 @@ fn maps_written(out: &mut Dictionary, read: &Dictionary) {
             }
         }
     }
+}
+
+/// Whether a resource dictionary written directly states `key` among its colour spaces.
+fn spaces_state(resources: &Dictionary, key: &str) -> bool {
+    resources
+        .get("ColorSpace")
+        .and_then(Object::as_dict)
+        .is_some_and(|spaces| spaces.get(key).is_some())
 }
 
 #[cfg(test)]

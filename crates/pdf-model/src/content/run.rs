@@ -94,21 +94,30 @@ impl Interpreter<'_> {
         resources: &Dictionary,
         initial: &GraphicsState,
     ) {
-        // The host's allowance is asked here for the reason the depth is below: every kind of
-        // nested stream enters through this one door.
+        // A stream invoking itself as it was begun has no end the standard gives it, so it is cut
+        // where it closes and named (`super::closed_chain`, ADR 10506). Asked first, because every
+        // kind of nested stream enters through this one door, and because a stream not entered is
+        // charged to no allowance.
+        let begun = self.begun(initial);
+        if self.closes_a_chain(content, &begun) {
+            self.note(Unsupported::NestingCycle {
+                stream: content.detail().to_owned(),
+            });
+            return;
+        }
         if !self.admit_form_entry() {
             return;
         }
         // The one place the bound is asked, so that no kind of nested stream can be run without
-        // it — see [`MAX_FORM_DEPTH`] for the kind that was.
+        // it — see [`MAX_FORM_DEPTH`] for the kind that was. A stream on the chain already is here
+        // one that came back in another state each time; it is named, since no value of the bound
+        // is known to finish it (ADR 1411).
         if self.nesting >= MAX_FORM_DEPTH {
-            // Which of the two it is, said rather than refused: a stream already on the chain
-            // is a chain that re-enters itself, and ADR 0793 is why that is not refused sooner —
-            // except a glyph description, which `draw_type3_glyph` refuses at its re-entry (ADR
-            // 1792).
-            let reentered = content
-                .identity()
-                .is_some_and(|identity| self.chain.contains(&Some(identity)));
+            let reentered = content.identity().is_some_and(|identity| {
+                self.chain
+                    .iter()
+                    .any(|running| running.stream == Some(identity))
+            });
             self.note(if reentered {
                 Unsupported::NestingCycle {
                     stream: content.detail().to_owned(),
@@ -121,7 +130,8 @@ impl Interpreter<'_> {
             return;
         }
         self.nesting = self.nesting.saturating_add(1);
-        self.chain.push(content.identity());
+        self.chain
+            .push(super::closed_chain::Running::new(content, begun));
         let mut reader = content.reader();
         // What the run has to have produced *nothing* against, for the one fact below to travel.
         let operations = self.operations;

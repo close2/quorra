@@ -16,7 +16,7 @@
 //!   user space (1 / 72 inch)", so a page *w* units wide at *d* dots per inch is *w* · *d* / 72
 //!   pixels wide, and [`pdf_render::TargetSpec::for_page`] makes that a whole raster as it does for
 //!   every backend. 150 dpi when not named, `quorra-transform`'s default.
-//! - **The state** is the window's: the document's own defaults ([`ViewState::of`]), §6.3.2.2's
+//! - **The state** is the window's: the document's own defaults ([`pdf_model::view::ViewState::of`]), §6.3.2.2's
 //!   annotation pass included, under §8.11.4.4's `View` event, since what is judged is what a
 //!   person sees on the screen.
 //! - **The device** is the one the environment selects, as for the window (`WGPU_BACKEND`,
@@ -51,8 +51,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use pdf_model::Pages;
-use pdf_model::content::FontCache;
-use pdf_model::view::ViewState;
 use pdf_render::{Raster, Rasterizer as _, TargetSpec};
 use pdf_sandbox::untrusted;
 use pdf_syntax::Document;
@@ -223,9 +221,10 @@ fn draw(request: &Request) -> Result<Vec<String>, Failure> {
             pages.len()
         ))
     })?;
-    let view = ViewState::of(&document);
-    let interpretation =
-        pdf_model::content::interpret_with_fonts(&document, &page, &view, &FontCache::new());
+    // The allowance `quorra-transform render` states for want of a person at the page: both halves of
+    // the pair decline the same page, in the same words (ADR 10507).
+    let interpretation = pdf_model::content::interpret_unwatched(&document, &page)
+        .map_err(|refusal| Failure::Declined(refusal.to_string()))?;
     // In `quorra-transform render`'s words (`pdf_transform`'s `describe`), so that the two halves
     // of the pair say the same thing of the same page.
     let warnings: Vec<String> = interpretation

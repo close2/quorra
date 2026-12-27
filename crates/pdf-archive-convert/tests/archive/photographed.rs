@@ -1734,3 +1734,57 @@ fn a_page_reaching_an_embedded_font_named_in_no_utf8_is_photographed_under_as_if
         "as-shown keeps ADR 2394's gate (A694 item 1)"
     );
 }
+
+/// A part 2 page no reader can name the text of, which also draws `/F`, the first of `forms`:
+/// objects 9 and up.
+fn a_page_to_picture_drawing(forms: &[String]) -> Vec<u8> {
+    let forms: Vec<&str> = forms.iter().map(String::as_str).collect();
+    // The font dictionary is closed early, so that the page's resources name the form beside it.
+    a_page_no_reader_can_read(">> /XObject << /F 9 0 R", b" /F Do", "", &forms)
+}
+
+/// A form drawing `content`, whose own `/F` is object `next`.
+fn a_form_drawing(content: &str, next: usize) -> String {
+    format!(
+        "<< /Type /XObject /Subtype /Form /BBox [0 0 200 200] /Resources << /XObject \
+         << /F {next} 0 R >> >> /Length {} >>\nstream\n{content}\nendstream",
+        content.len()
+    )
+}
+
+#[test]
+fn a_page_whose_form_invokes_itself_twice_ends_and_is_never_a_wait() {
+    // §8.10.1 has a form paint the same results each time it is invoked, so one that contains
+    // itself has no finite result: each level began as the one around it did. The conversion ends,
+    // and what it keeps of the page draws what the source draws.
+    let source =
+        a_page_to_picture_drawing(&[a_form_drawing("0 g 100 100 20 20 re f /F Do /F Do", 9)]);
+    let target = Target::Two(Level::B);
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(conversion(&report).photographed.len(), 1);
+}
+
+#[test]
+fn a_page_whose_forms_fan_out_past_the_allowance_ends_and_its_picture_says_what_it_lacks() {
+    // Forty forms each drawing the next one twice end, after 2^40 readings, so nothing in them is
+    // cut; an unwatched conversion reads up to its allowance of forms, and the picture it takes
+    // is one the report calls incomplete, with the allowance as the reason.
+    let forms: Vec<String> = (0..40)
+        .map(|level| match level {
+            39 => a_form_drawing("0 0 9 9 re f", 9 + 39),
+            _ => a_form_drawing("0 g /F Do /F Do", 10 + level),
+        })
+        .collect();
+    let source = a_page_to_picture_drawing(&forms);
+    let target = Target::Two(Level::B);
+    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
+    let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    let said = conversion(&report).render();
+    assert!(
+        said.contains("picture-incomplete") && said.contains("FormEntryAllowance"),
+        "{said}"
+    );
+}

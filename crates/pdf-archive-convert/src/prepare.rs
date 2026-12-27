@@ -23,7 +23,7 @@ use super::destination::RestatedDestination;
 use super::fonts::{self, Metrics, Substitutes};
 use super::jpeg2000::{self, Specifications};
 use super::preserve::{self, Composed};
-use super::reader_resources::{self, ReaderResources};
+use super::reader_resources::{self, AssignedStreams, ReaderResources};
 use super::rewrite::Rewrite;
 use super::signatures::{self, ForeignHandlers, Signatures, Site};
 use super::sites::{
@@ -1195,9 +1195,27 @@ impl Definitions {
                 || !sites::boxes_substituted(document).is_empty(),
             || sites::page_resources(document, input, survey),
         );
-        let form_resources = asked(wanted(Rewrite::PageResources), || {
+        let streams = AssignedStreams {
+            naming: wanted(Rewrite::PageResources),
+            torn: [
+                Rewrite::DefaultGray,
+                Rewrite::DefaultRgb,
+                Rewrite::DefaultCmyk,
+                Rewrite::SuppliedDefaultCmyk,
+                Rewrite::DestinationProfileReplaced,
+            ]
+            .into_iter()
+            .any(wanted),
+        };
+        let form_resources = asked(streams.naming || streams.torn, || {
             let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;
-            reader_resources::assign(document, survey, spare, page_resources.as_ref().ok())
+            reader_resources::assign(
+                document,
+                survey,
+                spare,
+                page_resources.as_ref().ok(),
+                streams,
+            )
         });
         let defined_resources = asked(wanted(Rewrite::EmptyResourceDefined), || {
             let survey = survey.ok_or(Because::NotBuiltYet(NOT_ASKED_FOR))?;

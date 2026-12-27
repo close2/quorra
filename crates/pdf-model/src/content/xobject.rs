@@ -349,13 +349,13 @@ impl Interpreter<'_> {
             .clip
             .is_some_and(|clip| self.clip_extent(clip).is_none());
         let culled_reading = if culled {
-            self.culled_reading(stream, named)
+            self.culled_reading(stream, named, &inner)
         } else {
             None
         };
         let reading = match (culled_reading, &group) {
             (Some(reading), _) => reading,
-            (None, None) => self.form_reading(stream, named),
+            (None, None) => self.form_reading(stream, named, &inner),
             (None, Some(_)) => super::markless::Reading::Read,
         };
         if reading == super::markless::Reading::Unread {

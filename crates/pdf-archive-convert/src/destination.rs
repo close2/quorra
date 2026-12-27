@@ -99,6 +99,31 @@ pub(super) fn restated(
     })
 }
 
+/// The same restatement for the profile `stream` a page's own output intent names, or `None` where
+/// its header already says what the profile is.
+///
+/// ISO 19005-4 section 6.2.3 defines a PDF/A output intent once and lets it sit on a page, so the
+/// page's profile is held to its edition's tags and `Profile ID` as the catalog's is (ADR 10510).
+/// An edition before the fourth states no `Profile ID` to be held to.
+pub(super) fn restated_on_a_page(
+    document: &Document,
+    stream: &Stream,
+) -> Result<Option<Object>, Because> {
+    let data = document
+        .decoded_stream_data(stream)
+        .ok_or(Because::NotBuiltYet(UNREADABLE))?;
+    let numbered = Identification::read(&data).is_some_and(|stated| stated.version.0 >= 4);
+    let stale =
+        numbered && stated_id(&data).is_some_and(|stated| computed_id(&data) != Some(stated));
+    if !stale && pdf_archive::icc_version_tag_shortfall(&data).is_none() {
+        return Ok(None);
+    }
+    let profile = restated_profile(&data)?;
+    with_profile(stream, &profile)
+        .map(Some)
+        .ok_or(Because::NotBuiltYet(UNREADABLE))
+}
+
 /// The profile's bytes with the header saying what the profile is, or why it cannot.
 fn restated_profile(data: &[u8]) -> Result<Vec<u8>, Because> {
     let stated = Identification::read(data).ok_or(Because::NotBuiltYet(UNREADABLE))?;

@@ -108,7 +108,7 @@ use pdf_syntax::{Dictionary, Document, Name, Object, ObjectId, Stream};
 
 use super::reader::{NestedContent, Operator, Strings, inline_dictionary};
 use super::run::{Step, next_step};
-use super::{Interpreter, MAX_FORM_DEPTH, MAX_OPERANDS, MAX_STATE_DEPTH};
+use super::{GraphicsState, Interpreter, MAX_FORM_DEPTH, MAX_OPERANDS, MAX_STATE_DEPTH};
 
 /// Which of the two questions a scan answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -153,15 +153,17 @@ struct Known {
 /// A form's key in [`FormVerdicts`]: its stream's address and the page resources' address.
 type FormKey = (usize, usize);
 
-/// What the report a reading leaves at [`MAX_FORM_DEPTH`] depends on: the depth the form's content
-/// is read at, and those of the streams on the chain above it that the form can reach — sorted, as
-/// `Interpreter::run`'s question of the chain is one of membership (ADR 4167).
+/// What the report a reading leaves of a chain that does not end depends on: the depth the form's
+/// content is read at, and those of the streams on the chain above it that the form can reach —
+/// sorted, as `Interpreter::run`'s question of the chain is one of membership (ADR 4167) — with
+/// whether each was begun as the form is being begun, which decides where the chain is cut (ADR
+/// 10506).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct Bound {
     /// `Interpreter::nesting` at the `Do`.
     nesting: usize,
-    /// The chain's streams the form reaches, as identities.
-    reached_on_chain: Box<[usize]>,
+    /// The chain's streams the form reaches, as identities, and whether each was begun alike.
+    reached_on_chain: Box<[(usize, bool)]>,
 }
 
 /// The form a `Do` names, as the page's reports of its one reading know it: the question it was
@@ -406,16 +408,17 @@ impl Interpreter<'_> {
         &mut self,
         stream: &Arc<Stream>,
         named: Option<ObjectId>,
+        state: &GraphicsState,
     ) -> Reading {
-        // A form invoked at the bound is refused by `run` before its content is read, in words that
-        // name the label this `Do` invoked it by (ADR 4104): two labels for one stream are two
-        // reports, and the refusal costs nothing to make again.
-        if self.ledger.is_some() || self.nesting >= MAX_FORM_DEPTH {
+        // A form `run` refuses before its content is read is refused in words that name the label
+        // this `Do` invoked it by (ADR 4104): two labels for one stream are two reports, and the
+        // refusal costs nothing to make again.
+        if self.ledger.is_some() || self.run_refuses(stream, state) {
             return Reading::Read;
         }
         match self.decide(Question::Markless, stream) {
             Answer::Yes { below, reports } => {
-                self.reading_once(Question::Markless, stream, named, below, reports)
+                self.reading_once((Question::Markless, stream, named), state, below, reports)
             }
             Answer::No => Reading::Read,
         }
@@ -433,16 +436,24 @@ impl Interpreter<'_> {
         &mut self,
         stream: &Arc<Stream>,
         named: Option<ObjectId>,
+        state: &GraphicsState,
     ) -> Option<Reading> {
-        if self.ledger.is_some() || self.nesting >= MAX_FORM_DEPTH {
+        if self.ledger.is_some() || self.run_refuses(stream, state) {
             return None;
         }
         match self.decide(Question::MarksOnly, stream) {
             Answer::Yes { below, .. } => {
-                Some(self.reading_once(Question::MarksOnly, stream, named, below, false))
+                Some(self.reading_once((Question::MarksOnly, stream, named), state, below, false))
             }
             Answer::No => None,
         }
+    }
+
+    /// Whether `Interpreter::run` refuses the form before reading it: at the depth bound, or where
+    /// it closes a chain on itself (`super::closed_chain`).
+    fn run_refuses(&self, stream: &Arc<Stream>, state: &GraphicsState) -> bool {
+        self.nesting >= MAX_FORM_DEPTH
+            || self.is_running(stream.data.as_ptr().addr(), &self.begun(state))
     }
 
     /// How a form `question` answered yes of, `below` forms deep and leaving `reports`, is read at
@@ -450,9 +461,8 @@ impl Interpreter<'_> {
     /// label and each [`Bound`] its reading reaches (ADR 4103, ADR 4167).
     fn reading_once(
         &mut self,
-        question: Question,
-        stream: &Arc<Stream>,
-        named: Option<ObjectId>,
+        (question, stream, named): (Question, &Arc<Stream>, Option<ObjectId>),
+        state: &GraphicsState,
         below: usize,
         reports: bool,
     ) -> Reading {
@@ -463,7 +473,7 @@ impl Interpreter<'_> {
         let bound = if self.nesting.saturating_add(below) >= MAX_FORM_DEPTH {
             Some(Bound {
                 nesting: self.nesting,
-                reached_on_chain: self.reached_on_chain(question, form),
+                reached_on_chain: self.reached_on_chain(question, form, state),
             })
         } else if reports {
             None
@@ -495,7 +505,12 @@ impl Interpreter<'_> {
     /// The forms `form` reaches are found once a page, by following [`Known::reaches`] through the
     /// table of the question it was decided under, which a form whose answer is yes has filled for
     /// every form below it.
-    fn reached_on_chain(&mut self, question: Question, form: FormKey) -> Box<[usize]> {
+    fn reached_on_chain(
+        &mut self,
+        question: Question,
+        form: FormKey,
+        state: &GraphicsState,
+    ) -> Box<[(usize, bool)]> {
         let reached = if let Some(reached) = self.forms.reached.get(&(question, form)) {
             Arc::clone(reached)
         } else {
@@ -520,12 +535,13 @@ impl Interpreter<'_> {
                 .insert((question, form), Arc::clone(&reached));
             reached
         };
-        let mut on_chain: Vec<usize> = self
+        let begun = self.begun(state);
+        let mut on_chain: Vec<(usize, bool)> = self
             .chain
             .iter()
-            .flatten()
-            .copied()
-            .filter(|identity| reached.contains(identity))
+            .filter_map(|running| Some((running.stream?, running)))
+            .filter(|(stream, _)| reached.contains(stream))
+            .map(|(stream, running)| (stream, running.is(stream, &begun)))
             .collect();
         on_chain.sort_unstable();
         on_chain.dedup();

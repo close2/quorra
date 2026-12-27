@@ -62,6 +62,15 @@ impl Rewriter<'_> {
             count(applied, Rewrite::DestinationProfileRestated);
             return Rewritten::Changed(restated.written.clone());
         }
+        // The same for a profile only a page's own intents name (ADR 10510).
+        if self.wants(Rewrite::PageSharedDestinationProfile)
+            && let Some(written) = self
+                .page_profiles
+                .and_then(|profiles| profiles.restated.get(&id))
+        {
+            count(applied, Rewrite::PageSharedDestinationProfile);
+            return Rewritten::Changed(written.clone());
+        }
         // The attachment a tool derived: a whole new stream rather than a dictionary edit, because
         // its bytes, its `/Length`, its `/Subtype` and its `/Params` all change together. The
         // construction and the four edits are `super::super::remedies::derived_stream`.

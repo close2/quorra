@@ -229,7 +229,7 @@ how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading.rs	5d5ef9e
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/drawing.rs	51118a64001b5dec
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/loading/findings.rs	cba8f84a4dfddb64
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-font/src/repair.rs	d893b54c7408c56b
-how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	9220e0054c44722a
+how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content.rs	86880b7ef8c6170a
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/font.rs	1ac1af0cbeb55b3c
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/run/text_ops.rs	4301fc6ab9bdef76
 how-a-glyph-reaches-the-screen.md	Stage 3	crates/pdf-model/src/content/text.rs	1760e9eeabdd1ab3

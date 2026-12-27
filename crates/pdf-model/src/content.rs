@@ -47,6 +47,7 @@ pub(crate) use ext_gstate::resources_blend;
 
 mod annotations;
 mod clipped;
+mod closed_chain;
 mod colour;
 mod colour_marks;
 mod content_index;
@@ -168,19 +169,17 @@ const MAX_OPERANDS: usize = 1 << 16;
 /// may cause issues for excessively nested constructs", and §9.6.4 (Errata Collection 3, Issue
 /// #111) makes a glyph description that "refers to itself directly or indirectly"
 /// implementation-dependent. So a cycle and a deep nesting are the same thing to this bound — a
-/// chain of frames — and what tells them apart is only that a cycle reaches any bound at all. A
-/// cycle guard by *identity* was considered and declined, because a stream inside itself is not
-/// always infinite: what a form invokes depends on the state it inherits — the font in force, a
-/// fill that is a pattern whose cell draws the same form in a flat colour — so a re-entry refused
-/// by name would refuse finite files, and a report firing on it would fire on a condition no clause
-/// states. ADR 0793. **The one exception is the one the clause states**: a Type 3 glyph description
-/// already running is refused where it is re-entered, because §9.6.4 makes every such case
-/// implementation-dependent whether or not it would end (ADR 1792,
-/// `Interpreter::descriptions_running`). **For every other kind, identity names; it does not
-/// refuse**: once the bound is reached, a stream
-/// already on [`Interpreter::chain`] makes the report `Unsupported::NestingCycle`, naming the
-/// stream re-entered — a chain no value of this bound would finish — and a chain of distinct
-/// streams keeps `LimitReached`, the one a larger value would. `examples/nesting_census` counts the
+/// chain of frames — and what tells them apart is only that a cycle reaches any bound at all.
+///
+/// **A stream that comes back as it was begun is cut there and not here** ([`closed_chain`], ADR
+/// 10506). Identity alone does not say so, because a stream inside itself is not always infinite:
+/// what a form invokes depends on the state it inherits — the font in force, a fill that is a
+/// pattern whose cell draws the same form in a flat colour — so a re-entry refused by name would
+/// refuse finite files (ADR 0793). The one stream refused by name alone is a Type 3 glyph
+/// description, because §9.6.4 makes every such case implementation-dependent whether or not it
+/// would end (ADR 1792, `Interpreter::descriptions_running`). What reaches this bound is a chain
+/// of distinct streams, `LimitReached`, or one whose stream came back in a new state every time,
+/// `Unsupported::NestingCycle`. `examples/nesting_census` counts the
 /// two over a population, and that census is what says the value cuts no finite chain the
 /// population holds (ADR 1411).
 ///
@@ -689,10 +688,10 @@ pub fn interpret_importing(
 #[must_use]
 pub fn survey(document: &Document, page: &Page) -> Survey {
     let ledger = std::cell::RefCell::new(Ledger::surveying());
-    let _drawn = interpreted(
+    let (drawn, _) = interpreted(
         document,
         page,
-        &crate::view::ViewState::of(document),
+        &unwatched(document),
         &FontCache::new(),
         &Supply::NONE,
         Keep::Nothing,
@@ -700,7 +699,37 @@ pub fn survey(document: &Document, page: &Page) -> Survey {
     );
     // not a repair: the ledger was made by `Ledger::surveying`, so it holds a survey; no value the
     // file states is defaulted.
-    ledger.into_inner().into_survey().unwrap_or_default()
+    let mut survey = ledger.into_inner().into_survey().unwrap_or_default();
+    if drawn.past_form_entry_allowance().is_some() {
+        survey.stopped_short();
+    }
+    survey
+}
+
+/// The state of the document as its file opens it, with the allowance of nested content streams a
+/// reader nobody watches states ([`HEADLESS_FORM_ENTRIES`], ADR 6709).
+fn unwatched(document: &Document) -> crate::view::ViewState {
+    let mut state = crate::view::ViewState::of(document);
+    state.set_form_entry_allowance(Some(HEADLESS_FORM_ENTRIES));
+    state
+}
+
+/// Interprets a page as [`interpret`] does, for a caller with no person to stop a page that fans
+/// out: a page past [`HEADLESS_FORM_ENTRIES`] nested content streams is refused and not handed back
+/// short, which a caller comparing or writing it would take for the page (ADR 10507).
+///
+/// # Errors
+///
+/// The refusal, whose sentence names the allowance and how many streams the page had entered.
+pub fn interpret_unwatched(
+    document: &Document,
+    page: &Page,
+) -> Result<Interpretation, FormEntryRefusal> {
+    let read = interpret_with(document, page, &unwatched(document));
+    match read.past_form_entry_allowance() {
+        Some(refusal) => Err(refusal),
+        None => Ok(read),
+    }
 }
 
 /// Interprets a page and hands back every named resource its content selected.
@@ -710,13 +739,19 @@ pub fn survey(document: &Document, page: &Page) -> Survey {
 /// entry each `Tf`, `Do`, `gs`, `cs`, `scn`, `sh` and `BDC` found in the resource dictionary in
 /// force, under which nested stream. `pdf-archive`'s cross-check test is the caller, and
 /// [`ledger`] says what the ledger is and is not.
+///
+/// **A ledger reads every form at every placement**, because a form left unread selects nothing
+/// (ADR 1055), so a page that fans out has none of the short ways through it that a page only drawn
+/// has. No caller has a person watching either, so the reading is under [`HEADLESS_FORM_ENTRIES`]:
+/// one past it reports [`Unsupported::FormEntryAllowance`], and its caller refuses the page (ADR
+/// 10507).
 #[must_use]
 pub fn interpret_ledgered(document: &Document, page: &Page) -> (Interpretation, Ledger) {
     let ledger = std::cell::RefCell::new(Ledger::new());
     let (interpretation, _) = interpreted(
         document,
         page,
-        &crate::view::ViewState::of(document),
+        &unwatched(document),
         &FontCache::new(),
         &Supply::NONE,
         Keep::Nothing,
@@ -3707,15 +3742,14 @@ struct Interpreter<'a> {
     /// the run at [`MAX_FORM_DEPTH`] — one counter for every kind, because the thing it
     /// bounds is one stack.
     nesting: usize,
-    /// Which stream each of those [`Self::nesting`] runs is, outermost first, where it has one.
+    /// Which stream each of those [`Self::nesting`] runs is, outermost first, and what it was begun
+    /// under.
     ///
-    /// Read only when the bound is reached, to say whether the stream refused there is already
-    /// running further out — a chain that re-enters itself, which no value of the bound would
-    /// finish — or a chain of distinct streams that a larger bound would. The refusal is the
-    /// bound's either way (ADR 0793 declines refusing a re-entry by name) except for a glyph
-    /// description, which [`Self::descriptions_running`] refuses sooner; what this changes is the
-    /// sentence (ADR 1411).
-    chain: Vec<Option<usize>>,
+    /// A stream about to be run that is here already, begun alike, invokes itself without end and
+    /// is refused there ([`closed_chain`], ADR 10506). One here already and begun otherwise may
+    /// still end, and is run (ADR 0793); at the bound it is what makes the sentence a cycle's (ADR
+    /// 1411).
+    chain: Vec<closed_chain::Running>,
     /// Which Type 3 glyph descriptions are running, outermost first, by the stream object each is.
     ///
     /// ISO 32000-2 §9.6.4, as Errata Collection 3 amends it, makes a glyph description that

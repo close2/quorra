@@ -241,6 +241,15 @@ pub struct Type3Font {
 }
 
 impl Type3Font {
+    /// Whether every code reaches the glyph description it reaches in `other`: the same names over
+    /// the same `/CharProcs` and the same resources. Two selections of one font object may each
+    /// have read it.
+    pub(crate) fn has_the_glyphs_of(&self, other: &Self) -> bool {
+        self.encoding == other.encoding
+            && self.char_procs == other.char_procs
+            && self.resources == other.resources
+    }
+
     /// What this font holds, in bytes, estimated from the lengths that make it: itself, its
     /// encoding, its `/CharProcs` and `/Resources` dictionaries' entries, its widths and its
     /// `/ToUnicode` (the project owner's `doc/questions/A1719`, ADR 4487).

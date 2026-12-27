@@ -21642,6 +21642,8 @@ mod a_history_that_takes_no_entry;
 mod a_language_beside_undefined_bytes;
 #[path = "archive/a_loss_is_a_warning.rs"]
 mod a_loss_is_a_warning;
+#[path = "archive/a_pages_own_colours_kept.rs"]
+mod a_pages_own_colours_kept;
 #[path = "archive/a_transfer_function_drawn_both_ways.rs"]
 mod a_transfer_function_drawn_both_ways;
 #[path = "archive/an_unshown_damaged_program.rs"]

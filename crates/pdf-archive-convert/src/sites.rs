@@ -3538,6 +3538,9 @@ pub(super) struct PageProfiles {
     /// Each page whose array holds an entry written directly inside it that had to change, and the
     /// array corrected: such an entry has no object of its own for the new value to go in.
     pub(super) arrays: BTreeMap<ObjectId, Vec<Object>>,
+    /// Each profile object a page's array names whose header misstates it, and the stream written
+    /// there: the same profile, its header saying what it is (`super::destination`, ADR 10510).
+    pub(super) restated: BTreeMap<ObjectId, Object>,
 }
 
 /// Every page's own `OutputIntents` array, each brought to one shared profile object.
@@ -3559,6 +3562,8 @@ pub(super) struct PageProfiles {
 ///   does not admit: the sentences below, because sharing an object answers neither.
 /// - One output intent object two arrays both list, where the two arrays' proofs would point it
 ///   at two different objects: whichever it names afterwards, the other array keeps two.
+/// - A profile short of a tag its own edition requires, where the header is not what is wrong: the
+///   catalog's refusal ([`super::destination`]).
 pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfiles, Because> {
     let mut out = PageProfiles::default();
     // Every intent object an array lists that states a profile, and the object it names once
@@ -3600,6 +3605,13 @@ pub(super) fn page_destination_profiles(document: &Document) -> Result<PageProfi
         let stated = super::prepare::output_intent_entries(document, &page.dict);
         for entry in &stated {
             admitted_on_a_page(document, entry)?;
+            if let Some(id) = destination_profile(document, entry)?
+                && !out.restated.contains_key(&id)
+                && let Object::Stream(stream) = document.get(id)
+                && let Some(written) = super::destination::restated_on_a_page(document, &stream)?
+            {
+                out.restated.insert(id, written);
+            }
         }
         let Some(profile) = shared_by(document, &stated)? else {
             continue;
@@ -4101,8 +4113,9 @@ fn place_in_devicen(
         .map(|stated| document.resolve(stated))
     {
         Some(Object::Dictionary(stated)) => stated,
+        // An entry naming no object states nothing (ISO 32000-2 §7.3.10).
+        None | Some(Object::Null) => Dictionary::new(),
         Some(_) => return false,
-        None => Dictionary::new(),
     };
     for (name, array) in wanted {
         colorants.insert(Name::new(name.clone()), array.clone());

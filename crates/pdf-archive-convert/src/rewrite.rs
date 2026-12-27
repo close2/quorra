@@ -1090,7 +1090,8 @@ pub enum Rewrite {
     /// ISO 19005-4 section 6.2.3 holds a page's array to the rules the catalog's is held to, and
     /// the proof is [`Self::SharedDestinationProfile`]'s: an entry is pointed at another entry's
     /// object only where the two hold the same profile bytes under the same stream dictionary
-    /// (`super::sites::page_destination_profiles`).
+    /// (`super::sites::page_destination_profiles`). A profile whose header alone misstates it is
+    /// written with the header its own bytes give (`super::destination`, ADR 10510).
     PageSharedDestinationProfile,
     /// A `DeviceN` colour space's `/Colorants` gains the entry a spot colourant it uses is
     /// missing, written from the `Separation` array this file already states for that colourant.
@@ -2128,7 +2129,9 @@ impl Rewrite {
             Self::PageSharedDestinationProfile => {
                 "an output intent of a page's own OutputIntents array naming a second copy of the \
                  destination profile another entry of that array names is pointed at that one \
-                 object, which is the same profile byte for byte"
+                 object, which is the same profile byte for byte; or the profile such an entry \
+                 names has its header restated as what its own bytes are, every tag and colour in \
+                 it unchanged"
             }
             Self::SpotColorantEntry => {
                 "a DeviceN colour space's Colorants dictionary gains the entry a spot colourant \
@@ -3545,7 +3548,26 @@ struct DefaultSites {
     /// nothing, the empty dictionary is that entry exactly, and no name in the form resolves
     /// differently: a form that names a resource still looks it up on the page (§7.8.3's
     /// earlier-versions rule), so it is not given one.
-    unresourced: BTreeSet<ObjectId>,
+    ///
+    /// The value is that dictionary. It is empty but for the default colour spaces of the page
+    /// the form is drawn on, which the form was drawn through and which a dictionary of its own
+    /// would otherwise hide ([`Self::keep_the_pages_defaults`], ADR 10509).
+    unresourced: BTreeMap<ObjectId, Dictionary>,
+}
+
+/// The default colour spaces ISO 32000-2 §8.6.5.6 finds on `page`, under their own names, each as
+/// the page states it. An entry that resolves to null states nothing (§7.3.7).
+pub(super) fn defaults_of(document: &Document, page: &pdf_model::Page) -> Dictionary {
+    let spaces = document.get_key(&page.resources, "ColorSpace");
+    let mut found = Dictionary::new();
+    for key in ["DefaultGray", "DefaultRGB", "DefaultCMYK"] {
+        if let Some(stated) = spaces.as_dict().and_then(|spaces| spaces.get(key))
+            && !document.resolve(stated).is_null()
+        {
+            found.insert(Name::new(key.as_bytes()), stated.clone());
+        }
+    }
+    found
 }
 
 /// How many objects [`DefaultSites`] visits before it stops.
@@ -3595,7 +3617,59 @@ impl DefaultSites {
             };
             found.holder(document, id, dict, None, &mut seen, &mut queue);
         }
+        found.keep_the_pages_defaults(document, tree);
         found
+    }
+
+    /// Gives each form in [`Self::unresourced`] the default colour spaces of its page.
+    ///
+    /// ISO 32000-2 §7.8.3 reads such a form against "the resource dictionary of the page on which
+    /// they are used", and §8.6.5.6 finds `DefaultGray`, `DefaultRGB` and `DefaultCMYK` in the
+    /// same dictionary's `/ColorSpace`, so a page's own default colours the form although the form
+    /// names nothing. A form drawn on pages whose defaults differ is given no dictionary here:
+    /// one cannot say both. It is written once for each page's instead
+    /// (`super::reader_resources::assign`), and where that cannot be done the requirement stays
+    /// failed rather than one of the pages being recoloured (ADR 10509).
+    fn keep_the_pages_defaults(&mut self, document: &Document, tree: &Pages<'_>) {
+        if self.unresourced.is_empty() {
+            return;
+        }
+        let defaults: Vec<Dictionary> = tree
+            .every()
+            .into_iter()
+            .map(|page| page.map_or_else(Dictionary::new, |page| defaults_of(document, &page)))
+            .collect();
+        if defaults.iter().all(Dictionary::is_empty) {
+            return;
+        }
+        let reaching = super::fenced::Reaching::of(document, super::fenced::From::Drawn);
+        let mut torn = Vec::new();
+        for (form, own) in &mut self.unresourced {
+            let mut stated = reaching
+                .pages([*form])
+                .into_iter()
+                .filter_map(|page| defaults.get(page));
+            // A form no page draws has no colours to keep, unless the walk stopped at its bound,
+            // which leaves its pages unknown.
+            let Some(first) = stated.next() else {
+                if reaching.cut {
+                    torn.push(*form);
+                }
+                continue;
+            };
+            if reaching.cut || stated.any(|other| other != first) {
+                torn.push(*form);
+            } else if !first.is_empty() {
+                own.insert(
+                    Name::new(&b"ColorSpace"[..]),
+                    Object::Dictionary(first.clone()),
+                );
+            }
+        }
+        for form in torn {
+            self.unresourced.remove(&form);
+            self.direct.remove(&form);
+        }
     }
 
     /// One dictionary that carries an explicitly associated resources dictionary, or could.
@@ -3630,7 +3704,7 @@ impl DefaultSites {
                 } else if Wanted::Form.matches(document, &Object::Reference(id))
                     && names_no_resource(document, id)
                 {
-                    self.unresourced.insert(id);
+                    self.unresourced.insert(id, Dictionary::new());
                     self.direct.insert(id);
                 }
             }

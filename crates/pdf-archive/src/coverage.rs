@@ -4228,6 +4228,7 @@ static READINGS: &[Reading] = &[
                     "graphics/destination-profile-conforms-to-an-icc-edition",
                     "graphics/destination-profile-states-a-correct-profile-id",
                     "graphics/destination-profile-carries-the-tags-its-class-requires",
+                    "graphics/page-output-intents-have-the-same-shape",
                 ]),
             },
             Sentence {
