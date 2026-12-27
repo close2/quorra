@@ -1,0 +1,90 @@
+[
+ {
+  "id": "3450-C01",
+  "kind": "a person left waiting for a job that printed",
+  "severity": "medium",
+  "principle": "ADR 10613's title: \"A job the queue took is reported as sent, whatever becomes of its worker\"; the project's principle 3: \"Explicit memory and time budgets guard against\" pathological content",
+  "summary": "The broker knows the job's end from the moment the spool is answered, and then waits for the worker's report with no bound. A worker a document has taken over sends the job and then says nothing and does nothing. It uses no processor time, so ADR 10610's budget never ends it, and it closes no pipe, so ADR 10114's rule does not either. The paper is out, `quorra-print` or the C caller's `deliver` never returns, the person ends the program, reads no report and prints again. No ADR states this.",
+  "code": "crates/print-windows/src/confined/mod.rs:741-765 (`serve_with`), :832-843 (`next`, a blocking read); crates/print-windows/src/confined/stepped.rs:178-201 (`step`)",
+  "source": "Tried to refute: the job object limits user time and memory, not time that passes; no reader thread, timer or deadline stands on the pipe in this crate; `quorra.h` has no call that stops a job under way. The wait was there before this change, and takes a worker already taken over; an honest worker after the spool only writes a few lines. Before the spool the same silence prints nothing, and a person who ends the program loses nothing. Hence medium, and no reason to hold the patch. Mend: once `Policy::sent` is there, a bound in seconds on the wait for the report, then the worker ended and `Sent` reported as for a lost one. It is a choice, to be written into ADR 10687.",
+  "failing_test": "tests/the_job_in_a_worker.rs, a row of `a_worker_that_lies_is_not_believed_over_the_queue`: \"sent, and nothing said after\", frames [opened, ready, sends(\"fixture.pdf\")], order `deliver`, expected (Warned, true, SENT). The script then stays in `cat`, so today the test never ends; run it under a bound of its own.",
+  "fix_group": "G1, what the broker says of a job it knows the end of: crates/print-windows/src/confined/policy.rs, src/confined/mod.rs, src/confined/tests.rs, src/job/carried.rs, src/job/report.rs, src/bin/quorra-print/confined.rs, doc/adr/10687"
+ },
+ {
+  "id": "3450-C02",
+  "kind": "the worker's lines say the opposite of the queue",
+  "severity": "medium",
+  "principle": "ADR 10687, decision 2: \"The worker adds to it and does not overrule it.\"; `Start`'s comment: \"the report's confinement line, which only the broker knows whole\"",
+  "summary": "A report is taken where the print system's sentence is somewhere among its lines. What stands beside it is not looked at. After a job that printed, a worker taken over may send the true line and under it \"not printed: the job was cancelled; print it again\", and the report is taken with status 0. The person reads the text and prints twice. The lines \"document:\" and \"confinement:\" and the two JSON fields of those names are the worker's own as well, in a job run whole, although the broker wrote both. A line may hold a line break or an escape character, which `println!` puts on the terminal as it is, so it can also show a \"status:\" line of its own. ADR 10687's cost names status 0 for 1 and a page left out; ADR 10688 says a line can be left out. Neither says that a line can be added.",
+  "code": "crates/print-windows/src/confined/policy.rs:198-204 (`is_told_in`), :315-349 (`settled`); crates/print-windows/src/job/carried.rs:247-268, :312; crates/print-windows/src/bin/quorra-print/confined.rs:110-118; src/bin/quorra-print/main.rs:96-105",
+  "source": "Tried to refute: the exit status, the stage, the stop and the printer are held, and the true line is there too, so a script is not deceived; an honest worker writes none of this. But 3433-C01 was about what a person reads, and the text report is what a person reads. Mend: the broker writes the first two lines and their JSON fields itself; it puts its own sentence last, after the worker's, under a heading that says whose the lines above are; it writes control characters escaped. Then the ADR's cost says that the worker's words are its own.",
+  "failing_test": "confined/tests.rs, in `a_report_is_taken_where_it_is_what_became_of_the_job`: `reported(0, None, &[SPOOLED, \"not printed: the job was cancelled\"])` after a job the queue took; today `Some(Printed)` with both lines passed on. Expected: the last line is the print system's. And in bin/quorra-print/confined.rs: a report whose second line and `confinement` field say \"read in this process\" comes out with the broker's.",
+  "fix_group": "G1, what the broker says of a job it knows the end of: crates/print-windows/src/confined/policy.rs, src/confined/mod.rs, src/confined/tests.rs, src/job/carried.rs, src/job/report.rs, src/bin/quorra-print/confined.rs, doc/adr/10687"
+ },
+ {
+  "id": "3450-C03",
+  "kind": "a failed job said to print twice",
+  "severity": "low",
+  "principle": "ADR 10613, decision 3: \"Under a wait the queue's own word stands\"",
+  "summary": "`Sent::lines` looks only at whether the queue took the job, and not at how the followed job ended. Where the worker's report is lost or not taken and the queue said that the job failed or was cancelled, the person reads \"the job was sent ... Printing it again prints it twice\" and then \"not printed: the job was cancelled\", status 7. The first is false: printing again is what they need to do.",
+  "code": "crates/print-windows/src/confined/policy.rs:154-170 (`Sent::lines`); used at src/job/mod.rs:526 and src/bin/quorra-print/confined.rs:162-166",
+  "source": "Tried to refute: the stop's sentence comes last and the status is right. For a job still queued the warning is true and must stay. It needs a wait, a failure in the queue and a lost worker together, so low. The mend is one arm: the warning only where `stop()` is none or `StillQueued`.",
+  "failing_test": "bin/quorra-print/confined.rs, in `a_job_in_the_queue_is_reported_as_sent_with_what_is_not_known`: the `Failed` case's lines do not contain \"prints it twice\", and the `StillQueued` case's do.",
+  "fix_group": "G1, what the broker says of a job it knows the end of: crates/print-windows/src/confined/policy.rs, src/confined/mod.rs, src/confined/tests.rs, src/job/carried.rs, src/job/report.rs, src/bin/quorra-print/confined.rs, doc/adr/10687"
+ },
+ {
+  "id": "3450-C04",
+  "kind": "a false line about where the document was read",
+  "severity": "low",
+  "principle": "RFC 0017 section 4.4's stated loss, as `quorra.h` promises it: \"quorra_print_job_confinement is the line saying what confines the reading and what does not\"",
+  "summary": "Confirmed, and wider than the draft has it. `confinement()` answers from the worker the job holds now. It is `None` where no worker started, and also where one did, read the document confined, and was then lost or ended for a false report, since `stepped` drops it. `viewer-ffi` says of `None` \"the document is read in this process: no job object, win32k refusal, restricted token or AppContainer holds its reading\". So a job that is delivered, with status 1, can say that its hostile document was read unconfined.",
+  "code": "crates/print-windows/src/job/mod.rs:413-439, :448-452, :498; crates/viewer-ffi/src/abi/print_job.rs:133-136; crates/viewer-ffi/src/printing.rs:17-19",
+  "source": "Tried to refute: `quorra-print` itself is right in both cases, by `NOT_STARTED` and by the line it kept. The false line is on the alarming side and changes no status, hence low. The smallest mend is in one file: `PrintJob` keeps an `Option<String>` that `open_confined` sets, to the worker's sentence where it started and otherwise to `quorra-print`'s \"no worker was started, so nothing confines the document's reading\"; `confinement()` answers it. `None` is then only a job `open` made, `viewer-ffi`'s fallback is true as it stands, and neither `viewer-ffi` nor `quorra.h` changes.",
+  "failing_test": "tests/the_job_in_a_worker.rs: in `a_document_that_does_not_open_and_a_worker_that_is_not_there_are_stops`, `job.confinement()` is `Some` and contains \"no worker was started\"; in `a_job_in_the_queue_is_delivered_though_its_worker_dies`, it is the line read before the job was sent. Both are `None` today.",
+  "fix_group": "G2, the stepped job as its caller reads it: crates/print-windows/src/job/mod.rs, tests/the_job_in_a_worker.rs"
+ },
+ {
+  "id": "3450-C05",
+  "kind": "a delivered job turned into a stopped one",
+  "severity": "low",
+  "principle": "ADR 10687, decision 5: \"A stepped job that is delivered or stopped is finished.\"; `stepped`'s comment: \"a job that is delivered or stopped stays what it is\"",
+  "summary": "The worker is asked nothing after delivery, as decided, but the job does not stay delivered. A second `deliver`, `prepare` or `answer` goes to `in_stage`, which keeps a job that has stopped and stops one that is delivered. The stage becomes stopped, the status 2, and the JSON says `\"stage\": \"stopped\"` with `bytes.sent` null, for a job that is on the paper. A host that calls `deliver` twice and reads the job then tells the person that nothing was printed.",
+  "code": "crates/print-windows/src/job/mod.rs:1024-1040 (`in_stage`, `out_of_order`), :458-467",
+  "source": "Tried to refute: the job in the process does the same, it did before this change, `a_delivered_job_stays_delivered_whatever_its_worker_says_next` holds status 2 as expected, and `quorra.h` calls a step out of order QUORRA_PRINT_USAGE. `spooled()` still answers the job's number, and `run` leaves the job alone. So it is a caller's mistake that costs a report, low. The mend: a delivered job answers the refusal and keeps its own stage, status and report, in both places.",
+  "failing_test": "the test named above: after the second `deliver`, the stop's status is 2, and `report_json()` still has \"stage\": \"delivered\" and status 0. The same for `PrintJob::open_with` on the in-memory queues.",
+  "fix_group": "G2, the stepped job as its caller reads it: crates/print-windows/src/job/mod.rs, tests/the_job_in_a_worker.rs"
+ },
+ {
+  "id": "3450-C06",
+  "kind": "the bytes sent are the worker's word",
+  "severity": "low",
+  "principle": "ADR 10687, decision 1: \"the status, the stage, the printer, the queue's number and the bytes sent are the broker's\"",
+  "summary": "`Sent` holds no number of bytes. In a job run whole `bytes.sent` is what the worker wrote, and `settled` does not look at it. In a stepped job it is made null where the job was not delivered and left as the worker wrote it where it was. Where the worker is lost it is null for a job that was sent, although the broker held the package in its hand. The line that makes it null has no test: take it out and all stay green, because the lying worker's report in the tests has no `bytes`.",
+  "code": "crates/print-windows/src/confined/policy.rs:142-147, :638-645; crates/print-windows/src/job/report.rs:42-46; src/bin/quorra-print/confined.rs:168-180",
+  "source": "Tried to refute: an honest worker's number is the package's length, so only a worker taken over makes it false, and nobody decides by it. The mend is a field in `Sent`, `length(frame)`, written into both reports; or the ADR's sentence without \"the bytes sent\".",
+  "failing_test": "confined/tests.rs: after a job of four bytes is taken, `policy.sent()` says four. tests/the_job_in_a_worker.rs: a state whose report has `bytes.sent` 9 for a package of 9 bytes stated as 1 comes out with the length sent; and null after a refusal.",
+  "fix_group": "G1, what the broker says of a job it knows the end of: crates/print-windows/src/confined/policy.rs, src/confined/mod.rs, src/confined/tests.rs, src/job/carried.rs, src/job/report.rs, src/bin/quorra-print/confined.rs, doc/adr/10687"
+ },
+ {
+  "id": "3450-C07",
+  "kind": "the honest half of the rule is held for a printed job alone",
+  "severity": "low",
+  "principle": "ADR 10687, decision 2; the draft's first doubt",
+  "summary": "No test drives the real worker, alive, through a print system that refuses the job, or through a wait that ends as failed or still queued. `ordered` answers `Printed` or nothing; the refusals are of a worker that is killed; `settled`'s three cases are reports written by hand in the test. So `says_what_became_of_it`'s arm for a stop can be made to refuse every honest worker and all tests stay green: the status is the same, and the person reads that the report is not whole. By reading, the arm is right.",
+  "code": "crates/print-windows/src/job/carried.rs:255-267; crates/print-windows/tests/the_job_in_a_worker.rs:158-216, :303-341",
+  "source": "Tried to refute: `a_job_the_print_system_refused_is_said_in_its_words_though_its_worker_dies` passes by `sent_unreported`, not by `take_state`; CI's fixtures print. This is a missing test and no fault of the code.",
+  "failing_test": "tests/the_job_in_a_worker.rs: `ordered` with a print system that refuses, one whose wait ends `Failed` and one `StillQueued`: every reader alike here and in the worker, and the worker's job still has its `confinement()`. Green today; red with `self.spooled.is_none()` turned round.",
+  "fix_group": "G2, the stepped job as its caller reads it: crates/print-windows/src/job/mod.rs, tests/the_job_in_a_worker.rs"
+ },
+ {
+  "id": "3450-C08",
+  "kind": "two sentences that are out of date",
+  "severity": "low",
+  "principle": "CLAUDE.md, *Where knowledge lives*: \"a comment carries the current reason\"",
+  "summary": "`Confined::start` says a worker is given \"the system's directory and the two variables that name it, and nothing of this process's own (ADR 10614)\". Since ADR 10690 a worker in a container, which each print worker is, has this process's `LOCALAPPDATA` too. And the commit's message begins with that mend, which is in `f5cb2fdd8` before it and not in this commit; its only change to `windows.rs` is `own_processor_time`.",
+  "code": "crates/print-windows/src/confined/mod.rs:580-583; the message of 54eac3054, first item",
+  "source": "`git show 54eac3054 -- crates/windows-sandbox` and `git log -- doc/adr/10690-*` show both. The message can only be mended before the train lands.",
+  "failing_test": "None: words. The comment names the third variable and ADR 10690; the message says that the start's mend is f5cb2fdd8's.",
+  "fix_group": "G1, what the broker says of a job it knows the end of: crates/print-windows/src/confined/policy.rs, src/confined/mod.rs, src/confined/tests.rs, src/job/carried.rs, src/job/report.rs, src/bin/quorra-print/confined.rs, doc/adr/10687"
+ }
+]
