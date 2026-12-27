@@ -230,7 +230,7 @@ impl Walk<'_> {
             reason = "a line width carried into device space is a page coordinate, inside f32"
         )]
         let reach = if stroked {
-            (self.graphics.stroke_reach() * mapping(path.ctm).norm()) as f32
+            (self.graphics.stroke_reach().abs() * mapping(path.ctm).norm()) as f32
         } else {
             0.0
         };
@@ -240,6 +240,7 @@ impl Walk<'_> {
             bbox[2] + reach,
             bbox[3] + reach,
         ];
+        self.painted_over(Some(widened));
         if !self.regions.iter().any(|region| overlaps(*region, widened)) {
             // The path is nowhere near a redaction: its bytes cross the output untouched, and a
             // pattern it paints in is drawn as the producer wrote it.

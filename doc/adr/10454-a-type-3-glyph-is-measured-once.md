@@ -9,12 +9,11 @@ A `d0` glyph of a font whose `/FontBBox` is all zero has its box measured by run
 
 ## Decision
 
-**The box is kept for the walk, by code, line width and miter limit**, which is all that the answer depends on besides the font.
+**A measured box is kept for the walk by code, line width and miter limit**, which is all that the answer depends on besides the font. A box
+that the description or the font states is kept by code alone.
 
-**The count**: 2 002 occurrences of one glyph at two line widths were 2 002 runs, and are 2. A box that the description declares is kept the
-same way, since reading it decodes the stream.
+**The count**: 2 002 occurrences of one glyph at two line widths were 2 002 runs, and are 2.
 
-## What it does not bound
+## What it does not save
 
-A stream that sets another line width before each glyph has each one measured. The key could leave the width out only for a description
-that strokes nothing.
+A stream that sets another line width before each glyph has each one measured. Each is charged to the walk's bound (ADR 10539).

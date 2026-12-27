@@ -79,6 +79,7 @@ impl Walk<'_> {
                 // the square's box destroys every sample: the picture the image showed is gone,
                 // and what is drawn in its place is the redaction's mark (`marked`, ADR 4429).
                 self.took_whole(self.regions.iter().any(|region| holds(*region, placed)));
+                self.painted_over(Some(placed));
                 self.stencil_painted(dict, placed)?;
                 if !self.regions.iter().any(|region| overlaps(*region, placed)) {
                     // The image is nowhere near a redaction: it crosses the output untouched.
@@ -101,6 +102,7 @@ impl Walk<'_> {
                 },
             ),
             _ => {
+                self.painted_over(None);
                 if self
                     .regions
                     .iter()
@@ -176,16 +178,14 @@ impl Walk<'_> {
         let placed = matrix.then(self.ctm);
         // Table 93: the form is clipped to its `/BBox`.
         let bounds = super::stated::form_box(self.document, &stream.dict);
-        let optional = usize::from(stream.dict.get("OC").is_some());
-        self.optional_forms = self.optional_forms.saturating_add(optional);
-        let is_shown_whole = self.is_shown_whole(bounds, placed);
+        let is_mask = matches!(entered, Entered::MaskGroup { .. });
+        let hides = self.enter_form(&stream.dict, is_mask);
         let saved = self.enter_frame(resources, placed, Some(entered), group);
         self.enter_bounds(bounds, placed);
         // A mask's group is reached through an `/ExtGState` table, a graphics state dictionary and
         // a soft-mask dictionary, any of which another page may share, so what the group draws is
         // copied for this page as the group itself is.
-        let shared = matches!(entered, Entered::MaskGroup { .. })
-            || !form_id.is_some_and(|id| self.owns(id, "XObject"));
+        let shared = is_mask || !form_id.is_some_and(|id| self.owns(id, "XObject"));
         let reached_from = self.reached.len();
         if let Some(id) = form_id {
             self.forms_open.push(id);
@@ -203,7 +203,7 @@ impl Walk<'_> {
         if form_id.is_some() {
             self.forms_open.pop();
         }
-        self.optional_forms = self.optional_forms.saturating_sub(optional);
+        self.leave_form(hides);
         walked?;
 
         let edited = (!edits.is_empty()).then(|| apply_edits(&data, edits));
@@ -215,7 +215,7 @@ impl Walk<'_> {
             // for byte, and so does the `Do` that draws it.
             return match form_id {
                 Some(id) if self.plan.forms.contains_key(&id) => {
-                    *self.missed_forms.entry(id).or_insert(false) |= is_shown_whole;
+                    self.missed_forms.insert(id);
                     self.place_split(id, None, (entered, reached_from));
                     Ok(())
                 }

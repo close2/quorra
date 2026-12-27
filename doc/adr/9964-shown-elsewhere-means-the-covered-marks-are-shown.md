@@ -1,6 +1,7 @@
 # 9964 — Shown elsewhere means that the covered marks are shown
 
-Status: accepted. Session 3271. Audit 3270 findings C05 and C06. Clauses: ISO 32000-2 §12.5.6.23, §8.7.3.1. Amends ADR 3946.
+Status: accepted. Session 3271. Audit 3270 findings C05 and C06. Clauses: ISO 32000-2 §12.5.6.23, §8.7.3.1. Amends ADR 3946. Decision 3 is amended by
+ADR 10538.
 
 ## Context
 

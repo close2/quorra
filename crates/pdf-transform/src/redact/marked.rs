@@ -123,7 +123,7 @@ impl Walk<'_> {
             removed: self.removed,
             others: self
                 .paths_cut
-                .saturating_add(self.clears.len())
+                .saturating_add(self.images_cut)
                 .saturating_add(self.inline_cleared)
                 .saturating_add(self.form_edits.len())
                 .saturating_add(self.located.len()),

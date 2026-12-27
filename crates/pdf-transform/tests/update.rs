@@ -1670,3 +1670,64 @@ fn a_link_to_a_page_left_out_brings_neither_the_page_nor_its_tree() {
     assert!(said("3 link(s) on page 2 of source 1"), "{warnings:?}");
     assert!(said("1 other reference(s)"), "{warnings:?}");
 }
+
+/// **A structure destination does not bring another file's structure tree in** (ISO 32000-2
+/// §12.6.4.2, Table 202). The two trees here cannot be made one, their `/RoleMap`s stating one role
+/// two ways, so the incoming one is not carried, and a link that names an element of it goes by its
+/// `/D` alone, whether the element states its `/Type` or not.
+#[test]
+fn a_structure_destination_does_not_bring_the_tree_in() {
+    let page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 90 90]";
+    let tagged = |role: &str, element: &str, extra: &str| {
+        assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R /MarkInfo << /Marked true >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            &format!("<< {page} {extra} >>"),
+            &format!("<< /Type /StructTreeRoot /K 5 0 R /RoleMap << /Mine {role} >> >>"),
+            &format!("<< {element} /S /Mine /P 4 0 R /Pg 3 0 R /T (LEFTBEHIND) >>"),
+            "<< /S /GoTo /D [3 0 R /Fit] /SD [5 0 R /Fit] /Next << /S /GoTo /D [3 0 R /FitB] /SD \
+             [5 0 R /FitB] >> >>",
+        ])
+    };
+    let holder = tagged("/P", "/Type /StructElem", "");
+    for element in ["/Type /StructElem", ""] {
+        let incoming = tagged(
+            "/H1",
+            element,
+            "/Annots [<< /Type /Annot /Subtype /Link /Rect [1 1 9 9] /A 6 0 R >>]",
+        );
+        let (updated, warnings) = amend(
+            &holder,
+            Edit::InsertPages { from: 1, at: 2 },
+            Some(&incoming),
+        )
+        .expect("inserted");
+        let added = &updated[holder.len()..];
+        let count = |needle: &[u8]| {
+            added
+                .windows(needle.len())
+                .filter(|at| *at == needle)
+                .count()
+        };
+        assert_eq!(count(b"LEFTBEHIND"), 0, "an element came in: {warnings:?}");
+        assert_eq!(count(b"/SD"), 0, "{warnings:?}");
+        assert_eq!(count(b"/GoTo"), 2, "the action and its /Next are kept");
+        let after = read(&updated);
+        let inserted = Pages::new(&after).get(1).expect("the page inserted");
+        let annotations = pdf_model::page_annots(&after, &inserted.dict);
+        let link = after.resolve(&annotations.as_array().expect("its link")[0]);
+        let action = after.get_key(link.as_dict().expect("a dictionary"), "A");
+        let place = after.get_key(action.as_dict().expect("an action"), "D");
+        assert_eq!(
+            place.as_array().and_then(|place| place[0].as_reference()),
+            inserted.id,
+            "{element}"
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|said| said.contains("2 go-to action(s) on page 1 of source 1")),
+            "{warnings:?}"
+        );
+    }
+}

@@ -34,6 +34,7 @@ impl Walk<'_> {
         );
         lexer.seek(scan.resume);
         let bbox = self.unit_square();
+        self.painted_over(Some(bbox));
         if let Ok(image) = &scan.image {
             self.stencil_painted(&image.dict, bbox)?;
         }

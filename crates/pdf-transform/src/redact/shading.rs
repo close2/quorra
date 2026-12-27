@@ -74,6 +74,7 @@ impl Walk<'_> {
             ));
         };
         let extent = self.shading_extent(dict);
+        self.painted_over(extent);
         if let Some(extent) = extent
             && !self.regions.iter().any(|region| overlaps(*region, extent))
         {
@@ -181,7 +182,7 @@ impl Walk<'_> {
             super::bbox_of_points(&flat)
         };
         let mut window = extent.unwrap_or(page);
-        for region in &self.regions {
+        for region in self.regions.iter() {
             window = [
                 window[0].min(region[0]),
                 window[1].min(region[1]),

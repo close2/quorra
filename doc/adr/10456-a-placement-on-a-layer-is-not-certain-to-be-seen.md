@@ -1,7 +1,7 @@
 # 10456 — A placement on a layer is not certain to be seen
 
 Status: accepted. Session 3380. Found by attacking ADR 10450. Clauses: ISO 32000-2 §8.11.3.2, §8.11.3.3, §12.5.6.23. Extends ADR 9964.
-Code: `redact/certain.rs`.
+Code: `redact/kept.rs`, whose list has this among its lines (ADR 10538).
 
 ## Context
 

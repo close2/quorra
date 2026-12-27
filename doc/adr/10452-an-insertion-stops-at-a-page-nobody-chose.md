@@ -15,6 +15,9 @@ object that the tree does not list, as an editor leaves behind when it deletes a
 2. **A link that went to such a page is carried without its `/Dest` or `/A`.** Table 176 makes both optional, and Table 149 states no
    destination whose page is null.
 3. **The report names the inserted page and counts its links.** Every other reference to what was left out is null and is counted.
-4. A page named through a reference to a reference is the page, and is found as such.
+4. **A structure tree that is not carried is left out in the same way.** A go-to action's `/SD` names an element of it (§12.3.2.3), and would
+   bring the tree in behind one link. The action is carried without it and goes by its `/D`, which Table 202 requires. The report counts them.
+   An action whose `/D` is lost goes whole, with or without an `/SD`.
+5. A page named through a reference to a reference is the page, and is found as such.
 
 An object is a page by its `/Type`, as in merging. One without that entry is carried as any other object.

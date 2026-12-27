@@ -49,6 +49,10 @@ const MAX_TILES: usize = 64;
 /// far above what a page shows and only stops a step too small to be a pattern's.
 const MAX_EXAMINED: usize = 1 << 16;
 
+/// The most tiles clear of every region that are followed for whether the reader is certain to see
+/// what a kept cell shows under one ([`super::kept`]): the first few say as much as all.
+const MAX_SHOWN: usize = 8;
+
 /// The furthest tile from a pattern's origin whose place is read: up to it an index is exact in
 /// `f32` with a margin for the tiles beside it, and past it the page is refused.
 const MAX_INDEX: f32 = 1.0e6;
@@ -85,7 +89,7 @@ impl Walk<'_> {
         // The part of the cell the regions cover at some tile, in pattern space.
         let mut covered: Option<[f32; 4]> = None;
         let mut every = true;
-        for region in &self.regions {
+        for region in self.regions.iter() {
             // What the area paints in this region, which is all of the tiles there is to read.
             let inside = shared(area, *region);
             let Some(found) = tiling.meeting(inside) else {
@@ -123,24 +127,31 @@ impl Walk<'_> {
         // (2387-Y16, 3270-C05). Where the tiles are more than were read, that is the whole cell.
         let covered = covered.filter(|_| every).unwrap_or(cell);
         let shown = || tiling.meeting(area).into_iter().flatten().flatten();
-        let elsewhere = !certain.is_empty()
-            && shown().any(|tile| {
-                let there = box_under(tile, covered);
-                !self.regions.iter().any(|region| overlaps(*region, there))
-                    && certain.iter().any(|painted| shows(*painted, there))
-            });
+        let elsewhere: Vec<[f32; 4]> = if certain.is_empty() {
+            Vec::new()
+        } else {
+            shown()
+                .map(|tile| box_under(tile, covered))
+                .filter(|there| {
+                    !self.regions.iter().any(|region| overlaps(*region, *there))
+                        && certain.iter().any(|painted| shows(*painted, *there))
+                })
+                .take(MAX_SHOWN)
+                .collect()
+        };
         if !every {
             // Every tile holds the same marks, so a cell of paths that some tile outside every
             // region shows is kept however many tiles the region covers; anything else would have
             // to be read at each of them.
-            if elsewhere && !holds_an_image {
+            if !elsewhere.is_empty() && !holds_an_image {
+                self.cell_kept(entry, &elsewhere);
                 return Ok(());
             }
             return Err(refuse(
                 "the region covers more of its tiles than this removal reads the cell at",
             ));
         }
-        let repeated = (shown().nth(1).is_some(), elsewhere);
+        let repeated = (shown().nth(1).is_some(), elsewhere.as_slice());
         match self.walk_cell(entry, stream, &data, (&under, repeated))? {
             Some(why) => Err(refuse(why)),
             None => Ok(()),
@@ -235,7 +246,7 @@ impl Walk<'_> {
         entry: &Object,
         stream: &Stream,
         data: &[u8],
-        (under, (repeated, shown_elsewhere)): (&[Transform], (bool, bool)),
+        (under, (repeated, elsewhere)): (&[Transform], (bool, &[[f32; 4]])),
     ) -> Result<Option<&'static str>, String> {
         let pattern_id = entry.as_reference();
         if pattern_id.is_some_and(|id| self.forms_open.contains(&id)) {
@@ -249,6 +260,7 @@ impl Walk<'_> {
         let resources = self.resources_of(&stream.dict);
         let shared = !pattern_id.is_some_and(|id| self.owns(id, "Pattern"));
         let clears_before = self.clears.len();
+        let cut_before = self.images_cut;
         // A list of the cell's own: what a cell asks of a shading the page asked about too would
         // otherwise join the page's request, and the page's replacement lose what lies under a
         // tile.
@@ -289,14 +301,14 @@ impl Walk<'_> {
         self.located = located_before;
         self.seen.asked = asked_before;
         self.groups.truncate(groups_before);
-        let cleared = self.clears.len() > clears_before;
+        let cleared = self.images_cut > cut_before;
         let why = if repeated && cleared {
             Some(
                 "its cell draws an image under the region and is drawn in more than one tile, and \
                  one image cannot be destroyed under the region and kept in the tiles outside it",
             )
         } else if repeated {
-            (rewritten && !shown_elsewhere).then_some(
+            (rewritten && elsewhere.is_empty()).then_some(
                 "its cell's own marks meet the region in every tile the painted area shows, so no \
                  tile outside the region shows them, and this removal does not rewrite a cell",
             )
@@ -310,6 +322,8 @@ impl Walk<'_> {
             self.clears.truncate(clears_before);
         } else if cleared && let Some(id) = pattern_id {
             self.cells_cleared.insert(id);
+        } else if rewritten {
+            self.cell_kept(entry, elsewhere);
         }
         Ok(why)
     }

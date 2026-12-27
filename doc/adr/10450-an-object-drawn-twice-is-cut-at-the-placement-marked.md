@@ -30,7 +30,7 @@ A page is walked at least twice, and once more for each level of forms that a co
 page's resources rather than by its font's own is not read for what it draws; the object's original may then be missing for it. Table 110
 asks a Type 3 font to state its resources.
 
-A mark painted later may cover a kept placement whole. The report does not name the original then: what a later mark hides is not measured.
+Which of the kept originals the report names is ADR 10538's.
 
 ## Not chosen
 

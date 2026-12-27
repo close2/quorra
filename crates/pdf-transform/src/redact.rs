@@ -262,7 +262,8 @@
 //! `marked` (marked-content sequences the removal reaches) and `tiling` (a tiling pattern's cell
 //! under the region, ADR 3946); `forms`, `located`, `mesh`, `paths`, `shading` and `type3` are the
 //! constructions those concerns call, `overlay` draws Table 195's `/RO` once they are done,
-//! `placements` decides which placement is written from which copy, `stated` reads a dictionary's
+//! `placements` decides which placement is written from which copy, `kept` which of them the reader
+//! is certain to see and what the report names because nobody is (ADR 10538), `stated` reads a dictionary's
 //! numbers as the page does, `traces` finds what else in the file describes the region, and
 //! `verify` reads the written file back before anything is reported (ADR 3945).
 
@@ -274,6 +275,7 @@ mod frames;
 mod graphics_state;
 mod images;
 mod inline;
+mod kept;
 mod located;
 mod marked;
 mod mesh;
@@ -701,16 +703,12 @@ pub(crate) fn run(
     // name (ADR 3861).
     undrawn::adopt(document, &mut applied, &counts);
     // 2324-D16: a copy that could not take its original's place leaves the original, the region's
-    // content in it, for whatever else draws it, and that is said (ADR 1196, ADR 3964).
-    for (page, kept, by) in shared_originals(document, &applied, &counts) {
+    // content in it, for whatever else draws it, and that is said (ADR 1196, ADR 10538).
+    for (page, detail) in kept::left_in_the_file(document, &applied, &counts) {
         report.warnings.push(Warning {
             source: plan.source,
             page: Some(page),
-            detail: format!(
-                "§12.5.6.23: {kept} was cleared on this page as a copy of its own, and its \
-                 original, which {by} also draws, is written as the \
-                 producer wrote it, the content under this page's region included"
-            ),
+            detail,
         });
     }
     let unsigning = Unsigning::of(document);
@@ -1104,64 +1102,6 @@ fn descriptor_without_program(
         .add(Object::Dictionary(written))
         .map_err(|error| Refusal::Assembly(error.to_string()))?;
     Ok(Object::Reference(added))
-}
-
-/// Each page's images, forms, shadings and patterns the removal cleared in a copy of the page's own
-/// whose original the output still writes, because something else draws it: the page number, a phrase
-/// naming the object, and one naming what draws it.
-///
-/// A form drawn twice on one page whose placements differ is left out where the placement the region
-/// missed is certain to show all of it: its original then holds no mark the reader does not see.
-fn shared_originals(
-    document: &Document,
-    applied: &[AppliedPage],
-    counts: &HashMap<u32, usize>,
-) -> Vec<(usize, String, &'static str)> {
-    const ELSEWHERE: &str = "another page or appearance";
-    const HERE: &str = "another placement on it";
-    let mut out = Vec::new();
-    for page in applied {
-        let at = page.number;
-        let missed = &page.names.missed_images;
-        let mut images: Vec<(ObjectId, &'static str)> = page
-            .images
-            .iter()
-            .filter(|image| image.private && missed.get(&image.id) != Some(&true))
-            .map(|image| {
-                let is_missed = missed.contains_key(&image.id);
-                (image.id, if is_missed { HERE } else { ELSEWHERE })
-            })
-            .collect();
-        images.sort_unstable_by_key(|(id, _)| id.number);
-        images.dedup();
-        for (id, by) in images {
-            out.push((at, format!("the image object {}", id.number), by));
-        }
-        for form in page
-            .forms
-            .iter()
-            .filter(|form| form.private && !form.placement_copy)
-        {
-            let named = format!("the form object {}", form.id.number);
-            out.push((at, named, ELSEWHERE));
-        }
-        let mut missed: Vec<ObjectId> = page
-            .names
-            .missed_forms
-            .iter()
-            .filter(|(_, is_shown_whole)| !**is_shown_whole)
-            .map(|(id, _)| *id)
-            .collect();
-        missed.sort_unstable_by_key(|id| id.number);
-        for id in missed {
-            let named = format!("the form object {}", id.number);
-            out.push((at, named, HERE));
-        }
-        for named in undrawn::kept(document, applied, page, counts) {
-            out.push((at, named, "something else in the document"));
-        }
-    }
-    out
 }
 
 /// The warning for an associated file (§14.13) kept because what it is associated with was removed
@@ -1746,11 +1686,16 @@ struct Names {
     located: BTreeMap<located::Key, located::Built>,
     /// The entries the page also draws as the producer wrote them, whose objects therefore stay.
     still_shown: HashSet<located::Key>,
-    /// Each form the region met at one placement and missed at another, whose object therefore stays,
-    /// and whether some placement it missed is certain to show all of it.
-    missed_forms: HashMap<ObjectId, bool>,
-    /// The same for the images, a picture's masks with it.
+    /// Each form the region met at one placement and missed at another, whose object therefore
+    /// stays.
+    missed_forms: HashSet<ObjectId>,
+    /// The same for the images, a picture's masks with it, and whether some placement it missed is
+    /// certain to be seen whole ([`kept`]).
     missed_images: HashMap<ObjectId, bool>,
+    /// Those of both that a stream no walk enters may draw ([`placements::Seen::drawn_unread`]).
+    drawn_unread: HashSet<ObjectId>,
+    /// What else stays though a region covers it ([`Walk::settle_kept`]).
+    left: kept::Left,
     /// Graphics states the page content names that establish a soft mask on a group's copy.
     masks: AddedMasks,
 }
@@ -1765,7 +1710,7 @@ struct ImageClear {
     /// list's coordinates, where the region boxes are.
     ctm: Transform,
     /// The display-space region boxes a sample centre is tested against.
-    regions: Vec<[f32; 4]>,
+    regions: Arc<[[f32; 4]]>,
     /// The sample grid and packing, read once at planning time so the clearing needs no
     /// resources: width, height, colour components, and bits per component (§8.9.5).
     layout: ImageLayout,
@@ -1927,7 +1872,7 @@ fn walk_page(
         return Err(refusal.to_string());
     }
     let base = base_transform(page);
-    let region_boxes: Vec<[f32; 4]> = boxes.iter().map(|user| map_box(base, *user)).collect();
+    let region_boxes: Arc<[[f32; 4]]> = boxes.iter().map(|user| map_box(base, *user)).collect();
 
     // An object the region meets differently at two of its placements is one stream asked to be
     // written two ways; one walk finds which, and the next writes each placement's own
@@ -1938,7 +1883,7 @@ fn walk_page(
             document,
             page,
             &interpretation,
-            region_boxes.clone(),
+            Arc::clone(&region_boxes),
             counts,
         );
         walk.image_samples = ceilings.image_samples;
@@ -2053,12 +1998,14 @@ struct Type3Marks {
 /// The boxes [`Type3Marks::glyph_box`] has answered with, and the work it took.
 ///
 /// Running a description is an interpretation of its own, and a page of text shows each glyph many
-/// times: 2 000 occurrences of one glyph were 2 000 runs, and are one (ADR 10454). What it costs
-/// to read is the key, which holds everything the answer depends on: the code, and the line width
-/// and miter limit the description inherits.
+/// times: 2 000 occurrences of one glyph were 2 000 runs, and are one (ADR 10454). A stated box
+/// depends on the code alone; a measured one on the line width and miter limit the description
+/// inherits as well.
 #[derive(Default)]
 struct KnownBoxes {
-    boxes: HashMap<(u8, [u64; 2]), Option<[f64; 4]>>,
+    /// Each code whose box is stated, and each with no description to have one.
+    stated: HashMap<u8, Option<[f64; 4]>>,
+    measured: HashMap<(u8, [u64; 2]), Option<[f64; 4]>>,
     /// How many descriptions were read or run rather than remembered.
     readings: usize,
 }
@@ -2071,49 +2018,43 @@ impl Type3Marks {
     /// The declared box where there is one — `d1`'s, else `/FontBBox` — and for a `d0` glyph under
     /// an all-zero `/FontBBox` the box its own marks are measured to fill when the description is
     /// run ([`type3::measured_marks`], ADR 1363). `stroke` is the line width and miter limit in
-    /// force at the text-showing operator, which the description inherits.
+    /// force at the text-showing operator, which the description inherits. Beside it, what reading
+    /// it cost of [`MAX_WALKED`]: nothing where it was remembered.
     fn glyph_box(
         &self,
         document: &Document,
         page: &Page,
         (stroke, form_entries): ((f64, f64), Option<u64>),
         code: u8,
-    ) -> Result<Option<[f64; 4]>, String> {
+    ) -> Result<(Option<[f64; 4]>, u64), String> {
         let key = (code, [stroke.0.to_bits(), stroke.1.to_bits()]);
         let mut known = self
             .known
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(answer) = known.boxes.get(&key) {
-            return Ok(*answer);
+        let remembered = known.stated.get(&code).or_else(|| known.measured.get(&key));
+        if let Some(answer) = remembered {
+            return Ok((*answer, 0));
         }
         known.readings = known.readings.saturating_add(1);
-        // A refusal is not remembered: it refuses the page, so it is met once either way.
-        let answer = self.read_glyph_box(document, page, (stroke, form_entries), code)?;
-        known.boxes.insert(key, answer);
-        Ok(answer)
-    }
-
-    /// [`Self::glyph_box`], from the glyph's description.
-    fn read_glyph_box(
-        &self,
-        document: &Document,
-        page: &Page,
-        (stroke, form_entries): ((f64, f64), Option<u64>),
-        code: u8,
-    ) -> Result<Option<[f64; 4]>, String> {
         let Some(stream) = self.font.glyph(document, u32::from(code)) else {
-            return Ok(None);
+            known.stated.insert(code, None);
+            return Ok((None, ENTRY_CHARGE));
         };
-        let declared = document
-            .decoded_stream_data(&stream)
-            .and_then(|data| declared_glyph_box(&data));
-        match declared.or(self.font_box) {
-            Some(declared) => Ok(Some(declared)),
-            None => {
-                type3::measured_marks(document, page, &self.font, &stream, (stroke, form_entries))
-            }
+        let data = document.decoded_stream_data(&stream);
+        let work = entry_work(data.as_deref().unwrap_or_default());
+        let declared = data.and_then(|data| declared_glyph_box(&data));
+        if let Some(stated) = declared.or(self.font_box) {
+            known.stated.insert(code, Some(stated));
+            return Ok((Some(stated), work));
         }
+        // A refusal is not remembered: it refuses the page, so it is met once either way.
+        let answer =
+            type3::measured_marks(document, page, &self.font, &stream, (stroke, form_entries))?;
+        known.measured.insert(key, answer);
+        // The description is decoded a second time to be run.
+        let work = work.saturating_mul(2).saturating_add(MEASURING_CHARGE);
+        Ok((answer, work))
     }
 }
 
@@ -2547,6 +2488,11 @@ impl Default for TextState {
 ///
 /// Saved and restored by `q` and `Q` (§8.4.2), like the transform beside it. ADR 1236.
 #[derive(Clone, Debug)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "three are Table 51's own parameters and vary independently, and the fourth says that \
+              some other one was stated: no combination of them is a state of its own"
+)]
 struct GraphicsState {
     /// §8.4.3.2's line width, "in user space units". Table 51's initial value is 1.0.
     width: f64,
@@ -2596,6 +2542,9 @@ struct GraphicsState {
     /// opposite: `None` while nothing has clipped the page, and a box of no extent where a clip is
     /// no rectangle ([`certain`]).
     certain_clip: Option<[f32; 4]>,
+    /// Whether a graphics state dictionary stated an entry the walk does not read, which may change
+    /// what a mark shows ([`kept`]).
+    is_partly_read: bool,
 }
 
 impl Default for GraphicsState {
@@ -2621,6 +2570,7 @@ impl Default for GraphicsState {
             stroke_space: None,
             clip: None,
             certain_clip: None,
+            is_partly_read: false,
         }
     }
 }
@@ -2940,7 +2890,7 @@ struct Walk<'a> {
     /// One quadrilateral per code the interpreter placed, in content order — copied out of the
     /// interpretation because the walk indexes them and nothing else keeps them alive.
     quads: Vec<[f32; 8]>,
-    regions: Vec<[f32; 4]>,
+    regions: Arc<[[f32; 4]]>,
     ctm: Transform,
     text_linear: Transform,
     /// The text object now open, by its number in [`Self::text_objects`]'s count (§9.4.1).
@@ -2978,6 +2928,12 @@ struct Walk<'a> {
     counts: &'a HashMap<u32, usize>,
     /// The image `XObject` placements this page asks the removal to clear.
     clears: Vec<ImageClear>,
+    /// How many placements of an image the region met, those drawn alike sharing one clear.
+    images_cut: usize,
+    /// Each image already read to be cleared ([`images::Read`]).
+    images_read: Vec<images::Read>,
+    /// How many times an image was read rather than found in [`Self::images_read`].
+    image_readings: usize,
     /// How many inline images this page has spliced (§8.9.7), for the destroyed-image count.
     inline_cleared: usize,
     /// How many painted paths this page cut against the region (§8.5, §12.5.6.23).
@@ -2991,8 +2947,8 @@ struct Walk<'a> {
     /// page also draws is that page's too, whatever its own reference count says, so nothing
     /// inside one may be replaced in place.
     inside_shared: usize,
-    /// How many of the forms open now state an `/OC` (§8.11.3.3).
-    optional_forms: usize,
+    /// The placements of pictures followed for whether they are certain to be seen ([`kept`]).
+    kept: kept::Kept,
     /// The most samples a `JPXDecode` image is decoded to at full resolution
     /// ([`RedactPlan::image_samples`]).
     image_samples: u64,
@@ -3041,9 +2997,11 @@ struct Walk<'a> {
     /// every region showing them.
     still_shown: HashSet<located::Key>,
     /// [`Names::missed_forms`].
-    missed_forms: HashMap<ObjectId, bool>,
+    missed_forms: HashSet<ObjectId>,
     /// [`Names::missed_images`], of every image the page draws clear of the region.
     missed_images: HashMap<ObjectId, bool>,
+    /// [`Names::left`].
+    left: kept::Left,
     /// At which tiles the page's marks show each tiling pattern's cell ([`tiling`]).
     cells_shown: HashMap<ObjectId, tiling::CellShown>,
     /// The patterns whose cell had an image cleared in place.
@@ -3080,7 +3038,9 @@ struct Walk<'a> {
     /// region destroys.
     painted_gone: usize,
     /// What this walk has charged against [`MAX_WALKED`]: every content stream it entered, the
-    /// page's, a form's or a tiling cell's, at its length and [`ENTRY_CHARGE`] (ADR 6056).
+    /// page's, a form's or a tiling cell's, at its length and [`ENTRY_CHARGE`] (ADR 6056), each
+    /// image read and cut ([`Walk::charge_samples`]) and each glyph's box read or measured
+    /// ([`Type3Marks::glyph_box`]).
     walked: u64,
     /// How each font this walk selected reads its codes, read once per font (review 2500's
     /// W15, ADR 8830): a content stream may select the same font at every `Tf`, and reading a
@@ -3113,12 +3073,24 @@ const MAX_WALKED: u64 = 256 << 20;
 /// than its walk is; 4 KiB makes [`MAX_WALKED`] at most 65 536 entries (ADR 6056).
 const ENTRY_CHARGE: u64 = 4 << 10;
 
+/// How many bytes of samples read, or samples tested against a region, cost one byte of content.
+///
+/// A content byte is lexed and its operator run; a sample is copied or mapped through one transform.
+/// At 16, [`MAX_WALKED`] is 4 Gi samples: ten 600 dpi A4 pictures, each under eight regions, are
+/// inside it, and one picture drawn at thousands of places under a region is not (ADR 10539).
+const SAMPLES_A_BYTE: u64 = 16;
+
+/// What measuring one glyph's marks costs beyond its description: an interpretation of its own,
+/// with a page, a font table and a display list. 64 KiB makes [`MAX_WALKED`] at most 4096 of them
+/// (ADR 10539).
+const MEASURING_CHARGE: u64 = 64 << 10;
+
 impl<'a> Walk<'a> {
     fn new(
         document: &'a Document,
         page: &'a Page,
         interpretation: &Interpretation,
-        regions: Vec<[f32; 4]>,
+        regions: Arc<[[f32; 4]]>,
         counts: &'a HashMap<u32, usize>,
     ) -> Self {
         let in_force = page_resources(document, page, counts);
@@ -3155,12 +3127,15 @@ impl<'a> Walk<'a> {
             edits: Vec::new(),
             counts,
             clears: Vec::new(),
+            images_cut: 0,
+            images_read: Vec::new(),
+            image_readings: 0,
             inline_cleared: 0,
             paths_cut: 0,
             form_edits: Vec::new(),
             forms_open: Vec::new(),
             inside_shared: 0,
-            optional_forms: 0,
+            kept: kept::Kept::default(),
             image_samples: ORDINARY_JPX_SAMPLES,
             form_entries: None,
             reading_back: false,
@@ -3179,8 +3154,9 @@ impl<'a> Walk<'a> {
             drawn_outside: HashSet::new(),
             page_names_outside: HashSet::new(),
             still_shown: HashSet::new(),
-            missed_forms: HashMap::new(),
+            missed_forms: HashSet::new(),
             missed_images: HashMap::new(),
+            left: kept::Left::default(),
             cells_shown: HashMap::new(),
             cells_cleared: BTreeSet::new(),
             groups: Vec::new(),
@@ -3232,7 +3208,7 @@ impl<'a> Walk<'a> {
         }
         self.settle_page_shadings();
         let located = self.finish_located()?;
-        self.keep_what_is_drawn_unread();
+        self.settle_kept()?;
         Ok(Walked::Settled(Box::new(PageEdit {
             content: apply_edits(content, self.edits),
             removed: self.removed,
@@ -3261,6 +3237,8 @@ impl<'a> Walk<'a> {
                 still_shown: self.still_shown,
                 missed_forms: self.missed_forms,
                 missed_images: self.missed_images,
+                drawn_unread: self.seen.drawn_unread,
+                left: self.left,
                 masks: self.added_masks,
             },
         })))
@@ -3268,18 +3246,26 @@ impl<'a> Walk<'a> {
 
     /// Counts one reading of `content` against [`MAX_WALKED`], or refuses the page past it.
     fn charge(&mut self, content: &[u8]) -> Result<(), String> {
-        let charge = u64::try_from(content.len())
-            .unwrap_or(u64::MAX)
-            .saturating_add(ENTRY_CHARGE);
-        self.walked = self.walked.saturating_add(charge);
+        self.charge_work(entry_work(content))
+    }
+
+    /// Counts `work`, in bytes of content, against [`MAX_WALKED`], or refuses the page past it.
+    fn charge_work(&mut self, work: u64) -> Result<(), String> {
+        self.walked = self.walked.saturating_add(work);
         if self.walked > MAX_WALKED {
             return Err(format!(
-                "§8.10.1: the page's content, its forms entered at every placement, asks this \
-                 removal to walk more than {MAX_WALKED} bytes (redact/walked-content); the page \
-                 is refused rather than walked for ever"
+                "§8.10.1: the page's content, its forms entered and its images cut at every \
+                 placement and its glyphs measured at every line width, asks this removal for more \
+                 than {MAX_WALKED} bytes' worth of reading (redact/walked-content); the page is \
+                 refused rather than walked for ever"
             ));
         }
         Ok(())
+    }
+
+    /// Counts `samples` read or tested against [`MAX_WALKED`], [`SAMPLES_A_BYTE`] to the byte.
+    fn charge_samples(&mut self, samples: u64) -> Result<(), String> {
+        self.charge_work(samples.div_ceil(SAMPLES_A_BYTE))
     }
 
     /// Walks one content stream — the page's, or a form's under [`Walk::run_form`] — leaving its
@@ -3488,6 +3474,26 @@ impl<'a> Walk<'a> {
         }
         Ok(())
     }
+}
+
+/// What one reading of `content` costs of [`MAX_WALKED`].
+fn entry_work(content: &[u8]) -> u64 {
+    u64::try_from(content.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(ENTRY_CHARGE)
+}
+
+/// How many tests of a sample against a region [`cleared_cells`] makes for `clear`.
+fn clearing_work(clear: &ImageClear) -> u64 {
+    let Some(inverse) = clear.ctm.invert() else {
+        return 0;
+    };
+    let (columns, rows) = candidate_block(inverse, clear.layout, &clear.regions);
+    let extent = |(from, to): (usize, usize)| to.saturating_sub(from);
+    let tests = extent(columns)
+        .saturating_mul(extent(rows))
+        .saturating_mul(clear.regions.len());
+    u64::try_from(tests).unwrap_or(u64::MAX)
 }
 
 /// The operands an operator is given: the last of those before it, as many as Annex A gives it.
@@ -6908,11 +6914,11 @@ mod font_reading_tests {
     /// How many times one walk of page 1, under a region over the shown string, read a font's
     /// codes.
     fn readings(document: &Document) -> usize {
-        walked(document, |walk| walk.font_readings)
+        walked(document, |walk| walk.font_readings).expect("the page is walked")
     }
 
     /// What `asked` answers of a walk of page 1, once it is over.
-    fn walked(document: &Document, asked: impl Fn(&Walk<'_>) -> usize) -> usize {
+    fn walked(document: &Document, asked: impl Fn(&Walk<'_>) -> usize) -> Result<usize, String> {
         let pages = Pages::new(document);
         let page = pages.get(0).expect("the fixture has a page");
         let content = page.content(document);
@@ -6920,9 +6926,117 @@ mod font_reading_tests {
         let interpretation = interpret_allowed(document, &draw, None);
         let region = map_box(base_transform(&page), [60.0, 690.0, 100.0, 720.0]);
         let counts = HashMap::new();
-        let mut walk = Walk::new(document, &page, &interpretation, vec![region], &counts);
-        walk.run_stream(&content).expect("the page is walked");
-        asked(&walk)
+        let mut walk = Walk::new(
+            document,
+            &page,
+            &interpretation,
+            vec![region].into(),
+            &counts,
+        );
+        walk.run_stream(&content)?;
+        Ok(asked(&walk))
+    }
+
+    /// A page of `content` whose resources are `resources`, over the objects `more` from 5 on.
+    fn drawn(content: &str, resources: &str, more: &[String]) -> Document {
+        let mut objects = vec![
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R \
+                 /Resources << {resources} >> >>"
+            ),
+            format!(
+                "<< /Length {} >>\nstream\n{content}\nendstream",
+                content.len()
+            ),
+        ];
+        objects.extend(more.iter().cloned());
+        assembled(&objects)
+    }
+
+    /// A Type 3 font whose one glyph `a` is `glyph`, and that states `/FontBBox` as all zero.
+    fn type_3(glyph: &str) -> [String; 2] {
+        [
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] /FontMatrix [0.001 0 0 0.001 0 0] \
+             /FirstChar 97 /LastChar 97 /Widths [1000] /CharProcs << /a 6 0 R >> \
+             /Encoding << /Differences [97 /a] >> >>"
+                .to_owned(),
+            format!("<< /Length {} >>\nstream\n{glyph}\nendstream", glyph.len()),
+        ]
+    }
+
+    /// `a` shown at each of `widths` line widths.
+    fn at_widths(widths: usize) -> String {
+        let mut content = String::from("BT /F1 .01 Tf 72 700 Td\n");
+        for width in 0..widths {
+            content.push_str(&format!("{width} w (a) Tj\n"));
+        }
+        content.push_str("ET");
+        content
+    }
+
+    /// Table 111's `d1` states the box, which no line width changes, so it is read once.
+    #[test]
+    fn a_glyph_that_states_its_box_is_read_once_at_every_width() {
+        let document = drawn(
+            &at_widths(9),
+            "/Font << /F1 5 0 R >>",
+            &type_3("1000 0 0 0 500 500 d1 0 0 500 500 re f"),
+        );
+        let runs = walked(&document, |walk| match &walk.codes {
+            Some(super::Codes::Type3(marks)) => marks.known.lock().expect("no panic").readings,
+            _ => 0,
+        });
+        assert_eq!(runs, Ok(1));
+    }
+
+    /// A long description measured at every width is work the walk's bound holds (ADR 10539).
+    #[test]
+    fn a_long_glyph_measured_at_many_widths_is_refused() {
+        let glyph = format!("1000 0 d0 {} 0 0 500 500 re f", " ".repeat(1 << 20));
+        let document = drawn(&at_widths(300), "/Font << /F1 5 0 R >>", &type_3(&glyph));
+        let refused = walked(&document, |_| 0).expect_err("past the bound");
+        assert!(refused.contains("redact/walked-content"), "{refused}");
+    }
+
+    /// A grey picture of `side` samples a side.
+    fn picture(side: usize) -> String {
+        let samples = side.saturating_mul(side);
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width {side} /Height {side} /BitsPerComponent 8 \
+             /ColorSpace /DeviceGray /Length {samples} >>\nstream\n{}\nendstream",
+            "P".repeat(samples)
+        )
+    }
+
+    /// Two hundred placements drawn alike are one cut, whatever stands between them (ADR 10539).
+    #[test]
+    fn an_image_drawn_alike_many_times_is_cut_once() {
+        let content = "q 90 0 0 90 50 680 cm /Im Do Q\n".repeat(200);
+        let document = drawn(&content, "/XObject << /Im 5 0 R >>", &[picture(8)]);
+        assert_eq!(walked(&document, |walk| walk.clears.len()), Ok(1));
+    }
+
+    /// At different places the image is still read once, and each cut is charged: past the bound
+    /// the page is refused before a sample is hashed.
+    #[test]
+    fn an_image_cut_in_many_places_is_read_once_and_refused_past_the_bound() {
+        let places = |count: usize| {
+            let mut content = String::new();
+            for at in 0..count {
+                content.push_str(&format!("q 40 0 0 30 60 690.{at:04} cm /Im Do Q\n"));
+            }
+            content
+        };
+        let resources = "/XObject << /Im 5 0 R >>";
+        let few = drawn(&places(50), resources, &[picture(8)]);
+        assert_eq!(walked(&few, |walk| walk.image_readings), Ok(1));
+        assert_eq!(walked(&few, |walk| walk.clears.len()), Ok(50));
+        // Each place tests nearly 2^20 samples, 65 536 bytes' worth of the bound, which holds 4 096.
+        let many = drawn(&places(9_000), resources, &[picture(1_024)]);
+        let refused = walked(&many, |_| 0).expect_err("past the bound");
+        assert!(refused.contains("redact/walked-content"), "{refused}");
     }
 
     /// A glyph whose box its font withdraws is run to be measured, once however often it is shown
@@ -6952,7 +7066,7 @@ mod font_reading_tests {
             Some(super::Codes::Type3(marks)) => marks.known.lock().expect("no panic").readings,
             _ => 0,
         });
-        assert_eq!(runs, 2);
+        assert_eq!(runs, Ok(2));
     }
 
     #[test]

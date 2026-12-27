@@ -332,9 +332,10 @@ fn located(page: &AppliedPage) -> impl Iterator<Item = ObjectId> + '_ {
         })
 }
 
-/// The shadings and patterns `page` destroyed located data of in a copy, whose originals no page
-/// replaced in their own place: each keeps what lies under the region, and is named for the
-/// warning that says so (ADR 9956).
+/// The shadings and patterns `page` destroyed located data of in a copy whose data may stay, each
+/// named for the warning that says so (ADR 9956), with whether its original was replaced: `false`
+/// where the producer's object is written as it was, and `true` where only copies are, which lost
+/// different data at different placements ([`super::placements`]).
 ///
 /// An original this page restates with its own resources goes with them, and is not one.
 pub(super) fn kept(
@@ -342,36 +343,39 @@ pub(super) fn kept(
     applied: &[AppliedPage],
     page: &AppliedPage,
     counts: &HashMap<u32, usize>,
-) -> Vec<String> {
-    let mut named: Vec<String> = page
+) -> Vec<(String, bool)> {
+    let mut named: Vec<(String, bool)> = page
         .names
         .located
         .iter()
         .filter(|(_, built)| matches!(built, Built::New(_)))
-        .filter_map(|(key, _)| match key.entry() {
-            Key::Object(id) => {
-                let replaced = applied
-                    .iter()
-                    .any(|page| page.located_in_place.contains(id));
-                (!replaced).then(|| format!("the shading or pattern object {}", id.number))
-            }
-            Key::Direct { name, .. } => {
-                let is_kept = page.names.still_shown.contains(key.entry())
-                    || direct_entry(document, page, key.entry(), counts).is_some_and(|found| {
-                        !applied.iter().any(|page| {
-                            page.direct_in_place.iter().any(|replaced| {
-                                replaced.holder == found.holder && replaced.path == found.path
-                            })
-                        })
-                    });
-                is_kept.then(|| {
-                    format!(
-                        "the shading or pattern named /{}",
-                        String::from_utf8_lossy(name)
+        .filter_map(|(key, _)| {
+            let (named, is_kept) = match key.entry() {
+                Key::Object(id) => {
+                    let replaced = applied
+                        .iter()
+                        .any(|page| page.located_in_place.contains(id));
+                    (
+                        format!("the shading or pattern object {}", id.number),
+                        !replaced,
                     )
-                })
-            }
-            Key::Group(_) | Key::Copy(..) => None,
+                }
+                Key::Direct { name, .. } => {
+                    let is_kept = page.names.still_shown.contains(key.entry())
+                        || direct_entry(document, page, key.entry(), counts).is_some_and(|found| {
+                            !applied.iter().any(|page| {
+                                page.direct_in_place.iter().any(|replaced| {
+                                    replaced.holder == found.holder && replaced.path == found.path
+                                })
+                            })
+                        });
+                    let name = String::from_utf8_lossy(name);
+                    (format!("the shading or pattern named /{name}"), is_kept)
+                }
+                Key::Group(_) | Key::Copy(..) => return None,
+            };
+            let is_one_of_several = matches!(key, Key::Copy(..));
+            (is_kept || is_one_of_several).then_some((named, !is_kept))
         })
         .collect();
     named.sort_unstable();

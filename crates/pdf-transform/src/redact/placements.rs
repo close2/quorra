@@ -19,6 +19,8 @@
 //! painted clear of every region, or repeated, and a Type 3 glyph's description, are streams this
 //! removal does not rewrite, so an object they draw is kept as the producer wrote it for them. A
 //! description that names it by the page's resources rather than its font's own is not read for it.
+//! Whether the reader sees what is kept so, and what the report says where that is not certain, is
+//! [`super::kept`]'s.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -74,9 +76,10 @@ pub(super) struct Seen {
 
 /// One placement of an image.
 pub(super) struct ImagePlacement {
-    id: ObjectId,
+    /// The image object drawn.
+    pub(super) id: ObjectId,
     /// Its clears and its masks', or `None` where the region missed it.
-    clears: Option<Range<usize>>,
+    pub(super) clears: Option<Range<usize>>,
     /// Whether a tiling pattern's cell draws it, whose stream can name no copy.
     in_cell: bool,
 }
@@ -170,11 +173,12 @@ impl Walk<'_> {
         })
     }
 
-    /// Counts the images some stream no walk enters draws among the ones the page still shows, not
-    /// certain to show all of them.
+    /// Counts the images and forms some stream no walk enters draws among the ones the page still
+    /// shows, not certain to show all of them.
     pub(super) fn keep_what_is_drawn_unread(&mut self) {
         for id in &self.seen.drawn_unread {
             self.missed_images.entry(*id).or_insert(false);
+            self.missed_forms.insert(*id);
         }
     }
 
@@ -187,6 +191,8 @@ impl Walk<'_> {
         }
         let mut out = HashMap::new();
         let mut copies = 0usize;
+        // Placements drawn alike have one clear, whose samples are counted off once.
+        let mut known: HashMap<usize, u64> = HashMap::new();
         for (id, placements) in by_image {
             let unread = self.seen.drawn_unread.contains(&id);
             let cut = placements
@@ -198,8 +204,9 @@ impl Walk<'_> {
             let asked: Vec<Option<u64>> = placements
                 .iter()
                 .map(|placement| {
-                    let clears = placement.clears.clone()?;
-                    self.clears.get(clears).map(taken)
+                    let range = placement.clears.clone()?;
+                    let clears = self.clears.get(range.clone())?;
+                    Some(*known.entry(range.start).or_insert_with(|| taken(clears)))
                 })
                 .collect();
             let missed = unread || asked.contains(&None);

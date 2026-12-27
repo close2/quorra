@@ -1229,18 +1229,19 @@ fn an_image_a_second_path_shows_through_the_pattern_is_not_cleared_there() {
     }
 }
 
-/// A form the region misses at one placement keeps its object, and where that placement does not
-/// show all of it the reader is told what is left in the file (§12.5.6.23, ADR 3964).
+/// A form the region misses at one placement keeps its object, and the reader is told what is left
+/// in the file wherever that placement stands: what a form shows of its own marks is not known from
+/// where it is drawn (§12.5.6.23, ADR 10538).
 #[test]
-fn a_form_kept_for_a_placement_that_hides_part_of_it_is_named() {
+fn a_form_kept_for_another_placement_is_named_wherever_that_is() {
     let form = stream(
         "/Type /XObject /Subtype /Form /BBox [0 0 50 50] /Resources << >>",
         "10 10 20 20 re f",
     );
-    for (second, is_named) in [
-        ("1 0 0 1 100 100 cm /X Do", false),
-        ("1 0 0 1 180 180 cm /X Do", true),
-        ("100 100 5 5 re W n 1 0 0 1 100 100 cm /X Do", true),
+    for second in [
+        "1 0 0 1 100 100 cm /X Do",
+        "1 0 0 1 180 180 cm /X Do",
+        "100 100 5 5 re W n 1 0 0 1 100 100 cm /X Do",
     ] {
         let source = page(
             &format!("q /X Do Q q {second} Q"),
@@ -1253,7 +1254,7 @@ fn a_form_kept_for_a_placement_that_hides_part_of_it_is_named() {
             .warnings
             .iter()
             .any(|warning| warning.detail.contains("the form object 6 was cleared"));
-        assert_eq!(named, is_named, "{second}: {:?}", report.warnings);
+        assert!(named, "{second}: {:?}", report.warnings);
     }
 }
 
@@ -1929,7 +1930,8 @@ fn an_original_kept_for_a_placement_on_a_layer_is_named() {
         (format!("{near} /OC /L BDC /Y Do EMC"), form("", far), true),
         (format!("{near} /Y Do"), form("/OC 6 0 R", far), true),
         (format!("{near} /Y Do"), form("", far), false),
-        (format!("/X Do {small}"), form("", far), false),
+        // A form's own marks are not asked about, so one kept is always named (ADR 10538).
+        (format!("/X Do {small}"), form("", far), true),
         (format!("/X Do /OC /L BDC {small} EMC"), form("", far), true),
         ("/X Do /Y Do".to_owned(), form("/OC 6 0 R", small), true),
     ] {

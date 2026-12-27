@@ -10,14 +10,31 @@
 use pdf_model::colour::ColourSpace;
 use pdf_model::image::ImageError;
 use pdf_syntax::object::{Dictionary, Object, ObjectId, Stream};
+use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::forms::Slot;
 use super::painting::named_operator;
+use super::placements::bits;
 use super::{
     Decoded, ImageClear, ImageLayout, OwnRaster, Role, Source, StatedMask, StatedMasks, Walk,
-    decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride, widened_decode,
+    clearing_work, decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride,
+    widened_decode,
 };
+
+/// One image read to be cleared, and the placements it was cleared under.
+pub(super) struct Read {
+    id: ObjectId,
+    /// Whether the page owns it, which decides whether its clears are a copy's.
+    is_owned: bool,
+    /// What the resources it was read in hold under `/ColorSpace`, which its own names resolve in.
+    spaces: Object,
+    /// Its clear and its masks', under the transform it was read at.
+    clears: Vec<ImageClear>,
+    /// The clears among the walk's of each placement, by [`bits`].
+    placed: HashMap<[u32; 6], Range<usize>>,
+}
 
 impl Walk<'_> {
     /// Clears an image `XObject` that meets the region at this placement, the `Do` at `at` drawing a
@@ -28,13 +45,21 @@ impl Walk<'_> {
         (entry, object): (&Object, &Object),
         at: (usize, usize),
     ) -> Result<(), String> {
-        let mut clears = self.plan_image_clear(name, entry, object)?;
-        let from = self.clears.len();
-        let to = from.saturating_add(clears.len());
+        self.images_cut = self.images_cut.saturating_add(1);
+        let (range, clears) = self.clears_here(name, entry, object)?;
         let Some(id) = entry.as_reference() else {
             return Ok(());
         };
-        if let Slot::Copy(copy) = self.image_placed(id, Some(from..to)) {
+        let slot = self.image_placed(id, Some(range));
+        if let Some(dict) = object.as_dict() {
+            let copy = match slot {
+                Slot::Copy(copy) => Some(copy),
+                Slot::Original => None,
+            };
+            self.picture_painted((id, copy), dict, true);
+        }
+        let mut clears = clears.unwrap_or_default();
+        if let Slot::Copy(copy) = slot {
             for clear in &mut clears {
                 clear.private = true;
                 match clear.role {
@@ -70,15 +95,80 @@ impl Walk<'_> {
             return;
         };
         self.image_placed(id, None);
+        self.picture_painted((id, None), dict, false);
         let masks = ["SMask", "Mask"].map(|key| dict.get(key).and_then(Object::as_reference));
-        // A mask hides samples, and what decides whether an `/OC` group is shown is the reader's.
-        let is_plain = ["SMask", "Mask", "SMaskInData", "OC"]
-            .iter()
-            .all(|key| dict.get(key).is_none());
-        let is_shown_whole = is_plain && self.is_shown_whole(Some([0.0, 0.0, 1.0, 1.0]), self.ctm);
         for id in masks.into_iter().flatten().chain([id]) {
-            *self.missed_images.entry(id).or_insert(false) |= is_shown_whole;
+            self.missed_images.entry(id).or_insert(false);
         }
+    }
+
+    /// The clears of the image `entry` at this placement: their place among the walk's, and the
+    /// clears themselves where they are not there yet.
+    ///
+    /// A placement drawn like an earlier one shares its clears, and an image is read once and its
+    /// clears placed again at each other transform, so what is read and cut is what the page draws
+    /// differently. Both are charged to the walk's bound (ADR 10539).
+    fn clears_here(
+        &mut self,
+        name: &[u8],
+        entry: &Object,
+        object: &Object,
+    ) -> Result<(Range<usize>, Option<Vec<ImageClear>>), String> {
+        let from = self.clears.len();
+        let Some(id) = entry.as_reference() else {
+            // Refused there, by name.
+            let clears = self.plan_image_clear(name, entry, object)?;
+            return Ok((from..from, Some(clears)));
+        };
+        let is_owned = self.owns(id, "XObject");
+        let spaces = self.document.get_key(&self.resources, "ColorSpace");
+        let place = bits(self.ctm);
+        let known = self
+            .images_read
+            .iter()
+            .position(|read| (read.id, read.is_owned) == (id, is_owned) && read.spaces == spaces);
+        let read = known.and_then(|at| self.images_read.get(at));
+        if let Some(range) = read.and_then(|read| read.placed.get(&place)) {
+            return Ok((range.clone(), None));
+        }
+        // An image that holds a sample no codestream can state is asked about at each placement
+        // ([`Self::no_unwritable_zero_kept`]).
+        let again = read.filter(|read| {
+            read.clears
+                .iter()
+                .all(|clear| clear.source.cleared_floor() == (None, None))
+        });
+        let mut clears = if let Some(read) = again {
+            read.clears.clone()
+        } else {
+            self.image_readings = self.image_readings.saturating_add(1);
+            let clears = self.plan_image_clear(name, entry, object)?;
+            let samples = clears.iter().fold(0u64, |samples, clear| {
+                let bytes = row_stride(clear.layout)
+                    .and_then(|stride| stride.checked_mul(clear.layout.height))
+                    .and_then(|bytes| u64::try_from(bytes).ok());
+                samples.saturating_add(bytes.unwrap_or(u64::MAX))
+            });
+            self.charge_samples(samples)?;
+            clears
+        };
+        for clear in &mut clears {
+            clear.ctm = self.ctm;
+            self.charge_samples(clearing_work(clear))?;
+        }
+        let range = from..from.saturating_add(clears.len());
+        if let Some(read) = known.and_then(|at| self.images_read.get_mut(at)) {
+            read.placed.insert(place, range.clone());
+        } else {
+            self.images_read.push(Read {
+                id,
+                is_owned,
+                spaces,
+                clears: clears.clone(),
+                placed: HashMap::from([(place, range.clone())]),
+            });
+        }
+        Ok((range, Some(clears)))
     }
 
     /// Plans clearing an image `XObject` that meets the region (§12.5.6.23), or refuses by name.
@@ -320,7 +410,7 @@ impl Walk<'_> {
         Ok(ImageClear {
             image_id,
             ctm: self.ctm,
-            regions: self.regions.clone(),
+            regions: Arc::clone(&self.regions),
             layout,
             private: !self.owns(image_id, "XObject"),
             role,
@@ -435,7 +525,7 @@ impl Walk<'_> {
         Ok(ImageClear {
             image_id,
             ctm: self.ctm,
-            regions: self.regions.clone(),
+            regions: Arc::clone(&self.regions),
             layout,
             private: !self.owns(image_id, "XObject"),
             role,
@@ -744,7 +834,7 @@ impl Walk<'_> {
         Ok(ImageClear {
             image_id,
             ctm: self.ctm,
-            regions: self.regions.clone(),
+            regions: Arc::clone(&self.regions),
             layout,
             private: !self.owns(image_id, "XObject"),
             role,

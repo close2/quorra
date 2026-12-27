@@ -69,7 +69,7 @@ fn upright(corners: &[Point], transform: Transform) -> Option<[f32; 4]> {
 }
 
 /// The box `bounds`, stated in a space `transform` maps to the display list's.
-fn placed(bounds: [f32; 4], transform: Transform) -> Option<[f32; 4]> {
+pub(super) fn placed(bounds: [f32; 4], transform: Transform) -> Option<[f32; 4]> {
     let [x0, y0, x1, y1] = bounds;
     let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| Point::new(x, y));
     upright(&corners, transform)
@@ -227,24 +227,9 @@ impl Walk<'_> {
         self.stream_graphics.certain_clip = self.graphics.certain_clip;
     }
 
-    /// Whether all of a form, `bounds` being its `/BBox` in the space `transform` maps to the display
-    /// list's, is certain to be shown where the state in force places it. Nothing in optional
-    /// content is: whether its group is on is the reader's to set (§8.11).
-    pub(super) fn is_shown_whole(&self, bounds: Option<[f32; 4]>, transform: Transform) -> bool {
-        if self.optional_forms > 0 || self.sequences.iter().any(|open| open.is_optional) {
-            return false;
-        }
-        let Some(area) = bounds.and_then(|bounds| placed(bounds, transform)) else {
-            return false;
-        };
-        self.on_the_page(vec![area], 1.0)
-            .iter()
-            .any(|seen| shows(*seen, area))
-    }
-
     /// Those of `areas` that are certain to be shown on the page: each narrowed to the clip and to
     /// the page's own box, and none where a soft mask or an alpha of 0 may hide them.
-    fn on_the_page(&self, areas: Vec<[f32; 4]>, alpha: f64) -> Vec<[f32; 4]> {
+    pub(super) fn on_the_page(&self, areas: Vec<[f32; 4]>, alpha: f64) -> Vec<[f32; 4]> {
         if self.graphics.soft_masked || alpha <= 0.0 {
             return Vec::new();
         }

@@ -460,10 +460,12 @@ impl Walk<'_> {
                 .get(start..start.saturating_add(len))
                 .unwrap_or_default();
             let marks = self.code_box(&quad, codes, code)?;
+            self.code_painted_over(marks);
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
             let placed = self.code_index;
             self.code_index = self.code_index.saturating_add(1);
             self.shown_in_font(meets, marks);
+            self.glyph_drawn(codes, code, meets);
             if meets {
                 removed_marks = Some(removed_marks.map_or(marks, |union| {
                     [
@@ -578,8 +580,10 @@ impl Walk<'_> {
                 .get(start..start.saturating_add(len))
                 .unwrap_or_default();
             let marks = self.code_box(&quad, codes, code)?;
+            self.code_painted_over(marks);
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
             self.shown_in_font(meets, marks);
+            self.glyph_drawn(codes, code, meets);
             met |= meets;
         }
         Ok(met)
@@ -594,7 +598,12 @@ impl Walk<'_> {
     /// space to text space by `/FontMatrix`, then §9.4.4's text rendering matrix — whose
     /// translation is the placed quadrilateral's first corner, glyph space's origin, because a
     /// Type 3 box's descent is zero — and whose linear part the walk tracks (ADR 1351).
-    fn code_box(&self, quad: &[f32; 8], codes: &Codes, code: &[u8]) -> Result<[f32; 4], String> {
+    fn code_box(
+        &mut self,
+        quad: &[f32; 8],
+        codes: &Codes,
+        code: &[u8],
+    ) -> Result<[f32; 4], String> {
         let placed = bbox_of_points(quad);
         let Codes::Type3(marks) = codes else {
             return Ok(placed);
@@ -603,9 +612,10 @@ impl Walk<'_> {
             return Ok(placed);
         };
         let stroke = (self.graphics.width, self.graphics.miter_limit);
-        let Some([llx, lly, urx, ury]) =
-            marks.glyph_box(self.document, self.page, (stroke, self.form_entries), byte)?
-        else {
+        let (answer, work) =
+            marks.glyph_box(self.document, self.page, (stroke, self.form_entries), byte)?;
+        self.charge_work(work)?;
+        let Some([llx, lly, urx, ury]) = answer else {
             return Ok(placed);
         };
         let text = Transform::new(
