@@ -392,6 +392,12 @@ pub static MAPPING: &[Mapped] = &[
     base("colour/white-point-not-unit"),
     base("colour/indexed-table-short"),
     base("colour/indexed-hival-past-255"),
+    // The same of a profile stream's /N, its alternate, an output intent's profile and a JPEG 2000
+    // image's own (ADRs 10477 and 10478).
+    base("colour/icc-components-unusable"),
+    base("colour/icc-alternate-mismatched"),
+    base("model/output-intent-profile-unusable"),
+    base("model/jpx-profile-unusable"),
 ];
 
 /// Section 6.2.11.4.1's row: every font a content stream renders embeds its program.
