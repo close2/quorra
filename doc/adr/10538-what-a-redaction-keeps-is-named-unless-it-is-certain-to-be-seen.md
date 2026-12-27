@@ -1,7 +1,7 @@
 # 10538 — What a redaction keeps is always named, once and in few words
 
 Status: accepted. Sessions 3399, 3406 and 3420. Review 3398's C01 to C06, review 3403's C01 to C04, C06 and C08, and review 3418's C05
-to C08. Extended by ADRs 10635 and 10636. Clauses: ISO 32000-2 §12.5.6.23,
+to C08. Session 3431, review 3428's C08 and C10. Extended by ADRs 10635, 10636, 10678 and 10679. Clauses: ISO 32000-2 §12.5.6.23,
 §7.8.2, §8.5.4, §8.7.3.1, §9.6.4, §12.5.5. Amends decision 3 of ADR 9964. Extends ADR 10450. Code: `redact/kept.rs`, `redact/undrawn.rs`.
 
 ## Context
@@ -17,7 +17,8 @@ draw the page.
 1. **Nothing is proved visible. An object that a region cut, and that stays in the file for another use, is named**, whole or with any of
    the marked samples, words or marks. There is silence only where what was marked is nowhere in the written file.
 2. **What stays is read from what is written**, and not from why: the producer's object is among the objects written, or two copies of it
-   differ, so that one holds what the other lost. This holds for a page's content stream, a form, a picture and its variants, a shading, a
+   differ, so that one holds what the other lost. A form that draws nothing, such as the empty look of a check box that is off, holds
+   nothing and is not named. This holds for a page's content stream, a form, a picture and its variants, a shading, a
    pattern, and the appearance of an annotation that the region took, with all it draws through (ADR 10635). Copies are compared by all
    they hold, the data of an inline picture byte for byte; only the numbers of a `TJ` array are passed over.
 3. **A tiling pattern's cell and a Type 3 glyph's description are named wherever a region covered their marks.** A removal changes

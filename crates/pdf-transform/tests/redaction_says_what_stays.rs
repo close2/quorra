@@ -96,14 +96,23 @@ fn redacted(bytes: &[u8]) -> (Report, Vec<u8>) {
     (report, out)
 }
 
-/// Whether the file holds `trace`, in its own bytes or in what any of its streams decodes to.
+/// Whether the file holds `trace`, in its own bytes, in what any of its streams decodes to, or in a
+/// string written in hexadecimal digits (§7.3.4.3).
 fn holds(file: &[u8], trace: &str) -> bool {
     let read = Document::open(file.to_vec()).expect("the output opens");
     let within = |data: &[u8]| {
         data.windows(trace.len())
             .any(|bytes| bytes == trace.as_bytes())
     };
+    let digits = trace.bytes().fold(String::new(), |mut digits, byte| {
+        let _ = write!(digits, "{byte:02X}");
+        digits
+    });
+    let is_spelled = file
+        .windows(digits.len())
+        .any(|bytes| bytes.eq_ignore_ascii_case(digits.as_bytes()));
     within(file)
+        || is_spelled
         || read.xref().object_numbers().into_iter().any(|number| {
             let object = read.get(ObjectId::new(number, 0));
             object
@@ -224,10 +233,6 @@ fn a_form_a_cell_or_a_glyph_holds_is_named() {
 /// marked samples are whole in the file under every row, seen by everybody in the first and by
 /// nobody in most of the others.
 #[test]
-#[expect(
-    clippy::too_many_lines,
-    reason = "a table: one row for each way of drawing, all asked the same question"
-)]
 fn a_picture_kept_for_another_placement_is_named() {
     let group = "/Group << /S /Transparency >>";
     let text = "BT /F1 60 Tf 120 120 Td (HIDE) Tj ET";
@@ -1475,8 +1480,8 @@ fn cleared(report: &Report) -> usize {
 
 /// **A sample goes where the region covers any of its area**, whether or not it covers its middle:
 /// §8.9.5.2 has a sample paint a cell of the unit square, and its value is what the covered part of
-/// the cell showed. A picture of one row 50 units high is asked about in its lower two fifths, and a
-/// picture the box of whose corners alone meets the region keeps every sample and is not counted.
+/// the cell showed. A picture the box of whose corners alone meets the region keeps every sample and
+/// is not counted.
 #[test]
 fn a_sample_covered_in_part_goes() {
     let row = stream(
@@ -1497,14 +1502,19 @@ fn a_sample_covered_in_part_goes() {
         } else {
             "LLLL"
         };
-        goes("its lower part", &of(lower, draws, "5 5 95 30"), trace);
+        goes("all of it", &of(lower, draws, "5 5 95 65"), trace);
         let (report, _) = redacted(&of(lower, draws, "5 5 95 30"));
         assert_eq!(cleared(&report), 1, "{draws}");
-        // The region ends on the line between two samples, and takes the first four.
-        let (_, file) = redacted(&of(lower, draws, "10 5 50 30"));
-        if draws != inline {
-            assert!(holds(&file, "RRRR") && !holds(&file, "LLLL"), "{draws}");
+        // The region ends on the line between two samples, and takes the first four; a second one
+        // ends less past the line than the rounding of a place on a page.
+        for region in ["10 5 50 65", "10 5 50.0005 65"] {
+            let (_, file) = redacted(&of(lower, draws, region));
+            if draws != inline {
+                assert!(holds(&file, "RRRR") && !holds(&file, "LLLL"), "{region}");
+            }
         }
+        // A picture of no height is all under a region that holds its line.
+        goes("no height", &of("80 0 0 0 10 20", draws, REGION), trace);
         // A square on its corner, the region in the box round it and clear of it.
         let source = of("50 50 -50 50 100 50", draws, "50 50 60 60");
         let (report, file) = redacted(&source);
@@ -1831,4 +1841,550 @@ fn the_function_of_a_cut_shading_is_named() {
         "LLLLRRRR",
         "the shading data object 6",
     );
+}
+
+/// Whether a warning of the report has every one of `words`.
+fn said(report: &Report, words: &[&str]) -> bool {
+    let mut warnings = report.warnings.iter();
+    warnings.any(|warning| words.iter().all(|word| warning.detail.contains(word)))
+}
+
+/// Whether a departure of the report has every one of `words`.
+fn departs(report: &Report, words: &[&str]) -> bool {
+    let mut departures = report.departures.iter();
+    departures.any(|departure| words.iter().all(|word| departure.detail.contains(word)))
+}
+
+/// A page whose region takes the word SECRET that it shows, then `more` of its content; its objects
+/// from number 7 are `objects`, and number 6 is its font.
+fn worded(more: &str, resources: &str, objects: &[&str]) -> Vec<u8> {
+    let objects: Vec<&str> = [FONT].into_iter().chain(objects.iter().copied()).collect();
+    page(
+        &format!("BT /F1 12 Tf 20 20 Td (SECRET) Tj ET {more}"),
+        &format!("/Font << /F1 6 0 R >> {resources}"),
+        REGION,
+        &objects,
+    )
+}
+
+/// **What a form stands in for goes with it, or is named** (§8.10.4, §14.11.7): the entry that leads to
+/// the other file is not written, whatever marks the form itself has, and the file is not either where
+/// nothing else names it.
+#[test]
+fn what_a_form_stands_in_for_goes_or_is_named() {
+    let inside = "<< /Type /Filespec /F (plan.pdf) /EF << /F 8 0 R >> >>";
+    let file = stream("/Type /EmbeddedFile", "ORIGINAL");
+    let reference = "/Ref << /F 7 0 R /Page 0 /ID [(a) (b)] >>";
+    let opi = "/OPI << /1.3 << /Type /OPI /Version 1.3 /F 7 0 R >> >>";
+    let of = |entries: &str, content: &str, file: &str, names: &str| {
+        let proxy = form(entries, content);
+        let outer = form("/Resources << /XObject << /X 6 0 R >> >>", "/X Do");
+        let more = stream("/Type /EmbeddedFile", "ORIGINAL");
+        let objects = [proxy.as_str(), names, more.as_str(), outer.as_str()];
+        page(file, "/XObject << /X 6 0 R /Y 9 0 R >>", REGION, &objects)
+    };
+    assert!(file.contains("ORIGINAL"));
+    for entries in [reference, opi] {
+        for (case, content, draws) in [
+            ("marks under the region", "20 20 40.125 9 re f", "/X Do"),
+            ("no marks", "", "/X Do"),
+            ("marks elsewhere", "150 150 9 9 re f", "/X Do"),
+            ("through another form", "", "/Y Do"),
+        ] {
+            let case = format!("{case}, {entries}");
+            let source = of(entries, content, draws, inside);
+            let (report, file) = redacted(&source);
+            for trace in ["ORIGINAL", "plan.pdf", "/Ref ", "/OPI "] {
+                assert!(!holds(&file, trace), "{case}: {trace} stays");
+            }
+            assert!(departs(&report, &["plan.pdf", "went with it"]), "{case}");
+            assert_eq!(lines(&report), Vec::<&str>::new(), "{case}");
+            // The same file, named as an attachment too.
+            let names = "/Names << /EmbeddedFiles << /Names [(a) 7 0 R] >> >>";
+            let (report, file) = redacted(&catalogued(source, names));
+            assert!(holds(&file, "ORIGINAL") && !holds(&file, "/Ref "), "{case}");
+            assert!(
+                said(&report, &["plan.pdf", "still written in 7 0 R"]),
+                "{case}"
+            );
+            // A file beside this one.
+            let beside = "<< /Type /Filespec /F (plan.pdf) >>";
+            let (report, file) = redacted(&of(entries, content, draws, beside));
+            assert!(!holds(&file, "plan.pdf"), "{case}");
+            assert!(said(&report, &["plan.pdf", "did not change"]), "{case}");
+        }
+        // Drawn where no region meets it too, it stays there.
+        let twice = "/X Do q 1 0 0 1 300 0 cm /X Do Q";
+        let source = of(entries, "", twice, inside);
+        stays(entries, &source, "ORIGINAL", "the form object 6");
+        // Clear of the region it is another thing's.
+        let clear = "q 1 0 0 1 100 0 cm /X Do Q";
+        let (report, file) = redacted(&of(entries, "", clear, inside));
+        assert!(holds(&file, "ORIGINAL"), "{entries}");
+        assert!(!said(&report, &["plan.pdf"]), "{entries}");
+    }
+}
+
+/// **The proxy of a picture is no other** (§14.11.7), nor is one in the look of an annotation the
+/// region took.
+#[test]
+fn a_picture_that_stands_in_for_another_file_says_so() {
+    let opi = "/OPI << /2.0 << /Type /OPI /Version 2.0 /F 7 0 R >> >>";
+    let beside = "<< /Type /Filespec /F (plan.tif) >>";
+    let resources = "/XObject << /Im 6 0 R >>";
+    let source = page(NEAR, resources, REGION, &[&picture(opi), beside]);
+    let (report, file) = redacted(&source);
+    assert!(!holds(&file, "plan.tif"));
+    assert!(
+        said(&report, &["plan.tif", "object 6"]),
+        "{:?}",
+        report.warnings
+    );
+    let look = form("/Ref << /F 7 0 R /Page 0 >>", "");
+    let stamp = "<< /Type /Annot /Subtype /Stamp /Rect [10 10 90 90] /AP << /N 6 0 R >> >>";
+    let source = page("", "", REGION, &[&look, beside, stamp]);
+    let (report, file) = redacted(&annotated(source, "8 0 R"));
+    assert!(!holds(&file, "plan.tif"));
+    assert!(
+        said(&report, &["plan.tif", "object 6"]),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// **A page that was made from another says so**: from a named page of the same file (§12.7.7), which
+/// no reader shows, and from the Web (§14.10).
+#[test]
+fn a_page_made_from_another_says_so() {
+    let source = |entries: &str, names: &str| {
+        let mut objects = objects_of(page(
+            NEAR,
+            "/XObject << /Im 6 0 R >>",
+            REGION,
+            &[&picture("")],
+        ));
+        objects[2] = objects[2].replace("/Type /Page ", &format!("/Type /Page {entries} "));
+        catalogued(assemble(&objects), names)
+    };
+    let templates = "/Names << /Templates << /Names [(form) 3 0 R] >> >>";
+    let (report, _) = redacted(&source("/TemplateInstantiated /form", templates));
+    assert!(
+        said(&report, &["named page \"form\""]),
+        "{:?}",
+        report.warnings
+    );
+    let captured = "/Names << /IDS << /Names [(0123456789abcdef) null] >> >>";
+    let (report, _) = redacted(&source("/ID (0123456789abcdef)", captured));
+    assert!(
+        said(&report, &["captured from the Web"]),
+        "{:?}",
+        report.warnings
+    );
+    let (report, _) = redacted(&source("", captured));
+    assert!(!said(&report, &["captured from the Web"]));
+}
+
+/// The value of the picture in `file` at the point `at` of the page, where the picture is placed
+/// by `matrix`: §8.9.5.2's sample that holds the point.
+fn sample_at(file: &[u8], matrix: [f64; 6], at: (f64, f64)) -> u8 {
+    let read = Document::open(file.to_vec()).expect("the output opens");
+    let numbers = read.xref().object_numbers();
+    let mut images = numbers.filter_map(|number| {
+        let object = read.get(ObjectId::new(number, 0));
+        let stream = object.as_stream()?.clone();
+        let subtype = read.get_key(&stream.dict, "Subtype");
+        (subtype.as_name()?.as_bytes() == b"Image").then_some(stream)
+    });
+    let image = images.next().expect("a picture");
+    let side = |key: &str| {
+        let side = read.integer_key(&image.dict, key).expect("a side");
+        usize::try_from(side).expect("a size")
+    };
+    let (width, height) = (side("Width"), side("Height"));
+    let samples = read.decoded_stream_data(&image).expect("samples");
+    assert_eq!(samples.len(), width * height);
+    let [a, b, c, d, left, foot] = matrix;
+    let at = (at.0 - left, at.1 - foot);
+    let determinant = a * d - b * c;
+    let across = (at.0 * d - at.1 * c) / determinant;
+    let up = (at.1 * a - at.0 * b) / determinant;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        reason = "a place in a small picture"
+    )]
+    let index = |part: f64, count: usize| ((part * count as f64) as usize).min(count - 1);
+    samples[index(1.0 - up, height) * width + index(across, width)]
+}
+
+/// **A large sample loses what the region covers and little more** (§12.5.6.23): the sample is written
+/// as many, and those clear of the region keep its value. A page's background may be one sample.
+#[test]
+fn a_large_sample_is_cut_and_not_lost() {
+    let one = stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        "K",
+    );
+    let resources = "/XObject << /Im 6 0 R >>";
+    let whole = [200.0, 0.0, 0.0, 200.0, 0.0, 0.0];
+    let content = "q 200 0 0 200 0 0 cm /Im Do Q";
+    let (report, file) = redacted(&page(content, resources, "10 10 20 20", &[&one]));
+    for (place, value) in [
+        ((150.0, 150.0), b'K'),
+        ((15.0, 150.0), b'K'),
+        ((15.0, 23.0), b'K'),
+        ((7.0, 15.0), b'K'),
+        ((10.1, 10.1), 0),
+        ((19.9, 19.9), 0),
+        ((15.0, 15.0), 0),
+    ] {
+        assert_eq!(sample_at(&file, whole, place), value, "{place:?}");
+    }
+    assert_eq!(cleared(&report), 1);
+    // Two placements that lose different parts of it.
+    let two = "q 90 0 0 90 0 0 cm /Im Do Q q 90 0 0 90 100 100 cm /Im Do Q";
+    let source = region_of(
+        page(two, resources, "0 0 9 9", &[&one]),
+        "10 10 20 10 10 20 20 20 150 150 160 150 150 160 160 160",
+    );
+    let (report, _) = redacted(&source);
+    assert_eq!(cleared(&report), 1, "one picture, cut in two copies");
+    // In the content itself: the first of its samples is the upper left one.
+    let inline = "q 200 0 0 200 0 0 cm BI /W 1 /H 1 /BPC 8 /CS /G ID K EI Q";
+    let (_, file) = redacted(&page(inline, "", "10 10 20 20", &[]));
+    let read = Document::open(file).expect("the output opens");
+    let pages = pdf_model::Pages::new(&read);
+    let page_read = pages.get(0).expect("a page");
+    let content = page_read.content(&read);
+    let start = content.windows(2).position(|two| two == b"BI").expect("BI") + 2;
+    let scan = pdf_model::inline_image::scan(&read, &content, start, &page_read.resources, true);
+    let image = scan.image.expect("an image");
+    let samples = read.image_stream(&image).expect("samples");
+    assert_eq!(samples.data.first(), Some(&b'K'));
+    assert!(samples.data.contains(&0) && samples.data.len() > 1);
+    // Turned by 45 degrees, the region over the lowest corner.
+    let turned = [50.0, 50.0, -50.0, 50.0, 100.0, 50.0];
+    let content = "q 50 50 -50 50 100 50 cm /Im Do Q";
+    let source = page(content, resources, "95 45 105 55", &[&picture("")]);
+    let (_, file) = redacted(&source);
+    for (place, value) in [
+        ((100.0, 51.0), 0),
+        ((104.0, 54.5), 0),
+        ((100.0, 62.0), b'L'),
+        ((100.0, 140.0), b'R'),
+        ((145.0, 100.0), b'R'),
+    ] {
+        assert_eq!(sample_at(&file, turned, place), value, "{place:?}");
+    }
+}
+
+/// A picture blended with its soft mask's `/Matte` and the mask have one size (§11.6.5.2, Table 143), so
+/// both are cut alike.
+#[test]
+fn a_picture_and_the_mask_it_is_blended_with_are_cut_alike() {
+    let one = |more: &str| {
+        let entries = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+                       /ColorSpace /DeviceGray";
+        stream(&format!("{entries} {more}"), "K")
+    };
+    let source = page(
+        "q 200 0 0 200 0 0 cm /Im Do Q",
+        "/XObject << /Im 6 0 R >>",
+        "10 10 20 20",
+        &[&one("/SMask 7 0 R"), &one("/Matte [0]")],
+    );
+    let (_, file) = redacted(&source);
+    let read = Document::open(file).expect("the output opens");
+    let numbers = read.xref().object_numbers();
+    let sizes: Vec<(i64, i64)> = numbers
+        .filter_map(|number| {
+            let object = read.get(ObjectId::new(number, 0));
+            let dict = &object.as_stream()?.dict;
+            Some((
+                read.integer_key(dict, "Width")?,
+                read.integer_key(dict, "Height")?,
+            ))
+        })
+        .collect();
+    assert_eq!(sizes, [(100, 100), (100, 100)]);
+}
+
+/// **Words that no operator shows go with those that were shown** (§7.2.4, §7.8.2, §14.6): in a
+/// comment, in a string before an operator that takes none and in a marked-content point's list, of the
+/// page or of a form that lost nothing itself.
+#[test]
+fn words_nothing_shows_go_too() {
+    for idle in [
+        "BT /F1 12 Tf 120 120 Td (SECRET) (x) Tj ET",
+        "BT /F1 12 Tf 120 120 Td [(SECRET)] [(x)] TJ ET",
+        "/Span << /ActualText (SECRET) >> DP",
+        "% SECRET\n",
+        "(SECRET) 0 g",
+        "(SECRET)",
+    ] {
+        let source = worded(idle, "", &[]);
+        let (report, file) = redacted(&source);
+        assert!(!holds(&file, "SECRET"), "{idle}");
+        assert!(
+            !said(&report, &["also stands in"]),
+            "{idle}: {:?}",
+            report.warnings
+        );
+        // A form the region does not meet is the producer's own, and is named.
+        let held = form("/Resources << /Font << /F1 6 0 R >> >>", idle);
+        let source = worded("/X Do", "/XObject << /X 7 0 R >>", &[&held]);
+        let (report, file) = redacted(&source);
+        assert!(holds(&file, "SECRET"), "{idle}");
+        assert!(
+            said(&report, &["also stands in", "object 7"]),
+            "{idle}: {:?}",
+            report.warnings
+        );
+        // One it does meet is written again.
+        let shown = form(
+            "/Resources << /Font << /F1 6 0 R >> >>",
+            &format!("BT /F1 12 Tf 20 20 Td (SECRET) Tj ET {idle}"),
+        );
+        let resources = "/XObject << /X 6 0 R >>";
+        let source = page(
+            "/X Do",
+            resources,
+            REGION,
+            &[&shown.replace("/F1 6 0", "/F1 7 0"), FONT],
+        );
+        assert!(!holds(&redacted(&source).1, "SECRET"), "{idle}, in a form");
+    }
+    // What a sequence that stays says of itself is named; its look is not changed.
+    let kept = "/Span << /ActualText (SECRET) >> BDC 120 120 9 9 re f EMC";
+    let (report, file) = redacted(&worded(kept, "", &[]));
+    assert!(holds(&file, "SECRET"));
+    assert!(
+        said(&report, &["also stands in", "page 1"]),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// The array of a `TJ` is the last before it (§7.8.2), so the region takes what that one shows.
+#[test]
+fn the_last_array_is_the_one_shown() {
+    let content = "BT /F1 12 Tf 20 20 Td [(x)] [(SECRET)] TJ 120 120 Td (Kept) Tj ET";
+    let source = page(content, "/Font << /F1 6 0 R >>", REGION, &[FONT]);
+    let (_, file) = redacted(&source);
+    assert!(!holds(&file, "SECRET") && holds(&file, "(Kept)"));
+}
+
+/// **What an annotation the region took holds is named where something else keeps it**, whatever the
+/// kind of the annotation and wherever it is written: 3D artwork of two annotations (§13.6), a file of
+/// one written in `/Annots` itself (§12.5.6.15), a rendition of an additional action (§12.6.3).
+#[test]
+fn what_a_taken_annotation_holds_is_named() {
+    let artwork = stream("/Type /3D /Subtype /U3D", "ARTWORK");
+    let three = |rect: &str| format!("<< /Type /Annot /Subtype /3D /Rect [{rect}] /3DD 6 0 R >>");
+    let source = page(
+        "",
+        "",
+        REGION,
+        &[&artwork, &three("10 10 90 90"), &three("110 110 190 190")],
+    );
+    let (report, file) = redacted(&annotated(source, "7 0 R 8 0 R"));
+    assert!(holds(&file, "ARTWORK"));
+    assert!(
+        said(&report, &["7 0 R", "/3DD", "6 0 R"]),
+        "{:?}",
+        report.warnings
+    );
+
+    let file_of = "<< /Type /Filespec /F (a.txt) /EF << /F 7 0 R >> >>";
+    let data = stream("/Type /EmbeddedFile", "ATTACHED");
+    let direct = "<< /Type /Annot /Subtype /FileAttachment /Rect [10 10 90 90] /FS 6 0 R >>";
+    let names = "/Names << /EmbeddedFiles << /Names [(a) 6 0 R] >> >>";
+    let source = annotated(page("", "", REGION, &[file_of, &data]), direct);
+    goes("a file of its own", &source, "ATTACHED");
+    let (report, file) = redacted(&catalogued(source, names));
+    assert!(holds(&file, "ATTACHED"));
+    assert!(
+        said(&report, &["page 1", "/FS", "6 0 R"]),
+        "{:?}",
+        report.warnings
+    );
+
+    let screen = "<< /Type /Annot /Subtype /Screen /Rect [10 10 90 90] \
+                  /AA << /PO << /S /Rendition /OP 0 /R 7 0 R >> >> >>";
+    let rendition = "<< /Type /Rendition /S /MR /C << /S /MCD /D 8 0 R >> >>";
+    let clip = stream("/Subtype /Clip", "CLIP");
+    let source = annotated(page("", "", REGION, &[screen, rendition, &clip]), "6 0 R");
+    let (report, _) = redacted(&catalogued(source, "/Held 7 0 R"));
+    assert!(
+        said(&report, &["6 0 R", "/AA", "7 0 R"]),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// A field whose widget is written in `/Annots` itself loses its value with it (Table 226).
+#[test]
+fn the_value_of_a_direct_widget_goes() {
+    let field = "<< /FT /Tx /T (name) /V (SECRET) /Kids [] >>";
+    let widget = "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 90] /Parent 6 0 R >>";
+    let source = annotated(page("", "", REGION, &[field]), widget);
+    goes(
+        "a direct widget",
+        &catalogued(source, "/AcroForm << /Fields [6 0 R] >>"),
+        "SECRET",
+    );
+}
+
+/// **An attachment that cannot be searched is named** (§7.11.4), and a text without the word is not.
+#[test]
+fn an_attachment_nothing_can_be_read_in_is_named() {
+    let of = |name: &str, entries: &str, data: &str| {
+        let specification = format!("<< /Type /Filespec /F ({name}) /EF << /F 8 0 R >> >>");
+        let source = worded("", "", &[&specification, &stream(entries, data)]);
+        catalogued(
+            source,
+            "/Names << /EmbeddedFiles << /Names [(a) 7 0 R] >> >>",
+        )
+    };
+    for (name, entries, data) in [
+        (
+            "source.docx",
+            "/Type /EmbeddedFile",
+            "PK\u{3}\u{4}\u{0}\u{1}",
+        ),
+        ("other.pdf", "", "%PDF-1.7 and more"),
+        ("broken.txt", "/Filter /Nope", "text"),
+    ] {
+        let (report, _) = redacted(&of(name, entries, data));
+        assert!(
+            said(&report, &[name, "could not be searched"]),
+            "{:?}",
+            report.warnings
+        );
+    }
+    for (data, stands) in [("nothing of note\n", false), ("the SECRET itself", true)] {
+        let (report, _) = redacted(&of("a.txt", "/Type /EmbeddedFile", data));
+        assert!(!said(&report, &["could not be searched"]), "{data}");
+        assert_eq!(said(&report, &["also stands in"]), stands, "{data}");
+    }
+    let script = "/OpenAction << /S /JavaScript /JS 7 0 R >>";
+    let source = worded("", "", &[&stream("/Filter /Nope", "x")]);
+    let (report, _) = redacted(&catalogued(source, script));
+    assert!(
+        said(&report, &["object 7", "could not be searched"]),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// **The data of points under the region go** (§12.10.5): of the viewports it meets, and of the forms
+/// it cuts. A viewport clear of it keeps its own.
+#[test]
+fn the_data_of_points_go() {
+    let data = "/PtData << /Type /PtData /Subtype /Cloud /Names [/LAT /LON /ALT] \
+                /XPTS [[1 2 40.125]] >>";
+    let viewport = |area: &str| format!("/VP [<< /Type /Viewport /BBox [{area}] {data} >>]");
+    let with = |entries: &str| {
+        let mut objects = objects_of(page(
+            NEAR,
+            "/XObject << /Im 6 0 R >>",
+            REGION,
+            &[&picture("")],
+        ));
+        objects[2] = objects[2].replace("/Type /Page ", &format!("/Type /Page {entries} "));
+        assemble(&objects)
+    };
+    let near = with(&viewport("0 0 100 100"));
+    goes("a viewport", &near, "40.125");
+    assert!(departs(&redacted(&near).0, &["/PtData"]));
+    assert!(holds(
+        &redacted(&with(&viewport("100 100 200 200"))).1,
+        "40.125"
+    ));
+    let cut = form(data, "20 20 9 9 re f");
+    goes(
+        "a form",
+        &page("/X Do", "/XObject << /X 6 0 R >>", REGION, &[&cut]),
+        "40.125",
+    );
+}
+
+/// **A destination is named by words** (§12.3.2.4), as a key of the catalog's `/Dests` and as the name a
+/// link goes to.
+#[test]
+fn the_name_of_a_destination_is_read() {
+    let named = catalogued(worded("", "", &[]), "/Dests << /SECRET [3 0 R /Fit] >>");
+    let (report, _) = redacted(&named);
+    assert!(
+        said(&report, &["also stands in", "/Dests"]),
+        "{:?}",
+        report.warnings
+    );
+    let link = "<< /Type /Annot /Subtype /Link /Rect [110 110 190 190] /Dest /SECRET >>";
+    let (report, _) = redacted(&annotated(worded("", "", &[link]), "7 0 R"));
+    assert!(
+        said(&report, &["also stands in", "object 7"]),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// **A look that draws nothing holds nothing**: two check boxes share one empty form as their off state,
+/// and the first goes.
+#[test]
+fn an_empty_look_is_not_named() {
+    let button = |rect: &str, on: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Rect [{rect}] /AS /Yes \
+             /AP << /N << /Yes {on} 0 R /Off 9 0 R >> >> >>"
+        )
+    };
+    for empty in ["", "q Q"] {
+        let source = page(
+            "",
+            "",
+            REGION,
+            &[
+                &button("10 10 90 90", "8"),
+                &button("110 110 190 190", "10"),
+                &form("", "20 20 40.125 9 re f"),
+                &form("", empty),
+                &form("", "9 9 9 9 re f"),
+            ],
+        );
+        goes(empty, &annotated(source, "6 0 R 7 0 R"), "40.125");
+    }
+}
+
+/// **Places that say nothing give no line**: pictures that show something of their own, a table of
+/// touching cells, and strips the last of which is smaller.
+#[test]
+fn places_that_say_nothing_are_not_named() {
+    let bar = stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        "K",
+    );
+    let four = [(10, 10), (52, 10), (10, 55), (54, 58)];
+    let pictures = four.map(|(x, y)| format!("q 30 0 0 30 {x} {y} cm /Im Do Q"));
+    let cells = (0..6).map(|at| {
+        let (x, y) = ([10, 40][at % 2], [10, 25, 60][at / 2]);
+        let (width, height) = ([30, 50][at % 2], [15, 35, 20][at / 2]);
+        format!("q {x} {y} {width} {height} re W n 0 0 200 200 re f Q")
+    });
+    let strips = (0..8).map(|at| {
+        let height = if at == 7 { 4 } else { 10 };
+        format!("q 80 0 0 {height} 10 {} cm /Bar Do Q", 10 + 10 * at)
+    });
+    for content in [
+        pictures.join(" "),
+        cells.collect::<Vec<_>>().join(" "),
+        strips.collect::<Vec<_>>().join(" "),
+    ] {
+        let resources = "/XObject << /Im 6 0 R /Bar 7 0 R >>";
+        let (report, _) = redacted(&page(&content, resources, REGION, &[&picture(""), &bar]));
+        assert_eq!(lines(&report), Vec::<&str>::new(), "{content}");
+    }
 }

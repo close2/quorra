@@ -287,9 +287,11 @@ mod parent_tree;
 mod paths;
 mod paths_again;
 mod placements;
+mod proxies;
 mod regions;
 mod selected;
 mod shading;
+mod split;
 mod stated;
 mod straight;
 mod text;
@@ -297,7 +299,9 @@ mod tiling;
 mod traces;
 mod type3;
 mod undrawn;
+mod unread;
 mod verify;
+mod viewports;
 mod xfa;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -322,6 +326,7 @@ use crate::optimize::{
 };
 use crate::pattern::{Fill, Pattern};
 use crate::{Declined, Departure, Origin, Output, Protect, Refusal, Report, Sinks, Warning};
+use split::Split;
 
 /// The deepest a reference chain is followed when carrying a replaced page's entries.
 const MAX_DEPTH: usize = 64;
@@ -335,8 +340,15 @@ const STALE_PAGE_ENTRIES: [&[u8]; 4] = [b"PieceInfo", b"LastModified", b"Thumb",
 /// The entries of an edited form `XObject` that describe its content before the removal:
 /// §14.5's `/PieceInfo` and Table 93's `/LastModified` (ADR 3717), its §14.3.2 `/Metadata`
 /// packet (ADR 3725), and §14.13.7's `/AF`, the files the producer associated with it, which may
-/// be the data or the drawing its marks were made from (ADR 9665).
-const STALE_FORM_ENTRIES: [&[u8]; 4] = [b"PieceInfo", b"LastModified", b"Metadata", b"AF"];
+/// be the data or the drawing its marks were made from (ADR 9665), and Table 93's `/PtData`,
+/// §12.10.5's extended data attached to points of the form, those under the region among them
+/// (ADR 10683).
+const STALE_FORM_ENTRIES: [&[u8]; 5] =
+    [b"PieceInfo", b"LastModified", b"Metadata", b"AF", b"PtData"];
+
+/// The entries by which a form stands in for something that another file holds: §8.10.4's `/Ref` and
+/// §14.11.7's `/OPI` ([`proxies`], ADR 10678).
+const PROXY_ENTRIES: [&[u8]; 2] = [b"Ref", b"OPI"];
 
 /// The entries of an image `XObject` whose samples the removal destroyed that describe the
 /// samples before it: its §14.3.2 `/Metadata` packet, which may hold a thumbnail of the picture
@@ -345,8 +357,9 @@ const STALE_FORM_ENTRIES: [&[u8]; 4] = [b"PieceInfo", b"LastModified", b"Metadat
 /// the picture, those under the region among them (2387-Y18). Table 87's `/Measure` is kept: its
 /// scale and units describe the image's coordinates, which the removal does not move, not its
 /// samples. §14.13.7's `/AF` goes too: the files the producer associated with the image, its source
-/// picture among what they may be (ADR 9665).
-const STALE_IMAGE_ENTRIES: [&[u8]; 4] = [b"Metadata", b"OPI", b"PtData", b"AF"];
+/// picture among what they may be (ADR 9665), and so does §14.5's `/PieceInfo`, in which a program
+/// may keep the picture it was made from.
+const STALE_IMAGE_ENTRIES: [&[u8]; 5] = [b"Metadata", b"OPI", b"PtData", b"AF", b"PieceInfo"];
 
 /// One document's `/Redact` annotations applied, and the result written as a new file.
 #[derive(Debug, Clone, PartialEq)]
@@ -483,6 +496,8 @@ pub(crate) fn run(
     let mut checks: Vec<verify::Check> = Vec::new();
     let mut image_entries: Vec<(usize, String)> = Vec::new();
     let mut refused_pages: Vec<usize> = Vec::new();
+    let mut sources: Vec<(Option<usize>, String)> = Vec::new();
+    let catalog = document.get(root);
 
     for index in 0..pages.len() {
         let Some(page) = pages.get(index) else {
@@ -578,6 +593,37 @@ pub(crate) fn run(
                     index,
                     &mut removals,
                 );
+                let at = index.saturating_add(1);
+                removals.extend(proxy_entries(document, &edit.forms).map(|what| (Some(at), what)));
+                if let Some(catalog) = catalog.as_dict() {
+                    let said = proxies::sources_of_the_page(document, catalog, &page.dict, at);
+                    sources.extend(said.into_iter().map(|line| (Some(at), line)));
+                }
+                let boxes: Vec<[f32; 4]> = regions
+                    .iter()
+                    .flat_map(|region| region.boxes.iter().copied())
+                    .collect();
+                let viewports = viewports::restated(document, &page.dict, &boxes);
+                if let Some(restated) = &viewports {
+                    removals.push((
+                        Some(at),
+                        format!(
+                            "the /PtData of {} viewport(s) that meet the region not written; which \
+                             of its points the region covers is not known (§12.10.5)",
+                            restated.count
+                        ),
+                    ));
+                }
+                if edit.names.left.is_spilled() {
+                    report.warnings.push(Warning {
+                        source: plan.source,
+                        page: Some(at),
+                        detail: "§12.5.6.23 and §8.9.5: a picture on this page lost more than was \
+                                 marked. Its samples are large, one sample is one value, and it \
+                                 could not be written with samples as small as the mark needs"
+                            .to_owned(),
+                    });
+                }
                 if removed.undrawn > 0 {
                     report.warnings.push(Warning {
                         source: plan.source,
@@ -673,6 +719,7 @@ pub(crate) fn run(
                     located_in_place: Vec::new(),
                     direct_in_place: Vec::new(),
                     stripped_fonts: stripped,
+                    viewports,
                 });
             }
             Err(skip) => {
@@ -748,6 +795,8 @@ pub(crate) fn run(
         detail,
     };
     stays.extend(objects.into_iter().map(warning));
+    stays.extend(sources.into_iter().map(warning));
+    stays.extend(written.beside.into_iter().map(|line| warning((None, line))));
     if written.dangling {
         report.warnings.push(Warning {
             source: plan.source,
@@ -796,6 +845,7 @@ pub(crate) fn run(
         plan.source,
         (written.survivors, written.payloads),
     ));
+    stays.extend(unsearched_line(&written.unsearched).map(|line| warning((None, line))));
     stays.extend(shapes.into_iter().map(warning));
     report.warnings.splice(said_before..said_before, stays);
     if pictures_a_page_in_xmp(document, root) {
@@ -874,6 +924,25 @@ fn repeated_elsewhere(
         source,
         page: None,
         detail,
+    })
+}
+
+/// The most things one line names as not searched; the rest are counted.
+const MAX_UNSEARCHED: usize = 8;
+
+/// The warning for what the search for the removed words could not read (ADR 10682), if there is any.
+fn unsearched_line(unsearched: &[String]) -> Option<String> {
+    let shown = unsearched.get(..MAX_UNSEARCHED).unwrap_or(unsearched);
+    let more = match unsearched.len().saturating_sub(MAX_UNSEARCHED) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    (!unsearched.is_empty()).then(|| {
+        format!(
+            "§12.5.6.23 and §7.11.4: {}{more} could not be searched for what was marked, because it \
+             does not read as text here. It is written as the producer wrote it, so look in it",
+            shown.join(", ")
+        )
     })
 }
 
@@ -1212,6 +1281,28 @@ fn stale_entries<'a>(
     page_phrase.into_iter().chain(form_phrases)
 }
 
+/// The entries by which each form the removal edited stood in for something of another file
+/// ([`PROXY_ENTRIES`]), one phrase a form.
+fn proxy_entries<'a>(
+    document: &'a Document,
+    forms: &'a [FormEdit],
+) -> impl Iterator<Item = String> + 'a {
+    let ids: BTreeSet<(u32, u16)> = forms
+        .iter()
+        .map(|form| (form.id.number, form.id.generation))
+        .collect();
+    ids.into_iter().filter_map(|(number, generation)| {
+        let object = document.get(ObjectId::new(number, generation));
+        let stated = stated_entries(document, &object.as_stream()?.dict, &PROXY_ENTRIES);
+        (!stated.is_empty()).then(|| {
+            format!(
+                "form XObject {number}'s {} not written; it led to what the form stands in for",
+                stated.join(" and ")
+            )
+        })
+    })
+}
+
 /// Which of `keys` a dictionary states, each by its name and an `/AF` with the files it names.
 fn stated_entries(document: &Document, dict: &Dictionary, keys: &[&[u8]]) -> Vec<String> {
     keys.iter()
@@ -1278,6 +1369,8 @@ struct ClearedImage {
     /// where a `JPXDecode` image stated a non-zero `/SMaskInData`: Table 87 has the processor
     /// "create a soft-mask image from the information", and this is that image, written.
     opacity: Option<Vec<u8>>,
+    /// The grid the samples are written on, where they were cut ([`split`]).
+    grid: Option<ImageLayout>,
 }
 
 /// Whether a cleared image is a picture or a mask that belongs to one.
@@ -1431,6 +1524,7 @@ fn clear_images(
             encoded,
             written,
             opacity,
+            grid,
         } = cleared_image_samples(document, stream, &placements).map_err(|detail| {
             Refusal::Assembly(format!("§12.5.6.23: image object {}: {detail}", id.number))
         })?;
@@ -1452,6 +1546,7 @@ fn clear_images(
             raised,
             written,
             opacity,
+            grid,
         });
     }
     Ok(cleared)
@@ -1496,6 +1591,8 @@ struct AppliedPage {
     runs: Vec<String>,
     /// The fonts only the region used, written without their programs (`fonts_only_the_region_used`).
     stripped_fonts: Vec<ObjectId>,
+    /// The page's `/VP` without the point data of the viewports the region meets, where it had any.
+    viewports: Option<viewports::Restated>,
 }
 
 /// A redacted page's region, and the annotations removed with it.
@@ -1748,6 +1845,8 @@ struct ImageClear {
     /// itself, which is Table 144's `c′ = m + α × (c − m)` at the zero opacity its cleared
     /// soft mask states there (ADR 1333).
     fill: Option<Vec<u32>>,
+    /// How the samples are cut at this placement ([`split`]).
+    split: Split,
     /// [`ClearedImage::copy`].
     copy: Option<usize>,
     /// [`ClearedImage::of`].
@@ -1913,6 +2012,10 @@ fn walk_page(
         match walk.run(content)? {
             Walked::Settled(mut edit) => {
                 edit.runs = traces::removed_runs(&interpretation, &edit.removed_codes);
+                // What is read back is what the removal wrote, which holds none of it.
+                if !reading_back {
+                    edit.drop_what_nothing_shows(document, &page.resources);
+                }
                 return Ok(*edit);
             }
             Walked::Again(next) => plan = next,
@@ -1923,6 +2026,23 @@ fn walk_page(
          in them, more than {} deep; the page is refused rather than walked for ever",
         placements::MAX_WALKS
     ))
+}
+
+impl PageEdit {
+    /// Takes out of the streams the removal writes what no operator shows ([`unread`]).
+    fn drop_what_nothing_shows(&mut self, document: &Document, resources: &Dictionary) {
+        let is_cut = !self.edits.is_empty();
+        let stream = (self.content.as_slice(), resources);
+        if let Some(content) = unread::without(document, stream, &self.runs, is_cut) {
+            self.content = content;
+        }
+        for form in &mut self.forms {
+            let stream = (form.content.as_slice(), &form.resources);
+            if let Some(content) = unread::without(document, stream, &self.runs, true) {
+                form.content = content;
+            }
+        }
+    }
 }
 
 /// What one walk of a page came to.
@@ -2508,11 +2628,6 @@ impl Default for TextState {
 ///
 /// Saved and restored by `q` and `Q` (§8.4.2), like the transform beside it. ADR 1236.
 #[derive(Clone, Debug)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "three are Table 51's own parameters and vary independently, and the fourth says that \
-              some other one was stated: no combination of them is a state of its own"
-)]
 struct GraphicsState {
     /// §8.4.3.2's line width, "in user space units". Table 51's initial value is 1.0.
     width: f64,
@@ -3845,6 +3960,8 @@ struct ClearedSamples {
     written: Described,
     /// §7.4.9's opacity channel, cleared on the same grid and re-encoded, where one was carried.
     opacity: Option<Vec<u8>>,
+    /// The grid they are on, where the source's samples were cut ([`split`]).
+    grid: Option<ImageLayout>,
 }
 
 /// The image's samples with every region's samples zeroed, re-encoded with `FlateDecode`, and
@@ -3867,14 +3984,15 @@ fn cleared_image_samples(
     let first = placements
         .first()
         .ok_or_else(|| "no placement to clear".to_owned())?;
-    let layout = first.layout;
     let Grid {
         mut samples,
         written,
         mut opacity,
         stride,
+        layout,
     } = image_grid(document, stream, placements)?;
-    clear_placements(&mut samples, opacity.as_mut(), stride, placements)?;
+    let grid = (Split::of_all(placements) != Split::NONE).then_some(layout);
+    clear_placements((&mut samples, stride, layout), opacity.as_mut(), placements)?;
     if let Source::Own(decoded) = &first.source
         && decoded.own.written_as_jpx()
     {
@@ -3890,6 +4008,7 @@ fn cleared_image_samples(
             encoded,
             written,
             opacity: None,
+            grid,
         });
     }
     let encoded = flate_encode(&samples, 6)
@@ -3904,6 +4023,7 @@ fn cleared_image_samples(
         encoded,
         written,
         opacity,
+        grid,
     })
 }
 
@@ -3914,6 +4034,9 @@ struct Grid {
     /// §7.4.9's opacity channel and its layout, where the codestream carried one.
     opacity: Option<(Vec<u8>, ImageLayout)>,
     stride: usize,
+    /// The grid, whose samples are the source's or, where a placement asks for that, pieces of them
+    /// ([`split`]).
+    layout: ImageLayout,
 }
 
 /// The samples [`cleared_image_samples`] clears: the stream's own for a codec-free image, the
@@ -3927,6 +4050,8 @@ fn image_grid(
         .first()
         .ok_or_else(|| "no placement to clear".to_owned())?;
     let layout = first.layout;
+    let split = Split::of_all(placements);
+    let written_layout = split.of(layout);
     // All placements of one object read the same image, so any one's samples are the object's;
     // a codec-free image reads its packed samples from the stream instead. Either way the
     // placements' regions are unioned onto the samples below.
@@ -3947,7 +4072,7 @@ fn image_grid(
         Source::Own(decoded) => (
             decoded.samples.to_vec(),
             Described::Own {
-                layout,
+                layout: written_layout,
                 own: Arc::clone(&decoded.own),
             },
         ),
@@ -3974,19 +4099,32 @@ fn image_grid(
         }),
         Source::Packed | Source::Filtered(_) => None,
     };
+    let overflows = || "the image grid overflows".to_owned();
+    let (samples, opacity) = if split == Split::NONE {
+        (samples, opacity)
+    } else {
+        let opacity = opacity.map(|(channel, layout)| {
+            let channel = split.cut(&channel, layout).ok_or_else(overflows)?;
+            Ok::<_, String>((channel, split.of(layout)))
+        });
+        (
+            split.cut(&samples, layout).ok_or_else(overflows)?,
+            opacity.transpose()?,
+        )
+    };
     Ok(Grid {
         samples,
         written,
         opacity,
-        stride,
+        stride: row_stride(written_layout).ok_or_else(overflows)?,
+        layout: written_layout,
     })
 }
 
 /// Clears every placement's region on the samples and on the opacity channel beside them.
 fn clear_placements(
-    samples: &mut [u8],
+    (samples, stride, layout): (&mut [u8], usize, ImageLayout),
     mut opacity: Option<&mut (Vec<u8>, ImageLayout)>,
-    stride: usize,
     placements: &[ImageClear],
 ) -> Result<(), String> {
     for clear in placements {
@@ -3994,7 +4132,7 @@ fn clear_placements(
         clear_region(
             samples,
             stride,
-            clear.layout,
+            layout,
             (clear.ctm, &clear.regions),
             raised(clear.fill.as_deref(), floor.as_deref()).as_deref(),
         );
@@ -4097,6 +4235,7 @@ fn region_still_held(
         samples,
         mut opacity,
         stride,
+        layout,
         ..
     } = image_grid(document, stream, placements)?;
     let before = (
@@ -4104,7 +4243,7 @@ fn region_still_held(
         opacity.as_ref().map(|(channel, _)| channel.clone()),
     );
     let mut samples = samples;
-    clear_placements(&mut samples, opacity.as_mut(), stride, placements)?;
+    clear_placements((&mut samples, stride, layout), opacity.as_mut(), placements)?;
     Ok(before.0 != samples || before.1 != opacity.map(|(channel, _)| channel))
 }
 
@@ -4135,19 +4274,35 @@ const SAMPLE_ROUNDING: f64 = 1.0 / 1024.0;
 /// Whether a region covers any sample of the image under this placement.
 fn takes_any(clear: &ImageClear) -> bool {
     let mut any = false;
-    cleared_cells(clear.layout, (clear.ctm, &clear.regions), |_, _| any = true);
+    covered_cells(clear.written(), (clear.ctm, &clear.regions), |_, _| {
+        any = true;
+        false
+    });
     any
 }
 
 /// Hands each sample a region covers any part of under one placement to `clear`, by its row and its
 /// column: region by region, so that a sample two of them cover is handed over twice.
-///
-/// A sample is one value for the whole of its area, so what a region covers of that area is said by
-/// all of it, wherever the sample's middle lies (ADR 10634).
 fn cleared_cells(
     layout: ImageLayout,
-    (ctm, regions): (Transform, &[[f32; 4]]),
+    place: (Transform, &[[f32; 4]]),
     mut clear: impl FnMut(usize, usize),
+) {
+    covered_cells(layout, place, |row, col| {
+        clear(row, col);
+        true
+    });
+}
+
+/// [`cleared_cells`], until `goes_on` answers that it has seen enough.
+///
+/// A sample is one value for the whole of its area, so what a region covers of that area is said by
+/// all of it, wherever the sample's middle lies (ADR 10634). A sample that reaches far past the region
+/// is cut before it is asked about ([`split`]).
+fn covered_cells(
+    layout: ImageLayout,
+    (ctm, regions): (Transform, &[[f32; 4]]),
+    mut goes_on: impl FnMut(usize, usize) -> bool,
 ) {
     let axes = SampleAxes::new(layout, ctm);
     for region in regions {
@@ -4155,8 +4310,8 @@ fn cleared_cells(
         let (cols, rows) = candidate_block(ctm.invert(), layout, *region);
         for row in rows.0..rows.1 {
             for col in cols.0..cols.1 {
-                if axes.is_covered(&spans, (row, col)) {
-                    clear(row, col);
+                if axes.is_covered(&spans, (row, col)) && !goes_on(row, col) {
+                    return;
                 }
             }
         }
@@ -4563,6 +4718,10 @@ struct Written {
     restated: Vec<String>,
     /// Each place outside the region that still holds text the removal took (`traces`).
     survivors: Vec<String>,
+    /// What the search for that text could not read (`traces`).
+    unsearched: Vec<String>,
+    /// A sentence for each file beside this one that something marked stood in for ([`proxies`]).
+    beside: Vec<String>,
     /// What of the marked content stays in the file in the producer's own objects ([`kept::said`]).
     stays: kept::Said,
     /// Each removed annotation's payload the output still carries (`traces::carried_payloads`),
@@ -4677,7 +4836,8 @@ fn write_document(
     // runs it, so a redaction that would carry one is refused before anything is written
     // (`traces::restating_scripts`, 2324-D10).
     let gone = removed_annotations(applied);
-    let values = traces::removed_values(document, &gone);
+    let taken = traces::Taken::of(document, applied);
+    let values = traces::removed_values(document, &taken);
     let scripts = traces::restating_scripts(document, root, &gone, &values);
     if !scripts.is_empty() {
         return Err(Refusal::Assembly(format!(
@@ -4911,7 +5071,10 @@ fn write_document(
             .map_err(|error| Refusal::Assembly(error.to_string()))?;
     }
 
-    let mut survivors = look_outside(&assembly, document, root, (applied, &values), &replaced);
+    let traces::Survivors {
+        places: mut survivors,
+        unsearched,
+    } = look_outside(&assembly, document, root, (applied, &values), &replaced);
     survivors.extend(kept.descriptions);
     let still_written = |id: ObjectId| assembly.copied(0, id).is_some() && !replaced.contains(&id);
     // What the output carries of what a region cut is read from what was written (ADR 10538).
@@ -4919,7 +5082,10 @@ fn write_document(
     edited.extend(holders.keys());
     let is_carried = |id: ObjectId| still_written(id) && !edited.contains(&id);
     let stays = kept::said(document, applied, counts, (&is_carried, uses));
-    let mut payloads = traces::carried_payloads(document, &gone, &still_written);
+    let mut payloads = traces::carried_payloads(document, &taken, &still_written);
+    payloads.extend(points_elsewhere(applied, &still_written));
+    let origins = proxies::origins(document, applied, &still_written);
+    payloads.extend(origins.still);
     let mut dropped: Vec<ObjectId> = applied
         .iter()
         .flat_map(|page| {
@@ -4929,7 +5095,7 @@ fn write_document(
         .collect();
     dropped.sort_by_key(|id| (id.number, id.generation));
     dropped.dedup();
-    let mut lost = traces::lost_files(document, &dropped, &gone);
+    let mut lost = traces::lost_files(document, &dropped, &taken);
     lost.extend(kept.lost);
     let (carried, went) = traces::carried_files(document, &lost, &still_written);
     payloads.extend(carried);
@@ -4998,8 +5164,11 @@ fn write_document(
             .filter(|detail| !detail.is_empty())
             .chain(xfa_details)
             .chain(went)
+            .chain(origins.went)
             .collect(),
         survivors,
+        unsearched,
+        beside: origins.beside,
         stays,
         payloads,
         associated: kept.files,
@@ -5018,7 +5187,7 @@ fn look_outside(
     root: ObjectId,
     (applied, values): (&[AppliedPage], &[String]),
     replaced: &HashSet<ObjectId>,
-) -> Vec<String> {
+) -> traces::Survivors {
     let mut runs: Vec<String> = applied
         .iter()
         .flat_map(|page| page.runs.iter().chain(&page.removed.words).cloned())
@@ -5034,7 +5203,51 @@ fn look_outside(
             .map_or(traces::Crossed::Not, traces::Crossed::Restated),
         Some(_) => traces::Crossed::Unchanged,
     };
-    traces::survivors(document, root, &crossed, &runs)
+    let mut found = traces::survivors(document, root, &crossed, &runs);
+    // The streams the removal wrote, whose own words went with what it took ([`unread`]).
+    for page in applied {
+        let still_says = |stream: (&[u8], &Dictionary)| unread::still_says(document, stream, &runs);
+        if still_says((&page.content, &page.resources)) {
+            found.places.push(format!(
+                "what the content of page {} says of itself without showing it",
+                page.number
+            ));
+        }
+        let mut forms: Vec<u32> = page
+            .forms
+            .iter()
+            .filter(|form| still_says((&form.content, &form.resources)))
+            .map(|form| form.id.number)
+            .collect();
+        forms.sort_unstable();
+        forms.dedup();
+        found.places.extend(forms.into_iter().map(|number| {
+            format!(
+                "what the form of object {number}, cut on page {}, says of itself without showing it",
+                page.number
+            )
+        }));
+    }
+    found
+}
+
+/// The point data of viewports the region met that the output still holds, because something else, most
+/// often another page, names them ([`viewports`]).
+fn points_elsewhere(applied: &[AppliedPage], written: &dyn Fn(ObjectId) -> bool) -> Vec<String> {
+    let mut out = Vec::new();
+    for page in applied {
+        let held = page.viewports.iter().flat_map(|restated| &restated.held);
+        for id in held.filter(|id| written(**id)) {
+            out.push(format!(
+                "the /PtData of a viewport of page {}, which the removal took, is still written in {} \
+                 {} R",
+                page.number, id.number, id.generation
+            ));
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Writes each field and structure element [`cut_traces`] reserved a slot for, its remaining
@@ -5392,7 +5605,11 @@ fn cut_traces(
             })
         })
         .collect();
-    let (mut restated, descriptions) = traces::field_values(document, &gone_from_file.annotations);
+    let (mut restated, descriptions) = traces::field_values(
+        document,
+        &gone_from_file.annotations,
+        &traces::Taken::of(document, applied),
+    );
     let mut kept = traces::Kept {
         descriptions,
         files: traces::files_of_the_whole(
@@ -5755,11 +5972,16 @@ fn build_page(
     for (key, value) in source.iter() {
         let skipped = matches!(key.as_bytes(), b"Contents" | b"Annots")
             || STALE_PAGE_ENTRIES.contains(&key.as_bytes())
+            || (key.as_bytes() == b"VP" && page.viewports.is_some())
             || (key.as_bytes() == b"Resources" && restated);
         if skipped {
             continue;
         }
         dict.insert(key.clone(), carry(assembly, document, value, 0)?);
+    }
+    if let Some(viewports) = &page.viewports {
+        let value = carry(assembly, document, &viewports.value, 0)?;
+        dict.insert(Name::new(&b"VP"[..]), value);
     }
     dict.insert(Name::new(&b"Contents"[..]), Object::Reference(content_id));
     if restated {
@@ -6390,7 +6612,8 @@ fn references_in(value: &Object, out: &mut Vec<ObjectId>, depth: usize) {
 
 /// Builds a form `XObject`'s replacement stream: its own content with the region's marks cut out,
 /// under the dictionary the producer wrote (§8.10.2 Table 93) with the encoding restated and
-/// [`STALE_FORM_ENTRIES`] dropped.
+/// [`STALE_FORM_ENTRIES`] dropped, and [`PROXY_ENTRIES`], through which a reader would draw again what
+/// was marked.
 ///
 /// Every other entry — `/BBox`, `/Matrix`, `/Resources`, `/Group` — describes the form and still
 /// does: what changed is the marks its content draws, not the space it draws them in. The
@@ -6425,6 +6648,7 @@ fn build_form(
             b"Filter" | b"DecodeParms" | b"DP" | b"Length" => {}
             b"Resources" if restated => {}
             stale if STALE_FORM_ENTRIES.contains(&stale) => {}
+            proxy if PROXY_ENTRIES.contains(&proxy) => {}
             _ => {
                 dict.insert(
                     key.clone(),
@@ -6511,6 +6735,14 @@ fn build_cleared_image(
             dict.insert(
                 Name::new(&b"BitsPerComponent"[..]),
                 Object::Integer(i64::try_from(bits).unwrap_or(i64::MAX)),
+            );
+        }
+    }
+    if let Some(grid) = image.grid {
+        for (key, side) in [("Width", grid.width), ("Height", grid.height)] {
+            dict.insert(
+                Name::new(key.as_bytes()),
+                Object::Integer(i64::try_from(side).unwrap_or(i64::MAX)),
             );
         }
     }

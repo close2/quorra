@@ -48,10 +48,10 @@ use std::rc::Rc;
 
 use pdf_model::content::Interpretation;
 use pdf_syntax::Document;
-use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::marked::Reached;
-use super::{MAX_DEPTH, numbers, overlaps};
+use super::{AppliedPage, MAX_DEPTH, numbers, overlaps, unread};
 use crate::Refusal;
 
 mod split;
@@ -501,72 +501,129 @@ fn class_descriptions<'f>(
     out
 }
 
-/// The entry under which an annotation of each subtype holds a payload of its own, beside its
-/// appearance: §12.5.6.15's `FileAttachment` `/FS`, the file it attaches; §12.5.6.16's `Sound`
-/// `/Sound`; §12.5.6.17's `Movie` `/Movie`; §12.5.6.18's `Screen` `/A`, the rendition action
-/// that plays its media; and §13.7.2's `RichMedia` `/RichMediaContent`, its assets.
-const PAYLOADS: [(&[u8], &str); 5] = [
-    (b"FileAttachment", "FS"),
-    (b"Sound", "Sound"),
-    (b"Movie", "Movie"),
-    (b"Screen", "A"),
-    (b"RichMedia", "RichMediaContent"),
-];
+/// The entries under which an annotation holds a payload of its own, beside its appearance:
+/// §12.5.6.15's `/FS`, the file it attaches; §12.5.6.16's `/Sound`; §12.5.6.17's `/Movie`; §13.6.2's
+/// `/3DD`, its artwork; and §13.7.2's `/RichMediaContent`, its assets.
+///
+/// Each is read whatever the annotation's `/Subtype` says, since what is written is what is held.
+const PAYLOADS: [&str; 5] = ["FS", "Sound", "Movie", "3DD", "RichMediaContent"];
 
 /// The most objects one payload's walk reads: a file specification, its `/EF` and `/RF`, a
 /// rendition's media clip and their streams are a handful, so the bound only stops a file
 /// built to make the walk long.
 const MAX_PAYLOAD_OBJECTS: usize = 64;
 
-/// Each removed annotation whose payload ([`PAYLOADS`]) the output still writes, named with
+/// An annotation the removal took.
+pub(super) struct Taken {
+    /// Its object, or `None` of one written in a page's `/Annots` itself.
+    id: Option<ObjectId>,
+    /// The page, counted from 1, whose `/Annots` it stands in.
+    page: usize,
+    dict: Dictionary,
+}
+
+impl Taken {
+    /// Every annotation taken from `applied`'s pages, each once: those that are objects by their number,
+    /// then those written in an `/Annots`.
+    pub(super) fn of(document: &Document, applied: &[AppliedPage]) -> Vec<Self> {
+        let mut out: Vec<Self> = Vec::new();
+        let mut known: HashSet<ObjectId> = HashSet::new();
+        for page in applied {
+            let taken = |id: Option<ObjectId>, annotation: &Object| {
+                Some(Self {
+                    id,
+                    page: page.number,
+                    dict: annotation.as_dict()?.clone(),
+                })
+            };
+            for id in &page.removed.annotations {
+                if known.insert(*id) {
+                    out.extend(taken(Some(*id), &document.get(*id)));
+                }
+            }
+            let object = document.get(page.page_id);
+            let annotations = object
+                .as_dict()
+                .map(|page| document.get_key(page, "Annots"));
+            let annotations = annotations.as_ref().and_then(Object::as_array);
+            for (at, annotation) in annotations.into_iter().flatten().enumerate() {
+                if page.removed.direct.contains(&at) {
+                    out.extend(taken(None, annotation));
+                }
+            }
+        }
+        out.sort_by_key(|taken| {
+            let id = taken.id.map(|id| (id.number, id.generation));
+            (id.is_none(), id, taken.page)
+        });
+        out
+    }
+
+    /// The annotation in a sentence: its object, or the page it is written in.
+    fn place(&self) -> String {
+        self.id.map_or_else(
+            || format!("written in the /Annots of page {}", self.page),
+            |id| format!("{} {} R", id.number, id.generation),
+        )
+    }
+
+    /// Whether it is a widget (§12.5.6.19).
+    fn is_widget(&self, document: &Document) -> bool {
+        let subtype = document.get_key(&self.dict, "Subtype");
+        subtype.as_name().map(Name::as_bytes) == Some(&b"Widget"[..])
+    }
+
+    /// Its payloads, each with the entry that leads to it: [`PAYLOADS`], and what its action and its
+    /// additional actions (§12.6.3) play.
+    fn payloads(&self, document: &Document) -> Vec<(&'static str, Vec<Object>)> {
+        let mut out: Vec<(&'static str, Vec<Object>)> = PAYLOADS
+            .iter()
+            .filter_map(|key| Some((*key, vec![self.dict.get(key)?.clone()])))
+            .collect();
+        if let Some(action) = self.dict.get("A") {
+            out.push(("A", played(document, action)));
+        }
+        let more = document.get_key(&self.dict, "AA");
+        let more = more.as_dict().into_iter().flat_map(Dictionary::iter);
+        let played = more.flat_map(|(_, action)| played(document, action));
+        out.push(("AA", played.collect()));
+        out
+    }
+}
+
+/// Each removed annotation whose payload ([`Taken::payloads`]) the output still writes, named with
 /// the objects it still writes (2324-D12).
 ///
-/// The annotation is written as `null`, so its payload is written only where something else
+/// The annotation is not written, so its payload is written only where something else
 /// reaches it — an `/EmbeddedFiles` name tree, an `/AF` array, another annotation — and that
 /// copy is ADR 3725's *elsewhere*: carried as the producer wrote it, and named so that removing
 /// it is the reader's decision rather than an accident. `written` answers whether the output
 /// carries an object unchanged.
 pub(super) fn carried_payloads(
     document: &Document,
-    gone: &HashSet<ObjectId>,
+    taken: &[Taken],
     written: &dyn Fn(ObjectId) -> bool,
 ) -> Vec<String> {
-    let mut gone: Vec<ObjectId> = gone.iter().copied().collect();
-    gone.sort_by_key(|id| (id.number, id.generation));
     let mut out = Vec::new();
-    for annotation in gone {
-        let Some(dict) = document.get(annotation).as_dict().cloned() else {
-            continue;
-        };
-        let subtype = document.get_key(&dict, "Subtype");
-        let Some(subtype) = subtype.as_name() else {
-            continue;
-        };
-        let Some((named, key)) = PAYLOADS
-            .iter()
-            .find(|(named, _)| subtype.as_bytes() == *named)
-        else {
-            continue;
-        };
-        let payload = match dict.get(key) {
-            Some(action) if *named == b"Screen" => renditions(document, action),
-            Some(payload) => vec![payload.clone()],
-            None => continue,
-        };
-        let carried: Vec<String> = reached(document, payload)
-            .into_iter()
-            .filter(|id| written(*id))
-            .map(|id| format!("{} {} R", id.number, id.generation))
-            .collect();
-        if !carried.is_empty() {
-            out.push(format!(
-                "the /{} annotation {} {} R, which the removal took, has its /{key} still \
-                 written in {}",
-                String::from_utf8_lossy(named),
-                annotation.number,
-                annotation.generation,
-                carried.join(", ")
-            ));
+    for annotation in taken {
+        let subtype = document.get_key(&annotation.dict, "Subtype");
+        let named = subtype.as_name().map_or_else(String::new, |name| {
+            format!("/{} ", String::from_utf8_lossy(name.as_bytes()))
+        });
+        for (key, payload) in annotation.payloads(document) {
+            let carried: Vec<String> = reached(document, payload)
+                .into_iter()
+                .filter(|id| written(*id))
+                .map(|id| format!("{} {} R", id.number, id.generation))
+                .collect();
+            if !carried.is_empty() {
+                out.push(format!(
+                    "the {named}annotation {}, which the removal took, has its /{key} still \
+                     written in {}",
+                    annotation.place(),
+                    carried.join(", ")
+                ));
+            }
         }
     }
     out
@@ -586,27 +643,34 @@ pub(super) fn file_names(document: &Document, stated: &Object) -> String {
     let named: Vec<String> = files
         .iter()
         .take(MAX_NAMED_FILES)
-        .map(|file| {
-            let specification = document.resolve(file);
-            let name = specification.as_dict().and_then(|dict| {
-                ["UF", "F"].iter().find_map(|key| {
-                    let Object::String(bytes) = document.get_key(dict, key) else {
-                        return None;
-                    };
-                    Some(shown(pdf_syntax::text_string(&bytes)))
-                })
-            });
-            match (name, file.as_reference()) {
+        .map(
+            |file| match (file_named(document, file), file.as_reference()) {
                 (Some(name), _) => format!("the associated file \"{name}\""),
                 (None, Some(id)) => format!("the associated file of object {}", id.number),
                 (None, None) => "an associated file with no name".to_owned(),
-            }
-        })
+            },
+        )
         .collect();
     let named = named.join(", ");
     match files.len().saturating_sub(MAX_NAMED_FILES) {
         0 => named,
         more => format!("{named} and {more} more"),
+    }
+}
+
+/// The name a file specification gives its file (§7.11.3): its `/UF`, else its `/F`, else the string
+/// that it is itself.
+pub(super) fn file_named(document: &Document, file: &Object) -> Option<String> {
+    let text = |value: &Object| match value {
+        Object::String(bytes) => Some(shown(pdf_syntax::text_string(bytes))),
+        _ => None,
+    };
+    let specification = document.resolve(file);
+    match specification.as_dict() {
+        Some(dict) => ["UF", "F"]
+            .iter()
+            .find_map(|key| text(&document.get_key(dict, key))),
+        None => text(&specification),
     }
 }
 
@@ -621,11 +685,11 @@ pub(super) struct LostFiles {
 }
 
 /// The files of `owners`, each an image or form written without its `/AF`, and of the annotations
-/// in `gone`, which are not written.
+/// `taken`, which are not written.
 pub(super) fn lost_files(
     document: &Document,
     owners: &[ObjectId],
-    gone: &HashSet<ObjectId>,
+    taken: &[Taken],
 ) -> Vec<LostFiles> {
     let stated = |id: ObjectId| {
         let object = document.get(id);
@@ -644,12 +708,13 @@ pub(super) fn lost_files(
             said: true,
         })
     });
-    let mut gone: Vec<ObjectId> = gone.iter().copied().collect();
-    gone.sort_by_key(|id| (id.number, id.generation));
-    let annotations = gone.into_iter().filter_map(|id| {
+    let annotations = taken.iter().filter_map(|annotation| {
+        let place = annotation
+            .id
+            .map_or_else(|| annotation.place(), |id| id.number.to_string());
         Some(LostFiles {
-            owner: format!("the removed annotation {} named", id.number),
-            files: stated(id)?,
+            owner: format!("the removed annotation {place} named"),
+            files: stated_files(document, &annotation.dict)?,
             said: false,
         })
     });
@@ -740,13 +805,14 @@ pub(super) fn files_of_the_whole(
     out
 }
 
-/// The renditions the `Screen` annotation's action `from` plays: §12.6.4.14's `/R` of it and of
-/// every rendition action its `/Next` leads to (§12.6.2), at most [`MAX_PAYLOAD_OBJECTS`] actions.
+/// What the action `from` plays: §12.6.4.14's `/R` of a rendition action and §12.6.4.9's `/Sound` of a
+/// sound action, its own and of every action its `/Next` leads to (§12.6.2), at most
+/// [`MAX_PAYLOAD_OBJECTS`] actions.
 ///
 /// The action is not the payload. Its `/AN` names the annotation, whose `/P` names the page, and
 /// a go-to action's destination names a page too, so a walk from the action reaches the whole
 /// document and calls every page and font the clip (ADR 9623).
-fn renditions(document: &Document, from: &Object) -> Vec<Object> {
+fn played(document: &Document, from: &Object) -> Vec<Object> {
     let mut found = Vec::new();
     let mut waiting = VecDeque::from([from.clone()]);
     let mut seen: HashSet<ObjectId> = HashSet::new();
@@ -764,13 +830,13 @@ fn renditions(document: &Document, from: &Object) -> Vec<Object> {
                 if read > MAX_PAYLOAD_OBJECTS {
                     break;
                 }
-                let plays = document
-                    .get_key(&action, "S")
-                    .as_name()
-                    .is_some_and(|kind| kind.as_bytes() == b"Rendition");
-                if plays {
-                    found.extend(action.get("R").cloned());
-                }
+                let kind = document.get_key(&action, "S");
+                let plays = match kind.as_name().map(Name::as_bytes) {
+                    Some(b"Rendition") => action.get("R"),
+                    Some(b"Sound") => action.get("Sound"),
+                    _ => None,
+                };
+                found.extend(plays.cloned());
                 waiting.extend(action.get("Next").cloned());
             }
             _ => {}
@@ -781,7 +847,7 @@ fn renditions(document: &Document, from: &Object) -> Vec<Object> {
 
 /// The indirect objects `from` reaches, those it names included, breadth first and at most
 /// [`MAX_PAYLOAD_OBJECTS`] of them.
-fn reached(document: &Document, from: Vec<Object>) -> Vec<ObjectId> {
+pub(super) fn reached(document: &Document, from: Vec<Object>) -> Vec<ObjectId> {
     let mut found: Vec<ObjectId> = Vec::new();
     let mut queue: VecDeque<Object> = from.into();
     while let Some(object) = queue.pop_front() {
@@ -817,25 +883,15 @@ fn reached(document: &Document, from: Vec<Object>) -> Vec<ObjectId> {
 pub(super) fn field_values(
     document: &Document,
     removed: &HashSet<ObjectId>,
+    taken: &[Taken],
 ) -> (Vec<Restated>, Vec<String>) {
     let mut out: Vec<Restated> = Vec::new();
     let mut kept: Vec<String> = Vec::new();
-    let mut ordered: Vec<ObjectId> = removed.iter().copied().collect();
-    ordered.sort_by_key(|id| id.number);
-    for widget in ordered {
-        let is_widget = document.get(widget).as_dict().is_some_and(|dict| {
-            document
-                .get_key(dict, "Subtype")
-                .as_name()
-                .is_some_and(|name| name.as_bytes() == b"Widget")
-        });
-        if !is_widget {
-            continue;
-        }
-        let mut at = document
-            .get(widget)
-            .as_dict()
-            .and_then(|dict| dict.get("Parent").and_then(Object::as_reference));
+    for widget in taken.iter().filter(|taken| taken.is_widget(document)) {
+        let place = widget
+            .id
+            .map_or_else(|| widget.place(), |id| id.number.to_string());
+        let mut at = widget.dict.get("Parent").and_then(Object::as_reference);
         let mut depth = 0;
         while let Some(field) = at
             && depth < MAX_DEPTH
@@ -860,7 +916,7 @@ pub(super) fn field_values(
                         "field {}'s {} not written; its widget {} met the region and was removed",
                         field.number,
                         dropped.join(" and "),
-                        widget.number
+                        place
                     ),
                 });
                 if dropped.iter().any(|entry| entry == "/V") {
@@ -942,49 +998,36 @@ fn other_widgets(
 ///
 /// A name — a button's on state — is not taken: every kept widget's `/AP` names it as well, so a
 /// script naming it restates nothing the file does not already keep.
-pub(super) fn removed_values(document: &Document, removed: &HashSet<ObjectId>) -> Vec<String> {
+pub(super) fn removed_values(document: &Document, taken: &[Taken]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
-    let mut ordered: Vec<ObjectId> = removed.iter().copied().collect();
-    ordered.sort_by_key(|id| id.number);
-    for widget in ordered {
-        let mut at = Some(widget);
+    for widget in taken.iter().filter(|taken| taken.is_widget(document)) {
+        let mut at = Some(widget.dict.clone());
         let mut depth = 0;
-        while let Some(id) = at
+        while let Some(dict) = at
             && depth < MAX_DEPTH
         {
             depth = depth.saturating_add(1);
-            let Some(dict) = document.value_of(id).as_dict().cloned() else {
-                break;
-            };
-            if id != widget
-                || document
-                    .get_key(&dict, "Subtype")
-                    .as_name()
-                    .is_some_and(|name| name.as_bytes() == b"Widget")
-            {
-                for key in ["V", "DV", "RV"] {
-                    let stated = document.get_key(&dict, key);
-                    let texts: Vec<String> = match &stated {
-                        Object::Array(items) => items
-                            .iter()
-                            .filter_map(|item| value_text(document, &document.resolve(item)))
-                            .collect(),
-                        value => value_text(document, value).into_iter().collect(),
-                    };
-                    for text in texts {
-                        let text = if key == "RV" { unmarked(&text) } else { text };
-                        out.extend(
-                            text.lines()
-                                .map(str::trim)
-                                .filter(|line| line.chars().any(char::is_alphanumeric))
-                                .map(str::to_owned),
-                        );
-                    }
+            for key in ["V", "DV", "RV"] {
+                let stated = document.get_key(&dict, key);
+                let texts: Vec<String> = match &stated {
+                    Object::Array(items) => items
+                        .iter()
+                        .filter_map(|item| value_text(document, &document.resolve(item)))
+                        .collect(),
+                    value => value_text(document, value).into_iter().collect(),
+                };
+                for text in texts {
+                    let text = if key == "RV" { unmarked(&text) } else { text };
+                    out.extend(
+                        text.lines()
+                            .map(str::trim)
+                            .filter(|line| line.chars().any(char::is_alphanumeric))
+                            .map(str::to_owned),
+                    );
                 }
-            } else {
-                break;
             }
-            at = dict.get("Parent").and_then(Object::as_reference);
+            let parent = dict.get("Parent").and_then(Object::as_reference);
+            at = parent.and_then(|id| document.value_of(id).as_dict().cloned());
         }
     }
     out.sort();
@@ -2425,20 +2468,35 @@ fn readings(bytes: &[u8]) -> Vec<String> {
     ]
 }
 
-/// Whether any string `object` holds, at any depth, holds a run.
+/// Whether `bytes`, read any way a PDF writes text, holds one of `runs`.
+pub(super) fn words_hold(bytes: &[u8], runs: &[String]) -> bool {
+    !runs.is_empty()
+        && readings(bytes)
+            .iter()
+            .any(|text| runs.iter().any(|run| holds(text, run)))
+}
+
+/// Whether the entry `key` of a dictionary is `value`, the name of a destination, which are words
+/// somebody chose (§12.3.2.4), and it holds a run.
+fn destination_holds(key: &Name, value: &Object, runs: &[String]) -> bool {
+    matches!(key.as_bytes(), b"Dest" | b"D")
+        && value
+            .as_name()
+            .is_some_and(|name| words_hold(name.as_bytes(), runs))
+}
+
+/// Whether any string `object` holds, at any depth, or the name of a destination, holds a run.
 fn strings_hold(object: &Object, runs: &[String], depth: usize) -> bool {
     if depth >= MAX_DEPTH {
         return false;
     }
     let next = depth.saturating_add(1);
     match object {
-        Object::String(bytes) => readings(bytes)
-            .iter()
-            .any(|text| runs.iter().any(|run| holds(text, run))),
+        Object::String(bytes) => words_hold(bytes, runs),
         Object::Array(items) => items.iter().any(|item| strings_hold(item, runs, next)),
-        Object::Dictionary(dict) => dict
-            .iter()
-            .any(|(_, value)| strings_hold(value, runs, next)),
+        Object::Dictionary(dict) => dict.iter().any(|(key, value)| {
+            strings_hold(value, runs, next) || destination_holds(key, value, runs)
+        }),
         Object::Stream(stream) => stream
             .dict
             .iter()
@@ -2554,8 +2612,112 @@ fn entries_that_hold<'a>(
     };
     dict.into_iter()
         .flat_map(Dictionary::iter)
-        .filter(|(_, value)| strings_hold(value, runs, 0))
+        .filter(|(key, value)| strings_hold(value, runs, 0) || destination_holds(key, value, runs))
         .map(|(key, _)| format!("/{}", String::from_utf8_lossy(key.as_bytes())))
+}
+
+/// What [`survivors`] found.
+#[derive(Default)]
+pub(super) struct Survivors {
+    /// Each place that still holds what the removal took.
+    pub(super) places: Vec<String>,
+    /// Each attached file, and other data, that could not be read for it.
+    pub(super) unsearched: Vec<String>,
+}
+
+/// What a stream says of the removed words.
+enum Searched {
+    /// It holds none of them, or is none that holds words.
+    Clear,
+    /// It holds one.
+    Holds,
+    /// It cannot be read for them.
+    Unread,
+}
+
+/// Reads `stream`, met at `path`, for `runs`.
+fn searched(document: &Document, stream: &Stream, path: &Path, runs: &[String]) -> Searched {
+    let is_file = is_file_data(document, &stream.dict, path);
+    let is_text = is_text_data(document, &stream.dict, &path.text, path.draws);
+    let draws = !is_file && !is_text && draws_marks(document, &stream.dict, path);
+    if !is_file && (runs.is_empty() || !(is_text || draws)) {
+        return Searched::Clear;
+    }
+    let Some(data) = document.decoded_stream_data(stream) else {
+        return Searched::Unread;
+    };
+    let holds = if draws {
+        let resources = document.get_key(&stream.dict, "Resources");
+        let resources = resources.as_dict().cloned().unwrap_or_default();
+        unread::still_says(document, (&data, &resources), runs)
+    } else {
+        words_hold(&data, runs)
+    };
+    if holds {
+        Searched::Holds
+    } else if is_file && !reads_as_text(&data) {
+        Searched::Unread
+    } else {
+        Searched::Clear
+    }
+}
+
+/// Whether a stream is the data of a file (§7.11.4): it says so, or a file specification's `/EF` or
+/// `/RF` led to it.
+fn is_file_data(document: &Document, dict: &Dictionary, path: &Path) -> bool {
+    let kind = document.get_key(dict, "Type");
+    let mut keys = path.text.rsplit(' ');
+    let holder = keys.nth(1).map(|key| key.trim_end_matches("[]"));
+    kind.as_name().map(Name::as_bytes) == Some(&b"EmbeddedFile"[..])
+        || matches!(holder, Some("/EF" | "/RF"))
+}
+
+/// Whether a stream is content that draws: a page's, a form's, a tiling pattern's cell or a glyph's
+/// description (§7.8.2).
+fn draws_marks(document: &Document, dict: &Dictionary, path: &Path) -> bool {
+    let subtype = document.get_key(dict, "Subtype");
+    let mut keys = path.text.rsplit(' ');
+    let last = keys.next().map(|key| key.trim_end_matches("[]"));
+    last == Some("/Contents")
+        || keys.next() == Some("/CharProcs")
+        || subtype.as_name().map(Name::as_bytes) == Some(&b"Form"[..])
+        || document.integer_key(dict, "PatternType") == Some(1)
+}
+
+/// Whether `data` is text that [`readings`] reads: it has no control character but those that set lines
+/// and columns, once UTF-16's own zeros are set aside. A PDF is none, whose words are in its streams.
+fn reads_as_text(data: &[u8]) -> bool {
+    let is_wide = data.starts_with(&[0xFE, 0xFF]) || data.starts_with(&[0xFF, 0xFE]);
+    let zeros_at = |parity: usize| data.iter().skip(parity).step_by(2).all(|byte| *byte != 0);
+    let is_control = |byte: &u8| *byte < 0x20 && !matches!(*byte, 0 | 0x09..=0x0D);
+    !data.starts_with(b"%PDF-")
+        && (is_wide || (!data.iter().any(is_control) && (zeros_at(0) || zeros_at(1))))
+}
+
+/// Notes the name `dict` gives the streams of its `/EF`, where it is a file specification (§7.11.3).
+fn note_file_names(document: &Document, dict: &Dictionary, names: &mut HashMap<ObjectId, String>) {
+    let files = document.get_key(dict, "EF");
+    let Some(files) = files.as_dict() else {
+        return;
+    };
+    if let Some(name) = file_named(document, &Object::Dictionary(dict.clone())) {
+        let streams = files.iter().filter_map(|(_, file)| file.as_reference());
+        for id in streams {
+            names.entry(id).or_insert_with(|| name.clone());
+        }
+    }
+}
+
+/// The lines on the names of the catalog's `/Dests` (§12.3.2.4) that hold a word of `runs`.
+fn destinations_that_hold(dests: &Dictionary, runs: &[String]) -> impl Iterator<Item = String> {
+    dests
+        .iter()
+        .map(|(key, _)| key.as_bytes())
+        .filter(|key| words_hold(key, runs))
+        .map(|key| {
+            let key = String::from_utf8_lossy(key);
+            format!("the name /{key} of a destination in the catalog's /Dests")
+        })
 }
 
 /// Each place, outside the region, that still holds one of `runs`, of the objects the output
@@ -2571,15 +2733,16 @@ fn entries_that_hold<'a>(
 /// seen set ends the walk, since each object enters the queue once. [`MAX_DEPTH`] bounds only the
 /// nesting of direct objects inside one object, which the parser already bounds, and a value
 /// below it is named as not read rather than passed over.
+///
+/// A stream that draws is read for the words it holds and does not show ([`unread`]): what it shows is
+/// the reader's to see. An attached file, and any other data, in which no words can be read is among
+/// [`Survivors::unsearched`], also where there are no runs, since it may be the picture that was marked.
 pub(super) fn survivors(
     document: &Document,
     root: ObjectId,
     written: &dyn Fn(ObjectId) -> Crossed,
     runs: &[String],
-) -> Vec<String> {
-    if runs.is_empty() {
-        return Vec::new();
-    }
+) -> Survivors {
     // Each object's first path from the catalog (or the trailer's `/Info`), breadth first.
     let start = Path {
         text: String::new(),
@@ -2596,6 +2759,9 @@ pub(super) fn survivors(
         queue.push_back((info.clone(), info_path, 0, true));
     }
     let mut out = Vec::new();
+    let mut unsearched = Vec::new();
+    // What each file specification met so far calls the streams of its `/EF`.
+    let mut names: HashMap<ObjectId, String> = HashMap::new();
     let mut seen: HashSet<ObjectId> = HashSet::new();
     while let Some((object, path, depth, information)) = queue.pop_front() {
         if depth >= MAX_DEPTH {
@@ -2626,16 +2792,23 @@ pub(super) fn survivors(
                     );
                 }
                 if matches!(crossed, Crossed::Unchanged) {
-                    if strings_hold(&resolved, runs, 0) {
+                    let is_said = strings_hold(&resolved, runs, 0);
+                    if is_said {
                         out.push(format!("object {} at {place}", id.number));
-                    } else if let Some(stream) = resolved.as_stream()
-                        && is_text_data(document, &stream.dict, &path.text, path.draws)
-                        && let Some(data) = document.decoded_stream_data(stream)
-                        && readings(&data)
-                            .iter()
-                            .any(|text| runs.iter().any(|run| holds(text, run)))
-                    {
-                        out.push(format!("the stream object {} at {place}", id.number));
+                    }
+                    if let Some(stream) = resolved.as_stream() {
+                        match searched(document, stream, &path, runs) {
+                            Searched::Holds if !is_said => {
+                                out.push(format!("the stream object {} at {place}", id.number));
+                            }
+                            Searched::Clear | Searched::Holds => {}
+                            Searched::Unread => {
+                                let name = names.get(&id).map_or_else(String::new, |name| {
+                                    format!("the file \"{name}\", ")
+                                });
+                                unsearched.push(format!("{name}object {} at {place}", id.number));
+                            }
+                        }
                     }
                 }
                 queue.push_back((resolved, path, 0, false));
@@ -2649,6 +2822,10 @@ pub(super) fn survivors(
                 if information && strings_hold(&Object::Dictionary(dict.clone()), runs, 0) {
                     out.push("the information dictionary at trailer /Info".to_owned());
                 }
+                if path.text == "/Dests" {
+                    out.extend(destinations_that_hold(&dict, runs));
+                }
+                note_file_names(document, &dict, &mut names);
                 for (key, value) in dict.iter() {
                     let key = String::from_utf8_lossy(key.as_bytes());
                     queue.push_back((value.clone(), path.key(&key), next, false));
@@ -2663,7 +2840,10 @@ pub(super) fn survivors(
             _ => {}
         }
     }
-    out
+    Survivors {
+        places: out,
+        unsearched,
+    }
 }
 
 #[cfg(test)]

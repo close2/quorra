@@ -118,9 +118,14 @@ fn taken(clears: &[ImageClear]) -> u64 {
         if is_whole {
             continue;
         }
-        cleared_cells(clear.layout, (clear.ctm, &clear.regions), |row, column| {
-            (row, column).hash(&mut hasher);
-        });
+        clear.split.hash(&mut hasher);
+        cleared_cells(
+            clear.written(),
+            (clear.ctm, &clear.regions),
+            |row, column| {
+                (row, column).hash(&mut hasher);
+            },
+        );
     }
     hasher.finish()
 }

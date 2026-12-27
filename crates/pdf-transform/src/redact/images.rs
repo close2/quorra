@@ -17,6 +17,7 @@ use std::sync::Arc;
 use super::forms::Slot;
 use super::painting::named_operator;
 use super::placements::bits;
+use super::split::{Split, is_plain};
 use super::{
     Decoded, ImageClear, ImageLayout, OwnRaster, Role, Source, StatedMask, StatedMasks, Walk,
     clearing_work, decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride,
@@ -57,7 +58,12 @@ impl Walk<'_> {
             return Ok(());
         };
         self.images_cut = self.images_cut.saturating_add(1);
-        self.picture_cut(self.unit_square());
+        let picture = clears
+            .as_ref()
+            .and_then(|clears| clears.first())
+            .or_else(|| self.clears.get(range.start));
+        let is_plain = picture.is_some_and(|clear| self.is_plain(object, clear));
+        self.picture_cut(self.unit_square(), is_plain);
         let Some(id) = entry.as_reference() else {
             return Ok(());
         };
@@ -90,6 +96,18 @@ impl Walk<'_> {
         }
         self.clears.extend(clears);
         Ok(())
+    }
+
+    /// Whether the picture `object`, cleared by `clear`, shows no more than its own place.
+    fn is_plain(&self, object: &Object, clear: &ImageClear) -> bool {
+        match &clear.source {
+            Source::Filtered(samples) => is_plain(samples, clear.layout),
+            Source::Own(decoded) => is_plain(&decoded.samples, clear.layout),
+            Source::Packed => object
+                .as_stream()
+                .and_then(|stream| self.document.image_stream(stream))
+                .is_some_and(|image| is_plain(&image.data, clear.layout)),
+        }
     }
 
     /// Notes a placement of an image clear of every region, which shows all of it: the picture, and
@@ -156,12 +174,25 @@ impl Walk<'_> {
             self.charge_samples(samples)?;
             clears
         };
+        let is_fixed = clears.iter().any(ImageClear::is_jpx);
+        let mut is_spilled = false;
         for clear in &mut clears {
             clear.ctm = self.ctm;
-            self.charge_samples(clearing_work(clear.layout, (clear.ctm, &clear.regions)))?;
+            // A written file is read back on the grid it was written on.
+            if !self.reading_back {
+                self.charge_samples(clearing_work(clear.layout, (clear.ctm, &clear.regions)))?;
+                is_spilled |= clear.cut_samples(is_fixed);
+            }
+            if self.reading_back || clear.split != Split::NONE {
+                let work = clearing_work(clear.written(), (clear.ctm, &clear.regions));
+                self.charge_samples(work)?;
+            }
         }
         if !clears.iter().any(takes_any) {
             return Ok(None);
+        }
+        if is_spilled {
+            self.left.spilled();
         }
         let range = from..from.saturating_add(clears.len());
         if let Some(read) = known.and_then(|at| self.images_read.get_mut(at)) {
@@ -423,6 +454,7 @@ impl Walk<'_> {
             role,
             source: Source::Packed,
             fill: None,
+            split: Split::NONE,
             copy: None,
             of: None,
         })
@@ -538,6 +570,7 @@ impl Walk<'_> {
             role,
             source: Source::Filtered(data),
             fill: None,
+            split: Split::NONE,
             copy: None,
             of: None,
         })
@@ -851,6 +884,7 @@ impl Walk<'_> {
                 own: Arc::new(own),
             }),
             fill: None,
+            split: Split::NONE,
             copy: None,
             of: None,
         })

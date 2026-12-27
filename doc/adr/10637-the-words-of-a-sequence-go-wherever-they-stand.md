@@ -19,4 +19,4 @@ for it, and the words in it stayed in the file when the region took what the seq
 
 ## What it costs
 
-The file loses bytes that no reader reads. What stands before other operators, and in comments, is not asked about (finding 3420-N02).
+The file loses bytes that no reader reads. What stands before other operators, and in comments, is ADR 10679's.

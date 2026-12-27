@@ -21,8 +21,8 @@
 //! - a clipping path stays whole (ADR 1248), and is named where a region crosses it and it is more
 //!   than a rectangle: what was painted through it had its shape;
 //! - a rectangle says where something was and not what, but many of them can be a drawing, so the
-//!   clips and the places of pictures that gave what was marked its shape are counted, and named past
-//!   [`MAX_RECTANGLES`] (ADR 10636).
+//!   clips and the places of plain pictures that gave what was marked its shape are counted, and named
+//!   past [`MAX_RECTANGLES`], but for those that are a grid or a table (ADR 10636).
 //!
 //! **One line is said of an object, however many pages cut it**, and objects of which the same is
 //! true share one ([`said`]). A line states what stays, where it is used, and what a person can do.
@@ -69,8 +69,10 @@ pub(super) struct Left {
     has_clip: bool,
     /// Each clipping rectangle that a mark a region met filled, so that the mark had its shape.
     clips: BTreeSet<[u32; 4]>,
-    /// The part of the page each picture was shown in that lost samples: its place stays.
+    /// The part of the page each plain picture was shown in that lost samples: its place stays.
     places: BTreeSet<[u32; 4]>,
+    /// Whether a picture lost samples a good way past the region.
+    is_spilled: bool,
 }
 
 /// A box as the bits of its corners, so that one is known again.
@@ -123,7 +125,32 @@ fn is_grid(places: &BTreeSet<[u32; 4]>) -> bool {
         })
 }
 
+/// Whether the boxes `places` are the cells of a table: every column meets every row in one.
+///
+/// Columns of any width and rows of any height make one, which says how the page is ruled. A drawing
+/// leaves cells out, for that is what draws it.
+fn is_table(places: &BTreeSet<[u32; 4]>) -> bool {
+    let columns: HashSet<_> = places.iter().map(|place| (place[0], place[2])).collect();
+    let rows: HashSet<_> = places.iter().map(|place| (place[1], place[3])).collect();
+    columns.len() > 1 && rows.len() > 1 && columns.len().saturating_mul(rows.len()) == places.len()
+}
+
+/// Whether the boxes `places` say nothing of what was in them.
+fn says_nothing(places: &BTreeSet<[u32; 4]>) -> bool {
+    is_grid(places) || is_table(places)
+}
+
 impl Left {
+    /// Notes that a picture lost samples a good way past the region ([`super::split`]).
+    pub(super) const fn spilled(&mut self) {
+        self.is_spilled = true;
+    }
+
+    /// Whether one did.
+    pub(super) const fn is_spilled(&self) -> bool {
+        self.is_spilled
+    }
+
     /// Notes that a clipping path stays whole though a region crosses it.
     pub(super) const fn clip_kept(&mut self) {
         self.has_clip = true;
@@ -131,12 +158,17 @@ impl Left {
 
     /// How many rectangles stay that what was marked had its shape from.
     fn rectangles(&self) -> usize {
-        let places = if is_grid(&self.places) {
+        let places = if says_nothing(&self.places) {
             0
         } else {
             self.places.difference(&self.clips).count()
         };
-        self.clips.len().saturating_add(places)
+        let clips = if says_nothing(&self.clips) {
+            0
+        } else {
+            self.clips.len()
+        };
+        clips.saturating_add(places)
     }
 
     /// Whether descriptions of the font `id` are named as staying.
@@ -170,8 +202,12 @@ impl Walk<'_> {
         }
     }
 
-    /// Notes that the picture placed on `area` lost samples, and that its place stays.
-    pub(super) fn picture_cut(&mut self, area: [f32; 4]) {
+    /// Notes that the picture placed on `area` lost samples, and that its place stays, which says what
+    /// was there only of a picture that `is_plain`: another's drawing was in its samples.
+    pub(super) fn picture_cut(&mut self, area: [f32; 4], is_plain: bool) {
+        if !is_plain {
+            return;
+        }
         let shown = self.graphics.certain_clip.map(|clip| shared(clip, area));
         let has_area = |area: &[f32; 4]| area[0] < area[2] && area[1] < area[3];
         let shown = shown.filter(has_area).unwrap_or(area);
@@ -314,6 +350,25 @@ fn reached(document: &Document, from: &Object) -> BTreeMap<ObjectId, By> {
     read
 }
 
+/// The objects reached from `from`.
+pub(super) fn reached_from(document: &Document, from: &Object) -> impl Iterator<Item = ObjectId> {
+    reached(document, from).into_keys()
+}
+
+/// Whether the form `object` draws nothing and leads to nothing: its content is empty, or saves and
+/// restores alone. Two check boxes may share such a one as the look of their off state.
+fn is_blank(document: &Document, object: &Object) -> bool {
+    object.as_stream().is_some_and(|stream| {
+        !super::proxies::stands_in(document, &stream.dict)
+            && document.decoded_stream_data(stream).is_some_and(|content| {
+                let mut words = content
+                    .split(u8::is_ascii_whitespace)
+                    .filter(|word| !word.is_empty());
+                words.all(|word| matches!(word, b"q" | b"Q"))
+            })
+    })
+}
+
 /// What an object that draws is, for what the report says of it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -355,7 +410,8 @@ fn drawing(document: &Document, from: &Object) -> Vec<(ObjectId, Kind)> {
             _ if is_stream && states("Width") => Kind::Cut("image object"),
             _ => return None,
         };
-        Some((id, kind))
+        let is_form = matches!(kind, Kind::Cut("form object"));
+        (!is_form || !is_blank(document, &object)).then_some((id, kind))
     };
     reached(document, from)
         .into_iter()
@@ -515,12 +571,13 @@ pub(super) fn stood_in_for(document: &Document, page: &AppliedPage) -> HashSet<O
 #[derive(Default)]
 struct Versions<'a> {
     images: Written<ObjectId, (&'a [u8], Option<&'a [u8]>)>,
-    forms: Written<ObjectId, Marks<'a>>,
-    parts: Written<ObjectId, Vec<(usize, usize, Marks<'a>)>>,
+    forms: Written<ObjectId, Vec<u8>>,
+    parts: Written<ObjectId, Vec<(usize, usize, Vec<u8>)>>,
     located: Written<(Option<usize>, &'a Key), &'a Built>,
 }
 
-/// A version of a content stream, or of a piece of one, equal to another that shows the same.
+/// A version of a content stream, or of a piece of one, read once for what it is compared by
+/// ([`Marks::compared`]), however many others it is compared with.
 ///
 /// The number that restores a removed word's advance in a `TJ` array (§9.4.3) is rounded by where
 /// the stream is placed, and holds nothing of the word, so the numbers of such an array are not
@@ -544,7 +601,7 @@ impl Marks<'_> {
         own.unwrap_or(&self.page.resources).clone()
     }
 
-    /// The bytes without the numbers of its `TJ` arrays.
+    /// The bytes without the numbers of its `TJ` arrays, its tokens one space apart.
     fn compared(&self) -> Vec<u8> {
         let mut lexer = Lexer::at(self.bytes, 0);
         let mut resources = None;
@@ -588,9 +645,7 @@ impl Marks<'_> {
                 Token::Keyword(b"true" | b"false" | b"null") => {}
                 Token::Keyword(keyword) => {
                     if keyword == b"TJ" && depth == 0 {
-                        for (from, to) in numbers.drain(..).rev() {
-                            out.drain(from..to);
-                        }
+                        without_ranges(&mut out, &numbers);
                     }
                     numbers.clear();
                 }
@@ -603,10 +658,19 @@ impl Marks<'_> {
     }
 }
 
-impl PartialEq for Marks<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.bytes == other.bytes || self.compared() == other.compared()
+/// Takes `ranges`, in order and apart, out of `bytes`, in one pass over what follows the first.
+fn without_ranges(bytes: &mut Vec<u8>, ranges: &[(usize, usize)]) {
+    let Some((first, _)) = ranges.first() else {
+        return;
+    };
+    let tail = bytes.split_off((*first).min(bytes.len()));
+    let mut from = 0usize;
+    for (start, end) in ranges {
+        let start = start.saturating_sub(*first);
+        bytes.extend_from_slice(tail.get(from..start).unwrap_or_default());
+        from = end.saturating_sub(*first);
     }
+    bytes.extend_from_slice(tail.get(from..).unwrap_or_default());
 }
 
 /// One way an object is written, with the pages that write it so and whether they lost something
@@ -666,12 +730,13 @@ impl<'a> Versions<'a> {
                 add(&mut out.images, image.id, by, version);
             }
             for form in &page.forms {
-                let version = marks(Some(form.id), form.content.as_slice());
+                let version = marks(Some(form.id), form.content.as_slice()).compared();
                 add(&mut out.forms, form.id, (page.number, true), version);
             }
             for part in &page.parts {
                 let edits = part.edits.iter();
-                let edits = edits.map(|(from, to, bytes)| (*from, *to, marks(None, bytes)));
+                let edits =
+                    edits.map(|(from, to, bytes)| (*from, *to, marks(None, bytes).compared()));
                 let by = (page.number, !part.edits.is_empty());
                 add(&mut out.parts, part.id, by, edits.collect());
             }
@@ -1154,4 +1219,19 @@ fn pages(numbers: &BTreeSet<usize>) -> String {
     }
     let noun = if numbers.len() == 1 { "page" } else { "pages" };
     format!("{noun} {}", listed(&shown, shown.len(), ""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::without_ranges;
+
+    /// Each range goes and everything round it stays, in the order it had.
+    #[test]
+    fn ranges_go_in_one_pass() {
+        let mut bytes = b"[ (a) 12 (b) 3 4 (c) ] ".to_vec();
+        without_ranges(&mut bytes, &[(6, 9), (13, 15), (15, 17)]);
+        assert_eq!(bytes, b"[ (a) (b) (c) ] ");
+        without_ranges(&mut bytes, &[]);
+        assert_eq!(bytes, b"[ (a) (b) (c) ] ");
+    }
 }

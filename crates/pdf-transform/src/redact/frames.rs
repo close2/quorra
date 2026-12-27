@@ -12,7 +12,7 @@ use super::forms::Asked;
 use super::{
     AddedForms, AddedImages, AddedMasks, AddedStates, Edits, Entered, FormEdit, Frame,
     GraphicsState, InForce, MAX_DEPTH, Operand, Overrides, Saved, TextState, Walk, apply_edits,
-    holds, overlaps, page_resources, stated_resources,
+    holds, map_box, overlaps, page_resources, proxies, stated_resources,
 };
 
 /// What a stream's edits name that its producer's resources do not hold.
@@ -117,6 +117,20 @@ impl Walk<'_> {
         }
     }
 
+    /// Whether a form stands in for something of another file under a region. It is drawn as that,
+    /// whatever its own marks are, so the region meets it where it meets its box.
+    fn meets_a_stand_in(
+        &self,
+        form: &Dictionary,
+        bounds: Option<[f32; 4]>,
+        placed: Transform,
+    ) -> bool {
+        let meets = |region: &[f32; 4]| {
+            bounds.is_none_or(|bounds| overlaps(*region, map_box(placed, bounds)))
+        };
+        proxies::stands_in(self.document, form) && self.regions.iter().any(meets)
+    }
+
     /// `Do` on a form `XObject` (§8.10): the walk **enters** the form's own content stream.
     ///
     /// A form is "a self-contained description of any sequence of graphics objects" (§8.10.1), so
@@ -202,7 +216,14 @@ impl Walk<'_> {
         }
         walked?;
 
-        let edited = (!edits.is_empty()).then(|| apply_edits(&data, edits));
+        let is_proxy = self.meets_a_stand_in(&stream.dict, bounds, placed);
+        if is_proxy && self.reading_back {
+            return Err(format!(
+                "§8.10.4 and §14.11.7: the form /{shown} under the region still leads to what it \
+                 stands in for"
+            ));
+        }
+        let edited = (is_proxy || !edits.is_empty()).then(|| apply_edits(&data, edits));
         let Some(content) = edited else {
             if let Some(id) = form_id {
                 self.seen.forms.push((id, None));

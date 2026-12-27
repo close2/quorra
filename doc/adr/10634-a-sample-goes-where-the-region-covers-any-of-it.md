@@ -1,6 +1,6 @@
 # 10634 — A sample goes where the region covers any of it
 
-Status: accepted. Session 3420. Review 3418's C03. Clauses: ISO 32000-2 §12.5.6.23, §8.9.5.2. Amends section 2 of ADR 1126. Code:
+Status: accepted. Session 3420. Review 3418's C03. Amended by ADR 10680 (a large sample is cut first). Clauses: ISO 32000-2 §12.5.6.23, §8.9.5.2. Amends section 2 of ADR 1126. Code:
 `redact.rs` (`cleared_cells`, `SampleAxes`), `redact/images.rs`, `redact/inline.rs`.
 
 ## Context
@@ -25,11 +25,7 @@ so nothing was destroyed, and the picture was counted as cleared.
 
 **A share of the area,** a half or a tenth. No share is safe for a picture of one sample, and any number would be a guess.
 
-**Cutting the sample in two,** by writing the picture with more samples. It would keep what is outside the region exactly, and it means
-composing a new picture, with every codec, mask and `/Decode` that goes with it. It is open to a later round.
-
 ## What it costs
 
-The picture loses up to one sample more on each side of the region. At 300 dpi that is a twelfth of a millimetre. A picture of a few large
-samples loses much more: a page background written as one row of colours goes black for the full height of the page wherever a region
-touches it. The clause asks for the data to go and does not ask for the rest to stay, so the error is on that side.
+The picture loses up to one sample more on each side of the region. At 300 dpi that is a twelfth of a millimetre. A sample that would reach
+further than 2 points past the region is written as several first (ADR 10680).

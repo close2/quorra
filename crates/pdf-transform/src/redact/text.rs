@@ -342,16 +342,21 @@ impl Walk<'_> {
         Ok(())
     }
 
-    /// `TJ` (§9.4.3): an array of strings and adjustments.
+    /// `TJ` (§9.4.3): an array of strings and adjustments, the last before the operator (§7.8.2).
     pub(super) fn show_array(
         &mut self,
         operands: &[(Operand, usize)],
         keyword_start: usize,
     ) -> Result<(), String> {
-        let Some((elements, start)) = operands.iter().find_map(|(operand, start)| match operand {
-            Operand::Array(elements) => Some((elements, *start)),
-            _ => None,
-        }) else {
+        let Some((elements, start)) =
+            operands
+                .iter()
+                .rev()
+                .find_map(|(operand, start)| match operand {
+                    Operand::Array(elements) => Some((elements, *start)),
+                    _ => None,
+                })
+        else {
             return Ok(());
         };
         if let Some(inner) = self.rewrite_show(elements)? {
