@@ -643,3 +643,93 @@ fn a_set_of_radio_buttons_with_a_value_and_none_on_is_said() {
     let comparison = after(signed, &[(8, &kid("B", "Off"))]);
     assert!(comparison.shows_another_state(), "turned off");
 }
+
+/// **A value that no button has a state for is said** (review 3390 C04): the form holds an answer and the
+/// page shows none. Where one is on, or the file leaves the state to the value (ADR 9798), or nothing
+/// was answered, there is nothing to say.
+#[test]
+fn a_value_no_button_has_a_state_for_is_said() {
+    let states = "/AP << /N << /Yes 8 0 R /Off 9 0 R >> >>";
+    for (value, said) in [
+        ("/V /Zzz", true),
+        ("/V (Zzz)", true),
+        ("/V /", false),
+        ("/V ()", false),
+        ("/V /Off /M (D:2026)", false),
+    ] {
+        let field = format!("/FT /Btn /T (Agreed) {states} /AS /Off");
+        let comparison = written_again(
+            &format!("{field} /V /Off"),
+            &format!("{field} {value}"),
+            &[],
+        );
+        if !value.contains("/M") {
+            is_permitted_from(value, &comparison, Some(1));
+        }
+        assert_eq!(comparison.shows_another_state(), said, "{value}");
+    }
+    let kid = |own: &str, more: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Parent 6 0 R /Rect [0 0 5 5] /P 3 0 R {more} \
+             /AP << /N << /{own} 9 0 R /Off 9 0 R >> >> >>"
+        )
+    };
+    let named = "/T (One) /AS /Off";
+    for (case, flags, now, kids, on, said) in [
+        (
+            "radio, of no button",
+            32768,
+            "C",
+            ["/AS /Off"; 2],
+            None,
+            true,
+        ),
+        ("boxes, of no button", 0, "C", ["/AS /Off"; 2], None, true),
+        (
+            "boxes, one on",
+            0,
+            "B",
+            ["/AS /Off"; 2],
+            Some("/AS /B"),
+            false,
+        ),
+        (
+            "radio, by its value",
+            32768,
+            "B",
+            ["/AS /Off", ""],
+            None,
+            false,
+        ),
+        // A box of its own name below the value says whether it is chosen, and another one is.
+        (
+            "a box of its own name",
+            0,
+            "B",
+            [named, "/AS /Off"],
+            Some("/AS /B"),
+            false,
+        ),
+    ] {
+        let field = |value: &str| {
+            format!("<< /FT /Btn /Ff {flags} /T (Answer) {value} /Kids [7 0 R 8 0 R] >>")
+        };
+        let signed = signed_with_page(
+            &catalog("6 0 R"),
+            &page("7 0 R 8 0 R"),
+            &[
+                &field(""),
+                &kid("A", kids[0]),
+                &kid("B", kids[1]),
+                APPEARANCE,
+            ],
+        );
+        let value = field(&format!("/V /{now}"));
+        let on = on.map(|state| kid("B", state));
+        let mut objects = vec![(6, value.as_str())];
+        objects.extend(on.as_deref().map(|on| (8, on)));
+        let comparison = after(signed, &objects);
+        is_permitted_from(case, &comparison, Some(1));
+        assert_eq!(comparison.shows_another_state(), said, "{case}");
+    }
+}

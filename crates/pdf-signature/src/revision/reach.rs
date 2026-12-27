@@ -93,7 +93,8 @@ impl Ways {
         !self.store && !self.listed && !self.otherwise && !self.value && !self.serves_the_document()
     }
 
-    /// Whether nothing but the document security store reaches the object.
+    /// Whether nothing but the document security store, if that, reaches the object: what an update
+    /// adds to a store has no way here at all. [`Self::was_the_stores`] asks that the store does.
     pub(super) fn only_the_store(&self) -> bool {
         !self.drawn
             && !self.properties
@@ -102,6 +103,14 @@ impl Ways {
             && !self.appearance
             && !self.listed
             && !self.value
+    }
+
+    /// Whether the revision had the object in its document security store and nowhere else.
+    ///
+    /// An entry that says which page something is on names an object too ([`Self::no_page`]). It is no
+    /// other use of an object the store holds, and it does not put one there.
+    pub(super) fn was_the_stores(&self) -> bool {
+        self.store && !self.no_page && self.only_the_store()
     }
 
     /// Whether every entry that reaches the object is one that reaches an annotation or a field:
@@ -419,7 +428,7 @@ pub(super) fn still_reached(
     besides: impl Iterator<Item = u32>,
 ) -> Option<BTreeSet<u32>> {
     let since = current.bytes_parsed();
-    let is_the_stores = |number: &u32| reached.ways.get(number).is_some_and(Ways::only_the_store);
+    let is_the_stores = |number: &u32| reached.ways.get(number).is_some_and(Ways::was_the_stores);
     let mut found: BTreeSet<u32> = reached.ways.keys().copied().collect();
     let all = found.len();
     found.retain(|number| !is_the_stores(number));

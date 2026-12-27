@@ -118,3 +118,57 @@ fn a_field_under_the_number_of_a_page_taken_out_is_a_field() {
         Modification::FormFillingAndAnnotation,
     );
 }
+
+/// **What a signed entry names as its page is named by the document** (review 3390 C01): an object an
+/// update defines under that number was not held by a store, and did not leave with one. Nothing in the
+/// update need name it, so it is the object itself that has to be judged.
+#[test]
+fn an_object_a_signed_entry_names_as_its_page_is_not_outside_the_document() {
+    let widget = "<< /FT /Tx /T (kept) /Type /Annot /Subtype /Widget /Rect [1 1 6 6] /P 50 0 R >>";
+    let of_the_widget = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+    let of_an_element = CATALOG.replace("/AcroForm", "/StructTreeRoot 6 0 R /AcroForm");
+    let tree = "<< /Type /StructTreeRoot /K << /S /P /Pg 50 0 R >> >>";
+    let page = "<< /Type 51 0 R /Parent 2 0 R /MediaBox [0 0 90 90] >>";
+    let note = "<< /Note (x) /More 51 0 R >>";
+    for (catalog, extra) in [(&of_the_widget, widget), (&of_an_element, tree)] {
+        for objects in [
+            vec![(50, "<< /Note (x) >>")],
+            vec![(50, note), (51, "(y)")],
+            vec![(50, page), (51, "/Page")],
+        ] {
+            let comparison = after(signed_file_under(catalog, &[extra]), &objects);
+            for level in LEVELS {
+                refused(&comparison, level);
+            }
+        }
+        // A store given that number is one, and is the document's until another takes its place.
+        let stored =
+            |store: u32| catalog.replace("/AcroForm", &format!("/DSS {store} 0 R /AcroForm"));
+        let (first, second) = (stored(50), stored(60));
+        let store = "<< /Type /DSS /Certs [52 0 R] >>";
+        let mut bytes = signed_file_under(catalog, &[extra]);
+        update(
+            &mut bytes,
+            &[(1, &first), (50, store), (52, STREAM)],
+            &[],
+            1,
+        );
+        permitted(&compared(bytes.clone()), Modification::None);
+        update(&mut bytes, &[(1, &second), (60, store)], &[], 1);
+        let left = compared(bytes);
+        for level in LEVELS {
+            refused(&left, level);
+        }
+    }
+}
+
+/// A page says that it is one in a `/Type` that may be an object of its own (§7.3.10), and a reader that
+/// looks for pages follows it.
+#[test]
+fn a_page_whose_type_is_its_own_object_is_a_change_as_well() {
+    let page = "<< /Type 7 0 R /Parent 2 0 R /MediaBox [0 0 90 90] >>";
+    let comparison = after(signed_file(&[]), &[(6, page), (7, "/Page")]);
+    for level in LEVELS {
+        refused(&comparison, level);
+    }
+}

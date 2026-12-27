@@ -869,3 +869,114 @@ fn a_damaged_object_stated_again_is_a_change_no_table_lists() {
     bytes.extend_from_slice(b"8 0 obj\n<< /a 10 0 R /b 9 0 R /Bad ] >>\nendobj\n");
     refused_at_every_level(&bytes);
 }
+
+/// The signed file with an annotation (11) that runs a script (12) and a text field (13) whose value is an
+/// object of its own (14), both of them members of object stream 50.
+fn signed_with_members() -> Vec<u8> {
+    let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [11 0 R 13 0 R] >>";
+    let link = "<< /Type /Annot /Subtype /Link /A 12 0 R /Rect [2 2 3 3] >>";
+    let field = "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Town) /V 14 0 R /Rect [0 0 9 9] >>";
+    let members = [(12, "<< /S /URI /URI (a) >>"), (14, "(Ada)")];
+    let stream = packed(&members, "");
+    signed_with_a_stream(page, &[(11, link), (13, field)], &[12, 14], &stream)
+}
+
+/// **Null is what an object is that an update wrote as null, and not one this reader could not read**
+/// (review 3390 C03): a program that repairs the dictionary has the script it holds.
+#[test]
+fn an_object_an_update_wrote_unreadably_is_not_taken_away() {
+    let script = "<< /S /JavaScript /JS (app.alert(1)) /Bad ] >>";
+    for (number, first) in [
+        (12, Modification::FormFillingAndAnnotation),
+        (14, Modification::FormFilling),
+    ] {
+        // Damaged where it stands, and damaged in an object stream of the update.
+        let mut plain = signed_with_members();
+        under_a_table_stream(&mut plain, &[(number, script)], &[], "");
+        refused_at_every_level(&plain);
+        let mut in_a_stream = signed_with_members();
+        let stream = packed(&[(number, script)], "");
+        under_a_table_stream(
+            &mut in_a_stream,
+            &[(51, &stream)],
+            &[(number, 2, 51, 0)],
+            "",
+        );
+        refused_at_every_level(&in_a_stream);
+        // Written as null in either way, or freed.
+        let mut null = signed_with_members();
+        under_a_table_stream(&mut null, &[(number, "null")], &[], "");
+        let mut null_in_a_stream = signed_with_members();
+        let stream = packed(&[(number, "null")], "");
+        under_a_table_stream(
+            &mut null_in_a_stream,
+            &[(51, &stream)],
+            &[(number, 2, 51, 0)],
+            "",
+        );
+        let mut freed = signed_with_members();
+        under_a_table_stream(&mut freed, &[], &[(number, 0, 0, 1)], "");
+        for bytes in [null, null_in_a_stream, freed] {
+            permitted(&compared(bytes), first);
+        }
+    }
+    // What an annotation of the update names is no plain value where it cannot be read.
+    let link = "<< /Type /Annot /Subtype /Link /A << /S /URI /URI (b) /IsMap 60 0 R >> \
+                /Rect [2 2 3 3] >>";
+    for (body, is_read) in [("true", true), ("<< /Bad ] >>", false)] {
+        let mut bytes = signed_with_page(
+            CATALOG,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [6 0 R] >>",
+            &["<< /Type /Annot /Subtype /Link /Rect [2 2 3 3] >>"],
+        );
+        update(&mut bytes, &[(6, link), (60, body)], &[], 1);
+        let comparison = compared(bytes);
+        let level = Modification::FormFillingAndAnnotation;
+        if is_read {
+            permitted(&comparison, level);
+        } else {
+            refused_or_not_ranked(&comparison, level);
+        }
+    }
+}
+
+/// **An object the update wrote unreadably is not the signed one written again**, though this reader falls
+/// back to that one, whose header is the last it can read: another program shows what the update wrote.
+/// An entry that is some bytes off its own object leads to it all the same.
+#[test]
+fn a_signed_object_read_in_place_of_a_damaged_one_is_changed() {
+    let page =
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 6 0 R /Annots [7 0 R] >>";
+    let note = "<< /Type /Annot /Subtype /Text /Contents (Paid) /Rect [1 1 2 2] >>";
+    let signed = || signed_with_page(CATALOG, page, &[CONTENT, note]);
+    for (number, damaged) in [
+        (
+            3,
+            page.replace("6 0 R", "8 0 R").replace(" >>", " /Bad ] >>"),
+        ),
+        (7, note.replace("Paid", "Owed").replace(" >>", " /Bad ] >>")),
+    ] {
+        let mut bytes = signed();
+        update(&mut bytes, &[(number, &damaged)], &[], 1);
+        refused_at_every_level(&bytes);
+        // Nor is what an earlier update wrote, where a later one wrote it unreadably.
+        let mut twice = signed();
+        let whole = if number == 3 { page } else { note };
+        update(&mut twice, &[(number, whole)], &[], 1);
+        permitted(&compared(twice.clone()), Modification::None);
+        update(&mut twice, &[(number, &damaged)], &[], 1);
+        refused_at_every_level(&twice);
+        // A later update that writes it whole is the one that counts.
+        update(&mut bytes, &[(number, whole)], &[], 1);
+        permitted(&compared(bytes), Modification::None);
+    }
+    let mut bytes = signed();
+    update(&mut bytes, &[(7, note)], &[], 1);
+    let mut text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("7 0 obj").expect("the copy");
+    text = text.replace(
+        &format!("{at:010} 00000 n"),
+        &format!("{:010} 00000 n", at + 3),
+    );
+    permitted(&compared(text.into_bytes()), Modification::None);
+}

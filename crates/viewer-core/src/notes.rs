@@ -3519,7 +3519,7 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::FieldFilledIn => "a form field filled in",
         Kind::FieldDrawnAgain => {
             "a form field drawn again with the value it had, and whether it shows that value is asked \
-             of check boxes and radio buttons alone, and said below where one does not"
+             of check boxes and radio buttons alone, and said below where the update made one differ"
         }
         Kind::Signing => "a signature applied",
         Kind::SignatureUndone => "a signature taken away or changed",
@@ -3546,7 +3546,10 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
              (§14.3.2, §14.3.3)"
         }
         Kind::CatalogReplaced => "the document's catalog, replaced by another",
-        Kind::Unplaceable => "an object neither state's cross-reference table places",
+        Kind::Unplaceable => {
+            "an object neither state's cross-reference table places, or that a later update wrote in a \
+             way this program cannot read"
+        }
         Kind::Unclassified => "a change this program will not put a name to",
     }
 }
@@ -6012,6 +6015,37 @@ mod tests {
             assert_eq!(times(&linked, ACTS), 1, "{level}: {linked:?}");
             assert_eq!(times(&linked, DIFFERS), 0, "{level}: {linked:?}");
         }
+    }
+
+    /// **What is said to follow does follow** (review 3390 C05): a check box that showed another answer when
+    /// it was signed, and is drawn again so, is named by nothing after the sentence about it.
+    #[test]
+    fn a_field_drawn_again_promises_only_what_the_update_made() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = "<< /Type /Catalog /Pages 2 0 R \
+                       /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>";
+        let ticked = |more: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agreed) /Rect [0 0 5 5] /V /Off \
+                 /AS /Yes /AP << /N << /Yes 7 0 R /Off 7 0 R >> >> {more} >>"
+            )
+        };
+        let form = "<< /Type /XObject /Subtype /Form /BBox [0 0 5 5] /Length 0 >>\n\
+                    stream\n\nendstream";
+        let mut bytes = signed_document_with(catalog, signature, &[&ticked(""), form]);
+        append(&mut bytes, &[(6, &ticked("/M (D:2026)"))]);
+        let document = Document::open(bytes).expect("a valid file");
+        let notes = about(&document, &crate::TrustPolicy::default()).notes;
+        let said = notes.join("\n");
+        assert!(
+            said.contains("a form field drawn again with the value it had"),
+            "{said}"
+        );
+        assert!(!said.contains("the page shows one answer"), "{said}");
+        assert!(!said.contains("said below where one does not"), "{said}");
+        assert!(said.contains("where the update made one differ"), "{said}");
     }
 
     /// **A look for a declaration that stopped is said to have stopped** (ADR 10438), and not that

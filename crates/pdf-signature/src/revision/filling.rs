@@ -543,12 +543,17 @@ impl<'d> Fields<'d> {
     }
 
     /// What of field `number` shows another answer than its value: each widget that is in another
-    /// state, and the field itself where a radio button has the state its value names and none is in it.
+    /// state, and the field itself where none of them is in the one its value names.
     ///
     /// ISO 32000-2 §12.7.5.2.4: "The parent field's V entry holds a name object corresponding to the
     /// appearance state of whichever child field is currently in the on state". One radio button is off
     /// beside the one that is chosen, whose state may have its name too (Table 229's `RadiosInUnison`),
     /// so a set is asked whether one of it is on, and a check box is asked alone.
+    ///
+    /// A value that no button has a state for is an answer that the form holds and no button shows. That
+    /// is said of the field that states the value: a box of a name of its own that takes it from above
+    /// is one of several it may speak of. An empty name is no answer. A button that states no `/AS` shows
+    /// the state of the value where it has one (ADR 9798).
     fn shown_otherwise(&self, number: u32) -> BTreeSet<Otherwise> {
         /// Table 229's Radio, bit 16, and Pushbutton, bit 17.
         const RADIO: i64 = 1 << 15;
@@ -571,15 +576,20 @@ impl<'d> Fields<'d> {
             return found;
         };
         let off = digest(OFF);
-        let (mut offers, mut is_on) = (false, false);
+        // Whether a button has the state of the value, one is in it, and one states what it is in.
+        let (mut offers, mut is_on, mut is_shown) = (false, false, false);
         for (number, widget) in self.widgets(number, &field) {
             let state = self.stated(&widget, "AS");
+            if state.0.is_null() {
+                is_on |= self.has_the_state(&widget, &value, &state_of_it);
+            }
             if !matches!(state.0, Object::Name(_)) {
                 continue;
             }
             let Some((state, _)) = self.name(state) else {
                 continue;
             };
+            is_shown = true;
             if state == value {
                 is_on = true;
             } else if state != off {
@@ -591,7 +601,12 @@ impl<'d> Fields<'d> {
                 }
             }
         }
-        if flags & RADIO != 0 && offers && !is_on {
+        let is_of_none = is_shown
+            && !offers
+            && value != off
+            && !state_of_it.is_empty()
+            && field.get("V").is_some();
+        if !is_on && (is_of_none || offers && flags & RADIO != 0) {
             found.insert(Otherwise::Set);
         }
         found
@@ -642,7 +657,7 @@ impl<'d> Fields<'d> {
 enum Otherwise {
     /// This widget is in another state.
     Widget(u32),
-    /// None of its radio buttons is in the state its value names.
+    /// None of its buttons is in the state its value names.
     Set,
 }
 

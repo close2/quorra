@@ -89,9 +89,9 @@ pub use allowance::Allowance;
 pub use crypt::{Credential, HandlerCipher, Permissions, RecipientKey, UnboundPermissions};
 pub use date::Date;
 pub use document::{
-    CompressedRecovery, DecodedStreamCache, Decoding, Document, DocumentIdentity, ImageStream,
-    MAX_FILTER_STAGES, MalformedChain, ObjectsLost, StreamRefusal, StreamRole, StreamSource,
-    Supplement, place_of,
+    CompressedRecovery, DecodedStreamCache, Decoding, Document, DocumentIdentity, FoundAt,
+    ImageStream, MAX_FILTER_STAGES, MalformedChain, ObjectsLost, StreamRefusal, StreamRole,
+    StreamSource, Supplement, place_of,
 };
 pub use error::{SyntaxError, SyntaxResult};
 pub use file::{FileBytes, NoRoom, Standing, read_file};

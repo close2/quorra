@@ -68,7 +68,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::xref::{self, Location, XrefTable};
-use pdf_syntax::{Dictionary, Document, Object, ObjectId, SyntaxError};
+use pdf_syntax::{Dictionary, Document, FoundAt, Object, ObjectId, SyntaxError};
 
 use allowance::Allowance;
 use claim::{Claim, Claims, Stands, Subject};
@@ -504,7 +504,8 @@ pub enum Kind {
     ModificationDate,
     /// Table 15's `/Root` names a different object than the signed revision's trailer did.
     CatalogReplaced,
-    /// Neither state places the object, so nothing is known about it — not even that it changed.
+    /// Neither state places the object, or an update wrote it so that this reader could not read it, so
+    /// nothing is known about it — not even that it changed.
     Unplaceable,
     /// None of the above. A change, named, and ranked as permitted by no level.
     Unclassified,
@@ -1866,6 +1867,9 @@ struct Evidence<'a> {
     buckets: BTreeMap<u32, Bucket>,
     /// The signatures of both states.
     signatures: Signatures<'a>,
+    /// The objects of the current state that were found by their own headers and not by their
+    /// entries. Every changed object has been read by now ([`reading::are_read_within_the_files`]).
+    misfiled: BTreeSet<u32>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// What the changed objects name.
@@ -1927,6 +1931,7 @@ impl<'a> Evidence<'a> {
             reached,
             buckets: touched.iter().copied().collect(),
             signatures: Signatures::of(signed, current, touched),
+            misfiled: current.misfiled_objects().into_iter().collect(),
             material: validation_material(current),
             named: Named::default(),
             carriers: carriers(current),
@@ -2150,7 +2155,7 @@ impl<'a> Evidence<'a> {
     /// Whether changed object `number` is one the signed revision had in its document security store
     /// and nowhere else, and that the document leads to no more ([`reach::still_reached`]).
     fn has_left_with_its_store(&self, number: u32) -> bool {
-        self.ways(number).is_some_and(Ways::only_the_store)
+        self.ways(number).is_some_and(Ways::was_the_stores)
             && !self.of_the_document.contains(&number)
     }
 
@@ -2202,6 +2207,32 @@ impl<'a> Evidence<'a> {
     /// repeats what stood there (ADR 9950).
     fn is_out_of_reach(&self, number: u32) -> bool {
         self.signed.generation_of(number) != self.current.generation_of(number)
+    }
+
+    /// Whether the updates wrote object `number` so that this reader could not read it, `now` being
+    /// what it answers instead: null, or an older writing whose header it found.
+    ///
+    /// Neither is what the update says. A program that repairs what this one gives up on shows it, so
+    /// an object that reads so is not taken for one that was taken away, nor for the signed one written
+    /// again (ADR 10499). An entry some bytes off its own object leads to that object all the same.
+    fn is_written_unreadably(&self, number: u32, now: &Object) -> bool {
+        if !now.is_null() && !self.misfiled.contains(&number) {
+            return false;
+        }
+        let end = self.signed.bytes().len();
+        let is_the_updates =
+            placement(self.current.xref(), number).is_some_and(|(offset, _)| offset >= end);
+        match self.current.found_at(number) {
+            None => is_the_updates || !self.before(number).is_null(),
+            Some(FoundAt::Offset(found)) => {
+                let is_older = || {
+                    let damaged = self.current.damaged_dictionaries();
+                    damaged.get(&number).is_some_and(|it| it.stopped_at > found)
+                };
+                is_the_updates && (found < end || is_older())
+            }
+            Some(FoundAt::AMember) => false,
+        }
     }
 
     /// Whether object `number` is one the updates added under a number the signed revision named
@@ -2837,14 +2868,23 @@ impl Evidence<'_> {
                 return Claim::judged(Kind::ObjectStream, Exercise::Nothing);
             }
         }
-        // Where the tree yields no page, a reader looks for the objects that say they are one.
+        // Where the tree yields no page, a reader looks for the objects that say they are one, in a
+        // `/Type` that may be an object of its own.
+        let held = if bucket == Bucket::Removed {
+            self.signed
+        } else {
+            self.current
+        };
         if (bucket == Bucket::Added && !self.of_the_document.contains(&number)
             || self.has_left_with_its_store(number))
-            && dict
+            && !dict
                 .as_ref()
-                .is_none_or(|dict| name(dict, "Type").as_deref() != Some("Page"))
+                .is_some_and(|dict| says_it_is_a_page(held, dict))
         {
             return Claim::judged(Kind::OutsideTheDocument, Exercise::Nothing);
+        }
+        if bucket != Bucket::Removed && self.is_written_unreadably(number, &object) {
+            return Claim::refused(Kind::Unplaceable, Exercise::Unrecognised);
         }
         if self.dates.objects.contains(&number) {
             // Table 258 names no right for it.
@@ -4549,6 +4589,11 @@ fn only_locks(was: &Dictionary, now: &Dictionary) -> bool {
     flags(was)
         .zip(flags(now))
         .is_some_and(|(was, now)| was & now == was && (was ^ now) & !PRINT_AND_LOCKED == 0)
+}
+
+/// Whether a dictionary of `document` states Table 31's `/Type`, itself or by an object of its own.
+fn says_it_is_a_page(document: &Document, dict: &Dictionary) -> bool {
+    matches!(document.get_key(dict, "Type"), Object::Name(kind) if kind.as_bytes() == b"Page")
 }
 
 /// Whether a dictionary is Table 166's annotation.

@@ -141,6 +141,33 @@ fn what_fields_share_is_followed_once_for_all_of_them() {
     });
 }
 
+/// The fields below one that states their value, an array whose every member an update wrote again.
+#[test]
+fn a_value_many_fields_inherit_is_followed_once_for_all_of_them() {
+    grows_with_the_file("fields that take one value from above", |count| {
+        let catalog = CATALOG.replace("[5 0 R]", "[5 0 R 6 0 R]");
+        let kids = references(7, count);
+        let values = references(7 + count, count);
+        let mut extra = vec![format!("<< /FT /Ch /T (a) /V [{values}] /Kids [{kids}] >>")];
+        extra.extend((0..count).map(|index| format!("<< /T (f{index}) /Parent 6 0 R >>")));
+        extra.extend((0..count).map(|_| "(one)".to_owned()));
+        let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+        let members: Vec<(u32, String)> = (7 + count..7 + 2 * count)
+            .map(|number| (number, "(another)".to_owned()))
+            .collect();
+        let bytes = updated(signed(&catalog, page, &extra), &members);
+        let last = format!("a.f{}", count - 1);
+        let (_, comparison) = counted(bytes.clone());
+        steps::taken();
+        let judged = comparison.against_transform(&transform(FieldSelection::Include(vec![last])));
+        let read = steps::taken();
+        let objects = u64::from(count);
+        assert_eq!(judged, Ok(FieldJudgement::CoveredFieldChanged { objects }));
+        assert!(read <= u64::from(count) * 20, "{read} for {count}");
+        bytes
+    });
+}
+
 /// A page whose `/Annots` an update extended with as many annotations as it had.
 #[test]
 fn an_array_extended_is_compared_member_by_member() {

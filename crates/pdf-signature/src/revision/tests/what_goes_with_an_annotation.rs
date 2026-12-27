@@ -179,6 +179,36 @@ fn a_value_that_is_its_own_object_is_filled_in() {
     }
 }
 
+/// **An object is its number and its generation** (§7.3.10): an action or a value written again at the
+/// next generation, word for word, is one the signed annotation or field has lost (review 3390 C07).
+#[test]
+fn a_part_or_a_value_at_another_generation_is_lost() {
+    for (number, repeated) in [(12, PARTS[6]), (15, PARTS[9])] {
+        for generation in [0, 1] {
+            let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                           /AcroForm << /Fields [5 0 R 14 0 R] /SigFlags 3 >> >>";
+            let mut bytes =
+                signed_with_page(catalog, &page("5 0 R 6 0 R 9 0 R 11 0 R 14 0 R"), &PARTS);
+            update(&mut bytes, &[(number, repeated)], &[], 1);
+            let mut text = String::from_utf8(bytes).expect("ascii");
+            let header = format!("{number} 0 obj\n");
+            let at = text.rfind(&header).expect("the copy");
+            let entry = text.rfind(" 00000 n ").expect("its entry");
+            text.replace_range(entry..entry + 9, &format!(" 0000{generation} n "));
+            let moved = format!("{number} {generation} obj\n");
+            text.replace_range(at..at + header.len(), &moved);
+            let comparison = compared(text.into_bytes());
+            for level in LEVELS {
+                if generation == 0 {
+                    permitted(&comparison, level);
+                } else {
+                    refused(&comparison, level);
+                }
+            }
+        }
+    }
+}
+
 /// ISO 32000-2 §12.7.5.2.3: "The value of the V key shall also be the value of the AS key."
 #[test]
 fn a_check_box_whose_value_alone_is_written_is_said_to_show_another_state() {

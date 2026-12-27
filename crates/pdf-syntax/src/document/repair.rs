@@ -8,6 +8,15 @@ use crate::file::NoRoom;
 use crate::object::{Object, ObjectId};
 use crate::xref::{Location, XrefTable};
 
+/// Where an object stands in the file ([`Document::found_at`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FoundAt {
+    /// At this offset, where its header is.
+    Offset(usize),
+    /// In the object stream its entry names (ISO 32000-2 §7.5.7).
+    AMember,
+}
+
 impl Document {
     /// Finds an object by its own header, where the table's entry for it was disproved.
     ///
@@ -58,6 +67,35 @@ impl Document {
             crate::repair::Site::Object(found),
         );
         Some((found.generation, object))
+    }
+
+    /// Where object `number` stands that [`Self::get`] answers for, `None` where it could read none.
+    ///
+    /// A null is two things in a file: a value it writes (ISO 32000-2 §7.3.9), and what is answered
+    /// for an object that did not parse. And an object may have been found by its own header, away from
+    /// where its entry has it. A caller that compares two states of a file asks which of these it was
+    /// given. The object is parsed again, as it is read.
+    #[must_use]
+    pub fn found_at(&self, number: u32) -> Option<FoundAt> {
+        let is_there = |offset: usize| {
+            self.parse_at(offset)
+                .is_some_and(|(found, _)| found.number == number)
+        };
+        match self.xref.location(number) {
+            Some(Location::InStream { stream, .. }) => self
+                .expand_object_stream(stream)?
+                .contains_key(&number)
+                .then_some(FoundAt::AMember),
+            Some(Location::Supplied) => None,
+            Some(Location::Offset(offset)) if is_there(offset) => Some(FoundAt::Offset(offset)),
+            None if !self.xref.declared_and_unread(number) => None,
+            Some(Location::Offset(_)) | None => {
+                let Location::Offset(offset) = self.object_headers().location(number)? else {
+                    return None;
+                };
+                is_there(offset).then_some(FoundAt::Offset(offset))
+            }
+        }
     }
 
     /// The object numbers this reader finds by the file's own headers because the table declared an
@@ -129,5 +167,46 @@ impl Document {
     #[must_use]
     pub fn scan_refused(&self) -> Option<NoRoom> {
         self.scan_refused.get().copied()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fmt::Write as _;
+
+    use super::FoundAt;
+    use crate::{Document, Object, ObjectId};
+
+    /// A null that is written is told from one that stands for an object nobody could read, and an
+    /// object at its entry from one whose own header led to it.
+    #[test]
+    fn where_an_object_was_found_is_answered() {
+        let mut bytes = String::from("%PDF-1.7\n");
+        let mut table = String::from("0 1\n0000000000 65535 f \n");
+        let mut at = Vec::new();
+        for (number, body, off) in [
+            (1, "<< /Type /Catalog >>", 0),
+            (2, "null", 0),
+            (3, "<< /A (b) /Bad ] >>", 0),
+            (4, "(four)", 5),
+        ] {
+            at.push(bytes.len());
+            let _ = write!(table, "{number} 1\n{:010} 00000 n \n", bytes.len() + off);
+            let _ = write!(bytes, "{number} 0 obj\n{body}\nendobj\n");
+        }
+        let start = bytes.len();
+        let _ = write!(
+            bytes,
+            "xref\n{table}trailer\n<< /Size 9 /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n"
+        );
+        let document = Document::open(bytes.into_bytes()).expect("a file");
+        for number in [2, 3, 8] {
+            assert_eq!(document.get(ObjectId::new(number, 0)), Object::Null);
+        }
+        assert_eq!(document.found_at(1), Some(FoundAt::Offset(at[0])));
+        assert_eq!(document.found_at(2), Some(FoundAt::Offset(at[1])));
+        assert_eq!(document.found_at(3), None);
+        assert_eq!(document.found_at(4), Some(FoundAt::Offset(at[3])));
+        assert_eq!(document.found_at(8), None, "a number nothing defines");
     }
 }
