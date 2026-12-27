@@ -713,6 +713,35 @@ fn a_specification_not_drawn_gives_way_to_the_next() {
     }
 }
 
+/// §7.4.9: "If the colour space is given by an unsupported ICC profile, the next lower colour space,
+/// in terms of precedence and approximation value, shall be used." A damaged profile is passed over
+/// the same way, and the page says so, whether the raster is decoded or remembered.
+#[test]
+fn a_damaged_profile_of_the_data_gives_way_and_is_said() {
+    sandbox();
+    let image = |colours: &[Vec<u8>]| image_page(4, &jpx(THREE, (4, 3), colours), "");
+    let told = |bytes: Vec<u8>| {
+        let document = Document::open(bytes).expect("the fixture is a valid PDF");
+        let page = pdf_model::Pages::new(&document).get(0).expect("page one");
+        let interpretation = pdf_model::interpret(&document, &page);
+        interpretation
+            .repaired
+            .iter()
+            .map(|class| class.name)
+            .collect::<Vec<_>>()
+    };
+    let srgb = enumerated(0, 16, &[]);
+    let damaged = any_icc(1, b"no profile");
+    let (pixels, unsupported) = render(image(&[damaged.clone(), srgb.clone()]));
+    assert_eq!(unsupported, []);
+    assert_eq!(pixels, render(image(std::slice::from_ref(&srgb))).0);
+    assert_eq!(
+        told(image(&[damaged, srgb.clone()])),
+        ["model/jpx-profile-unusable"]
+    );
+    assert_eq!(told(image(&[srgb])), Vec::<&str>::new());
+}
+
 /// e-sRGB (20) is drawn as PIMA 7667 defines it, at sixteen bits and at twelve.
 ///
 /// The expected pixels are Annex A's equation A2, the standard's conversion of n-bit e-sRGB to

@@ -443,8 +443,10 @@ impl Interpreter<'_> {
                     picture,
                     shortfall,
                     contradiction,
+                    told,
                     ..
                 } = parts;
+                self.note_refused_named(name, &told);
                 // §7.4.8 puts a JPEG's dimensions in the codestream and this tree draws them from
                 // there, so an image whose dictionary says something else is *drawn* rather than
                 // refused — and said out loud all the same, because the picture on the page is

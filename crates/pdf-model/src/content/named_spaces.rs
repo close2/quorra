@@ -28,8 +28,9 @@
 //!   by allocation, because `DeviceCmykReadings` asks afterwards whether a selected space *is* one of
 //!   those allocations.
 //!
-//! A space that could not be read, or whose reading refused something on the way, is not held: its
-//! report is owed at each `cs`, worded where it is met.
+//! **What was said of a space is held with it** and said again at each `cs`: the report is a set, so
+//! the page says it once, and a run whose report the page took back leaves the next one the same news
+//! (ADR 10476). A space that could not be read at all is not held.
 //!
 //! **It lives one interpretation**, never an open document's: `pdf_colour::function::watching`'s
 //! scope finds the faults of the functions *parsed inside it*, so a function handed on to another
@@ -42,6 +43,7 @@ use pdf_syntax::{Dictionary, Name};
 
 use crate::colour::{ColourSpace, GreyReading, Separations};
 use crate::icc::Profile;
+use crate::refusal::Told;
 
 /// How many resource dictionaries have answers held. A page draws under its own dictionary and those
 /// of its forms, and the search is one address compared per dictionary.
@@ -61,6 +63,8 @@ pub(super) struct NamedSpace {
     /// §8.6.8's initial colour for the family the name selects, which is not always the space's own
     /// ([`ColourSpace::initial_colour_of`]).
     pub(super) initial: Vec<f32>,
+    /// What reading it had to say to the page.
+    pub(super) told: Vec<Told>,
 }
 
 impl NamedSpace {
@@ -69,6 +73,7 @@ impl NamedSpace {
         size_of::<Self>()
             .saturating_add(self.space.resident_bytes())
             .saturating_add(self.initial.len().saturating_mul(size_of::<f32>()))
+            .saturating_add(self.told.len().saturating_mul(size_of::<Told>()))
     }
 }
 
@@ -206,7 +211,9 @@ impl NamedSpaces {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use std::cell::Cell;
+
     use super::{DICTIONARIES, HELD_BYTES, NamedSpace, NamedSpaces, Under};
     use crate::colour::{ColourSpace, GreyReading, Separations};
     use pdf_syntax::{Dictionary, Name, Object};
@@ -230,6 +237,51 @@ mod tests {
                 high: 0,
             },
             initial: vec![0.0],
+            told: Vec::new(),
+        }
+    }
+
+    thread_local! {
+        /// How many spaces the operators run on this thread have read rather than remembered.
+        static READ: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// Counts one.
+    pub(in crate::content) fn count_a_read() {
+        READ.with(|read| read.set(read.get().saturating_add(1)));
+    }
+
+    /// Review 3384's C02: a space read past a repair was read again at each `cs`, its function, its
+    /// table and its alternate with it, and so was a refused one. Two pages, each naming its space
+    /// four times: one read each, and the page is told what that read had to say.
+    #[test]
+    fn a_space_read_past_a_departure_is_read_once() {
+        for (space, repaired, refused) in [
+            ("[/Indexed /DeviceRGB 1 <FF0000>]", 1, 0),
+            ("[/Separation /Spot /NoSuchSpace null]", 0, 1),
+        ] {
+            let content = "/C cs 1 sc 0 0 9 9 re f ".repeat(4);
+            let bytes = format!(
+                "%PDF-2.0\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+                 2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+                 3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R \
+                 /Resources << /ColorSpace << /C {space} >> >> >>\nendobj\n\
+                 4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+                 trailer\n<< /Root 1 0 R >>\n",
+                content.len()
+            );
+            let document = pdf_syntax::Document::open(bytes.into_bytes()).expect("it opens");
+            let page = crate::Pages::new(&document).get(0).expect("page one");
+            READ.with(|read| read.set(0));
+            let drawn = crate::interpret(&document, &page);
+            assert_eq!(READ.with(Cell::get), 1, "{space}");
+            assert_eq!(
+                drawn.repaired.len(),
+                repaired,
+                "{space}: {:?}",
+                drawn.repaired
+            );
+            assert_eq!(drawn.unsupported.len(), refused, "{space}");
         }
     }
 

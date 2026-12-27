@@ -4,7 +4,7 @@ Status: accepted. Session 3376. Findings 2344-I07, I06, I09 and I10. ISO 32000-2
 10.18. Amends ADR 5958's decision 2: a tone curve past its bound refuses the profile, where it was read as the identity. Amends ADR 6245: a
 kept profile is charged for its tables.
 
-Code: `Profile::parse_reporting`, `states_a_table`, `lut_of`, `Profile::as_the_table_stated` (`crates/pdf-colour/src/icc.rs`), classes
+Code: `Profile::parse_reporting`, `states_a_table`, `body_of`, `lut_of`, `Profile::as_the_table_stated` (`crates/pdf-colour/src/icc.rs`), classes
 `colour/icc-profile-unusable` and `colour/icc-table-passed-over`; `Profile::held_bytes`, `Profiles::keep`
 (`crates/pdf-colour/src/colour/profiles.rs`), `IccSpaces` (`crates/pdf-model/src/content/icc_spaces.rs`).
 
@@ -30,13 +30,13 @@ twice. Both are now undone once, in one place.
 
 **A kept profile is counted at what it holds.** The tags of a profile may overlap, and each is copied and parsed for itself, so a profile
 can hold many times its stream. The document's table of profiles counted the stream alone, and what one page's interpretation kept was
-not counted. Both now count the tables too, and each keeps 64 MiB. A profile past that is drawn as any other and read again where it is
-next named.
+not counted. Both now count the tables too, and each keeps 64 MiB. Which profiles are kept inside that is [ADR 10475](10475-equal-profiles-are-one-and-the-oldest-leaves.md)'s.
 
 ## What it costs
 
 - A profile whose curve this reader did not know drew nearly right and now draws its alternate.
-- A table whose header is right and whose body ends early is still passed over in silence, and so is one into the profile's space past the
-  table bound. Both are found only where the table is parsed, at the first colour that asks for it and far from the document.
-- A page that names more than 64 MiB of profiles, one mark after another, reads those past it at each mark. The document's own budget for
-  decoding bounds that.
+- A table is judged while the profile is read, by the sizes it states and without reading a value. One whose body ends early is passed over
+  and said, as one whose header does not fit is. One past this reader's table bound is a cut on the document's channel, and no departure of
+  the file's. Neither is judged again where the table is parsed, at the first colour that asks for it and far from the document.
+- A page that names more than 64 MiB of different profiles in turn, one mark after another, reads each of them again at each mark. Nothing
+  bounds that work but the length of the content: the document's budget for decoding counts the decodes it refuses, and not those it runs.

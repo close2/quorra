@@ -17,6 +17,11 @@
 //!   `destination-profile-replaced`, and the rejected profile is filed as an attachment at the two
 //!   targets that hold a file unchanged.
 //!
+//! **A CMYK profile this reader could not read is replaced the same way** (ADR 10479). The page was
+//! drawn as though the file stated no intent, and `DeviceCMYK` through the inks this program
+//! assumes, whose profile is written in its place: those colours stay, and what the replacement can
+//! move is what the next paragraph names.
+//!
 //! **What the default colour space cannot reach is that loss too.** Under a four-component intent
 //! this reader draws `DeviceGray` as the press's black ink (ISO 19005-2 section 6.2.4.3), and a
 //! transparent page may take its blending space from it; neither goes through `DefaultCMYK`. A file
@@ -93,6 +98,18 @@ pub(super) struct DefaultSpace {
     pub(super) written: [(ObjectId, Object); 2],
 }
 
+/// How this reader drew the family's device colours in the source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    /// Through the producer's profile.
+    ThroughIt,
+    /// Without it, since it could not be read, and by the inks whose profile takes its place.
+    AsReplaced,
+    /// Without it, since it could not be read, and otherwise than by the profile written in its
+    /// place.
+    Otherwise,
+}
+
 /// The producer's profile the intent stops naming, and what became of it.
 #[derive(Debug)]
 pub(super) struct Rejected {
@@ -104,6 +121,8 @@ pub(super) struct Rejected {
     pub(super) family: DeviceFamily,
     /// The profile as a default colour space, where it can be one.
     pub(super) moved: Option<DefaultSpace>,
+    /// How this reader drew the family in the source.
+    drawn: Drawn,
     /// Whether a colour this reader shows is drawn otherwise after the conversion: the loss
     /// `destination-profile-replaced`. True until [`Rejected::settle`] has read the survey.
     pub(super) moves_colours: bool,
@@ -165,10 +184,31 @@ impl Rejected {
             profile,
             family,
             moved,
+            drawn: Drawn::ThroughIt,
             moves_colours: true,
             modes: OverprintModes::default(),
             filed: false,
         })
+    }
+
+    /// The profile at `at` over CMYK, which this reader could not read. `assumed` is whether the
+    /// profile written in its place is that of the inks this renderer drew the page's `DeviceCMYK`
+    /// by, for want of one.
+    pub(super) fn never_drawn_through(at: ObjectId, profile: Arc<[u8]>, assumed: bool) -> Self {
+        Self {
+            at,
+            profile,
+            family: DeviceFamily::Cmyk,
+            moved: None,
+            drawn: if assumed {
+                Drawn::AsReplaced
+            } else {
+                Drawn::Otherwise
+            },
+            moves_colours: true,
+            modes: OverprintModes::default(),
+            filed: false,
+        }
     }
 
     /// Reads off the survey whether a colour moves and whether an overprint mode goes with the
@@ -218,7 +258,9 @@ impl Rejected {
     /// Whether a colour the survey found is drawn through the intent and not through a default
     /// colour space that states the same.
     fn moves(&self, survey: &Survey, pages: usize) -> bool {
-        let family_moves = self.moved.is_none() && draws_in(survey, self.family);
+        let family_moves = self.moved.is_none()
+            && self.drawn != Drawn::AsReplaced
+            && draws_in(survey, self.family);
         if self.family != DeviceFamily::Cmyk {
             return family_moves;
         }
@@ -247,6 +289,12 @@ impl Rejected {
                  (destination-profile-replaced)",
                 default.key
             ),
+            (None, true) if self.drawn != Drawn::ThroughIt => {
+                "is replaced: it could not be read, so no colour was drawn through it, and the \
+                 device colours are now drawn through the profile written in its place \
+                 (destination-profile-replaced)"
+                    .to_owned()
+            }
             (None, true) => "is replaced, and the device colours drawn through it are drawn \
                              through the profile written in its place (destination-profile-replaced)"
                 .to_owned(),

@@ -296,6 +296,7 @@ pub(super) fn reduced_bilevel(
         contradiction: None,
         stated_height: (kept < down).then_some(down),
         within: None,
+        told: Vec::new(),
     })
 }
 

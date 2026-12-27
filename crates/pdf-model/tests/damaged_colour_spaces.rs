@@ -449,3 +449,310 @@ fn a_white_point_is_recorded_at_the_dictionary_that_lacks_it() {
     let document = painted("[/CalGray 6 0 R]", "1 sc", &[lacking]);
     repaired(&document, "colour/white-point-unusable", object(6));
 }
+
+/// A page's `/Cs1` over `paint`, drawn, with what the report holds of colour spaces.
+fn inked(space: &str, paint: &str, rest: &[Vec<u8>]) -> ([u8; 3], String) {
+    let page = read(&painted(space, paint, rest));
+    (middle(&page), format!("{:?}", page.unsupported))
+}
+
+/// A tint transform of two values for an alternate of three: refused whatever the inks are.
+const MISFIT: &str = "<< /FunctionType 2 /Domain [0 1] /C0 [0 0] /C1 [1 1] /N 1 >>";
+
+/// **Review 3384's C05 and 3376's N01.** §8.6.6.5: a `DeviceN` tint is subtractive, as a
+/// `Separation`'s is, whose 1.0 is "the darkest" (§8.6.6.4). A space of one colourant that was refused
+/// drew full ink as white, and one of three reported an operand count that was the file's own.
+#[test]
+fn full_ink_of_a_refused_devicen_space_is_never_white() {
+    let one = format!("[/DeviceN [/Spot] /DeviceRGB {MISFIT}]");
+    for (paint, wanted) in [("1 scn", [0; 3]), ("0 scn", [255; 3])] {
+        let (drawn, said) = inked(&one, paint, &[]);
+        assert_eq!(drawn, wanted, "{paint}");
+        assert!(said.contains("TintOutputs"), "{said}");
+    }
+    // An array that ends after its family's name still takes one tint.
+    for (paint, wanted) in [("1 scn", [0; 3]), ("0 scn", [255; 3])] {
+        let (drawn, said) = inked("[/Separation]", paint, &[]);
+        assert_eq!(drawn, wanted, "{paint}");
+        assert!(said.contains("AlternateSpace"), "{said}");
+    }
+    let program = hostile_shapes::stream(
+        "/FunctionType 4 /Domain [0 1 0 1 0 1] /Range [0 1 0 1]",
+        b"{ pop }",
+    );
+    let three = "[/DeviceN [/One /Two /Three] /DeviceRGB 6 0 R]";
+    for (paint, wanted) in [("1 1 1 scn", [0; 3]), ("0 0 0 scn", [255; 3])] {
+        let page = read(&painted(three, paint, std::slice::from_ref(&program)));
+        assert_eq!(middle(&page), wanted, "{paint}");
+        // The three operands are the three the space takes, so the space is all there is to say.
+        assert_eq!(page.unsupported.len(), 1, "{:?}", page.unsupported);
+        assert!(page.repaired.is_empty(), "{:?}", page.repaired);
+    }
+}
+
+/// §8.6.6.5 reserves `Cyan`, `Magenta`, `Yellow` and `Black` for the process colourants of a CMYK
+/// device, so a refused space that names them is drawn as `DeviceCMYK` draws them, and an ink Table
+/// 70's `/Colorants` describes as it is described there: §8.6.6.4's alternate of green.
+#[test]
+fn a_refused_devicen_space_keeps_what_the_file_says_of_its_inks() {
+    let two = hostile_shapes::stream(
+        "/FunctionType 4 /Domain [0 1 0 1] /Range [0 1 0 1]",
+        b"{ exch }",
+    );
+    let (drawn, _) = inked(
+        "[/DeviceN [/Yellow /Black] /DeviceRGB 6 0 R]",
+        "1 0 scn",
+        std::slice::from_ref(&two),
+    );
+    let yellow = read(&drawing("/DeviceCMYK", "0 0 1 0 k 0 0 10 10 re f", &[]));
+    assert_eq!(drawn, middle(&yellow));
+
+    let green = "[/Separation /Two /DeviceRGB \
+                 << /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 1 0] /N 1 >>]";
+    let space =
+        format!("[/DeviceN [/One /Two] /DeviceRGB 6 0 R << /Colorants << /Two {green} >> >>]");
+    let (drawn, _) = inked(&space, "0 1 scn", std::slice::from_ref(&two));
+    assert_eq!(drawn, [0, 255, 0]);
+    let (drawn, _) = inked(&space, "1 1 scn", &[two]);
+    assert_eq!(drawn, [0, 0, 0]);
+}
+
+/// The alternate space of either family is a required element. Without one that is read the inks are
+/// still inks, and the page says that it was the alternate.
+#[test]
+fn an_ink_whose_alternate_is_not_read_is_drawn_as_an_ink() {
+    for space in [
+        "[/Separation /Spot /NoSuchSpace << /FunctionType 2 /Domain [0 1] /N 1 >>]",
+        "[/Separation /Spot]",
+        "[/DeviceN [/Spot] null null]",
+    ] {
+        let (drawn, said) = inked(space, "1 scn", &[]);
+        assert_eq!(drawn, [0; 3], "{space}");
+        assert!(said.contains("AlternateSpace"), "{space}: {said}");
+    }
+}
+
+/// **Review 3384's C06.** The report says what stood in for the space, and an image in a refused
+/// `Separation` was not drawn at all. Its samples are the same tints: 255 is the darkest.
+#[test]
+fn an_image_in_a_refused_ink_is_drawn_as_the_operator_is() {
+    let image = |sample: u8| {
+        hostile_shapes::stream(
+            "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+             /ColorSpace /Cs1",
+            &[sample],
+        )
+    };
+    let space = format!("[/Separation /Spot /DeviceRGB {MISFIT}]");
+    for (sample, wanted) in [(255, [0; 3]), (0, [255; 3])] {
+        let document = drawing(&space, "q 10 0 0 10 0 0 cm /Im1 Do Q", &[image(sample)]);
+        let page = read(&document);
+        assert_eq!(page.unsupported.len(), 1, "{:?}", page.unsupported);
+        assert_eq!(middle(&page), wanted);
+    }
+}
+
+/// Where the standard has something better than a refused space's inks, that is drawn: the device
+/// space a `/DefaultCMYK` was to replace (§8.6.5.6), and an `NChannel` space's own tint transform
+/// where its attributes dictionary gives a process space that is refused (§8.6.6.5).
+#[test]
+fn a_refused_space_displaces_nothing_the_file_says_better() {
+    let objects = |default: &str| {
+        vec![
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] \
+                 /Resources << /ColorSpace << {default} >> >> /Contents 4 0 R >>"
+            )
+            .into_bytes(),
+            hostile_shapes::stream("", b"/DeviceCMYK cs 1 0 0 0 scn 0 0 10 10 re f"),
+        ]
+    };
+    let page = |default: &str| {
+        let file = hostile_shapes::file(&objects(default), 1, "");
+        read(&Document::open(file).expect("the table is exact"))
+    };
+    let refused = page(&format!(
+        "/DefaultCMYK [/DeviceN [/A /B /C /D] /DeviceRGB {MISFIT}]"
+    ));
+    assert_eq!(middle(&refused), middle(&page("")));
+    let said = format!("{:?}", refused.unsupported);
+    assert!(said.contains("WithoutTheDefault"), "{said}");
+
+    let green = "<< /FunctionType 2 /Domain [0 1] /C0 [1 1 1] /C1 [0 1 0] /N 1 >>";
+    let (drawn, said) = inked(
+        &format!(
+            "[/DeviceN [/Spot] /DeviceRGB {green} << /Subtype /NChannel /Process << \
+             /ColorSpace [/Separation /Spot /DeviceRGB {MISFIT}] /Components [/Spot] >> >>]"
+        ),
+        "1 scn",
+        &[],
+    );
+    assert_eq!(drawn, [0, 255, 0]);
+    assert!(said.contains("WithoutTheDescription"), "{said}");
+}
+
+/// A one-page file under an output intent whose `/DestOutputProfile` is `profile`, painting red.
+fn under_an_intent(profile: &str, rest: &[Vec<u8>]) -> Document {
+    let mut objects = vec![
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /OutputIntents [<< /Type /OutputIntent \
+             /S /GTS_PDFA1 /DestOutputProfile {profile} >>] >>"
+        )
+        .into_bytes(),
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Contents 4 0 R >>".to_vec(),
+        hostile_shapes::stream("", b"0.6 g 0 0 10 10 re f"),
+    ];
+    objects.extend(rest.iter().cloned());
+    Document::open(hostile_shapes::file(&objects, 1, "")).expect("the table is exact")
+}
+
+/// **Review 3384's C04.** An output intent's profile that is damaged, is none, or is no stream was
+/// passed over and the page drawn as though the file stated no intent, in silence (§14.11.5).
+#[test]
+fn an_output_intent_whose_profile_is_not_used_is_said() {
+    let class = "model/output-intent-profile-unusable";
+    let mut tags = straight_rgb();
+    let whole = profile(2, *b"mntr", *b"RGB ", &tags);
+    tags.retain(|(name, _)| name != b"rTRC");
+    let damaged = profile(2, *b"mntr", *b"RGB ", &tags);
+    for (stated, rest, at) in [
+        ("5 0 R", profile_object("/N 3", &damaged), object(5)),
+        ("5 0 R", profile_object("/N 3", b"no profile"), object(5)),
+        ("(a string)", Vec::new(), Site::WholeFile),
+    ] {
+        let document = under_an_intent(stated, &rest);
+        let page = read(&document);
+        assert!(page.is_complete(), "{:?}", page.unsupported);
+        let told: Vec<_> = page.repaired.iter().map(|class| class.name).collect();
+        assert_eq!(told, [class], "{stated}");
+        assert!(
+            document
+                .repairs()
+                .iter()
+                .any(|repair| repair.class.name == class && repair.at == at),
+            "{stated}"
+        );
+    }
+    for (stated, rest) in [
+        ("5 0 R", profile_object("/N 3", &whole)),
+        ("null", Vec::new()),
+    ] {
+        let page = read(&under_an_intent(stated, &rest));
+        assert!(page.repaired.is_empty(), "{stated}: {:?}", page.repaired);
+    }
+}
+
+/// **Review 3384's C07.** A group's `/CS` is read before the first operator that names the same
+/// stream, by a reader that reported nothing, and the operator then found the space remembered: the
+/// page said nothing of its profile. What is said does not depend on who read it first, or whether
+/// anybody read it after.
+#[test]
+fn what_is_said_of_a_space_does_not_depend_on_who_read_it_first() {
+    let data = profile(2, [0; 4], *b"RGB ", &straight_rgb());
+    let class = "colour/icc-device-class";
+    let form = hostile_shapes::stream(
+        "/Type /XObject /Subtype /Form /BBox [0 0 10 10] \
+         /Group << /S /Transparency /I true /CS [/ICCBased 7 0 R] >> \
+         /Resources << /ColorSpace << /Cs1 5 0 R >> >>",
+        b"0 0 10 10 re f",
+    );
+    let stream = hostile_shapes::stream("/N 3", &data);
+    for content in [
+        "/Im1 Do",
+        "/Im1 Do /Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f",
+        "/Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f /Im1 Do",
+    ] {
+        let document = drawing(
+            "[/ICCBased 7 0 R]",
+            content,
+            &[form.clone(), stream.clone()],
+        );
+        assert_eq!(said(&read(&document)), [class], "{content}");
+    }
+}
+
+/// **3376's N04.** The second page is answered from what the document keeps of the first, and is
+/// told what the first was.
+#[test]
+fn a_page_answered_from_the_documents_memory_is_told_too() {
+    let data = profile(2, [0; 4], *b"RGB ", &straight_rgb());
+    let page = b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Resources << \
+          /ColorSpace << /Cs1 [/ICCBased 6 0 R] >> >> /Contents 5 0 R >>";
+    let objects = vec![
+        b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+        b"<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_vec(),
+        page.to_vec(),
+        page.to_vec(),
+        hostile_shapes::stream("", b"/Cs1 cs 0.6 0.6 0.6 sc 0 0 10 10 re f"),
+        hostile_shapes::stream("/N 3", &data),
+    ];
+    let document =
+        Document::open(hostile_shapes::file(&objects, 1, "")).expect("the table is exact");
+    let pages = Pages::new(&document);
+    let fonts = pdf_model::FontCache::new();
+    let view = pdf_model::view::ViewState::of(&document);
+    for index in 0..2 {
+        let page = pages.get(index).expect("two pages");
+        let drawn = pdf_model::content::interpret_with_fonts(&document, &page, &view, &fonts);
+        assert_eq!(said(&drawn), ["colour/icc-device-class"], "page {index}");
+    }
+}
+
+/// **3376's N03.** Table 65 requires `/N`, and gives the alternate "the number of components specified
+/// by N". A profile without the one is used and an alternate of another count is drawn by its own,
+/// and either is said.
+#[test]
+fn a_profile_stream_without_n_or_with_another_alternate_is_said() {
+    let whole = profile(2, *b"mntr", *b"RGB ", &straight_rgb());
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "0.6 0.6 0.6 sc",
+        &profile_object("", &whole),
+    );
+    let drawn = repaired(&document, "colour/icc-components-unusable", object(6));
+    assert_eq!(drawn, GREY_OF_LIGHT);
+
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "0.6 sc",
+        &profile_object("/N 3 /Alternate /DeviceGray", b"no profile"),
+    );
+    let page = read(&document);
+    let mut told = said(&page);
+    told.sort_unstable();
+    assert_eq!(
+        told,
+        [
+            "colour/icc-alternate-mismatched",
+            "colour/icc-profile-unusable"
+        ]
+    );
+    assert_eq!(middle(&page), GREY_OF_THE_DEVICE);
+}
+
+/// **3376's N02.** A saturation table whose header is right and whose body ends early is passed over
+/// for the colour, as one that does not fit is, and was in silence.
+#[test]
+fn an_intents_table_that_ends_early_is_passed_over_and_said() {
+    let mut tags = straight_rgb();
+    tags.push((
+        *b"A2B2",
+        [
+            b"mft2\0\0\0\0\x03\x03\x02\0".as_slice(),
+            &[0; 36],
+            &[0, 2, 0, 2],
+        ]
+        .concat(),
+    ));
+    let data = profile(2, *b"mntr", *b"RGB ", &tags);
+    let document = painted(
+        "[/ICCBased 6 0 R]",
+        "/Saturation ri 0.6 0.6 0.6 sc",
+        &profile_object("/N 3 /Alternate /DeviceRGB", &data),
+    );
+    let drawn = repaired(&document, "colour/icc-table-passed-over", object(6));
+    assert_eq!(drawn, GREY_OF_LIGHT);
+}

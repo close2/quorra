@@ -847,12 +847,15 @@ impl<'a> Interpreter<'a> {
         // this state holds, §12.6.4.11's overrides and the annotations a person added, is filed
         // under an `ObjectId` of the containing document and means nothing here.
         // No memo: this is another document's intent, and the open one's memo is bound to it.
+        let mut told = Vec::new();
         let (imported_intent, imported_grey) = super::colour::output_intent_reading(
             document,
             Some(&page.dict),
             self.view.separation_simulation(),
             None,
+            &mut told,
         );
+        self.note_refused_named(super::colour::OF_THE_INTENT, &told);
         let mut view = crate::view::ViewState::of(document);
         view.set_magnification(self.view.magnification());
         view.set_purpose(self.view.purpose());

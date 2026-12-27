@@ -2,7 +2,7 @@
 
 Status: accepted. Session 3376. Finding 2333-K04. ISO 32000-2 §8.6.6.4 and §8.6.6.5.
 
-Code: `crates/pdf-colour/src/colour/separation.rs` (`ColourSpace::standing_in_for`), `Refused::TintOutputs`
+Code: `crates/pdf-colour/src/colour/separation.rs` (`ColourSpace::drawn_by_its_inks`), `Refused::TintOutputs`
 (`crates/pdf-colour/src/refusal.rs`), `Function::darkness_of_a_tint` (`crates/pdf-colour/src/function.rs`), `set_colour_space`
 (`crates/pdf-model/src/content/colour.rs`).
 
@@ -20,9 +20,11 @@ darkest a `Separation` has, so text in a spot colour at full strength vanished f
 **The space is refused**, by the name of what is wrong with it, and the page is incomplete.
 
 **A refused `Separation` is drawn as the grey `1 − tint`.** The standard names no space for this, so the grey is a choice. Its direction
-is the clause's own. It holds for every refusal of a `Separation`, whatever was wrong with the space.
+is the clause's own. [ADR 10474](10474-a-refused-ink-space-is-drawn-by-its-inks.md) makes it one rule for a `Separation` and a `DeviceN`, for
+everything that can be wrong with either, and for an image and a shading as for an operator.
 
 ## What it costs
 
-- A refused `DeviceN` still reads its first tint as a `DeviceGray` value, so full strength is white there. Which of several tints would
-  say how dark the mark is has no answer in the clause.
+- A file whose transform returned another number of values than its alternate takes drew a colour, and draws its inks now. Where the values
+  it had were the right ones and only the extra or the missing one was wrong, the old picture was the nearer one. ADR 10474 lists the
+  shapes.

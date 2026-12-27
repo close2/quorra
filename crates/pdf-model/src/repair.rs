@@ -388,13 +388,22 @@ classes! {
         "a media criteria dictionary's /L that is no array, or an element of it that is no text \
          string, was read as absent, so it decided nothing about the object's viability";
 
-    // ---- logical structure and page boundaries, §14.8.5 and §14.11.2.2 -------------------------
+    // ---- logical structure and page output, §14.8.5, §14.11, and §7.4.9 -----------------------
 
     /// A structure element's span or writing mode of a type or value its table does not give it.
     STRUCTURE_ATTRIBUTE_UNUSABLE = "model/structure-attribute-unusable", "ISO 32000-2 §14.8.5",
         "a table cell's /RowSpan or /ColSpan that is no integer of at least 1 was read as 1, a \
          /WritingMode that is none of Table 378's names as LrTb, and a /TextDecorationType, \
          /TextPosition or PrintField /Checked that is none of its table's names as its default";
+    /// An output intent whose `/DestOutputProfile` is no profile this reader can take: no stream, no
+    /// ICC profile, a damaged one, or one of a class Table 67 does not admit.
+    OUTPUT_INTENT_PROFILE_UNUSABLE = "model/output-intent-profile-unusable", "ISO 32000-2 §14.11.5",
+        "an output intent whose /DestOutputProfile is damaged, or is no profile of a kind this \
+         reader reads, was read as one that states no profile";
+    /// A JPEG 2000 image's own ICC profile that is damaged or is none.
+    JPX_PROFILE_UNUSABLE = "model/jpx-profile-unusable", "ISO 32000-2 §7.4.9",
+        "a JPEG 2000 image's own ICC profile that is damaged was not used, and its next colour \
+         specification, or else the device space of its channels, was drawn";
     /// A page's `/BoxColorInfo`, or one of its box style dictionaries' entries, of a type or value
     /// Table 396 or Table 397 does not give it.
     BOX_COLOUR_INFO_UNUSABLE = "model/box-colour-info-unusable", "ISO 32000-2 §14.11.2.2",

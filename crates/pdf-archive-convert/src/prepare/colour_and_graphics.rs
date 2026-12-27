@@ -281,7 +281,12 @@ fn family_of(stated: &Identification) -> Option<DeviceFamily> {
     if stated.class != *b"prtr" && stated.class != *b"mntr" {
         return None;
     }
-    match &stated.space {
+    family_named(stated.space)
+}
+
+/// The colour family of an ICC data colour space signature, where it is one of ISO 19005's three.
+fn family_named(space: [u8; 4]) -> Option<DeviceFamily> {
+    match &space {
         b"GRAY" => Some(DeviceFamily::Gray),
         b"RGB " => Some(DeviceFamily::Rgb),
         b"CMYK" => Some(DeviceFamily::Cmyk),
@@ -359,9 +364,10 @@ pub(super) fn prepare_intent(
 /// file stated no intent. Writing the profile a file stating none would be given, at the object
 /// every entry names, therefore states the page as it was shown — the same statement the
 /// `OutputIntent` rewrite makes for a file with no array at all (`doc/adr/0948`, `doc/adr/2007`).
-/// There only an RGB slot is answered: a `/N 4` profile replaced by a CMYK one would put every
-/// `DeviceCMYK` colour through that profile where this reader drew §10.4.2.5's conversion, and no
-/// grey profile is shipped.
+/// The family is the one its header names, or RGB where that names none and the stream states
+/// `/N 3`. A grey one takes the shipped sRGB profile, which draws `DeviceGray` as this reader did;
+/// a CMYK one takes that of the inks this renderer assumed, under which a `DeviceGray` colour and a
+/// transparent page can move, so [`Rejected`] judges it (ADR 10479).
 ///
 /// A profile this reader *does* draw through is the one its colours are seen by, and
 /// [`Rejected`] says what becomes of it (ADR 9816).
@@ -397,10 +403,10 @@ impl ReplacedDestination {
 /// Why an unreadable destination profile outside an RGB slot is not replaced.
 const DESTINATION_NOT_RGB: &str = "the destination profile this file's own output intent carries \
      is not one this reader can draw through, so the page was drawn as though no intent were \
-     stated - but its stream states no /N of 3, and the profile a file stating no intent would \
-     be given for it is not one this program can write without moving a colour: a CMYK profile \
-     would put every DeviceCMYK colour through it where this reader drew ISO 32000-2 10.4.2.5's \
-     conversion, and no grey profile is shipped (doc/adr/2007)";
+     stated - but its header names none of grey, RGB and CMYK and its stream states no /N of 3, \
+     so nothing says which family of device colour the profile written in its place is to answer \
+     for: a CMYK profile would put every DeviceCMYK colour through it where this reader drew ISO \
+     32000-2 10.4.2.5's conversion (doc/adr/2007, doc/adr/10479)";
 
 /// Why a destination profile not named alike by every entry, or named from a page, is not
 /// replaced.
@@ -464,23 +470,31 @@ pub(super) fn replaced_destination(
     spare: &mut Spare,
 ) -> Result<ReplacedDestination, Because> {
     let (at, stream) = the_destination_object(document, catalog)?;
-    let drawn_through = document
-        .decoded_stream_data(&stream)
-        .and_then(|data| pdf_model::icc::Profile::parse(&data).map(|parsed| (data, parsed)));
-    let rejected = match drawn_through {
-        Some((data, parsed)) => {
+    let data = document.decoded_stream_data(&stream);
+    let parsed = data.as_deref().and_then(pdf_model::icc::Profile::parse);
+    let (rejected, slot) = match (data, parsed) {
+        (Some(data), Some(parsed)) => {
             let no_number = Because::NotBuiltYet(NO_SPARE_OBJECT);
             let rejected = Rejected::of(document, at, data, &parsed, &no_number, spare)?;
-            Some(rejected)
+            let family = rejected.family;
+            (Some(rejected), family)
         }
-        None if document.get_key(&stream.dict, "N").as_integral() != Some(3) => {
-            return Err(Because::NotBuiltYet(DESTINATION_NOT_RGB));
+        (data, _) => {
+            let named = data
+                .as_deref()
+                .and_then(Identification::read)
+                .and_then(|stated| family_named(stated.space));
+            let of_three = document.get_key(&stream.dict, "N").as_integral() == Some(3);
+            let slot = named
+                .or_else(|| of_three.then_some(DeviceFamily::Rgb))
+                .ok_or(Because::NotBuiltYet(DESTINATION_NOT_RGB))?;
+            let assumed = plan.profile.is_none();
+            let rejected = data
+                .filter(|_| slot == DeviceFamily::Cmyk)
+                .map(|data| Rejected::never_drawn_through(at, data, assumed));
+            (rejected, slot)
         }
-        None => None,
     };
-    let slot = rejected
-        .as_ref()
-        .map_or(DeviceFamily::Rgb, |rejected| rejected.family);
     let (source, bytes) = match (&plan.profile, slot) {
         (Some(supplied), _) => (ProfileSource::Supplied, supplied.to_vec()),
         // The inks this renderer draws an uncharacterised `DeviceCMYK` through (ADR 2701).

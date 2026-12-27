@@ -56,8 +56,19 @@ classes! {
     ICC_COMPONENTS_MISMATCHED = "colour/icc-components-mismatched", "ISO 32000-2 §8.6.5.5",
         "an ICC profile was used by its own number of components, which is not the /N stated \
          beside it";
+    /// An `ICCBased` space whose `/N` is absent, or is not 1, 3 or 4 where nothing else states how
+    /// many components the space has.
+    ICC_COMPONENTS_UNUSABLE = "colour/icc-components-unusable", "ISO 32000-2 §8.6.5.5",
+        "an ICC profile stream whose /N is absent, or is not 1, 3 or 4, was read with the \
+         components of its profile or of its /Alternate, or else as DeviceRGB";
+    /// An `ICCBased` space's `/Alternate` that stood in for its profile and has another number of
+    /// components than `/N`.
+    ICC_ALTERNATE_MISMATCHED = "colour/icc-alternate-mismatched", "ISO 32000-2 §8.6.5.5",
+        "an ICC profile's /Alternate was drawn by its own number of components, which is not the \
+         /N stated beside it";
     /// A profile's table for a rendering intent, or into the profile's space, that does not run
-    /// between the profile's components and the connection space's three.
+    /// between the profile's components and the connection space's three, or that ends before the
+    /// values it states.
     ICC_TABLE_PASSED_OVER = "colour/icc-table-passed-over", "ISO 32000-2 §8.6.5.5",
         "a table of an ICC profile that does not fit the profile was passed over, as though the \
          profile did not state it";

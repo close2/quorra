@@ -29,12 +29,13 @@ pub(super) fn colourant_names(
             .as_name()
             .map_or_default(|name| name.as_bytes().to_vec())
     };
+    if single {
+        // A `Separation` takes one operand whether or not its name is there.
+        return vec![object.map_or_default(name_of)];
+    }
     let Some(object) = object else {
         return Vec::new();
     };
-    if single {
-        return vec![name_of(object)];
-    }
     document
         .resolve(object)
         .as_array()

@@ -118,6 +118,7 @@ fn grey_frame(
         shortfall: None,
         mask_in_alpha: false,
         window: frame.window,
+        told: Vec::new(),
     })
 }
 
@@ -240,6 +241,7 @@ pub(super) fn samples_of_frame(
         mask_in_alpha,
         layout: SampleLayout::Rgba,
         window,
+        told: Vec::new(),
     })
 }
 

@@ -169,6 +169,7 @@ pub(super) fn decode_parts_in(
         mask_in_alpha,
         layout,
         window,
+        told,
     } = decoded?;
     let (raster_height, stated_height) = placed(raster_height, height, source.codec.is_none());
     // §7.4.8's disagreement is read off the grid the codec has just built on, rather than off a
@@ -227,6 +228,7 @@ pub(super) fn decode_parts_in(
                 contradiction,
                 stated_height,
                 within,
+                told,
             });
         }
     };
@@ -259,6 +261,7 @@ pub(super) fn decode_parts_in(
         contradiction,
         stated_height,
         within,
+        told,
     })
 }
 
@@ -564,6 +567,9 @@ pub(super) struct SamplesOnGrid {
     /// for a window the page shows and kept it ([`Painting::window`], ADR 6941); [`Self::grid`]
     /// is then the window's. `None` where the samples are the whole grid.
     pub(super) window: Option<pdf_sandbox::Window>,
+    /// What the codec's own colour had to say; see [`Parts::told`]. Only the `JPXDecode` arm
+    /// produces any.
+    pub(super) told: Vec<crate::refusal::Told>,
 }
 
 /// The image's samples as straight-alpha RGBA8, the grid they are on, and whether the
@@ -622,6 +628,7 @@ fn samples_of(
                 mask_in_alpha: false,
                 layout: raster.layout,
                 window: None,
+                told: Vec::new(),
             })
         }
         Some(b"JPXDecode") => decode_jpx(at, source, (width, height), painting),
@@ -636,6 +643,7 @@ fn samples_of(
                 mask_in_alpha: false,
                 layout: raster.layout,
                 window: None,
+                told: Vec::new(),
             })
         }
         Some(other) => Err(ImageError::UnsupportedFilter {
@@ -708,6 +716,7 @@ fn samples_of(
                 mask_in_alpha: false,
                 layout: raster.layout,
                 window: None,
+                told: Vec::new(),
             })
         }
     }

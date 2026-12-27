@@ -7,6 +7,7 @@ use super::device_cmyk::channel;
 use super::grey_route::GreyIdentity;
 use super::rgb_route::RgbIdentity;
 use super::{ColourSpace, MAX_DEPTH, Reading, Tints};
+use crate::refusal::{Fallback, Refused};
 
 impl ColourSpace {
     /// Table 88's default `/Decode` pair for one component of an image in this space.
@@ -129,7 +130,16 @@ impl ColourSpace {
         }
         let table = document.get_key(resources, "ColorSpace");
         let entry = table.as_dict()?.get(key)?;
-        Self::parse_at(document, entry, resources, reading, depth.saturating_add(1))
+        // A default that is refused stands in for nothing: the device family it was to replace says
+        // more of its colours than the default's inks would.
+        Self::parse_or_else(
+            (Refused::DefaultSpace, Fallback::WithoutTheDefault),
+            document,
+            entry,
+            resources,
+            reading,
+            depth.saturating_add(1),
+        )
     }
 
     /// The identity of this space's profile, where the space is an [`Self::Icc`].

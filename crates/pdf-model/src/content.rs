@@ -1409,8 +1409,11 @@ fn separate(
         return Err(NotSeparated::Nothing);
     }
     let named = crate::colourants::spot_colourants(document, page);
-    // Asked only where the simulation is, above.
-    let (intent, grey) = colour::output_intent_reading(document, Some(&page.dict), true, None);
+    // Asked only where the simulation is, above. What there is to say of the intent, the page's own
+    // interpretation says.
+    let unheard = &mut Vec::new();
+    let (intent, grey) =
+        colour::output_intent_reading(document, Some(&page.dict), true, None, unheard);
     let named = named.readable(
         document,
         &page.resources,
@@ -1741,11 +1744,13 @@ impl<'a> Interpreter<'a> {
             PagePress::Beyond(beyond) => Some(beyond),
             PagePress::Device | PagePress::In(_) => None,
         };
+        let mut told = Vec::new();
         let (output_intent, grey) = colour::output_intent_reading(
             document,
             Some(&page.dict),
             state.separation_simulation(),
             Some(across),
+            &mut told,
         );
         // §6.3.2.2's "unless otherwise instructed" is a host's control standing on the screen in
         // a widget's place; a sheet of paper or an exported file holds no control, so a page made
@@ -1761,7 +1766,7 @@ impl<'a> Interpreter<'a> {
             )
             | (_, crate::view::WidgetAppearances::Drawn) => BTreeSet::new(),
         };
-        Self {
+        let mut interpreter = Self {
             document,
             page_id: page.id,
             list: DisplayList::new(size),
@@ -1884,7 +1889,9 @@ impl<'a> Interpreter<'a> {
             presses,
             blending_beyond: beyond,
             ledger,
-        }
+        };
+        interpreter.note_refused_named(colour::OF_THE_INTENT, &told);
+        interpreter
     }
 
     /// Everything this interpretation has accumulated, so that a later run can carry on from here.
@@ -2594,6 +2601,7 @@ fn complete(
     interpreter.draw_guidelines(page, base);
     // Asked once the page is complete, because the condition is about the whole of it: an
     // annotation composites into the page group exactly as the content stream's marks do.
+    interpreter.hear_page_blending_space(page);
     interpreter.note_page_blending_space();
 
     report_glyph_coverage(&mut interpreter);

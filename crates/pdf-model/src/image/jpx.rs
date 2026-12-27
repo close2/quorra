@@ -7,9 +7,10 @@
 use std::sync::Arc;
 
 use pdf_sandbox::{Decoded, Request};
-use pdf_syntax::{Dictionary, Document, ImageStream, Object, Stream};
+use pdf_syntax::{Dictionary, Document, ImageStream, Object, Site, Stream};
 
 use crate::colour::{Conversion, ExtendedEncoding, ExtendedSrgb};
+use crate::refusal::{Fallback, Refusal, Refused, Told};
 
 use super::ImageError;
 use super::combine::alpha_on_grid;
@@ -103,6 +104,7 @@ pub(super) fn decode_jpx(
         return jpx_stencil(document, dict, &raster, painting.fill, opacity_channel);
     }
 
+    let told = tell_of_the_profiles(document, &choice.met);
     let stated_by_the_dictionary = declared_space.is_some();
     let extended = extended_on(choice.extended, &raster);
     let space = match (declared_space.or(choice.space), extended) {
@@ -155,6 +157,7 @@ pub(super) fn decode_jpx(
         mask_in_alpha: false,
         layout: pdf_render::SampleLayout::Rgba,
         window: None,
+        told,
     })
 }
 
@@ -398,7 +401,7 @@ fn jpx_decode_pairs(
 /// `SOFT_MASK_IN_DATA_UNUSABLE`.
 fn smask_in_data(document: &Document, dict: &Dictionary) -> i64 {
     let stated = document.get_key(dict, "SMaskInData");
-    match document.read_as_integer(stated, pdf_syntax::Site::WholeFile) {
+    match document.read_as_integer(stated, Site::WholeFile) {
         Object::Null => 0,
         Object::Integer(code) => code,
         _ => {
@@ -412,10 +415,7 @@ fn smask_in_data(document: &Document, dict: &Dictionary) -> i64 {
 /// object, so the repair is placed at the file.
 #[cold]
 fn smask_in_data_unusable(document: &Document) {
-    document.record_repair(
-        &crate::repair::SOFT_MASK_IN_DATA_UNUSABLE,
-        pdf_syntax::Site::WholeFile,
-    );
+    document.record_repair(&crate::repair::SOFT_MASK_IN_DATA_UNUSABLE, Site::WholeFile);
 }
 
 fn split_opacity(raster: &pdf_sandbox::Raster, has_opacity: bool) -> (Vec<u8>, Option<Vec<u8>>) {
@@ -684,6 +684,7 @@ fn jpx_stencil(
         mask_in_alpha: false,
         layout: pdf_render::SampleLayout::Rgba,
         window: None,
+        told: Vec::new(),
     })
 }
 
@@ -924,6 +925,8 @@ struct JpxColourChoice<'a> {
     /// is then a Free box, so the codec hands back the integers untouched, and this crate reads
     /// them by the encoding's own equations ([`JpxReading::Extended`]).
     extended: Option<ExtendedEncoding>,
+    /// What reading each ICC profile the ranking came to met, and whether the profile was read.
+    met: Vec<(crate::icc::Met, bool)>,
 }
 
 /// The enumerated colour spaces the codec draws as their definitions state, besides CIE Lab.
@@ -1110,6 +1113,7 @@ fn jpx_colour_choice(data: &[u8], declared: bool, sycc: Sycc) -> JpxColourChoice
         data: std::borrow::Cow::Borrowed(data),
         space: None,
         extended: None,
+        met: Vec::new(),
     };
     let Ok(headers) = crate::jpeg2000::Headers::parse(data) else {
         return borrowed();
@@ -1122,13 +1126,16 @@ fn jpx_colour_choice(data: &[u8], declared: bool, sycc: Sycc) -> JpxColourChoice
             data: std::borrow::Cow::Owned(headers.keeping_colour(data, None, None)),
             space: None,
             extended: None,
+            met: Vec::new(),
         };
     }
-    let Some((index, colour, drawn)) = jpx_ranked_drawn(&headers, sycc) else {
+    let mut met = Vec::new();
+    let Some((index, colour, drawn)) = jpx_ranked_drawn(&headers, sycc, &mut met) else {
         return JpxColourChoice {
             data: std::borrow::Cow::Owned(headers.keeping_colour(data, None, None)),
             space: None,
             extended: None,
+            met,
         };
     };
     if let JpxDrawn::Extended(encoding) = drawn {
@@ -1136,6 +1143,7 @@ fn jpx_colour_choice(data: &[u8], declared: bool, sycc: Sycc) -> JpxColourChoice
             data: std::borrow::Cow::Owned(headers.keeping_colour(data, None, None)),
             space: None,
             extended: Some(encoding),
+            met,
         };
     }
     // T.801 M.11.7.3.2 lays the Any ICC method's field out as part 1's restricted one, which
@@ -1155,15 +1163,51 @@ fn jpx_colour_choice(data: &[u8], declared: bool, sycc: Sycc) -> JpxColourChoice
         data,
         space,
         extended: None,
+        met,
     }
+}
+
+/// Records what the ICC profiles of a JPEG 2000 image's colour specifications met, and answers it for
+/// the page: a profile that is damaged is the file's departure and a repair, and one past a bound of
+/// this reader's a refusal. §7.4.9 has the next specification used where the profile is
+/// "unsupported", and one of a later version than this reader reads is that and is not said, as an
+/// `ICCBased` space's is not (ADR 10477).
+fn tell_of_the_profiles(document: &Document, met: &[(crate::icc::Met, bool)]) -> Vec<Told> {
+    let mut told = Vec::new();
+    for (met, read) in met {
+        for class in &met.repaired {
+            // The class of an `ICCBased` space's profile says that its alternate was drawn, which
+            // a colour specification has none of.
+            let class = if class.name == pdf_colour::repair::ICC_PROFILE_UNUSABLE.name {
+                &crate::repair::JPX_PROFILE_UNUSABLE
+            } else {
+                *class
+            };
+            document.record_repair(class, Site::WholeFile);
+            told.push(Told::Repaired(class));
+        }
+        if let Some(over) = met.over {
+            document.record_cut(over.cut_at(Site::WholeFile));
+            if !read {
+                told.push(Told::Refused(Refusal {
+                    refused: Refused::Profile,
+                    bound: Some(over.bound.name),
+                    fallback: Fallback::NextSpecification,
+                }));
+            }
+        }
+    }
+    told
 }
 
 /// The colour specification §7.4.9's ranking keeps among those this crate draws: by precedence,
 /// then by approximation (1 best, 4 worst, and part 1's 0 after those), then in file order, the
 /// first [`jpx_drawn`] answers. `None` where it draws none, which leaves the codec's own fallback.
+/// What each ICC profile read on the way met is added to `met`, with whether it was read.
 fn jpx_ranked_drawn<'h, 'a>(
     headers: &'h crate::jpeg2000::Headers<'a>,
     sycc: Sycc,
+    met: &mut Vec<(crate::icc::Met, bool)>,
 ) -> Option<(
     usize,
     &'h crate::jpeg2000::ColourSpecification<'a>,
@@ -1180,7 +1224,7 @@ fn jpx_ranked_drawn<'h, 'a>(
         (std::cmp::Reverse(colour.precedence), approximation, *index)
     });
     ranked.into_iter().find_map(|(index, colour)| {
-        jpx_drawn(colour, headers, sycc).map(|drawn| (index, colour, drawn))
+        jpx_drawn(colour, headers, sycc, met).map(|drawn| (index, colour, drawn))
     })
 }
 
@@ -1197,7 +1241,7 @@ pub fn jpx_drawn_specification(data: &[u8]) -> Option<usize> {
     // not a repair: data whose headers do not parse states no box this crate draws, which is what
     // `None` answers, and `jpx_colour_choice` leaves such data to the codec the same way.
     let headers = crate::jpeg2000::Headers::parse(data).ok()?;
-    jpx_ranked_drawn(&headers, Sycc::ByAnnexC).map(|(index, _, _)| index)
+    jpx_ranked_drawn(&headers, Sycc::ByAnnexC, &mut Vec::new()).map(|(index, _, _)| index)
 }
 
 /// How this crate draws a colour specification it draws at all.
@@ -1230,6 +1274,7 @@ fn jpx_drawn(
     colour: &crate::jpeg2000::ColourSpecification<'_>,
     headers: &crate::jpeg2000::Headers<'_>,
     sycc: Sycc,
+    met: &mut Vec<(crate::icc::Met, bool)>,
 ) -> Option<JpxDrawn> {
     match (colour.method, colour.enumerated, colour.profile) {
         (_, Some(SYCC), _) if sycc == Sycc::ByAnnexC => Some(
@@ -1263,7 +1308,10 @@ fn jpx_drawn(
             .contains(&space)
             .then_some(JpxDrawn::ByTheCodec),
         (_, None, Some(profile)) => {
-            crate::icc::Profile::parse(profile).map(|_| JpxDrawn::ByTheCodec)
+            let mut found = crate::icc::Met::default();
+            let parsed = crate::icc::Profile::parse_stated(profile, &mut found);
+            met.push((found, parsed.is_some()));
+            parsed.map(|_| JpxDrawn::ByTheCodec)
         }
         _ => None,
     }

@@ -214,30 +214,25 @@ impl ColourSpace {
         //
         // Read once per stream for the document's life, since every image naming the profile
         // through an inline array parses it again otherwise (ADR 6245).
-        let reference = object.as_reference();
-        let site = reference.map_or(Site::WholeFile, Site::Object);
-        let memo = reference.map(|_| document.derived::<Profiles>());
-        let kept = reference
-            .zip(memo.as_deref())
-            .and_then(|(id, memo)| memo.get(id));
+        let site = object.as_reference().map_or(Site::WholeFile, Site::Object);
         let ProfileRead {
             profile,
             over,
             repaired,
-        } = kept.unwrap_or_else(|| {
-            let read = Self::read_profile(document, stream);
-            if let Some((id, memo)) = reference.zip(memo.as_deref()) {
-                memo.keep(id, &read);
-            }
-            read
-        });
+        } = Self::read_profile_stream(document, object, stream);
         if let Some(over) = over {
             document.record_cut(over.cut_at(site));
         }
         for class in repaired {
             reading.repaired(document, class, site);
         }
+        // Table 65 requires `/N`. Where it is absent the profile says what it would have said, and
+        // the absence is said (ADR 10478).
+        let n = document.integer_key(&stream.dict, "N");
         if let Some(profile) = profile {
+            if n.is_none() {
+                reading.repaired(document, &crate::repair::ICC_COMPONENTS_UNUSABLE, site);
+            }
             return Some(Self::Icc { profile });
         }
 
@@ -280,8 +275,23 @@ impl ColourSpace {
                 },
             });
         }
+        // Table 65 gives the alternate "the number of components specified by N". One of another
+        // count is still the space the producer named for a reader without the profile, so it is
+        // drawn by its own count, and the difference is said (ADR 10478).
+        let class = match (&stated_alternate, n) {
+            (Some(alternate), Some(n)) if usize::try_from(n) != Ok(alternate.components()) => {
+                Some(&crate::repair::ICC_ALTERNATE_MISMATCHED)
+            }
+            (_, None) | (None, Some(..=0 | 2 | 5..)) => {
+                Some(&crate::repair::ICC_COMPONENTS_UNUSABLE)
+            }
+            _ => None,
+        };
+        if let Some(class) = class {
+            reading.repaired(document, class, site);
+        }
         let space = stated_alternate.unwrap_or_else(|| {
-            match document.integer_key(&stream.dict, "N") {
+            match n {
                 Some(1) => Self::Gray,
                 Some(4) => Self::Cmyk,
                 // Three is the common case, and an absent or nonsensical `/N` is far more
@@ -305,10 +315,60 @@ impl ColourSpace {
         })
     }
 
-    /// What an `ICCBased` stream's bytes alone make of its profile — the profile with its `/Range`
-    /// applied, or `None` where the stream gives none this reader can use, the bound its reading
-    /// reached and the departures it met — which [`Self::parse_icc_based`] acts on and [`Profiles`] keeps (ADR 6245).
-    fn read_profile(document: &Document, stream: &pdf_syntax::Stream) -> ProfileRead {
+    /// What the ICC profile stream `stream`, which `object` is or refers to, is read as: once for
+    /// the document's life where `object` is a reference (ADR 6245), and as one profile with every
+    /// other stream of the same bytes (ADR 10475).
+    ///
+    /// An `ICCBased` space's stream is read here and so is an output intent's `/DestOutputProfile`
+    /// (ISO 32000-2 §14.11.5), which is a stream of the same kind and in many files the same object.
+    /// The caller records what is in the answer: what stood in for a profile is its own to say.
+    #[must_use]
+    pub fn read_profile_stream(
+        document: &Document,
+        object: &Object,
+        stream: &pdf_syntax::Stream,
+    ) -> ProfileRead {
+        let reference = object.as_reference();
+        let memo = reference.map(|_| document.derived::<Profiles>());
+        if let Some((id, memo)) = reference.zip(memo.as_deref())
+            && let Some(kept) = memo.get(id)
+        {
+            return kept;
+        }
+        // Table 65's `/Range`, "[a]n array of 2 × N numbers … that shall specify the minimum and
+        // maximum valid values of the corresponding colour components".
+        // `crate::icc::Profile::with_range` says what it does with one and why an absent entry
+        // leaves the profile's own range standing — that entry's default is Table 68's row for the
+        // profile's data colour space, which is what the profile already holds.
+        let range = icc_range(document, &stream.dict);
+        let of_the_bytes = Self::read_profile(document, stream, &range, memo.as_deref());
+        let mut read = of_the_bytes.clone();
+        // Table 65: "This number shall match the number of components actually in the ICC
+        // profile." The profile is what states the space, and the alternate is for one that "is
+        // not supported", so the profile is used and the difference is said (ADR 10421). An `/N`
+        // that is absent is not this difference.
+        if let (Some(profile), Some(stated)) =
+            (&read.profile, document.integer_key(&stream.dict, "N"))
+            && usize::try_from(stated) != Ok(profile.channels())
+        {
+            read.repaired
+                .push(&crate::repair::ICC_COMPONENTS_MISMATCHED);
+        }
+        if let Some((id, memo)) = reference.zip(memo.as_deref()) {
+            memo.keep(id, &read, (&of_the_bytes, &range));
+        }
+        read
+    }
+
+    /// What a profile stream's bytes alone make of its profile — the profile with `range` applied, or
+    /// `None` where the stream gives none this reader can use, the bound its reading reached and the
+    /// departures it met — from `kept` where another stream held the same bytes.
+    fn read_profile(
+        document: &Document,
+        stream: &pdf_syntax::Stream,
+        range: &[(f32, f32)],
+        kept: Option<&Profiles>,
+    ) -> ProfileRead {
         let decoded = match document.decoded_within(stream, crate::icc::MAX_PROFILE) {
             Ok(decoded)
                 if !decoded
@@ -349,36 +409,17 @@ impl ColourSpace {
                 };
             }
         };
+        if let Some(same) = kept.and_then(|kept| kept.same(&decoded.data, range)) {
+            return same;
+        }
         let mut met = crate::icc::Met::default();
-        let parsed = crate::icc::Profile::parse_reporting(&decoded.data, &mut met);
-        if parsed.is_none() {
-            // What a refused profile holds besides is no news: nothing of it is drawn.
-            met.repaired.clear();
-            if met.over.is_none() && !crate::icc::states_a_later_version(&decoded.data) {
-                met.repaired.push(&crate::repair::ICC_PROFILE_UNUSABLE);
-            }
-        }
-        // Table 65: "This number shall match the number of components actually in the ICC
-        // profile." The profile is what states the space, and the alternate is for one that "is
-        // not supported", so the profile is used and the difference is said (ADR 10421). An `/N`
-        // that is absent is not this difference.
-        if let (Some(profile), Some(stated)) = (&parsed, document.integer_key(&stream.dict, "N"))
-            && usize::try_from(stated) != Ok(profile.channels())
-        {
-            met.repaired.push(&crate::repair::ICC_COMPONENTS_MISMATCHED);
-        }
+        let parsed = crate::icc::Profile::parse_stated(&decoded.data, &mut met);
+        // The bytes ride along, shared with the decoded stream rather than copied, for a print job
+        // that sends a colour under the document's own profile (ADR 4619).
         let profile = parsed.map(|profile| {
-            // Table 65's `/Range`, "[a]n array of 2 × N numbers … that shall specify the minimum
-            // and maximum valid values of the corresponding colour components".
-            // `crate::icc::Profile::with_range` says what it does with one and why an absent entry
-            // leaves the profile's own range standing — that entry's default is Table 68's row for
-            // the profile's data colour space, which is what the profile already holds.
-            let range = icc_range(document, &stream.dict);
-            // The bytes ride along, shared with the decoded stream rather than copied, for a print
-            // job that sends a colour under the document's own profile (ADR 4619).
             Arc::new(
                 profile
-                    .with_range(&range)
+                    .with_range(range)
                     .with_source(Arc::clone(&decoded.data)),
             )
         });

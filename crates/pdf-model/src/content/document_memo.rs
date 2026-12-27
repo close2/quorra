@@ -54,6 +54,7 @@ use pdf_syntax::{Document, Object, ObjectId, Stream};
 
 use crate::colour::{ColourSpace, Conversion};
 use crate::image::{Parts, Seen};
+use crate::refusal::Told;
 
 use lent::Lent;
 
@@ -183,7 +184,7 @@ pub(crate) struct ImageReports {
     pub(crate) details: [Option<String>; 4],
     /// What the colour layer refused reading its `/ColorSpace`, a function of the stream and of
     /// the resources' `/ColorSpace` entry as the sentences are (review 2495's L08, ADR 6009).
-    pub(crate) refused: Vec<crate::refusal::Told>,
+    pub(crate) refused: Vec<Told>,
 }
 
 /// An image's reports, under the stream and the `/ColorSpace` entry they were read through.
@@ -207,9 +208,19 @@ struct Reported {
 struct Profiled {
     key: ProfileKey,
     space: ColourSpace,
+    /// What reading it had to say, which every page that asks for it is told (ADR 10476).
+    told: Vec<Told>,
+    /// What it is charged: nothing where another entry holds the same profile and is charged for it.
     bytes: usize,
     used: u64,
     serial: u64,
+}
+
+impl Profiled {
+    /// Whether the entry holds this profile's tables.
+    fn holds(&self, profile: &crate::icc::Profile) -> bool {
+        matches!(&self.space, ColourSpace::Icc { profile: held } if held.tables_at() == profile.tables_at())
+    }
 }
 
 /// The key of a kept profile.
@@ -404,12 +415,7 @@ impl DocumentMemo {
             .flatten()
             .map(String::len)
             .fold(size_of::<Reported>(), usize::saturating_add)
-            .saturating_add(
-                reports
-                    .refused
-                    .len()
-                    .saturating_mul(size_of::<crate::refusal::Told>()),
-            );
+            .saturating_add(reports.refused.len().saturating_mul(size_of::<Told>()));
         let budget = self.budget();
         let mut held = self.held();
         held.bind(document);
@@ -431,8 +437,13 @@ impl DocumentMemo {
         });
     }
 
-    /// The `ICCBased` space or output intent profile an earlier page parsed under `key`.
-    pub(crate) fn profile(&self, document: &Document, key: ProfileKey) -> Option<ColourSpace> {
+    /// The `ICCBased` space or output intent profile an earlier page parsed under `key`, and what
+    /// reading it had to say.
+    pub(crate) fn profile(
+        &self,
+        document: &Document,
+        key: ProfileKey,
+    ) -> Option<(ColourSpace, Vec<Told>)> {
         let mut held = self.held();
         held.bind(document);
         let clock = held.touch();
@@ -444,7 +455,7 @@ impl DocumentMemo {
             .find(|entry| entry.key == key)
             .map(|entry| {
                 used_again(order, &mut entry.used, entry.serial, clock, Slot::Profile);
-                entry.space.clone()
+                (entry.space.clone(), entry.told.clone())
             });
         held.count(space.is_some());
         space
@@ -453,7 +464,16 @@ impl DocumentMemo {
     /// Keeps a space whose profile parsed, under `key`. Anything but `ColourSpace::Icc` is not
     /// kept: an `ICCBased` space whose profile did not parse is its `/Alternate`, which is read
     /// under the page's own output intent and so is a page's answer rather than the document's.
-    pub(crate) fn keep_profile(&self, document: &Document, key: ProfileKey, space: &ColourSpace) {
+    ///
+    /// A profile several streams hold a copy of has one set of tables
+    /// (`ColourSpace::read_profile_stream`), and is charged once however many keys find it.
+    pub(crate) fn keep_profile(
+        &self,
+        document: &Document,
+        key: ProfileKey,
+        space: &ColourSpace,
+        told: &[Told],
+    ) {
         let ColourSpace::Icc { profile } = space else {
             return;
         };
@@ -464,6 +484,8 @@ impl DocumentMemo {
         if !admits(bytes, budget) || held.profiles.iter().any(|entry| entry.key == key) {
             return;
         }
+        let shared = held.profiles.iter().any(|entry| entry.holds(profile));
+        let bytes = if shared { 0 } else { bytes };
         let Some(clock) = held.admit(bytes, budget) else {
             return;
         };
@@ -471,6 +493,7 @@ impl DocumentMemo {
         held.profiles.push(Profiled {
             key,
             space: space.clone(),
+            told: told.to_vec(),
             bytes,
             used: clock,
             serial,
@@ -638,6 +661,23 @@ impl Held {
         self.evicted = self.evicted.saturating_add(entries);
     }
 
+    /// Removes the profile entry at `at` and answers the bytes that frees: none where another entry
+    /// holds the same profile, which takes the charge over.
+    fn without_the_profile(&mut self, at: usize) -> usize {
+        let gone = self.profiles.remove(at);
+        let ColourSpace::Icc { profile } = &gone.space else {
+            return gone.bytes;
+        };
+        let heir = self.profiles.iter_mut().find(|entry| entry.holds(profile));
+        match heir {
+            Some(heir) => {
+                heir.bytes = heir.bytes.max(gone.bytes);
+                0
+            }
+            None => gone.bytes,
+        }
+    }
+
     /// Evicts the least recently used entries, of any kind, until `bytes` more fit `budget`.
     fn make_room(&mut self, bytes: usize, budget: usize) {
         while self.bytes.saturating_add(bytes) > budget {
@@ -664,7 +704,7 @@ impl Held {
                     .profiles
                     .iter()
                     .position(|entry| entry.serial == serial)
-                    .map(|at| self.profiles.remove(at).bytes),
+                    .map(|at| self.without_the_profile(at)),
             };
             // not a repair: an order entry whose record is already gone frees nothing; the memo's
             // own bookkeeping, not a value the file states.
