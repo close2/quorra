@@ -1,0 +1,86 @@
+[
+ {
+  "id": "3390-C01",
+  "kind": "an object the document names is called outside it",
+  "severity": "medium",
+  "principle": "ADR 9957, Decision 1 (\"An added object the current trailer leads to by no way is outside the document.\"); ADR 10471, Decision (\"in its document security store and nowhere else\"); ISO 32000-2 \u00a77.7.1",
+  "summary": "An object that a signed annotation's /P or a structure element's /Pg names, undefined when the file was signed and defined by an update, now passes as one that nothing in the document leads to: permitted at every level, /P 1 included. The report's sentence about it is not true, since an annotation of the page names it. Ways::only_the_store asks only that every other way is absent. It does not ask for the store, and it passes over no_page, which is the one way such an object has. The patch uses it in two new places that lack the guard the old use had (material.contains): still_reached takes the number out of what is found, and has_left_with_its_store then says it left with its store. What only that object names passes with it. At the base it was refused at each level.",
+  "code": "crates/pdf-signature/src/revision/reach.rs:97-105 (only_the_store), :422-428 (still_reached), :519-530 and :658-665 (no_page); crates/pdf-signature/src/revision.rs:2152-2155 (has_left_with_its_store), :2841-2848",
+  "source": "Read. Tried to refute: with the annotation written again, or the object also listed in /Annots or /Fields, it is found and judged as before; with the annotation left alone nothing puts it back. ADR 9957, Decision 3 has /P and /Pg show nothing of what they name, so no page of this reader changes; that is why this is not high. The exception for pages asks /Type written directly, so a page with its /Type in an object of its own passes too.",
+  "failing_test": "what_the_document_leads_to.rs, beside a_field_under_the_number_of_a_page_taken_out_is_a_field: a signed widget 6 with /P 50 0 R, listed in /Fields, 50 undefined. The update writes only 50, once as << /Note (x) >> and once as << /Type 51 0 R /MediaBox [0 0 90 90] >> with 51 /Page. Refused at each of LEVELS; by the code read it is permitted at each. The same with /Pg 50 0 R in a structure element. Control: a store left for another stays permitted.",
+  "change": "In the two new uses ask ways.store as well as only_the_store(). Not inside only_the_store: is_the_stores uses it for a new store's object under such a number, which is honest.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/reach.rs, crates/pdf-signature/src/revision/part.rs, crates/pdf-signature/src/revision/tests/what_the_document_leads_to.rs, crates/pdf-signature/src/revision/tests/what_goes_with_an_annotation.rs, doc/adr/10470, doc/adr/10471)"
+ },
+ {
+  "id": "3390-C02",
+  "kind": "a locked field's value changes and the lock does not say so",
+  "severity": "medium",
+  "principle": "ISO 32000-2 \u00a712.8.2.4 (\"shall be used to detect changes to the values of a list of form fields\"); Table 226 (/V is inheritable); ADR 10470",
+  "summary": "A locked field takes its value from the field above it, and that value is an object of its own. An update that writes this object again changes what the locked field holds. The patch now places the object as a field filled in, so level 2 permits it; and the lock answers that no covered field changed. So a certified file with such a lock shows a changed locked value with both judgements passing. The same change with the value written directly in the field above is caught, and has a test. At the base the lock was silent too, but the comparison refused the object at every level, which showed it.",
+  "code": "crates/pdf-signature/src/revision/part.rs:323-364 (place_what_stood); crates/pdf-signature/src/revision/form.rs:529 on (leads_to does not follow /Parent), crates/pdf-signature/src/revision.rs:1572-1577 (covered_beneath asks a field's number), :3501-3522 (inherited_from lists only dictionaries)",
+  "source": "Read. Tried to refute: the object is in neither covered nor covered_beneath, and the field above is not a changed object, so inherited_from does not list it. The change is still named in the report as a field filled in. The same reading holds for /DA, /Q, /MaxLen and /Opt as objects of their own, which the comparison goes on refusing.",
+  "failing_test": "what_a_change_was.rs, beside a_value_a_locked_field_inherits_is_its_own: the same file with /V 9 0 R on field 7 and object 9 (1); the update writes 9 as (2). Against a transform that includes Form.Total: CoveredFieldChanged. By the code read: NoCoveredFieldChanged. Control: a lock on another field stays silent.",
+  "change": "Where the form is read, count an inherited entry's own object as belonging to each field that takes it, as the object of a field's own entry is counted. That can be done in form.rs alone.",
+  "fix_group": "G2-the-lock (crates/pdf-signature/src/revision/form.rs, crates/pdf-signature/src/revision/tests/what_a_change_was.rs)"
+ },
+ {
+  "id": "3390-C03",
+  "kind": "a damaged object is taken for one that says nothing",
+  "severity": "low",
+  "principle": "ISO 32000-2 \u00a77.3.10 (null is the value of an undefined object); Table 257; ADR 10470",
+  "summary": "place_what_stood accepts a part or a value written again where it now reads as null, and does not ask whether the update states null or states something this reader could not parse. An action written again as a script inside a damaged dictionary is then an annotation modified, permitted at level 3, and nothing says that an action came; a value is a field filled in at level 2. A program that repairs the dictionary has the script. At the base both were refused.",
+  "code": "crates/pdf-signature/src/revision/part.rs:330-341; crates/pdf-signature/src/revision.rs:2376-2378 (brings_an_action); crates/pdf-syntax/src/document/objects.rs:156-165",
+  "source": "Read. It needs more than a damaged object. Where the signed object has a header of its own, load_by_header finds that one again and the object reads as it was signed. It reads as null where the signed object was in an object stream, which has no header, as many files' objects are. reading::damaged_by_the_update does not cover it, since it asks only for objects whose entry did not move; read_otherwise refuses for a reference cycle and for spent bounds, and not for OBJECT_UNPARSABLE. This reader itself runs nothing of such an object, so low.",
+  "failing_test": "what_reads_otherwise.rs's signed_with_a_stream, with annotation 11's action 12 a member of the signed object stream. The update writes 12 as an object of its own: << /S /JavaScript /JS (app.alert(1)) /Bad ] >>. Refused at each level. Controls: 12 written as null, and 12 freed, stay permitted at level 3.",
+  "change": "Accept null only where the object is freed or null is what the update states: no OBJECT_UNPARSABLE for the number, and none in damaged_dictionaries().",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/reach.rs, crates/pdf-signature/src/revision/part.rs, crates/pdf-signature/src/revision/tests/what_the_document_leads_to.rs, crates/pdf-signature/src/revision/tests/what_goes_with_an_annotation.rs, doc/adr/10470, doc/adr/10471)"
+ },
+ {
+  "id": "3390-C04",
+  "kind": "a value no button shows is not said",
+  "severity": "low",
+  "principle": "ISO 32000-2 \u00a712.7.5.2.4 (\"holds a name object corresponding to the appearance state of whichever child field is currently in the on state; the default value for this entry is Off\"); ADR 10472, Decision 3",
+  "summary": "The new sentence about a set of radio buttons is given only where one of its buttons has a state of the value's name. Where none has, and none is on, nothing is said: the update writes /V /C into a set whose buttons are A and B, the form holds an answer, the page shows none, and the report says only that a field was filled in. A single check box (/Yes and /Off) given /V /Zzz with /AS /Off is the same. This is the plainer case of what the decision is about.",
+  "code": "crates/pdf-signature/src/revision/filling.rs:574-596 (offers)",
+  "source": "Read. The ADR limits the decision to a value \"whose state one of its buttons has\" and gives no reason that covers this case; review 3382 argues only for boxes that share a field, where one is on. The base said nothing either. Widgets that state no /AS are passed over (ADR 9798), which is right and not part of this.",
+  "failing_test": "what_an_added_object_needs.rs, in a_set_of_radio_buttons_with_a_value_and_none_on_is_said: the same set with /V /C; and a check box with /V /Zzz /AS /Off. Both are said. Control: two boxes that share a field, one of them on, stay unsaid.",
+  "change": "Where the value is not Off, some widget states its /AS and none is on, say it of the set, radio buttons or not.",
+  "fix_group": "G3-the-buttons (crates/pdf-signature/src/revision/filling.rs, crates/pdf-signature/src/revision/tests/what_an_added_object_needs.rs, doc/adr/10472)"
+ },
+ {
+  "id": "3390-C05",
+  "kind": "a sentence promises what is not said",
+  "severity": "low",
+  "principle": "ISO 32000-2 \u00a712.7.5.2.3 (\"The value of the V key shall also be the value of the AS key\"); ADR 10472",
+  "summary": "The sentence for a field drawn again says that whether it shows the value is asked of check boxes and radio buttons, \"and said below where one does not\". Two cases are not said below: a button that already differed when it was signed, which shows_another_state leaves out on purpose, and the values of C04. The reader then takes the silence for an answer.",
+  "code": "crates/viewer-core/src/notes.rs, Kind::FieldDrawnAgain (:3520-3522); crates/pdf-signature/src/revision/filling.rs:723-727",
+  "source": "Read. Leaving the first case out is right, since the update did not cause it; only the sentence is too wide.",
+  "failing_test": "notes.rs: a check box signed with /V /Off /AS /Yes, drawn again by the update with another /M. The report must not hold \"said below where one does not\" with nothing below, or must say that it differed when signed.",
+  "change": "Say that it is named below where the update made one differ.",
+  "fix_group": "G4-the-words (crates/viewer-core/src/notes.rs)"
+ },
+ {
+  "id": "3390-C06",
+  "kind": "a record overturned and not named",
+  "severity": "low",
+  "principle": "ADR 9957, Decision 2 (\"an object the signed revision defines\") and Not chosen (\"Where the signed revision led to it, that it is no longer led to is itself the change.\")",
+  "summary": "ADR 10471 has an object of the signed revision that nothing leads to any more be outside the document. ADR 9957 says such an object is never taken for that, and gives its reason. The new record says only \"Amends ADR 10440\" and cites 9957 for its page exception alone, so whoever reads 9957 finds a rule the code no longer keeps.",
+  "code": "doc/adr/10471 (Status and Decision); doc/adr/9957 (Decision 2, Not chosen)",
+  "source": "Read both. The new decision is sound for a store: what only the store held is no part of what the document shows. It is the record that lacks the argument against 9957's reason.",
+  "failing_test": "None: a record.",
+  "change": "Add 9957 to what 10471 amends, with one sentence why its reason does not hold of a store.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/reach.rs, crates/pdf-signature/src/revision/part.rs, crates/pdf-signature/src/revision/tests/what_the_document_leads_to.rs, crates/pdf-signature/src/revision/tests/what_goes_with_an_annotation.rs, doc/adr/10470, doc/adr/10471)"
+ },
+ {
+  "id": "3390-C07",
+  "kind": "a guard no test holds",
+  "severity": "low",
+  "principle": "CLAUDE.md, principle 1; ISO 32000-2 \u00a77.3.10 (an object is its number and its generation)",
+  "summary": "place_what_stood passes over a redefined object that the signed references no longer reach, because it stands at another generation. No test of the patch has a part or a value at another generation, so the guard can be taken out with everything green, and a part that its annotation has lost would then be read as one written again.",
+  "code": "crates/pdf-signature/src/revision/part.rs:332 (!evidence.is_out_of_reach(number))",
+  "source": "Searched the module's tests for a generation: what_a_change_was.rs:1319 and :1343 ask it of an annotation and of an object repeated, what_an_update_adds.rs:592 of an array; none of an annotation's part or of a field's value.",
+  "failing_test": "what_goes_with_an_annotation.rs: action 12 and value 15, each repeated word for word at generation 1 (as an_object_repeated_at_another_generation_is_not_restated does it). Refused as the code stands; it has to turn red with the guard taken out.",
+  "change": "Only the test.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/reach.rs, crates/pdf-signature/src/revision/part.rs, crates/pdf-signature/src/revision/tests/what_the_document_leads_to.rs, crates/pdf-signature/src/revision/tests/what_goes_with_an_annotation.rs, doc/adr/10470, doc/adr/10471)"
+ }
+]
