@@ -1,0 +1,93 @@
+[
+ {
+  "id": "3394-C01",
+  "kind": "correctness",
+  "severity": "medium",
+  "principle": "1, 5",
+  "summary": "An output intent's profile whose stream decodes with any damage is no longer used, so device colours move, and neither the ADRs nor the draft's list for the raster gate says so. The stream of a profile that is whole under a wrong Adler-32 (`Damage::CheckValue`) is one of these. The reason `parse_icc_based` gives for declining such a profile is that Table 65 states an `/Alternate`; an intent has none.",
+  "code": "crates/pdf-model/src/output_intent.rs:245 (first_usable calls read_profile_stream); crates/pdf-colour/src/colour/parsing.rs:372-410 (read_profile), 192-200 (the reason)",
+  "clause": "ISO 32000-2 §14.11.5; §7.4.4.1; ADR 0836",
+  "source": "Read. Before the commit `first_usable` called `Document::decoded_stream_data`, which drops `Decoded::damage` and hands the bytes over (document/decoding.rs:23-29), and then `Profile::parse`. Now `read_profile` refuses every damage for which `questions_the_bytes` is true, which is all but `Unframed` (filter.rs:192). The repair is said, so it is not silent; that the picture moves is not recorded. A profile that stops short but whose tables lie in the part that decoded was drawn before too, and is refused now; for that one ADR 10420's argument holds, and it still belongs in the list.",
+  "failing_test": "`under_an_intent` with a whole CMYK (or RGB with a gamma that is not sRGB's) profile under `/FlateDecode`, the last byte of the zlib stream changed, and a device colour of that family painted: the middle pixel is the one the profile gives, as with the byte right. Red now: the page is drawn without the intent.",
+  "change": "Use an intent's profile whose decode reached its end (`!stops_short()`) and say the damage as a repair; or keep the refusal, argue it in an ADR without Table 65, and add it to the raster gate's list of what may move.",
+  "fix_group": "G1-intent (crates/pdf-colour/src/colour/parsing.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/tests/damaged_colour_spaces.rs, doc/adr: a new one on ADR 10477)"
+ },
+ {
+  "id": "3394-C02",
+  "kind": "correctness",
+  "severity": "medium",
+  "principle": "1, 5",
+  "summary": "An intent whose sound profile this reader does not read (a later ICC version with another PCS illuminant, or one past a bound) makes every page of the document incomplete, whatever the page paints. Two callers act on that. A redaction whose region needs the box of a `d0` Type 3 glyph refuses the page, although nothing of the glyph was left undrawn. The converter does not photograph a page that carries the report.",
+  "code": "crates/pdf-model/src/output_intent.rs:266-275; crates/pdf-model/src/content.rs:1893 (Interpreter::new); crates/pdf-transform/src/redact/type3.rs:80-85; crates/pdf-archive-convert/src/fonts/photographed.rs:1430-1440",
+  "clause": "ISO 32000-2 §14.11.5: \"PDF processors are free to disregard it\"",
+  "source": "Read. `measured_marks` interprets a probe page of the same document through `interpret_with`, so `Interpreter::new` adds the intent's report to it, and the first entry of `unsupported` refuses. `leaves_the_page_undrawn` is true for every `ColourSpace` report, under the wide gate too. ADR 10477 calls a damaged intent's page whole because the clause leaves a processor free to disregard an intent; the same sentence covers a sound one that is disregarded. On a page that paints no device colour the sentence \"the page's device colours were drawn without it\" is about nothing. Such profiles are rare: a version 4 profile is read, and so is a version 5 one with D50.",
+  "failing_test": "(1) `under_an_intent` with `profile(5, …)` and an illuminant field other than D50, the content painting only a `CalRGB` colour: `is_complete()` holds. (2) The same intent in a file with a `d0` Type 3 glyph whose font states `/FontBBox [0 0 0 0]`, under a redaction beside the glyph: the page is redacted. Both red now.",
+  "change": "Say it without making the page incomplete, as the repairs of the same clause are. If a page is to be incomplete for it, only where a device colour of the profile's family was converted, and not in `measured_marks`' probe.",
+  "fix_group": "G1-intent (crates/pdf-colour/src/colour/parsing.rs, crates/pdf-model/src/output_intent.rs, crates/pdf-model/tests/damaged_colour_spaces.rs, doc/adr: a new one on ADR 10477)"
+ },
+ {
+  "id": "3394-C03",
+  "kind": "correctness",
+  "severity": "medium",
+  "principle": "1",
+  "summary": "A default colour space that is refused is dropped in silence where `g`, `rg` or `k` (or `G`, `RG`, `K`) meets it, which is how most pages set a device colour. ADR 10474 says of a refused default that the page is told. It is told for `/DeviceCMYK cs`, for an image and for a shading. The page is complete, and its `/DefaultCMYK` was thrown away.",
+  "code": "crates/pdf-model/src/content/colour.rs:912-926 (device_space: `self.reading()` with nowhere to report), called from content/run/graphics.rs:335, 348, 361 and content/colour.rs:871; crates/pdf-colour/src/colour/queries.rs:133-142",
+  "clause": "ISO 32000-2 §8.6.5.6: \"If such an entry is present, its value shall be used as the colour space\"",
+  "source": "Read. `parse_or_else` hands the refusal to the reading it was given, and `Reading::told` drops it where `refusals` is `None`. The commit's test paints with `/DeviceCMYK cs … scn` and so does not see it. The silence is older than the commit, and holds for a damaged `ICCBased` default as well, whose repair reaches the document's log and not the page; the sentence in ADR 10474 is new.",
+  "failing_test": "`a_refused_space_displaces_nothing_the_file_says_better` with the content `1 0 0 0 k 0 0 10 10 re f`: the report holds `WithoutTheDefault`. Red now: `unsupported` is empty.",
+  "change": "Let `device_space` report to a `Refusals` and note what it holds under the default's key. Read the default once for a resource dictionary, or the page pays a set insertion at every `k`.",
+  "fix_group": "G2-operators (crates/pdf-model/src/content/colour.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+ },
+ {
+  "id": "3394-C04",
+  "kind": "correctness",
+  "severity": "medium",
+  "principle": "1, 5",
+  "summary": "The converter moves the greys of a file without naming it, where the operator supplies a grey profile and the file's own grey destination cannot be read. The row is `Stated`, at no loss, with the sentence \"the device colours are stated as this reader showed them\". The reader showed sRGB greys; the output draws them through the supplied curve.",
+  "code": "crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs:475-518 (`rejected` is made for CMYK alone; the supplied profile is taken for any slot); decision/colour_and_graphics.rs:898-905",
+  "clause": "ISO 32000-2 §14.11.5; ISO 19005-2 section 6.2.3; converter-principles.md (every loss is named)",
+  "source": "Read. `family == slot` admits a supplied grey profile, `rejected` is `None`, so `decide` takes the row's own sentence. For CMYK the commit does treat a supplied profile as a loss (`Drawn::Otherwise`), and for a file without an intent `OUTPUT_INTENT_STATES_THE_SUPPLIED_GREY` says that the greys move (ADR 4067). The grey case is new here, since such a file was refused before. The RGB slot with a supplied RGB profile has the same fault from ADR 2007.",
+  "failing_test": "`under(*b\"GRAY\", 1, \"0.4 g\")` with `ArchivePlan::profile` a grey output profile of gamma 1.0: either the conversion asks for `destination-profile-replaced`, or its statement says the greys are drawn through the supplied profile. Red now: `Stated` with the shipped case's sentence, and the middle pixel moves.",
+  "change": "Make a `Rejected` for every unread profile that a supplied one replaces, with `Drawn::Otherwise`; keep `AsReplaced` for the shipped ones. Or give the row the supplied-profile sentences.",
+  "fix_group": "G3-converter (crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs, crates/pdf-archive-convert/src/rejected_destination.rs, crates/pdf-archive-convert/src/decision/colour_and_graphics.rs, crates/pdf-archive-convert/tests/archive_damaged_destination.rs)"
+ },
+ {
+  "id": "3394-C05",
+  "kind": "correctness",
+  "severity": "low",
+  "principle": "1, 5",
+  "summary": "A destination profile whose header cannot be read is still refused where the stream states `/N 1` or `/N 4`, although `/N 3` is taken as naming RGB. The reason given to the person is no longer true: it says that this reader drew DeviceCMYK by §10.4.2.5's conversion, and ADR 10479 itself says that it draws through the assumed inks, whose profile is shipped. The other way round, a header that names CMYK now wins over `/N 3`: that file was converted with sRGB before, and is given a CMYK intent now, which licenses none of its DeviceRGB.",
+  "code": "crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs:475-497, 403-409 (DESTINATION_NOT_RGB)",
+  "clause": "ISO 32000-2 §8.6.5.5, Table 65 (`/N`); converter-principles.md: \"Refusing a whole document is the worst outcome\"",
+  "source": "Read. ADR 10479 decides \"else the file is refused as before\" and gives no reason. Table 65 gives `/N` one meaning for 1, 3 and 4 alike.",
+  "failing_test": "`under` with the stream's bytes `no profile` and `/N 4`, painting `0.4 0.2 0 0 k`: converts with the assumed inks' profile and the pixel stays; with `/N 1` and `0.4 g`: converts with sRGB. Both refused now. A third: header `CMYK`, `/N 3`, painting `0.4 0.2 0 rg`.",
+  "change": "Take the family of `/N` where the header names none; where the two disagree, take the family the page paints in, or argue the header in the ADR. Rewrite the sentence for what is left.",
+  "fix_group": "G3-converter (crates/pdf-archive-convert/src/prepare/colour_and_graphics.rs, crates/pdf-archive-convert/src/rejected_destination.rs, crates/pdf-archive-convert/src/decision/colour_and_graphics.rs, crates/pdf-archive-convert/tests/archive_damaged_destination.rs)"
+ },
+ {
+  "id": "3394-C06",
+  "kind": "correctness",
+  "severity": "low",
+  "principle": "1",
+  "summary": "A space read under one resource dictionary answers for another, and what was said of it goes along. An `ICCBased` space whose profile is not used is its `/Alternate`, which may be a device space that the dictionary's `/DefaultRGB` replaces. `cs` keeps it by the stream alone, so a form with other defaults is drawn in the page's, and is told of the page's.",
+  "code": "crates/pdf-model/src/content/colour.rs:579-590 and 607-617; crates/pdf-model/src/content/icc_spaces.rs:20-23 (the key)",
+  "clause": "ISO 32000-2 §8.6.5.6; §8.6.5.5, Table 65 (`/Alternate`)",
+  "source": "Read. The space crossed before this commit; what was said of it crosses since. The document's memory is not reached: `DocumentMemo::keep_profile` keeps a parsed profile only. The comment at colour.rs:1188-1193 claims that the dictionary in force cannot change what the array means, which holds for a profile that is read.",
+  "failing_test": "A page whose `/DefaultRGB` is a `CalRGB` of gamma 2.2 sets `/C cs` over `[/ICCBased 7 0 R]`, object 7 being no profile with `/N 3 /Alternate /DeviceRGB`; a form with `/C` and no default then sets `/C cs 0.5 0.5 0.5 sc`. The form's pixel is the one it has when the page does not name `/C` first. Red now.",
+  "change": "Keep an `IccAlternate` in `named_spaces`, which asks for the dictionary, and `Icc` alone in `icc_spaces`.",
+  "fix_group": "G2-operators (crates/pdf-model/src/content/colour.rs, crates/pdf-model/tests/damaged_colour_spaces.rs)"
+ },
+ {
+  "id": "3394-C07",
+  "kind": "test-coverage",
+  "severity": "low",
+  "principle": "1",
+  "summary": "Parts of the commit have no test that fails without them: the page group's own `/CS` (`hear_page_blending_space`; the test has a form's group only); a soft mask's; an intent of a later version or past a bound (`WithoutTheIntent` is tested as a sentence only); a JPEG 2000 profile past a bound; the document memo's charging of a shared profile (the draft's doubt 5); the colour of a shading in a refused space, of which the report alone is asserted; a table past the bound (`Body::Past`).",
+  "code": "crates/pdf-model/tests/damaged_colour_spaces.rs:452-758; crates/pdf-model/src/content/document_memo.rs:664-679; crates/pdf-model/src/content/transparency/blending_space.rs:507-517; crates/pdf-model/src/content/transparency/soft_mask.rs:202",
+  "clause": "none: the tests of the commit against its own claims",
+  "source": "Read: each named function was looked for in the commit's tests. No mutation was run.",
+  "failing_test": "For the memo: two keys over one profile, a budget that holds it once and not twice; both are kept, and after the charged one leaves, `bytes` is still the profile's. For the page group: a page with `/Group << /S /Transparency /CS [/ICCBased 7 0 R] >>` over a profile with no device class, and content that paints `0.5 g`: `said` is `colour/icc-device-class`.",
+  "change": "Write them, the memo's and the page group's first: as far as was read, the code they would guard can be taken out with every test green.",
+  "fix_group": "G2-operators (crates/pdf-model/src/content/colour.rs, crates/pdf-model/tests/damaged_colour_spaces.rs, crates/pdf-model/src/content/document_memo.rs)"
+ }
+]
