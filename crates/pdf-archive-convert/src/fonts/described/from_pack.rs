@@ -56,7 +56,7 @@ use super::{
     reason = "one font's substitution, its record written field by field as `SubstitutedFont` \
               states it, beside the steps that fill it"
 )]
-pub(in crate::fonts) fn described_from_pack(
+pub(super) fn described_from_pack(
     document: &Document,
     used: &SelectedFont,
     spare: &mut Spare,

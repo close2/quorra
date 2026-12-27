@@ -1175,6 +1175,7 @@ pub(super) fn a_nameless_subset_showing(
             &shown,
             &format!("/FirstChar 0 /LastChar 255 /Widths [{widths}]"),
         ),
+        Vec::new(),
     )
 }
 
@@ -1193,6 +1194,17 @@ pub(super) fn a_whole_subset_numbered_from_0x21(
     subset: &Subset<'_>,
     platform: u16,
     named: Option<[&str; 2]>,
+) -> Vec<u8> {
+    a_whole_subset_and_objects(target, subset, platform, named, Vec::new())
+}
+
+/// [`a_whole_subset_numbered_from_0x21`] with the objects `further` in the file, from object 11 on.
+pub(super) fn a_whole_subset_and_objects(
+    target: Target,
+    subset: &Subset<'_>,
+    platform: u16,
+    named: Option<[&str; 2]>,
+    further: Vec<Vec<u8>>,
 ) -> Vec<u8> {
     let mut cmap = Vec::new();
     // The header and one record: the platform, encoding 0, at offset 12.
@@ -1243,16 +1255,18 @@ pub(super) fn a_whole_subset_numbered_from_0x21(
         subset,
         &[(*b"cmap", cmap), (*b"post", post)],
         ("2122", "/FirstChar 33 /LastChar 34 /Widths [667 667]"),
+        further,
     )
 }
 
 /// A page showing the hexadecimal `shown` in a simple `TrueType` font of the entries `measured` over
-/// Liberation Sans with `tables` in the place of its own.
+/// Liberation Sans with `tables` in the place of its own, and the objects `further` from object 11 on.
 fn the_simple_font_over(
     target: Target,
     subset: &Subset<'_>,
     tables: &[([u8; 4], Vec<u8>)],
     (shown, measured): (&str, &str),
+    further: Vec<Vec<u8>>,
 ) -> Vec<u8> {
     let program = pdf_font::embedding::with_tables(LIBERATION_SANS, tables)
         .expect("Liberation Sans is an sfnt");
@@ -1295,7 +1309,10 @@ fn the_simple_font_over(
             ),
             stream(&format!("/Length {}", map.len()), map.as_bytes()),
             b"<< /Type /StructTreeRoot >>".to_vec(),
-        ],
+        ]
+        .into_iter()
+        .chain(further)
+        .collect(),
         catalog: if target == Target::Two(Level::A) {
             "/MarkInfo << /Marked true >> /StructTreeRoot 10 0 R /Lang (en-GB)".to_owned()
         } else {

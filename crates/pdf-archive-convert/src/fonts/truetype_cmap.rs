@@ -1183,7 +1183,11 @@ fn codes_drawn(
         return None;
     }
     let face = document.decoded_stream_data(embedded)?;
-    let shipped = pdf_font::standard::shipped_face(document, source, "").ok()?;
+    let shipped = if written.windows_face {
+        pdf_font::standard::stood_in_for(document, source, "").ok()?
+    } else {
+        pdf_font::standard::shipped_face(document, source, "").ok()?
+    };
     let drawn_from = if written.windows_face {
         drawn.substitute_program()?
     } else {

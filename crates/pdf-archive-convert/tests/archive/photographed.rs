@@ -724,11 +724,16 @@ fn a_photograph_is_in_the_files_own_history_at_level_b_whatever_else_the_packet_
 
 /// `bytes` with `faulty` more pages that share the first page's content and `clean` more that show
 /// one word, added by an incremental update (§7.5.6) of the page tree.
+pub(super) fn with_more_pages(bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
+    with_more_pages_in("6 0 R", bytes, faulty, clean)
+}
+
+/// [`with_more_pages`], `font` being what each page added shows its text in.
 #[expect(
     clippy::arithmetic_side_effects,
     reason = "a fixture builder: object numbers and counts a few dozen at most, no input is hostile"
 )]
-pub(super) fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
+fn with_more_pages_in(font: &str, mut bytes: Vec<u8>, faulty: usize, clean: usize) -> Vec<u8> {
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let previous = text
         .rsplit_once("startxref\n")
@@ -760,7 +765,7 @@ pub(super) fn with_more_pages(mut bytes: Vec<u8>, faulty: usize, clean: usize) -
         bytes.extend_from_slice(
             format!(
                 "{} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << \
-                 /Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                 /Font << /F1 {font} >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
                  [0.9505 1.0 1.089] >>] >> >> /Contents {contents} 0 R >>\nendobj\n",
                 first_new + index
             )
@@ -1032,10 +1037,19 @@ fn a_simple_font_no_face_goes_in_for_is_photographed_through_the_narrow_gate() {
     let mut plan = photographing(target);
     plan.supplied_fonts
         .insert("Unknown0".to_owned(), TWO_LETTERS.into());
+    // The letter is a mark the picture lacks, and a face with the glyph would have shown it: that is
+    // `picture-incomplete`, which this plan does not take.
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert!(output.is_none(), "{}", conversion(&report).render());
+    plan.authorised.authorise(Loss::PictureIncomplete);
     let (report, output) = convert_with_plan(&source, &plan);
     let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
-    assert_eq!(conversion(&report).photographed.len(), 1);
+    let [page] = conversion(&report).photographed.as_slice() else {
+        panic!("{}", conversion(&report).render());
+    };
+    assert_eq!(page.losses(), [Loss::TextAsImage, Loss::PictureIncomplete]);
+    assert!(page.missing[0].contains("F1"), "{:?}", page.missing);
     // The font drawn again would keep the page's content, so where a profile takes that it is asked
     // before the picture; here the window drew no outline to write.
     plan.authorised.authorise(Loss::ProgramRedrawn);
@@ -1055,6 +1069,8 @@ fn a_font_of_a_collection_no_route_knows_is_photographed_through_the_narrow_gate
     assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     let pages = &conversion(&report).photographed;
     assert_eq!(pages.len(), 1, "{pages:?}");
+    // Its codes choose glyphs of the program the file lacks (§9.7.4.2), so no face could show them.
+    assert_eq!(pages[0].losses(), [Loss::TextAsImage]);
 }
 
 /// §9.6.2.2 defines the standard fourteen by name, and a content stream that names one no resource
@@ -1103,13 +1119,10 @@ fn a_page_of_fonts_showing_a_c(count: usize) -> Vec<u8> {
     .build()
 }
 
-/// The operator named a face for each font and it draws no `C`, which every one of them shows: each
-/// is a refusal of its own. The file is written with the page as its picture however many there are.
-#[test]
-fn a_document_of_more_refused_fonts_than_are_tried_one_by_one_is_written() {
-    let target = Target::Two(Level::B);
+/// What the tests below convert with: `at-least-a-scan` without the font drawn again, which would write
+/// each font so that no page is a picture, and [`TWO_LETTERS`] for each of 300 fonts.
+fn pictures_around_refused_fonts(target: Target) -> ArchivePlan {
     let mut plan = printing("at-least-a-scan", target);
-    // A profile that takes the font drawn again would write each so, and no page would be a picture.
     let granted = plan.authorised;
     plan.authorised = Authorisations::default();
     for loss in Loss::ALL {
@@ -1121,6 +1134,15 @@ fn a_document_of_more_refused_fonts_than_are_tried_one_by_one_is_written() {
         plan.supplied_fonts
             .insert(format!("Unknown{index}"), TWO_LETTERS.into());
     }
+    plan
+}
+
+/// The operator named a face for each font and it draws no `C`, which every one of them shows: each
+/// is a refusal of its own. The file is written with the page as its picture however many there are.
+#[test]
+fn a_document_of_more_refused_fonts_than_are_tried_one_by_one_is_written() {
+    let target = Target::Two(Level::B);
+    let plan = pictures_around_refused_fonts(target);
     for count in [1, 256, 257, 300] {
         let (report, output) = convert_with_plan(&a_page_of_fonts_showing_a_c(count), &plan);
         let output = output.unwrap_or_else(|| panic!("{count}: {}", conversion(&report).render()));
@@ -1131,6 +1153,45 @@ fn a_document_of_more_refused_fonts_than_are_tried_one_by_one_is_written() {
             "{}",
             conversion(&report).render()
         );
+    }
+}
+
+/// A font past the last one tried is not refused: no face was looked for it. The page that shows it is a
+/// picture for that reason, which the report and the history say, and of no other page.
+#[test]
+fn a_font_no_face_was_looked_for_is_said_to_be_one() {
+    let target = Target::Two(Level::B);
+    let mut plan = pictures_around_refused_fonts(target);
+    plan.supplied_fonts
+        .insert("Sound".to_owned(), super::LIBERATION_SANS.into());
+    let sound_font = format!(
+        "<< /Type /Font /Subtype /TrueType /BaseFont /Sound /Encoding /WinAnsiEncoding /FirstChar 32 \
+         /LastChar 126 /Widths [{}] /FontDescriptor << /Type /FontDescriptor /FontName /Sound /Flags \
+         32 /FontBBox [-543 -303 1300 980] /ItalicAngle 0 /Ascent 905 /Descent -212 /CapHeight 716 \
+         /StemV 80 >> >>",
+        super::LIBERATION_SANS_ADVANCES
+    );
+    for (refused, tried) in [(256, true), (257, false)] {
+        let source = with_more_pages_in(&sound_font, a_page_of_fonts_showing_a_c(refused), 0, 1);
+        let (report, output) = convert_with_plan(&source, &plan);
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let pages = &conversion(&report).photographed;
+        let not_tried: Vec<(usize, &[String])> = pages
+            .iter()
+            .map(|page| (page.page, page.fonts_not_tried.as_slice()))
+            .collect();
+        let sound = ["Sound".to_owned()];
+        let expected: &[(usize, &[String])] = if tried {
+            &[(1, &[])]
+        } else {
+            &[(1, &[]), (2, &sound)]
+        };
+        assert_eq!(not_tried, expected, "{refused}");
+        let said = "no face was looked for here for Sound";
+        assert_eq!(conversion(&report).render().contains(said), !tried);
+        let packet = String::from_utf8_lossy(&output).into_owned();
+        assert_eq!(packet.contains(said), !tried, "{refused}");
     }
 }
 

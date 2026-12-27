@@ -25,8 +25,14 @@
 //! > PDF processors shall not have a predefined encoding named StandardEncoding.
 //!
 //! Nothing else in the dictionary changes: `/Widths`, `/FirstChar`, `/LastChar` and the
-//! descriptor's `/MissingWidth` mean the same under both subtypes (Table 109), and `/ToUnicode` is
-//! the producer's.
+//! descriptor's `/MissingWidth` mean the same under both subtypes (Table 109), and a `/ToUnicode`
+//! that names every code shown is the producer's.
+//!
+//! **A charset's name says which glyph a code draws and not which character it is.** §9.10.2 reads a
+//! font without a `/ToUnicode` by the names of its encoding, so the producer's encoding, which goes,
+//! was the file's word for its characters, and the charset's names, which come, may say others or
+//! none. Where a code shown would read otherwise, a map beside the encoding says what the source says
+//! ([`map_beside`]).
 //!
 //! **The glyphs and advances are this reader's**, read through `pdf_font::LoadedFont` for each of
 //! the 256 codes, and the retyped dictionary is loaded again over the same program and compared
@@ -37,11 +43,54 @@
 //! draw a code otherwise under every base, a code that drew nothing and that each base names
 //! among them.
 
+use pdf_archive::Target;
+use pdf_archive::survey::SelectedFont;
 use pdf_font::LoadedFont;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::super::decision::Because;
+use super::super::to_unicode::beside_encoding::{Beside, Otherwise, map_beside};
+
+/// What a `TrueType` dictionary is given to be the `Type1` font drawing the same glyphs.
+#[derive(Debug, Clone)]
+pub(crate) struct AsType1 {
+    /// The `/Encoding` naming the glyph each code drew.
+    pub(super) encoding: Object,
+    /// The `/ToUnicode` that goes beside it, where the producer's would let those names speak.
+    pub(super) to_unicode: Option<ObjectId>,
+}
+
+impl AsType1 {
+    /// The font given `encoding` and no map.
+    pub(super) const fn of(encoding: Object) -> Self {
+        Self {
+            encoding,
+            to_unicode: None,
+        }
+    }
+}
+
+/// The map that has the font `dict`, written as `written`, say of each code `used` shows what the
+/// source says of it; `None` where it does without one.
+pub(super) fn characters(
+    (document, target): (&Document, Target),
+    dict: &Dictionary,
+    written: &AsType1,
+    used: &SelectedFont,
+    as_read: bool,
+) -> Result<Option<Beside>, Because> {
+    let mut retyped = dict.clone();
+    as_type1(&mut retyped, written.clone());
+    let (before, after) = (loaded(document, dict)?, loaded(document, &retyped)?);
+    Ok(map_beside(
+        (document, target),
+        dict,
+        (&before, &after),
+        used,
+        Otherwise::TheProducers { as_read },
+    ))
+}
 
 /// Why a font this reader did not load from its own program keeps the refusal.
 const NOT_LOADED: &str = "a simple TrueType font over a CFF-flavoured OpenType program did not \
@@ -104,7 +153,7 @@ pub(super) fn encoding(
         );
         let encoding = Object::Dictionary(encoding);
         let mut retyped = dict.clone();
-        as_type1(&mut retyped, encoding.clone());
+        as_type1(&mut retyped, AsType1::of(encoding.clone()));
         let written = loaded(document, &retyped)?;
         let drawn_alike = (0..=u8::MAX).all(|byte| {
             glyph_of(&source, byte) == glyph_of(&written, byte)
@@ -126,13 +175,16 @@ const BASES: [Option<&[u8]>; 4] = [
     Some(b"MacExpertEncoding"),
 ];
 
-/// Writes `dict` as the `Type1` font over the same program, its codes named by `encoding`.
-pub(crate) fn as_type1(dict: &mut Dictionary, encoding: Object) {
+/// Writes `dict` as the `Type1` font over the same program that `written` says.
+pub(crate) fn as_type1(dict: &mut Dictionary, written: AsType1) {
     dict.insert(
         Name::new(&b"Subtype"[..]),
         Object::Name(Name::new(&b"Type1"[..])),
     );
-    dict.insert(Name::new(&b"Encoding"[..]), encoding);
+    dict.insert(Name::new(&b"Encoding"[..]), written.encoding);
+    if let Some(map) = written.to_unicode {
+        dict.insert(Name::new(&b"ToUnicode"[..]), Object::Reference(map));
+    }
 }
 
 /// The font `dict` loaded from its own program, or the refusal.

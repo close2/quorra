@@ -3584,6 +3584,7 @@ impl Prepared {
             font_maps,
             metrics: metrics.as_ref().ok(),
             unshown_programs,
+            to_unicode: to_unicode.as_ref().ok(),
         };
         let owed = Owed::of(
             plan,
@@ -4373,6 +4374,7 @@ impl Owed {
             font_maps,
             metrics,
             unshown_programs,
+            to_unicode,
         } = already;
         let TrueTypeRoutes {
             symbolic_encodings,
@@ -4443,7 +4445,14 @@ impl Owed {
             // Prepared below, once every other program written at a font's object is.
             cid_keyed_programs: Err(Because::NotBuiltYet(NOT_ASKED_FOR)),
             font_files: asked(wanted(Rewrite::FontProgramRefiled), || {
-                super::font_files::refiled(document, truetype_input, spare)
+                let mut refiled = super::font_files::refiled(document, truetype_input, spare)?;
+                refiled.keep_the_characters(
+                    (document, plan.target),
+                    survey,
+                    (to_unicode, wanted(Rewrite::FontMapsAsRead)),
+                    spare,
+                )?;
+                Ok(refiled)
             }),
             collections: asked(wanted(Rewrite::CollectionRestated), || {
                 super::collections::restated(document, input)
@@ -4711,6 +4720,8 @@ pub(super) struct Already<'a> {
     /// The damaged font programs no page shows text with, found before the packet that records
     /// them (ADR 9815).
     unshown_programs: super::unshown_programs::Unshown,
+    /// The maps the rows about `/ToUnicode` write, where they write any.
+    to_unicode: Option<&'a DerivedMaps>,
 }
 
 /// The preparations that put a rendered TrueType font's codes on §9.6.5.4's route.

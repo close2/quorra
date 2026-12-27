@@ -15,8 +15,11 @@
 //!   outlines, `TrueType` over `glyf` ones;
 //! - the whole is loaded back and held to the window's drawing, code by code, before it is written.
 //!
+//! The face this program ships for the font is asked only what it is, so a font of characters that
+//! face has none of goes in all the same.
+//!
 //! Anything that does not hold is a refusal of this route alone: [`super::describe`] then takes the
-//! shipped face, at the loss `machine-face`.
+//! pack's face or the shipped one, at the loss `machine-face`.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -64,7 +67,7 @@ pub(super) fn described_from_machine(
     let source = LoadedFont::load(document, &used.dict, &used.name)
         .map_err(|error| Because::not_built_yet_from(super::super::FONT_NOT_READ, error))?;
     let shipped =
-        pdf_font::standard::shipped_face(document, &used.dict, &used.name).map_err(|error| {
+        pdf_font::standard::stood_in_for(document, &used.dict, &used.name).map_err(|error| {
             Because::not_built_yet_from(super::super::NO_SHIPPED_FACE_COVERS_IT, error)
         })?;
     let Some(face) = machine_face(document, used, &source, &shipped)? else {

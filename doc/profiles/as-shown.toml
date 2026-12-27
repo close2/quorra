@@ -839,7 +839,8 @@ remedy = "discard"
 #                                  than the window did, the loss substitute-stretch (A566,
 #                                  doc/adr/2262), and the stop stays;
 #                                  a page photographed for text no reader can name is answered
-#                                  above, by text-as-image alone (doc/adr/2394, doc/adr/10389), and an
+#                                  above, by text-as-image (doc/adr/2394), with picture-incomplete
+#                                  where a simple font's text is not in it (doc/adr/10389), and an
 #                                  Adobe-Identity font proved to draw as the window drew it by
 #                                  glyphs-from-to-unicode alone (A832, doc/adr/2829)
 #   fonts/*                        the window drew glyphs; a refusal no row above answers stays. A

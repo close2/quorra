@@ -9,12 +9,13 @@ use pdf_syntax::{Document, Limits};
 
 use super::annotation_flags::shipped;
 use super::redrawn::{
-    Subset, a_nameless_subset_showing, a_whole_subset_numbered_from_0x21, interpreted,
-    stated_by_the_archive, the_same_marks,
+    Subset, a_nameless_subset_showing, a_whole_subset_and_objects,
+    a_whole_subset_numbered_from_0x21, interpreted, stated_by_the_archive, the_same_marks,
 };
 use super::{
     Authorisations, Converted, Decision, Flavour, Level, Loss, Losses, Rewrite, Target, Verdict,
     a_truetype_font, conversion, convert, convert_with_plan, decision, font_resource, holds,
+    to_unicode_chain,
 };
 
 const ROW: &str = "fonts/non-symbolic-truetype-uses-a-standard-encoding";
@@ -409,6 +410,37 @@ fn the_characters_a_removed_encoding_named_are_kept_beside_a_map_not_kept_whole(
                 );
             }
         }
+    }
+}
+
+/// What a map past the depth this reader follows says of a code is the file's word for it, and comes
+/// before the name of the encoding taken away (ISO 32000-2 §9.10.2): an entry written into the first map
+/// of the chain answers before every map it is based on, so it is that word that is written.
+#[test]
+fn a_character_named_past_the_depth_of_the_chain_is_kept_over_the_encodings() {
+    let named = Subset {
+        flags: 4,
+        encoding: "/Encoding << /Type /Encoding /Differences [33 /A /Lslash] >> /ToUnicode 11 0 R",
+        carries_map: false,
+        mapped: "",
+    };
+    for (deep, target) in [5_usize, 10]
+        .into_iter()
+        .flat_map(|deep| TARGETS.map(|target| (deep, target)))
+    {
+        let mut maps = vec!["<30> <0030>"; deep];
+        maps.push("<21> <0042>");
+        let chain = to_unicode_chain("<00> <FF>", &maps, 11);
+        let source = a_whole_subset_and_objects(target, &named, 1, None, chain);
+        assert_eq!(
+            interpreted(&source).1,
+            "A\u{141}",
+            "what this reader comes to"
+        );
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(interpreted(&output).1, "B\u{141}", "{target} {deep}");
+        the_same_marks(&source, &output);
     }
 }
 

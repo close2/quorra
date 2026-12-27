@@ -230,6 +230,37 @@ pub fn shipped_face(
     })
 }
 
+/// The face this program ships for a simple font, whether or not it draws anything the document
+/// declares: [`shipped_face`], and where that is [`crate::FontError::NoSubstitute`] the same face with
+/// no glyph for any code.
+///
+/// For a caller that holds another face the font was drawn from and asks of this one only what it
+/// is: the family and style the request was answered by, and that it is not the other.
+///
+/// # Errors
+///
+/// [`shipped_face`]'s others.
+pub fn stood_in_for(
+    document: &pdf_syntax::Document,
+    dict: &pdf_syntax::Dictionary,
+    name: &str,
+) -> Result<ShippedFace, crate::FontError> {
+    match shipped_face(document, dict, name) {
+        Err(crate::FontError::NoSubstitute { .. }) => {
+            let descriptor = document.get_key(dict, "FontDescriptor").as_dict().cloned();
+            let request = Request::derive(document, dict, descriptor.as_ref());
+            let (program, format) = face(request);
+            Ok(ShippedFace {
+                program,
+                format,
+                request,
+                glyphs: [None; 256],
+            })
+        }
+        answered => answered,
+    }
+}
+
 /// A font program an **operator** supplied, with the glyph each of the 256 codes selects in it.
 ///
 /// **The other half of [`ShippedFace`]'s argument, and it turns on one sentence of ISO 32000-2

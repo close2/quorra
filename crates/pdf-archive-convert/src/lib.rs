@@ -3407,6 +3407,9 @@ fn apply_the_decisions(
     {
         conversion.substituted.clone_from(&substitutes.done);
         conversion
+            .restated_font_maps
+            .extend(substitutes.said.iter().map(|(_, line)| line.clone()));
+        conversion
             .photographed
             .clone_from(&substitutes.photographed);
         // **`doc/rfc/0007` section 5b.1's obligation, which `supply` carries and no other
@@ -3462,6 +3465,13 @@ fn apply_the_decisions(
         conversion
             .unknown_characters
             .extend(encodings.unknown.values().cloned());
+    }
+    if wanted.contains(&Rewrite::FontProgramRefiled)
+        && let Ok(refiled) = &prepared.owed.font_files
+    {
+        conversion
+            .restated_font_maps
+            .extend(refiled.said.iter().cloned());
     }
     if (wanted.contains(&Rewrite::RestateFontMetrics)
         || wanted.contains(&Rewrite::RestateVerticalFontMetrics))

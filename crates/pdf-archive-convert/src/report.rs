@@ -3368,8 +3368,8 @@ impl Conversion {
             // The clause about a font is said only where a page was photographed for one: a page
             // photographed for a fault of its content stream or its colour left nothing blank.
             let blank = if self.photographed.iter().any(|page| !page.fonts.is_empty()) {
-                ", a font this program cannot embed a face into being left blank as the window \
-                 leaves it"
+                ", text in a font this program embeds no face into being as the window draws it, \
+                 blank where it draws none"
             } else {
                 ""
             };
@@ -3402,6 +3402,7 @@ impl Conversion {
                     let _ = writeln!(out, "          {}", groups.named());
                 }
                 for clause in [
+                    page.not_tried_named(),
                     page.missing_named(),
                     page.annotations_named(),
                     page.text_layer_named(),
@@ -3591,6 +3592,7 @@ fn fixed_groups_to_json(groups: &super::fonts::FixedGroups) -> Value {
 /// One photographed page as JSON.
 fn photographed_to_json(page: &super::PhotographedPage) -> Value {
     let count = |number: usize| Value::Integer(i64::try_from(number).unwrap_or(i64::MAX));
+    let texts = |of: &[String]| Value::Array(of.iter().cloned().map(Value::text).collect());
     Value::Object(vec![
         (
             "page".to_owned(),
@@ -3603,10 +3605,7 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
         ("width".to_owned(), Value::Integer(i64::from(page.width))),
         ("height".to_owned(), Value::Integer(i64::from(page.height))),
         ("pictures".to_owned(), count(page.parts)),
-        (
-            "not_drawn".to_owned(),
-            Value::Array(page.missing.iter().cloned().map(Value::text).collect()),
-        ),
+        ("not_drawn".to_owned(), texts(&page.missing)),
         (
             "not_drawn_left_out".to_owned(),
             count(page.missing_left_out),
@@ -3617,13 +3616,7 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
         ),
         (
             "appearance_states_that_draw_nothing_any_more".to_owned(),
-            Value::Array(
-                page.states_emptied
-                    .iter()
-                    .cloned()
-                    .map(Value::text)
-                    .collect(),
-            ),
+            texts(&page.states_emptied),
         ),
         (
             "characters_the_page_does_not_show".to_owned(),
@@ -3656,9 +3649,10 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
             Value::Bool(page.unknown_characters && page.text_laid && page.unnamed_codes > 0),
         ),
         ("text_not_read".to_owned(), Value::Bool(page.text_unread)),
+        ("fonts".to_owned(), texts(&page.fonts)),
         (
-            "fonts".to_owned(),
-            Value::Array(page.fonts.iter().cloned().map(Value::text).collect()),
+            "fonts_no_face_was_looked_for".to_owned(),
+            texts(&page.fonts_not_tried),
         ),
         (
             "requirements".to_owned(),
@@ -3667,12 +3661,9 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
         ("text".to_owned(), Value::text(page.text.clone())),
         (
             "text_characters_left_out".to_owned(),
-            Value::Integer(i64::try_from(page.text_elided).unwrap_or(i64::MAX)),
+            count(page.text_elided),
         ),
-        (
-            "structure_leaves".to_owned(),
-            Value::Integer(i64::try_from(page.structure_leaves).unwrap_or(i64::MAX)),
-        ),
+        ("structure_leaves".to_owned(), count(page.structure_leaves)),
         (
             "optional_content".to_owned(),
             page.optional_content

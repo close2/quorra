@@ -221,6 +221,68 @@ fn an_objects_own_endobj_is_judged() {
     assert!(fails(&opened(&without, ID), TWO, OBJECTS));
 }
 
+/// A fault of an object that is only a reference is a fault of that object and not of the one it leads
+/// to (ISO 32000-2 §7.3.10), and two such objects are two faults.
+#[test]
+fn a_fault_of_a_links_own_definition_is_placed_at_the_link() {
+    // The entries of objects 4 and 5 place both at the file's header (§7.5.4).
+    let links = objects(&one_page(&["6 0 R", "6 0 R", "(x)"]));
+    let mut astray = String::from_utf8(written(&links, ID)).expect("the fixture is text");
+    for object in ["4 0 obj", "5 0 obj"] {
+        let at = astray.find(object).expect("the object");
+        astray = astray.replace(&format!("{at:010} 00000 n"), "0000000000 00000 n");
+    }
+    let document = Document::open(astray.into_bytes()).expect("the fixture opens");
+    assert!(!document.was_recovered(), "two entries are wrong");
+    assert_eq!(placed(&document, "syntax/xref-offset-searched"), [4, 5]);
+
+    // §7.5.7: "An object in an object stream shall not consist solely of an object reference."
+    let mut bytes = String::from("%PDF-1.7\n");
+    let mut entries = String::from("00000000");
+    for object in objects(&one_page(&[
+        "<< /Type /ObjStm /N 2 /First 10 /Length 21 >>\nstream\n\
+         12 0 13 6 3 0 R 3 0 R\nendstream",
+    ])) {
+        let _ = write!(entries, "01{:04X}00", bytes.len());
+        bytes.push_str(&object);
+    }
+    let start = bytes.len();
+    let _ = write!(entries, "01{start:04X}000200040002000401");
+    let _ = write!(
+        bytes,
+        "5 0 obj\n<< /Type /XRef /Size 14 /Index [0 6 12 2] /W [1 2 1] /Root 1 0 R {ID} /Filter \
+         /ASCIIHexDecode /Length {} >>\nstream\n{entries}\nendstream\nendobj\nstartxref\n{start}\n\
+         %%EOF\n",
+        entries.len()
+    );
+    let document = Document::open(bytes.into_bytes()).expect("the fixture opens");
+    assert!(!document.was_recovered(), "the fixture's section is exact");
+    assert_eq!(
+        placed(&document, "syntax/object-stream-member-a-reference"),
+        [12, 13]
+    );
+}
+
+/// The numbers of the objects section 5.1's row finds a repair of `class` at.
+fn placed(document: &Document, class: &str) -> Vec<u32> {
+    let report = check(document, TWO);
+    let judgement = report
+        .judgements
+        .iter()
+        .find(|judgement| judgement.id == "conformance/adheres-to-the-base-standard")
+        .expect("the row binds the target");
+    let places = match &judgement.outcome {
+        Outcome::Failed { places, .. } => places.as_slice(),
+        _ => &[],
+    };
+    places
+        .iter()
+        .filter(|finding| finding.what.starts_with(class))
+        .filter_map(|finding| finding.place.object)
+        .map(|id| id.number)
+        .collect()
+}
+
 /// ISO 32000-2 §7.5.8.1 makes a cross-reference stream an indirect object, and its section need
 /// not name it.
 #[test]

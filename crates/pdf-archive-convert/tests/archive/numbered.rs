@@ -453,3 +453,245 @@ fn a_configuration_written_in_an_array_of_its_own_is_repaired() {
         assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
     }
 }
+
+/// `bytes` with a `startxref` that names no table, so that the reader finds the objects by scanning.
+fn with_the_table_lost(mut bytes: Vec<u8>) -> Vec<u8> {
+    let at = bytes
+        .windows(9)
+        .rposition(|window| window == b"startxref")
+        .expect("the file ends in one");
+    bytes.truncate(at);
+    bytes.extend_from_slice(b"startxref\n999999\n%%EOF\n");
+    bytes
+}
+
+/// What the first page of the file draws, decoded.
+fn drawn(output: &[u8]) -> String {
+    let document = Document::open_with_limits(output.to_vec(), Limits::DEFAULT).expect("it opens");
+    let page = pdf_model::Pages::new(&document)
+        .get(0)
+        .expect("a page")
+        .dict;
+    let contents = document.get_key(&page, "Contents");
+    let contents = contents.as_stream().expect("one stream");
+    let data = document.decoded_stream_data(contents).expect("it decodes");
+    String::from_utf8_lossy(&data).trim().to_owned()
+}
+
+/// A source whose cross-reference table is rebuilt and that holds a link converts as it does without
+/// one, however its values are spelled: ISO 32000-2 §7.3.3 lets the integer a writer states stand for
+/// a real of whole value, §7.3.8.2 has a stream's `/Length` be a number wherever the file held it, and
+/// §7.3.9 makes an entry whose value is null no entry.
+#[test]
+fn a_rebuilt_source_with_a_link_converts_however_its_values_are_spelled() {
+    let target = Target::Two(Level::B);
+    let form = "<< /Type /XObject /Subtype /Form /BBox [0 0 40 40] /Resources 6 0 R /Length 9 0 R \
+                >>\nstream\n0 0 m\nendstream";
+    for (page, resources, objects) in [
+        (
+            "/CropBox [0.0 0.0 200.0 200.0] /Rotate 6 0 R",
+            "",
+            vec!["7 0 R", "0"],
+        ),
+        ("/Rotate 6 0 R /Metadata null", "", vec!["7 0 R", "0"]),
+        (
+            "",
+            "/XObject << /X0 8 0 R >>",
+            vec!["7 0 R", "<< >>", form, "5"],
+        ),
+    ] {
+        let source = with_the_table_lost(
+            Conforming {
+                page: page.to_owned(),
+                resources: resources.to_owned(),
+                objects: objects.into_iter().map(str::to_owned).collect(),
+                ..Conforming::part_two()
+            }
+            .build(),
+        );
+        let output = convert(&source, target, Authorisations::default()).1;
+        let output = output.unwrap_or_else(|| panic!("{page}{resources}: no file is written"));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    }
+}
+
+/// A one-page file whose catalog, page tree and page are in the object stream 6, `/N` of which is
+/// `count`, and whose objects 10 to 12 are `rest`.
+fn packed(count: &str, rest: [&str; 3]) -> Vec<u8> {
+    use std::fmt::Write as _;
+
+    let members = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << >> /Contents 4 0 R >>",
+    ];
+    let (mut header, mut bodies) = (String::new(), String::new());
+    for (number, member) in (1..).zip(members) {
+        let _ = write!(header, "{number} {} ", bodies.len());
+        bodies.push_str(member);
+        bodies.push(' ');
+    }
+    let mut out = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n".to_vec();
+    let mut entries = [[0_u8; 4]; 13];
+    let mut object = |number: usize, body: &str| {
+        let at = u16::try_from(out.len())
+            .expect("a small file")
+            .to_be_bytes();
+        entries[number] = [1, at[0], at[1], 0];
+        out.extend_from_slice(format!("{number} 0 obj\n{body}\nendobj\n").as_bytes());
+    };
+    object(4, "<< /Length 15 >>\nstream\n0 0 m 5 5 l h n\nendstream");
+    object(
+        6,
+        &format!(
+            "<< /Type /ObjStm /N {count} /First {} /Length {} >>\nstream\n{header}{bodies}\nendstream",
+            header.len(),
+            header.len().saturating_add(bodies.len()),
+        ),
+    );
+    for (number, body) in (10..).zip(rest) {
+        object(number, body);
+    }
+    for (index, number) in (0_u8..).zip(1..=3_usize) {
+        entries[number] = [2, 0, 6, index];
+    }
+    let at = out.len();
+    entries[5] = [1, 0, 0, 0];
+    entries[5][1..3].copy_from_slice(&u16::try_from(at).expect("a small file").to_be_bytes());
+    out.extend_from_slice(
+        format!(
+            "5 0 obj\n<< /Type /XRef /Size 13 /W [1 2 1] /Root 1 0 R /ID [<00112233445566778899aabb\
+             ccddeeff> <00112233445566778899aabbccddeeff>] /Length {} >>\nstream\n",
+            entries.as_flattened().len()
+        )
+        .as_bytes(),
+    );
+    out.extend_from_slice(entries.as_flattened());
+    out.extend_from_slice(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").as_bytes());
+    out
+}
+
+/// An object stream is not written again, so the links an entry of it goes through stay links
+/// (ISO 32000-2 §7.5.7, §7.3.10): with one of them null the stream would hold nothing, and the page
+/// in it would be gone.
+#[test]
+fn a_page_in_an_object_stream_whose_count_is_named_through_links_is_kept() {
+    let target = Target::Two(Level::B);
+    let made = |count, rest| {
+        let (report, output) = convert(&packed(count, rest), target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        (decided(&report), drawn(&output))
+    };
+    let direct = made("3", ["true", "true", "true"]);
+    assert_eq!(direct.1, "0 0 m 5 5 l h n");
+    assert_eq!(made("10 0 R", ["3", "true", "true"]), direct);
+    assert_eq!(made("10 0 R", ["11 0 R", "12 0 R", "3"]), direct);
+}
+
+/// The encryption dictionary is read before any object and is not written again, so a link that names
+/// the filter of its streams stays (ISO 32000-2 §7.6.2, Table 20): with it null every stream left as it
+/// was would be read under `Identity`, as its own cipher text.
+#[test]
+fn a_page_whose_filter_is_named_through_links_is_decrypted() {
+    let target = Target::Four(Flavour::Plain);
+    let authorised = Authorisations {
+        encryption: true,
+        ..Authorisations::default()
+    };
+    let source = super::recovered::encrypted(
+        &Conforming {
+            contents: Some((String::new(), b"0 0 m 5 5 l h n".to_vec())),
+            objects: vec!["7 0 R".to_owned(), "8 0 R".to_owned(), "/StdCF".to_owned()],
+            ..Conforming::default()
+        }
+        .build(),
+    );
+    for named in ["6 0 R", "7 0 R", "8 0 R"] {
+        let direct = b"/StmF /StdCF";
+        let at = source
+            .windows(direct.len())
+            .position(|window| window == direct)
+            .expect("the encryption dictionary names its filter");
+        let mut source = source.clone();
+        source[at..at + direct.len()].copy_from_slice(format!("/StmF {named} ").as_bytes());
+        let (report, output) = convert(&source, target, authorised);
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(drawn(&output), "0 0 m 5 5 l h n", "{named}");
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    }
+}
+
+/// A chain longer than this reader follows is read as null, and the report says that a value was not
+/// read; one that comes back to itself is null for every reader, and nothing was cut.
+#[test]
+fn a_chain_past_the_bound_is_said_and_a_ring_is_not() {
+    let target = Target::Two(Level::B);
+    let long: Vec<String> = (7..77)
+        .map(|next| format!("{next} 0 R"))
+        .chain(["[]".to_owned()])
+        .collect();
+    let ring = vec!["7 0 R".to_owned(), "6 0 R".to_owned()];
+    for (objects, cuts) in [
+        (long, vec!["syntax/reference-chain-depth"]),
+        (ring, Vec::new()),
+    ] {
+        let source = Conforming {
+            page: "/Annots 6 0 R".to_owned(),
+            objects,
+            metadata: super::shared::Packet::Unnamed,
+            ..Conforming::part_two()
+        }
+        .build();
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        let said: Vec<&str> = conversion(&report)
+            .cuts
+            .iter()
+            .map(|cut| cut.bound.name)
+            .collect();
+        assert_eq!(said, cuts);
+    }
+}
+
+/// A link to an object nothing defines is null, and one to an object of another generation than 0
+/// leads to it (ISO 32000-2 §7.3.10).
+#[test]
+fn a_link_to_nothing_and_one_to_a_later_generation_are_followed() {
+    let target = Target::Two(Level::B);
+    let source = |page: &str, objects: Vec<String>| {
+        Conforming {
+            page: page.to_owned(),
+            objects,
+            metadata: super::shared::Packet::Unnamed,
+            ..Conforming::part_two()
+        }
+        .build()
+    };
+    let nothing = source("/Annots 6 0 R", vec!["99 0 R".to_owned()]);
+    let movie = "[<< /Type /Annot /Subtype /Movie /Rect [10 10 50 50] /F 4 >>]".to_owned();
+    let mut later = source("/Annots 6 0 R", vec!["7 1 R".to_owned(), movie]);
+    let header = b"\n7 0 obj";
+    let at = later
+        .windows(header.len())
+        .position(|window| window == header)
+        .expect("object 7")
+        + 1;
+    later[at + 2] = b'1';
+    let entry = format!("{at:010} 00000 n");
+    let found = later
+        .windows(entry.len())
+        .position(|window| window == entry.as_bytes())
+        .expect("its entry");
+    later[found + 15] = b'1';
+    let authorised = Authorisations {
+        forbidden_annotation: true,
+        ..Authorisations::default()
+    };
+    for (source, removed) in [(nothing, 0), (later, 1)] {
+        let (report, output) = convert(&source, target, authorised);
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(conversion(&report).removed_annotations.len(), removed);
+    }
+}

@@ -66,6 +66,7 @@
 //! glyph look like* being unable to answer *which character is this code*.
 
 mod as_read;
+mod assumed_names;
 mod bystanders;
 mod cff_notdef_glyph;
 mod cid_cff_notdef_glyph;
@@ -746,6 +747,12 @@ fn digest_of(font: &Dictionary) -> u64 {
 /// The font programs to embed, and the fonts they belong to.
 #[derive(Debug, Default)]
 pub(super) struct Substitutes {
+    /// The target the conversion is for, which decides what a map beside an encoding holds; `None`
+    /// where nothing is embedded yet.
+    target: Option<pdf_archive::Target>,
+    /// The report's line for each map written beside an encoding whose names this reader assumed
+    /// ([`assumed_names`]), by the font it is for.
+    pub(super) said: Vec<(Outcome, String)>,
     /// The annotations the photographs were drawn with, whose marks are in them and which no page
     /// of the output lists (`super::fenced::TakenAlong`).
     pub(super) along: BTreeSet<ObjectId>,
@@ -1866,7 +1873,10 @@ fn embed_pass(
         shipped_over_the_machines,
         ..
     } = *routes;
-    let mut substitutes = Substitutes::default();
+    let mut substitutes = Substitutes {
+        target: Some(routes.target),
+        ..Substitutes::default()
+    };
     let mut drawn_whole = false;
     // **The standard fourteen this conversion itself defined**, each an object of its own that
     // every definition of its name references: the face is embedded once for the name, from the
@@ -1893,7 +1903,8 @@ fn embed_pass(
         *failing = Some(asked);
         substitutes.added_fonts.insert(*id);
         // The same search as for a font the file defines without a descriptor: the operator's face,
-        // the pack's where the shipped one lacks a code, and the shipped one (ADR 10389).
+        // the one the window drew, the pack's where the shipped one lacks a code, and the shipped
+        // one (ADR 10389).
         let subtype = name_of(document, &used.dict, "Subtype").unwrap_or_default();
         embed_simple(
             document,
@@ -2112,30 +2123,13 @@ fn embed_simple(
                 (named, program),
             );
         }
-        // A font whose shown codes only the pack's face draws is given that face and a descriptor
-        // measured off it (`doc/adr/2938`).
-        if lgc.is_some() {
-            let (font, _) = loaded_for_a_face(document, used, None, lgc)?;
-            let shipped = pdf_font::standard::shipped_face(document, &used.dict, &used.name).ok();
-            if let Some((face, wanted)) =
-                pack_answers(document, used, &font, shipped.as_ref(), lgc)?
-            {
-                return described::described_from_pack(
-                    document,
-                    used,
-                    spare,
-                    substitutes,
-                    (&face, wanted),
-                );
-            }
-        }
         return described::describe(
             document,
             used,
             spare,
             substitutes,
             (target, write_fitting),
-            machine_first,
+            (machine_first, lgc),
         );
     }
     // The descriptor as the file states it, an object of its own or written directly inside
@@ -2774,13 +2768,17 @@ fn embed_at_descriptor(
 /// Nothing documents the contrary for an entry of a resource dictionary's `/Font` subdictionary,
 /// so the page selects the same font by the same name and no reader can draw the difference
 /// (`doc/adr/2162`).
+///
+/// Where the face is selected by names nobody stated, a map beside it says so
+/// ([`assumed_names`]).
 pub(super) fn gains(
     document: &Document,
     used: &SelectedFont,
-    entries: Dictionary,
+    mut entries: Dictionary,
     spare: &mut Spare,
     substitutes: &mut Substitutes,
 ) -> Result<(), Because> {
+    assumed_names::said_unknown(document, used, &mut entries, spare, substitutes)?;
     if let Some(font) = used.id {
         if substitutes.added_fonts.contains(&font) {
             let mut written = used.dict.clone();
@@ -2919,12 +2917,10 @@ fn face_for(
     (drawn, font, lgc): (Option<&LoadedFont>, &LoadedFont, Option<&LgcPack>),
 ) -> Result<Face, Because> {
     let named = named_program(supplied, requested);
-    // The machine's face is held to the shipped face it stands in for, so where there is no
-    // shipped face for the font the pack's is asked instead, below.
     if named.is_none()
         && let Some(font) = drawn
         && let Ok(shipped) =
-            pdf_font::standard::shipped_face(document, &reading.dict, &reading.name)
+            pdf_font::standard::stood_in_for(document, &reading.dict, &reading.name)
         && let Some(face) = machine_face(document, reading, font, &shipped)?
     {
         return Ok(face);
@@ -3004,9 +3000,12 @@ fn pack_face(
         Err(PackGap::Absent) => return Ok(None),
         Err(PackGap::NotThisPack) => return Err(Because::NotBuiltYet(LGC_PACK_NOT_THIS_PACK)),
     };
-    let face = pdf_font::standard::supplied_face(document, &reading.dict, &reading.name, program)
-        .map_err(|_| Because::NotBuiltYet(LGC_PACK_FACE_NOT_READ))?;
-    Ok(Some((face, wanted)))
+    match pdf_font::standard::supplied_face(document, &reading.dict, &reading.name, program) {
+        Ok(face) => Ok(Some((face, wanted))),
+        // A face that draws nothing the font declares is no answer, and the search goes on.
+        Err(pdf_font::FontError::NoSubstitute { .. }) => Ok(None),
+        Err(_) => Err(Because::NotBuiltYet(LGC_PACK_FACE_NOT_READ)),
+    }
 }
 
 /// The machine's face the viewer drew `font` from, as a face to embed, where it drew it from one

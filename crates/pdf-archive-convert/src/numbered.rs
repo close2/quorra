@@ -49,6 +49,7 @@
 //! is refused by name.
 
 mod links;
+mod read_back;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -282,7 +283,8 @@ pub(super) fn numbered(
 ) -> Result<Option<(Document, Report)>, Refusal> {
     let links = Links::of(document);
     let read = match Numbering::of(document, Asked::of(input), &links)
-        .and_then(|edits| written(document, &edits, target))
+        .filter(|edits| !edits.is_empty())
+        .and_then(|edits| written(document, &links, &edits, target))
     {
         Some(read) => Some(read),
         None => without(&links, document, target)?,
@@ -296,7 +298,8 @@ pub(super) fn numbered(
     Ok(Some((read, judged)))
 }
 
-/// The document with no reference through a link and nothing numbered; `None` where it holds none.
+/// The document with no reference through a link and nothing numbered; `None` where it holds none that
+/// an update writes again.
 ///
 /// # Errors
 ///
@@ -316,8 +319,13 @@ fn without(
     if links.is_empty() {
         return Ok(None);
     }
-    Numbering::of(document, Asked::nothing(), links)
-        .and_then(|edits| written(document, &edits, target))
+    let edits = Numbering::of(document, Asked::nothing(), links);
+    // Each link is named by nothing but what an update leaves as it is, so no rewrite looks at one.
+    if edits.as_ref().is_some_and(Edits::is_empty) {
+        return Ok(None);
+    }
+    edits
+        .and_then(|edits| written(document, links, &edits, target))
         .map(Some)
         .ok_or_else(|| {
             Refusal::Assembly(
@@ -329,25 +337,32 @@ fn without(
         })
 }
 
-/// The source with `edits`, opened.
-fn written(document: &Document, edits: &Edits, target: Target) -> Option<Document> {
-    if document.was_recovered() && !document.is_encrypted() {
-        return Document::open_with_limits(appended(document, edits)?, document.limits())
-            .ok()
-            .filter(|read| edits.iter().all(|(id, value)| read.get(*id) == *value));
-    }
+/// The source with `edits`, opened: every object of it that `edits` does not hold is what it was,
+/// and every one it holds is what was written ([`read_back::holds`]).
+///
+/// Where the bytes appended do not read back so, the source is written whole, from the values this
+/// reader holds of it. A rebuilt source is written so only where it holds a link: what it is found by
+/// is then no longer met in the copy, and a dictionary without a number is the smaller loss.
+fn written(document: &Document, links: &Links, edits: &Edits, target: Target) -> Option<Document> {
+    let rebuilt = document.was_recovered() && !document.is_encrypted();
     // An update that cannot be made, or that asks for the password the source was opened with,
     // leaves the copy.
-    let updated = pdf_syntax::write::incremental_update(document, edits)
-        .ok()
-        .and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok());
-    if let Some(updated) = updated {
-        return Some(updated);
+    let bytes = if rebuilt {
+        appended(document, edits)
+    } else {
+        pdf_syntax::write::incremental_update(document, edits).ok()
+    };
+    let updated = bytes
+        .and_then(|bytes| Document::open_with_limits(bytes, document.limits()).ok())
+        .filter(|read| read_back::holds(read, document, links.objects(), edits));
+    if updated.is_some() || (rebuilt && links.is_empty()) {
+        return updated;
     }
     Document::open_with_limits(written_whole(document, edits, target)?, document.limits()).ok()
 }
 
-/// `read` with the source's own judgement of each requirement the source failed and it does not.
+/// `read` with the source's own judgement of each requirement the source failed and it does not, and
+/// with each chain of references the source's reading gave up.
 ///
 /// The places a source's judgement names are named still: every object keeps its number, and what
 /// such a requirement is about, the bytes a value or the file was written in, is what the numbering
@@ -371,6 +386,15 @@ fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool)
             })
         {
             *judgement = failed.clone();
+        }
+    }
+    // A chain past this reader's bound is the null it was read as in what was written, so nothing
+    // there says that a value was not read.
+    for cut in &source.cuts {
+        if cut.bound.name == pdf_syntax::repair::REFERENCE_CHAIN_DEPTH.name
+            && !read.cuts.contains(cut)
+        {
+            read.cuts.push(*cut);
         }
     }
     read
@@ -442,7 +466,7 @@ struct Numbering<'a> {
 }
 
 impl<'a> Numbering<'a> {
-    /// Every object that changes, and every one that is new; `None` where nothing changes.
+    /// Every object that changes, and every one that is new; `None` where a bound was met.
     fn of(document: &Document, asked: Asked, links: &'a Links) -> Option<Edits> {
         let mut walk = Self {
             asked,
@@ -457,23 +481,27 @@ impl<'a> Numbering<'a> {
         // names it, so those are settled once every entry has been read.
         let mut roles: BTreeMap<ObjectId, Role> = BTreeMap::new();
         let mut holding: BTreeSet<ObjectId> = BTreeSet::new();
-        // The trailer, and the file's own structure, are not written again.
+        // What is not written again goes on naming the links it names: the trailer, whose other
+        // entries an update carries over, the dictionary that says how the file is decrypted, which
+        // is read before any object is, a stream that could not be decrypted, and the file's own
+        // structure, the object streams and the cross-reference streams.
         let mut left_naming: BTreeSet<ObjectId> = BTreeSet::new();
         links::named_by(
             &Object::Dictionary(document.trailer().clone()),
             &mut left_naming,
         );
-        // The dictionary that says how the file is decrypted is read before any object is.
         let encryption = document
             .trailer()
             .get("Encrypt")
             .and_then(Object::as_reference)
             .map(|named| links.end(named));
-        for id in links.values().filter(|id| Some(*id) != encryption) {
+        for id in links.values() {
             let object = document.get(id);
-            if object
-                .as_stream()
-                .is_some_and(|stream| stream.decryption_failed || holds_objects(&stream.dict))
+            if Some(id) == encryption
+                || links.holds_objects(id)
+                || object.as_stream().is_some_and(|stream| {
+                    stream.decryption_failed || is_the_files_structure(&stream.dict)
+                })
             {
                 links::named_by(&object, &mut left_naming);
                 continue;
@@ -491,9 +519,10 @@ impl<'a> Numbering<'a> {
             }
         }
         // A link nothing names any longer holds nothing, so no walk of the file's objects meets one.
+        let kept = links.kept_for(document, left_naming);
         let mut edits: Edits = links
             .of_the_file()
-            .filter(|link| !left_naming.contains(link))
+            .filter(|link| !kept.contains(link))
             .map(|link| (link, Object::Null))
             .collect();
         for id in &holding {
@@ -508,13 +537,15 @@ impl<'a> Numbering<'a> {
             }
             if let Some(link) = links.moved(*id) {
                 edits.insert(link, restated);
-                edits.insert(*id, Object::Null);
+                let left = if kept.contains(id) {
+                    Object::Reference(link)
+                } else {
+                    Object::Null
+                };
+                edits.insert(*id, left);
             } else {
                 edits.insert(*id, restated);
             }
-        }
-        if edits.is_empty() {
-            return None;
         }
         edits.append(&mut walk.placed);
         Some(edits)
@@ -731,7 +762,7 @@ fn is_element(dict: &Dictionary) -> bool {
 
 /// Whether a stream is the file's own structure, an object stream or a cross-reference stream
 /// (§7.5.7, §7.5.8), which no update restates.
-fn holds_objects(dict: &Dictionary) -> bool {
+fn is_the_files_structure(dict: &Dictionary) -> bool {
     dict.get("Type")
         .and_then(Object::as_name)
         .is_some_and(|name| matches!(name.as_bytes(), b"ObjStm" | b"XRef"))
@@ -845,7 +876,8 @@ mod tests {
             "<< /S /P /K [<< /Type /MCR /MCID 1 >> 2] >>",
             "null",
         ]);
-        assert!(Numbering::of(&source, all(), &Links::of(&source)).is_none());
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("no bound is met");
+        assert!(edits.is_empty(), "{edits:?}");
     }
 
     /// The whole copy, for a source an update cannot follow: the same dictionaries, each an object.

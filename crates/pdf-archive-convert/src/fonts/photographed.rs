@@ -150,6 +150,11 @@ pub(super) struct Deferred {
     /// Whether the font is held by the wider gate: some route refused it, and it is photographed
     /// around only where the profile authorised [`crate::Loss::PageAsImage`].
     anywhere: bool,
+    /// Whether the blank the font leaves is the loss [`crate::Loss::TextAsImage`] itself: a composite
+    /// font held by the narrow gate, whose codes choose glyphs of the program that is missing (ISO
+    /// 32000-2 §9.7.4.2), so that no face could stand for it. A simple font's blank is a mark that is
+    /// missing, whichever gate holds the font.
+    names_no_glyph: bool,
 }
 
 /// One page this conversion photographed: what the report and the file's history name.
@@ -163,6 +168,9 @@ pub struct PhotographedPage {
     pub page: usize,
     /// The fonts on it the window could not draw, by the `/BaseFont` each states.
     pub fonts: Vec<String>,
+    /// Those of them this program looked for no face for, because the document shows more refused fonts
+    /// than are tried one after another: a face might have gone in.
+    pub fonts_not_tried: Vec<String>,
     /// The resolution it was photographed at: [`DOTS_PER_INCH`], or fewer where the pictures of
     /// the document would together have made too large a file.
     pub dots_per_inch: u16,
@@ -446,6 +454,29 @@ impl PhotographedPage {
         )
     }
 
+    /// The fonts no face was looked for, as a clause; nothing where each was tried.
+    #[must_use]
+    pub fn not_tried_named(&self) -> String {
+        if self.fonts_not_tried.is_empty() {
+            return String::new();
+        }
+        let named: Vec<&str> = self
+            .fonts_not_tried
+            .iter()
+            .take(MAX_MISSING_NAMED)
+            .map(String::as_str)
+            .collect();
+        let more = match self.fonts_not_tried.len().saturating_sub(MAX_MISSING_NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!(
+            "no face was looked for here for {}{more}, because the document shows more fonts that no \
+             face goes in for than this program tries one after another",
+            named.join(", ")
+        )
+    }
+
     /// What the picture does not show, as a clause; nothing where it shows the whole page.
     #[must_use]
     pub fn missing_named(&self) -> String {
@@ -634,6 +665,8 @@ pub(super) fn defer(
         refusal,
         mapped: matches!(document.get_key(&used.dict, "ToUnicode"), Object::Stream(_)),
         anywhere,
+        names_no_glyph: !anywhere
+            && super::name_of(document, &used.dict, "Subtype").as_deref() == Some("Type0"),
     });
 }
 
@@ -747,6 +780,7 @@ pub(super) fn photograph(
         let fonts: BTreeSet<&Outcome> = substitutes.done.iter().map(|font| &font.font).collect();
         let held = still_held(document, substitutes, &fonts);
         substitutes.done.retain(|font| held.contains(&font.font));
+        substitutes.said.retain(|(font, _)| held.contains(font));
     }
     Ok(())
 }
@@ -1097,6 +1131,11 @@ fn photographed_page(
     PhotographedPage {
         page: index.saturating_add(1),
         fonts: fonts.iter().map(|font| font.requested.clone()).collect(),
+        fonts_not_tried: fonts
+            .iter()
+            .filter(|font| font.refusal == Because::NotBuiltYet(super::PAST_THE_FONTS_HELD))
+            .map(|font| font.requested.clone())
+            .collect(),
         dots_per_inch: DOTS_PER_INCH,
         width: 0,
         height: 0,
@@ -1338,10 +1377,11 @@ impl Missing<'_> {
 /// Everything the page asks for that its picture does not show, and that no other loss names.
 ///
 /// What is unusual about a font is not here unless a mark is missing for it: the interpreter's
-/// ledger tells the two apart ([`Ledger::undrawn`]). The text of a font no reader can name is not
-/// here either, because [`crate::Loss::TextAsImage`] is that very loss and the report and the
-/// history name each such font ([`PhotographedPage::fonts`]). A font that merely took no face, or
-/// that passed every row about fonts, is named here where text through it is missing.
+/// ledger tells the two apart ([`Ledger::undrawn`]). The text of a composite font no face could stand
+/// for is not here either ([`Deferred::names_no_glyph`]), because [`crate::Loss::TextAsImage`] is that
+/// very loss and the report and the history name each such font ([`PhotographedPage::fonts`]). A font
+/// that merely took no face, or that passed every row about fonts, is named here where text through it
+/// is missing.
 fn missing_from<'a>(
     reports: &'a [Unsupported],
     ledger: &'a Ledger,
@@ -1351,7 +1391,7 @@ fn missing_from<'a>(
     let array_left_open = gate.anywhere && an_array_left_open_by_damage(reports);
     let left_blank: BTreeSet<&Outcome> = deferred
         .iter()
-        .filter(|font| !font.anywhere)
+        .filter(|font| font.names_no_glyph)
         .filter_map(|font| match &font.asked {
             super::Asked::Defined(selected) => Some(selected),
             super::Asked::Undefined(_) => None,
@@ -1651,17 +1691,19 @@ fn said_of(at: usize, page: &PhotographedPage) -> String {
         groups_fixed(page.optional_content.as_ref())
     );
     if !page.anywhere {
+        let mut left = String::new();
+        for clause in [page.not_tried_named(), page.missing_named()] {
+            if !clause.is_empty() {
+                left.push_str(", and ");
+                left.push_str(&clause);
+            }
+        }
         return format!(
             "replaced by a photograph of itself at {}, the text of {} \
-                     that no reader can name left blank as this viewer drew it, losing {}{untagged}{}",
+                     that no reader can name left blank as this viewer drew it, losing {}{untagged}{left}",
             page.resolution_named(),
             page.fonts.join(", "),
             page.loss_words(),
-            if page.missing.is_empty() {
-                String::new()
-            } else {
-                format!(", and {}", page.missing_named())
-            },
         );
     }
     let mut reasons = Vec::new();
@@ -1696,7 +1738,11 @@ fn said_of(at: usize, page: &PhotographedPage) -> String {
         ),
         (false, _) => format!("and {}", page.text_layer_named()),
     });
-    for clause in [page.annotations_named(), page.missing_named()] {
+    for clause in [
+        page.not_tried_named(),
+        page.annotations_named(),
+        page.missing_named(),
+    ] {
         if !clause.is_empty() {
             reasons.push(clause);
         }

@@ -8,6 +8,8 @@
 //! `two`, `A` and `B`, looked up through the program's (3, 1) `cmap` by their Unicode values, which
 //! is glyphs 1, 3 and 4 of the fixture's glyph order `.notdef two two.sups A B`.
 
+use super::annotation_flags::shipped;
+use super::redrawn::interpreted;
 use super::*;
 use pdf_font::LoadedFont;
 use pdf_model::Pages;
@@ -29,6 +31,11 @@ fn a_truetype_font_over_cff() -> Vec<u8> {
 
 /// The same, its `/Encoding` entry `encoding`.
 fn a_truetype_font_over_cff_encoded(encoding: &str) -> Vec<u8> {
+    a_truetype_font_over(CFF_OTF, encoding)
+}
+
+/// The same over `program`.
+fn a_truetype_font_over(program: &[u8], encoding: &str) -> Vec<u8> {
     let widths = vec!["500"; 17].join(" ");
     Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
@@ -48,12 +55,94 @@ fn a_truetype_font_over_cff_encoded(encoding: &str) -> Vec<u8> {
                 .to_owned(),
         ],
         binary_objects: vec![stream(
-            &format!("/Length {0} /Length1 {0}", CFF_OTF.len()),
-            CFF_OTF,
+            &format!("/Length {0} /Length1 {0}", program.len()),
+            program,
         )],
         ..Conforming::part_two()
     }
     .build()
+}
+
+/// [`CFF_OTF`] with the table `tag` put in the place of its own.
+fn with_table(tag: [u8; 4], table: Vec<u8>) -> Vec<u8> {
+    pdf_font::embedding::with_tables(CFF_OTF, &[(tag, table)]).expect("the fixture is an sfnt")
+}
+
+/// The fixture's program with the glyph the charset calls `A` called `Black` there: a standard string
+/// of the CFF format, and no name of the Adobe Glyph List.
+fn a_charset_naming_no_character() -> Vec<u8> {
+    let table = CFF_OTF.get(952..952 + 139).expect("the CFF table");
+    // Format 0, then the string identifiers of `two`, `two.sups`, `A` and `B`.
+    let charset = [0_u8, 0, 19, 1, 135, 0, 34, 0, 35];
+    let at = table
+        .windows(charset.len())
+        .position(|window| window == charset)
+        .expect("the charset");
+    let mut table = table.to_vec();
+    table
+        .get_mut(at..)
+        .and_then(|charset| charset.get_mut(5..7))
+        .expect("the third identifier")
+        .copy_from_slice(&383_u16.to_be_bytes());
+    with_table(*b"CFF ", table)
+}
+
+/// The fixture's program with a (3, 1) `cmap` that sends U+0391, the Greek capital, to the glyph the
+/// charset calls `A`, beside `2` and `B`.
+fn a_cmap_sending_alpha_to_the_a() -> Vec<u8> {
+    let (codes, glyphs) = ([0x32_u16, 0x42, 0x391, 0xFFFF], [1_u16, 4, 3, 0]);
+    let mut words = vec![0_u16, 1, 3, 1, 0, 12, 4, 48, 0, 8, 8, 2, 0];
+    words.extend(codes);
+    words.push(0);
+    words.extend(codes);
+    words.extend(
+        codes
+            .iter()
+            .zip(glyphs)
+            .map(|(code, glyph)| glyph.wrapping_sub(*code)),
+    );
+    words.extend([0; 4]);
+    with_table(
+        *b"cmap",
+        words.into_iter().flat_map(u16::to_be_bytes).collect(),
+    )
+}
+
+/// ISO 32000-2 §9.10.2 reads a font with no `/ToUnicode` by the names of its encoding. The encoding of
+/// the `Type1` font written names glyphs by the program's charset, which is no word of the file's about a
+/// character, so the page reads as the producer's encoding has it. A name that says no character at all
+/// leaves the word to the program's Unicode `cmap`, and asks for no map.
+#[test]
+fn a_font_written_as_type1_reads_as_the_producers_encoding_has_it() {
+    let greek = "<< /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [65 /Alpha] >>";
+    for (program, encoding, read, maps) in [
+        (
+            a_charset_naming_no_character(),
+            "/WinAnsiEncoding",
+            "2AB",
+            0,
+        ),
+        (a_cmap_sending_alpha_to_the_a(), greek, "2\u{391}B", 1),
+    ] {
+        let source = a_truetype_font_over(&program, encoding);
+        assert_eq!(interpreted(&source).1, read, "the source");
+        for target in [Target::Two(Level::B), Target::Four(Flavour::Plain)] {
+            let (report, output) = convert_with_plan(&source, &shipped("refuse-any-loss", target));
+            let output = written(&report, output);
+            assert_eq!(
+                holds(&output, target).verdict(),
+                Verdict::Conforms,
+                "{target}"
+            );
+            assert_eq!(interpreted(&output).1, read, "{target}");
+            assert_eq!(drawn(&output), drawn(&source), "{target}");
+            assert_eq!(
+                conversion(&report).restated_font_maps.len(),
+                maps,
+                "{target}"
+            );
+        }
+    }
 }
 
 /// Page one's `/F1` in `bytes`, with the document holding it.

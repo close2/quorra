@@ -83,13 +83,17 @@ pub(crate) use type1_names::as_type1;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_archive::{Outcome, Table124Row};
+use pdf_archive::survey::Survey;
+use pdf_archive::{Outcome, Table124Row, Target};
 use pdf_font::embedding::Keying;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
 
 use super::decision::Because;
 use super::prepare::Spare;
+use super::shown_fonts::ShownByObject;
+use super::to_unicode::DerivedMaps;
+use super::to_unicode::unknown::font_name;
 
 /// The requirement a refiled program answers.
 pub(super) const REQUIREMENT: &str = "fonts/font-programs-filed-by-their-format";
@@ -175,8 +179,13 @@ pub(super) struct Refiled {
     /// stating the `/CIDToGIDMap` this reader selected glyphs by (ADR 2716).
     pub(super) to_type2: BTreeSet<ObjectId>,
     /// The simple `TrueType` dictionaries over a name-keyed CFF-flavoured OpenType program that
-    /// become `Type1`, each with the `/Encoding` naming the glyph every code drew (ADR 3078).
-    pub(super) to_type1: BTreeMap<ObjectId, Object>,
+    /// become `Type1`, each with the `/Encoding` naming the glyph every code drew (ADR 3078) and the
+    /// map beside it, where one keeps its characters ([`Self::keep_the_characters`]).
+    pub(super) to_type1: BTreeMap<ObjectId, type1_names::AsType1>,
+    /// Those maps, by the objects they are written as.
+    maps: BTreeMap<ObjectId, Object>,
+    /// The report's line for each of them.
+    pub(super) said: Vec<String>,
     /// The `Type0` fonts whose descendant, written directly inside their `/DescendantFonts`,
     /// becomes `CIDFontType2` in the same way.
     pub(super) to_type2_within: BTreeSet<ObjectId>,
@@ -194,13 +203,90 @@ pub(super) struct Refiled {
 }
 
 impl Refiled {
-    /// The `CMap` streams the re-keyed encodings name, for the conversion to add.
+    /// Gives each font written as `Type1` the `/ToUnicode` it needs to read as it does in the source
+    /// (ISO 32000-2 §9.10.2): its new encoding names glyphs by the program's charset, which states no
+    /// character of the file's.
+    ///
+    /// `survey` is the document's where one was made; one is made here where it was not, and only for a
+    /// document with such a font. `maps` is what the rows about `/ToUnicode` write, which stands in the
+    /// place of any map of this route's, and `as_read` whether maps are written as this reader read them.
+    ///
+    /// # Errors
+    ///
+    /// A refusal where a font does not load again, or where no object number is left for a map.
+    pub(super) fn keep_the_characters(
+        &mut self,
+        (document, target): (&Document, Target),
+        survey: Option<&Survey>,
+        (maps, as_read): (Option<&DerivedMaps>, bool),
+        spare: &mut Spare,
+    ) -> Result<(), Because> {
+        if self.to_type1.is_empty() {
+            return Ok(());
+        }
+        let made;
+        let survey = if let Some(survey) = survey {
+            survey
+        } else {
+            made = Survey::of(document);
+            &made
+        };
+        let shown = ShownByObject::of(survey);
+        for (font, written) in &mut self.to_type1 {
+            let Object::Dictionary(dict) = document.get(*font) else {
+                continue;
+            };
+            let Some(used) = shown
+                .font(*font)
+                .filter(|_| maps.is_none_or(|maps| !maps.at.contains_key(font)))
+            else {
+                continue;
+            };
+            let Some(map) =
+                type1_names::characters((document, target), &dict, written, used, as_read)?
+            else {
+                continue;
+            };
+            let at = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_MAP_NUMBER))?;
+            let lost = map.lost.map_or_else(String::new, |lost| {
+                format!(
+                    "; {} of them read by counting on past the end of a ToUnicode range in the source, \
+                     which this map cannot say beside the encoding",
+                    lost.counted
+                )
+            });
+            self.said.push(format!(
+                "font object {} {} ({}): a ToUnicode map beside the encoding of the Type1 font written, \
+                 whose names are the program's and not the file's word for a character; of the {} codes \
+                 shown, {} read as unknown (U+FFFD){lost} and the others as they do in the source",
+                font.number,
+                font.generation,
+                font_name(document, &dict, "no BaseFont"),
+                map.shown,
+                map.unknown,
+            ));
+            written.to_unicode = Some(at);
+            self.maps.insert(at, map.stream);
+        }
+        Ok(())
+    }
+
+    /// The `CMap` streams the re-keyed encodings and the fonts written as `Type1` name, for the
+    /// conversion to add.
     pub(super) fn written(&self) -> impl Iterator<Item = (&ObjectId, &Object)> {
         self.rekeyed
             .values()
             .flat_map(|rekeyed| rekeyed.written.iter())
+            .chain(&self.maps)
     }
 }
+
+/// Why a font is not written as `Type1` where the map beside its encoding has no object to go in.
+const NO_MAP_NUMBER: &str = "a simple TrueType font over a CFF-flavoured OpenType program, written \
+     as the Type1 font its program is admitted under, needs a ToUnicode map to keep its characters, \
+     and this document leaves no object number for one";
 
 /// How a `CIDFontType2` dictionary maps its CIDs to glyph indices (Table 115).
 #[derive(Clone, Copy)]
@@ -690,7 +776,9 @@ fn retype(
                 return Err(Because::NotBuiltYet(A_TRUETYPE_ROW_TOO));
             }
             if let std::collections::btree_map::Entry::Vacant(entry) = out.to_type1.entry(font) {
-                entry.insert(type1_names::encoding(document, font, program)?);
+                entry.insert(type1_names::AsType1::of(type1_names::encoding(
+                    document, font, program,
+                )?));
             }
         }
         Retyping::SameCids | Retyping::GlyphIndices => {

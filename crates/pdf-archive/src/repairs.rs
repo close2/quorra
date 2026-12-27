@@ -680,16 +680,32 @@ pub fn rows_named() -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// The classes of repair that are about an indirect object's own definition and name that object: where
+/// its entry places it, and a value in an object stream that is a reference alone (ISO 32000-2 §7.5.4,
+/// §7.5.7). What is wrong inside a definition's bytes, its header or its `endobj`, is placed by its
+/// offset in the file.
+const OF_A_DEFINITION: &[&str] = &[
+    "syntax/xref-offset-searched",
+    "syntax/object-stream-member-a-reference",
+];
+
 /// The document's log with each repair placed at the object that holds the value (ADR 10388).
 ///
-/// The reader records a repair under the number it was asked for, which may be a link to the object
-/// the repair was made in (ISO 32000-2 §7.3.10).
+/// The reader records a repair of a value under the number it was asked for, which may be a link to
+/// the object the repair was made in (ISO 32000-2 §7.3.10). A repair of the link's own definition stays
+/// at the link ([`OF_A_DEFINITION`]).
 pub(crate) fn placed_at_the_value(document: &Document) -> Vec<Repair> {
     let mut told = BTreeSet::new();
     document
         .repairs()
         .into_iter()
-        .map(|repair| Repair::new(repair.class, at_the_value(document, repair.at)))
+        .map(|repair| {
+            if OF_A_DEFINITION.contains(&repair.class.name) {
+                repair
+            } else {
+                Repair::new(repair.class, at_the_value(document, repair.at))
+            }
+        })
         // The log holds one entry for a class at a place, and two links may lead to one.
         .filter(|repair| told.insert((repair.class.name, repair.at)))
         .collect()

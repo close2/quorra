@@ -1897,7 +1897,10 @@ ISO 19005-2 6.2.11.4.1, ISO 19005-4 6.2.10.4.1 · all six · `Mechanical`, **bui
   `/FontFile3` `/OpenType` (ADR 3078): §9.9.1 selects such a program's glyphs under `Type1` by
   §9.6.5.2's names, so a new `/Differences` gives every code the charset name of the glyph this
   reader drew it with over `/BaseEncoding /StandardEncoding`, and the retyped font is loaded again
-  and compared code by code for glyph and advance before anything is written. **The retyping ends
+  and compared code by code for glyph and advance before anything is written. Those names select glyphs
+  and are not the file's word for a character: where one reads differently from what the producer's
+  dictionary gave a code, a `/ToUnicode` map states the producer's reading, and the report names the
+  font (ADR 10514). **The retyping ends
   section 6.2.11.6's TrueType rows at that font** (ADR 3089): they bind TrueType fonts alone, and a
   font written as `Type1` is outside their population, so their findings at it are taken out of the
   report their preparations read, and a row left with none takes this row's decision.

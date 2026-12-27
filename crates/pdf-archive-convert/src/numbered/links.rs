@@ -13,12 +13,14 @@
 //! anything is decided. No rewrite below meets a link, so none has to ask.
 //!
 //! The two files are one document: the clause makes a direct and an indirect value equivalent. A
-//! link nothing names any longer is written as null.
+//! link nothing names any longer is written as null. What is not written again names the links it
+//! named, and each of those, with every link after it, stays as it is ([`Links::kept_for`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object, ObjectId};
+use pdf_syntax::xref::Location;
 
 use super::MAX_NESTING;
 
@@ -37,6 +39,9 @@ pub(super) struct Links {
     moved: BTreeMap<ObjectId, ObjectId>,
     /// The links that lead to no value: each is written as the null a reference to it is (§7.3.9).
     to_nothing: BTreeSet<ObjectId>,
+    /// The numbers of the object streams an entry of the cross-reference finds an object in
+    /// (§7.5.7), whatever the stream says of its own `/Type`.
+    object_streams: BTreeSet<u32>,
 }
 
 impl Links {
@@ -45,6 +50,7 @@ impl Links {
         let mut objects = BTreeSet::new();
         let mut to = BTreeMap::new();
         let mut to_nothing = BTreeSet::new();
+        let mut object_streams = BTreeSet::new();
         let mut unread: Vec<ObjectId> = document
             .xref()
             .object_numbers()
@@ -53,6 +59,9 @@ impl Links {
         while let Some(id) = unread.pop() {
             if !objects.insert(id) {
                 continue;
+            }
+            if let Some(Location::InStream { stream, .. }) = document.xref().location(id.number) {
+                object_streams.insert(stream);
             }
             let object = document.get(id);
             if matches!(object, Object::Reference(_)) {
@@ -71,11 +80,19 @@ impl Links {
                 }
             });
         }
-        let mut moved = BTreeMap::new();
+        let mut moved: BTreeMap<ObjectId, ObjectId> = BTreeMap::new();
         for key in ["Root", "Info"] {
             let Some(named) = document.trailer().get(key).and_then(Object::as_reference) else {
                 continue;
             };
+            // Two entries of the trailer that lead to one object: it moves once, and the second
+            // goes on reaching it through the links it names.
+            if to
+                .get(&named)
+                .is_some_and(|place| moved.values().any(|link| link == place))
+            {
+                continue;
+            }
             let Some(place) = to.remove(&named) else {
                 continue;
             };
@@ -90,7 +107,40 @@ impl Links {
             to,
             moved,
             to_nothing,
+            object_streams,
         }
+    }
+
+    /// Every object of the file.
+    pub(super) fn objects(&self) -> impl Iterator<Item = ObjectId> {
+        self.objects.iter().copied()
+    }
+
+    /// Whether the file finds objects inside the stream `id`.
+    pub(super) fn holds_objects(&self, id: ObjectId) -> bool {
+        self.object_streams.contains(&id.number)
+    }
+
+    /// `named`, the objects named by what is not written again, with every object the links among
+    /// them lead through: none of them may be written as null.
+    ///
+    /// A link the value has moved to holds that value and leads no further.
+    pub(super) fn kept_for(
+        &self,
+        document: &Document,
+        named: BTreeSet<ObjectId>,
+    ) -> BTreeSet<ObjectId> {
+        let mut unread: Vec<ObjectId> = named.into_iter().collect();
+        let mut kept = BTreeSet::new();
+        while let Some(id) = unread.pop() {
+            if !kept.insert(id) || self.moved.values().any(|link| *link == id) {
+                continue;
+            }
+            if let Object::Reference(next) = document.get(id) {
+                unread.push(next);
+            }
+        }
+        kept
     }
 
     /// Every object of the file that holds a value rather than a link to one.
