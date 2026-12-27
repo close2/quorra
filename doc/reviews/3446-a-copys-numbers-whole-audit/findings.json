@@ -1,0 +1,79 @@
+[
+ {
+  "id": "3446-C01",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §7.3.10: \"The definition of an indirect object in a PDF file shall consist of its object number and generation number (separated by white-space), followed by the value of the object bracketed between the keywords obj and endobj\"",
+  "summary": "An object without a value hides the damaged writing after it. In `60 0 obj` followed by `7 0 obj << ... (Owed) ... /Bad ] >>` the header 60 is read up to the next one and gives nothing, so it is read over the rest. There the number 7 of the next header is taken for the value of object 60: `integer_or_reference` finds no `R` and answers the integer 7, and `read_endobj` tolerates the missing `endobj`. The object counts as read to its end, which is just past the 7, so the header of object 7 begins before that end and is filed as standing in a string or a comment of object 60. It stands in neither. A signed note that a later save wrote again as `Owed`, damaged, is told as unchanged at every level.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:76-79 (`start < object_end`), :84-104 (the second reading and `Read::Whole`), :136-147 (`read_from`); crates/pdf-syntax/src/parser.rs:394 (`integer_or_reference`), :872 (`read_endobj`)",
+  "source": "New with this patch. Before it only objects of the numbers sought were read, and object 60 or 61 is not one, so the damaged writing was listed and the change refused. Tried to refute: (1) object 60 is added and nothing leads to it, so `classify_one` files it as OutsideTheDocument and it refuses nothing; (2) the reader finds the readable object 7, because `scan_over` drops a candidate that does not parse, and that object says what was signed; (3) the entry is three bytes off the readable one, so `has_one_after` takes `InTheObjectAt` for no writing. (4) No string and no comment is involved, so neither clause the patch rests on (§7.3.4.2, §7.2.4) applies.",
+  "failing_test": "In `a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change` (what_reads_otherwise.rs), with its `note`, `owed` and `own`, one more row whose entry leads to `own`: body of object 60 `{owed}` alone, so that the file has `60 0 obj`, a line end, and `7 0 obj << ... /Bad ] >>`. The row expects `refused_at_every_level`. By reading, the comparison answers `Modification::None`.",
+  "fix_group": "G1, what may hide a header: crates/pdf-signature/src/revision/unread.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, doc/adr/10499"
+ },
+ {
+  "id": "3446-C02",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §7.3.4.3: \"A hexadecimal string shall be written as a sequence of hexadecimal digits (0 -9 and A -F or a -f) encoded as ASCII characters and enclosed within angle brackets\"; ADR 10499 (\"a value cut by the end of the bytes, as a string that nothing closes is\" hides nothing)",
+  "summary": "An angle bracket that nothing closes hides what stands after it. `read_hex_string` passes over every byte that is no digit and stops at the first `>`, and a damaged dictionary has one in its own `>>`. So `60 0 obj <`, `endobj`, `7 0 obj << ... >>` reads as one hexadecimal string over the header of object 7, and `Read::Cut` never applies. The bytes are not digits, so by the clause this is no hexadecimal string. The patch closes this door for a parenthesis and leaves it open for the bracket.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:84-104, :136-147; crates/pdf-syntax/src/lexer.rs:839-888 (`read_hex_string`, which notes HEXADECIMAL_STRING_STRAY_BYTE)",
+  "source": "New with this patch. Before it only objects of the numbers sought were read, and object 60 or 61 is not one, so the damaged writing was listed and the change refused. Tried to refute: (1) object 60 is added and nothing leads to it, so `classify_one` files it as OutsideTheDocument and it refuses nothing; (2) the reader finds the readable object 7, because `scan_over` drops a candidate that does not parse, and that object says what was signed; (3) the entry is three bytes off the readable one, so `has_one_after` takes `InTheObjectAt` for no writing. (4) The lexer says itself that skipping such a byte is \"this reader's recovery rather than a requirement\", and it notes the repair; `unread.rs` does not ask `Parser::repairs`.",
+  "failing_test": "In `a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change` (what_reads_otherwise.rs), with its `note`, `owed` and `own`, one more row whose entry leads to `own`: body of object 60 `<\\nendobj\\n{owed}`. The row expects `refused_at_every_level`. By reading, the comparison answers `Modification::None`.",
+  "fix_group": "G1, what may hide a header: crates/pdf-signature/src/revision/unread.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, doc/adr/10499"
+ },
+ {
+  "id": "3446-C03",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §7.3.8.1: \"All streams shall be indirect objects\"; ADR 10499 (\"Two things hide nothing: a stream, whose /Length may reach over what stands after it\")",
+  "summary": "A stream hides nothing only where it is the object itself. The parser also reads a stream written inside an array or a dictionary (STREAM_NOT_INDIRECT), and then the object is an array, so `read_from` answers `Whole` and the stream's data hides every header in it. Its extent is what `/Length` or the first `endstream` says.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:139-145 (only `Object::Stream` at the top is `Read::Stream`); crates/pdf-syntax/src/parser.rs:617-650 (`parse_dictionary_or_stream`)",
+  "source": "New with this patch. Before it only objects of the numbers sought were read, and object 60 or 61 is not one, so the damaged writing was listed and the change refused. Tried to refute: (1) object 60 is added and nothing leads to it, so `classify_one` files it as OutsideTheDocument and it refuses nothing; (2) the reader finds the readable object 7, because `scan_over` drops a candidate that does not parse, and that object says what was signed; (3) the entry is three bytes off the readable one, so `has_one_after` takes `InTheObjectAt` for no writing. (4) The first reading, up to the next header, ends without a `]` and fails, so the second reading over the rest is made, finds `endstream` and the `]`, and wins.",
+  "failing_test": "In `a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change` (what_reads_otherwise.rs), with its `note`, `owed` and `own`, one more row whose entry leads to `own`: body of object 60 `[ << >>\\nstream\\n\\nendobj\\n{owed}\\nendobj\\nendstream ]`. The row expects `refused_at_every_level`. By reading, the comparison answers `Modification::None`.",
+  "fix_group": "G1, what may hide a header: crates/pdf-signature/src/revision/unread.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, doc/adr/10499"
+ },
+ {
+  "id": "3446-C04",
+  "kind": "a change left unsaid",
+  "severity": "high",
+  "principle": "ISO 32000-2 §7.3.8.1: \"A stream shall consist of a dictionary followed by zero or more bytes bracketed between the keywords stream (followed by newline) and endstream\"; §7.2.4: \"The comment consists of all characters after the PERCENT SIGN and up to but not including the end-of-the-line marker\"",
+  "summary": "An object that is none can hide one that is. After a stream the reading goes on with the headers inside its data, and after a stream, a cut value or a failed object nobody remembers that a comment follows; nor is a comment at the head of the update known as one. So `61 0 obj (` in a stream's data, or in a comment after a stream, is read as an object. Its string runs over the end of the stream or of the comment, over the real header of object 7, and closes at a `)` the writer put in a later comment. By the syntax those bytes are data or a comment, and object 7 stands between the objects.",
+  "code": "crates/pdf-signature/src/revision/unread.rs:66-105: `Read::Stream | Read::Cut => {}` keeps no extent, `comments_end` is set after `Read::Whole` alone, and both ends start at `end`",
+  "source": "New with this patch. Before it only objects of the numbers sought were read, and object 60 or 61 is not one, so the damaged writing was listed and the change refused. Tried to refute: (1) object 60, the stream, is added and nothing leads to it, so `classify_one` files it as OutsideTheDocument and it refuses nothing; (2) the reader finds the readable object 7, because `scan_over` drops a candidate that does not parse, and that object says what was signed; (3) the entry is three bytes off the readable one, so `has_one_after` takes `InTheObjectAt` for no writing. (4) The stream's `/Length` is right and its data is ten bytes, so this needs no damaged stream. (5) `Document`'s own scan steps over a header in a stream's data (`scan_over`, `data_until`), so the two disagree about what is an object.",
+  "failing_test": "In `a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change` (what_reads_otherwise.rs), with its `note`, `owed` and `own`, one more row whose entry leads to `own`: body of object 60 `<< /Length 10 >>\\nstream\\n61 0 obj (\\nendstream\\nendobj\\n{owed}\\nendobj\\n%)\\n62 0 obj\\ntrue`. The same with an empty stream and the comment `%61 0 obj (` after its `endobj`. The row expects `refused_at_every_level`. By reading, the comparison answers `Modification::None`.",
+  "fix_group": "G1, what may hide a header: crates/pdf-signature/src/revision/unread.rs, crates/pdf-signature/src/revision/tests/what_reads_otherwise.rs, doc/adr/10499"
+ },
+ {
+  "id": "3446-C05",
+  "kind": "a count that is wrong",
+  "severity": "low",
+  "principle": "ADR 10691, decision 3 (\"A place at an object the copy does not hold is in neither list and is not counted\")",
+  "summary": "Past the thirty-two places a report keeps, places left out are still counted. `Judgement::renumbered` takes from the total only those among the kept places. With forty places at objects nothing leads to and one at an object the copy holds, found last, the row says nine places and lists none, where one is right. The repairs read `Named` and are not touched.",
+  "code": "crates/pdf-archive/src/report.rs:117-141",
+  "source": "New with this patch in this form; before it the total was the source's, which was at least a true number of the source. Reachable where the copy meets the row at an object it holds, as for an odd count of hexadecimal digits, which writing the file completes. Tried to refute: `Named::left_out` holds objects and not places, so nothing else corrects the count. The number is only reported: the row is decided by `named`.",
+  "failing_test": "report.rs or numbered.rs tests: a `Findings` with places at objects 3 to 42, which the copy lacks, then one at object 43, which it holds; `renumbered` gives a total of 1. It gives 9.",
+  "fix_group": "G2, the numbers of the copy: crates/pdf-archive/src/{finding,report}.rs, crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/{read_back,links}.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, doc/adr/10691"
+ },
+ {
+  "id": "3446-C06",
+  "kind": "an object said to be missing that is there",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.3.10: \"This gives the object a unique object identifier by which other objects can refer to it\"; ADR 10691, decision 3",
+  "summary": "Where the trailer names the information dictionary or the catalog through an object that is only a reference, the numbering moves the value to the number of that link. `read_back::copied` then pairs the link's number with the copy's, and the number the value had in the source has no pair. A finding of the source is at the value's number, so it counts as left out although the copy holds the object: the place is not listed, and where it is the only one the row says that writing the file whole left the object out.",
+  "code": "crates/pdf-archive-convert/src/numbered/read_back.rs:26-29, :38-72; crates/pdf-archive-convert/src/numbered/links.rs:96-121 (`moved`), :167; crates/pdf-archive-convert/src/numbered.rs:437-448",
+  "source": "Older in its cause (the place lost its number before); that it is taken for left out is new. No repair goes wrong: the judgement is laid over only where the copy meets the row. Needs a source that opens with a password alone and such a link.",
+  "failing_test": "numbered.rs tests: a source under a password whose trailer has `/Info 4 0 R`, object 4 being `5 0 R` and object 5 the dictionary (the helper `asking_for_a_password` has to carry `/Info`); a judgement at object 5 names the copy's information dictionary, and `left_out` is empty. It holds object 5.",
+  "fix_group": "G2, the numbers of the copy: crates/pdf-archive/src/{finding,report}.rs, crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/{read_back,links}.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, doc/adr/10691"
+ },
+ {
+  "id": "3446-C07",
+  "kind": "a mend no test holds",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1; ADR 10691, decisions 2 and 4",
+  "summary": "Two parts of the patch can be taken out with every test green. (1) The three rows that now use `speaking_of` can go back to `named(format!(..))`: the tests of those rows compare words, which are the same, and the tests of the translation build their places by hand. (2) The filter in `FailedRows::of`: in the end-to-end test both rows find an empty list and prepare nothing, and `decision_for` answers before the preparation is asked. The filter is right and needed: without it `smoothing::history` writes into the archive's history that an image was set to `/Interpolate false` when no such image is in the file.",
+  "code": "crates/pdf-archive/src/table/document_level.rs:1359, :1377; crates/pdf-archive/src/table/fonts.rs:710-720; crates/pdf-archive-convert/src/prepare.rs:750-756, :1846-1849; crates/pdf-archive-convert/src/smoothing.rs:28-52",
+  "source": "The draft says that C06 has no red run. Read, not run.",
+  "failing_test": "(1) For each of the three rows, `check` a document that fails it, renumber the judgement, and compare the number in the words with the copy's. (2) In `an_object_nothing_leads_to_has_no_repair_made_to_another` a third row: an image with `/Interpolate true` that nothing leads to; the output's metadata has no word of it.",
+  "fix_group": "G2, the numbers of the copy: crates/pdf-archive/src/{finding,report}.rs, crates/pdf-archive-convert/src/numbered.rs, crates/pdf-archive-convert/src/numbered/{read_back,links}.rs, crates/pdf-archive-convert/tests/archive/numbered.rs, doc/adr/10691"
+ }
+]
