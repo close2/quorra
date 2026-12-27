@@ -538,14 +538,109 @@ fn the_steps_of_a_path_are_counted() {
 }
 
 /// What the bound leaves an honest document: a form of two million fields, each with a widget and a
-/// name of its own, and more commands than the fullest page `pdf_model` keeps.
+/// name of its own.
 #[test]
 fn an_honest_message_is_far_inside_the_bound() {
     let field = size_of::<viewer_core::FormField>() + size_of::<viewer_core::FormWidget>();
     // A link and a partial name (`panels::decode_name_links`).
     let named = field + 64 + 32;
     assert!(MOST_LISTED / named >= 2_000_000, "{named} bytes a field");
-    assert!(MOST_DRAWN > pdf_model::MAX_LIST_BYTES);
+}
+
+/// The document of one page whose content is `content`, with a standard font to show text in.
+fn a_page_of(content: &str) -> pdf_syntax::Document {
+    let bytes = format!(
+        "%PDF-2.0\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n\
+         2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n\
+         3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 600] /Contents 4 0 R \
+         /Resources << /Font << /F << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> \
+         /Shading << /S << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 9 9] \
+         /Function << /FunctionType 2 /Domain [0 1] /C0 [0 0 0] /C1 [1 0 0] /N 1 >> >> >> >> >>\n\
+         endobj\n\
+         4 0 obj\n<< /Length {} >>\nstream\n{content}\nendstream\nendobj\n\
+         trailer\n<< /Root 1 0 R /Size 5 >>\n",
+        content.len()
+    );
+    pdf_syntax::Document::open(bytes.into_bytes()).expect("the page opens")
+}
+
+/// The bytes the marks of `list` take where they were made: each command, and once each path and shading
+/// the commands share, with the counts in front of it. Clips and masks are left out, so this is a floor.
+fn held_by(list: &pdf_render::DisplayList) -> usize {
+    use pdf_render::{Command, Paint, Path, Shading, ShadingKind, geom::PathCommand};
+    let mut shared = std::collections::BTreeMap::new();
+    for command in list.commands() {
+        let (Command::Fill { path, paint, .. } | Command::Stroke { path, paint, .. }) = command
+        else {
+            continue;
+        };
+        let segments = path
+            .commands()
+            .len()
+            .saturating_mul(size_of::<PathCommand>());
+        shared.insert(
+            std::sync::Arc::as_ptr(path).addr(),
+            size_of::<(Counts, Path)>().saturating_add(segments),
+        );
+        if let Paint::Shading(shading) = paint {
+            shared.insert(
+                std::sync::Arc::as_ptr(shading).addr(),
+                size_of::<(Counts, Shading, Counts, ShadingKind)>(),
+            );
+        }
+    }
+    let commands = list.commands().len().saturating_mul(size_of::<Command>());
+    commands.saturating_add(shared.values().sum())
+}
+
+/// Finding 3404-C07. What the reader counts of an honest list is what the list took where it was made, and
+/// at most half as much again for the tables the reader keeps while it reads. The interpreter that made it
+/// had an address space of [`MOST_DRAWN`] for the list and everything beside it, so a count that keeps to
+/// this refuses no page that could be sent; an element counted at a wrong size does not keep to it.
+///
+/// A few thousand marks of a kind stand for a page's worth: both counts grow with their number.
+#[test]
+fn an_honest_mark_is_counted_as_what_it_takes() {
+    let kinds = [
+        ("rectangles", "1 1 9 9 re f\n"),
+        ("lines", "0 0 m 9 9 l S\n"),
+        ("dashes", "[1 2 3 4 5 6] 0 d 0 0 m 9 9 l S\n"),
+        ("curves", "0 0 m 1 1 2 2 3 3 c 4 4 5 5 6 6 c h B\n"),
+        ("clips", "q 0 0 9 9 re W n 1 1 8 8 re f Q\n"),
+        (
+            "clips in clips",
+            "q 0 0 9 9 re W n q 1 1 8 8 re W n 1 1 2 2 re f Q Q\n",
+        ),
+        ("text", "BT /F 9 Tf 9 9 Td (Honest) Tj ET\n"),
+        ("stroked text", "BT 1 Tr /F 9 Tf 9 9 Td (Honest) Tj ET\n"),
+        (
+            "clipping text",
+            "q BT 7 Tr /F 9 Tf 9 9 Td (Honest) Tj ET 1 1 9 9 re f Q\n",
+        ),
+        ("shadings", "q 0 0 9 9 re W n /S sh Q\n"),
+    ];
+    let mut past = Vec::new();
+    for (kind, mark) in kinds {
+        let document = a_page_of(&mark.repeat(3_000));
+        let pages = pdf_model::Pages::new(&document);
+        let page = pages.get(0).expect("the page");
+        let read = pdf_model::interpret(&document, &page);
+        assert!(read.display_list.commands().len() >= 3_000, "{kind}");
+        let bytes = display_list::encode(&read.display_list).expect("it crosses");
+        let mut message = Reader::new(&[]);
+        display_list::decode_sharing_within(
+            &mut message,
+            &bytes,
+            &mut display_list::Shared::default(),
+        )
+        .expect("an honest list is read");
+        assert!(message.drawn() > 0, "{kind}: the reader counts");
+        let held = held_by(&read.display_list);
+        if message.drawn() > held.saturating_add(held / 2) {
+            past.push((kind, message.drawn(), held));
+        }
+    }
+    assert!(past.is_empty(), "read, held: {past:?}");
 }
 
 /// Every list this protocol reads comes through [`Reader::run`], the one loop over a count the other

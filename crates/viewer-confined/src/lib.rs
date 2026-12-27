@@ -114,6 +114,7 @@ mod printing;
 mod protocol;
 mod relay;
 mod resume;
+mod script_level;
 mod window_runners;
 mod worker;
 
@@ -1096,7 +1097,6 @@ impl Confined {
     /// What is noted of `command` on this side before it is sent.
     fn told(&mut self, command: &Command) {
         self.held.told(command);
-        self.scripts.told(command);
         if matches!(command, Command::Open { .. }) && std::mem::replace(&mut self.opened, true) {
             self.memory.another_document();
         }
@@ -1155,6 +1155,7 @@ impl Confined {
     pub fn handle(&mut self, command: &Command) -> Result<Vec<Event>, ConfinedError> {
         let payload = protocol::encode_command(command)?;
         self.told(command);
+        self.scripts.told(command);
         let (kind, payload) = self.exchange(
             protocol::FRAME_COMMAND,
             &payload,
@@ -1173,6 +1174,7 @@ impl Confined {
         match kind {
             protocol::FRAME_EVENTS => {
                 let events = protocol::decode_events(payload)?;
+                self.scripts.heard(&events);
                 Ok(self.asked.admit(command, events))
             }
             protocol::FRAME_REFUSAL => Err(refusal(payload)),
@@ -1227,6 +1229,9 @@ impl Confined {
         let mut events = Vec::new();
         let mut first_error = None;
         for command in commands {
+            // Now and not as it was sent: the calls read up to its answer are its own, and the events of
+            // the commands before it have been heard.
+            self.scripts.told(command);
             let (kind, payload) = self.receive()?;
             match self.caused(command, kind, &payload) {
                 Ok(caused) => events.extend(caused),

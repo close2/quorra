@@ -121,13 +121,15 @@ impl Copied {
 ///
 /// # Errors
 ///
-/// The sentence to say where nothing on the page is selected.
+/// The sentence to say where nothing on the page is selected, or where nobody has said yet whether
+/// anything is.
 pub fn copy_command(
     viewer: &dyn crate::answering::Answering,
 ) -> Result<viewer_core::Command, &'static str> {
-    match viewer.query(viewer_core::Query::Selection) {
-        viewer_core::Answer::Selected(_) => Ok(viewer_core::Command::Copy),
-        _ => Err("nothing on the page is selected to copy"),
+    match viewer.ask(viewer_core::Query::Selection) {
+        Ok(viewer_core::Answer::Selected(_)) => Ok(viewer_core::Command::Copy),
+        Ok(_) => Err("nothing on the page is selected to copy"),
+        Err(crate::answering::NotYet) => Err(crate::answering::NOT_ANSWERED_YET),
     }
 }
 

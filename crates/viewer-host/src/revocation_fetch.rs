@@ -171,15 +171,18 @@ pub fn asked_to_fetch_revocation(locations: &RevocationLocations) -> crate::rest
         ),
     };
     crate::restriction::Question {
-        reasons: format!(
-            "{named_by} {} location(s) where the signers' revocation status is published, which \
+        reasons: crate::policy::under_their_hosts(
+            &locations.urls,
+            &format!(
+                "{named_by} {} location(s) where the signers' revocation status is published, which \
              the document itself does not carry (RFC 5280 sections 4.2.1.13 and 4.2.2.1): \
              {}.{unverified}{beyond} Fetching them tells those servers this \
              signature is being validated here; what comes back counts only where the authority \
              that issued the certificate signed it, and it is kept beside the document, not \
              written into it.",
-            locations.urls.len(),
-            crate::submit::each_shown(&locations.urls)
+                locations.urls.len(),
+                crate::submit::each_shown(&locations.urls)
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \

@@ -14,8 +14,9 @@ use viewer_core::{
     Answer, Command, DocumentId, Event, FocusMove, PageTarget, Printing, Query, Selected, Sheet,
     Viewer,
 };
-use viewer_host::answering::{Answering, NotYet};
+use viewer_host::answering::{Answering, NOT_ANSWERED_YET, NotYet};
 use viewer_host::attaching::detachable;
+use viewer_host::copying::copy_command;
 use viewer_host::in_order::{Behind, key_waits};
 use viewer_host::keys::SELECT_FIRST;
 use viewer_host::panel::{Previews, attachment_preview};
@@ -223,13 +224,32 @@ fn a_print_whose_losses_are_not_counted_yet_waits_and_then_goes_on() {
     }
 }
 
-/// A reader who set this program to print whatever a page leaves out is not held for the count.
+/// Finding 3404-C06. A reader who set this program to print whatever a page leaves out is asked nothing,
+/// but the job reads its pages from then on, and one nobody has answered for would end it as a page that is
+/// not to print. So the job stands until they are there.
 #[test]
-fn a_print_at_the_level_print_asks_nothing_and_waits_for_nothing() {
+fn a_print_at_the_level_print_waits_for_its_pages() {
+    let piped = Piped::printing();
+    assert_eq!(hold(&piped, [0, 1], PrintLosses::Print), Err(NotYet));
+    piped.heard.set(true);
     assert_eq!(
-        hold(&Piped::printing(), [0], PrintLosses::Print),
+        hold(&piped, [0, 1], PrintLosses::Print),
         Ok(Held::Print { said: None })
     );
+    assert!(matches!(
+        piped.query(Query::PrintPage(0)),
+        Answer::PrintPage(_)
+    ));
+}
+
+/// "Nothing is selected" is only said where it is known.
+#[test]
+fn a_copy_is_not_refused_for_a_selection_nobody_has_heard_of() {
+    let piped = Piped::opened();
+    assert_eq!(copy_command(&piped).err(), Some(NOT_ANSWERED_YET));
+    piped.heard.set(true);
+    let said = copy_command(&piped).expect_err("nothing is selected");
+    assert!(said.contains("nothing on the page is selected"), "{said}");
 }
 
 /// "There is none" is only said where the viewer said so: each of the four a window words that way.

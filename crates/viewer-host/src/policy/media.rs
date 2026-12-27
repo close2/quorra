@@ -507,11 +507,15 @@ pub fn asked_to_play(
             };
         }
     };
+    let reasons = format!(
+        "{document} asks to play a media clip{kind}: {what}. This reader plays no audio or video \
+         itself (ISO 32000-2 §13.2.4.2, §13.3, §13.4). {how}"
+    );
     crate::restriction::Question {
-        reasons: format!(
-            "{document} asks to play a media clip{kind}: {what}. This reader plays no audio or video \
-             itself (ISO 32000-2 §13.2.4.2, §13.3, §13.4). {how}"
-        ),
+        reasons: match handed {
+            Handed::Url(url) => super::under_its_host(url, &reasons),
+            _ => reasons,
+        },
         choice: format!(
             "You have set this reader to ask before handing a media file to a player \
              ({MEDIA_FILES}{}). \"{}\" hands this one over and leaves the level where it is; \"{}\" \

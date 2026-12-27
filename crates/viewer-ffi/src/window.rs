@@ -1375,7 +1375,9 @@ impl Window {
                 }
                 self.owe_the_print(pages, fidelity, scaling_held);
             }
-            viewer_host::printing::Held::Ask { question, declined } => {
+            viewer_host::printing::Held::Ask {
+                question, declined, ..
+            } => {
                 let number = self.owe_a_question(
                     viewer_host::printing::PRINT_LOSSES_TITLE,
                     format!("{}\n\n{}", question.reasons, question.choice),

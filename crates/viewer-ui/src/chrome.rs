@@ -4124,22 +4124,17 @@ impl QuestionCard {
         self.script = None;
     }
 
-    /// The card, in device pixels of the window.
-    #[must_use]
-    pub fn draw(
+    /// The card's lines in a window `tall` device pixels high, each with whether it is this program's own,
+    /// drawn dimmed.
+    fn rows(
         &self,
         chrome: &Chrome,
-        width: u32,
-        height: u32,
+        tall: f32,
         scale: f32,
-    ) -> Option<DisplayList> {
-        if !self.shown {
-            return None;
-        }
+    ) -> Vec<(pdf_font::shaping::Label, bool)> {
         let size = TEXT_SIZE * scale;
         let pad = CARD_PADDING * scale;
-        let card_wide = RESTRICTION_WIDTH * scale;
-        let inner = (card_wide - pad * 2.0).max(0.0);
+        let inner = (RESTRICTION_WIDTH * scale - pad * 2.0).max(0.0);
         let blank = || pdf_font::shaping::Label::new("");
         let mut lines: Vec<(pdf_font::shaping::Label, bool)> = Vec::new();
         if let Some(asked) = &self.script {
@@ -4150,12 +4145,24 @@ impl QuestionCard {
             );
             lines.push((blank(), true));
         }
-        let above = lines.len();
-        lines.extend(
-            wrap(chrome, &self.reasons, size, inner)
-                .into_iter()
-                .map(|line| (line, false)),
-        );
+        // A question's lines are this program's, and its first says what the rest is about: which host an
+        // address goes to, or how much a print leaves out. A script's text is one paragraph.
+        let mut above = lines.len();
+        let paragraphs: Vec<&str> = if self.script.is_some() {
+            vec![&self.reasons]
+        } else {
+            self.reasons.lines().collect()
+        };
+        for (index, paragraph) in paragraphs.iter().enumerate() {
+            if index == 1 {
+                above = lines.len();
+            }
+            lines.extend(
+                wrap(chrome, paragraph, size, inner)
+                    .into_iter()
+                    .map(|line| (line, false)),
+            );
+        }
         let reasons = above..lines.len();
         lines.push((blank(), true));
         lines.extend(
@@ -4185,17 +4192,36 @@ impl QuestionCard {
         };
         lines.push((pdf_font::shaping::Label::new(&keys), true));
         #[expect(
-            clippy::cast_precision_loss,
-            reason = "a window's extent, thousands at most"
-        )]
-        let (wide, tall) = (width as f32, height as f32);
-        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
             reason = "a count of rows in a window, never negative"
         )]
         let fit = ((tall - pad * 2.0) / (size * 1.4)).max(0.0) as usize;
         shorten(&mut lines, reasons, fit);
+        lines
+    }
+
+    /// The card, in device pixels of the window.
+    #[must_use]
+    pub fn draw(
+        &self,
+        chrome: &Chrome,
+        width: u32,
+        height: u32,
+        scale: f32,
+    ) -> Option<DisplayList> {
+        if !self.shown {
+            return None;
+        }
+        let size = TEXT_SIZE * scale;
+        let pad = CARD_PADDING * scale;
+        let card_wide = RESTRICTION_WIDTH * scale;
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a window's extent, thousands at most"
+        )]
+        let (wide, tall) = (width as f32, height as f32);
+        let lines = self.rows(chrome, tall, scale);
         #[expect(
             clippy::cast_precision_loss,
             reason = "a line count, thousands at most"
@@ -4227,12 +4253,9 @@ impl QuestionCard {
 /// Makes `lines` as many as `fit` in the window by leaving out the middle of its `reasons`, which are
 /// the document's words, with a line that says how many went: this program's own words and the keys
 /// that answer them come last, and no document may push them out of the window. The two ends stay,
-/// because an address begins with whose it is and a path ends with which file it names.
-fn shorten(
-    lines: &mut Vec<(pdf_font::shaping::Label, bool)>,
-    reasons: std::ops::Range<usize>,
-    fit: usize,
-) {
+/// because a path ends with which file it names; which host an address goes to stands above them, in a
+/// line that is not among `reasons`.
+fn shorten(lines: &mut Vec<(pdf_font::shaping::Label, bool)>, reasons: Range<usize>, fit: usize) {
     let over = lines.len().saturating_sub(fit);
     if over == 0 {
         return;
@@ -4660,6 +4683,33 @@ mod tests {
         let mut lines = whole(30);
         super::shorten(&mut lines, 2..20, 5);
         assert_eq!(lines.len(), 13);
+    }
+
+    /// Finding 3404-C05: a card too small for a long link still draws the line that names its host, which
+    /// is what the card draws for the same question with nothing after that line.
+    #[test]
+    fn a_card_too_small_for_an_address_keeps_its_host() {
+        let chrome = Chrome::new().expect("the faces of this build");
+        let uri = format!(
+            "https://www.bank.example:{}@evil.example/{}",
+            "a".repeat(2_000),
+            "a".repeat(2_000)
+        );
+        let words = viewer_host::asked_to_open(&uri, "the opener");
+        let mut card = super::QuestionCard::default();
+        card.ask(&words);
+        let rows = |tall: f32| -> Vec<_> {
+            let rows = card.rows(&chrome, tall, 1.0);
+            rows.into_iter().map(|(line, _)| line).collect()
+        };
+        let wrapped = |line: &str| {
+            let room = super::RESTRICTION_WIDTH - super::CARD_PADDING * 2.0;
+            super::wrap(&chrome, line, super::TEXT_SIZE, room).remove(0)
+        };
+        let host = words.reasons.lines().next().expect("a first line");
+        assert!(host.contains("evil.example"), "{host}");
+        assert_eq!(rows(300.0)[0], wrapped(host));
+        assert!(rows(300.0).len() < rows(6_000.0).len(), "the rest was cut");
     }
 
     /// ISO 32000-2 §12.3.3's items are named here by their place in one document's outline, so

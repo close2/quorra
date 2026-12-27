@@ -85,7 +85,9 @@ impl Host {
     pub(crate) fn script_question_text(&self) -> String {
         self.script_question
             .as_ref()
-            .map_or_default(|(_, _, question)| viewer_host::script_asks::text(question).to_owned())
+            .map_or_default(|(_, _, question)| {
+                viewer_host::script_asks::text(question).into_owned()
+            })
     }
 
     /// The line under the text: an alert's icon as a word, or a response's label.

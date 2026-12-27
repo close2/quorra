@@ -32,7 +32,8 @@
 //!
 //! **The level for scripts is held here** (ADR 10554), because what a script does reaches the window as
 //! an event and the window's side of a script is this crate's: at `off` nobody's script beeps, uses the
-//! console or puts up a box to type into ([`Scripts::forbid`]).
+//! console or puts up a box to type into, and at `ask` none does before the person said yes to that
+//! document ([`ScriptLevel`]).
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -40,8 +41,9 @@ use pdf_model::restriction::Operation;
 use pdf_syntax::FileBytes;
 use viewer_core::{
     Archiving, Command, DocumentId, Event, Extraction, Printing, QuestionNumber, ScriptQuestion,
-    Scripting,
 };
+
+use crate::script_level::ScriptLevel;
 
 /// The most files one extraction is answered with: the file, and those ISO 32000-2 §7.11.4.2 relates
 /// to it. The clause states no number and its own example is a set of five; this is a choice far past
@@ -201,47 +203,30 @@ pub(crate) struct Asked {
     /// Whether a key was asked for and no `Open` has brought one.
     key_wanted: bool,
     /// Whether the scripts of the worker's documents run, by the level this window sent.
-    scripts: Scripts,
+    scripts: ScriptLevel,
     /// The file last sent to be opened, which an `Open` that brings a key sends again.
     sent: Option<FileBytes>,
 }
 
-/// What the reader's level for scripts, and the person where it asks, let a document's scripts do.
-///
-/// **Held here and not left to the worker**: a level is the reader's only where a worker that was taken
-/// over cannot raise what the level forbids (`CLAUDE.md`, *A document's restrictions are the reader's to
-/// set*). At `off`, the default, no runner of this window's runs, so no beep, no console and no box to
-/// type into can be a script's.
-#[derive(Debug, Clone, Copy, Default)]
-struct Scripts {
-    /// Whether the level runs them without asking.
-    on: bool,
-    /// Whether the level asks first.
-    ask: bool,
-    /// Whether the person said yes to one of this worker's documents, which stands while the level
-    /// asks and whenever it does again, as the worker's viewer keeps it.
-    yes: bool,
-}
-
-impl Scripts {
-    /// How a sentence names `event` where it is a script's and no script runs, or a question that this
-    /// level does not ask. An alert passes at every level, because an XFA form's own validation notice
-    /// is one and needs no script (XFA 3.3 page 642); it is titled with the document that shows it and
-    /// answered with a button.
-    fn forbid(self, event: &Event) -> Option<&'static str> {
-        let run = self.on || (self.ask && self.yes);
-        match event {
-            Event::Beep { .. } if !run => Some("a script's beep"),
-            Event::Console { .. } if !run => Some("a script's console request"),
-            Event::ScriptAsking {
-                question: ScriptQuestion::Response { .. },
-                ..
-            } if !run => Some("a script's question to type an answer to"),
-            Event::AskingToRunScripts { .. } if !self.ask => {
-                Some("a question whether scripts may run")
-            }
-            _ => None,
+/// How a sentence names `event` where it is a script's and no script of that document's runs at `level`, or
+/// a question this level does not ask. An alert passes at every level, because an XFA form's own validation
+/// notice is one and needs no script (XFA 3.3 page 642); it is titled with the document that shows it and
+/// answered with a button.
+fn forbidden(level: &ScriptLevel, event: &Event) -> Option<&'static str> {
+    match event {
+        Event::Beep { document, .. } if !level.runs(*document) => Some("a script's beep"),
+        Event::Console { document, .. } if !level.runs(*document) => {
+            Some("a script's console request")
         }
+        Event::ScriptAsking {
+            document,
+            question: ScriptQuestion::Response { .. },
+            ..
+        } if !level.runs(*document) => Some("a script's question to type an answer to"),
+        Event::AskingToRunScripts { .. } if !level.asks() => {
+            Some("a question whether scripts may run")
+        }
+        _ => None,
     }
 }
 
@@ -266,7 +251,7 @@ impl Asked {
         let mut about = None;
         let mut admitted = Vec::with_capacity(events.len());
         for event in events {
-            if let Some(named) = self.scripts.forbid(&event) {
+            if let Some(named) = forbidden(&self.scripts, &event) {
                 let count = unasked.entry(named).or_default();
                 *count = count.saturating_add(1);
                 about = about.or_else(|| document_of(&event));
@@ -311,25 +296,13 @@ impl Asked {
     /// What `command` asks for outside the window. The answer to a question asks for what the
     /// question held back.
     fn claims_of(&mut self, command: &Command) -> Vec<Claim> {
+        self.scripts.told(command);
         let question = match command {
             Command::InAnswerTo { question, .. } => Some(*question),
             _ => None,
         };
         match command.bare() {
             Command::Answer { proceed, .. } => self.released(question, *proceed),
-            Command::Scripts(scripting) => {
-                self.scripts.on = matches!(scripting, Scripting::Run(_));
-                self.scripts.ask = matches!(scripting, Scripting::Ask(_));
-                Vec::new()
-            }
-            Command::AnswerScripts { proceed: true, .. }
-            | Command::Reopened {
-                scripts: Some(true),
-                ..
-            } => {
-                self.scripts.yes = true;
-                Vec::new()
-            }
             Command::Copy => vec![Claim::Copy],
             Command::Save | Command::SaveRevocation => vec![Claim::Save],
             Command::SaveFreshCopy { .. } => vec![Claim::WholeCopy],
@@ -372,6 +345,7 @@ impl Asked {
 
     /// What `event` says of the document the claims were made in: another in its place, or none.
     fn follow(&mut self, event: &Event) {
+        self.scripts.heard(event);
         match event {
             Event::Opened { document, .. } => self.gone(*document, false),
             Event::Closed(document) => self.gone(*document, true),
@@ -464,7 +438,7 @@ fn same_file(this: &FileBytes, that: &FileBytes) -> bool {
 }
 
 /// The document an event [`Claim::of`] names is about.
-const fn document_of(event: &Event) -> Option<viewer_core::DocumentId> {
+const fn document_of(event: &Event) -> Option<DocumentId> {
     match event {
         Event::Copied { document, .. }
         | Event::Saved { document, .. }

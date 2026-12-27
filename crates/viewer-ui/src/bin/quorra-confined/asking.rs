@@ -211,14 +211,9 @@ impl Host {
             self.decline(asked, viewer_host::question_queue::ALREADY_ASKED);
             return;
         }
-        if words.reasons.len().saturating_add(words.choice.len())
-            > viewer_host::question_queue::LONGEST_ASKED
-        {
-            self.decline(asked, viewer_host::question_queue::TOO_LONG);
-            return;
-        }
         self.asked = Some(asked);
-        self.question.ask(words);
+        self.question
+            .ask(&viewer_host::question_queue::in_sight(words.clone()));
         self.cards.put_up();
         self.card_changed();
     }

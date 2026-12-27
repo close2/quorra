@@ -659,8 +659,8 @@ pub(crate) fn decode_answer_reusing(
             // frame that says so.
             let mut listed = std::collections::BTreeSet::new();
             let mut shown = std::collections::BTreeSet::new();
-            let framed = Element::of::<crate::Framed>().beside::<(Counts, DisplayList)>();
-            let frames = reader.table("a frame's pages", framed, |reader| {
+            let element = Element::of::<crate::Framed>().beside::<(Counts, DisplayList)>();
+            let frames = reader.table("a frame's pages", element, |reader| {
                 let page = reader.usize("a page index")?;
                 // Once each: what this side holds of a page may be named again in a few bytes.
                 if !shown.insert(page) {

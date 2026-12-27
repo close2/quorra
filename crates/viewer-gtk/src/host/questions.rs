@@ -207,7 +207,7 @@ pub(crate) fn script_window(
     column.set_margin_bottom(12);
     column.set_margin_start(12);
     column.set_margin_end(12);
-    let text = words_of(script_asks::text(question));
+    let text = words_of(&script_asks::text(question));
     column.append(&no_taller_than_a_window(&text));
     let password = matches!(question, ScriptQuestion::Response { password: true, .. });
     // Whether it was answered lives beside the dialogue, for `put_a_question`'s reason.
@@ -260,7 +260,7 @@ fn words_of(text: &str) -> gtk4::Label {
     let label = gtk4::Label::new(Some(text));
     label.set_xalign(0.0);
     label.set_wrap(true);
-    label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+    label.set_wrap_mode(pango::WrapMode::WordChar);
     label
 }
 
@@ -289,6 +289,7 @@ fn script_choices(
     password: bool,
 ) -> (Vec<Choice>, Option<gtk4::Entry>) {
     use viewer_core::{AlertButton, ScriptAnswer, ScriptQuestion};
+    use viewer_host::script_asks;
     let dim = |words: &str| {
         let label = words_of(words);
         label.add_css_class("dim-label");
@@ -311,7 +312,8 @@ fn script_choices(
         }
         ScriptQuestion::Response { default, label, .. } => {
             if let Some(label) = label {
-                column.append(&no_taller_than_a_window(&dim(label)));
+                let label = viewer_host::question_queue::readable(label, script_asks::TEXT_BYTES);
+                column.append(&no_taller_than_a_window(&dim(&label)));
             }
             let entry = gtk4::Entry::new();
             entry.set_text(default);

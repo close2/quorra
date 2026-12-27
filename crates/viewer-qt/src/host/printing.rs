@@ -441,7 +441,9 @@ impl Host {
                     self.say(&said);
                 }
             }
-            viewer_host::printing::Held::Ask { question, declined } => {
+            viewer_host::printing::Held::Ask {
+                question, declined, ..
+            } => {
                 hold.verdict = 1;
                 hold.reasons = question.reasons;
                 hold.choice = question.choice;

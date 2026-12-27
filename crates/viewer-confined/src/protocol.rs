@@ -129,8 +129,9 @@ const MOST_LISTED: usize = 1 << 30;
 /// as [`MOST_LISTED`] counts.
 ///
 /// **What an honest worker can have held**: it builds these same structures before it sends them, under
-/// the interpreter's address space of four gibibytes, and `pdf_model` gives one page's list two of them
-/// ([`pdf_model::MAX_LIST_BYTES`]). A page kept within that is never refused here.
+/// the interpreter's address space of four gibibytes, with the message and everything else of the page
+/// beside them. `pdf_model` charges one page's list up to half of that
+/// ([`pdf_model::MAX_LIST_BYTES`]); its charge leaves out glyph outlines, which are counted here.
 const MOST_DRAWN: usize = pdf_model::MAX_LIST_BYTES.saturating_mul(2);
 
 /// Frame kind: a command for the viewer, from the host.

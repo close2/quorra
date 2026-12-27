@@ -498,6 +498,8 @@ pub struct ConfinedWindow {
     /// The steps of the search that is running; while pages are left the window asks for the next
     /// after each one.
     steps: viewer_host::finding::Steps,
+    /// How many dialogues the document has put since the person last did something in it.
+    in_a_row: viewer_host::question_queue::InARow,
     /// The answers are owed again without a command — the needle changed while nothing was out.
     reask: bool,
     /// Where the pointer last was over the pages, in device pixels of the viewport: the point
@@ -691,6 +693,7 @@ impl ConfinedWindow {
                 find,
                 needle: String::new(),
                 steps: viewer_host::finding::Steps::default(),
+                in_a_row: viewer_host::question_queue::InARow::default(),
                 reask: false,
                 pointer: None,
                 arranging: arranging::Arranging::default(),
@@ -1055,6 +1058,9 @@ impl ConfinedWindow {
             viewer_host::say!("note: not sent, because {stopped}");
             return;
         }
+        if viewer_host::question_queue::is_the_persons(&command) {
+            self.in_a_row.acted();
+        }
         let Some(command) = self.kept.goes_first(command) else {
             self.send_held();
             return;
@@ -1122,6 +1128,7 @@ impl ConfinedWindow {
         } else {
             let commands = next_batch(&self.file, &mut self.held);
             self.kept.sending(&commands);
+            self.steps.sent(&commands);
             commands
         };
         if let Some(last) = commands.last() {
@@ -1178,6 +1185,7 @@ impl ConfinedWindow {
     /// key its own three rows do not take ([`tabs::Strip`]).
     fn pressed(&mut self, key: gtk4::gdk::Key, modifiers: gtk4::gdk::ModifierType) -> bool {
         use gtk4::gdk::Key;
+        self.in_a_row.acted();
         // A print job holds every key but the one that stops it (ADR 4351, ADR 5261), and so does a
         // synchronous movie or sound (ADRs 3343, 3853, 5357).
         if let Some(held) = self.keys_held_by()
@@ -1522,25 +1530,25 @@ impl ConfinedWindow {
     /// The next occurrence anywhere in the document, or the previous one.
     fn find_next(&mut self, backward: bool) {
         if let Some(command) = viewer_host::finding::start(&self.needle, backward) {
-            self.steps.begins();
             self.dispatch(command);
         }
     }
 
-    /// A step of the search has answered: said, and the next asked for while pages are left — a page
-    /// a step, as the in-process window asks on idle. One that belongs to no search is nothing to
-    /// anybody: the last of a search the person has since ended, or a worker's own.
+    /// A step of a search has answered: said, in the words that search looks for, which the bar's may
+    /// have left since. One that belongs to no search is nothing to anybody: the last of a search the
+    /// person has since ended, or a worker's own.
     fn searched(&mut self, found: Option<&viewer_core::Found>, remaining: usize, wrapped: bool) {
-        if !self.steps.heard(remaining) {
-            return;
+        if let Some(needle) = self.steps.heard(remaining) {
+            let said = viewer_host::finding::searched(&needle, found, remaining, wrapped);
+            self.say(&said);
         }
-        self.say(&viewer_host::finding::searched(
-            &self.needle,
-            found,
-            remaining,
-            wrapped,
-        ));
-        if self.steps.runs() {
+    }
+
+    /// Asks for the next step of the search while pages are left — a page a step, as the in-process
+    /// window asks on idle. Not while another search waits to be sent, which takes this one's place.
+    fn search_on(&mut self) {
+        let one_waits = |held: &Command| matches!(held, Command::Find(_));
+        if self.steps.answered() && !self.held.iter().any(one_waits) {
             self.dispatch(Command::Find(Find::Continue));
         }
     }
@@ -1549,6 +1557,7 @@ impl ConfinedWindow {
     fn stop_finding(&mut self) {
         self.needle.clear();
         self.steps.ends();
+        self.held.retain(|held| !matches!(held, Command::Find(_)));
         self.dispatch(Command::Find(Find::Stop));
         self.mark();
     }
@@ -1759,6 +1768,7 @@ impl ConfinedWindow {
                 self.event(event);
             }
         }
+        self.search_on();
         if let Some(said) = kept {
             self.say(&said);
         }
@@ -1825,14 +1835,12 @@ impl ConfinedWindow {
             // Another file's objects are not the ones held, so its page starts with nothing held.
             self.let_go();
             self.edits = viewer_host::unsaved::Edits::Saved;
-            // The worker's plan was of the file that was here before.
-            self.steps.ends();
             self.strip.rename(&self.column, self.file.name());
             self.retitle();
         }
         if afresh || !replaces {
             // Annex O's `search`, which the address it was opened at may have begun.
-            self.steps.begins();
+            self.steps.opens();
         }
         self.opening_is_due(afresh);
         self.report_due.opened();

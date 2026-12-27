@@ -1,6 +1,6 @@
 # 10459 — "Not yet" is told apart from "nothing"
 
-Status: accepted. Sessions 3381 and 3388. On ADRs 5069, 10192 and 10458.
+Status: accepted. Sessions 3381, 3388 and 3405. On ADRs 5069, 10192 and 10458.
 
 Code: `Answering::ask`, `NotYet`, `NOT_ANSWERED_YET` (`crates/viewer-host/src/answering.rs`); `Decided::NotYet`, `decide` (`keys.rs`); `key_waits`,
 `On::Key`, `shown` (`in_order.rs`); `Ticker::wake` (`script_timers.rs`); `counted` and `hold` (`printing/losses.rs`); `Panel::uncounted` (`print_route/panel.rs`);
@@ -30,10 +30,13 @@ everything: its window decides nothing out of a silence, and it is to be deleted
 | the same key while commands wait behind a read | waits in its turn; carrying out what is before it brings the answer |
 | a key that names its own work (undo, find) | does not ask, so is never held up |
 | a script's timer | arms nothing, and a count that runs goes on |
-| a print's losses, at `refuse`, `ask` and `warn` | the job waits, granted, and is held again |
-| a print's losses, at `print` | not asked: the job prints whatever the count is |
+| a print's losses, at every level | the job waits, granted, and is held again |
+| a copy | not made; the window says `NOT_ANSWERED_YET`, and not that there is nothing to copy |
 | a removal, a fetch of trusted lists or of revocation status | not begun; the window says why |
 | a file's own preview | the icon, and it is asked about again; "no picture" is not kept |
+
+**At the level `print` a job waits too**, though nothing is counted there: a page whose size or content is not here yet would be printed on
+the wrong paper, or blank. `Answering::knows` asks whether an answer is here without making one, and in this process it is always yes.
 
 **What ends it is the answer's arrival**, which a host treats as it treats the end of a command: it asks everything again. No new event and no new waiting state.
 

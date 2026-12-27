@@ -107,7 +107,10 @@ fn printing(label: &str, bytes: &[u8], level: PrintLosses) -> Rc<RefCell<Host>> 
 fn a_mark_the_page_cannot_draw_holds_the_job_at_ask_and_refuse_and_is_said_at_warn() {
     let bytes = a_stamp_with_no_appearance();
     let host = printing("ask", &bytes, PrintLosses::Ask);
-    let Ok(Held::Ask { question, declined }) = host.borrow().hold_the_job(&[0, 1]) else {
+    let Ok(Held::Ask {
+        question, declined, ..
+    }) = host.borrow().hold_the_job(&[0, 1])
+    else {
         panic!("ask holds the job for a question");
     };
     assert!(

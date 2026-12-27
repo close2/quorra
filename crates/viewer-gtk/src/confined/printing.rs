@@ -380,7 +380,7 @@ impl ConfinedWindow {
 
     /// The job's losses, counted by the courier: `viewer_host::printing::hold_counted` at the
     /// reader's `--print-losses=`, as every print route decides it.
-    fn print_counted(&mut self, losses: Vec<Loss>) {
+    pub(super) fn print_counted(&mut self, losses: Vec<Loss>) {
         match viewer_host::printing::hold_counted(losses, self.confining.print_losses) {
             Held::Print { said } => {
                 if let Some(said) = said {
@@ -389,12 +389,17 @@ impl ConfinedWindow {
                 self.print_held_through();
             }
             Held::Refuse(said) => self.refuse_the_print(said),
-            Held::Ask { question, declined } => {
+            Held::Ask {
+                question,
+                each,
+                declined,
+            } => {
                 let me = self.me.clone();
-                self.put_the_question(
-                    viewer_host::printing::PRINT_LOSSES_TITLE,
-                    &question,
-                    Rc::new(move |proceed| {
+                // Not through `put_the_question`: the list is bounded already, and this window scrolls it.
+                self.raise(super::asking::Dialogue::Question {
+                    title: viewer_host::printing::PRINT_LOSSES_TITLE.to_owned(),
+                    words: question.with_each(&each),
+                    answer: Rc::new(move |proceed| {
                         let declined = declined.clone();
                         later(&me, move |window| {
                             if proceed {
@@ -404,7 +409,7 @@ impl ConfinedWindow {
                             }
                         });
                     }),
-                );
+                });
             }
         }
     }

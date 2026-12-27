@@ -109,13 +109,16 @@ pub fn asked_to_fetch_trusted_lists(
         )
     };
     crate::restriction::Question {
-        reasons: format!(
-            "Signatures are checked against the European Union's trusted lists in {}. Updating \
+        reasons: crate::policy::under_their_hosts(
+            references,
+            &format!(
+                "Signatures are checked against the European Union's trusted lists in {}. Updating \
              them fetches the European Commission's list of trusted lists and each Member State's \
              list from the servers that publish them, which tells those servers this reader is \
              checking signatures now; what comes back is kept only where its own signatures \
              authenticate it (ETSI TS 119 615 clauses 4.1 and 4.2).{policies}",
-            directory.display()
+                directory.display()
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server ({submitting}: \

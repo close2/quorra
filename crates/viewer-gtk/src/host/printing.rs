@@ -675,9 +675,11 @@ impl PrintingWindow for InProcess {
                 None
             }
             Some(viewer_host::printing::Held::Refuse(said)) => Some(said),
-            Some(viewer_host::printing::Held::Ask { question, declined }) => {
-                (!answered_now(&self.0, &question)).then_some(declined)
-            }
+            Some(viewer_host::printing::Held::Ask {
+                question,
+                each,
+                declined,
+            }) => (!answered_now(&self.0, &question.with_each(&each))).then_some(declined),
             // The host was busy: nothing was counted, so nothing is printed.
             None => Some(PRINT_NOT_COUNTED.to_owned()),
         }

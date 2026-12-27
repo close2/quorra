@@ -1,9 +1,9 @@
 # 10554 — The level for scripts holds against the worker too
 
-Status: accepted. Session 3402. Found while mending review 3400. Extends ADR 10442. Builds on ADRs 5382, 5398 and 5445.
+Status: accepted. Sessions 3402 and 3405. Found while mending review 3400; finding 3404-C03. Extends ADR 10442. Builds on ADRs 5382, 5398 and 5445.
 Rule: `CLAUDE.md`, *A document's restrictions are the reader's to set*. Clause of the exception: XFA 3.3 page 642.
 
-Code: `crates/viewer-confined/src/asked.rs` (`Scripts::forbid`).
+Code: `crates/viewer-confined/src/script_level.rs` (`ScriptLevel`), `asked.rs` (`forbidden`), `window_runners.rs` (`Runners::runner_for`).
 
 ## Context
 
@@ -16,12 +16,22 @@ put up a dialogue that asks for a password, in a window whose reader had said th
 **The host's side of the wire keeps the level it sent and takes out what the level forbids**, with one sentence, as it does an answer
 nobody asked for.
 
-| event | taken where |
+| event | goes through where |
 |---|---|
-| `Beep`, `Console`, `ScriptAsking` with a box to type into | scripts run: at `on` and `warn`, and at `ask` after a yes |
+| `Beep`, `Console`, `ScriptAsking` with a box to type into | scripts run: at `on` and `warn`, and at `ask` after a yes for the document the event names |
 | `AskingToRunScripts` | the level is `ask` |
 | `ScriptAsking` with buttons only | always: an XFA form's own notice about a value is one, and needs no script |
 | `ScriptQuestionWithdrawn` | always: it only takes a dialogue down |
+
+**At `ask` nothing runs before a yes, and nothing after a no.** The window starts the script runner, on the worker's request, so it is the
+window that declines: a request to run one of a document's scripts is answered as if no runner could be had.
+
+**A yes is one document's.** The answer to the question names the document, and so does every event of a script's, so an event needs the
+yes of the document it names. The yes goes when that document closes or another opens in its place.
+
+**A run needs a yes for one of the worker's documents, and not for its own.** The worker asks for a run under a number it makes up, and
+nothing on this side says which document that is. Comparing it would hold against no worker that was taken over, since such a worker
+could give the number of the document that was allowed. A worker for each document would settle it; a tab of the GTK window has one.
 
 ## What a worker that was taken over may still do
 
@@ -36,5 +46,5 @@ nobody asked for.
 
 ## What it costs
 
-- A yes stands for the worker's life, not for one document: a worker that was allowed the scripts of one file may beep over the next.
+- A worker that was taken over can spend one document's yes on another's script, and can keep quiet about opening another document.
 - A password typed for one file is in the worker's hands. It has no network; what could carry it out is a link or a form, at their levels.

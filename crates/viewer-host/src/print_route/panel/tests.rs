@@ -272,6 +272,7 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
                 route,
                 Held::Ask {
                     question,
+                    each: String::new(),
                     declined: "nothing was printed".to_owned(),
                 },
                 [LETTER],

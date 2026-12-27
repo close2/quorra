@@ -2419,7 +2419,7 @@ impl App {
         self.cards.put_up();
         self.question.ask_script(
             &script_asks::title(&name, &question),
-            script_asks::text(&question),
+            &script_asks::text(&question),
             label,
             &script_asks::keys_line(&question),
             entry,

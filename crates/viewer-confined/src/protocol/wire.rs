@@ -309,6 +309,13 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// What the marks read so far were counted as, for a test that holds it to what they are charged
+    /// where they are made.
+    #[cfg(test)]
+    pub(in crate::protocol) const fn drawn(&self) -> usize {
+        self.taken.drawn
+    }
+
     /// How many bytes are still unread.
     ///
     /// The denominator of every "is this count a length or a claim?" question, which is why it

@@ -240,8 +240,18 @@ fn a_second_question_waits_for_the_answer_to_the_first() {
     }
     says(TOO_MANY);
     let mut answered = 0_usize;
-    while let Some(dialog) = links_asked_about().first() {
-        assert_eq!(links_asked_about().len(), 1);
+    loop {
+        // After a few in a row the window asks whether the document may go on.
+        if let Some(may_it) = titled(viewer_host::question_queue::IN_A_ROW_TITLE) {
+            assert!(links_asked_about().is_empty());
+            button(&may_it, viewer_host::restriction::GO_AHEAD).emit_clicked();
+            idle();
+        }
+        let asked = links_asked_about();
+        let Some(dialog) = asked.first() else {
+            break;
+        };
+        assert_eq!(asked.len(), 1);
         dialog.close();
         answered = answered.saturating_add(1);
         while context.iteration(false) {}
@@ -356,33 +366,167 @@ fn a_withdrawn_dialogue_makes_way() {
     idle();
 }
 
-/// **A question too long to read is answered no and said**, since what a document chose is shown
-/// whole or not at all.
+/// The label of `within` that holds `words`, wherever it stands.
+fn says_somewhere(within: &impl IsA<gtk4::Widget>, words: &str) -> bool {
+    if let Some(label) = within.dynamic_cast_ref::<gtk4::Label>()
+        && label.text().contains(words)
+    {
+        return true;
+    }
+    let mut child = within.first_child();
+    while let Some(widget) = child {
+        if says_somewhere(&widget, words) {
+            return true;
+        }
+        child = widget.next_sibling();
+    }
+    false
+}
+
+/// **A question of any length is put** (finding 3404-C01): its middle is left out, and it says so. An
+/// address names its host first, which no length hides (finding 3404-C05).
 #[gtk4::test]
-fn a_question_too_long_to_read_is_not_put() {
+fn a_question_too_long_to_read_is_put_and_says_what_is_left_out() {
     let window = a_window_that_asks("long-question");
     window.borrow_mut().event(Event::OpenUri {
         document: DOCUMENT,
-        uri: format!("https://example.com/{}", "a".repeat(100_000)),
+        uri: format!(
+            "https://www.bank.example:{}@evil.example/",
+            "a".repeat(100_000)
+        ),
     });
-    assert_eq!(links_asked_about().len(), 0);
-    let said = crate::confined::of_the_worker(viewer_host::question_queue::TOO_LONG.to_owned());
-    assert_eq!(window.borrow().said.as_deref(), Some(said.as_str()));
+    let asked = links_asked_about();
+    assert_eq!(asked.len(), 1);
+    assert!(says_somewhere(&asked[0], "\u{2068}evil.example\u{2069}"));
+    assert!(says_somewhere(&asked[0], "are left out here"));
+    asked[0].close();
     idle();
+}
+
+/// **A print that leaves out much is asked about** (finding 3404-C01): four hundred marks are a line in
+/// the question and four hundred in the list under it, and the yes lets the job through.
+#[gtk4::test]
+fn a_print_with_many_losses_is_asked_about() {
+    let window = a_window_that_asks("many-losses");
+    let losses = (0..400)
+        .map(|at| viewer_host::printing::Loss {
+            page: at,
+            sentence: format!(
+                "page {}: an annotation (object {at}) was not drawn: it states no appearance this \
+                 program draws",
+                at + 1
+            ),
+        })
+        .collect();
+    window.borrow_mut().confining.print_losses = viewer_host::printing::PrintLosses::Ask;
+    window.borrow_mut().print_counted(losses);
+    let question = put_up(viewer_host::printing::PRINT_LOSSES_TITLE);
+    assert!(says_somewhere(&question, "400 times on pages 1–400"));
+    assert!(says_somewhere(&question, "(object 399)"));
+    question.close();
+    idle();
+}
+
+/// The one dialogue titled `title`, if one is on the screen.
+fn titled(title: &str) -> Option<gtk4::Window> {
+    gtk4::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+        .find(|dialog| dialog.title().as_deref() == Some(title) && dialog.is_visible())
+}
+
+/// **A document that meets each answer with its next alert is asked about** (finding 3404-C04). A script's
+/// alert passes at `off`, and is modal over every tab. After three in a row the window asks whether the
+/// document may go on, and after a no puts no more of them, whatever the person does in the document; a
+/// question that comes after such an act is put.
+#[gtk4::test]
+fn a_document_that_keeps_asking_does_not_hold_the_window() {
+    let window = a_window_that_asks("one-alert-after-another");
+    let alert_up = || window.borrow().script_dialogue.clone();
+    let mut number = 0;
+    let mut next = || {
+        number += 1;
+        window.borrow_mut().event(an_alert(number));
+    };
+    for _ in 0..3 {
+        next();
+        alert_up().expect("it is put").0.close();
+        idle();
+    }
+    next();
+    assert!(alert_up().is_none(), "the person is asked first");
+    let may_it = titled("This document keeps asking").expect("the window asks");
+    button(&may_it, viewer_host::restriction::GO_AHEAD).emit_clicked();
+    idle();
+    for _ in 0..3 {
+        alert_up().expect("it goes on").0.close();
+        idle();
+        next();
+    }
+    let may_it = titled("This document keeps asking").expect("the window asks again");
+    // One the script takes back meanwhile is not put.
+    window.borrow_mut().event(a_link());
+    button(&may_it, viewer_host::restriction::DO_NOT).emit_clicked();
+    idle();
+    assert!(alert_up().is_none() && links_asked_about().is_empty());
+    for _ in 0..5 {
+        next();
+        assert!(alert_up().is_none());
+    }
+    window.borrow_mut().event(a_link());
+    assert!(links_asked_about().is_empty(), "nobody did anything");
+
+    window
+        .borrow_mut()
+        .pressed(gtk4::gdk::Key::Home, gtk4::gdk::ModifierType::empty());
+    next();
+    assert!(alert_up().is_none(), "a script's stay stopped");
+    window.borrow_mut().event(a_link());
+    assert_eq!(links_asked_about().len(), 1, "it may be about the key");
+    links_asked_about()[0].close();
+    idle();
+}
+
+/// **Enter twice** (finding 3404-C02): the second search is begun before the first has answered, and each is
+/// heard. The first finds its word on this page, and the second has pages to read, which the window asks for.
+#[gtk4::test]
+fn a_search_begun_twice_goes_on() {
+    use viewer_core::{Find, FindDirection};
+    let window = a_window_that_asks("search-twice");
+    let start = || {
+        Command::Find(Find::Start {
+            needle: "word".to_owned(),
+            direction: FindDirection::Forward,
+        })
+    };
+    window.borrow_mut().steps.sent(&[start(), start()]);
+    for remaining in [0, 4] {
+        window.borrow_mut().event(Event::Searched {
+            document: DOCUMENT,
+            found: None,
+            remaining,
+            wrapped: false,
+        });
+    }
+    let said =
+        crate::confined::of_the_worker(viewer_host::finding::searched("word", None, 4, false));
+    assert_eq!(window.borrow().said.as_deref(), Some(said.as_str()));
+    window.borrow_mut().search_on();
+    settled(&window);
+    assert!(!window.borrow().steps.runs(), "the worker has no such plan");
 }
 
 /// **A step of a search nobody began makes the window send nothing** (review 3400's C08).
 #[gtk4::test]
 fn a_search_nobody_began_is_not_gone_on_with() {
     let window = a_window_that_asks("unasked-search");
-    // The opening may have begun one, by Annex O's `search`; this one did not, and is past it.
-    window.borrow_mut().steps.ends();
     window.borrow_mut().event(Event::Searched {
         document: DOCUMENT,
         found: None,
         remaining: 1,
         wrapped: false,
     });
+    window.borrow_mut().search_on();
     let window = window.borrow();
     assert!(window.held.is_empty());
     assert!(window.worker.as_ref().is_some_and(|worker| !worker.busy));

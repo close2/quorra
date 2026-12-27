@@ -41,15 +41,15 @@ pub fn title(document: &str, question: &ScriptQuestion) -> String {
 /// kilobytes is pages of it.
 pub const TEXT_BYTES: usize = 16 * 1024;
 
-/// The question's text: an alert's message, or a response's question.
+/// The question's text: an alert's message, or a response's question. One longer than [`TEXT_BYTES`]
+/// loses its middle, which it then says.
 #[must_use]
-/// Cut at [`TEXT_BYTES`] on a character boundary.
-pub fn text(question: &ScriptQuestion) -> &str {
+pub fn text(question: &ScriptQuestion) -> std::borrow::Cow<'_, str> {
     let text = match question {
         ScriptQuestion::Alert { message, .. } => message,
         ScriptQuestion::Response { question, .. } => question,
     };
-    &text[..text.floor_char_boundary(TEXT_BYTES)]
+    crate::question_queue::readable(text, TEXT_BYTES)
 }
 
 /// The line a window prints as it puts the question up.

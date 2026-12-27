@@ -27,7 +27,7 @@ use std::sync::Arc;
 use confined_transport::Host;
 use pdf_model::view::{ScriptResult, ScriptRunner};
 use pdf_model::xfa::{FormAnswers, FormError, Ran, Scalar, Step};
-use viewer_core::{Command, ScriptAsks, ScriptRunners, Scripting};
+use viewer_core::{Command, Event, ScriptAsks, ScriptRunners, Scripting};
 
 use crate::ConfinedError;
 use crate::protocol::form_calls::{
@@ -36,6 +36,7 @@ use crate::protocol::form_calls::{
 use crate::protocol::script_calls::{Answered, Call, decode_call, encode_answered};
 use crate::protocol::{FRAME_FORM_ANSWER, FRAME_FORM_QUESTION};
 use crate::relay::container_number;
+use crate::script_level::ScriptLevel;
 
 /// Most documents a window holds a runner for at once.
 ///
@@ -60,6 +61,8 @@ struct Held {
 pub(crate) struct WindowRunners {
     /// What makes a runner, at the levels that run scripts; `None` at `off`.
     maker: Option<Arc<dyn ScriptRunners>>,
+    /// Whether a run may be made now: at `ask` only once the person said yes (ADR 10554).
+    level: ScriptLevel,
     /// Every runner made under [`Self::maker`], made at its relay's first run.
     held: BTreeMap<u64, Held>,
     /// How many calls the worker's relays have made of this window.
@@ -71,13 +74,23 @@ impl WindowRunners {
     /// and every runner made under the level before is let go — the worker's viewer hands every
     /// open document a relay of a new number for the new level, as an in-process viewer hands it
     /// a new runner.
+    ///
+    /// Told of a command just before its answer is read, which is when its runs come.
     pub(crate) fn told(&mut self, command: &Command) {
+        self.level.told(command);
         if let Command::Scripts(scripting) = command {
             self.maker = match scripting {
                 Scripting::Off => None,
                 Scripting::Ask(maker) | Scripting::Run(maker) => Some(Arc::clone(maker)),
             };
             self.held.clear();
+        }
+    }
+
+    /// Hears what a command caused: a document that goes takes the person's yes along.
+    pub(crate) fn heard(&mut self, events: &[Event]) {
+        for event in events {
+            self.level.heard(event);
         }
     }
 
@@ -175,8 +188,12 @@ impl WindowRunners {
         })
     }
 
-    /// The runner for `number`, made by the level's maker at its first run.
+    /// The runner for `number`, made by the level's maker at its first run. Asked at every run whether the
+    /// level lets one be made: the worker's viewer asks the person too, and is not what is relied on.
     fn runner_for(&mut self, number: u64) -> Result<Held, String> {
+        if let Some(why) = self.level.forbids_a_run() {
+            return Err(why.to_owned());
+        }
         if let Some(held) = self.held.get(&number) {
             return Ok(held.clone());
         }
@@ -301,5 +318,99 @@ fn refused(why: &str) -> ScriptResult {
         change: None,
         edits: Vec::new(),
         report: vec![format!("not run: {why}")],
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::sync::Arc;
+
+    use pdf_model::view::{ScriptEvent, ScriptResult, ScriptRunner};
+    use pdf_model::xfa::{FormAnswers, FormError, Scalar, Step};
+    use viewer_core::{Command, DocumentId, ScriptRunners, Scripting};
+
+    use super::{Answered, Call, WindowRunners};
+
+    /// A maker whose runners run nothing and say they ran.
+    #[derive(Debug)]
+    pub(crate) struct Makes;
+
+    impl ScriptRunners for Makes {
+        fn runner(&self) -> Arc<dyn ScriptRunner> {
+            Arc::new(Runs)
+        }
+    }
+
+    /// [`Makes`]'s runner.
+    #[derive(Debug)]
+    struct Runs;
+
+    impl ScriptRunner for Runs {
+        fn run(&self, _: &ScriptEvent<'_>) -> ScriptResult {
+            ScriptResult {
+                rc: true,
+                value: None,
+                change: None,
+                edits: Vec::new(),
+                report: vec!["ran".to_owned()],
+            }
+        }
+    }
+
+    /// A form nobody asks.
+    struct NoForm;
+
+    impl FormAnswers for NoForm {
+        fn resolve(&mut self, _: usize, _: &[Step]) -> Result<Vec<usize>, FormError> {
+            Ok(Vec::new())
+        }
+
+        fn value(&mut self, _: usize) -> Result<Scalar, FormError> {
+            Err(FormError::Unasked(String::new()))
+        }
+
+        fn set(&mut self, _: usize, _: Scalar) -> Result<(), FormError> {
+            Ok(())
+        }
+    }
+
+    /// Whether a form's script the worker sends now is handed a runner.
+    fn runs(runners: &mut WindowRunners) -> bool {
+        let run = crate::protocol::form_calls::FormRun {
+            node: 0,
+            language: pdf_model::xfa::FormLanguage::JavaScript,
+            script: String::new(),
+            steps_left: 1,
+        };
+        match runners.answered(1, Call::FormRun(Box::new(run)), &mut NoForm) {
+            Answered::FormRan(ran) => match ran.outcome {
+                Err(why) => !why.starts_with("not run: this window"),
+                Ok(_) => true,
+            },
+            other => panic!("a run is answered as one: {other:?}"),
+        }
+    }
+
+    /// Finding 3404-C03. At `ask` a worker's run is refused before the person has said yes and after they
+    /// have said no, whatever number it names, and a runner made in between is not a way round.
+    #[test]
+    fn at_ask_nothing_runs_before_a_yes_or_after_a_no() {
+        let answer = |proceed| Command::AnswerScripts {
+            document: DocumentId(1),
+            proceed,
+        };
+        let mut runners = WindowRunners::default();
+        assert!(!runs(&mut runners), "off");
+        runners.told(&Command::Scripts(Scripting::Ask(Arc::new(Makes))));
+        assert!(
+            !runs(&mut runners) && runners.held.is_empty(),
+            "nobody said yes"
+        );
+        runners.told(&answer(true));
+        assert!(runs(&mut runners));
+        runners.told(&answer(false));
+        assert!(!runs(&mut runners), "a no");
+        runners.told(&Command::Scripts(Scripting::Run(Arc::new(Makes))));
+        assert!(runs(&mut runners), "on");
     }
 }

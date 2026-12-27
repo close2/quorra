@@ -46,6 +46,14 @@ pub trait Answering {
     fn query(&self, query: Query<'_>) -> Answer<'_> {
         self.ask(query).unwrap_or(Answer::None)
     }
+
+    /// Whether [`Self::ask`] would answer `query` now, for an asker that has to wait for the answer
+    /// before it begins something and reads it only afterwards.
+    ///
+    /// A viewer in this process says so without answering, which for a page is the work of reading it.
+    fn knows(&self, query: Query<'_>) -> bool {
+        self.ask(query).is_ok()
+    }
 }
 
 /// The viewer behind the pipe has not answered this question yet, which says nothing of what the
@@ -64,6 +72,10 @@ pub const NOT_ANSWERED_YET: &str = "the document is still being read, so nothing
 impl Answering for Viewer {
     fn ask(&self, query: Query<'_>) -> Result<Answer<'_>, NotYet> {
         Ok(Viewer::query(self, query))
+    }
+
+    fn knows(&self, _: Query<'_>) -> bool {
+        true
     }
 }
 

@@ -29,7 +29,10 @@ use viewer_core::{
     Command, DocumentId, Event, Purpose, QuestionNumber, ScriptAnswer, ScriptQuestion,
 };
 use viewer_host::asker::{ASKER_GONE, Asker, Whereabouts};
-use viewer_host::question_queue::{BEHIND, LONGEST_ASKED, MOST_WAITING, TOO_LONG, TOO_MANY};
+use viewer_host::question_queue::{
+    BEHIND, IN_A_ROW_TITLE, Kind, MOST_WAITING, NOW_STOPPED, STOPPED, TOO_MANY, Turn, in_sight,
+    may_go_on,
+};
 
 use super::ConfinedWindow;
 use super::tabs::Strip;
@@ -82,6 +85,17 @@ pub(super) enum Dialogue {
     },
 }
 
+impl Dialogue {
+    /// Which of the three it is.
+    const fn kind(&self) -> Kind {
+        match self {
+            Self::Question { .. } => Kind::Question,
+            Self::Script { .. } => Kind::Script,
+            Self::Password { .. } => Kind::Password,
+        }
+    }
+}
+
 /// The dialogue on the screen has gone: the next goes up from an idle, once what this one's answer
 /// calls for has been carried out, so that a question the answer itself raises stands before it.
 pub(super) fn the_dialogue_has_gone(strip: &Rc<Strip>) {
@@ -109,7 +123,7 @@ fn put_the_next(strip: &Rc<Strip>) {
         if matches!(next.dialogue, Dialogue::Password { .. })
             || window.files.whereabouts(next.asker) == Whereabouts::Here
         {
-            window.put_up(next.dialogue);
+            window.take_its_turn(next.dialogue);
         } else {
             window.say(&viewer_host::asker::withdrawn(1));
         }
@@ -125,14 +139,9 @@ impl ConfinedWindow {
         words: &viewer_host::Question,
         answer: Rc<dyn Fn(bool)>,
     ) {
-        if words.reasons.len().saturating_add(words.choice.len()) > LONGEST_ASKED {
-            self.say(TOO_LONG);
-            glib::idle_add_local_once(move || answer(false));
-            return;
-        }
         self.raise(Dialogue::Question {
             title: title.to_owned(),
-            words: words.clone(),
+            words: in_sight(words.clone()),
             answer,
         });
     }
@@ -142,7 +151,7 @@ impl ConfinedWindow {
         let questions = &self.strip.questions;
         let waiting = questions.waiting.borrow().len();
         if waiting >= MOST_WAITING {
-            self.never_put(dialogue);
+            self.never_put(dialogue, TOO_MANY);
         } else if waiting > 0 || questions.standing.get() {
             questions.waiting.borrow_mut().push_back(Waiting {
                 window: self.me.clone(),
@@ -151,15 +160,74 @@ impl ConfinedWindow {
             });
             self.say(BEHIND);
         } else {
-            self.put_up(dialogue);
+            self.take_its_turn(dialogue);
         }
     }
 
-    /// `dialogue` came where too many waited: answered as if the person had closed it, and said.
-    fn never_put(&mut self, dialogue: Dialogue) {
+    /// The screen is free and `dialogue` is next: put up, unless the document has put too many in a
+    /// row. Then the person is asked first whether it may go on, and `dialogue` waits at the head of the
+    /// queue, where a script's question can still be withdrawn and a tab that closes takes it along.
+    ///
+    /// The tabs share one screen and a dialogue is modal over it, so a worker that met each answer with
+    /// the next question would keep Save and Ctrl+W of every tab out of reach (ADR 10445).
+    fn take_its_turn(&mut self, dialogue: Dialogue) {
+        // A wrong password asked for again is the answer to the person, and has an end of its own.
+        if matches!(dialogue, Dialogue::Password { attempt, .. } if attempt > 1) {
+            self.put_up(dialogue);
+            return;
+        }
+        match self.in_a_row.next(dialogue.kind()) {
+            Turn::Put => self.put_up(dialogue),
+            Turn::Stopped => self.never_put(dialogue, STOPPED),
+            Turn::AskFirst => {
+                self.strip
+                    .questions
+                    .waiting
+                    .borrow_mut()
+                    .push_front(Waiting {
+                        window: self.me.clone(),
+                        asker: self.asker(),
+                        dialogue,
+                    });
+                let me = self.me.clone();
+                self.put_up(Dialogue::Question {
+                    title: IN_A_ROW_TITLE.to_owned(),
+                    words: may_go_on(self.file.name()),
+                    answer: Rc::new(move |go_on| {
+                        if let Some(this) = me.upgrade() {
+                            this.borrow_mut().may_it_go_on(go_on);
+                        }
+                    }),
+                });
+            }
+        }
+    }
+
+    /// The person said whether the document may go on asking. A no answers everything of its that waits.
+    fn may_it_go_on(&mut self, go_on: bool) {
+        self.in_a_row.answered(go_on);
+        if go_on {
+            return;
+        }
+        let (stopped, others): (VecDeque<Waiting>, VecDeque<Waiting>) = self
+            .strip
+            .questions
+            .waiting
+            .take()
+            .into_iter()
+            .partition(|held| held.window.ptr_eq(&self.me));
+        self.strip.questions.waiting.replace(others);
+        for held in stopped {
+            self.never_put(held.dialogue, STOPPED);
+        }
+        self.say(NOW_STOPPED);
+    }
+
+    /// `dialogue` is not put, and `why`: answered as if the person had closed it, and said.
+    fn never_put(&mut self, dialogue: Dialogue, why: &str) {
         match dialogue {
             Dialogue::Question { answer, .. } => {
-                self.say(TOO_MANY);
+                self.say(why);
                 glib::idle_add_local_once(move || answer(false));
             }
             Dialogue::Script {
@@ -167,10 +235,10 @@ impl ConfinedWindow {
                 question,
                 number,
             } => {
-                self.say(TOO_MANY);
+                self.say(why);
                 self.dismiss_the_script(document, &question, number);
             }
-            Dialogue::Password { .. } => self.password_declined(TOO_MANY),
+            Dialogue::Password { .. } => self.password_declined(why),
         }
     }
 

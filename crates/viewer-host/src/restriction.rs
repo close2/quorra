@@ -499,6 +499,18 @@ pub struct Question {
     pub choice: String,
 }
 
+impl Question {
+    /// The same question with every one of what it counts below it, for a window that scrolls what a
+    /// document wants and so keeps the answers in sight ([`crate::printing::Held::Ask`]'s `each`).
+    #[must_use]
+    pub fn with_each(&self, each: &str) -> Self {
+        Self {
+            reasons: format!("{}\n\n{each}", self.reasons),
+            choice: self.choice.clone(),
+        }
+    }
+}
+
 /// What a window puts in front of a person when [`viewer_core::Event::Asking`] arrives.
 ///
 /// The notes are the document's own reason and the operation's word is in them already; what this

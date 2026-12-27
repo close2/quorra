@@ -13,6 +13,17 @@ const HOSTILE: &str = "one\u{202e}two\nthree";
 /// How [`HOSTILE`] is shown.
 const SHOWN: &str = "\u{2068}one\\u{202e}two\\nthree\u{2069}";
 
+/// The questions about an address, which say on a line of their own where it goes.
+const OF_AN_ADDRESS: [&str; 7] = [
+    "asked_to_submit",
+    "asked_to_fetch",
+    "asked_to_fetch_policy",
+    "asked_to_fetch_trusted_lists",
+    "asked_to_fetch_revocation",
+    "asked_to_open",
+    "asked_to_play",
+];
+
 /// What a host of the C interface calls its own opener.
 const OPENER: &str = "the opener this window's program has";
 
@@ -121,13 +132,17 @@ fn a_question_names_the_opener_the_window_has() {
     assert_eq!(named, 5, "every such question was asked");
 }
 
-/// No question shows a raw control, and each shows the document's string escaped and isolated.
+/// No question shows a raw control, and each shows the document's string escaped and isolated. The line
+/// breaks are the question's own, between the line that names the host and the rest: as many as it has
+/// with a string that holds none.
 #[test]
 fn no_question_shows_a_documents_controls() {
     let wrong: Vec<String> = questions()
         .into_iter()
-        .filter(|(_, question)| {
-            question.reasons.contains(['\u{202e}', '\n'])
+        .filter(|(name, question)| {
+            let its_own = usize::from(OF_AN_ADDRESS.contains(name));
+            question.reasons.contains('\u{202e}')
+                || question.reasons.matches('\n').count() > its_own
                 || question.choice.contains(['\u{202e}', '\n'])
                 || !question.reasons.contains(SHOWN)
         })

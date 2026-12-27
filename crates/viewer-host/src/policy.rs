@@ -87,6 +87,7 @@ use pdf_signature::verdict::{Acceptance, SuiteConstraint};
 use pdf_signature::x509::Instant;
 use viewer_core::{Extraction, Purpose, ReferenceFiles, TrustPolicy};
 
+mod address;
 mod document_acts;
 mod errors;
 mod launched;
@@ -94,6 +95,8 @@ mod media;
 mod recipient;
 mod settings;
 mod words;
+
+pub(crate) use address::{under_its_host, under_their_hosts};
 
 pub use document_acts::{
     Entering, FULL_SCREEN, FullScreen, IMPORT_DATA, ImportedData, Importing,
@@ -907,13 +910,16 @@ fn unreachable_server(url: &str, act: &str) -> Option<String> {
 #[must_use]
 pub fn asked_to_submit(submission: &Submission) -> crate::restriction::Question {
     crate::restriction::Question {
-        reasons: format!(
-            "This document asks to send its form from this machine: {}.",
-            request_line(
-                submission,
-                &shown_in_a_question(&submission.url),
-                &shown_in_a_question(&submission.media_type)
-            )
+        reasons: under_its_host(
+            &submission.url,
+            &format!(
+                "This document asks to send its form from this machine: {}.",
+                request_line(
+                    submission,
+                    &shown_in_a_question(&submission.url),
+                    &shown_in_a_question(&submission.media_type)
+                )
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before a form is sent ({submitting}: {}). \"{}\" sends \
@@ -1023,12 +1029,15 @@ pub fn may_fetch_import(url: &str, level: Submissions) -> Sending {
 /// [`Submissions::Ask`]: the URL whole, and what fetching it would do.
 #[must_use]
 pub fn asked_to_fetch(url: &str) -> crate::restriction::Question {
-    let url = shown_in_a_question(url);
+    let shown = shown_in_a_question(url);
     crate::restriction::Question {
-        reasons: format!(
-            "This document asks for its form data from a server: GET {url}. Fetching it tells \
+        reasons: under_its_host(
+            url,
+            &format!(
+                "This document asks for its form data from a server: GET {shown}. Fetching it tells \
              that server this document was opened here, and what it answers is imported into the \
              form."
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server on a document's \
@@ -1106,13 +1115,16 @@ pub fn asked_to_fetch_policy(
     policy: &pdf_signature::policy::PublishedPolicy,
 ) -> crate::restriction::Question {
     crate::restriction::Question {
-        reasons: format!(
-            "A signature in this document was made under signature policy {}, and says a copy of \
+        reasons: under_its_host(
+            &policy.url,
+            &format!(
+                "A signature in this document was made under signature policy {}, and says a copy of \
              that policy's document is at {}. Fetching it tells that server this document is \
              being validated here; what comes back is checked against the digest the signer \
              signed and, if it is theirs, opened beside this document.",
-            shown_in_a_question(&policy.identifier),
-            shown_in_a_question(&policy.url)
+                shown_in_a_question(&policy.identifier),
+                shown_in_a_question(&policy.url)
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before anything is sent to a server on a document's \
@@ -1655,17 +1667,21 @@ fn scheme_of(uri: &str) -> Option<String> {
 /// [`crate::restriction::asked`]'s two-string shape, because a reader who has met one of this
 /// program's questions has met the other and no window may word either for itself. What differs is
 /// the subject: the restriction prompt says what the *document* asserts, and this one says what the
-/// document asked this machine to **start** — so the URI is in the first string whole and
-/// unabbreviated, because the URI is the only thing a person can judge this by, and written
-/// through [`shown_in_a_question`] so that what is asked is what would be opened. `opener` is
-/// [`may_open_uri`]'s.
+/// document asked this machine to **start** — so the host it goes to is the first line, where no
+/// length and no user information hides it (`address`), and the URI follows, because the URI is the only
+/// thing a person can judge this by, written through [`shown_in_a_question`] so that what is asked is
+/// what would be opened. A window leaves out the middle of one too long to read, and says so
+/// ([`crate::question_queue::in_sight`]). `opener` is [`may_open_uri`]'s.
 #[must_use]
 pub fn asked_to_open(uri: &str, opener: &str) -> crate::restriction::Question {
-    let uri = shown_in_a_question(uri);
+    let shown = shown_in_a_question(uri);
     crate::restriction::Question {
-        reasons: format!(
-            "A link in this document asks to open {uri}. This reader would hand that URI to \
+        reasons: under_its_host(
+            uri,
+            &format!(
+                "A link in this document asks to open {shown}. This reader would hand that URI to \
              {opener}, which starts whichever program this machine opens that scheme with."
+            ),
         ),
         choice: format!(
             "You have set this reader to ask before opening a link ({LINKS}{}). \"{}\" opens this \
@@ -2224,7 +2240,7 @@ pub fn remote(
 /// isolate keeps the string's own right-to-left letters, which no escape touches, from reordering
 /// the sentence around it (UAX #9's explicit directional isolates).
 ///
-/// Never cut: the bound is one no escaped string can reach, since an escape is at most ten bytes
+/// Not cut here: the bound is one no escaped string can reach, since an escape is at most ten bytes
 /// (`\u{10ffff}`) for a character of at least one.
 #[must_use]
 pub fn shown_in_a_question(text: &str) -> String {

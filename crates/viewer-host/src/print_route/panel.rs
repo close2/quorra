@@ -546,7 +546,9 @@ impl Panel {
                 };
                 Some(route)
             }
-            Held::Ask { question, declined } => {
+            Held::Ask {
+                question, declined, ..
+            } => {
                 self.phase = Phase::Holding {
                     route: Box::new(route),
                     question,
@@ -667,7 +669,8 @@ impl Panel {
                 CHOOSING_KEYS
             }
             Phase::Holding { question, .. } => {
-                lines.push(line(&question.reasons, LineLook::Body));
+                let reasons = question.reasons.lines();
+                lines.extend(reasons.map(|reason| line(reason, LineLook::Body)));
                 lines.push(line(&question.choice, LineLook::Quiet));
                 HOLDING_KEYS
             }
@@ -728,13 +731,19 @@ fn asked_of_the_paper(held: Held, why: &str, queue: &str) -> Held {
                 reasons: said.map_or_else(|| why.to_owned(), |said| format!("{said}; {why}")),
                 choice: choice.to_owned(),
             },
+            each: String::new(),
             declined: format!("nothing was sent to {queue}: the job was not printed"),
         },
-        Held::Ask { question, declined } => Held::Ask {
+        Held::Ask {
+            question,
+            each,
+            declined,
+        } => Held::Ask {
             question: crate::Question {
-                reasons: format!("{}; {why}", question.reasons),
+                reasons: format!("{}\n{why}", question.reasons),
                 ..question
             },
+            each,
             declined,
         },
         refused @ Held::Refuse(_) => refused,
