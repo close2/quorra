@@ -63,8 +63,7 @@ impl Viewer {
     /// revision of its file is being asked for one (ADR 10466).
     #[must_use]
     pub fn report_waits(&self) -> bool {
-        self.focused()
-            .is_some_and(|open| open.report.waits())
+        self.focused().is_some_and(|open| open.report.waits())
     }
 
     /// Makes here every report a person waits for and nothing is making, for a host that could get

@@ -1684,10 +1684,6 @@ struct Found {
 /// # Errors
 ///
 /// [`Refusal::Assembly`] where the tree is past what [`walk`] follows.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one pass over the tree: what is reached, what is written again, and what is split"
-)]
 pub(super) fn elements(
     document: &Document,
     (catalog_id, catalog): (ObjectId, &Dictionary),

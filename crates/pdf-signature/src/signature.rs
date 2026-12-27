@@ -4379,7 +4379,7 @@ const A_SIGNATURE_READ: usize = 16;
 /// not listed is compared with nothing. [`usage_rights_signatures`] is the same for `/UR3`.
 ///
 /// The revisions are those the cross-reference chain leads through and those it does not
-/// ([`unlinked`]): an update whose trailer leaves out `/Prev`, or names an older section than the last,
+/// (`unlinked`): an update whose trailer leaves out `/Prev`, or names an older section than the last,
 /// hides a revision from the chain and not from the file (ADR 10439).
 ///
 /// **What it costs is what the file says of itself** ([`states_an_earlier_revision`]): a file of one
@@ -4387,7 +4387,7 @@ const A_SIGNATURE_READ: usize = 16;
 /// whatever its length (ADR 10466). One with an update costs a walk of the chain
 /// (`Document::each_revision`) and the form of each revision, up to a bound over all of them. One that
 /// shows a revision its chain does not come to is looked through, once and up to
-/// [`MAX_LOOKED_THROUGH`] ([`EarlierSignatures::cut`]); and so is one that names a signature, whose
+/// `MAX_LOOKED_THROUGH` ([`EarlierSignatures::cut`]); and so is one that names a signature, whose
 /// every octet signed is digested for the same report. Nothing on the launch path asks.
 #[must_use]
 pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
@@ -4458,7 +4458,7 @@ pub fn earlier_signatures(document: &Document) -> EarlierSignatures {
 /// has more to read than the file as it stands.
 ///
 /// Asked before a report is made where commands are answered: it reads the form, `/Perms` and at most
-/// [`MAX_BESIDE`] times [`BESIDE_A_SECTION`] octets, next to what opening the file read (ADR 10466).
+/// `MAX_BESIDE` times `BESIDE_A_SECTION` octets, next to what opening the file read (ADR 10466).
 #[must_use]
 pub fn states_an_earlier_revision(document: &Document) -> bool {
     leads_to_an_earlier_revision(document) || passes_a_revision_by(document)
