@@ -5241,7 +5241,10 @@ fn a_font_the_file_never_embedded_is_given_a_face_the_report_names() {
     // metric route and nothing inside the program is touched.
     // The machine offers no face here: one the window drew would go in ahead of the shipped one
     // (`doc/adr/10018`).
-    no_face_of_this_machine();
+    if judged_without_machine_faces(a_font_the_file_never_embedded_is_given_a_face_the_report_names)
+    {
+        return;
+    }
     let source = a_font_stating("667", false);
     let (report, output) = convert(&source, Target::Two(Level::B), Authorisations::default());
     let decided = decision(&report, "fonts/font-programs-embedded");
@@ -15140,7 +15143,11 @@ fn a_supplied_program_keeps_every_advance_and_every_glyph_where_the_page_put_it(
 
 #[test]
 fn a_program_named_for_another_font_is_not_reached_and_the_shipped_face_answers() {
-    no_face_of_this_machine();
+    if judged_without_machine_faces(
+        a_program_named_for_another_font_is_not_reached_and_the_shipped_face_answers,
+    ) {
+        return;
+    }
     // **A supply is never a default** (`doc/questions/A55`'s rule, applied to this remedy): a
     // `--font` naming a /BaseFont this document does not state changes nothing, and the font the
     // document *does* state takes ISO 19005-2 section 6.2.11.4.1's shipped-face route exactly as
@@ -20868,13 +20875,86 @@ fn a_direct_font_stating_no_type_and_given_a_face_states_type_font_in_its_new_ob
     );
 }
 
-/// Gives the window no face of this machine's, so that a font the file does not embed reaches the
-/// routes behind the machine's face (`doc/adr/10018`) whatever is installed here.
+/// The variable naming, to a process [`judged_without_machine_faces`] started, the test it runs.
+const ALONE: &str = "QUORRA_ARCHIVE_TEST_ALONE";
+
+/// Judges `test` where the window is offered no face of this machine's, so that a font the file does
+/// not embed reaches the routes behind the machine's face (`doc/adr/10018`) whatever is installed here.
 ///
-/// It cannot be undone. The gate runs each test in a process of its own (`cargo nextest`); where
-/// `cargo test` shares one, a test that wants a face of this machine's finds none and says so.
-fn no_face_of_this_machine() {
-    pdf_font::substitute::no_machine_fonts();
+/// `pdf_font::substitute::no_machine_fonts` holds for a whole process and cannot be undone, and under
+/// `cargo test` — CI's runner — the tests of this suite share one (ADR 10650). So this starts the suite
+/// again for `test` alone, whichever runner started it, and only that process gives the faces up. The
+/// answer is `true` in the process that started it, where the verdict is in and `test` returns, and
+/// `false` in the one that judges.
+#[must_use]
+fn judged_without_machine_faces<Test: Fn() + Copy>(_: Test) -> bool {
+    // A function's type is named by its path, which begins with the crate; the harness leaves that out.
+    let path = std::any::type_name::<Test>();
+    let name = path.split_once("::").map_or(path, |(_, name)| name);
+    if std::env::var_os(ALONE).is_some_and(|alone| alone == name) {
+        pdf_font::substitute::no_machine_fonts();
+        return false;
+    }
+    let ran = std::process::Command::new(std::env::current_exe().expect("this suite's own path"))
+        .args([name, "--exact", "--include-ignored", "--nocapture"])
+        .env(ALONE, name)
+        .output()
+        .expect("the suite starts again");
+    let (said, noted) = (
+        String::from_utf8_lossy(&ran.stdout),
+        String::from_utf8_lossy(&ran.stderr),
+    );
+    // A name that matches no test is a run of none, which the harness calls a success.
+    assert!(
+        ran.status.success() && said.contains("test result: ok. 1 passed"),
+        "{name}, in a process offered no face of this machine's: {}\n{said}\n{noted}",
+        ran.status
+    );
+    eprint!("{noted}");
+    true
+}
+
+/// For a helper whose answer rests on it: the test it serves runs where no face of this machine's is
+/// offered.
+fn no_machine_face_is_offered() {
+    assert!(
+        !pdf_font::substitute::machine_fonts(),
+        "a face of this machine's would go in ahead of the one judged: begin the test with \
+         `judged_without_machine_faces`"
+    );
+}
+
+/// The suite's tests share a process under `cargo test`, and one that gives this machine's faces up for
+/// it takes them from every test scheduled after it, so [`judged_without_machine_faces`] is the one
+/// place that does (ADR 10650).
+#[test]
+fn only_a_process_of_its_own_gives_up_this_machines_faces() {
+    let tests = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut calls = Vec::new();
+    let mut pending = vec![tests.join("archive")];
+    let mut files = vec![tests.join("archive.rs")];
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).expect("the suite's modules") {
+            let path = entry.expect("an entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    for file in files {
+        let text = std::fs::read_to_string(&file).expect("a module reads");
+        for switch in [
+            concat!("no_machine", "_fonts("),
+            concat!("faces_come", "_from("),
+        ] {
+            for _ in text.matches(switch) {
+                calls.push(format!("{} calls {switch}", file.display()));
+            }
+        }
+    }
+    assert_eq!(calls.len(), 1, "{calls:#?}");
 }
 
 #[test]
