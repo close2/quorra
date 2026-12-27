@@ -1,0 +1,47 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 23 >>
+stream
+BT /F1 12 Tf (hi) Tj ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type0 /BaseFont /F /Encoding /Identity-H /DescendantFonts [8 0 R] >>
+endobj
+6 0 obj
+<< /Type /FontDescriptor /FontName /F /Flags 32 /FontBBox [0 0 1 1] /ItalicAngle 0 /Ascent 1 /Descent 0 /CapHeight 1 /StemV 1 /FontFile 7 0 R >>
+endobj
+7 0 obj
+<<  /Length1 9 /Filter /ASCIIHexDecode /Length 61 >>
+stream
+252150532D41646F6265466F6E742D312E303A2046203030312E3030300A>
+endstream
+endobj
+8 0 obj
+<< /Type /Font /Subtype /CIDFontType0 /BaseFont /F /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor 6 0 R >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000314 00000 n 
+0000000423 00000 n 
+0000000583 00000 n 
+0000000730 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+895
+%%EOF

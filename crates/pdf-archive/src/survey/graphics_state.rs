@@ -19,7 +19,7 @@ impl Walk<'_> {
         };
         state.transparency = self.transparency(&dict, state.transparency);
         self.font_set_by(&dict, name, state);
-        self.overprint(&dict, entry.as_reference(), state);
+        self.overprint(&dict, crate::named(self.document, &entry), state);
         self.soft_mask(&dict, context);
     }
 
@@ -43,7 +43,7 @@ impl Walk<'_> {
             return;
         };
         state.font = None;
-        state.font_set_by_gs = Some((font, first.as_reference(), name.to_vec()));
+        state.font_set_by_gs = Some((font, crate::named(self.document, first), name.to_vec()));
     }
 
     /// The transparency group of the soft mask a `gs` sets, walked as the content it is.
@@ -73,7 +73,9 @@ impl Walk<'_> {
         let Some(mask) = mask.as_dict() else {
             return;
         };
-        let group = mask.get("G").and_then(Object::as_reference);
+        let group = mask
+            .get("G")
+            .and_then(|value| crate::named(self.document, value));
         let Object::Stream(stream) = self.document.get_key(mask, "G") else {
             return;
         };

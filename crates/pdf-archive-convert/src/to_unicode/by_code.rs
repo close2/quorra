@@ -115,7 +115,8 @@ pub(in super::super) struct Gathered {
 ///
 /// A count that cannot be kept is lost, and the caller says so. Where another count would then answer
 /// for its code, or `lost_is_unknown`, the code is U+FFFD: a character the source does not give it is
-/// worse than none (ADR 10302).
+/// worse than none (ADR 10302). So is a code the source says nothing of that a count kept for another
+/// reaches (ADR 10391).
 pub(in super::super) fn gathered(
     producer: Option<&ToUnicode>,
     codes: &[(Code, Said)],
@@ -135,8 +136,10 @@ pub(in super::super) fn gathered(
     let counts = producer.map_or_else(Vec::new, |producer| {
         let open: Vec<Code> = codes
             .iter()
+            .filter(|(code, said)| {
+                matches!(said, Said::Counted(_)) && !mapped.contains_key(&key(*code))
+            })
             .map(|(code, _)| *code)
-            .filter(|code| !mapped.contains_key(&key(*code)))
             .collect();
         counts_for(producer, open, &mut lengths, &mut mapped)
     });
@@ -154,8 +157,15 @@ pub(in super::super) fn gathered(
     let mut lost = BTreeSet::new();
     let mut unknown = BTreeSet::new();
     for (code, said) in codes {
-        let Said::Counted(text) = said else {
-            continue;
+        let text = match said {
+            Said::Stated(_) => continue,
+            Said::Unknown => {
+                if !mapped.contains_key(&key(*code)) && counted_by(&map, *code).is_some() {
+                    unknown.insert(key(*code));
+                }
+                continue;
+            }
+            Said::Counted(text) => text,
         };
         if mapped.contains_key(&key(*code)) {
             lost.insert(key(*code));

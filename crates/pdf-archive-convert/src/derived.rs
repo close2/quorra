@@ -477,7 +477,9 @@ impl Importer<'_> {
     }
 
     /// The source's number for one derived object, queued for copying the first time it is met.
-    fn number(&mut self, at: ObjectId) -> Result<ObjectId, Because> {
+    fn number(&mut self, named: ObjectId) -> Result<ObjectId, Because> {
+        // The copy names the object that holds the value, not a link to it (ADR 10388).
+        let (at, _) = self.derived.place_of(named);
         if let Some(number) = self.numbers.get(&at) {
             return Ok(*number);
         }
@@ -622,7 +624,7 @@ impl Importer<'_> {
             // §8.11.3.3: a form its own `/OC` hides is skipped whole.
             if self
                 .derived
-                .get(at)
+                .value_of(at)
                 .as_dict()
                 .is_some_and(|form| self.hides(form))
             {

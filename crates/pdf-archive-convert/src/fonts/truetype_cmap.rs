@@ -986,17 +986,17 @@ fn restate_one(
         .insert(descriptor_id, Object::Dictionary(new_descriptor));
     found.descriptors.insert(id, descriptor_id);
     // Read from the source as stated, whose encoding is the one being removed.
-    if let Some(map) = LoadedFont::load(document, source, "")
-        .ok()
-        .and_then(|stated| {
-            super::super::to_unicode::for_a_removed_encoding(
-                (document, Some(target)),
-                source,
-                &stated,
-                all_shown,
-            )
-        })
-    {
+    let map = match LoadedFont::load(document, source, "") {
+        Ok(stated) => super::super::to_unicode::for_a_removed_encoding(
+            (document, Some(target)),
+            source,
+            &stated,
+            all_shown,
+        )
+        .ok()?,
+        Err(_) => None,
+    };
+    if let Some(map) = map {
         let map_id = spare.take(document)?;
         found.written.insert(map_id, map);
         found.to_unicode.insert(id, map_id);

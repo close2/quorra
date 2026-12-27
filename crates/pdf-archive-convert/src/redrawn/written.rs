@@ -579,8 +579,8 @@ fn name_object(name: &str) -> Object {
 }
 
 /// Whether the font `written` in `after` splits, spaces, measures, draws and reads every string `used`
-/// shows as `source` does in the file, the codes it lost the character of excepted: those read as
-/// none.
+/// shows as `source` does in the file. The codes it lost the character of read as none, and so does a
+/// code the file says nothing of: left out of the map, or U+FFFD where a count would reach it.
 pub(super) fn stands(
     (document, target): (&Document, Target),
     source: &LoadedFont,
@@ -609,11 +609,12 @@ pub(super) fn stands(
     let reads_alike = |was: Code, is: Code| {
         let read_back = read_back.contains(&code_key(was));
         let is = now.says(is, read_back);
-        if written.lost.contains(&code_key(was)) {
+        let was_said = before.says(was, read_back);
+        if written.lost.contains(&code_key(was)) || was_said == Said::Unknown {
             matches!(&is, Said::Unknown) || is.stated() == Some(UNKNOWN)
         } else {
             // Both ways: a character the source does not state is not in the archive either.
-            before.says(was, read_back) == is
+            was_said == is
         }
     };
     let mut held: BTreeSet<(u8, u32)> = BTreeSet::new();

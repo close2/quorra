@@ -74,11 +74,15 @@ fn restricted() -> Vec<u8> {
 /// [`restricted`], its one `cmap` segment restated from U+0041 and U+0042 to U+03B2, which reaches
 /// glyph 1: a face that draws what no shipped face does and may not be embedded.
 fn restricted_greek() -> Vec<u8> {
+    greek(restricted())
+}
+
+/// `face`, one of the `glyf` fixture's, with that segment restated.
+fn greek(mut face: Vec<u8>) -> Vec<u8> {
     // The format 4 subtable's `endCode`, `reservedPad`, `startCode` and `idDelta` (OpenType `cmap`).
     let stated: [u8; 12] = [
         0x00, 0x42, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x41, 0xFF, 0xFF, 0xFF, 0xC0,
     ];
-    let mut face = restricted();
     let found: Vec<usize> = face
         .windows(stated.len())
         .enumerate()
@@ -894,4 +898,67 @@ fn a_machines_face_whose_cmap_cannot_be_written_leaves_its_place_to_the_shipped_
 
     let (report, output) = convert(&source, TWO_B, Authorisations::default());
     assert!(output.is_none(), "{report:?}");
+}
+
+/// A simple font whose one declared code names Greek small beta, which neither the port's sans-serif
+/// face nor the shipped one draws: the window draws nothing of it, and the face the operator named
+/// holds the glyph. ISO 19005-2 section 6.2.11.4.1 asks a program of every font a page shows text
+/// with, and says nothing of what the converting machine offers.
+#[test]
+fn a_font_no_face_of_the_machine_draws_takes_the_face_the_operator_named() {
+    faces_from_the_fixtures();
+    for descriptor in ["/FontDescriptor 7 0 R ", ""] {
+        let source = a_page_showing(
+            "A",
+            &format!(
+                "/Type /Font /Subtype /TrueType /BaseFont /AuditSans /FirstChar 65 /LastChar 65 \
+                 /Widths [500] {descriptor}/Encoding << /Type /Encoding /BaseEncoding \
+                 /WinAnsiEncoding /Differences [65 /beta] >>"
+            ),
+            ("AuditSans", 32),
+        );
+        let mut plan = a_plan(TWO_B, Authorisations::default());
+        plan.supplied_fonts
+            .insert("AuditSans".to_owned(), Arc::from(greek(GLYF.to_vec())));
+        let (report, output) = convert_with(&source, &plan);
+        let output = written(&report, output);
+        let font = substituted(&report);
+        assert_eq!(
+            (font.authority, font.losses),
+            (FaceAuthority::Operator, Losses::default()),
+            "{descriptor}"
+        );
+        let after = Document::open(output).expect("it opens");
+        let loaded = pdf_font::LoadedFont::load(&after, &the_font(&after), "F1").expect("it loads");
+        assert!(!loaded.is_substituted(), "{descriptor}");
+        assert_eq!(
+            loaded.glyph_index(pdf_font::Code::single_byte(65)),
+            Some(1),
+            "{descriptor}: the operator's glyph for U+03B2"
+        );
+    }
+}
+
+/// A content stream naming a standard font no resource dictionary defines (ISO 32000-2 §9.6.2.2, §7.8.3)
+/// is given the definition by this conversion, and its program by the search every other font has: the
+/// face the operator named first.
+#[test]
+fn a_standard_font_nothing_defines_takes_the_face_the_operator_named() {
+    faces_from_the_fixtures();
+    let source = a_page_of(
+        "/Helvetica 12 Tf (AB) Tj",
+        "/Type /Font /Subtype /TrueType /BaseFont /AuditSans",
+        ("AuditSans", 32),
+        "null",
+    );
+    let mut plan = a_plan(TWO_B, Authorisations::default());
+    plan.supplied_fonts
+        .insert("Helvetica".to_owned(), Arc::from(GLYF));
+    let (report, output) = convert_with(&source, &plan);
+    written(&report, output);
+    let font = substituted(&report);
+    assert_eq!(
+        (font.authority, font.requested.as_str(), font.losses),
+        (FaceAuthority::Operator, "Helvetica", Losses::default())
+    );
 }

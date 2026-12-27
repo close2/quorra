@@ -837,7 +837,7 @@ pub fn annotations_with_extra_appearance_states(
 fn normal_appearance_stream(document: &Document, annotation: &Dictionary) -> Option<ObjectId> {
     let appearances = document.get_key(annotation, "AP");
     let normal = appearances.as_dict()?.get("N")?;
-    let id = normal.as_reference()?;
+    let id = crate::named(document, normal)?;
     document.get(id).as_stream().map(|_| id)
 }
 
@@ -946,12 +946,12 @@ fn for_each_field(document: &Document, mut visit: impl FnMut(&Where, &Dictionary
         let Some(dictionary) = resolved.as_dict() else {
             continue;
         };
-        if let Some(id) = entry.as_reference()
+        if let Some(id) = crate::named(document, &entry)
             && !seen.insert(id)
         {
             continue;
         }
-        let place = entry.as_reference().map_or_else(Where::file, Where::object);
+        let place = crate::named(document, &entry).map_or_else(Where::file, Where::object);
         visit(&place, dictionary);
         if let Some(kids) = array_once(document, dictionary.get("Kids"), &mut seen) {
             waiting.extend(kids.iter().rev().cloned());
@@ -973,7 +973,7 @@ fn array_once(
     let Object::Array(items) = document.resolve(entry) else {
         return None;
     };
-    if let Some(id) = entry.as_reference()
+    if let Some(id) = crate::named(document, entry)
         && !seen.insert(id)
     {
         return None;
@@ -1022,7 +1022,9 @@ fn inherited(document: &Document, dictionary: &Dictionary, key: &str) -> Option<
             return Some(value);
         }
         // A chain back to a field already climbed states the entry nowhere.
-        if let Some(id) = node.get("Parent").and_then(Object::as_reference)
+        if let Some(id) = node
+            .get("Parent")
+            .and_then(|value| crate::named(document, value))
             && !climbed.insert(id)
         {
             return None;
@@ -1035,7 +1037,7 @@ fn inherited(document: &Document, dictionary: &Dictionary, key: &str) -> Option<
         bound: &crate::repairs::FIELD_PARENT_CHAIN,
         at: dictionary
             .get("Parent")
-            .and_then(Object::as_reference)
+            .and_then(|value| crate::named(document, value))
             .map_or(pdf_syntax::Site::WholeFile, pdf_syntax::Site::Object),
         spent: limit.saturating_add(1),
         limit,
@@ -1056,8 +1058,7 @@ fn for_each_document_additional_actions(
             &document.get_key(&catalog, "AA"),
         );
     }
-    // One walk of the tree rather than one lookup per page (ADR 1953).
-    for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+    for (index, page) in crate::every_page(document).enumerate() {
         let Some(page) = page else {
             continue;
         };
@@ -1204,12 +1205,12 @@ fn follow_actions(
         let Some(dictionary) = resolved.as_dict() else {
             continue;
         };
-        if let Some(id) = entry.as_reference()
+        if let Some(id) = crate::named(document, &entry)
             && !seen.insert(id)
         {
             continue;
         }
-        let here = match entry.as_reference() {
+        let here = match crate::named(document, &entry) {
             Some(id) => Where {
                 object: Some(id),
                 page: place.page,
@@ -1344,7 +1345,9 @@ fn three_dimensional_stream_format(exam: &Examination<'_>, findings: &mut Findin
         let Some(stream) = artwork.as_stream() else {
             return;
         };
-        if let Some(id) = names_it.get("3DD").and_then(Object::as_reference)
+        if let Some(id) = names_it
+            .get("3DD")
+            .and_then(|value| crate::named(document, value))
             && !judged.insert(id)
         {
             return;
@@ -1960,7 +1963,9 @@ fn signatures_use_signature_fields(exam: &Examination<'_>, findings: &mut Findin
     let mut held: BTreeSet<ObjectId> = BTreeSet::new();
     for_each_field(document, |_, field| {
         if inherited(document, field, "FT").as_deref() == Some("Sig")
-            && let Some(id) = field.get("V").and_then(Object::as_reference)
+            && let Some(id) = field
+                .get("V")
+                .and_then(|value| crate::named(document, value))
         {
             held.insert(id);
         }
@@ -1976,7 +1981,7 @@ fn signatures_use_signature_fields(exam: &Examination<'_>, findings: &mut Findin
             if document.resolve(entry).as_dict().is_none() {
                 continue;
             }
-            match entry.as_reference() {
+            match crate::named(document, entry) {
                 Some(id) => {
                     named_by_permissions.insert(id);
                     if !held.contains(&id) {
@@ -2096,7 +2101,9 @@ fn timestamped_file_follows_the_base_standard(exam: &Examination<'_>, findings: 
         if inherited(document, field, "FT").as_deref() != Some("Sig") {
             return;
         }
-        let id = field.get("V").and_then(Object::as_reference);
+        let id = field
+            .get("V")
+            .and_then(|value| crate::named(document, value));
         if let Some(id) = id {
             held.insert(id);
         }
@@ -2983,15 +2990,13 @@ pub fn action_sites(document: &Document, target: Target) -> Vec<ActionSite> {
             at: document
                 .trailer()
                 .get("Root")
-                .and_then(Object::as_reference),
+                .and_then(|value| crate::named(document, value)),
             holder: ActionHolder::Catalog,
             page: None,
             dict: document.catalog().unwrap_or_default(),
         });
     }
-    let pages = Pages::new(document);
-    // One walk of the tree rather than one lookup per page (ADR 1953).
-    for (index, page) in pages.every().into_iter().enumerate() {
+    for (index, page) in crate::every_page(document).enumerate() {
         let Some(page) = page else {
             continue;
         };
@@ -3033,7 +3038,7 @@ pub fn action_sites(document: &Document, target: Target) -> Vec<ActionSite> {
             dict: dictionary.clone(),
         });
     });
-    let outline = Outline::read(document, &pages);
+    let outline = Outline::read(document, &Pages::new(document));
     push_outline_sites(document, &outline.items, &mut out);
     out
 }

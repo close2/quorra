@@ -116,8 +116,9 @@ pub fn embedded_under(
     ["FontFile", "FontFile2", "FontFile3"]
         .into_iter()
         .find_map(|key| {
-            let at = descriptor.get(key).and_then(Object::as_reference)?;
-            matches!(document.get(at), Object::Stream(_)).then_some((key, at))
+            let named = descriptor.get(key).and_then(Object::as_reference)?;
+            let (at, program) = document.place_of(named);
+            matches!(program, Object::Stream(_)).then_some((key, at))
         })
 }
 

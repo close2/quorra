@@ -34,13 +34,21 @@
 //! An annotation's flags written as a real, `/F 2.0`, are written as the integer they spell in the
 //! same pass, wherever the annotation stands ([`flags_spelled_as_a_real`]).
 //!
+//! # References through a link
+//!
+//! The same section lets an object consist of a reference alone. A reference to such a link is
+//! written to name the object that holds the value in the same pass ([`links`], ADR 10388), whatever
+//! the source fails: no rewrite then meets a link.
+//!
 //! # Bounds
 //!
 //! Each object of the file is read once by its number and only the values written *inside* it are
 //! walked, never a reference. A direct value has exactly one parent and is a tree, so no cycle is
 //! entered and nothing shared is numbered twice. The walk stops at [`MAX_NESTING`] levels and at
-//! [`MAX_NUMBERED`] dictionaries; past either the document is converted as it is, and what then needs
-//! a number is refused by name as before.
+//! [`MAX_NUMBERED`] dictionaries; past either no dictionary is numbered, and what then needs a number
+//! is refused by name.
+
+mod links;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +60,8 @@ use pdf_syntax::serialize::{
     Assembly, Edits, Form, ObjectStreams, Options, Streams, copy_closure_with, place_edits,
 };
 
+use self::links::Links;
+use super::Refusal;
 use super::prepare::wanted_by;
 use super::rewrite::Rewrite;
 
@@ -101,7 +111,8 @@ const PROPERTY_LISTS: &str = "logical-structure/element-and-property-list-langua
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Role {
     /// The dictionary itself, or each one of the array in its place: an annotation, a field, a
-    /// page, an outline item, an action of a chain, a halftone, a file specification.
+    /// page, an outline item, an action of a chain, a halftone, a file specification, an optional
+    /// content configuration.
     Any,
     /// Each dictionary of an array and never a dictionary in its place: a name tree's values
     /// (§7.9.6), where the same key of the catalog holds the trees.
@@ -130,6 +141,8 @@ enum Family {
     Files,
     /// Property lists.
     PropertyLists,
+    /// Optional content configurations.
+    Configurations,
     /// The resources of a page tree node.
     NodeResources,
 }
@@ -142,7 +155,11 @@ enum Family {
 /// failing for its metadata alone is not written again for a graphics state in its resources,
 /// where most producers write one.
 #[derive(Debug, Clone)]
-struct Asked(BTreeSet<Family>);
+struct Asked {
+    /// Whether anything is numbered at all: not where every requirement is met.
+    numbers: bool,
+    families: BTreeSet<Family>,
+}
 
 impl Asked {
     fn of(input: &Report) -> Self {
@@ -161,6 +178,9 @@ impl Asked {
             if id.starts_with("embedded-files/") {
                 asked.insert(Family::Files);
             }
+            if id.starts_with("optional-content/") {
+                asked.insert(Family::Configurations);
+            }
             if id == PROPERTY_LISTS {
                 asked.insert(Family::PropertyLists);
             }
@@ -175,11 +195,32 @@ impl Asked {
         {
             asked.insert(Family::NodeResources);
         }
-        Self(asked)
+        Self {
+            numbers: input.failures().next().is_some(),
+            families: asked,
+        }
+    }
+
+    /// Nothing numbered, references through a link alone written again.
+    const fn nothing() -> Self {
+        Self {
+            numbers: false,
+            families: BTreeSet::new(),
+        }
+    }
+
+    /// [`flags_spelled_as_a_real`], where anything is written for a repair to find.
+    fn flags(&self, key: &[u8], value: &Object) -> Option<i64> {
+        self.numbers
+            .then(|| flags_spelled_as_a_real(key, value))
+            .flatten()
     }
 
     /// The role `key` gives the value under it in `holder`, where a repair may need its number.
     fn role(&self, holder: &Dictionary, key: &[u8]) -> Option<Role> {
+        if !self.numbers {
+            return None;
+        }
         let (family, role) = match key {
             b"Annots" | b"Fields" | b"Kids" | b"First" | b"Next" => return Some(Role::Any),
             b"StructTreeRoot" => (Family::Structure, Role::Any),
@@ -190,6 +231,10 @@ impl Asked {
             b"HT" => (Family::GraphicsStates, Role::Any),
             b"AF" | b"FS" => (Family::Files, Role::Any),
             b"Names" => (Family::Files, Role::Items),
+            // The default configuration and the array of the others (§8.11.4.2, Table 98).
+            b"D" | b"Configs" if holder.get("OCGs").is_some() => {
+                (Family::Configurations, Role::Any)
+            }
             b"Properties" => (Family::PropertyLists, Role::Named),
             b"Resources" if holder.get("Kids").is_some() => {
                 (Family::NodeResources, Role::NodeResources)
@@ -201,13 +246,18 @@ impl Asked {
             }
             _ => return None,
         };
-        self.0.contains(&family).then_some(role)
+        self.families.contains(&family).then_some(role)
     }
 }
 
-/// The document with each such dictionary an object of its own, and what `target`'s check finds in
-/// it; `None` where the source holds none, meets every requirement, or cannot be written with them
-/// numbered.
+/// The document with each such dictionary an object of its own and no reference through a link, and
+/// what `target`'s check finds in it; `None` where the source holds neither or cannot be written with
+/// the dictionaries numbered.
+///
+/// # Errors
+///
+/// [`Refusal::Assembly`] where the source holds a link and cannot be written without: a conversion
+/// over it would pass over what the link leads to and say nothing of it.
 ///
 /// The new objects are appended to the source, so every object the source numbers keeps its number
 /// and its bytes: as an incremental update (§7.5.6), encrypted as the source is, and where the
@@ -229,14 +279,54 @@ pub(super) fn numbered(
     document: &Document,
     input: &Report,
     target: Target,
-) -> Option<(Document, Report)> {
-    input.failures().next()?;
-    let edits = Numbering::of(document, Asked::of(input))?;
-    let read = written(document, &edits, target)?;
+) -> Result<Option<(Document, Report)>, Refusal> {
+    let links = Links::of(document);
+    let read = match Numbering::of(document, Asked::of(input), &links)
+        .and_then(|edits| written(document, &edits, target))
+    {
+        Some(read) => Some(read),
+        None => without(&links, document, target)?,
+    };
+    let Some(read) = read else {
+        return Ok(None);
+    };
     let report = pdf_archive::check(&read, target);
     let decrypted = document.is_encrypted() && !read.is_encrypted();
     let judged = with_the_sources_findings(input, report, decrypted);
-    Some((read, judged))
+    Ok(Some((read, judged)))
+}
+
+/// The document with no reference through a link and nothing numbered; `None` where it holds none.
+///
+/// # Errors
+///
+/// As [`numbered`]'s.
+pub(super) fn straightened(
+    document: &Document,
+    target: Target,
+) -> Result<Option<Document>, Refusal> {
+    without(&Links::of(document), document, target)
+}
+
+fn without(
+    links: &Links,
+    document: &Document,
+    target: Target,
+) -> Result<Option<Document>, Refusal> {
+    if links.is_empty() {
+        return Ok(None);
+    }
+    Numbering::of(document, Asked::nothing(), links)
+        .and_then(|edits| written(document, &edits, target))
+        .map(Some)
+        .ok_or_else(|| {
+            Refusal::Assembly(
+                "an object of this file consists only of a reference to another (ISO 32000-2 \
+                 \u{a7}7.3.10), and the file cannot be written with each reference naming the \
+                 object that holds the value"
+                    .to_owned(),
+            )
+        })
 }
 
 /// The source with `edits`, opened.
@@ -261,7 +351,9 @@ fn written(document: &Document, edits: &Edits, target: Target) -> Option<Documen
 ///
 /// The places a source's judgement names are named still: every object keeps its number, and what
 /// such a requirement is about, the bytes a value or the file was written in, is what the numbering
-/// wrote again. One that fails in both is judged as read, by the numbers a repair needs. The
+/// wrote again. One that fails in both is judged as read, by the numbers a repair needs; one the
+/// source fails in its trailer alone keeps the source's count, since the update states the trailer
+/// again. The
 /// encryption's own is raised from the source by [`super::raised_judgements`] where the copy is in
 /// the clear.
 fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool) -> Report {
@@ -273,7 +365,10 @@ fn with_the_sources_findings(source: &Report, mut read: Report, decrypted: bool)
             .judgements
             .iter_mut()
             .find(|judgement| judgement.id == failed.id)
-            .filter(|judgement| !matches!(judgement.outcome, Outcome::Failed { .. }))
+            .filter(|judgement| {
+                !matches!(judgement.outcome, Outcome::Failed { .. })
+                    || super::decision::only_the_trailer_is_past_a_limit(failed)
+            })
         {
             *judgement = failed.clone();
         }
@@ -335,8 +430,9 @@ fn written_whole(document: &Document, edits: &Edits, target: Target) -> Option<V
 }
 
 /// The walk: the objects given a number, and the next number to give.
-struct Numbering {
+struct Numbering<'a> {
     asked: Asked,
+    links: &'a Links,
     next: u32,
     placed: BTreeMap<ObjectId, Object>,
     /// The number each resource written so far was given, by its bytes.
@@ -345,11 +441,12 @@ struct Numbering {
     spent: bool,
 }
 
-impl Numbering {
-    /// Every object that changes, and every one that is new; `None` where nothing is numbered.
-    fn of(document: &Document, asked: Asked) -> Option<Edits> {
+impl<'a> Numbering<'a> {
+    /// Every object that changes, and every one that is new; `None` where nothing changes.
+    fn of(document: &Document, asked: Asked, links: &'a Links) -> Option<Edits> {
         let mut walk = Self {
             asked,
+            links,
             next: document.next_object_number_searched(),
             placed: BTreeMap::new(),
             resources: BTreeMap::new(),
@@ -360,16 +457,31 @@ impl Numbering {
         // names it, so those are settled once every entry has been read.
         let mut roles: BTreeMap<ObjectId, Role> = BTreeMap::new();
         let mut holding: BTreeSet<ObjectId> = BTreeSet::new();
-        for number in document.xref().object_numbers() {
-            let id = document.defined_id(number);
+        // The trailer, and the file's own structure, are not written again.
+        let mut left_naming: BTreeSet<ObjectId> = BTreeSet::new();
+        links::named_by(
+            &Object::Dictionary(document.trailer().clone()),
+            &mut left_naming,
+        );
+        // The dictionary that says how the file is decrypted is read before any object is.
+        let encryption = document
+            .trailer()
+            .get("Encrypt")
+            .and_then(Object::as_reference)
+            .map(|named| links.end(named));
+        for id in links.values().filter(|id| Some(*id) != encryption) {
             let object = document.get(id);
             if object
                 .as_stream()
                 .is_some_and(|stream| stream.decryption_failed || holds_objects(&stream.dict))
             {
+                links::named_by(&object, &mut left_naming);
                 continue;
             }
-            if walk.asked.finds_one(&object, 0, &mut roles) {
+            if walk.asked.finds_one(&object, links, 0, &mut roles)
+                || links.named_in(&object)
+                || links.moved(id).is_some()
+            {
                 holding.insert(id);
             }
         }
@@ -378,7 +490,12 @@ impl Numbering {
                 holding.insert(*id);
             }
         }
-        let mut edits = Edits::new();
+        // A link nothing names any longer holds nothing, so no walk of the file's objects meets one.
+        let mut edits: Edits = links
+            .of_the_file()
+            .filter(|link| !left_naming.contains(link))
+            .map(|link| (link, Object::Null))
+            .collect();
         for id in &holding {
             let object = document.get(*id);
             let restated = match roles.get(id) {
@@ -389,7 +506,12 @@ impl Numbering {
             if walk.spent {
                 return None;
             }
-            edits.insert(*id, restated);
+            if let Some(link) = links.moved(*id) {
+                edits.insert(link, restated);
+                edits.insert(*id, Object::Null);
+            } else {
+                edits.insert(*id, restated);
+            }
         }
         if edits.is_empty() {
             return None;
@@ -419,6 +541,7 @@ impl Numbering {
                     .collect::<Vec<_>>()
                     .into(),
             ),
+            Object::Reference(id) => Object::Reference(self.links.end(*id)),
             other => other.clone(),
         }
     }
@@ -428,7 +551,9 @@ impl Numbering {
         for (key, value) in dict.iter() {
             let restated = match self.asked.role(dict, key.as_bytes()) {
                 Some(role) => self.entry(value, role, depth),
-                None => flags_spelled_as_a_real(key.as_bytes(), value)
+                None => self
+                    .asked
+                    .flags(key.as_bytes(), value)
                     .map_or_else(|| self.within(value, depth), Object::Integer),
             };
             out.insert(key.clone(), restated);
@@ -489,7 +614,9 @@ impl Numbering {
     /// state, so those are never joined.
     fn resource(&mut self, dict: &Dictionary, depth: usize) -> Object {
         let mut bytes = Vec::new();
-        if pdf_syntax::write::object(&Object::Dictionary(dict.clone()), &mut bytes).is_err() {
+        // Two fonts that name one descriptor by two links to it are one value.
+        let value = self.links.followed_in(&Object::Dictionary(dict.clone()));
+        if pdf_syntax::write::object(&value, &mut bytes).is_err() {
             return self.number(dict, depth);
         }
         if let Some(id) = self.resources.get(&bytes) {
@@ -525,6 +652,7 @@ impl Asked {
     fn finds_one(
         &self,
         value: &Object,
+        links: &Links,
         depth: usize,
         roles: &mut BTreeMap<ObjectId, Role>,
     ) -> bool {
@@ -535,7 +663,7 @@ impl Asked {
         let mut found = false;
         if let Object::Array(items) = value {
             for item in items.iter() {
-                found |= self.finds_one(item, deeper, roles);
+                found |= self.finds_one(item, links, deeper, roles);
             }
             return found;
         }
@@ -548,11 +676,11 @@ impl Asked {
             match entry {
                 Object::Reference(id) => {
                     if let Some(role) = self.role(dict, key.as_bytes()) {
-                        roles.entry(*id).or_insert(role);
+                        roles.entry(links.end(*id)).or_insert(role);
                     }
                 }
                 Object::Dictionary(_) | Object::Array(_) => {
-                    found |= self.finds_one(entry, deeper, roles)
+                    found |= self.finds_one(entry, links, deeper, roles)
                         || self.role(dict, key.as_bytes()).is_some_and(|role| {
                             matches!(
                                 (entry, role),
@@ -561,7 +689,7 @@ impl Asked {
                                 || directly_held(entry, role)
                         });
                 }
-                _ => found |= flags_spelled_as_a_real(key.as_bytes(), entry).is_some(),
+                _ => found |= self.flags(key.as_bytes(), entry).is_some(),
             }
         }
         found
@@ -615,14 +743,17 @@ mod tests {
 
     /// Every family asked for.
     fn all() -> Asked {
-        Asked(BTreeSet::from([
-            Family::Structure,
-            Family::Fonts,
-            Family::GraphicsStates,
-            Family::Files,
-            Family::PropertyLists,
-            Family::NodeResources,
-        ]))
+        Asked {
+            numbers: true,
+            families: BTreeSet::from([
+                Family::Structure,
+                Family::Fonts,
+                Family::GraphicsStates,
+                Family::Files,
+                Family::PropertyLists,
+                Family::NodeResources,
+            ]),
+        }
     }
 
     /// A file of `objects`, numbered from 1, the first the catalog.
@@ -661,7 +792,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Link /A << /S /URI /URI (a) \
              /Next << /S /Launch >> >> >>] >>",
         ]);
-        let edits = Numbering::of(&source, all()).expect("two are numbered");
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("two are numbered");
         let numbers: Vec<u32> = edits.keys().map(|id| id.number).collect();
         assert_eq!(numbers, [3, 4, 5]);
         assert_eq!(
@@ -697,7 +828,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Annots 5 0 R >>",
             "[<< /Subtype /Widget /Kids 5 0 R >> 5 0 R]",
         ]);
-        let edits = Numbering::of(&source, all()).expect("one is numbered");
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("one is numbered");
         let numbers: Vec<u32> = edits.keys().map(|id| id.number).collect();
         assert_eq!(numbers, [5, 6]);
     }
@@ -714,7 +845,7 @@ mod tests {
             "<< /S /P /K [<< /Type /MCR /MCID 1 >> 2] >>",
             "null",
         ]);
-        assert!(Numbering::of(&source, all()).is_none());
+        assert!(Numbering::of(&source, all(), &Links::of(&source)).is_none());
     }
 
     /// The whole copy, for a source an update cannot follow: the same dictionaries, each an object.
@@ -725,7 +856,7 @@ mod tests {
             TREE,
             "<< /Type /Page /Parent 2 0 R /Annots [<< /Subtype /Movie >>] >>",
         ]);
-        let edits = Numbering::of(&source, all()).expect("one is numbered");
+        let edits = Numbering::of(&source, all(), &Links::of(&source)).expect("one is numbered");
         let bytes = written_whole(&source, &edits, Target::Two(pdf_archive::Level::B))
             .expect("it is written");
         let read = Document::open(bytes).expect("it opens");

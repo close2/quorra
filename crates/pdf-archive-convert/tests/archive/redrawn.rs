@@ -1093,6 +1093,42 @@ fn a_row_answered_stop_keeps_its_refusal() {
     assert!(output.is_none());
 }
 
+/// The range defines codes 0x20 to 0xDE (ISO 32000-2 §9.10.3), and nothing in the file says what 0xE8
+/// is: this reader shows it by a name it assumes. The font drawn again reads as unknown there. The count
+/// of its map is no word of the file about that code, and no reason to leave the font as it was, nor
+/// where the count is kept past it for 0xEC, which no name answers for.
+#[test]
+fn a_count_that_reaches_a_code_the_file_says_nothing_of_leaves_the_font_to_be_redrawn() {
+    let target = Target::Four(Flavour::Plain);
+    let subset = Subset {
+        flags: 32,
+        encoding: "",
+        carries_map: true,
+        mapped: "1 beginbfrange\n<20> <FF> <0041>\nendbfrange\n",
+    };
+    for (codes, read) in [
+        (&[0xE8_u32][..], &[None][..]),
+        (&[0xE8, 0xEC], &[Some('\u{FFFD}'), Some('\u{10D}')]),
+    ] {
+        let shown: Vec<u8> = codes.iter().map(|code| code.to_be_bytes()[3]).collect();
+        let source = replacing(
+            &a_nameless_subset_showing(target, &subset, &shown),
+            &[0x5F, 0x0F, 0x3C, 0xF5],
+            &[0; 4],
+        );
+        let (report, output) = convert(&source, target, redrawing());
+        let output = output.unwrap_or_else(|| panic!("{}", report.conversion.render()));
+        assert_eq!(report.conversion.redrawn.fonts.len(), 1);
+        let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+        let map = pdf_font::to_unicode(&held, &font_resource(&held));
+        let archive: Vec<Option<char>> = codes
+            .iter()
+            .map(|code| map.char_for(*code).or_else(|| map.carried_char(*code)))
+            .collect();
+        assert_eq!(archive, read);
+    }
+}
+
 /// What the simple `TrueType` fixture's descriptor and dictionary state, and what its program is.
 pub(super) struct Subset<'a> {
     /// The descriptor's `/Flags`.

@@ -15884,7 +15884,8 @@ fn a_composite_font_whose_producer_wrote_its_own_cid_to_gid_map_is_refused_by_na
     // program". So this file's map is a table no reader has used, written for a program that was
     // never here — and embedding one would turn it on over glyphs it was not written for.
     let source = a_composite_font_stating("Identity-H", "/CIDToGIDMap 9 0 R");
-    let plan = a_supplied_font(Target::Two(Level::B), "LiberationSans", LIBERATION_SANS);
+    // At level A, which admits no page kept as a picture.
+    let plan = a_supplied_font(Target::Two(Level::A), "LiberationSans", LIBERATION_SANS);
     let (report, output) = convert_with_plan(&source, &plan);
     assert!(output.is_none(), "no file is written");
     let Decision::Refused(because) = decision(&report, "fonts/font-programs-embedded") else {
@@ -15895,6 +15896,15 @@ fn a_composite_font_whose_producer_wrote_its_own_cid_to_gid_map_is_refused_by_na
         "the refusal names the entry it will not honour: {}",
         because.sentence()
     );
+    // At level B the page, whose codes name no character, waits for the loss of its picture.
+    let plan = a_supplied_font(Target::Two(Level::B), "LiberationSans", LIBERATION_SANS);
+    let (report, output) = convert_with_plan(&source, &plan);
+    assert!(output.is_none(), "no file is written");
+    let Decision::Unauthorised { losses, .. } = decision(&report, "fonts/font-programs-embedded")
+    else {
+        panic!("the photograph waits for its authorisation");
+    };
+    assert!(losses.iter().eq([Loss::TextAsImage]), "{}", losses.words());
 }
 
 /// A page carrying one annotation with the flags and appearance dictionary a test wants.

@@ -65,7 +65,8 @@ pub(super) fn later_than_the_standard(stated: Version) -> bool {
     stated.major > Version::SUPPORTED.major
 }
 
-/// The `xmpMM:History` parameters recording the source's header, where the output's header states
+/// The `xmpMM:History` parameters recording the header `source` was written with, what the lowering
+/// did read from `document`, the reading of it that is converted, where the output's header states
 /// a version the source did not.
 ///
 /// `Some` where the source's header and catalogs state no version ([`Document::version`]); where
@@ -78,7 +79,10 @@ pub(super) fn later_than_the_standard(stated: Version) -> bool {
 /// 4774). `None` otherwise, since then
 /// the output's header follows what the producer said, or raises it, and nothing was lowered.
 #[must_use]
-pub(super) fn history(source: &Document, target: Target) -> Option<String> {
+pub(super) fn history(
+    (document, source): (&Document, &Document),
+    target: Target,
+) -> Option<String> {
     let because = match source.version() {
         None => "the source's header states no version ISO 32000-2 \u{a7}7.5.2 defines".to_owned(),
         Some(stated)
@@ -94,7 +98,7 @@ pub(super) fn history(source: &Document, target: Target) -> Option<String> {
             if super::lowering::answers(stated)
                 && matches!(target.part(), pdf_archive::Part::Two) =>
         {
-            let lowering = super::lowering::of(source);
+            let lowering = super::lowering::of(document);
             let reading = if lowering
                 .losses()
                 .contains(super::Loss::UnmappedStructureType)
@@ -199,6 +203,11 @@ mod tests {
     use pdf_syntax::{Document, Version};
 
     /// A one-page file behind `header`, the rest of it well formed.
+    /// [`history`] of a source converted as it is.
+    fn history_of(source: &Document, target: Target) -> Option<String> {
+        history((source, source), target)
+    }
+
     fn with_header(header: &[u8]) -> Document {
         let mut bytes = header.to_vec();
         let objects: [&[u8]; 3] = [
@@ -237,7 +246,7 @@ mod tests {
     #[test]
     fn a_source_that_states_a_version_records_nothing() {
         let document = with_header(b"%PDF-1.4\n");
-        assert_eq!(history(&document, Target::Four(Flavour::Plain)), None);
+        assert_eq!(history_of(&document, Target::Four(Flavour::Plain)), None);
     }
 
     #[test]
@@ -248,7 +257,7 @@ mod tests {
         assert!(later_than_the_standard(Version { major: 3, minor: 0 }));
         let document = with_header(b"%PDF-3.4\n");
         let recorded =
-            history(&document, Target::Four(Flavour::Plain)).expect("3.4 is later than 2.0");
+            history_of(&document, Target::Four(Flavour::Plain)).expect("3.4 is later than 2.0");
         assert!(
             recorded.starts_with(
                 "the header %PDF-2.0 written for PDF/A-4, because the source states PDF 3.4,"
@@ -259,9 +268,9 @@ mod tests {
             recorded.ends_with(r#"the source's first line was "%PDF-3.4""#),
             "{recorded}"
         );
-        assert_eq!(history(&document, Target::Two(Level::B)), None);
+        assert_eq!(history_of(&document, Target::Two(Level::B)), None);
         assert_eq!(
-            history(&with_header(b"%PDF-2.4\n"), Target::Four(Flavour::Plain)),
+            history_of(&with_header(b"%PDF-2.4\n"), Target::Four(Flavour::Plain)),
             None
         );
     }
@@ -273,7 +282,8 @@ mod tests {
         // "should never be changed to an older version" is answered by the record (ADR 3748).
         // At part 4 it is raised to 2.0, which Annex I.2 does not speak against.
         let document = with_header(b"%PDF-1.8\n");
-        let recorded = history(&document, Target::Two(Level::B)).expect("1.8 is lowered at part 2");
+        let recorded =
+            history_of(&document, Target::Two(Level::B)).expect("1.8 is lowered at part 2");
         assert!(
             recorded.starts_with(
                 "the header %PDF-1.7 written for PDF/A-2b, because the source states PDF 1.8,"
@@ -284,9 +294,9 @@ mod tests {
             recorded.ends_with(r#"the source's first line was "%PDF-1.8""#),
             "{recorded}"
         );
-        assert_eq!(history(&document, Target::Four(Flavour::Plain)), None);
+        assert_eq!(history_of(&document, Target::Four(Flavour::Plain)), None);
         assert_eq!(
-            history(&with_header(b"%PDF-1.7\n"), Target::Two(Level::B)),
+            history_of(&with_header(b"%PDF-1.7\n"), Target::Two(Level::B)),
             None
         );
     }
@@ -296,7 +306,7 @@ mod tests {
         // PDFBOX-6040-nodeloop's shape: the `D` of `%PDF-` replaced by one byte above 7Fh.
         let document = with_header(b"%P\xB5F-1.4\n");
         let recorded =
-            history(&document, Target::Four(Flavour::Plain)).expect("no version is stated");
+            history_of(&document, Target::Four(Flavour::Plain)).expect("no version is stated");
         assert!(
             recorded.ends_with(r#"the source's first line was "%P\xB5F-1.4""#),
             "{recorded}"
@@ -310,7 +320,7 @@ mod tests {
     #[test]
     fn a_file_with_no_header_records_its_first_line() {
         let document = with_header(b"%\xE2\xE3\xCF\xD3\n");
-        let recorded = history(&document, Target::Two(Level::B)).expect("no version is stated");
+        let recorded = history_of(&document, Target::Two(Level::B)).expect("no version is stated");
         assert!(recorded.contains("%PDF-1.7 written"), "{recorded}");
         assert!(recorded.ends_with(r#""%\xE2\xE3\xCF\xD3""#), "{recorded}");
     }

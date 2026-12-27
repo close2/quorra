@@ -706,8 +706,8 @@ remedy = "discard"
 # embedding incurs, so this one `discard` authorises them all, and the report and the file's own
 # xmpMM:History name each font with what it lost and the scale it was drawn at (doc/adr/2262).
 #
-# The last step is the picture of the page: `text-as-image` for the page of an Adobe-Identity font no
-# reader can name (A570, doc/adr/2394) and `page-as-image` for any page that shows a font no route can
+# The last step is the picture of the page: `text-as-image` for a page whose text
+# no reader can name (A570, doc/adr/2394, doc/adr/10389) and `page-as-image` for any page that shows a font no route can
 # carry (A694 item 1, doc/adr/2516). What it loses is what the head of this file says; here it loses
 # most, because the text of the font no route can carry often names no character either. It is last
 # because every route before it keeps the text as text.

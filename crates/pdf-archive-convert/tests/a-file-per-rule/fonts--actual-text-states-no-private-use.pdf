@@ -1,0 +1,28 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /StructTreeRoot << /Type /StructTreeRoot /ParentTree << /Nums [0 [<< /S /Span >>] 1 [<< /S /Span /ActualText (x) >>]] >> >> >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 9 9] /Contents 4 0 R /Resources << /Properties << /MC0 << /ActualText <FEFFE000> >> >> >> >>
+endobj
+4 0 obj
+<< /Length 18  >>
+stream
+/Span /MC0 BDC EMC
+endstream
+endobj
+xref
+0 5
+0000000000 65535 f 
+0000000009 00000 n 
+0000000182 00000 n 
+0000000239 00000 n 
+0000000391 00000 n 
+trailer
+<< /Size 5 /Root 1 0 R >>
+startxref
+460
+%%EOF

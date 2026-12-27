@@ -3075,7 +3075,7 @@ impl Prepared {
         // The source's header, where it named no version ISO 32000-2 defines: the output's header
         // states the target's, and the record of what the producer wrote there is a condition of
         // writing it (`doc/adr/2558`, `doc/adr/2692`). Read off the source, not a structure this program rebuilt from it.
-        let header_history = super::header::history(source, plan.target);
+        let header_history = super::header::history((document, source), plan.target);
         let parent_tree_history = parent_tree
             .as_ref()
             .ok()

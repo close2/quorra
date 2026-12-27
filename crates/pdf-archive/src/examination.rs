@@ -307,14 +307,8 @@ impl<'a> Examination<'a> {
     /// to be wrong, which is why `cost.rs` exists and why this comment records the refutation
     /// rather than the hypothesis.
     pub fn pages(&self) -> &[pdf_model::Page] {
-        self.pages.get_or_init(|| {
-            // One walk of the tree rather than one lookup per page (ADR 1953).
-            pdf_model::Pages::new(self.document)
-                .every()
-                .into_iter()
-                .flatten()
-                .collect()
-        })
+        self.pages
+            .get_or_init(|| crate::every_page(self.document).flatten().collect())
     }
 
     /// Every span of this document that is PDF syntax, with its hexadecimal strings counted.
@@ -448,7 +442,7 @@ impl<'a> Examination<'a> {
                 };
                 let mut seen = BTreeSet::new();
                 for item in items {
-                    let id = item.as_reference();
+                    let id = crate::named(self.document, item);
                     if let Some(id) = id
                         && !seen.insert(id)
                     {

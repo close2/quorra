@@ -39,6 +39,7 @@ impl LoadedFont {
         document: &Document,
         dict: &Dictionary,
         name: &str,
+        stand_in: Option<&Arc<[u8]>>,
     ) -> Result<Self, FontError> {
         let descriptor_object = document.get_key(dict, "FontDescriptor");
         // A descriptor is required of every font except the standard 14, which is exactly
@@ -63,7 +64,13 @@ impl LoadedFont {
                 // `substitute_face`. It is handed on to the code table below rather than read
                 // twice.
                 let names = substitute_encoding_names(document, dict, request, name)?;
-                let (data, format) = substitute_face(document, dict, request, &names, name);
+                let (data, format) = match stand_in {
+                    Some(face) => (
+                        Arc::clone(face),
+                        crate::standard::supplied_format(face, name)?,
+                    ),
+                    None => substitute_face(document, dict, request, &names, name),
+                };
                 (data, Program::from(format), Some((request, names)))
             }
             Err(other) => return Err(other),

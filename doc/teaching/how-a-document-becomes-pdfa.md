@@ -327,7 +327,9 @@ rebuilt document to decide over (ADR 9135).
    failed requirement's repair has to find (an annotation, a field, a chained action, a structure
    element, a font, a graphics state, a file specification), writes an annotation's `/F 2.0` as the
    integer it spells, and everything below reads the document
-   that results, judged again (ADR 9853); a requirement the numbering itself met on its way, a missing
+   that results, judged again (ADR 9853). §7.3.10 also lets an object hold nothing but a reference to
+   another, so the same step makes every reference name the object that holds the value, and a repair
+   takes one step wherever the file took several (`crates/pdf-archive-convert/src/numbered/links.rs`, ADR 10388); a requirement the numbering itself met on its way, a missing
    file identifier for one, keeps the source's judgement (ADR 9924). The invoice has none, and is read as it is.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
@@ -535,7 +537,7 @@ flowchart TD
     RUN["pdf-archive-convert/src/lib.rs::run_pass"]
     REBUILD["rebuild_a_declined_structure<br/>ADR 2502, loss recovered-structure"]
     CHECK["pdf_archive::check: Examination, table::binding, one Judgement per requirement<br/>pdf-archive/src/lib.rs, pdf-archive/src/report.rs"]
-    NUMBERED["numbered.rs::numbered: a number for each direct dictionary a failed row's repair edits<br/>ADR 9853"]
+    NUMBERED["numbered.rs::numbered: a number for each direct dictionary a failed row's repair edits,<br/>and every reference made to name the object that holds the value<br/>ADRs 9853, 10388"]
     CONFORMS["Verdict::Conforms, structure as written, copied_whole, no unmet PDF/UA claim: copy_the_source"]
     PREPARED["Prepared::of: one Result per construction, the XMP packet among them<br/>(pdf-archive-convert/src/prepare/metadata.rs::the_packet: one xmpMM:History entry per recorded action;<br/>unless_recorded withdraws a remedy the packet cannot record)<br/>pdf-archive-convert/src/prepare.rs; Remedies::of for derive, supply, fetch"]
     EACH["decide_every_failure: for each Failed or raised judgement, departures skipped"]
@@ -584,7 +586,7 @@ flowchart TD
 2596, ADR 2670, ADR 5725, ADR 6269, ADR 6597, ADR 6629, ADR 6653, ADR 6686, ADR 6774, ADR 6798
 ADR 6973, ADR 7294, ADR 7382, ADR 7445, ADR 7509, ADR 7621, ADR 7725, ADR 7789, ADR 7853, ADR
 8333, ADR 8437, ADR 8453, ADR 8485, ADR 8621, ADR 8653, ADR 8733, ADR 8768, ADR 8773, ADR 8789, ADR
-8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854, ADR 9855, ADR 9869, ADR 9870, ADR 9871, ADR 9874, ADR 9923, ADR 9924,
+8805, ADR 8847, ADR 8863, ADR 8871, ADR 8879, ADR 9134, ADR 9135, ADR 9166, ADR 9167, ADR 9278, ADR 9407, ADR 9431, ADR 9447, ADR 9471, ADR 9553, ADR 9554, ADR 9583, ADR 9815, ADR 9818, ADR 9853, ADR 9854, ADR 9855, ADR 9869, ADR 9870, ADR 9871, ADR 9874, ADR 9923, ADR 9924, ADR 10388,
 `crates/pdf-archive-convert/src/site_answers.rs`, `crates/pdf-archive-convert/src/unshown_programs.rs`,
 `crates/pdf-archive-convert/src/numbered.rs`, `crates/pdf-archive-convert/src/content_edits.rs`,
 `crates/pdf-archive-convert/src/fonts/photographed/kept.rs`, `crates/pdf-archive-convert/src/fonts/photographed/pieces.rs`,

@@ -335,10 +335,11 @@ impl Walk<'_, '_> {
     fn arrive(&mut self, value: Object, reading: Reading) -> Option<Object> {
         let value = match value {
             Object::Reference(id) => {
+                let (id, value) = self.exam.document.place_of(id);
                 if !self.seen.insert((id, reading)) {
                     return None;
                 }
-                self.exam.document.resolve(&Object::Reference(id))
+                value
             }
             direct => direct,
         };

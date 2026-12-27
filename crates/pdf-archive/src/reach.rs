@@ -903,14 +903,17 @@ struct Placed {
 
 impl Placed {
     /// The value under `entry` of this dictionary, as it is written there, and its place.
-    fn value(&self, key: &Name) -> Option<(&Object, Place)> {
+    fn value(&self, document: &Document, key: &Name) -> Option<(&Object, Place)> {
         let value = self.dict.get_by_name(key)?;
-        Some((value, self.place.of(Entry::Key(key.clone()), value)))
+        Some((
+            value,
+            self.place.of(document, Entry::Key(key.clone()), value),
+        ))
     }
 
     /// The dictionary `key` names, followed through a reference; `None` where it names none.
     fn dictionary(&self, document: &Document, key: &'static str) -> Option<Self> {
-        let (value, place) = self.value(&Name::new(key.as_bytes()))?;
+        let (value, place) = self.value(document, &Name::new(key.as_bytes()))?;
         match document.resolve(value) {
             Object::Dictionary(dict) => Some(Self { dict, place }),
             _ => None,
@@ -920,10 +923,10 @@ impl Placed {
 
 impl Place {
     /// The place of `value`, written under `entry` of the value at this place.
-    fn of(&self, entry: Entry, value: &Object) -> Self {
-        if let Object::Reference(id) = value {
+    fn of(&self, document: &Document, entry: Entry, value: &Object) -> Self {
+        if let Some(id) = crate::named(document, value) {
             return Self {
-                object: Some(*id),
+                object: Some(id),
                 through: Vec::new(),
             };
         }
@@ -971,16 +974,20 @@ impl<'d> Lender<'d> {
                 };
                 let annotation = Placed {
                     dict,
-                    place: page.place.of(Entry::Index(at), stated),
+                    place: page.place.of(document, Entry::Index(at), stated),
                 };
                 let Some(appearances) = annotation.dictionary(document, "AP") else {
                     continue;
                 };
                 for (kind, appearance) in appearances.dict.iter() {
-                    let place = appearances.place.of(Entry::Key(kind.clone()), appearance);
+                    let place =
+                        appearances
+                            .place
+                            .of(document, Entry::Key(kind.clone()), appearance);
                     if let Object::Dictionary(by_state) = document.resolve(appearance) {
                         for (name, state) in by_state.iter() {
-                            lender.visit(state, place.of(Entry::Key(name.clone()), state));
+                            lender
+                                .visit(state, place.of(document, Entry::Key(name.clone()), state));
                         }
                     } else {
                         lender.visit(appearance, place);
@@ -996,7 +1003,10 @@ impl<'d> Lender<'d> {
                 };
                 for (name, value) in entries.dict.iter() {
                     if names.contains(name.0.as_ref()) {
-                        lender.visit(value, entries.place.of(Entry::Key(name.clone()), value));
+                        lender.visit(
+                            value,
+                            entries.place.of(document, Entry::Key(name.clone()), value),
+                        );
                     }
                 }
             }
@@ -1040,13 +1050,13 @@ impl<'d> Lender<'d> {
                         place,
                     };
                     let mask = state.dictionary(self.document, "SMask")?;
-                    let (group, place) = mask.value(&Name::new(&b"G"[..]))?;
+                    let (group, place) = mask.value(self.document, &Name::new(&b"G"[..]))?;
                     return Some((group.clone(), place));
                 }
             }
             _ => return None,
         };
-        let known = value.as_reference().and_then(|id| self.owners.get(&id));
+        let known = crate::named(self.document, value).and_then(|id| self.owners.get(&id));
         let names = known.cloned().unwrap_or_else(|| {
             let mut names = Names::new();
             if !read_names(self.streams, &contents, &mut names) {
@@ -1162,11 +1172,11 @@ fn read_names(streams: Streams<'_>, stated: &Object, into: &mut Names) -> bool {
             let mut whole = true;
             for item in items.iter() {
                 let object = document.resolve(item);
-                whole &= read_stream_names(streams, item.as_reference(), &object, into);
+                whole &= read_stream_names(streams, crate::named(document, item), &object, into);
             }
             whole
         }
-        object => read_stream_names(streams, stated.as_reference(), &object, into),
+        object => read_stream_names(streams, crate::named(document, stated), &object, into),
     }
 }
 
@@ -1316,6 +1326,7 @@ fn indirect_dictionaries(
             continue;
         };
         note(
+            objects,
             object,
             Spot::Elsewhere,
             Some(names),
@@ -1330,6 +1341,7 @@ fn indirect_dictionaries(
     for (id, names) in found {
         if let Some(object) = object_at(objects, id) {
             note(
+                objects,
                 object,
                 Spot::Resources(&names),
                 None,
@@ -1357,8 +1369,18 @@ fn object_at(objects: &[(ObjectId, Object)], id: ObjectId) -> Option<&Object> {
     objects.get(at).map(|(_, object)| object)
 }
 
+/// The object that holds the value a reference to `named` leads to, among the shared population
+/// (ISO 32000-2 §7.3.10's chains, `pdf_syntax::place_of`).
+fn end_of(objects: &[(ObjectId, Object)], named: ObjectId) -> ObjectId {
+    pdf_syntax::place_of(named, |id| {
+        object_at(objects, id).cloned().unwrap_or(Object::Null)
+    })
+    .0
+}
+
 /// Records every indirect resources dictionary and category this value names.
 fn note(
+    objects: &[(ObjectId, Object)],
     object: &Object,
     spot: Spot<'_>,
     owner: Option<&Names>,
@@ -1368,17 +1390,20 @@ fn note(
     match object {
         Object::Array(items) => {
             for item in items.iter() {
-                note(item, Spot::Elsewhere, owner, resources, categories);
+                note(objects, item, Spot::Elsewhere, owner, resources, categories);
             }
         }
-        Object::Dictionary(dict) => note_keys(dict, spot, owner, resources, categories),
-        Object::Stream(stream) => note_keys(&stream.dict, spot, owner, resources, categories),
+        Object::Dictionary(dict) => note_keys(objects, dict, spot, owner, resources, categories),
+        Object::Stream(stream) => {
+            note_keys(objects, &stream.dict, spot, owner, resources, categories);
+        }
         _ => {}
     }
 }
 
 /// The same, for one dictionary's entries.
 fn note_keys(
+    objects: &[(ObjectId, Object)],
     dict: &Dictionary,
     spot: Spot<'_>,
     owner: Option<&Names>,
@@ -1390,17 +1415,17 @@ fn note_keys(
         match (inner, value) {
             (Spot::Resources(names), Object::Reference(id)) => {
                 resources
-                    .entry(*id)
+                    .entry(end_of(objects, *id))
                     .or_default()
                     .extend(names.iter().cloned());
             }
             (Spot::Category(names), Object::Reference(id)) => {
                 categories
-                    .entry(*id)
+                    .entry(end_of(objects, *id))
                     .or_default()
                     .extend(names.iter().cloned());
             }
-            _ => note(value, inner, owner, resources, categories),
+            _ => note(objects, value, inner, owner, resources, categories),
         }
     }
 }

@@ -57,7 +57,7 @@ pub mod version_survey;
 mod whole_read;
 pub mod withdrawal;
 
-use pdf_syntax::Document;
+use pdf_syntax::{Document, Object, ObjectId};
 
 pub use crate::type1_sections::{Type1Sections, type1_portions, type1_sections};
 
@@ -125,12 +125,39 @@ pub fn check(document: &Document, target: Target) -> Report {
         .map(|requirement| judge(&examination, requirement))
         .collect();
     // After the rows, which read what they judge: a cut is recorded when a reading makes it.
-    let cuts = document.cuts();
+    let cuts = repairs::cuts_at_the_value(document);
     Report {
         target,
         judgements,
         cuts,
     }
+}
+
+/// The object that holds the value `value` names, where `value` is a reference: what a place, a set
+/// of visited objects or a comparison of two names is told by.
+///
+/// ISO 32000-2 §7.3.10 lets an object consist solely of a reference to another, so two names for one
+/// object are equal only once both are followed ([`Document::place_of`], ADR 10388). The checks walk
+/// the file's objects by number, and a finding they place at an object has to be the object a row
+/// reached from an entry names.
+pub(crate) fn named(document: &Document, value: &Object) -> Option<ObjectId> {
+    value.as_reference().map(|id| document.place_of(id).0)
+}
+
+/// Every page of `document`, `None` where the tree counts one it does not hold, each with the number
+/// of the object that holds its dictionary where a `/Kids` entry names a link to it (ADR 10388).
+///
+/// One walk of the tree rather than one lookup for each page (ADR 1953).
+pub(crate) fn every_page(document: &Document) -> impl Iterator<Item = Option<pdf_model::Page>> {
+    pdf_model::Pages::new(document)
+        .every()
+        .into_iter()
+        .map(|page| {
+            page.map(|mut page| {
+                page.id = page.id.map(|named| document.place_of(named).0);
+                page
+            })
+        })
 }
 
 /// One requirement, applied.

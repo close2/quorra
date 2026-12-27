@@ -600,7 +600,7 @@ fn refuse_a_count_the_reader_fell_short_of(
         .ok()
         .and_then(|catalog| catalog.get("Pages").cloned())
         .map(|pages| match pages {
-            Object::Reference(id) => document.get(id),
+            Object::Reference(id) => document.value_of(id),
             other => other,
         })
         .and_then(|root| as_count(root.as_dict()?.get("Count").and_then(Object::as_integer)));

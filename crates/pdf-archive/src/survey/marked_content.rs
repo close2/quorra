@@ -97,7 +97,7 @@ impl Walk<'_> {
         let Some(found) = found else {
             return PropertyList::Unreadable;
         };
-        let direct = found.as_reference().is_none();
+        let direct = crate::named(self.document, &found).is_none();
         match self.document.resolve(&found) {
             Object::Dictionary(dict) => {
                 // A list written straight into the `Properties` table is no object, so nothing

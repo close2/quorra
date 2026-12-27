@@ -1294,15 +1294,51 @@ impl LoadedFont {
     /// See [`FontError`]. Every failure names the font, because a page may use dozens and
     /// "unsupported font" without a name is not actionable.
     pub fn load(document: &Document, dict: &Dictionary, name: &str) -> Result<Self, FontError> {
+        Self::load_keeping_the_log(document, dict, name, None)
+    }
+
+    /// [`Self::load`] of a simple font the document embeds no program of, drawn from `face` where
+    /// [`Self::load`] draws it from the face this machine offers.
+    ///
+    /// ISO 32000-2 §9.5's NOTE 5 leaves the choice of a substitute to the reader, and the one
+    /// [`Self::load`] makes may draw none of the codes the font declares
+    /// ([`FontError::NoSubstitute`]). A caller that holds another face reads the font over it by the
+    /// same routes: the encoding's names to the face's characters, the dictionary's widths to the
+    /// advances. A font that embeds its program, and a composite one, is loaded as it is.
+    ///
+    /// # Errors
+    ///
+    /// [`Self::load`]'s, and [`FontError::UnsupportedEncoding`] where `face` is in neither format
+    /// Table 124 admits for a simple font.
+    pub fn load_standing_in(
+        document: &Document,
+        dict: &Dictionary,
+        name: &str,
+        face: &Arc<[u8]>,
+    ) -> Result<Self, FontError> {
+        Self::load_keeping_the_log(document, dict, name, Some(face))
+    }
+
+    fn load_keeping_the_log(
+        document: &Document,
+        dict: &Dictionary,
+        name: &str,
+        stand_in: Option<&Arc<[u8]>>,
+    ) -> Result<Self, FontError> {
         let (loaded, repaired) =
-            crate::repair::logged_by(|| Self::load_logging(document, dict, name));
+            crate::repair::logged_by(|| Self::load_logging(document, dict, name, stand_in));
         let mut font = loaded?;
         font.repaired = repaired;
         Ok(font)
     }
 
     /// [`Self::load`] without keeping what it logged.
-    fn load_logging(document: &Document, dict: &Dictionary, name: &str) -> Result<Self, FontError> {
+    fn load_logging(
+        document: &Document,
+        dict: &Dictionary,
+        name: &str,
+        stand_in: Option<&Arc<[u8]>>,
+    ) -> Result<Self, FontError> {
         let subtype = document
             .get_key(dict, "Subtype")
             .as_name()
@@ -1326,7 +1362,7 @@ impl LoadedFont {
         let font = if subtype == b"Type0" {
             Self::load_composite(document, dict, name)
         } else {
-            Self::load_simple(document, dict, name)
+            Self::load_simple(document, dict, name, stand_in)
         }?;
         font.start_interpreter(document, || program_site(document, dict));
         Ok(font)

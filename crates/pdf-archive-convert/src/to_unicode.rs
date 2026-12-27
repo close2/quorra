@@ -85,6 +85,7 @@ use super::COMPRESSION_LEVEL;
 use super::decision::Because;
 use super::prepare::Spare;
 
+mod added;
 pub(super) mod beside_encoding;
 pub(super) mod by_code;
 mod placeholders;
@@ -753,9 +754,14 @@ pub(super) fn from_stated_encoding(
     (!mapping.is_empty()).then_some(mapping)
 }
 
+/// Why a font keeps an `/Encoding` an archive does not admit: what the encoding says of its text is not
+/// kept beside its own map.
+pub(super) const NAMES_NOT_KEPT: &str = "taking this font's Encoding away takes the characters its \
+    names stand for, which ISO 32000-2 \u{a7}9.10.2 reads the font's text by, and no ToUnicode CMap \
+    could be written that says them beside everything the font's own CMap says of the codes shown";
+
 /// The `/ToUnicode` that says what the simple font `dict`, loaded as `font`, says by the `/Encoding` a
-/// conversion takes from it; `None` where its own map says all of that, and where that map holds an
-/// entry this reader did not read, which would go with it.
+/// conversion takes from it; `None` where its own map says all of that.
 ///
 /// **What it is for**: §9.10.2's second method reads a font's text by the names of its encoding, so a
 /// route that removes one — the symbolic font's removal (ADR 4854), the restatement that makes a font
@@ -767,19 +773,24 @@ pub(super) fn from_stated_encoding(
 /// font's glyphs selected without its encoding, so the program's word for the glyph drawn is read
 /// before the name beside the code. A code neither says anything of is left out, and the output's own
 /// check asks for it where the target does.
+///
+/// **A map this reader did not read whole is no reason to say nothing** (ADR 10390). An entry of it that
+/// could not be read costs the loss its own row asks for, `fonts/font-maps-read-as-written`, and the
+/// map written holds what was read. Where the producer's map holds entries past a bound of this
+/// reader's, it stays and the names go in beside them ([`added`]), as they do where a count this reader
+/// goes on with for a shown code can be written no other way.
+///
+/// # Errors
+///
+/// [`NAMES_NOT_KEPT`] where neither map says all of it.
 pub(super) fn for_a_removed_encoding(
     (document, target): (&Document, Option<Target>),
     dict: &Dictionary,
     font: &LoadedFont,
     shown: &BTreeSet<u8>,
-) -> Option<Object> {
+) -> Result<Option<Object>, Because> {
     let producer = producer_map(document, dict);
     let producer = producer.as_ref();
-    if producer
-        .is_some_and(|map| map.damaged() || map.truncated().is_some() || map.unread_map().is_some())
-    {
-        return None;
-    }
     let said = said::before_the_encoding_goes((document, target), dict, font, producer, shown);
     let says_more = said.iter().any(|(code, said)| {
         said.stated().is_some()
@@ -790,14 +801,22 @@ pub(super) fn for_a_removed_encoding(
             })
     });
     if !says_more {
-        return None;
+        return Ok(None);
     }
-    let written = by_code::gathered(producer, &said, |_| false, false)?;
-    written
-        .lost
-        .is_empty()
-        .then(|| written.program.map(stream_object))
+    let holds_more = producer.is_some_and(|map| {
+        map.truncated().is_some() || map.unread_map() == Some(MapUnread::PastTheDepth)
+    });
+    let is_shown = |code: u32| u8::try_from(code).is_ok_and(|code| shown.contains(&code));
+    let gathered = (!holds_more)
+        .then(|| by_code::gathered(producer, &said, |_| false, false))
         .flatten()
+        .filter(|written| !written.lost.iter().any(|(_, code)| is_shown(*code)))
+        .and_then(|written| written.program)
+        .map(stream_object);
+    gathered
+        .or_else(|| added::beside_the_producers(document, dict, producer?, &said))
+        .map(Some)
+        .ok_or(Because::NotBuiltYet(NAMES_NOT_KEPT))
 }
 
 /// One `/ToUnicode` `CMap` stream, in the shape §9.10.3 requires of one.

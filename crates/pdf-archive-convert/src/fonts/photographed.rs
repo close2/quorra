@@ -137,7 +137,7 @@ const IMAGE: &str = "Photograph";
 #[derive(Debug)]
 pub(super) struct Deferred {
     /// How a content stream's lookup finds it: its object, or its dictionary as a direct entry.
-    selected: Outcome,
+    asked: super::Asked,
     /// The `/BaseFont` the document states, for the report.
     requested: String,
     /// The refusal the font keeps where no page that shows it can be photographed.
@@ -623,13 +623,13 @@ fn srgb_profile(
 /// Nothing is refused here: the decision is [`photograph`]'s, once every font is in.
 pub(super) fn defer(
     document: &Document,
-    used: &SelectedFont,
+    (used, asked): (&SelectedFont, super::Asked),
     refusal: Because,
     anywhere: bool,
     substitutes: &mut Substitutes,
 ) {
     substitutes.deferred.push(Deferred {
-        selected: super::selected(used),
+        asked,
         requested: super::base_font(document, &used.dict),
         refusal,
         mapped: matches!(document.get_key(&used.dict, "ToUnicode"), Object::Stream(_)),
@@ -1352,7 +1352,10 @@ fn missing_from<'a>(
     let left_blank: BTreeSet<&Outcome> = deferred
         .iter()
         .filter(|font| !font.anywhere)
-        .map(|font| &font.selected)
+        .filter_map(|font| match &font.asked {
+            super::Asked::Defined(selected) => Some(selected),
+            super::Asked::Undefined(_) => None,
+        })
         .collect();
     let is_left_blank = |text: &Undrawn| match text.font {
         Some(id) => left_blank.contains(&Outcome::Reference(id)),
@@ -1516,9 +1519,9 @@ fn shown_here(ledger: &Ledger, deferred: &[Deferred]) -> Vec<usize> {
         .iter()
         .enumerate()
         .filter(|(_, font)| {
-            ledger.selections().any(|(selection, _)| {
-                selection.category == "Font" && selection.outcome == font.selected
-            })
+            ledger
+                .selections()
+                .any(|(selection, _)| font.asked.is_selected_by(selection))
         })
         .map(|(index, _)| index)
         .collect()

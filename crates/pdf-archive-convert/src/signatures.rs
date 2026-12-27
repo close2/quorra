@@ -125,6 +125,12 @@ pub(super) enum Site {
     Object(ObjectId),
 }
 
+/// The object that holds the value of a reference: the source's signatures are read where it
+/// wrote them, links and all (§7.3.10, ADR 10388).
+fn place(document: &Document, value: &Object) -> Option<ObjectId> {
+    value.as_reference().map(|named| document.place_of(named).0)
+}
+
 impl Site {
     /// The site of a catalog entry: its object where the entry refers to one, the catalog
     /// itself where the entry is written directly.
@@ -254,7 +260,10 @@ impl Names {
                 above.clone_from(named);
                 break;
             }
-            let parent = current.1.get("Parent").and_then(Object::as_reference);
+            let parent = current
+                .1
+                .get("Parent")
+                .and_then(|parent| place(document, parent));
             let parent_dict = document.get_key(&current.1, "Parent").as_dict().cloned();
             chain.push(current);
             let Some(parent_dict) = parent_dict else {
@@ -279,7 +288,7 @@ impl Names {
 
     /// `dict`'s partial name, Table 226's `/T` as text, decoded once per string object.
     fn partial(&mut self, document: &Document, dict: &Dictionary) -> Option<Arc<str>> {
-        let held = dict.get("T").and_then(Object::as_reference);
+        let held = dict.get("T").and_then(|name| place(document, name));
         if let Some(cached) = held.and_then(|id| self.partials.get(&id)) {
             return Some(Arc::clone(cached));
         }
@@ -449,7 +458,7 @@ impl Walk<'_> {
         if_direct: &'static str,
         found: &mut Signatures,
     ) -> bool {
-        let id = entry.as_reference();
+        let id = place(self.document, entry);
         if let Some(id) = id
             && !self.seen_fields.insert(id)
         {
@@ -475,7 +484,7 @@ impl Walk<'_> {
         found.values_at.insert(id);
         let reported_already = dict
             .get("V")
-            .and_then(Object::as_reference)
+            .and_then(|value| place(self.document, value))
             .is_some_and(|value_id| !self.seen_values.insert(value_id));
         if !reported_already && room_for_another(found) {
             found.each.push(describe(
@@ -518,7 +527,7 @@ impl Walk<'_> {
                 continue;
             };
             found.permissions = Some(Site::of(perms));
-            if let Some(id) = entry.as_reference()
+            if let Some(id) = place(self.document, entry)
                 && !self.seen_values.insert(id)
             {
                 // The same object a field already holds: reported once, at the field.
@@ -569,7 +578,9 @@ fn inherited_name(
             return Ok(Some(String::from_utf8_lossy(name.as_bytes()).into_owned()));
         }
         // A chain back to a field already climbed states the entry nowhere.
-        if let Some(id) = current.get("Parent").and_then(Object::as_reference)
+        if let Some(id) = current
+            .get("Parent")
+            .and_then(|parent| place(document, parent))
             && !climbed.insert(id)
         {
             return Ok(None);
@@ -853,7 +864,7 @@ fn array_once(
     let Object::Array(items) = document.resolve(entry) else {
         return None;
     };
-    if let Some(id) = entry.as_reference()
+    if let Some(id) = place(document, entry)
         && !seen.insert(id)
     {
         return None;
@@ -898,12 +909,12 @@ fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
             let Some(dict) = resolved.as_dict() else {
                 continue;
             };
-            if let Some(id) = entry.as_reference()
+            if let Some(id) = place(document, &entry)
                 && !entered.insert(id)
             {
                 continue;
             }
-            visit(dict, entry.as_reference(), &mut out);
+            visit(dict, place(document, &entry), &mut out);
             if let Some(kids) = array_once(document, dict.get("Kids"), &mut entered) {
                 queue.extend(kids.iter().cloned());
             }
@@ -920,7 +931,7 @@ fn find_without_verifying(document: &Document) -> Vec<SignatureAt> {
         for annotation in &annotations {
             let resolved = document.resolve(annotation);
             if let Some(dict) = resolved.as_dict() {
-                visit(dict, annotation.as_reference(), &mut out);
+                visit(dict, place(document, annotation), &mut out);
             }
         }
     }

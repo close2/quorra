@@ -458,3 +458,58 @@ fn a_name_the_list_once_mapped_twice_is_drawn_by_the_greek_letter() {
         after.advance(delta)
     );
 }
+
+/// A font whose one declared code names Greek small beta: on a machine offering no face, neither the
+/// window nor this program's own faces draw a code of it, and the pack's face still does (ISO 19005-2
+/// section 6.2.11.4.1 asks the program and not what the machine drew).
+#[test]
+#[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
+            QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
+fn a_font_no_face_of_the_machine_draws_takes_the_packs() {
+    let directory = std::env::var_os("QUORRA_LGC_PACK")
+        .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
+    for subtype in [
+        "Type1 /BaseFont /Times-Roman",
+        "TrueType /BaseFont /TimesNewRoman",
+    ] {
+        for descriptor in ["/FontDescriptor 7 0 R ", ""] {
+            let source = Conforming {
+                resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/CalGray << /WhitePoint \
+                            [0.9505 1.0 1.089] >>] >>"
+                    .to_owned(),
+                contents: Some((
+                    String::new(),
+                    b"/CS0 cs 0 sc BT /F1 12 Tf 10 100 Td (A) Tj ET".to_vec(),
+                )),
+                objects: vec![
+                    format!(
+                        "<< /Type /Font /Subtype /{subtype} /FirstChar 65 /LastChar 65 /Widths \
+                         [500] {descriptor}/Encoding << /Type /Encoding /Differences [65 /beta] >> \
+                         >>"
+                    ),
+                    "<< /Type /FontDescriptor /FontName /Times-Roman /Flags 34 /FontBBox [-168 \
+                     -218 1000 898] /ItalicAngle 0 /Ascent 683 /Descent -217 /CapHeight 662 /StemV \
+                     84 >>"
+                        .to_owned(),
+                ],
+                ..Conforming::part_two()
+            }
+            .build();
+            let pack = LgcPack::new(Arc::new(Directory(Some(directory.clone().into()))));
+            let (report, output) = convert_with_plan(&source, &plan_with(Some(pack)));
+            let output =
+                output.unwrap_or_else(|| panic!("{subtype}: {}", conversion(&report).render()));
+            let [font] = report.conversion.substituted.as_slice() else {
+                panic!("one font: {:?}", report.conversion.substituted);
+            };
+            assert!(font.losses.contains(Loss::MachineFace), "{:?}", font.losses);
+            let held = Document::open_with_limits(output, Limits::DEFAULT).expect("it opens");
+            let after = pdf_font::LoadedFont::load(&held, &font_resource(&held), "F1")
+                .expect("the font loads");
+            assert!(!after.is_substituted(), "the embedded program is drawn");
+            let mut text = String::new();
+            assert!(after.text(pdf_font::Code::single_byte(65), &mut text));
+            assert_eq!(text, "\u{3b2}");
+        }
+    }
+}

@@ -13,7 +13,7 @@ impl Walk<'_> {
         let Some(entry) = self.look_up("Pattern", name, context, context.what) else {
             return;
         };
-        let id = entry.as_reference();
+        let id = crate::named(self.document, &entry);
         match self.document.resolve(&entry) {
             // A tiling pattern is a content stream, read against its own resources — which is
             // why a `/DefaultCMYK` on the page does not reach into one — and against nothing

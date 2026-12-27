@@ -24,7 +24,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use pdf_syntax::{Document, Object, ObjectId, Repair, Site, Stream};
+use pdf_syntax::{Cut, Document, Object, ObjectId, Repair, Site, Stream};
 
 use crate::examination::Examination;
 use crate::finding::{Findings, Where};
@@ -662,6 +662,45 @@ pub fn rows_named() -> BTreeSet<&'static str> {
         .collect()
 }
 
+/// The document's log with each repair placed at the object that holds the value (ADR 10388).
+///
+/// The reader records a repair under the number it was asked for, which may be a link to the object
+/// the repair was made in (ISO 32000-2 §7.3.10).
+pub(crate) fn placed_at_the_value(document: &Document) -> Vec<Repair> {
+    let mut told = BTreeSet::new();
+    document
+        .repairs()
+        .into_iter()
+        .map(|repair| Repair::new(repair.class, at_the_value(document, repair.at)))
+        // The log holds one entry for a class at a place, and two links may lead to one.
+        .filter(|repair| told.insert((repair.class.name, repair.at)))
+        .collect()
+}
+
+/// Where the document's readings stopped at a bound, each placed at the object that holds the value,
+/// as [`placed_at_the_value`] places a repair.
+pub(crate) fn cuts_at_the_value(document: &Document) -> Vec<Cut> {
+    let mut told: Vec<Cut> = Vec::new();
+    for mut cut in document.cuts() {
+        cut.at = at_the_value(document, cut.at);
+        if !told.contains(&cut) {
+            told.push(cut);
+        }
+    }
+    told
+}
+
+/// `site` with the object it names, if any, the one that holds the value.
+fn at_the_value(document: &Document, site: Site) -> Site {
+    let place = |named| document.place_of(named).0;
+    match site {
+        Site::Object(id) => Site::Object(place(id)),
+        Site::Within(id, offset) => Site::Within(place(id), offset),
+        Site::Content(Some(id)) => Site::Content(Some(place(id))),
+        Site::WholeFile | Site::Offset(_) | Site::Content(None) => site,
+    }
+}
+
 /// Records, against the requirement `row`, every repair in the document's log that breaches it.
 ///
 /// The document is read whole first ([`Examination::read_whole`]), because the reader records a
@@ -669,7 +708,7 @@ pub fn rows_named() -> BTreeSet<&'static str> {
 /// file was would be the log of whatever earlier rows happened to look at.
 pub(crate) fn record_logged(exam: &Examination<'_>, row: &str, findings: &mut Findings) {
     exam.read_whole();
-    for repair in exam.document.repairs() {
+    for repair in placed_at_the_value(exam.document) {
         record_repair(&repair, row, findings);
     }
 }
@@ -693,7 +732,7 @@ pub(crate) fn record_logged_at(
     findings: &mut Findings,
 ) {
     exam.read_whole();
-    for repair in exam.document.repairs() {
+    for repair in placed_at_the_value(exam.document) {
         let placed = match repair.at {
             Site::Object(id) | Site::Within(id, _) | Site::Content(Some(id)) => Some(id),
             Site::Offset(_) | Site::WholeFile | Site::Content(None) => None,

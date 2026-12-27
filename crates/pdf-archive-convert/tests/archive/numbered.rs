@@ -429,3 +429,27 @@ fn one_font_written_in_two_pages_becomes_one_object() {
         assert_eq!(pdf_model::Pages::new(&document).every().len(), 2);
     }
 }
+
+/// ISO 19005-2 section 6.9 asks each configuration's `/Order` to list every group. A `/Configs` array may be an object of its own (ISO 32000-2 §7.3.10), and a configuration written
+/// directly in it is repaired as one written anywhere else.
+#[test]
+fn a_configuration_written_in_an_array_of_its_own_is_repaired() {
+    let target = Target::Two(Level::B);
+    for configs in ["[<< /Name (Second) /Order [] >>]", "7 0 R"] {
+        let source = Conforming {
+            catalog: format!(
+                "/OCProperties << /OCGs [6 0 R] /D << /Name (First) /Order [6 0 R] >> /Configs \
+                 {configs} >>"
+            ),
+            objects: vec![
+                "<< /Type /OCG /Name (Layer) >>".to_owned(),
+                "[<< /Name (Second) /Order [] >>]".to_owned(),
+            ],
+            ..Conforming::part_two()
+        }
+        .build();
+        let (report, output) = convert(&source, target, Authorisations::default());
+        let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    }
+}

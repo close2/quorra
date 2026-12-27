@@ -2645,7 +2645,7 @@ pub(super) fn symbolic_truetype_encodings(
             dict,
             &before,
             &shown,
-        ) {
+        )? {
             let stream_at = spare
                 .take(document)
                 .ok_or(Because::NotBuiltYet(TRUETYPE_ENCODING_NOT_PROVEN))?;

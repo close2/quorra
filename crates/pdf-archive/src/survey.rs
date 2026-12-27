@@ -1112,8 +1112,7 @@ impl<'a> Walk<'a> {
         };
         let pages = Pages::new(document);
         walk.survey.pages = pages.len();
-        // One walk of the tree rather than one lookup per page (ADR 1953).
-        for (index, page) in pages.every().into_iter().enumerate() {
+        for (index, page) in crate::every_page(document).enumerate() {
             let Some(page) = page else {
                 continue;
             };
@@ -2686,7 +2685,7 @@ fn collect_icc(
 /// The second element of an `ICCBased` array, as the profile it names.
 fn icc_entry(document: &Document, entry: Option<&Object>) -> Option<IccProfile> {
     let entry = entry?;
-    let id = entry.as_reference();
+    let id = crate::named(document, entry);
     let Object::Stream(stream) = document.resolve(entry) else {
         return None;
     };
@@ -2717,7 +2716,7 @@ fn icc_profile(
     match family.as_slice() {
         b"ICCBased" => {
             let entry = items.get(1)?;
-            let id = entry.as_reference();
+            let id = crate::named(document, entry);
             let Object::Stream(stream) = document.resolve(entry) else {
                 return None;
             };

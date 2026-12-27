@@ -87,7 +87,8 @@ impl Claimants {
     fn named_by(&self, document: &Document, value: Option<&Object>) -> bool {
         match value {
             Some(Object::Reference(id)) => {
-                self.indirect.contains(id) || (self.inline && document.get(*id).as_dict().is_some())
+                let (id, value) = document.place_of(*id);
+                self.indirect.contains(&id) || (self.inline && value.as_dict().is_some())
             }
             Some(Object::Dictionary(_)) => self.inline,
             _ => false,
@@ -107,6 +108,9 @@ struct Claims {
 impl Claims {
     /// Walks the structure tree depth first, each indirect element once.
     fn gather(document: &Document, tree: &Tree) -> Result<Self, String> {
+        // An element, a stream and an object are known by the object that holds them, however many
+        // links (§7.3.10) stand between.
+        let place = |id: ObjectId| document.place_of(id).0;
         let mut claims = Self::default();
         let mut seen: BTreeSet<ObjectId> = BTreeSet::new();
         let mut visits = 0_usize;
@@ -114,6 +118,7 @@ impl Claims {
         // parent element to be found and is not gathered.
         let mut stack: Vec<(Option<ObjectId>, Dictionary, usize)> = Vec::new();
         for (child, id) in tree.identified_children(document, None) {
+            let id = id.map(place);
             if let Child::Element(dict) = child
                 && id.is_none_or(|id| seen.insert(id))
             {
@@ -128,6 +133,7 @@ impl Claims {
                 ));
             }
             for (child, id) in tree.identified_children(document, Some(&dict)) {
+                let id = id.map(place);
                 visits = visits.saturating_add(1);
                 if visits > MOST_STRUCTURE_VISITS {
                     return Err(format!(
@@ -145,7 +151,7 @@ impl Claims {
                     Child::MarkedContent {
                         mcid, page, stream, ..
                     } => {
-                        if let Some(holder) = stream.or(page) {
+                        if let Some(holder) = stream.or(page).map(place) {
                             claims
                                 .sequences
                                 .entry(holder)
@@ -156,7 +162,11 @@ impl Claims {
                         }
                     }
                     Child::Object { object, .. } => {
-                        claims.objects.entry(object).or_default().add(element);
+                        claims
+                            .objects
+                            .entry(place(object))
+                            .or_default()
+                            .add(element);
                     }
                 }
             }
@@ -211,8 +221,8 @@ fn number_tree_entries(
             Object::Array(kids) => {
                 // Pushed in reverse so that the first kid is read first, and its first key kept.
                 for kid in kids.iter().rev() {
-                    if let Object::Reference(id) = kid
-                        && !seen.insert(*id)
+                    if let Some(id) = crate::named(document, kid)
+                        && !seen.insert(id)
                     {
                         return Err("a node is reached twice, so the tree is not a tree");
                     }

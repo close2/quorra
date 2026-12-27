@@ -365,6 +365,53 @@ fn the_characters_a_removed_encoding_named_are_kept_in_a_map() {
     }
 }
 
+/// The names a removed encoding gave go in beside whatever of the font's own map this reader read. An
+/// entry it could not read costs the loss `font-maps-as-read` and nothing of the encoding's; a count
+/// that reaches past what a character may be costs the codes it has none for and no other; and a map
+/// past this reader's bound keeps every entry it states.
+#[test]
+fn the_characters_a_removed_encoding_named_are_kept_beside_a_map_not_kept_whole() {
+    let unread = "2 beginbfchar\n<21> <0041>\n<30> <D800>\nendbfchar\n";
+    let counting = "1 beginbfrange\n<80> <9F> <FEF0>\nendbfrange\n";
+    let past_the_bound = format!(
+        "1 beginbfchar\n<21> <0041>\nendbfchar\n{}1 beginbfchar\n<31> <0031>\nendbfchar\n",
+        "1 beginbfrange\n<30> <30> <0030>\nendbfrange\n".repeat((1 << 14) + 1)
+    );
+    for target in TARGETS {
+        for (mapped, profile, read) in [
+            (unread, "as-shown", "A\u{141}"),
+            (counting, "refuse-any-loss", "\u{20AC}\u{141}"),
+            (past_the_bound.as_str(), "refuse-any-loss", "A\u{141}"),
+        ] {
+            let subset = Subset {
+                flags: 4,
+                encoding: "/Encoding << /Type /Encoding /Differences [33 /Euro /Lslash] >>",
+                carries_map: true,
+                mapped,
+            };
+            let source = a_whole_subset_numbered_from_0x21(target, &subset, 1, None);
+            assert_eq!(interpreted(&source).1, read, "the source");
+            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+            let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+            let held = Document::open_with_limits(output.clone(), Limits::DEFAULT);
+            let held = held.expect("it opens");
+            let font = font_resource(&held);
+            assert!(font.get("Encoding").is_none(), "{target} {profile}");
+            assert_eq!(interpreted(&output).1, read, "{target} {profile}");
+            the_same_marks(&source, &output);
+            if mapped == past_the_bound {
+                let map = held.get_key(&font, "ToUnicode");
+                let map = map.as_stream().expect("a map");
+                let map = held.decoded_stream_data(map).expect("it decodes");
+                assert!(
+                    map.windows(11).any(|bytes| bytes == b"<31> <0031>"),
+                    "the entry this reader did not come to is in the archive"
+                );
+            }
+        }
+    }
+}
+
 /// A map with an entry this reader could not read is written as read, and a count it holds goes on
 /// beside the encoding from there: the loss of the unread entry is the caller's, and no other is taken.
 #[test]

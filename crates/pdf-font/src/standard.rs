@@ -291,10 +291,7 @@ pub fn supplied_face(
     name: &str,
     program: std::sync::Arc<[u8]>,
 ) -> Result<SuppliedFace, crate::FontError> {
-    let format = program_format(&program).ok_or_else(|| crate::FontError::UnsupportedEncoding {
-        name: name.to_owned(),
-        encoding: "a supplied font program in neither the sfnt nor the bare CFF format".to_owned(),
-    })?;
+    let format = supplied_format(&program, name)?;
     let descriptor = document.get_key(dict, "FontDescriptor").as_dict().cloned();
     let request = Request::derive(document, dict, descriptor.as_ref());
     let names = crate::substituted::substitute_encoding_names(document, dict, request, name)?;
@@ -312,6 +309,18 @@ pub fn supplied_face(
         format,
         request,
         glyphs,
+    })
+}
+
+/// [`program_format`], or the refusal of a program in neither format.
+///
+/// # Errors
+///
+/// [`crate::FontError::UnsupportedEncoding`], naming the font.
+pub(crate) fn supplied_format(program: &[u8], name: &str) -> Result<Format, crate::FontError> {
+    program_format(program).ok_or_else(|| crate::FontError::UnsupportedEncoding {
+        name: name.to_owned(),
+        encoding: "a supplied font program in neither the sfnt nor the bare CFF format".to_owned(),
     })
 }
 

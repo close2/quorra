@@ -1168,9 +1168,9 @@ impl Loss {
                  same pages in another order"
             }
             Self::TextAsImage => {
-                "a page showing an Adobe-Identity composite font the file does not embed, whose \
-                 codes no ToUnicode CMap names, is replaced by a photograph of itself as this \
-                 viewer's window draws it, the marks of that font blank as the window leaves them: \
+                "a page showing a font the file does not embed and no route of this program can \
+                 carry, whose codes nothing names, is replaced by a photograph of itself as this \
+                 viewer's window draws it, a code the window draws no glyph for blank in it too: \
                  the graphics, the images and every other mark survive as pixels rather than as \
                  content. Only a page whose text no reader can extract is photographed, so no \
                  letter anybody could copy becomes a picture. Name the producer's program with --font to keep the \
@@ -3007,7 +3007,7 @@ fn row_answer(
 /// of the source's carried but the objects they name — so such a value is one the output does not
 /// hold. The four rows read objects and trailers, and only a trailer is a place with neither an
 /// object nor a page. A list cut at its bound says nothing of the places past it.
-fn only_the_trailer_is_past_a_limit(judgement: &Judgement) -> bool {
+pub(super) fn only_the_trailer_is_past_a_limit(judgement: &Judgement) -> bool {
     const READ_IN_TRAILERS: [&str; 4] = [
         "implementation-limits/integer-values",
         "implementation-limits/name-lengths",

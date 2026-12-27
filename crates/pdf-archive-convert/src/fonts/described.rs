@@ -478,7 +478,7 @@ pub(super) fn pack_restated(
     document: &Document,
     used: &SelectedFont,
     subtype: &str,
-    program: &[u8],
+    program: &std::sync::Arc<[u8]>,
 ) -> Result<Option<Restatement>, Because> {
     if subtype != "TrueType" {
         return Ok(None);
@@ -486,7 +486,7 @@ pub(super) fn pack_restated(
     let Some(row) = key_for("Type1", program) else {
         return Ok(None);
     };
-    let source = LoadedFont::load(document, &used.dict, &used.name)
+    let source = super::loaded_over(document, used, program)
         .map_err(|error| Because::not_built_yet_from(super::FONT_NOT_READ, error))?;
     let mut entries = Dictionary::new();
     entries.insert(
