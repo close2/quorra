@@ -11,7 +11,12 @@ signed by.
 
 The fifth, one signature in two fields with a seal each, stays refused by §12.7.5.5, and the report now says so.
 
-Files: `crates/pdf-signature/src/revision.rs`, `revision/claim.rs`, `revision/tests/what_a_signature_brings.rs` (new),
+Review 3411 read this and found five faults, all of them real, and they are mended. A field that waited for its signature could gain
+an empty name, lock or language as if no table knew the entry. A default value went with a `/V` that was no signature. A field under a
+signed one took its signature for a value, which was so before this round. The report called one signature shown once "at two
+places", and called the same signature applied as well. And some tests passed without what they were for.
+
+Files: `crates/pdf-signature/src/revision.rs`, `revision/claim.rs`, `revision/signing.rs`, `revision/tests/what_a_signature_brings.rs` (new),
 `crates/viewer-core/src/notes.rs`.
 
 **Gates.** No gate ran (0 of 0): the build round runs them. Run here: every test of `pdf-signature`, clippy over its tests, and the

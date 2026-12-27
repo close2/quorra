@@ -1,6 +1,6 @@
 # 10595 — An entry of no table is let through where it holds nothing
 
-Status: accepted. Session 3410. Clauses: ISO 32000-2 §7.3.7, §12.8.2.2.2 Table 257, Annex E.1, Annex I.3. Amends ADR 10379.
+Status: accepted. Session 3410. Findings 3411-C01 and C05. Clauses: ISO 32000-2 §7.3.7, §12.8.2.2.2 Table 257, Annex E.1, Annex I.3. Amends ADR 10379.
 
 ## Context
 
@@ -15,11 +15,15 @@ based on such data". So it shows nothing in a reader that does not know it, and 
 
 1. **An entry of nobody's table with data in it is a change**, on a signed field as anywhere. Table 257 closes its lists, and what the entry
    says to the program that knows it is something this comparison cannot read. That stays as ADR 10379 has it.
-2. **One that holds nothing, a null or an empty string, is let through** beside a signature. There is no data for any program to act on.
+2. **One that holds nothing, an empty string, is let through** beside a signature. There is no data for any program to act on. (A null is no
+   entry at all, by §7.3.7.)
 3. **It permits nothing.** It is asked only of the field whose signature is new. An entry that held something and was emptied is a change, and
    so is an object it names.
-4. **An entry that a widget's or a field's table defines is none of these**, whatever it holds (`OF_NO_SEAL`): `/A`, `/AA`, `/OC` and the rest act or
-   show by their own rules. `/W` is not among them. It is Table 168's, of a border style, where a signed field may state it already.
+4. **An entry that a widget's or a field's table defines is none of these**, whatever it holds. One list has every name of Tables 166, 191,
+   226, 228, 230, 232, 234 and 235 (`OF_A_TABLE`), and it is asked alike of a field that is added and of one that waited. Some of them say
+   something while they are empty: `/T ()` makes a widget a field, and `/Lang ()` says that the language is unknown. The list has
+   `/PMD` too, which is not the standard's: Adobe's Supplement to it (ExtensionLevel 3) gives it to the widget of a barcode field. `/W` is
+   not in it. It is Table 168's, of a border style, where a signed field may state it already.
 
 ## Not chosen
 
@@ -35,4 +39,5 @@ what the entry does.
 
 `pdf.js-8927-0.pdf` #0 is permitted again at levels 2 and 3.
 
-Test: `revision::tests::what_a_signature_brings::an_entry_of_no_table_is_let_through_where_it_is_empty`.
+Tests: `revision::tests::what_a_signature_brings::an_entry_of_no_table_is_let_through_where_it_is_empty`,
+`an_entry_of_a_table_is_never_nobodys`, `a_widget_does_not_become_a_field_as_it_is_signed`.

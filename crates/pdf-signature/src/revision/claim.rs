@@ -322,8 +322,9 @@ fn of_an_entry(
             }
             b"V" => Place::Of(Part::Value),
             b"Kids" => Place::FieldList,
-            // What a field's appearance is drawn with (Table 228), beside the appearance; and the
-            // icons it draws (Table 192), whose colours and captions are written there.
+            // What a signing program says its seal is drawn with, though Table 224 gives a `/DR` to the
+            // form and no table one to a field; and the icons a widget draws (Table 192), whose
+            // colours and captions are written there.
             b"AP" | b"DR" | b"MK" => Place::Shown,
             b"Parent" | b"P" | b"Dest" => Place::Beside,
             b"A" | b"PA" => Place::Of(Part::Action),

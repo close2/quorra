@@ -3544,8 +3544,9 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::CatalogReplaced => "the document's catalog, replaced by another",
         Kind::Unplaceable => "an object neither state's cross-reference table places",
         Kind::SignatureAtTwoPlaces => {
-            "one signature shown at more than one place, which is no signature applied (§12.7.5.5: \
-             \"signature fields shall never refer to more than one annotation\")"
+            "of a signature shown at more than one place, the signature and the fields or widgets that \
+             show it, which is no signing: §12.7.5.5 gives a signature field one annotation, since \
+             where a signature stands may bear on what it means"
         }
         Kind::Unclassified => "a change this program will not put a name to",
     }
@@ -5779,6 +5780,61 @@ mod tests {
             super::every_signature(&permissions, &OnceLock::new(), &certified).len(),
             1
         );
+    }
+
+    /// **One signature with two seals is told as that and never as one applied** (ISO 32000-2
+    /// §12.7.5.5): its dictionary is among what the sentence counts.
+    #[test]
+    fn a_signature_shown_at_two_places_is_not_called_applied() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 2 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = |fields: &str| {
+            format!(
+                "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                 /AcroForm << /Fields [5 0 R {fields}] /SigFlags 3 >> >>"
+            )
+        };
+        let seal = |name: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Sig /T ({name}) /F 132 /P 3 0 R \
+                 /Rect [0 0 9 9] /V 8 0 R >>"
+            )
+        };
+        let said = |annotations: &str| {
+            let fields = catalog("6 0 R 7 0 R");
+            let page = format!(
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 99 99] /Annots [{annotations}] >>"
+            );
+            let (first, second) = (seal("a"), seal("b"));
+            let value = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /ByteRange [0 1 2 3] /Contents <0badcafe> >>";
+            let mut bytes = signed_document(&catalog(""), signature);
+            append(
+                &mut bytes,
+                &[
+                    (1, fields.as_str()),
+                    (3, page.as_str()),
+                    (6, first.as_str()),
+                    (7, second.as_str()),
+                    (8, value),
+                ],
+            );
+            let document = Document::open(bytes).expect("a valid file");
+            about(&document, &crate::TrustPolicy::default())
+                .notes
+                .join("\n")
+        };
+        let twice = said("6 0 R 7 0 R");
+        assert!(
+            twice.contains("3 of a signature shown at more than one place"),
+            "{twice}"
+        );
+        assert!(!twice.contains("a signature applied"), "{twice}");
+        let once = said("6 0 R");
+        assert!(!once.contains("more than one place"), "{once}");
     }
 
     /// **The catalog need not be written to take a signature out**, since it names one by reference
