@@ -18,6 +18,6 @@
   runs a test that needs an ideograph, and that job installs no such face: the carry adds `fonts-droid-fallback` there.
 - **Left.** Three notes in `machine_face.rs` still say that CI has DejaVu alone.
 
-What ran, `-p pdf-archive-convert` only: `--test archive` under `cargo test`'s one process, 1383 passed and 0 failed, under this machine's fonts and
+**Gates.** `-p pdf-archive-convert` only: `--test archive` under `cargo test`'s one process, 1383 passed and 0 failed, under this machine's fonts and
 under the runner's (bind-mounted); both packs built by the workflow's steps, `cjk_pack rekeyed font_names` 6 passed, `lgc_pack` 6 passed; the digest
-test of each pack; clippy over all targets with warnings as errors. No walk ran, and `tools/conformance` was not run.
+test of each pack; clippy over all targets with warnings as errors. The conformance crate ran after it, whole and green but for this record. No walk ran.
