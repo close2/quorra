@@ -56,6 +56,7 @@ mod declared;
 mod defaults;
 mod filling;
 mod form;
+mod hidden;
 mod packet;
 mod part;
 mod reach;
@@ -80,7 +81,7 @@ use form::Form;
 use part::{Part, is_a_form, is_an_appearance};
 use reach::{Reached, Ways};
 use signing::{Identity, Signatures, State};
-use unread::UnreadHeaders;
+use unread::WrittenHeaders;
 
 use crate::signature::{
     self, Coverage, Excluded, FieldMdp, Modification, Operation, Signature, SignedEnd, UsageRights,
@@ -1939,8 +1940,8 @@ struct Evidence<'a> {
     /// The objects of the current state that were found by their own headers and not by their
     /// entries. Every changed object has been read by now ([`reading::are_read_within_the_files`]).
     misfiled: BTreeSet<u32>,
-    /// The updates' own writings of those that could not be read ([`Self::unread_headers`]).
-    unread_headers: OnceCell<UnreadHeaders>,
+    /// The updates' own writings of those that could not be read ([`Self::written_headers`]).
+    written_headers: OnceCell<WrittenHeaders>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// What the changed objects name.
@@ -2003,7 +2004,7 @@ impl<'a> Evidence<'a> {
             buckets: touched.iter().copied().collect(),
             signatures: Signatures::of(signed, current, touched),
             misfiled: current.misfiled_objects().into_iter().collect(),
-            unread_headers: OnceCell::new(),
+            written_headers: OnceCell::new(),
             material: validation_material(current),
             named: Named::default(),
             carriers: carriers(current),
@@ -2310,16 +2311,24 @@ impl<'a> Evidence<'a> {
     /// the writing the updates' entry is for.
     fn is_an_older_writing(&self, number: u32) -> bool {
         let end = self.signed.bytes().len();
-        let entry = placement(self.current.xref(), number)
-            .map(|(offset, _)| offset)
-            .filter(|&offset| offset >= end);
+        let entry = placement(self.current.xref(), number).map(|(offset, _)| offset);
+        let is_into_the_updates = entry.is_some_and(|entry| entry >= end);
         match self.current.found_at(number) {
-            None => entry.is_some() || !self.before(number).is_null(),
-            Some(FoundAt::Offset(found)) => entry.is_some_and(|entry| {
-                found < end
-                    || found != entry && self.entry_leads_to_it(number, entry)
-                    || self.unread_headers().has_one_after(number, found, entry)
-            }),
+            None => {
+                is_into_the_updates
+                    || !self.before(number).is_null()
+                    || self.written_headers().has_an_unread_one_after(number, 0)
+            }
+            Some(FoundAt::Offset(found)) if entry == Some(found) && !is_into_the_updates => false,
+            Some(FoundAt::Offset(found)) => {
+                entry.filter(|_| is_into_the_updates).is_some_and(|entry| {
+                    found < end
+                        || found != entry && self.entry_leads_to_it(number, entry)
+                        || self.written_headers().has_one_nearer(number, found, entry)
+                }) || self
+                    .written_headers()
+                    .has_an_unread_one_after(number, found)
+            }
             Some(FoundAt::AMember) => false,
         }
     }
@@ -2330,18 +2339,18 @@ impl<'a> Evidence<'a> {
         bytes.is_ok_and(|bytes| unread::is_headed(bytes, entry, number))
     }
 
-    /// The headers past the signed bytes that no object could be read from, looked for once and
-    /// only where an object was not found at its entry.
-    fn unread_headers(&self) -> &UnreadHeaders {
-        self.unread_headers.get_or_init(|| {
+    /// The headers of the changed objects past the signed bytes, looked for once and only where one was not
+    /// found at its entry.
+    fn written_headers(&self) -> &WrittenHeaders {
+        self.written_headers.get_or_init(|| {
             self.current
                 .bytes()
                 .whole()
-                .map_or(UnreadHeaders::NotLookedFor, |bytes| {
-                    UnreadHeaders::of(
+                .map_or(WrittenHeaders::NotLookedFor, |bytes| {
+                    WrittenHeaders::of(
                         bytes,
                         self.signed.bytes().len(),
-                        &self.misfiled,
+                        &self.buckets.keys().chain(&self.misfiled).copied().collect(),
                         self.current.limits(),
                     )
                 })

@@ -1,26 +1,33 @@
-//! The object headers the updates wrote that this reader could read no object from.
+//! The object headers the updates wrote, and which of them this reader could read no object from.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use pdf_syntax::{Lexer, Limits, Object, Parser, Token};
+use pdf_syntax::{Lexer, Limits, Parser, Token};
 
-/// Where the updates state an object that does not parse, by its number.
+use super::hidden::HiddenBytes;
+
+/// Where the updates state an object, by its number.
 ///
 /// Where the object an entry leads to does not parse, `Document::get` answers with the last object
 /// of that number that does (ISO 32000-2 §7.3.10 begins every object with its own number). Nothing in that
-/// answer says that a newer writing was passed over, whatever kind of object it is: a page's content
+/// answer says that another writing was passed over, whatever kind of object it is: a page's content
 /// written again as an array with a stray `>>` in it reads as the signed array.
 #[derive(Debug)]
-pub(super) enum UnreadHeaders {
+pub(super) enum WrittenHeaders {
     /// The file could not be held whole, so nobody looked.
     NotLookedFor,
-    /// Every one of them, earliest first.
-    Found(BTreeMap<u32, Vec<Unread>>),
+    Found {
+        /// Every one of them, earliest first.
+        by_number: BTreeMap<u32, Vec<Header>>,
+        /// Where an `obj` stands whose numbers a comment may be written between. The syntax allows that
+        /// (§7.2.4), and which number is meant is not looked into: each may be any object's.
+        behind_a_comment: Vec<usize>,
+    },
 }
 
-/// Bytes that look like an object's header and that no object was read from.
+/// Bytes that look like an object's header.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct Unread {
+pub(super) struct Header {
     at: usize,
     stands: Stands,
 }
@@ -28,32 +35,33 @@ pub(super) struct Unread {
 /// What the syntax makes of the place such bytes stand in.
 #[derive(Debug, Clone, Copy)]
 enum Stands {
-    /// Between the objects, or in the data of a stream: they are a header.
-    Alone,
+    /// Between the objects, in the data of a stream, or where the file's syntax does not hold and nothing
+    /// says otherwise: they are taken for a header, and no object was read from it.
+    Unread,
+    /// Likewise, and an object was read.
+    Read,
     /// In a string or a comment of the object whose header stands here.
     InTheObjectAt(usize),
-    /// In a comment after an object.
-    InAComment,
+    /// In a comment between the objects, or in a trailer's string.
+    BetweenTheObjects,
 }
 
 /// What a header was followed by.
 enum Read {
     /// No object.
     Nothing,
-    /// A stream, which hides nothing: its `/Length` may reach over what stands after it.
-    Stream,
-    /// A value the end of the bytes read may have cut, as it ends a string that nothing closes. It hides
-    /// nothing either.
+    /// A value that the end of the bytes read may have cut, as it ends a string that nothing closes.
     Cut,
-    /// An object read to its end, here.
-    Whole(usize),
+    /// An object.
+    Whole,
 }
 
-impl UnreadHeaders {
+impl WrittenHeaders {
     /// Those of the objects `sought` that stand in `bytes` at `end` or after it.
     ///
-    /// Every object is read, sought or not, because what looks like a header inside one is a string's or
-    /// a comment's (ISO 32000-2 §7.3.4.2, §7.2.4), and only the reader of that object can say so.
+    /// What looks like a header in a string or a comment begins no object, and where those stand is asked of
+    /// the bytes from `end` on as the syntax has them ([`HiddenBytes`]). The objects themselves are
+    /// read as this reader reads them, repairs and all, because the question there is what it answered.
     ///
     /// Each is read up to the next header, and over the rest of the file only where that did not give
     /// it to its end, because a string may hold what looks like a header. The second reading is
@@ -61,29 +69,31 @@ impl UnreadHeaders {
     /// file once for every header. A header the allowance no longer reaches is taken for unread, which
     /// refuses a change where it cannot be shown to be harmless.
     pub(super) fn of(bytes: &[u8], end: usize, sought: &BTreeSet<u32>, limits: Limits) -> Self {
-        let headers = headers(bytes, end);
-        let mut found: BTreeMap<u32, Vec<Unread>> = BTreeMap::new();
+        let (headers, mut behind_a_comment) = headers(bytes, end);
+        let starts: Vec<usize> = headers.iter().map(|&(start, _)| start).collect();
+        let hidden = HiddenBytes::of(bytes, end, &starts, limits);
+        let mut found: BTreeMap<u32, Vec<Header>> = BTreeMap::new();
         let mut allowance = bytes.len();
-        // The object last read to its end: its header, its end, and the end of the comments after it.
-        let (mut object, mut object_end, mut comments_end) = (end, end, end);
         for (at, &(start, number)) in headers.iter().enumerate() {
-            let mut unread = |stands| {
-                if sought.contains(&number) {
-                    let place = Unread { at: start, stands };
-                    found.entry(number).or_default().push(place);
-                }
+            if !sought.contains(&number) {
+                continue;
+            }
+            let mut keep = |stands| {
+                let header = Header { at: start, stands };
+                found.entry(number).or_default().push(header);
             };
-            if start < object_end {
-                unread(Stands::InTheObjectAt(object));
+            if let Some(around) = hidden.around(start) {
+                keep(
+                    around
+                        .object
+                        .map_or(Stands::BetweenTheObjects, Stands::InTheObjectAt),
+                );
                 continue;
             }
-            if start < comments_end {
-                unread(Stands::InAComment);
-                continue;
-            }
-            let next = headers
+            let next = starts
                 .get(at.saturating_add(1))
-                .map_or(bytes.len(), |&(next, _)| next);
+                .copied()
+                .unwrap_or(bytes.len());
             let (mut read, _) = read_from(bytes, start, next, limits);
             if matches!(read, Read::Nothing | Read::Cut) && next < bytes.len() && allowance > 0 {
                 let (over_the_rest, examined) = read_from(bytes, start, bytes.len(), limits);
@@ -92,42 +102,56 @@ impl UnreadHeaders {
                     read = over_the_rest;
                 }
             }
-            match read {
-                Read::Nothing => unread(Stands::Alone),
-                Read::Stream | Read::Cut => {}
-                Read::Whole(end) => {
-                    let mut after = Lexer::at(bytes, end);
-                    after.skip_whitespace();
-                    (object, object_end, comments_end) = (start, end, after.position());
-                }
-            }
+            keep(match read {
+                Read::Nothing => Stands::Unread,
+                Read::Cut | Read::Whole => Stands::Read,
+            });
         }
-        Self::Found(found)
+        behind_a_comment.retain(|&at| hidden.around(at).is_none());
+        Self::Found {
+            by_number: found,
+            behind_a_comment,
+        }
     }
 
-    /// Whether an unread writing of object `number`, whose entry names the place `entry`, stands after
-    /// the one found at `found`.
-    ///
-    /// Bytes in a string or a comment are no writing where the entry is only off its own object. Where
-    /// it leads nearer to them than to the object found, a program that looks for the header about the
-    /// entry finds them, and shows what they say. In the object found itself they are part of what was
-    /// compared.
-    pub(super) fn has_one_after(&self, number: u32, found: usize, entry: usize) -> bool {
-        let Self::Found(headers) = self else {
-            return true;
-        };
-        headers.get(&number).is_some_and(|unread| {
-            unread.iter().any(|&Unread { at, stands }| {
-                at > found
-                    && match stands {
-                        Stands::Alone => true,
-                        Stands::InTheObjectAt(object) if object == found => false,
-                        Stands::InTheObjectAt(_) | Stands::InAComment => {
-                            entry.abs_diff(at) <= entry.abs_diff(found)
-                        }
-                    }
-            })
+    /// Whether a header of object `number` that no object was read from stands after `found`, where one was.
+    pub(super) fn has_an_unread_one_after(&self, number: u32, found: usize) -> bool {
+        self.any(number, |header| {
+            header.at > found && matches!(header.stands, Stands::Unread)
         })
+    }
+
+    /// Whether `entry`, which has no header of object `number`, leads at least as near to another one
+    /// as to the one found at `found`.
+    ///
+    /// A program that looks for the header about the entry finds that one, and shows what it says: a
+    /// writing this reader could read and passed over for a later one, a damaged one, or bytes in a
+    /// string or a comment, which by the syntax are no writing and are no matter where the entry is only
+    /// off its own object. In the object found itself they are part of what was compared.
+    pub(super) fn has_one_nearer(&self, number: u32, found: usize, entry: usize) -> bool {
+        self.any(number, |header| {
+            header.at != found
+                && !matches!(header.stands, Stands::InTheObjectAt(object) if object == found)
+                && entry.abs_diff(header.at) <= entry.abs_diff(found)
+        })
+    }
+
+    /// Whether `asked` holds of a header that may be object `number`'s, or nobody looked.
+    fn any(&self, number: u32, asked: impl Fn(&Header) -> bool) -> bool {
+        match self {
+            Self::NotLookedFor => true,
+            Self::Found {
+                by_number,
+                behind_a_comment,
+            } => {
+                let of_any = behind_a_comment.iter().map(|&at| Header {
+                    at,
+                    stands: Stands::Unread,
+                });
+                let of_it = by_number.get(&number).into_iter().flatten().copied();
+                of_it.chain(of_any).any(|header| asked(&header))
+            }
+        }
     }
 }
 
@@ -138,9 +162,8 @@ fn read_from(bytes: &[u8], start: usize, until: usize, limits: Limits) -> (Read,
     let mut parser = Parser::at(bytes.get(..until).unwrap_or(bytes), start, limits);
     let read = match parser.parse_indirect_object() {
         Err(_) => Read::Nothing,
-        Ok((_, Object::Stream(_))) => Read::Stream,
         Ok(_) if parser.position() >= until => Read::Cut,
-        Ok(_) => Read::Whole(parser.position()),
+        Ok(_) => Read::Whole,
     };
     (read, parser.examined().saturating_sub(start))
 }
@@ -154,30 +177,70 @@ pub(super) fn is_headed(bytes: &[u8], at: usize, number: u32) -> bool {
         && lexer.next_token() == Some(Token::Keyword(b"obj"))
 }
 
-/// Every `N G obj` that begins at `end` or after it, with its number, earliest first.
+/// Every `N G obj` that begins at `end` or after it, with its number, and where every `obj` stands that a
+/// comment may part from its numbers, earliest first. ISO 32000-2 §7.3.10:
 ///
 /// > The definition of an indirect object in a PDF file shall consist of its object number and
 /// > generation number (separated by white-space), followed by the value of the object bracketed
 /// > between the keywords obj and endobj
-///
-/// (ISO 32000-2 §7.3.10.)
-fn headers(bytes: &[u8], end: usize) -> Vec<(usize, u32)> {
+fn headers(bytes: &[u8], end: usize) -> (Vec<(usize, u32)>, Vec<usize>) {
     // not a repair: an update begins where the signed bytes end, which is inside the file.
     let tail = bytes.get(end..).unwrap_or_default();
-    tail.windows(3)
+    let (mut found, mut behind_a_comment) = (Vec::new(), Vec::new());
+    for (at, _) in tail
+        .windows(3)
         .enumerate()
         .filter(|(_, window)| *window == b"obj")
-        .filter_map(|(at, _)| {
-            let before = trimmed(tail.get(..at)?);
-            let (before, _) = number_at_the_end(before)?;
-            let spaced = trimmed(before);
-            if spaced.len() == before.len() {
-                return None;
-            }
-            let (before, number) = number_at_the_end(spaced)?;
-            Some((end.saturating_add(before.len()), number))
-        })
-        .collect()
+    {
+        // not a repair: a place in `tail`.
+        let before = tail.get(..at).unwrap_or_default();
+        if let Some((start, number)) = header_at_the_end(before) {
+            found.push((end.saturating_add(start), number));
+        }
+        if may_be_behind_a_comment(before) {
+            behind_a_comment.push(end.saturating_add(at));
+        }
+    }
+    (found, behind_a_comment)
+}
+
+/// Where the two numbers of a header that `before` ends in begin, and the first of them.
+fn header_at_the_end(before: &[u8]) -> Option<(usize, u32)> {
+    let (before, _) = number_at_the_end(trimmed(before))?;
+    let spaced = trimmed(before);
+    if spaced.len() == before.len() {
+        return None;
+    }
+    let (before, number) = number_at_the_end(spaced)?;
+    Some((before.len(), number))
+}
+
+/// Whether a line that ends between the `obj` after `before` and the two numbers it would be headed by
+/// has a PERCENT SIGN, so that what stands before the word may be a comment and the numbers before that.
+fn may_be_behind_a_comment(before: &[u8]) -> bool {
+    let is_an_end = |byte: &u8| matches!(byte, b'\r' | b'\n');
+    let mut before = before;
+    for _ in 0..2 {
+        let kept = trimmed(before);
+        let spaces = before.get(kept.len()..).unwrap_or_default();
+        if spaces.iter().any(is_an_end)
+            && kept
+                .rsplit(is_an_end)
+                .next()
+                .is_some_and(|line| line.contains(&b'%'))
+        {
+            return true;
+        }
+        let digits = kept.iter().rev().take_while(|byte| byte.is_ascii_digit());
+        let digits = digits.count();
+        if digits == 0 {
+            return false;
+        }
+        before = kept
+            .get(..kept.len().saturating_sub(digits))
+            .unwrap_or_default();
+    }
+    false
 }
 
 /// `bytes` without the white-space at its end (ISO 32000-2 §7.2.3, Table 1).
