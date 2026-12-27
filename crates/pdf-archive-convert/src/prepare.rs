@@ -340,6 +340,10 @@ impl Cleaned {
 /// Nothing is prepared that no failed requirement asked for: a document that already conforms
 /// does not have its packet read, which is what keeps `doc/adr/0947`'s first rule true of this
 /// slice as well.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one independent fact of the document, and none a state of another"
+)]
 pub(super) struct Prepared {
     /// The appearances this conversion constructs, by annotation, as the fonts' survey walks them
     /// (ADR 6629): empty where nothing that reads them was asked.
@@ -543,6 +547,14 @@ pub(super) struct Prepared {
     /// The content streams written with each integer past ISO 19005-2 section 6.1.13's bound as
     /// the real of its value, or why none are (`doc/adr/3533`).
     pub(super) integer_reals: Result<super::integer_reals::Restated, Because>,
+    /// The names, strings and numbers past a bound of ISO 19005-2 section 6.1.13 as they are written, and
+    /// the bound names as UTF-8 (`super::limits`, ADR 10628).
+    pub(super) limits: Result<super::limits::Limits, Because>,
+    /// The inks of more than one definition, each definition after the first under a name of its own
+    /// (`super::inks`, ADR 10630).
+    pub(super) inks: Result<super::inks::Inks, Because>,
+    /// Whether the history names what was done to the document before these rewrites began.
+    pub(super) written_first: bool,
     /// The Type 3 fonts given a glyph procedure for each code they show and describe no glyph
     /// for, or why they are not (ISO 19005-2 section 6.2.11.4.1, ISO 19005-4 section 6.2.10.4.1,
     /// `doc/adr/2918`).
@@ -1502,6 +1514,8 @@ impl StreamRepairs {
             inline_smoothing: self.inline_smoothing.as_ref().ok(),
             inline_filters: self.inline_filters.as_ref().ok(),
             unreferenced,
+            limits: None,
+            inks: None,
         }
     }
 
@@ -1978,7 +1992,10 @@ impl SettledRepairs {
     fn of(
         reads: &Reads<'_>,
         (photographed, taken_off): (&BTreeSet<ObjectId>, &BTreeSet<ObjectId>),
-        as_drawn: Option<&super::as_drawn::Drawn>,
+        (as_drawn, limits): (
+            Option<&super::as_drawn::Drawn>,
+            Option<&super::limits::Limits>,
+        ),
         mut edits: ContentEdits,
         resources_defined: bool,
     ) -> Self {
@@ -2008,8 +2025,12 @@ impl SettledRepairs {
         }
         let integer_reals_refused =
             Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM);
-        let integer_reals = asked(wanted(Rewrite::IntegerWrittenAsReal), || {
-            super::integer_reals::walk(document, survey, &edits, integer_reals_refused.clone())?
+        let asked_for = wanted(Rewrite::IntegerWrittenAsReal);
+        let renamed = limits.is_some_and(super::limits::Limits::renames);
+        let integer_reals = asked(asked_for || renamed, || {
+            let refused = integer_reals_refused.clone();
+            super::integer_reals::walk(document, survey, &edits, limits, refused)?
+                .asked_for(asked_for)
                 .settle(
                     document,
                     (taken_off, photographed),
@@ -2531,6 +2552,25 @@ impl Prepared {
             &destinations.intent,
             (destinations.cmyk_by_supply, departed),
         );
+        // An operator's `winner` leaves one definition of each ink, and nothing to tell apart.
+        let inks = asked(
+            wanted_by(&failed, Rewrite::InkRenamed) && remedies.separations.is_empty(),
+            || super::inks::Inks::of(document, plan),
+        );
+        // Before the photographs, because a page whose values past a bound are written needs none.
+        let limits = asked(
+            wanted_by(&failed, Rewrite::WithinTheLimits)
+                || failed.contains(super::integer_reals::ROW),
+            || {
+                super::limits::Limits::of(
+                    document,
+                    &failed,
+                    surveyed.survey.as_ref(),
+                    plan,
+                    &mut spare,
+                )
+            },
+        );
         // **The definitions are worked out before the fonts**, because a name this reader draws
         // from its own faces is defined as a font the embedding route then has to embed
         // (`doc/adr/2522`). `fonts/font-programs-embedded` did not fail in the source, which
@@ -2752,7 +2792,11 @@ impl Prepared {
             (
                 fonts_survey.as_ref().or(survey.as_ref()),
                 input,
-                repairs.written(unreferenced.as_ref()),
+                super::fenced::Written {
+                    limits: limits.as_ref().ok(),
+                    inks: inks.as_ref().ok(),
+                    ..repairs.written(unreferenced.as_ref())
+                },
                 surveyed.photographs_blended && supplied_cmyk.is_ok(),
             ),
             &standard_fonts,
@@ -3090,7 +3134,7 @@ impl Prepared {
                         document,
                         &constructed,
                         &fonts,
-                        plan.target,
+                        (plan.target, plan.counting()),
                         wanted(Rewrite::FontMapsAsRead),
                         &mut spare,
                     )
@@ -3106,7 +3150,7 @@ impl Prepared {
         } = SettledRepairs::of(
             &reads,
             (&photographed, &taken_off),
-            as_drawn.as_ref().ok(),
+            (as_drawn.as_ref().ok(), limits.as_ref().ok()),
             edits,
             defined_resources
                 .as_ref()
@@ -3157,11 +3201,8 @@ impl Prepared {
                     document,
                     input,
                     survey,
-                    (
-                        plan.target,
-                        to_unicode.as_ref().ok(),
-                        wanted(Rewrite::FontMapsAsRead),
-                    ),
+                    (plan.target, plan.counting()),
+                    (to_unicode.as_ref().ok(), wanted(Rewrite::FontMapsAsRead)),
                     &mut spare,
                 )
             });
@@ -3267,6 +3308,14 @@ impl Prepared {
                 .and_then(DerivedMaps::history)
                 .map(|entry| (Rewrite::ToUnicode, entry)),
         );
+        named_rewrites.extend(
+            truetype
+                .standard_encodings
+                .as_ref()
+                .ok()
+                .and_then(|encodings| to_unicode::history_of(&encodings.unknown.values()))
+                .map(|entry| (Rewrite::StandardTrueTypeEncoding, entry)),
+        );
         let named_rewrite_history: Vec<String> = named_rewrites
             .iter()
             .map(|(_, entry)| entry.clone())
@@ -3291,6 +3340,24 @@ impl Prepared {
         } = FontRestatements::of(&reads, &substitutes);
         let signatures_history = signatures_history(plan, &signatures);
         let permissions_history = permissions_history(plan, document, &failed);
+        // A font name an embedded program or a removed entry answers is not written by this.
+        let answered_by_the_fonts = substitutes
+            .as_ref()
+            .is_ok_and(|substitutes| substitutes.font_names_restated)
+            || unreferenced
+                .as_ref()
+                .is_some_and(|removal| removal.answers_bound_names);
+        let limits_history = limits
+            .as_ref()
+            .ok()
+            .filter(|_| {
+                !answered_by_the_fonts
+                    || super::limits::ROWS
+                        .iter()
+                        .any(|row| *row != super::limits::BOUND_NAMES && failed.contains(row))
+            })
+            .and_then(super::limits::Limits::history);
+        let inks_history = inks.as_ref().ok().and_then(super::inks::Inks::history);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(
             plan.target,
@@ -3336,6 +3403,8 @@ impl Prepared {
                 undecodable: undecodable_history.as_deref(),
                 ascii_data: ascii_data_history.as_deref(),
                 damaged_data: damaged_data_history.as_deref(),
+                limits: limits_history.as_deref(),
+                inks: inks_history.as_deref(),
                 header: header_history.as_deref(),
                 parent_tree: parent_tree_history.as_deref(),
                 cmap: cmap_history.as_deref(),
@@ -3448,6 +3517,16 @@ impl Prepared {
             }
             ascii_data => ascii_data,
         };
+        let limits = unless_recorded(
+            limits,
+            recorded_it || limits_history.is_none(),
+            super::limits::NO_PLACE_TO_RECORD,
+        );
+        let inks = unless_recorded(
+            inks,
+            recorded_it || inks_history.is_none(),
+            super::inks::NO_PLACE_TO_RECORD,
+        );
         let base_standard = match base_standard {
             Ok(_) if damaged_data_history.is_some() && !recorded_it => Err(Because::NotBuiltYet(
                 super::base_standard::NO_PLACE_TO_RECORD,
@@ -3690,6 +3769,9 @@ impl Prepared {
             inline_smoothing,
             inline_filters,
             integer_reals,
+            limits,
+            inks,
+            written_first: provenance.recovered.is_some(),
             type3_glyphs,
             actions,
             forbidden_annotations,
@@ -3996,6 +4078,13 @@ impl Prepared {
             Rewrite::EmbeddedFileRemoved => self.embedded_files.as_ref().err().cloned(),
             Rewrite::HexadecimalDigitCompleted => self.hexadecimal.as_ref().err().cloned(),
             Rewrite::IntegerWrittenAsReal => self.integer_reals.as_ref().err().cloned(),
+            // A name written anew in the objects is written anew in the content that names them.
+            Rewrite::InkRenamed => self.inks.as_ref().err().cloned(),
+            Rewrite::WithinTheLimits => match &self.limits {
+                Err(because) => Some(because.clone()),
+                Ok(limits) if limits.renames() => self.integer_reals.as_ref().err().cloned(),
+                Ok(_) => None,
+            },
             Rewrite::RunWrittenAsDrawn => self
                 .as_drawn
                 .as_ref()
@@ -4144,6 +4233,21 @@ impl Prepared {
         }
     }
 
+    /// The streams that hold what an implementation limit moved: the ones bracketing a page restated in
+    /// larger units (`doc/adr/2888`), and the ones holding a long string whole (ADR 10628).
+    fn add_restated_within_bounds(&self, out: &mut BTreeMap<ObjectId, Object>) {
+        if let Ok(boundaries) = &self.boundaries {
+            for (id, object) in &boundaries.restated.written {
+                out.insert(*id, object.clone());
+            }
+        }
+        if let Ok(limits) = &self.limits {
+            for (id, object) in &limits.added {
+                out.insert(*id, object.clone());
+            }
+        }
+    }
+
     pub(super) fn added(&self) -> BTreeMap<ObjectId, Object> {
         let mut out: BTreeMap<ObjectId, Object> = self.type3_procedures().collect();
         if let Ok(intent) = &self.intent
@@ -4157,12 +4261,7 @@ impl Prepared {
             out.insert(metadata.at, object.clone());
         }
         self.add_defaults(&mut out);
-        // The streams bracketing a page restated in larger units (`doc/adr/2888`).
-        if let Ok(boundaries) = &self.boundaries {
-            for (id, object) in &boundaries.restated.written {
-                out.insert(*id, object.clone());
-            }
-        }
+        self.add_restated_within_bounds(&mut out);
         if let Ok(maps) = &self.to_unicode {
             for (id, object) in &maps.written {
                 out.insert(*id, object.clone());
@@ -4808,8 +4907,9 @@ struct TrueTypeRoutes {
 ///
 /// Every one of them needs `pdf_archive::survey::Survey`, which walks each page's content
 /// streams — so the walk is made once where any of them is wanted and not at all where none is.
-const SURVEYED: [Rewrite; 19] = [
+const SURVEYED: [Rewrite; 20] = [
     Rewrite::PageSharedDestinationProfile,
+    Rewrite::WithinTheLimits,
     Rewrite::DestinationProfileReplaced,
     Rewrite::IntegerWrittenAsReal,
     Rewrite::InlineInterpolationOff,

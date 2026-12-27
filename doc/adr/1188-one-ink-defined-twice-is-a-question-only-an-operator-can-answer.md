@@ -1,5 +1,7 @@
 # 1188 — One ink defined twice is a question only an operator can answer
 
+> **Amended by ADR 10630**: the default answer keeps each definition under an ink's name of its own; `winner` stays for the operator who wants one.
+
 Status: accepted and **built**. Session 1175.
 Context: `crates/pdf-transform/src/archive/{config,remedies,rewrite,sites,mod}.rs`,
 `crates/pdf-archive/src/table/graphics.rs`, `crates/pdf-transform/tests/archive.rs`,

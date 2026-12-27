@@ -1550,6 +1550,12 @@ pub struct Conversion {
     /// the damage, what it reported and its length. Empty for every conversion whose streams
     /// decoded whole (ADR 3522).
     pub damaged_data_restated: Vec<super::DamagedDataRestated>,
+    /// The names, strings and numbers written within ISO 19005-2 section 6.1.13's bounds, a line for each
+    /// name and for each kind of the others, with the places (ADR 10628).
+    pub within_the_limits: Vec<String>,
+    /// The inks defined more than one way, a line for each with the names its definitions were given
+    /// (ADR 10630).
+    pub inks_renamed: Vec<String>,
     /// Every damaged font program removed because no page shows text with its font, the loss
     /// `unshown-damaged-program`: each by its object, its fonts, the stage that reported the damage
     /// and how many bytes it handed over. Empty for every conversion that removed none (ADR 9815).
@@ -1789,6 +1795,8 @@ impl Conversion {
             undecodable_streams: Vec::new(),
             ascii_data_restated: Vec::new(),
             damaged_data_restated: Vec::new(),
+            within_the_limits: Vec::new(),
+            inks_renamed: Vec::new(),
             unshown_programs_removed: Vec::new(),
             removed_transfer_functions: Vec::new(),
             pages_drawn_twice: Vec::new(),
@@ -2082,6 +2090,24 @@ impl Conversion {
                     self.ascii_data_restated
                         .iter()
                         .map(ascii_data_to_json)
+                        .collect(),
+                ),
+            ),
+            (
+                "within_the_limits".to_owned(),
+                Value::Array(
+                    self.within_the_limits
+                        .iter()
+                        .map(|line| Value::text(line.clone()))
+                        .collect(),
+                ),
+            ),
+            (
+                "inks_renamed".to_owned(),
+                Value::Array(
+                    self.inks_renamed
+                        .iter()
+                        .map(|line| Value::text(line.clone()))
                         .collect(),
                 ),
             ),
@@ -2703,6 +2729,7 @@ fn redrawn_json(redrawn: &crate::Redrawing) -> Value {
             ("glyphs".to_owned(), count(font.glyphs)),
             ("characters".to_owned(), count(font.characters)),
             ("counted".to_owned(), count(font.counted)),
+            ("counted_written".to_owned(), count(font.counted_written)),
             ("not_drawn".to_owned(), count(font.undrawn)),
             ("without_a_shape".to_owned(), count(font.unshaped)),
             ("stand_in".to_owned(), Value::Bool(font.stand_in)),
@@ -3193,7 +3220,7 @@ impl Conversion {
             let fonts: Vec<_> = self
                 .unknown_characters
                 .iter()
-                .filter(|font| font.left_out == left_out)
+                .filter(|font| font.unknown > 0 && font.left_out == left_out)
                 .collect();
             if fonts.is_empty() {
                 continue;
@@ -3204,6 +3231,22 @@ impl Conversion {
                 fonts.len()
             );
             for font in fonts {
+                let _ = writeln!(out, "    {}", font.describe());
+            }
+        }
+        let counted: Vec<_> = self
+            .unknown_characters
+            .iter()
+            .filter(|font| font.unknown == 0 && font.written > 0)
+            .collect();
+        if !counted.is_empty() {
+            let _ = writeln!(
+                out,
+                "  {} font(s) show codes the source maps to no character and this converter counted on \
+                 to one for, which the archive holds:",
+                counted.len()
+            );
+            for font in counted {
                 let _ = writeln!(out, "    {}", font.describe());
             }
         }
@@ -3341,6 +3384,21 @@ impl Conversion {
             );
             for stream in &self.ascii_data_restated {
                 let _ = writeln!(out, "      {}", stream.sentence());
+            }
+        }
+        if !self.within_the_limits.is_empty() {
+            let _ = writeln!(
+                out,
+                "  values past a bound of this part are written within it:"
+            );
+            for line in &self.within_the_limits {
+                let _ = writeln!(out, "    {line}");
+            }
+        }
+        if !self.inks_renamed.is_empty() {
+            let _ = writeln!(out, "  inks of more than one definition:");
+            for line in &self.inks_renamed {
+                let _ = writeln!(out, "    {line}");
             }
         }
         if !self.damaged_data_restated.is_empty() {
@@ -3640,21 +3698,15 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
         ),
         (
             "codes_without_a_character_by_font".to_owned(),
-            Value::Array(
-                page.unnamed_in
-                    .iter()
-                    .map(|(font, codes)| {
-                        Value::Object(vec![
-                            ("font".to_owned(), Value::text(font)),
-                            ("codes".to_owned(), count(*codes)),
-                        ])
-                    })
-                    .collect(),
-            ),
+            codes_by_font_to_json(&page.unnamed_in),
         ),
         (
             "codes_without_a_character_read_as_unknown".to_owned(),
             Value::Bool(page.unknown_characters && page.text_laid && page.unnamed_codes > 0),
+        ),
+        (
+            "codes_counted_on_to_by_font".to_owned(),
+            codes_by_font_to_json(&page.counted_in),
         ),
         ("text_not_read".to_owned(), Value::Bool(page.text_unread)),
         (
@@ -3693,12 +3745,31 @@ fn photographed_to_json(page: &super::PhotographedPage) -> Value {
 }
 
 /// One font with codes no character was found for, as JSON, and what of its own map was not read.
+/// How many codes of a page are counted in each font.
+fn codes_by_font_to_json(fonts: &[(String, usize)]) -> Value {
+    Value::Array(
+        fonts
+            .iter()
+            .map(|(font, codes)| {
+                Value::Object(vec![
+                    ("font".to_owned(), Value::text(font)),
+                    (
+                        "codes".to_owned(),
+                        Value::Integer(i64::try_from(*codes).unwrap_or(i64::MAX)),
+                    ),
+                ])
+            })
+            .collect(),
+    )
+}
+
 fn unknown_characters_to_json(font: &crate::UnknownCharacters) -> Value {
     let count = |n: usize| Value::Integer(i64::try_from(n).unwrap_or(i64::MAX));
     Value::Object(vec![
         ("font".to_owned(), Value::text(&font.font)),
         ("unknown".to_owned(), count(font.unknown)),
         ("counted".to_owned(), count(font.counted)),
+        ("counted_written".to_owned(), count(font.written)),
         ("codes".to_owned(), count(font.codes)),
         ("left_out".to_owned(), Value::Bool(font.left_out)),
         (

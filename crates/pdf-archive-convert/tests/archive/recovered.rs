@@ -771,10 +771,15 @@ fn a_source_the_reader_draws_no_page_of_is_refused_by_name() {
     );
     let refusal = attempt(&source, Target::Two(Level::B), authorised())
         .expect_err("no page, nothing to write");
-    let pdf_transform::Refusal::Reconstructed(sentence) = refusal else {
+    let pdf_transform::Refusal::HoldsNoPage {
+        sentence,
+        list_read: false,
+        ..
+    } = refusal
+    else {
         panic!("another variant: {refusal}");
     };
-    assert!(sentence.contains("draws no page"), "{sentence}");
+    assert!(sentence.contains("no page was found"), "{sentence}");
 }
 
 #[test]

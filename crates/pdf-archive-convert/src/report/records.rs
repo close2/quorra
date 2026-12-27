@@ -173,6 +173,8 @@ impl Conversion {
             restated_type3_widths: _,
             undecodable_streams: _,
             ascii_data_restated: _,
+            within_the_limits: _,
+            inks_renamed: _,
             damaged_data_restated: _,
             unshown_programs_removed: _,
             shown_annotations: _,

@@ -2471,6 +2471,13 @@ fn a_property_its_own_schema_does_not_define_is_removed_only_with_authorisation(
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
         unknown_character: false,
+        counted_character: false,
+        name_renamed: false,
+        name_cut: false,
+        string_moved: false,
+        string_cut: false,
+        number_clamped: false,
+        ink_renamed: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -9502,72 +9509,8 @@ fn a_colour_specification_the_part_ignores_is_removed_only_with_authorisation() 
     assert!(output.is_none(), "unauthorised, so nothing is written");
 
     let authorised = Authorisations {
-        image_smoothing: false,
-        metadata_property: false,
-        annotation_printing: false,
         jpeg2000_colour_fallback: true,
-        signature_assertion: false,
-        forbidden_annotation: false,
-        interactive_behaviour: false,
-        encryption: false,
-        page_boundary: false,
-        hidden_annotation: false,
-        appearance_states: false,
-        automatic_states: false,
-        metadata_packet: false,
-        field_appearances: false,
-        xfa_form: false,
-        embedded_file: false,
-        transfer_function: false,
-        halftone_name: false,
-        halftone: false,
-        overprint_mode: false,
-        language_identifier: false,
-        machine_face: false,
-        substitute_stretch: false,
-        glyphs_from_to_unicode: false,
-        unknown_character: false,
-        press_assumed: false,
-        recovered_structure: false,
-        text_as_image: false,
-        page_as_image: false,
-        tagging_of_photographed_pages: false,
-        optional_content_of_photographed_pages: false,
-        page_not_held: false,
-        page_not_held_stated: false,
-        recovered_structure_stated: false,
-        layout_from_this_viewer: false,
-        content_as_drawn: false,
-        undecodable_stream: false,
-        unreadable_program: false,
-        stand_in_face: false,
-        actual_text_private_use: false,
-        type3_width_as_drawn: false,
-        ascii_data_as_decoded: false,
-        tagging_of_preserved_marks: false,
-        tagging_of_preserved_marks_stated: false,
-        damaged_data_as_decoded: false,
-        font_maps_as_read: false,
-        cmyk_by_formula: false,
-        grey_as_the_press_black: false,
-        printed_rendition: false,
-        postscript_for_print: false,
-        unmapped_structure_type: false,
-        unmapped_structure_type_stated: false,
-        associated_file_relationship: false,
-        unselected_appearance: false,
-        cid_to_gid_map_as_read: false,
-        unshown_codes_re_split: false,
-        refused_map_as_drawn: false,
-        counter_control_hint: false,
-        unheld_cmap_entries: false,
-        unshown_damaged_program: false,
-        destination_profile_replaced: false,
-        picture_incomplete: false,
-        picture_incomplete_stated: false,
-        program_redrawn: false,
-        program_redrawn_stated: false,
-        stand_in_outlines: false,
+        ..Authorisations::default()
     };
     let (report, output) = convert(&source, target, authorised);
     assert_eq!(
@@ -9624,6 +9567,13 @@ fn a_file_marking_no_specification_best_keeps_the_one_a_jp2_reader_uses() {
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
         unknown_character: false,
+        counted_character: false,
+        name_renamed: false,
+        name_cut: false,
+        string_moved: false,
+        string_cut: false,
+        number_clamped: false,
+        ink_renamed: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -9723,6 +9673,13 @@ fn two_specifications_marked_best_that_this_viewer_draws_neither_of_stay_refused
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
         unknown_character: false,
+        counted_character: false,
+        name_renamed: false,
+        name_cut: false,
+        string_moved: false,
+        string_cut: false,
+        number_clamped: false,
+        ink_renamed: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -9811,6 +9768,13 @@ fn one_specification_with_a_method_the_part_forbids_stays_refused() {
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
         unknown_character: false,
+        counted_character: false,
+        name_renamed: false,
+        name_cut: false,
+        string_moved: false,
+        string_cut: false,
+        number_clamped: false,
+        ink_renamed: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -13635,6 +13599,13 @@ fn an_annotation_of_a_forbidden_subtype_goes_only_with_authorisation() {
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
         unknown_character: false,
+        counted_character: false,
+        name_renamed: false,
+        name_cut: false,
+        string_moved: false,
+        string_cut: false,
+        number_clamped: false,
+        ink_renamed: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -14066,6 +14037,13 @@ fn every_loss() -> Authorisations {
         substitute_stretch: false,
         glyphs_from_to_unicode: false,
         unknown_character: false,
+        counted_character: false,
+        name_renamed: false,
+        name_cut: false,
+        string_moved: false,
+        string_cut: false,
+        number_clamped: false,
+        ink_renamed: false,
         press_assumed: false,
         recovered_structure: false,
         text_as_image: false,
@@ -14774,7 +14752,7 @@ fn a_colourant_defined_two_ways_is_refused_by_name_until_somebody_chooses() {
     assert!(
         matches!(
             decision(&report, "graphics/separations-of-one-name-agree"),
-            Decision::Refused(_)
+            Decision::Unauthorised { .. }
         ),
         "nothing in the file says which definition its producer meant"
     );
@@ -14848,7 +14826,7 @@ fn a_supply_that_names_no_winner_leaves_the_requirement_refused() {
     assert!(output.is_none(), "no file is written");
     assert!(matches!(
         decision(&report, "graphics/separations-of-one-name-agree"),
-        Decision::Refused(_)
+        Decision::Unauthorised { .. }
     ));
 }
 
@@ -14862,7 +14840,7 @@ fn a_colourant_defined_two_ways_is_refused_at_part_two_as_at_part_four() {
     assert!(
         matches!(
             decision(&report, "graphics/separations-of-one-name-agree"),
-            Decision::Refused(_)
+            Decision::Unauthorised { .. }
         ),
         "{:?}",
         decision(&report, "graphics/separations-of-one-name-agree")
@@ -21672,10 +21650,16 @@ mod the_picture_is_always_had;
 mod an_answer_at_its_own_site;
 #[path = "archive/annotation_flags.rs"]
 mod annotation_flags;
+#[path = "archive/counted_characters.rs"]
+mod counted_characters;
+#[path = "archive/inks_of_two_definitions.rs"]
+mod inks_of_two_definitions;
 #[path = "archive/maps_written_again.rs"]
 mod maps_written_again;
 #[path = "archive/marks_kept_as_shown.rs"]
 mod marks_kept_as_shown;
+#[path = "archive/values_past_a_bound.rs"]
+mod values_past_a_bound;
 
 #[path = "archive/as_drawn.rs"]
 mod as_drawn;

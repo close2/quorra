@@ -1427,7 +1427,7 @@ fn unknown_of<'a>(
     (site, losses): (&str, Losses),
     unknown: &'a UnknownByRow,
 ) -> &'a [super::super::UnknownCharacters] {
-    if losses.contains(Loss::UnknownCharacter) {
+    if losses.contains(Loss::UnknownCharacter) || losses.contains(Loss::CountedCharacter) {
         unknown.at(site)
     } else {
         &[]

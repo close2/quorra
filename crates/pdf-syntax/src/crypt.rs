@@ -1088,7 +1088,8 @@ const MOST_HASHED_BYTES: usize = 1 << 12;
 /// # Errors
 ///
 /// What the only password was refused for, [`SyntaxError::PasswordRequired`] where several were
-/// tried, and [`SyntaxError::UnsupportedEncryption`] past [`MOST_HASHED_BYTES`].
+/// tried, and [`SyntaxError::LimitExceeded`] past [`MOST_HASHED_BYTES`]: a bound of this reader's, and no
+/// word about the file's encryption.
 fn first_that_authenticates<T>(
     passwords: &[&str],
     hashed: &[&[u8]],
@@ -1101,11 +1102,10 @@ fn first_that_authenticates<T>(
                 .iter()
                 .fold(0_usize, |sum, entry| sum.saturating_add(entry.len()));
             if bytes > MOST_HASHED_BYTES {
-                return Err(SyntaxError::UnsupportedEncryption {
-                    detail: format!(
-                        "its /O, /U and first file identifier are {bytes} bytes, and a list of \
-                         passwords is tried against at most {MOST_HASHED_BYTES}"
-                    ),
+                return Err(SyntaxError::LimitExceeded {
+                    at: 0,
+                    limit: "MOST_HASHED_BYTES, the bytes of /O, /U and the first file identifier a \
+                            list of passwords is tried against,",
                 });
             }
         }

@@ -216,10 +216,7 @@ pub(super) fn prepare_fonts(
                     &fenced,
                     kept.drawn.unwrap_or(&none_drawn),
                 )
-                .with_unknown_characters(
-                    plan.authorised_at_any(&UNICODE_REQUIREMENTS)
-                        .grants(Loss::UnknownCharacter),
-                ),
+                .with_characters(plan.authorised_at_any(&UNICODE_REQUIREMENTS), plan.target),
                 defined,
                 write_fitting: !faces.grants(Loss::SubstituteStretch),
                 shipped_over_the_machines: faces.grants(Loss::MachineFace),

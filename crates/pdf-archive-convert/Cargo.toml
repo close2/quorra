@@ -22,6 +22,7 @@ pdf-archive.workspace = true
 # glyph-name route to a character — is a reading this tree has already made once.
 pdf-font.workspace = true
 pdf-model.workspace = true
+pdf-spec.workspace = true
 # A signature the conversion would invalidate is read as §12.8 states it.
 pdf-signature.workspace = true
 pdf-render.workspace = true

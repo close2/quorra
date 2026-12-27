@@ -78,6 +78,34 @@ pub(super) fn beside_the_producers(
         .then_some(written)
 }
 
+/// `written`, a map this conversion writes that reads as `read`, with an entry for each of `counted`, the
+/// codes it leaves out though this reader counted on to a character for them (ADR 10626); `None` where its
+/// program cannot take them, and where what is written does not say each of them.
+pub(super) fn with_counted(
+    document: &Document,
+    written: &Object,
+    read: &ToUnicode,
+    counted: &[(Code, String)],
+) -> Option<Object> {
+    let stream = written.as_stream()?;
+    let data = document.decoded_stream_data(stream)?;
+    let entries: Vec<(Code, &str)> = counted
+        .iter()
+        .map(|(code, text)| (*code, text.as_str()))
+        .collect();
+    let program = with_entries(&data, &entries)?;
+    let now = ToUnicode::parse_on(&program, read.base().cloned());
+    let says_each = counted.iter().all(|(code, text)| {
+        let mut is = String::new();
+        now.append(*code, &mut is) && is == *text
+    });
+    let mut dict = stream.dict.clone();
+    for entry in ["Filter", "DecodeParms", "Length", "DL"] {
+        dict.remove(entry);
+    }
+    says_each.then(|| stream_object_with(dict, program))
+}
+
 /// `program` with `entries` after its codespace; `None` where it states none.
 fn with_entries(program: &[u8], entries: &[(Code, &str)]) -> Option<Vec<u8>> {
     let at = program

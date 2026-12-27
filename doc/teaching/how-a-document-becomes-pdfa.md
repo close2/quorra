@@ -297,9 +297,9 @@ anything is judged, `refuse_a_document_holding_none_of_its_pages` refuses a sour
 counts pages and holds none (ADR 2670), and `refuse_a_document_of_no_page` one whose tree counts none; `rebuild_a_declined_structure`, between the two, asks whether the
 source states its catalog and page tree at all; one that does not is refused unless the profile
 authorised `recovered-structure`, and then the conversion goes on over the structure this reader
-recovered (ADR 2502). A file with nothing to convert, by one of these or because its password is missing or
-it is no PDF, stays refused; where the profile asks and the target is 4f, `crates/pdf-archive-convert/src/envelope.rs`
-writes beside that refusal a one-page file that says what arrived and holds it, never opening it again (ADR 10022). A rebuild whose file would carry a stream the source's §7.6 decryption
+recovered (ADR 2502). A file with nothing to convert, by one of these or because its password or its certificate's key is missing, its
+encryption is by no method this program knows or it is no PDF, stays refused; where the profile asks and the target is 4f, `crates/pdf-archive-convert/src/envelope.rs`
+writes beside that refusal a one-page file that says what arrived and holds it, never opening it again (ADRs 10022 and 10627). A rebuild whose file would carry a stream the source's §7.6 decryption
 refused is the document's refusal by name, as stage 3's is: the `Declined` goes into the report's
 `refused` list, nothing is written, and the conversion returned decides nothing, since there is no
 rebuilt document to decide over (ADR 9135).
@@ -331,6 +331,8 @@ rebuilt document to decide over (ADR 9135).
    another, so the same step makes every reference name the object that holds the value, and a repair
    takes one step wherever the file took several (`crates/pdf-archive-convert/src/numbered/links.rs`, ADR 10388); a requirement the numbering itself met on its way, a missing
    file identifier for one, keeps the source's judgement (ADR 9924). The invoice has none, and is read as it is.
+   Before that, content that nests `q` past the 28 levels PDF/A-2 admits has its deep part put into form
+   XObjects (`crates/pdf-archive-convert/src/nesting.rs::unnested`, ADR 10629), which draw the same, and the document is judged again.
 2. **A source that already conforms is copied, not rewritten** — where its verdict is `Conforms`,
    its structure was read as written (no `recovered-structure`), `copied_whole` finds nothing in
    its trailer the archive may not carry, and it claims no PDF/UA conformance it does not meet
@@ -1010,8 +1012,10 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   archive no longer points a press at (`PRESERVED_HALFTONE_NAME`, ADR 9447), and the threshold
   screens' and the origins' files beside the halftone a press no longer screens with and the origin
   it no longer places it at (`PRESERVED_THRESHOLD_SCREEN`, `PRESERVED_HALFTONE_ORIGIN`, ADR 9471).
-  Each font holding codes the file names no character for is counted with them (`unknown_characters`, ADR 10021), with whether the map written leaves them out, as at PDF/A-4, or holds U+FFFD (ADR 10279), and named in the statement page's entry with the pages it is shown on (ADR 10224), a page kept as a picture names the fonts of such codes and says whether some of its text was not read
+  Each font holding codes the file names no character for is counted with them (`unknown_characters`, ADR 10021), with whether the map written leaves them out, as at PDF/A-4, or holds U+FFFD (ADR 10279), or the character this reader counted on to past the end of a range (ADR 10626), and named in the statement page's entry with the pages it is shown on (ADR 10224), a page kept as a picture names the fonts of such codes and says whether some of its text was not read
   (`PhotographedPage`, ADR 10173), and an envelope says first that the document was not converted and needs a person (ADR 10022).
+  Each name, string and number written within a bound is listed with its place (`within_the_limits`, ADR 10628), and each
+  ink of two definitions with the names they were given (`inks_renamed`, ADR 10630).
   Each named loss the archive took is also a warning on the same stream (`warn_of_the_losses_taken`,
   ADR 9813), each step a site tried before the one that answered it is a line *tried first* with why
   it did not (`Conversion::tried`, ADR 9870), each font redrawn is named with what of it was kept and lost,
@@ -1025,7 +1029,7 @@ caller through `crates/pdf-archive-convert/src/lib.rs::Converted`'s `conversion`
   (a refused row's `because` word and `reason` instead, and its `cause` where a reader's own error
   stopped the step, ADR 6653; a `tolerated` object where the validator found a tolerance, ADR
   7789), `achieved`, `substituted_fonts`, `constructed_appearances`, `recorded_in_xmp_history`, `settled`,
-  `unmapped_structure_types`, `unknown_characters`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
+  `unmapped_structure_types`, `unknown_characters`, `within_the_limits`, `inks_renamed`, `enveloped`, `opened_by_password_list_line`, `tried`, `redrawn_fonts`, and `cuts`, of the source beside them and of the output inside `achieved`.
   Beside it, the seam's `Report` says what became of a PDF/UA claim: `accessibility`, each entry's
   `loss` the sentence the error stream prints after *accessibility:*, and where the claim was cut
   because the source did not meet its part, `unmet` with each finding and `tolerated` with what

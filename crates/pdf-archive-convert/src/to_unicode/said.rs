@@ -8,8 +8,9 @@
 //! - **the file states a character**: its `/ToUnicode`, a glyph's name or the program it embeds, in
 //!   the order `pdf_font::LoadedFont::stated_text` states (ADR 10098);
 //! - **this reader counts on to one**, past the last code ISO 32000-2 §9.10.3 defines of a range (ADR
-//!   10218). The file does not state it, so no map does either: a map keeps it by holding the count
-//!   ([`super::by_code::gathered`], ADR 10278), and where it cannot, the archive has lost it;
+//!   10218). The file does not state it: a map keeps it by holding the count
+//!   ([`super::by_code::gathered`], ADR 10278), and where it cannot, or the target asks a character of
+//!   the code, the character is written as this reader's or lost ([`super::unknown::Counting`], ADR 10626);
 //! - **nothing says**, and a character this reader assumes there is not the file's (ADR 10001).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +23,7 @@ use pdf_syntax::Document;
 use pdf_syntax::object::Dictionary;
 
 use super::super::shown_fonts::distinct_codes;
-use super::unknown::asks_for_a_replacement;
+use super::unknown::{UNKNOWN, asks_for_a_replacement};
 use super::{UNUSABLE, characters_for, from_stated_encoding, said_unknown, subtype_is, usable};
 
 /// What the archive may say of one code.
@@ -31,7 +32,7 @@ pub(in super::super) enum Said {
     /// The characters the file states; U+FFFD where that is the file's own word for it.
     Stated(String),
     /// The characters this reader reads by counting on past what a range defines, where nothing in the
-    /// file states any. Never written as a mapping.
+    /// file states any. Written as a mapping only at a loss of its own ([`super::unknown::Counting`]).
     Counted(String),
     /// Nothing: no source names the code, and what a reader shows for it is that reader's guess.
     Unknown,
@@ -154,13 +155,14 @@ impl<'a> Source<'a> {
     }
 
     /// The characters this reader reads for `code` by counting on: only where it does, since a name it
-    /// assumed or the program's own word is read before the count (`pdf_font::LoadedFont::text`).
+    /// assumed or the program's own word is read before the count (`pdf_font::LoadedFont::text`). One a
+    /// count gives as U+FFFD is no character.
     fn counted(&self, code: Code) -> Option<String> {
-        let counted = counted_by(self.producer?, code)?;
+        let counted = counted_by(self.producer?, code).filter(|text| !text.contains(UNKNOWN))?;
         let read = match &self.by {
             By::Font(font) => {
                 let mut read = String::new();
-                font.text(code, &mut read) && read == counted
+                font.counted_text(code, &mut read) && read == counted
             }
             By::Names(_) => !self.producer?.states(code) && self.by_name(code).is_none(),
         };

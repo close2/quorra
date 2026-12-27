@@ -4366,7 +4366,15 @@ fn string_list(tbl: &toml::Table, key: &str) -> Vec<String> {
 /// whether a profile accepts a real press assumed for colour the file never characterised also
 /// decides which CMYK output intent a part 2 conversion writes — the shipped real press, or the
 /// profile of this renderer's own inks (A780, `doc/adr/2701`).
-const ASKED_AT_EVERY_TARGET: [Loss; 2] = [Loss::SignatureAssertion, Loss::PressAssumed];
+///
+/// [`Loss::CountedCharacter`] is asked wherever a page's text is written again, and the text under a
+/// picture is at every target, while the rows that state it bind the levels that ask a character of a
+/// code (ADR 10626).
+const ASKED_AT_EVERY_TARGET: [Loss; 3] = [
+    Loss::SignatureAssertion,
+    Loss::PressAssumed,
+    Loss::CountedCharacter,
+];
 
 /// The losses a site's answer takes beside the ones its row in the decision table names, each found
 /// where the converter answers the site and none of them conditional on anything a table states.

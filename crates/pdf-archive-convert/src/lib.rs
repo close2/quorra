@@ -182,13 +182,16 @@ mod hexadecimal;
 mod hidden_for_good;
 mod icc;
 mod in_place;
+mod inks;
 mod inline_filters;
 mod inline_smoothing;
 mod integer_reals;
 mod jpeg2000;
 mod languages;
 mod larger_units;
+mod limits;
 mod lowering;
+mod nesting;
 mod numbered;
 mod overprint;
 mod page_colours;
@@ -873,12 +876,11 @@ fn run_pass(
     let recovered_note = recovered.as_ref().map(|recovered| recovered.note.clone());
     // What the converted document is beside the source, each a sentence of the same history entry:
     // the structure rebuilt and the fonts redrawn.
-    let written_first: Vec<String> = recovered_note
+    let mut written_first: Vec<String> = recovered_note
         .iter()
         .map(RecoveredStructure::sentence)
         .chain(redrawn.map(redrawn::Redrawn::sentence))
         .collect();
-    let recovered_history = (!written_first.is_empty()).then(|| written_first.join("; "));
     let document = redrawn.map_or_else(
         || {
             recovered
@@ -889,7 +891,22 @@ fn run_pass(
     );
 
     // Stage 1: the validator is the reading. Nothing below re-reads ISO 19005.
-    let input = pdf_archive::check(document, plan.target);
+    let mut input = pdf_archive::check(document, plan.target);
+    // Content nested past section 6.1.13's bound is moved into forms before anything else is decided, so
+    // that every rewrite finds the forms as it finds the pages (`nesting`, ADR 10629).
+    let unnested = input
+        .failures()
+        .any(|judgement| judgement.id == nesting::ROW)
+        .then(|| nesting::unnested(document))
+        .flatten();
+    let document = unnested
+        .as_ref()
+        .map_or(document, |unnested| &unnested.document);
+    if let Some(unnested) = &unnested {
+        written_first.push(unnested.sentence());
+        input = pdf_archive::check(document, plan.target);
+    }
+    let recovered_history = (!written_first.is_empty()).then(|| written_first.join("; "));
     // **A source that already conforms is copied, not rewritten.** A conversion is a rewrite,
     // and a rewrite of a file that needs nothing changed can only lose: every byte offset
     // moves, so a signature the source carries — which ISO 19005-2 6.4.3 permits and Annex
@@ -910,6 +927,7 @@ fn run_pass(
     let stands = input.verdict() == Verdict::Conforms
         && recovered_note.is_none()
         && redrawn.is_none()
+        && unnested.is_none()
         && copied_whole(document)
         && accessibility::unshown(document, &BTreeSet::new(), false, plan.target).is_empty();
     // A repair edits objects by number, so a reference through a link is made to name the object that
@@ -1157,6 +1175,9 @@ fn run_pass(
         )));
     }
     conversion.recovered_structure = recovered_note;
+    conversion
+        .within_the_limits
+        .extend(unnested.as_ref().map(nesting::Unnested::sentence));
     if let Some(redrawn) = redrawn {
         conversion.redrawn.fonts.clone_from(&redrawn.fonts);
     }
@@ -1259,6 +1280,7 @@ fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<()
         Some(none_held) => Err(Refusal::HoldsNoPage {
             sentence: none_held.to_string(),
             stated: Some(none_held.stated),
+            list_read: true,
         }),
         None => Ok(()),
     }
@@ -1271,14 +1293,29 @@ fn refuse_a_document_holding_none_of_its_pages(document: &Document) -> Result<()
 ///
 /// [`Refusal::HoldsNoPage`].
 fn refuse_a_document_of_no_page(document: &Document) -> Result<(), Refusal> {
-    if Pages::new(document).is_empty() {
-        return Err(Refusal::HoldsNoPage {
-            sentence: COUNTS_NO_PAGE.to_owned(),
-            stated: None,
-        });
+    if !Pages::new(document).is_empty() {
+        return Ok(());
     }
-    Ok(())
+    // Table 29's /Pages, a dictionary that "shall be" there: without one the file has not said that it
+    // has no page.
+    let list_read = document
+        .catalog()
+        .is_ok_and(|catalog| document.get_key(&catalog, "Pages").as_dict().is_some());
+    let sentence = if list_read {
+        COUNTS_NO_PAGE
+    } else {
+        NO_LIST_OF_PAGES
+    };
+    Err(Refusal::HoldsNoPage {
+        sentence: sentence.to_owned(),
+        stated: None,
+        list_read,
+    })
 }
+
+/// Why a source with no page tree and no page a scan finds is not converted.
+const NO_LIST_OF_PAGES: &str = "the document's list of pages cannot be read (ISO 32000-2, 7.7.3), and no \
+     page was found by looking through the file for one, so there is nothing to archive";
 
 /// Why a source whose page tree counts no page is not converted: an archive of no page would have
 /// archived nothing a reader saw (`doc/questions/A775`).
@@ -1305,6 +1342,10 @@ fn rebuild_a_declined_structure(
         pdf_transform::page_tree::refuse_a_page_tree_node_with_no_children(document, root)?;
         pdf_transform::page_tree::refuse_a_page_tree_reaching_none_of_the_pages_drawn(document)
     });
+    if matches!(declined, Err(Refusal::Reconstructed(_))) {
+        // A structure to rebuild is a list of the pages found, and here none was.
+        refuse_a_document_of_no_page(document)?;
+    }
     match declined {
         Ok(()) => Ok(None),
         Err(refusal @ Refusal::Reconstructed(_))
@@ -1948,7 +1989,9 @@ fn with_a_packet_that_takes_the_history(
     if !prepared.packet_takes_no_entry() {
         return first;
     }
-    let recorded = !prepared.attachments.is_empty() || prepared.permissions_history.is_some();
+    let recorded = !prepared.attachments.is_empty()
+        || prepared.permissions_history.is_some()
+        || prepared.written_first;
     if conversion.proceeds()
         && !rewrites_wanted(conversion, omit_identification, false, recorded)
             .contains(&Rewrite::IdentificationSchema)
@@ -3266,17 +3309,25 @@ fn apply_the_decisions(
         // The removed signatures are named in the history where the profile's `record` asked
         // (ADR 9134).
         attachments_recorded
+            // What was written before the first rewrite, content nested too deep among it (ADR 10629).
+            || prepared.written_first
             // The destination profile this reader drew through, which the history names with what
             // became of it (ADR 9816).
             || prepared
                 .replaced_destination
                 .as_ref()
                 .is_ok_and(|replaced| replaced.rejected.is_some())
-            // Characters a part 4 map leaves out, which only the history can say (ADR 10279).
+            // Characters a part 4 map leaves out or a map states as this reader's, which only the
+            // history can say (ADRs 10279, 10626).
             || prepared
                 .to_unicode
                 .as_ref()
                 .is_ok_and(|maps| maps.history().is_some())
+            || prepared
+                .owed
+                .standard_encodings
+                .as_ref()
+                .is_ok_and(|given| to_unicode::history_of(&given.unknown.values()).is_some())
             // Marks a removed annotation took with it, which the history names (ADR 9551).
             || prepared
                 .preserved
@@ -3648,6 +3699,23 @@ fn apply_the_decisions(
         conversion
             .damaged_data_restated
             .clone_from(&answered.streams);
+    }
+    // ADR 10628: every value past a bound, with what it is written as.
+    if wanted.contains(&Rewrite::WithinTheLimits)
+        && let Ok(limits) = &prepared.limits
+    {
+        conversion.within_the_limits = limits.said();
+        if let Ok(restated) = &prepared.integer_reals {
+            conversion
+                .within_the_limits
+                .extend(restated.counted().said());
+        }
+    }
+    // ADR 10630: every ink given a second name for its second definition.
+    if wanted.contains(&Rewrite::InkRenamed)
+        && let Ok(inks) = &prepared.inks
+    {
+        conversion.inks_renamed = inks.said();
     }
     // ADR 9818: a rewrite made though the packet took no entry for it is named as that.
     conversion.absent_from_the_history = prepared
@@ -4130,7 +4198,8 @@ fn rewrites_wanted(
     // written as the bytes decoded (`doc/adr/3494`), and a stream whose data decodes only in part
     // (ADR 3522). An annotation whose appearance dictionary selected nothing is named there before
     // its unselected appearances go, wherever a decision carries that loss (ADR 7093), and so is
-    // each run written as the number this reader draws (`doc/adr/2638`, ADR 8701).
+    // each run written as the number this reader draws (`doc/adr/2638`, ADR 8701), and each name, string
+    // and number written within a bound and each ink given a second name (ADRs 10628 and 10630).
     let recorded_removal = takes(Loss::UnselectedAppearance)
         || wanted.contains(&Rewrite::TransferFunctionRemoved)
         || wanted.contains(&Rewrite::ParentTreeRebuilt)
@@ -4139,6 +4208,8 @@ fn rewrites_wanted(
         || wanted.contains(&Rewrite::Type3WidthRestated)
         || wanted.contains(&Rewrite::AsciiDataAsDecoded)
         || wanted.contains(&Rewrite::DamagedDataAsDecoded)
+        || wanted.contains(&Rewrite::WithinTheLimits)
+        || wanted.contains(&Rewrite::InkRenamed)
         || wanted.contains(&Rewrite::UnshownProgramRemoved)
         || wanted.contains(&Rewrite::RunWrittenAsDrawn)
         || prepare::NAMED_HERE

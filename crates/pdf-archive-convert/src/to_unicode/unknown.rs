@@ -25,6 +25,10 @@
 //! one §9.10.3 defines of a range, for which this reader counts on (ADR 10218). A map written again
 //! keeps the count ([`super::by_code::gathered`], ADR 10278). Where it cannot, the archive reads
 //! as less than the source did, and [`left_without`] finds the codes for the same loss (ADR 10279).
+//!
+//! **A counted character is written where the profile accepts it** ([`Counting`], ADR 10626): it is
+//! this reader's and not the file's word, so it is the loss [`Loss::CountedCharacter`], and U+FFFD is
+//! what stands there only where that loss is refused and `unknown-character` taken.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -36,8 +40,8 @@ use pdf_font::tounicode::{MapUnread, ToUnicode};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Object};
 
-use super::super::decision::STANDARD_ENCODING;
-use super::by_code::gathered;
+use super::super::decision::{Authorisations, Loss, Losses, STANDARD_ENCODING};
+use super::by_code::{gathered, key};
 use super::said::{Said, ShownCode, counted_by, every_shown_code};
 use super::{producer_map, stream_object};
 
@@ -51,8 +55,54 @@ pub(in super::super) const UNICODE_REQUIREMENTS: [&str; 3] = [
 /// What a code is mapped to where the file states no character for it.
 pub(in super::super) const UNKNOWN: &str = "\u{FFFD}";
 
-/// A font whose map holds `UNKNOWN`, or leaves out codes this reader read a character for, and what of
-/// its own map this reader did not read.
+/// What becomes of a code whose character this reader counted on to, past the last one ISO 32000-2
+/// §9.10.3 defines of a range, where the archive has to state one or cannot keep the count.
+///
+/// Every way a font's text goes into an archive asks this one question ([`Self::writes`]): the map
+/// written again, the map beside an encoding, the map of a font drawn again, the text laid under a
+/// picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in super::super) struct Counting {
+    /// Whether the character is written, at [`Loss::CountedCharacter`].
+    written: bool,
+    /// The target, whose Level A asks a replacement of a private value ([`asks_for_a_replacement`]).
+    target: Target,
+}
+
+impl Counting {
+    /// What `accepted` has become of such a code at `target`.
+    ///
+    /// Where neither loss is accepted the character is written all the same, so that the loss the
+    /// document is refused for is the one that keeps the more.
+    pub(in super::super) const fn under(accepted: Authorisations, target: Target) -> Self {
+        Self {
+            written: accepted.grants(Loss::CountedCharacter)
+                || !accepted.grants(Loss::UnknownCharacter),
+            target,
+        }
+    }
+
+    /// The same for text laid under a picture, which may leave the code out where nobody accepts either
+    /// loss: written only at [`Loss::CountedCharacter`].
+    pub(in super::super) const fn under_a_picture(
+        accepted: Authorisations,
+        target: Target,
+    ) -> Self {
+        Self {
+            written: accepted.grants(Loss::CountedCharacter),
+            target,
+        }
+    }
+
+    /// Whether `text`, counted on to for a code, is written as the code's character, `read_back` being
+    /// whether some showing of it is read through the map and not through an `/ActualText`.
+    pub(in super::super) fn writes(self, text: &str, read_back: bool) -> bool {
+        self.written && !(read_back && asks_for_a_replacement(self.target, text))
+    }
+}
+
+/// A font whose map holds `UNKNOWN`, or leaves out codes this reader read a character for, or holds
+/// characters this reader counted on to, and what of its own map this reader did not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnknownCharacters {
     /// The font's `/BaseFont`, or its resource name where it states none.
@@ -62,6 +112,8 @@ pub struct UnknownCharacters {
     /// How many of those this reader counted on to a character for, past the last code a range of the
     /// font's own map defines (ISO 32000-2 §9.10.3): it had one, and the archive does not.
     pub counted: usize,
+    /// How many more codes hold the character this reader counted on to: [`Loss::CountedCharacter`].
+    pub written: usize,
     /// How many different codes are shown in it.
     pub codes: usize,
     /// Whether the map leaves the codes out, as part 4 lets it, and holds no U+FFFD for them: each is
@@ -90,6 +142,7 @@ impl UnknownCharacters {
             font: font_name(document, dict, name),
             unknown,
             counted,
+            written: 0,
             codes,
             left_out: false,
             map_cut_by: producer.and_then(ToUnicode::truncated),
@@ -98,10 +151,56 @@ impl UnknownCharacters {
         }
     }
 
-    /// The font, the count and whose silence it is, as the report and the statement page say them:
-    /// "the file states none" is said only of a map this reader read whole.
+    /// The same, with `written` codes besides whose counted character the map holds.
+    pub(super) const fn with_written(mut self, written: usize) -> Self {
+        self.written = written;
+        self
+    }
+
+    /// The same font with every code this says is unknown given the character counted on to instead.
+    pub(super) const fn all_written(mut self) -> Self {
+        self.written = self.unknown;
+        self.unknown = 0;
+        self.counted = 0;
+        self.left_out = false;
+        self
+    }
+
+    /// What the font's text loses.
+    #[must_use]
+    pub fn losses(&self) -> Losses {
+        let mut losses = Losses::default();
+        if self.unknown > 0 {
+            losses = losses.with(Loss::UnknownCharacter);
+        }
+        if self.written > 0 {
+            losses = losses.with(Loss::CountedCharacter);
+        }
+        losses
+    }
+
+    /// The font, the count and whose silence it is, as the report and the statement page say them.
     #[must_use]
     pub fn describe(&self) -> String {
+        match (self.unknown, self.written) {
+            (_, 0) => self.describe_unknown(),
+            (0, _) => format!("{}: {}", self.font, self.describe_written()),
+            _ => format!("{}; {}", self.describe_unknown(), self.describe_written()),
+        }
+    }
+
+    /// The codes whose counted character the map holds.
+    fn describe_written(&self) -> String {
+        format!(
+            "{} of the {} codes shown in it past the last one a range of its ToUnicode map defines: the \
+             character written for each is the one this reader counted on to, and not the producer's \
+             word",
+            self.written, self.codes
+        )
+    }
+
+    /// The codes with no character: "the file states none" is said only of a map this reader read whole.
+    fn describe_unknown(&self) -> String {
         let mut out = format!(
             "{}: {} of the {} codes shown in it",
             self.font, self.unknown, self.codes
@@ -162,6 +261,15 @@ impl UnknownCharacters {
     }
 }
 
+/// What the text of `fonts` loses together.
+pub(in super::super) fn losses_of<'a>(
+    fonts: impl IntoIterator<Item = &'a UnknownCharacters>,
+) -> Losses {
+    fonts
+        .into_iter()
+        .fold(Losses::default(), |losses, font| losses.and(font.losses()))
+}
+
 /// The fonts with a code of no character, by what wrote their maps: each row's entry on the statement
 /// page names its own.
 #[derive(Debug, Clone, Default)]
@@ -216,6 +324,7 @@ pub(super) fn map_of_every_code(
     document: &Document,
     used: &SelectedFont,
     target: Target,
+    counting: Counting,
 ) -> Option<Read> {
     let producer = producer_map(document, &used.dict);
     let shown = every_shown_code(document, used, producer.as_ref(), target)?;
@@ -226,25 +335,39 @@ pub(super) fn map_of_every_code(
         .map(|shown| shown.code.value())
         .collect();
     let lacking = |shown: &&ShownCode| shown.read_back && shown.said.stated().is_none();
-    let unknown = shown.iter().filter(lacking).count();
-    let counted = shown
+    let lacking: Vec<(Code, bool)> = shown
         .iter()
         .filter(lacking)
-        .filter(|shown| matches!(shown.said, Said::Counted(_)))
-        .count();
+        .map(|shown| (shown.code, matches!(shown.said, Said::Counted(_))))
+        .collect();
     let placeholder = target.part() == Part::Two;
+    let read_back: BTreeSet<(u8, u32)> = shown
+        .iter()
+        .filter(|shown| shown.read_back)
+        .map(|shown| key(shown.code))
+        .collect();
     let said: Vec<(Code, Said)> = shown
         .into_iter()
         .map(|shown| (shown.code, shown.said))
         .collect();
-    let written = gathered(producer.as_ref(), &said, |_| placeholder, false)?;
-    let unknown = (unknown > 0 && placeholder).then(|| {
+    let writes = |code, text: &str| counting.writes(text, read_back.contains(&key(code)));
+    let written = gathered(producer.as_ref(), &said, (|_| placeholder, false), writes)?;
+    let is_written = |code: &Code| written.counted.contains(&key(*code));
+    let of_ours = lacking.iter().filter(|(code, _)| is_written(code)).count();
+    let left: Vec<bool> = lacking
+        .iter()
+        .filter(|(code, _)| placeholder && !is_written(code))
+        .map(|(_, counted)| *counted)
+        .collect();
+    let counted = left.iter().filter(|counted| **counted).count();
+    let unknown = (!left.is_empty() || of_ours > 0).then(|| {
         UnknownCharacters::of(
             document,
             (&used.dict, &used.name),
             producer.as_ref(),
-            (unknown, counted, codes),
+            (left.len(), counted, codes),
         )
+        .with_written(of_ours)
     });
     Some(Read {
         stream: stream_object(written.program?),
@@ -255,7 +378,8 @@ pub(super) fn map_of_every_code(
 }
 
 /// The codes `used` shows that this reader reads a character for by the font's own `/ToUnicode` and not
-/// by `written`, the map that stands in its place at part 4; `None` where there are none.
+/// by `written`, the map that stands in its place at part 4, with that character, and how many codes are
+/// shown; `None` where there are none.
 ///
 /// Every character the file states is in both, which is proved where the map is written. So these are
 /// codes past the last one §9.10.3 defines of a range, whose count `written` does not hold, and which
@@ -266,29 +390,46 @@ pub(super) fn left_without(
     used: &SelectedFont,
     target: Target,
     written: &ToUnicode,
-) -> Option<UnknownCharacters> {
+) -> Option<LeftWithout> {
     let producer = producer_map(document, &used.dict)?;
     if producer.counts_not_in(written).is_empty() {
         return None;
     }
     let shown = every_shown_code(document, used, Some(&producer), target)?;
-    let lost = shown
-        .iter()
-        .filter(|shown| shown.read_back)
-        .filter(|shown| match &shown.said {
-            Said::Counted(text) => counted_by(written, shown.code).as_ref() != Some(text),
-            Said::Stated(_) | Said::Unknown => false,
+    let codes = shown.len();
+    let counted: Vec<(Code, String)> = shown
+        .into_iter()
+        .filter(|shown| shown.read_back && !written.states(shown.code))
+        .filter_map(|shown| match shown.said {
+            Said::Counted(text) if counted_by(written, shown.code).as_ref() != Some(&text) => {
+                Some((shown.code, text))
+            }
+            Said::Counted(_) | Said::Stated(_) | Said::Unknown => None,
         })
-        .count();
-    (lost > 0).then(|| UnknownCharacters {
-        left_out: true,
-        ..UnknownCharacters::of(
-            document,
-            (&used.dict, &used.name),
-            Some(&producer),
-            (lost, lost, shown.len()),
-        )
+        .collect();
+    (!counted.is_empty()).then(|| {
+        let lost = counted.len();
+        LeftWithout {
+            font: UnknownCharacters {
+                left_out: true,
+                ..UnknownCharacters::of(
+                    document,
+                    (&used.dict, &used.name),
+                    Some(&producer),
+                    (lost, lost, codes),
+                )
+            },
+            counted,
+        }
     })
+}
+
+/// What [`left_without`] found.
+pub(super) struct LeftWithout {
+    /// The font, each code left out.
+    pub(super) font: UnknownCharacters,
+    /// The codes, with the character this reader counted on to for each.
+    pub(super) counted: Vec<(Code, String)>,
 }
 
 /// Whether `text`, which this conversion would add to the file, puts a requirement on every page

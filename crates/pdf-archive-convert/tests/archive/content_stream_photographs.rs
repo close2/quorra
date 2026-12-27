@@ -78,8 +78,12 @@ fn an_unknown_intent(target: Target) -> Vec<u8> {
 }
 
 /// ISO 19005-2 section 6.1.13: `q` nested one deeper than the subclause's 28.
+/// The marked sequence begun above the bound ends below it, so the deep part cannot be moved into a form
+/// (ADR 10629).
 fn nested_too_deep(target: Target) -> Vec<u8> {
-    let mut content = b"q ".repeat(29);
+    let mut content = b"/Artifact BMC ".to_vec();
+    content.extend(b"q ".repeat(29));
+    content.extend_from_slice(b"EMC ");
     content.extend(b"Q ".repeat(29));
     a_page(target, &content, "", Vec::new())
 }
@@ -112,6 +116,15 @@ fn an_unknown_cmap(target: Target) -> Vec<u8> {
                 .to_owned(),
         ],
     )
+}
+
+/// What `profile` accepts at `target` without the nearest number (ADR 10628), so that the picture is what is
+/// left of a number past its bound.
+fn keeping_numbers(profile: &str, target: Target) -> Authorisations {
+    Authorisations {
+        number_clamped: false,
+        ..authorised_by(profile, target)
+    }
 }
 
 /// Whether the source fails `row` at `target`.
@@ -245,15 +258,24 @@ fn a_real_past_its_bound_in_a_content_stream_is_photographed_at_2b_and_2u_and_re
             &a_real_past_its_bound(target),
             target,
             VALUES,
-            authorised_by("at-least-a-scan", target),
+            keeping_numbers("at-least-a-scan", target),
         );
     }
+    // At Level A no picture stands, and what is left asks for the nearest number.
     let target = Target::Two(Level::A);
-    assert_refused(
+    let (report, output) = convert(
         &a_real_past_its_bound(target),
         target,
-        VALUES,
-        authorised_by("at-least-a-scan", target),
+        keeping_numbers("at-least-a-scan", target),
+    );
+    assert!(output.is_none());
+    assert!(
+        matches!(
+            decision(&report, VALUES),
+            Decision::Unauthorised { losses, .. } if losses.contains(Loss::NumberClamped)
+        ),
+        "{:?}",
+        decision(&report, VALUES)
     );
 }
 

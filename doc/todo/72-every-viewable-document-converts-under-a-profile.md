@@ -35,7 +35,7 @@ Each line: the site, and what its remedy would be. `the-fence` rows are refused 
 `not-built-yet` site is left at any target, with documents or without — the last,
 `graphics/page-output-intents-have-the-same-shape` at part 4, is **built** where a page's entries
 carry one profile (ADR 5573; what stays refused is the catalogue entry's). What the census ranks is
-`the-fence` — `file-structure/bound-names-are-valid-utf8`, `…/page-tree-holds-a-page-it-counts`,
+`the-fence` — `file-structure/page-tree-holds-a-page-it-counts`,
 `…/page-tree-node-kids-is-an-array`, `…/inline-image-filters`'s `Crypt` half, `fonts/cmap-uses-only-predefined-cmaps`,
 `graphics/rendering-intent-operator-names-one-of-four`, at 2a `logical-structure/structure-tree-root`
 and `fonts/actual-text-covers-private-use-characters` — and `not-this-target`: part 2's section 6.1.13 limits, 4f's attachment, 4e's 3D stream format. A slot
@@ -95,7 +95,7 @@ of the 19 witnesses states it anywhere a converter could carry it from (ADR 8469
 6. `file-structure/stream-filters-are-standard` — **built for Table 92's abbreviations** (ADR
    1952: the name written in full, the bytes kept). Left: `XXXDecode`, `BrotliDecode`, `DCTecode`,
    names this tree does not decode.
-7. `implementation-limits/values-written-in-content-streams` (not this target) — part 4 lifts it.
+7. `implementation-limits/values-written-in-content-streams` — **built** (ADR 10628).
 8. `fonts/non-symbolic-truetype-differences-are-listed-names` — **built**: the restated `cmap`
    (ADR 2520), and first ADR 1942's names widened (ADR 8309): a name outside the Adobe Glyph List
    is replaced by the list's name for the character the `/ToUnicode` states, proved by loading the
@@ -122,7 +122,6 @@ of the 19 witnesses states it anywhere a converter could carry it from (ADR 8469
    The XMP edition (ADR 1991): part 2 identifies the XMP Specification only as its September 2005
    edition, so a predefined namespace's undefined name needs a container; `102952.pdf`'s 2b
    output now passes veraPDF. Then
-   `file-structure/bound-names-are-valid-utf8`,
    `fonts/symbolic-truetype-program-has-a-usable-cmap`, `fonts/cid-system-info-agrees-with-the-cmap`,
    `fonts/non-symbolic-truetype-program-maps-every-code`, `graphics/inline-image-interpolation-is-off`
    — each reached by a handful; the catalogue entry says what each would be.

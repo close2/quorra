@@ -16,8 +16,9 @@
 //!   the count.
 //!
 //! **A counted code the encoding names has no count left**: the name is a method of the clause's and
-//! the count is a reader's choice where the methods fail, so the name would answer. The character is
-//! then lost, which [`Beside::lost`] says, unless the font can do without the encoding.
+//! the count is a reader's choice where the methods fail, so the name would answer. The map then states
+//! the character as this reader's, or U+FFFD ([`Counting`]), which [`Beside::lost`] says, unless the font
+//! can do without the encoding.
 
 use std::collections::BTreeMap;
 
@@ -30,7 +31,7 @@ use pdf_syntax::object::{Dictionary, Object};
 
 use super::by_code::{gathered, key};
 use super::said::{Said, Source};
-use super::unknown::UnknownCharacters;
+use super::unknown::{Counting, UnknownCharacters};
 use super::{characters_for, producer_map, stream_object};
 
 /// The map [`map_beside`] writes.
@@ -42,7 +43,8 @@ pub(in super::super) struct Beside {
     pub(in super::super) unknown: usize,
     /// How many different codes are shown.
     pub(in super::super) shown: usize,
-    /// The codes whose counted character the archive does not give; `None` where it gives each.
+    /// The codes whose counted character the archive does not give, or states as this reader's; `None`
+    /// where the count itself is kept for each.
     pub(in super::super) lost: Option<UnknownCharacters>,
     /// Whether the encoding's name for a code is what loses one of them, and not the count alone.
     pub(in super::super) lost_to_a_name: bool,
@@ -81,7 +83,7 @@ impl Otherwise {
 /// `/ToUnicode` of the producer's says is lost by standing in its place. Where the archive keeps an
 /// entry this reader did not read there is none to write: that entry may name the code.
 pub(in super::super) fn map_beside(
-    (document, target): (&Document, Target),
+    (document, target, counting): (&Document, Target, Counting),
     dict: &Dictionary,
     (before, after): (&LoadedFont, &LoadedFont),
     used: &SelectedFont,
@@ -129,14 +131,22 @@ pub(in super::super) fn map_beside(
             && (named_by_the_encoding(code)
                 || (owes_a_character && after.glyph_needed_a_reader_chosen_mapping(code)))
     };
-    let written = gathered(producer, &said, is_unknown, true)?;
-    let lost: Vec<Code> = said
+    let read_back =
+        |code: Code| u8::try_from(code.value()).is_ok_and(|code| shown.get(&code) == Some(&true));
+    let written = gathered(producer, &said, (is_unknown, true), |code, text| {
+        counting.writes(text, read_back(code))
+    })?;
+    let not_kept: Vec<Code> = said
         .iter()
         .map(|(code, _)| *code)
-        .filter(|code| written.lost.contains(&key(*code)))
-        .filter(|code| u8::try_from(code.value()).is_ok_and(|code| shown.get(&code) == Some(&true)))
+        .filter(|code| written.lost.contains(&key(*code)) || written.counted.contains(&key(*code)))
+        .filter(|code| read_back(*code))
         .collect();
-    let count = lost.len();
+    let ours = not_kept
+        .iter()
+        .filter(|code| written.counted.contains(&key(**code)))
+        .count();
+    let lost = not_kept.len().saturating_sub(ours);
     Some(Beside {
         stream: stream_object(written.program?),
         unknown: written
@@ -145,14 +155,15 @@ pub(in super::super) fn map_beside(
             .filter(|(_, value)| is_shown(*value))
             .count(),
         shown: shown.len(),
-        lost: (count > 0).then(|| {
+        lost: (!not_kept.is_empty()).then(|| {
             UnknownCharacters::of(
                 document,
                 (dict, &used.name),
                 producer,
-                (count, count, shown.len()),
+                (lost, lost, shown.len()),
             )
+            .with_written(ours)
         }),
-        lost_to_a_name: lost.into_iter().any(named_by_the_encoding),
+        lost_to_a_name: not_kept.into_iter().any(named_by_the_encoding),
     })
 }

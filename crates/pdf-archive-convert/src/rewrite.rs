@@ -132,6 +132,9 @@ pub enum Rewrite {
     /// tightly than the real one. Written only as an operand of an operator whose operands are
     /// numbers, so nothing a reader computes changes (`super::integer_reals`, `doc/adr/3533`).
     IntegerWrittenAsReal,
+    /// A name, a string or a number past ISO 19005-2 section 6.1.13's bounds, or a name ISO 19005 binds
+    /// to UTF-8 that is none, is written so that the part admits it (`super::limits`, ADR 10628).
+    WithinTheLimits,
     /// `/Alternates` and `/OPI` are removed from every image `XObject`.
     ImageAlternatesAndOpi,
     /// `/OPI` is removed from every form `XObject`.
@@ -1262,6 +1265,11 @@ pub enum Rewrite {
     /// `Separation` "never applies a process colourant directly; it always reverts to the
     /// alternate colour space".
     SeparationAgreed,
+    /// Each definition of an ink after the first is given a name of its own.
+    ///
+    /// ISO 19005-2 section 6.2.4.4 and ISO 19005-4 section 6.2.4.4, by the arrays' own names rather than
+    /// by one definition for all of them, so no mark changes the colour it is drawn in (ADR 10630).
+    InkRenamed,
     /// The document's encryption is not carried into the output.
     ///
     /// ISO 19005-2 section 6.1.3 and ISO 19005-4 section 6.1.3 forbid an `/Encrypt` key in the
@@ -1648,6 +1656,11 @@ impl Rewrite {
             Self::IntegerWrittenAsReal => {
                 "a content stream's integer past ISO 19005-2 section 6.1.13's bound is written as \
                  the real of the same value, a period after its last digit, every other byte kept"
+            }
+            Self::WithinTheLimits => {
+                "a name, a string or a number past ISO 19005-2 section 6.1.13's bounds, or a font, \
+                 colourant or structure type name that is no UTF-8, is written so that the part admits it, \
+                 the same at every place the file states it"
             }
             Self::ImageAlternatesAndOpi => "an image's /Alternates and /OPI are removed",
             Self::FormOpi => "a form XObject's /OPI is removed",
@@ -2191,6 +2204,10 @@ impl Rewrite {
                 "a widget annotation's or field dictionary's /A entry is removed, with the \
                  action chain behind it"
             }
+            Self::InkRenamed => {
+                "each definition of an ink after the first is given an ink's name of its own, at every \
+                 colour space that states it, with the alternate colour space and tint transform it had"
+            }
             Self::SeparationAgreed => {
                 "every Separation array naming one colourant states the definition of it the \
                  configuration chose, which is one the file already stated"
@@ -2419,6 +2436,7 @@ impl Rewrite {
             Self::InlineInterpolationOff => "inline-interpolation-off",
             Self::InlineFlateInsteadOfLzw => "inline-flate-instead-of-lzw",
             Self::IntegerWrittenAsReal => "integer-written-as-real",
+            Self::WithinTheLimits => "within-the-limits",
             Self::ImageAlternatesAndOpi => "image-alternates-and-opi",
             Self::FormOpi => "form-opi",
             Self::FormPostScript => "form-postscript",
@@ -2522,6 +2540,7 @@ impl Rewrite {
             Self::WidgetActionEntryRemoved => "widget-action-entry-removed",
             Self::HexadecimalDigitCompleted => "hexadecimal-digit-completed",
             Self::RunWrittenAsDrawn => "run-written-as-drawn",
+            Self::InkRenamed => "ink-renamed",
             Self::SeparationAgreed => "separation-agreed",
             Self::EncryptionRemoved => "encryption-removed",
             Self::ExternalDataEmbedded => "external-data-embedded",
@@ -2946,6 +2965,8 @@ impl<'a> Rewriter<'a> {
             inline_smoothing: prepared.inline_smoothing.as_ref().ok(),
             inline_filters: prepared.inline_filters.as_ref().ok(),
             integer_reals: prepared.integer_reals.as_ref().ok(),
+            limits: prepared.limits.as_ref().ok(),
+            inks: prepared.inks.as_ref().ok(),
         }
     }
 }
@@ -3228,10 +3249,9 @@ fn enter(
         {
             count(&mut applied.places, Rewrite::SfntFontFormatFollowed);
         }
-        replaced.insert(
-            id,
-            rewriter.define_in_added(id, added.clone(), &mut applied.places),
-        );
+        let added = rewriter.define_in_added(id, added.clone(), &mut applied.places);
+        let within = rewriter.names_and_values(id, &added, &mut applied.places);
+        replaced.insert(id, within.unwrap_or(added));
         queue.push_back(id);
         return Ok(Some(placed));
     }
@@ -3256,7 +3276,16 @@ fn enter(
     }
     let mut here = BTreeMap::new();
     let rewritten = rewriter.rewrite(id, &value, &mut here);
-    let rewritten = rewriter.naming_the_copies(id, &value, rewritten);
+    let rewritten = match rewriter.naming_the_copies(id, &value, rewritten) {
+        Rewritten::Carried => rewriter
+            .names_and_values(id, &value, &mut here)
+            .map_or(Rewritten::Carried, Rewritten::Changed),
+        Rewritten::Changed(changed) => Rewritten::Changed(
+            rewriter
+                .names_and_values(id, &changed, &mut here)
+                .unwrap_or(changed),
+        ),
+    };
     applied.take(id, here);
     match rewritten {
         Rewritten::Carried if pruned.is_some() => {
@@ -4232,6 +4261,10 @@ struct Rewriter<'a> {
     /// The content streams written with each integer past section 6.1.13's bound as a real
     /// (`super::integer_reals`).
     integer_reals: Option<&'a super::integer_reals::Restated>,
+    /// The new spelling of each value past a bound (`super::limits`).
+    limits: Option<&'a super::limits::Limits>,
+    /// The inks of more than one definition (`super::inks`).
+    inks: Option<&'a super::inks::Inks>,
 }
 
 impl Rewriter<'_> {
@@ -4247,6 +4280,41 @@ impl Rewriter<'_> {
             Some((at, because)) if *at == id => self.without_the_claim(value, rewritten, because),
             _ => rewritten,
         }
+    }
+
+    /// `value` with its inks' names and then its values past a bound as they are written, last of all
+    /// rewrites; `None` where neither changes it.
+    fn names_and_values(
+        &self,
+        id: ObjectId,
+        value: &Object,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        let named = self
+            .inks
+            .filter(|_| self.wants(Rewrite::InkRenamed))
+            .and_then(|inks| inks.written(self.document, value));
+        if named.is_some() {
+            count(applied, Rewrite::InkRenamed);
+        }
+        self.within_the_limits(id, named.as_ref().unwrap_or(value), applied)
+            .or(named)
+    }
+
+    /// `value` with every name, string and number past a bound written so that the part admits it, last
+    /// of all rewrites because each of them states names of the source; `None` where nothing changes.
+    fn within_the_limits(
+        &self,
+        id: ObjectId,
+        value: &Object,
+        applied: &mut BTreeMap<Rewrite, usize>,
+    ) -> Option<Object> {
+        let limits = self
+            .limits
+            .filter(|_| self.wants(Rewrite::WithinTheLimits))?;
+        let written = limits.written(self.document, id, value)?;
+        count(applied, Rewrite::WithinTheLimits);
+        Some(written)
     }
 
     /// Whether the object under `id` that this conversion adds is an element of the source's

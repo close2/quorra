@@ -52,8 +52,9 @@ pub(crate) struct RequirementStated<'a> {
     /// Where `Loss::PressAssumed` is among the losses: the profile its colours are read by, which
     /// the operator's configuration names or this program ships.
     pub(crate) press: Option<String>,
-    /// Where `Loss::UnknownCharacter` is among the losses: each font with a code no character was
-    /// found for, and how many (`doc/adr/10224`).
+    /// Where `Loss::UnknownCharacter` or `Loss::CountedCharacter` is among the losses: each font with a
+    /// code no character was found for, or written with the one this reader counted on to, and how many
+    /// (ADRs 10224, 10626).
     pub(crate) unknown: &'a [super::super::UnknownCharacters],
 }
 
@@ -91,18 +92,16 @@ pub(crate) fn entries(
             let _ = writeln!(out, "   Press assumed: {}", super::escaped(press));
         }
         for font in entry.unknown.iter().take(MOST_PLACES) {
-            let _ = writeln!(
-                out,
-                "   Without a character: {}",
-                super::escaped(&font.describe())
-            );
+            let what = if font.unknown > 0 {
+                "Without a character"
+            } else {
+                "Character counted on to"
+            };
+            let _ = writeln!(out, "   {what}: {}", super::escaped(&font.describe()));
         }
         let fonts_unlisted = entry.unknown.len().saturating_sub(MOST_PLACES);
         if fonts_unlisted > 0 {
-            let _ = writeln!(
-                out,
-                "   Without a character in {fonts_unlisted} more font(s)"
-            );
+            let _ = writeln!(out, "   The same of {fonts_unlisted} more font(s)");
         }
         let listed = entry.places.len().min(MOST_PLACES);
         for finding in entry.places.iter().take(MOST_PLACES) {

@@ -49,6 +49,7 @@ use super::config::{
 };
 use super::decisions::Decisions;
 use super::external::{ExternalData, external_stream_data};
+use super::inks;
 use super::report::{ConvertedTo, Derived, DerivedOutcome, Resolved, SuppliedFact};
 use super::rewrite::Rewrite;
 use super::sites::{ConfigurationNames, SeparationUse, configuration_names, separation_uses};
@@ -686,41 +687,32 @@ impl Remedies {
     fn agree_on_one_definition(&mut self, document: &Document, site: &'static str, winner: Winner) {
         let uses = separation_uses(document);
         let mut agreed: BTreeMap<Vec<u8>, (Object, Object)> = BTreeMap::new();
-        for colourant in uses
-            .iter()
-            .map(|use_| use_.colourant.clone())
-            .collect::<BTreeSet<Vec<u8>>>()
-        {
-            let of_this_ink: Vec<&SeparationUse> = uses
-                .iter()
-                .filter(|use_| use_.colourant == colourant)
-                .collect();
-            // One definition, or several that are all the same object by the reading the
-            // requirement is failed on: nothing disagrees, so nothing is written.
-            let Some(first) = of_this_ink.first() else {
+        for (colourant, of_this_ink) in inks::by_ink(&uses) {
+            // One definition, by the reading the requirement is failed on: nothing disagrees, so nothing
+            // is written. Past the bound on definitions the requirement keeps its own refusal.
+            let Some(held) = inks::definitions(&of_this_ink, |left, right| {
+                inks::same_definition(document, left, right)
+            }) else {
+                return;
+            };
+            let (Some((first, _)), true) = (held.first(), held.len() > 1) else {
                 continue;
             };
-            if of_this_ink
-                .iter()
-                .all(|use_| same_definition(document, first, use_))
-            {
-                continue;
-            }
             let chosen = match winner {
                 Winner::First => first,
-                Winner::MostUsed => most_used(document, &of_this_ink),
+                Winner::MostUsed => most_used(&held).unwrap_or(first),
             };
             agreed.insert(
-                colourant.clone(),
+                colourant.to_vec(),
                 (chosen.alternate.clone(), chosen.transform.clone()),
             );
             self.supplied_report.push(SuppliedFact {
                 site,
                 subject: format!(
                     "the colourant {} is defined {} time(s) in this file, in {} different ways",
-                    String::from_utf8_lossy(&colourant),
+                    String::from_utf8_lossy(colourant),
                     of_this_ink.len(),
-                    distinct(document, &of_this_ink),
+                    held.len(),
                 ),
                 value: format!(
                     "the {} of them, which every Separation array naming it now states, so the \
@@ -1115,45 +1107,16 @@ pub(super) fn restated_stream(dict: &Dictionary, program: &[u8]) -> Option<Objec
     })))
 }
 
-/// Whether two uses of one colourant define it the same way.
-fn same_definition(document: &Document, left: &SeparationUse, right: &SeparationUse) -> bool {
-    pdf_archive::same_parameter(document, &left.alternate, &right.alternate)
-        && pdf_archive::same_parameter(document, &left.transform, &right.transform)
-}
-
-/// How many distinct definitions one colourant has, by the requirement's own reading of sameness.
-fn distinct(document: &Document, uses: &[&SeparationUse]) -> usize {
-    let mut seen: Vec<&SeparationUse> = Vec::new();
-    for use_ in uses {
-        if !seen
-            .iter()
-            .any(|held| same_definition(document, held, use_))
-        {
-            seen.push(use_);
-        }
-    }
-    seen.len()
-}
-
 /// The definition the most `Separation` arrays state, ties going to the first in object order.
 ///
 /// **Counted by definitions written, not by marks painted**, which is what
 /// [`Winner::MostUsed`] documents and what an operator has to know: the file says how many times
 /// each definition appears and says nothing about how much of any page each one covers.
-fn most_used<'a>(document: &Document, uses: &[&'a SeparationUse]) -> &'a SeparationUse {
-    let mut best: Option<(&'a SeparationUse, usize)> = None;
-    for candidate in uses {
-        let count = uses
-            .iter()
-            .filter(|other| same_definition(document, candidate, other))
-            .count();
-        if best.is_none_or(|(_, held)| count > held) {
-            best = Some((candidate, count));
-        }
-    }
-    // `uses` is never empty at the one call site, which checked `first()` before choosing; the
-    // fallback keeps that a local fact rather than a panic waiting for a second caller.
-    best.map_or(uses[0], |(chosen, _)| chosen)
+fn most_used<'a, 'b>(held: &'b [(&'a SeparationUse, usize)]) -> Option<&'b &'a SeparationUse> {
+    held.iter()
+        .rev()
+        .max_by_key(|(_, count)| *count)
+        .map(|(use_, _)| use_)
 }
 
 /// Why an attachment the operator's media-type table does not name keeps its site refused.

@@ -1,5 +1,7 @@
 # 9555 — Choosing one definition of an ink is said to change colours
 
+> **Amended by ADR 10630**: there is an answer that costs no colour, with a loss word of its own, and the shipped profiles take it.
+
 Status: accepted. Session 3178. Review 3166 finding A07. Clauses: ISO 32000-2
 §8.6.6.4; ISO 19005-2 and ISO 19005-4 section 6.2.4.4. Builds on ADR 1188.
 

@@ -546,16 +546,14 @@ conversion embeds the program of**
   descriptor `/FontName` as the PostScript name of the face embedded for it where the producer's
   name is no UTF-8 (ADR 3210); and a font only a named resource entry no content stream states
   reaches, whose entry ADR 3410's removal takes out with it, section 6.2.2's exemption leaving
-  section 6.1.8 binding on it (TechNote 0010 A010; ADR 8437). Under `at-least-a-scan` a page reaching a font whose own embedded
-  program carries the name is photographed (ADR 3127); a simple font that embeds no program is left
+  section 6.1.8 binding on it (TechNote 0010 A010; ADR 8437). A simple font that embeds no program is left
   to the substitution, which keeps the page's text.
 
-- **Mitigation** — **none.** A font resource name is referenced from a content stream this verb
-  carries byte for byte, so renaming is fenced; a colourant name *is* the ink's identity, so
-  renaming relabels what the separation is; a structure type name is what the role map maps. Every
-  route either edits the producer's page or restates what something means. section 4.7 of the limits
-  document of the limits document already records this as a refusal rather than a rewrite, and
-  nothing in the remedy vocabulary changes it.
+- **Mitigation** — `discard`, as `name-renamed` (built, ADR 10628): each such name is written as the UTF-8 of its bytes
+  read as Latin-1, the same at every place the file states it, never one another name has, and the old
+  one stands whole in the report and the history. A name is the same as itself and different from the
+  others, and both stay so. A press or a program that looks for the old spelling does not find it. A
+  name that selects a glyph of an embedded program keeps its refusal.
 - **By target** — none.
 - **From a configuration** — nothing, and that is the right answer rather than a gap.
 - **Departure** — **B**, and a good one. The rule is about names being interpretable, not about the
@@ -738,19 +736,22 @@ thousand documents can depart for the page size alone and keep the other nine en
 
 All ten are stated at ISO 19005-2 6.1.13. What each adds beyond the shared answer:
 
-- `implementation-limits/integer-values` — nothing. §7.3.3 states no substitution and Annex C is
-  advice, so clamping would be this converter inventing a value.
-- `implementation-limits/real-values` — nothing, and for the same reason; the small-magnitude case
-  has no stated rounding either.
-- `implementation-limits/string-lengths` — **one thing**: where the over-long string is an
-  annotation's `/Contents` or a metadata value, `discard` it and attach the text as a file. But
-  attaching needs 4f, which is a part 4 target where the limit does not exist — so the remedy is
-  only ever a way of keeping the text while *also* retargeting.
-- `implementation-limits/name-lengths` — nothing. A name is resolved by byte equality (§7.8.3), so
-  renaming means editing every reference, and the references are in content streams.
+- `implementation-limits/integer-values` — **three things** (built, ADR 10628): the real of the same
+  value where a real may stand and flags as the integer of the same 32 bits, both losing nothing; and
+  the nearest integer, `number-clamped`, which the report names with the value it had.
+- `implementation-limits/real-values` — the nearest real the part admits, 0 for one nearer to zero,
+  as `number-clamped` (built, ADR 10628).
+- `implementation-limits/string-lengths` — **four things** (ADR 10628): a text stream where ISO 32000
+  admits one, a text field's value or an annotation's rich text, losing nothing; the string cut at a
+  whole character with the whole kept in a stream beside it, `string-moved`; the plain cut,
+  `string-cut`, which no shipped profile takes; and, not built, the text attached as a file, which
+  needs 4f, where the limit does not exist.
+- `implementation-limits/name-lengths` — another name within the bound at every place the file states
+  it, `name-renamed`, and the plain cut, `name-cut`, which no shipped profile takes (built, ADR 10628).
 - `implementation-limits/indirect-object-count` — **a real remedy, below**.
-- `implementation-limits/devicen-colourants` — nothing. Re-encoding the space changes what every
-  tint means.
+- `implementation-limits/devicen-colourants` — the page as its picture (built). The marks painted in the
+  space's alternate colours are **not built**: a screen would show the same and a press would lose its
+  inks (ADR 10631).
 - `implementation-limits/page-boundary-sizes` — **not nothing, and this entry said so for a long
   time.** Rescaling a page moves every mark on it and tiling one into several pages composes pages
   nobody produced, both of which are true of the **media box** and of nothing else. §7.7.3.3's
@@ -773,12 +774,15 @@ All ten are stated at ISO 19005-2 6.1.13. What each adds beyond the shared answe
   reader computes for a page whose own boundaries met the limit is refused rather than paid for by
   a page that asked for nothing; and the after-picture is taken by putting the page through
   `pdf_model::Page` again without the entry, so the clause has one reader here rather than two.
-- `implementation-limits/character-identifiers` — nothing. A CID is the font's own numbering.
-- `implementation-limits/graphics-state-nesting` — nothing on the page. The nesting *is* the
-  content stream; under `at-least-a-scan` at 2b the page is photographed (A1176, ADR 3996).
+- `implementation-limits/character-identifiers` — the font written from the outlines the window draws,
+  its identifiers counted from the first, `program-redrawn` (built), and the page as its picture. The
+  `CMap` without the ranges past the bound, where no page shows a code of them, is **not built**
+  (ADR 10631).
+- `implementation-limits/graphics-state-nesting` — the part past the bound painted from form XObjects,
+  losing nothing, under every profile (built, ADR 10629). Where that part does not stand by itself, under `at-least-a-scan` at 2b the page is photographed (A1176, ADR 3996).
 - `implementation-limits/values-written-in-content-streams` — an integer where a real may stand is
-  written as the real of its value, losing nothing (ADR 3533); any other value past its bound is the
-  content stream itself, and under `at-least-a-scan` at 2b its page is photographed (A1176, ADR 7293).
+  written as the real of its value, losing nothing (ADR 3533); a long shown string is written as several,
+  losing nothing, a name follows its new spelling and a number is the nearest one (ADR 10628); what is left, under `at-least-a-scan` at 2b its page is photographed (A1176, ADR 7293).
 
 ### The exception: `implementation-limits/indirect-object-count`
 
@@ -1176,6 +1180,10 @@ ISO 19005-2 6.2.4.4, ISO 19005-4 6.2.4.4 · all six · **partly built in session
 ISO 19005-2 6.2.4.4, ISO 19005-4 6.2.4.4 · all six · **built** (ADR 1188): `remedy = "supply"` with
 `winner = "first" | "most-used"`
 
+- **The default keeps both** (built, ADR 10630): every definition after the first is given an ink's name of
+  its own, `ink-renamed`, so no mark changes on a screen, and every shipped profile but `refuse-any-loss`
+  takes it. `All` and `None`, whose definitions §8.6.6.4 has every processor ignore, are given one and
+  lose nothing.
 - **What was built, and where this entry was wrong.** The explicit table this entry proposed —
   `colourants = { "PANTONE 293 C" = "…" }` — cannot be built honestly: a tint transform is a §7.10
   function, in general a sampled stream or a calculator program, and no configuration file holds
@@ -1187,8 +1195,7 @@ ISO 19005-2 6.2.4.4, ISO 19005-4 6.2.4.4 · all six · **built** (ADR 1188): `re
   losing definition drew: worst tile 39.62 and a maximum channel difference of 242 on
   `6-2-4-4-t03-fail-a`. So `stop` staying the default is the answer rather than caution. The two
   words agree on every witness, because each states each definition once and `most-used` then ties
-  — a fact about the corpus, not about the requirement. The shipped profiles named for the window's
-  colours or for losing nothing unsaid (`as-shown`, `no-data-loss`, `state-every-loss`) stop here, and
+  — a fact about the corpus, not about the requirement. No shipped profile supplies a winner, and
   where a configuration supplies a winner the report says that marks change colour (ADR 9555).
 - **Mitigation** — `supply` (section 0.2), and this is the model case. Two `Separation` arrays name
   the same ink and define it differently; nothing in the file says which its producer meant, and the

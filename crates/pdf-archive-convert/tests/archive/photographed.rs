@@ -1719,20 +1719,20 @@ fn a_font_embedded_under_a_gbk_name() -> Vec<u8> {
 const BOUND_NAMES: &str = "file-structure/bound-names-are-valid-utf8";
 
 #[test]
-fn a_page_reaching_an_embedded_font_named_in_no_utf8_is_photographed_under_as_if_printed() {
-    // The name is the program's, so it is not restated (ADR 2846); the page whose resources reach
-    // the font is photographed, and the font leaves the output with them (ADR 3127).
+fn an_embedded_font_named_in_no_utf8_keeps_its_page_under_a_name_that_is() {
+    // The name is the program's, and nothing drawn or read turns on it: it is written as the UTF-8 of the
+    // characters its bytes are in Latin-1, and the page stays a page (ADR 10628, which replaces the
+    // picture of ADR 3127 here).
     let source = a_font_embedded_under_a_gbk_name();
     let target = Target::Two(Level::B);
-    let (report, output) = convert_with_plan(&source, &printing("at-least-a-scan", target));
-    let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, BOUND_NAMES)));
-    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
-    assert_eq!(conversion(&report).photographed.len(), 1);
-    let (_, output) = convert_with_plan(&source, &shipped("as-shown", Target::Two(Level::B)));
-    assert!(
-        output.is_none(),
-        "as-shown keeps ADR 2394's gate (A694 item 1)"
-    );
+    for profile in ["at-least-a-scan", "as-shown"] {
+        let (report, output) = convert_with_plan(&source, &shipped(profile, target));
+        let output = output.unwrap_or_else(|| panic!("{:?}", decision(&report, BOUND_NAMES)));
+        assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+        assert_eq!(conversion(&report).photographed.len(), 0);
+        assert!(conversion(&report).losses().contains(Loss::NameRenamed));
+        assert_eq!(largest_difference(&drawn(&source), &drawn(&output)), 0);
+    }
 }
 
 /// A part 2 page no reader can name the text of, which also draws `/F`, the first of `forms`:

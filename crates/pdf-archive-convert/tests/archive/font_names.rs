@@ -12,7 +12,7 @@ use std::sync::Arc;
 use super::{Conforming, Decision, Level, Target, a_supplied_font, conversion, convert_with_plan};
 use super::{decision, font_resource, holds};
 use pdf_archive::Outcome;
-use pdf_archive_convert::{Authorisations, Because, CjkPack, Loss, PackFiles, Rewrite};
+use pdf_archive_convert::{Authorisations, CjkPack, Loss, PackFiles, Rewrite};
 use pdf_syntax::{Document, Limits};
 
 /// The row both tests are about.
@@ -143,10 +143,10 @@ fn a_font_name_in_gbk_is_restated_as_the_name_of_the_program_embedded_for_it() {
 }
 
 #[test]
-fn a_colourant_name_in_gbk_keeps_the_refusal() {
-    // A colourant name is what every colour space naming the same ink finds it by (§8.6.6.4), so
-    // no conversion names it anew, and section 6.1.8 keeps its refusal — beside a font the
-    // conversion does embed a face for, so that the embedding's names are not what decides it.
+fn a_colourant_name_in_gbk_is_written_anew_only_where_that_is_accepted() {
+    // A colourant name is what every colour space naming the same ink finds it by (§8.6.6.4), so a new
+    // spelling of it is a loss somebody accepts (ADR 10628) — beside a font the conversion does embed a
+    // face for, so that the embedding's names are not what decides it.
     let source = Conforming {
         resources: "/Font << /F1 6 0 R >> /ColorSpace << /CS0 [/Separation /#ba#da#cc#e5 \
                     /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [1] /C1 [0] /N 1 >>] >>"
@@ -169,7 +169,7 @@ fn a_colourant_name_in_gbk_keeps_the_refusal() {
     assert!(
         matches!(
             decision(&report, ROW),
-            Decision::Refused(Because::TheFence(_))
+            Decision::Unauthorised { losses, .. } if losses == pdf_archive_convert::Losses::one(Loss::NameRenamed)
         ),
         "{:?}",
         decision(&report, ROW)

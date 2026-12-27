@@ -687,6 +687,14 @@ pub(super) fn redrawn_entries(
                 font.counted
             );
         }
+        if font.counted_written > 0 {
+            let _ = writeln!(
+                out,
+                "   Character counted on to: {} of the codes, past the end of a ToUnicode range of the \
+                 source, each written with the character this viewer read for it",
+                font.counted_written
+            );
+        }
         if font.undrawn > 0 {
             let _ = writeln!(
                 out,

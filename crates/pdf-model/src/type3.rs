@@ -641,6 +641,16 @@ impl Type3Font {
         })
     }
 
+    /// Whether [`Self::text`] reads `code` by counting on past the last code §9.10.3 defines of a range,
+    /// as `pdf_font::LoadedFont::counted_text` has it for a font with a program (ADR 10626).
+    #[must_use]
+    pub fn counts_on_to(&self, code: u32) -> bool {
+        let (mut counted, mut read) = (String::new(), String::new());
+        self.to_unicode.append_carried(code, &mut counted)
+            && self.text(code, &mut read)
+            && counted == read
+    }
+
     /// What the Adobe Glyph List says the name `/Encoding` gives `code` stands for.
     fn text_of_the_name(&self, code: u32) -> Option<String> {
         // not a repair: a character code beyond one byte names no glyph (§9.6.4), so it has no

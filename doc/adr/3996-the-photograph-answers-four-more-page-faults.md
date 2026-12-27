@@ -1,5 +1,7 @@
 # 3996 — The photograph answers four more page faults at PDF/A-2b and PDF/A-4
 
+> **Amended by ADR 10629**: content nested too deep is painted from form XObjects, and the picture answers only for what cannot be moved.
+
 Session 2357. Status: **accepted**. Context: the owner's answer A1176 (Q1176, Option 1); review
 2320 findings L01, L02 and L03; ADRs 2394, 2516, 2803, 3193; A694 item 1.
 

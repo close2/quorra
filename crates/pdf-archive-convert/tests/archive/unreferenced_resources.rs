@@ -224,8 +224,8 @@ fn a_font_failing_only_its_name_is_removed_where_the_exemption_withdrew_nothing(
 
 #[test]
 fn a_font_the_page_names_keeps_the_rows_refusal() {
-    // The same font shown: the entry is the page's, nothing removes it, and the name keeps the
-    // fence's refusal where no route embeds a program for the font.
+    // The same font shown: the entry is the page's, nothing removes it, and where no route
+    // embeds a program for the font its name is a loss nobody accepted here (ADR 10628).
     let source = Conforming {
         objects: vec![
             "<< /Type /Font /Subtype /Type3 /BaseFont /#BA#DA#CC#E5 /FontBBox [0 0 0 0] \
@@ -246,7 +246,7 @@ fn a_font_the_page_names_keeps_the_rows_refusal() {
     );
     assert!(matches!(
         decision(&report, "file-structure/bound-names-are-valid-utf8"),
-        Decision::Refused(_)
+        Decision::Unauthorised { losses, .. } if losses == Losses::one(Loss::NameRenamed)
     ));
 }
 

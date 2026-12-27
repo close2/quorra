@@ -167,19 +167,20 @@ mitigation.  (but all well documented in the profile config files)".
 
 ### A page that says what arrived, where the file cannot be opened
 
-**One page that states facts about a file nobody could open, in the archive that holds that file.** Three kinds of file give a
-conversion nothing to draw: one encrypted under a password nobody gave, one that is no PDF, and one that holds no page. A
-profile may ask, by `[profile] unopenable-source = "envelope"`, for a PDF/A-4f file of one page with the file inside unchanged.
+**One page that states facts about a file nobody could open, in the archive that holds that file.** Six kinds of file give a
+conversion nothing to draw: one encrypted under a password nobody gave, one encrypted for a certificate whose key nobody gave, one
+encrypted by a method this program does not know, one that is no PDF, one whose list of pages cannot be read, and one that holds no
+page. A profile may ask, by `[profile] unopenable-source = "envelope"`, for a PDF/A-4f file of one page with the file inside unchanged.
 
 This program composes that page, so the exception is bounded. It says the file's name, its size, its SHA-256 and which of the
-three it is, in fixed words, and nothing else; no profile and no document can add to it. It is written for those three kinds of
+six it is, in fixed words, and nothing else; no profile and no document can add to it. It is written for those six kinds of
 file and at 4f alone. No shipped profile asks for it. The report says that the document needs a person, and the exit status is not
 that of a converted document. What stays on the far side: a cover page for a document that did open, a text a user supplies, and
 any page that says something of what the file contains.
 
-Ratified 2026-12-24 (`doc/questions/Q2750`, `A2750`: "agreed", option 2); ADR 10022 is the construction. It is reopened if the page
-is asked to carry anything not computed from the arriving bytes or their name, if a shipped profile is to take it, or if it is
-wanted for a fourth kind of file.
+Ratified 2026-12-24 (`doc/questions/Q2750`, `A2750`: "agreed", option 2), and widened from three kinds of file to six by `Q2783`,
+`A2783`; ADRs 10022 and 10627 are the construction. It is reopened if the page is asked to carry anything not computed from the
+arriving bytes or their name, if a shipped profile is to take it, or if it is wanted for a seventh kind of file.
 
 ### A page laid out by a producer's own XFA template
 

@@ -409,9 +409,18 @@ pub fn real_number(value: f64) -> Result<String, NonFinite> {
         )]
         let integral = value as i64;
         let _ = write!(text, "{integral}");
+        // Past 32 bits the period is what tells the real §7.3.3 admits from an integer that many a reader,
+        // and ISO 19005-2 section 6.1.13, does not.
+        if value.abs() > f64::from(i32::MAX) {
+            text.push('.');
+        }
         return Ok(text);
     }
-    Ok(format!("{value}"))
+    let mut text = format!("{value}");
+    if value.fract() == 0.0 {
+        text.push('.');
+    }
+    Ok(text)
 }
 
 /// [`real_number`] for a value this program holds as an `f32`: the shortest decimal that reads

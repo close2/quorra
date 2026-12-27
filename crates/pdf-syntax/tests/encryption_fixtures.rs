@@ -838,7 +838,8 @@ fn a_list_is_not_asked_of_a_document_the_empty_password_opens() {
 }
 
 /// A list is tried against no more than 4096 bytes of `/O`, `/U` and identifier, which Algorithm 2
-/// hashes for every password (ADR 10238); one password still is, whatever they measure.
+/// hashes for every password (ADR 10238), and the refusal names that bound of this reader's rather than an
+/// encryption it cannot read; one password still is, whatever they measure.
 #[test]
 fn a_list_is_not_tried_against_entries_of_any_length() {
     let mut owner_entry = owner_entry(OWNER, USER, REVISION_3);
@@ -853,10 +854,10 @@ fn a_list_is_not_tried_against_entries_of_any_length() {
     let bytes = document(&dictionary, &key, Method::Rc4, Method::Rc4, false);
     open(&bytes, USER).expect("the one password opens it");
     match open_with_any(&bytes, &["neither", USER]) {
-        Err(SyntaxError::UnsupportedEncryption { detail }) => {
-            assert!(detail.contains("a list of passwords"), "{detail}");
+        Err(SyntaxError::LimitExceeded { limit, .. }) => {
+            assert!(limit.starts_with("MOST_HASHED_BYTES"), "{limit}");
         }
-        other => panic!("refused by name, not {other:?}"),
+        other => panic!("refused as this reader's bound, not {other:?}"),
     }
 }
 

@@ -352,9 +352,21 @@ pub(super) struct Written<'a> {
     pub(super) inline_filters: Option<&'a super::inline_filters::Reencoded>,
     /// The named resource entries the output leaves out (`doc/adr/8437`).
     pub(super) unreferenced: Option<&'a super::unreferenced::Removal>,
+    /// The names, strings and numbers written within the part's bounds (`super::limits`).
+    pub(super) limits: Option<&'a super::limits::Limits>,
+    /// The inks of more than one definition told apart (`super::inks`).
+    pub(super) inks: Option<&'a super::inks::Inks>,
 }
 
 impl Written<'_> {
+    /// Whether what a page's content states is written as `row` has it, so that the page keeps
+    /// its text: every name, string and number within its bound (ADR 10628), or each definition of an
+    /// ink under a name of its own (ADR 10630).
+    fn names_and_values_answer(self, row: &str) -> bool {
+        self.limits.is_some_and(|limits| limits.answers(row))
+            || (row == super::inks::ROW && self.inks.is_some_and(super::inks::Inks::answers))
+    }
+
     /// The pages a row that names its pages still holds a fault on: the ones left by the rewrite
     /// that answers an inline image row ([`inline_image_pages`]) where it was made, and every page
     /// the row names otherwise.
@@ -577,7 +589,9 @@ fn pages_with(
         let drawn = drawn.filter(|_| drawn_admitted_at(row));
         // A string holding a byte this reader skipped, written without it where the page draws
         // the same, holds no page (`doc/adr/3735`).
-        if row == STRAY_BYTES && drawn.is_some_and(|drawn| drawn.strays_written) {
+        if (row == STRAY_BYTES && drawn.is_some_and(|drawn| drawn.strays_written))
+            || written.names_and_values_answer(row)
+        {
             continue;
         }
         let pages: BTreeSet<usize> = if row == OPERATORS {
@@ -652,7 +666,7 @@ fn pages_with(
     }
     if pictured.contains(&VALUES) && input.failures().any(|judgement| judgement.id == VALUES) {
         let reached = &*annotations_reach;
-        for page in value_pages(document, survey, reached).unwrap_or_default() {
+        for page in value_pages(document, survey, reached, written.limits).unwrap_or_default() {
             found.pages.entry(page).or_default().insert(VALUES);
         }
     }
@@ -681,12 +695,14 @@ fn value_pages(
     document: &Document,
     survey: &Survey,
     annotations_reach: &BTreeSet<ObjectId>,
+    limits: Option<&super::limits::Limits>,
 ) -> Option<BTreeSet<usize>> {
     // The sentence is not read: a walk without a survey is the one refusal, and a survey is here.
     let walked = super::integer_reals::walk(
         document,
         Some(survey),
         &super::content_edits::ContentEdits::default(),
+        limits,
         super::decision::Because::NotThisTarget(super::decision::LIMITS_IN_A_CONTENT_STREAM),
     )
     .ok()?;

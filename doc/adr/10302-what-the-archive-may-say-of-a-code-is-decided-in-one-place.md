@@ -1,5 +1,7 @@
 # 10302 — What the archive may say of a code is decided in one place
 
+> **Amended by ADR 10626**: the one place also answers what becomes of a character only counted on to.
+
 Status: accepted, 2026-12-26. Context: ISO 32000-2 §9.6.5.4, §9.10.2 and §9.10.3, ISO 19005-2 sections 6.2.11.6 and 6.2.11.7.2, ISO 19005-4
 sections 6.2.10.6 and 6.2.10.7; ADRs 5038, 9869, 10001, 10021, 10098, 10218, 10272, 10278, 10279; review 3344, findings C01, C02 and C03.
 Amends ADR 5038 (which targets), ADR 10272 (the counted code) and ADR 10279 (at which rows). Code:

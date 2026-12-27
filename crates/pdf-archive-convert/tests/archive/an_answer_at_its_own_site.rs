@@ -164,12 +164,13 @@ fn a_step_before_the_picture_keeps_the_page_and_a_failed_one_is_named() {
     assert_eq!(conversion(&report).tried, []);
 
     // Nothing before the picture answers: graphics states nested thirty deep, past the 28 ISO
-    // 19005-2 section 6.1.13 admits, have no rewrite.
+    // 19005-2 section 6.1.13 admits, with a marked sequence that ends inside them, which no form can
+    // hold half of (ADR 10629).
     let (deep, back) = ("q ".repeat(30), "Q ".repeat(30));
     let source = Conforming {
         contents: Some((
             String::new(),
-            format!("{deep}0 0 1 rg 10 10 50 50 re f {back}").into_bytes(),
+            format!("/Artifact BMC {deep}0 0 1 rg 10 10 50 50 re f EMC {back}").into_bytes(),
         )),
         ..Conforming::part_two()
     }

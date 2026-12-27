@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::decision::{Authorisations, Loss, Losses};
-use super::to_unicode::unknown::UNICODE_REQUIREMENTS;
+use super::to_unicode::unknown::{Counting, UNICODE_REQUIREMENTS};
 
 /// The answers a configuration gives at its sites, by requirement identifier.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -116,6 +116,12 @@ impl super::ArchivePlan {
         } else {
             Losses::default()
         }
+    }
+
+    /// What becomes of a code this reader counted on to a character for: asked of the rows about
+    /// characters, whichever row has the text written (ADR 10626).
+    pub(super) fn counting(&self) -> Counting {
+        Counting::under(self.authorised_at_any(&UNICODE_REQUIREMENTS), self.target)
     }
 
     /// What is accepted where `site` failed: `Self::authorised_everywhere`, and what the site's

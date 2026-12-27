@@ -4053,6 +4053,7 @@ dependencies = [
  "pdf-render",
  "pdf-sandbox",
  "pdf-signature",
+ "pdf-spec",
  "pdf-syntax",
  "pdf-transform",
  "png",

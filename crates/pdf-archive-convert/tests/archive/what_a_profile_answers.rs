@@ -9,8 +9,6 @@ use super::*;
 use pdf_archive_convert::Configuration;
 use pdf_archive_convert::profiles::named;
 
-const SEPARATIONS: &str = "graphics/separations-of-one-name-agree";
-
 /// The plan the shipped `profile` makes at `target`, with the losses it grants.
 fn shipped(profile: &str, target: Target) -> ArchivePlan {
     let text = named(profile).expect("a shipped profile").text;
@@ -55,50 +53,6 @@ fn a_stop_at_one_site_outlasts_the_loss_another_site_accepts() {
     .build();
     let (report, output) = convert_with_plan(&catalog_only, &plan);
     assert!(output.is_some(), "{}", conversion(&report).render());
-}
-
-#[test]
-fn a_profile_that_keeps_the_windows_colours_stops_at_one_ink_defined_two_ways() {
-    // ISO 32000-2 §8.6.6.4: "For an additive device such as a computer display, a Separation colour
-    // space never applies a process colourant directly; it always reverts to the alternate colour
-    // space", so each definition paints its own colour and settling on one repaints the other's.
-    for (target, base) in [
-        (Target::Two(Level::B), Conforming::part_two as fn() -> _),
-        (
-            Target::Four(Flavour::Plain),
-            Conforming::default as fn() -> _,
-        ),
-    ] {
-        let source = a_colourant_defined_twice_in(base(), 1);
-        for profile in ["as-shown", "no-data-loss"] {
-            let (report, output) = convert_with_plan(&source, &shipped(profile, target));
-            assert!(
-                matches!(decision(&report, SEPARATIONS), Decision::Refused(_)),
-                "{profile}, {target}\n{}",
-                conversion(&report).render()
-            );
-            assert!(output.is_none(), "{profile}, {target}");
-        }
-        // The one that converts whatever the window shows keeps the page as its picture, in which
-        // each definition's marks have the colour they were drawn in (ADR 9984).
-        let (report, output) = convert_with_plan(&source, &shipped("state-every-loss", target));
-        let output = written(&report, output);
-        assert_eq!(conversion(&report).photographed.len(), 1);
-        assert!(
-            photographed::largest_difference(
-                &photographed::drawn(&source),
-                &photographed::drawn(&output)
-            ) <= 1
-        );
-        // The lowest bar converts it: one definition wins, what a screen shows of the other's marks
-        // changes, and the report says so.
-        let (report, output) = convert_with_plan(&source, &shipped("at-least-a-scan", target));
-        assert!(output.is_some(), "{}", conversion(&report).render());
-        let Decision::Configured { warns, .. } = decision(&report, SEPARATIONS) else {
-            panic!("the profile's supply answers the row");
-        };
-        assert!(warns.contains("changes colour"), "{warns}");
-    }
 }
 
 #[test]

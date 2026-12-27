@@ -1,5 +1,7 @@
 # 7293 — A value no period answers is photographed with its page
 
+> **Amended by ADR 10628**: the picture is the last step: a name, a string and a number are written within their bounds first.
+
 Session 2886. Status: **accepted**, built in `crates/pdf-archive-convert/src/fenced.rs` (`VALUES`, `value_pages`),
 `integer_reals.rs` (`Walked::unanswered`) and `decision.rs`. Answers review 2320's L03 under the owner's
 `doc/questions/A1176` (Option 1). Context: ADRs 2516, 3533, 3535, 3996. Tests: `pdf-archive-convert`

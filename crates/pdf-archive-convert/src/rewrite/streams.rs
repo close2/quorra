@@ -484,6 +484,10 @@ impl Rewriter<'_> {
     ) -> Option<Object> {
         let writers = [
             (
+                Rewrite::WithinTheLimits,
+                self.integer_reals.map(|restated| &restated.at),
+            ),
+            (
                 Rewrite::IntegerWrittenAsReal,
                 self.integer_reals.map(|restated| &restated.at),
             ),

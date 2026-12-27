@@ -43,7 +43,7 @@ use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::signatures::Site;
 use super::to_unicode::beside_encoding::{Otherwise, map_beside};
-use super::to_unicode::unknown::UnknownCharacters;
+use super::to_unicode::unknown::{Counting, UnknownCharacters};
 
 /// The objects one rewrite touches.
 ///
@@ -2706,8 +2706,9 @@ pub(super) struct StandardEncodings {
     pub(super) to_unicode: BTreeMap<ObjectId, (ObjectId, Object)>,
     /// The report's line for each of those maps.
     pub(super) said: BTreeMap<ObjectId, String>,
-    /// Per font object, the codes this reader counted on to a character for that the archive reads
-    /// no more: the loss `unknown-character` (ADR 10302).
+    /// Per font object, the codes this reader counted on to a character for whose count is not kept: the
+    /// loss `counted-character` where the map states the character (ADR 10626), and `unknown-character`
+    /// where the archive reads it no more (ADR 10302).
     pub(super) unknown: BTreeMap<ObjectId, UnknownCharacters>,
     /// Those of [`Self::unknown`] that a font without the encoding would lose none of.
     pub(super) lost_to_the_encoding: BTreeSet<ObjectId>,
@@ -2773,12 +2774,14 @@ impl StandardEncodings {
 /// `/ToUnicode` write, where they write any. At part 2 such a map answers for every code shown, so the
 /// encoding names none. At part 4 it leaves codes out, which the encoding would name, so the font has a
 /// map beside it like any other ([`StandardEncodings::hand_over_to`], finding 3344-C01). `as_read` is
-/// whether maps are written as this reader read them.
+/// whether maps are written as this reader read them, and `counting` what becomes of a code this reader
+/// counted on to a character for.
 pub(super) fn standard_truetype_encodings(
     document: &Document,
     input: &pdf_archive::Report,
     survey: &Survey,
-    (target, maps, as_read): (Target, Option<&super::to_unicode::DerivedMaps>, bool),
+    (target, counting): (Target, Counting),
+    (maps, as_read): (Option<&super::to_unicode::DerivedMaps>, bool),
     spare: &mut Spare,
 ) -> Result<StandardEncodings, Because> {
     let (named, elsewhere) = objects_named(
@@ -2824,8 +2827,13 @@ pub(super) fn standard_truetype_encodings(
         };
         if (!rewritten || target.part() == Part::Four)
             && let Some(used) = shown_fonts.font(id)
-            && let Some(map) =
-                map_beside((document, target), dict, (&before, &after), used, otherwise)
+            && let Some(map) = map_beside(
+                (document, target, counting),
+                dict,
+                (&before, &after),
+                used,
+                otherwise,
+            )
         {
             let stream_at = spare
                 .take(document)
@@ -3720,13 +3728,6 @@ fn profile_shape(dict: &Dictionary) -> Dictionary {
     out
 }
 
-/// Why a colourant this file does define twice, differently, is not copied.
-const COLOURANT_DEFINED_TWICE: &str = "this file states more than one Separation array for a \
-     colourant whose Colorants entry is missing, and the arrays are not the same objects. ISO \
-     19005 section 6.2.4.4 requires every Separation of one name to agree, so the file is already \
-     failing that rule and there is no producer's definition for this rewrite to copy — choosing \
-     between them is the question doc/pdf-a-mitigations.md section 4.2 puts to an operator";
-
 /// Why the `DeviceN` space a finding names cannot be reached.
 const COLORANTS_NOT_REACHABLE: &str = "a DeviceN colour space whose Colorants dictionary is \
      missing an entry is written in a place this rewrite cannot complete: the finding names no \
@@ -3784,10 +3785,8 @@ pub(super) fn colorant_entries(
                 return Err(Because::NotBuiltYet(COLORANTS_NOT_REACHABLE));
             };
             let colourant = colourant.clone().into_bytes();
-            let array = if let Some(stated) = separations.stated.get(&colourant) {
+            let array = if let Some(stated) = separations.get(&colourant) {
                 stated.clone()
-            } else if separations.clashed.contains(&colourant) {
-                return Err(Because::NotBuiltYet(COLOURANT_DEFINED_TWICE));
             } else {
                 derived
                     .separation(document, &document.get(id), &colourant, spare)
@@ -3864,48 +3863,21 @@ fn pages_inheriting(
     out
 }
 
-/// Every `Separation` colour space array the file's cross-referenced objects state, by colourant.
+/// The first `Separation` colour space array the file's cross-referenced objects state for each
+/// colourant.
 ///
-/// §8.6.6.4 shapes the array — the family name, the colourant name, the alternate space and the
-/// tint transform — and ISO 19005 section 6.2.4.4 is what makes one per name the only answer:
-/// a colourant two arrays define differently is a colourant this file has already failed on, and
-/// [`COLOURANT_DEFINED_TWICE`] is what that is.
-fn separation_arrays(document: &Document) -> Separations {
+/// §8.6.6.4 shapes the array. Where a file defines one colourant two ways the first is the one that
+/// keeps the name (`super::inks`), or the operator's `winner` is written over whichever is copied, so
+/// the first is the definition a space without an entry is given.
+fn separation_arrays(document: &Document) -> BTreeMap<Vec<u8>, Object> {
     let mut out: BTreeMap<Vec<u8>, Object> = BTreeMap::new();
-    let mut clashed: BTreeSet<Vec<u8>> = BTreeSet::new();
     for number in document.xref().object_numbers() {
         let object = document.get(document.defined_id(number));
-        descend_for_separations(
-            document,
-            &object,
-            0,
-            &mut |name, array| match out.get(&name) {
-                Some(held) if held == &array => {}
-                Some(_) => {
-                    clashed.insert(name);
-                }
-                None => {
-                    out.insert(name, array);
-                }
-            },
-        );
+        descend_for_separations(document, &object, 0, &mut |name, array| {
+            out.entry(name).or_insert(array);
+        });
     }
-    for name in &clashed {
-        out.remove(name);
-    }
-    Separations {
-        stated: out,
-        clashed,
-    }
-}
-
-/// What [`separation_arrays`] found: the colourants this file defines once, and those it defines
-/// more than one way.
-struct Separations {
-    /// The one `Separation` array the file states for each colourant it agrees with itself about.
-    stated: BTreeMap<Vec<u8>, Object>,
-    /// The colourants the file defines two ways, which are already failing section 6.2.4.4.
-    clashed: BTreeSet<Vec<u8>>,
+    out
 }
 
 /// One object's contribution to [`separation_arrays`].
@@ -3943,7 +3915,7 @@ fn descend_for_separations(
 }
 
 /// The colourant a §8.6.6.4 `Separation` array names, where the array is one.
-fn separation_colourant(document: &Document, items: &[Object]) -> Option<Vec<u8>> {
+pub(super) fn separation_colourant(document: &Document, items: &[Object]) -> Option<Vec<u8>> {
     if items.len() < 4 {
         return None;
     }

@@ -102,7 +102,7 @@ use std::fmt::Write as _;
 use pdf_archive::survey::SelectedFont;
 use pdf_archive::{Level, Target};
 use pdf_model::Pages;
-use pdf_model::content::ledger::{Ledger, Outcome, Undrawn};
+use pdf_model::content::ledger::{Ledger, Outcome, ShownFont, Undrawn};
 use pdf_model::content::{Interpretation, Unsupported};
 use pdf_model::optional_content::{
     OptionalContent, groups_referenced_by, groups_referenced_by_content,
@@ -112,8 +112,9 @@ use pdf_render::{Point, Transform};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
-use super::super::decision::{Because, Loss};
+use super::super::decision::{Authorisations, Because, Loss};
 use super::super::prepare::{SRGB, Spare, profile_stream};
+use super::super::to_unicode::unknown::Counting;
 use super::Substitutes;
 
 mod kept;
@@ -178,6 +179,10 @@ pub struct PhotographedPage {
     /// Whether the page shows a string none of whose codes this reader read, so that what it says is
     /// not known and is not under the picture.
     pub text_unread: bool,
+    /// The codes the page shows whose character under the picture is the one this reader counted on to,
+    /// past the last code a range of the font's `/ToUnicode` defines, by the font's name: the loss
+    /// [`crate::Loss::CountedCharacter`].
+    pub counted_in: Vec<(String, usize)>,
     /// How many characters of the page's text lie off the page, are clipped away or have no size, so that neither
     /// the picture shows them nor the text under it holds them.
     pub unseen_characters: usize,
@@ -339,6 +344,9 @@ impl PhotographedPage {
         if self.unknown_characters {
             losses.push(Loss::UnknownCharacter);
         }
+        if !self.counted_in.is_empty() {
+            losses.push(Loss::CountedCharacter);
+        }
         losses
     }
 
@@ -364,6 +372,15 @@ impl PhotographedPage {
                  name no character{fonts}"
             ),
         };
+        if !self.counted_in.is_empty() {
+            let _ = write!(
+                named,
+                "; for character codes past the last one a range of the font's ToUnicode map defines, \
+                 the text holds the character this converter counted on to ({}; loss {})",
+                codes_by_font(&self.counted_in),
+                Loss::CountedCharacter.word()
+            );
+        }
         if self.text_unread {
             if !named.is_empty() {
                 named.push_str("; ");
@@ -394,22 +411,20 @@ impl PhotographedPage {
         named
     }
 
+    /// How many of the page's codes lie under the picture as a character this reader counted on to.
+    #[must_use]
+    pub fn counted_codes(&self) -> usize {
+        self.counted_in
+            .iter()
+            .fold(0, |sum, (_, codes)| sum.saturating_add(*codes))
+    }
+
     /// The fonts of the codes that name no character, as an aside; nothing where none is known.
     fn unnamed_in_named(&self) -> String {
         if self.unnamed_in.is_empty() {
             return String::new();
         }
-        let named: Vec<String> = self
-            .unnamed_in
-            .iter()
-            .take(MAX_MISSING_NAMED)
-            .map(|(font, codes)| format!("{codes} in {font}"))
-            .collect();
-        let more = match self.unnamed_in.len().saturating_sub(MAX_MISSING_NAMED) {
-            0 => String::new(),
-            more => format!(" and more in {more} other fonts"),
-        };
-        format!(" ({}{more})", named.join(", "))
+        format!(" ({})", codes_by_font(&self.unnamed_in))
     }
 
     /// What became of the annotations drawn into the picture that stay on the page, as a clause;
@@ -531,6 +546,8 @@ pub(in super::super) struct Gate<'a> {
     /// Whether [`crate::Loss::UnknownCharacter`] is accepted, so that a code naming none is laid
     /// under the picture as U+FFFD instead (ADR 10021).
     unknown: bool,
+    /// What becomes of a code this reader counted on to a character for (ADR 10626).
+    counting: Counting,
     /// Whether [`crate::Loss::PictureIncomplete`] is accepted, so that a page this reader draws in
     /// part is kept as far as it is drawn, with what is missing named (ADR 9980).
     pub(in super::super) incomplete: bool,
@@ -574,6 +591,7 @@ impl<'a> Gate<'a> {
             offered: offered(target),
             every_character: asks_every_character(target),
             unknown: false,
+            counting: Counting::under_a_picture(Authorisations::default(), target),
             incomplete,
             pictures,
             anywhere: anywhere && offered(target),
@@ -585,9 +603,14 @@ impl<'a> Gate<'a> {
         }
     }
 
-    /// The gate with [`crate::Loss::UnknownCharacter`] accepted or not.
-    pub(in super::super) const fn with_unknown_characters(mut self, accepted: bool) -> Self {
-        self.unknown = accepted;
+    /// The gate with what is `accepted` of a code the file states no character for.
+    pub(in super::super) const fn with_characters(
+        mut self,
+        accepted: Authorisations,
+        target: Target,
+    ) -> Self {
+        self.unknown = accepted.grants(Loss::UnknownCharacter);
+        self.counting = Counting::under_a_picture(accepted, target);
         self
     }
 
@@ -823,7 +846,8 @@ fn pages_to_photograph(
             (&text, &missing),
         );
         record.unknown_characters = unknown;
-        record.unnamed_in = unnamed_in(document, &text);
+        record.unnamed_in = by_font_name(document, &text.unnamed_in);
+        record.counted_in = by_font_name(document, &text.counted_in);
         record.text_unread = ledger.text_unread();
         record.took_along(along, gate.fenced);
         record.optional_content = stated.layered.then(|| {
@@ -885,7 +909,7 @@ fn text_under(
         spare,
         (read, ledger),
         into_user,
-        gate.every_character && gate.unknown,
+        (gate.every_character && gate.unknown, gate.counting),
     )?;
     let unknown = gate.every_character && (text.unnamed > 0 || ledger.text_unread());
     if unknown && !gate.unknown {
@@ -894,11 +918,25 @@ fn text_under(
     Ok((text, unknown))
 }
 
-/// How many codes without a character `layer` counts in each font, by the name the report gives a font.
-/// Two fonts of one name are one line.
-fn unnamed_in(document: &Document, layer: &text_layer::Layer) -> Vec<(String, usize)> {
+/// The codes counted in each of `fonts`, as the report names them.
+fn codes_by_font(fonts: &[(String, usize)]) -> String {
+    let named: Vec<String> = fonts
+        .iter()
+        .take(MAX_MISSING_NAMED)
+        .map(|(font, codes)| format!("{codes} in {font}"))
+        .collect();
+    let more = match fonts.len().saturating_sub(MAX_MISSING_NAMED) {
+        0 => String::new(),
+        more => format!(" and more in {more} other fonts"),
+    };
+    format!("{}{more}", named.join(", "))
+}
+
+/// How many codes `in_each` counts in each font, by the name the report gives a font. Two fonts of one
+/// name are one line.
+fn by_font_name(document: &Document, in_each: &BTreeMap<ShownFont, usize>) -> Vec<(String, usize)> {
     let mut out: BTreeMap<String, usize> = BTreeMap::new();
-    for (font, codes) in &layer.unnamed_in {
+    for (font, codes) in in_each {
         let dict = font.font.map(|id| document.get(id));
         let name = dict.as_ref().and_then(Object::as_dict).map_or_else(
             || font.name.clone(),
@@ -1104,6 +1142,7 @@ fn photographed_page(
         parts: 0,
         unnamed_codes: layer.unnamed,
         unnamed_in: Vec::new(),
+        counted_in: Vec::new(),
         text_unread: false,
         unseen_characters: layer.unseen,
         unplaced_characters: layer.unplaced,

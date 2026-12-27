@@ -446,21 +446,21 @@ pub(super) const CONDITIONAL: &[(&str, Conditional)] = &[
     // mapped to U+FFFD and its character is lost (`doc/adr/10021`).
     (
         "fonts/to-unicode-present",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     (
         "fonts/to-unicode-values-are-usable",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     (
         "fonts/to-unicode-maps-every-shown-code",
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     // An encoding that names a code this reader counted on to a character for costs that character,
     // where the font cannot do without one (`doc/adr/10302`).
     (
         STANDARD_ENCODING,
-        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter)),
+        Conditional::PerDocument(Losses::one(Loss::UnknownCharacter).with(Loss::CountedCharacter)),
     ),
     // A font outside the fourteen that states no `/Widths` is given this viewer's layout, and
     // every other font the row reaches loses nothing (`doc/questions/A859`, ADR 2898).

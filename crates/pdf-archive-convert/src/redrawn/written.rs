@@ -38,7 +38,7 @@ use super::super::to_unicode::by_code::{
 };
 use super::super::to_unicode::said::{Said, Source};
 use super::super::to_unicode::stream_object;
-use super::super::to_unicode::unknown::UNKNOWN;
+use super::super::to_unicode::unknown::{Counting, UNKNOWN};
 
 /// The most codes one font is written for: a CID is a 16-bit number and CID 0 is `.notdef`.
 const MOST_CODES: usize = pdf_font::drawn_program::MOST_DRAWN_GLYPHS;
@@ -83,9 +83,13 @@ pub(super) struct Written {
     pub(super) codes: usize,
     /// How many of them state a character.
     pub(super) characters: usize,
+    /// How many more this viewer counts on to a character for that may be written as its own.
+    pub(super) counts: usize,
     /// The codes, by length and value, whose character this viewer counted on to in the source and
     /// cannot in the font written: no map of its codes keeps that count (ADR 10302).
     pub(super) lost: BTreeSet<(u8, u32)>,
+    /// The codes whose counted character its map states, because it cannot keep the count (ADR 10626).
+    pub(super) counted: BTreeSet<(u8, u32)>,
     /// How many of them this viewer could not draw, their descriptions being ones it does not run:
     /// each is empty here, or the source's `.notdef`, as the window showed it.
     pub(super) undrawn: usize,
@@ -169,10 +173,26 @@ fn is_a_shipped_face(program: &[u8]) -> bool {
     .any(|asked| pdf_font::standard::face(asked).0 == program)
 }
 
+/// The map of the characters `shown` has: what the file states, and the counts of the `producer`'s map
+/// that a reader goes on with, because the program that map stood beside goes (ADR 10278).
+fn characters_of(
+    producer: &pdf_font::tounicode::ToUnicode,
+    shown: &[Shown],
+    counting: Counting,
+) -> Option<Gathered> {
+    let said: Vec<(Code, Said)> = shown
+        .iter()
+        .map(|shown| (shown.code, shown.said.clone()))
+        .collect();
+    gathered(Some(producer), &said, (|_| false, false), |_, text| {
+        counting.writes(text, true)
+    })
+}
+
 /// `used` written from the outlines `font` draws, under `id` where the font is an object of its
 /// own and under a new one where it is not.
 pub(super) fn written(
-    (document, target): (&Document, Target),
+    (document, target, counting): (&Document, Target, Counting),
     used: &SelectedFont,
     font: &LoadedFont,
     (spare, names): (&mut Spare, &mut SubsetNames),
@@ -222,10 +242,6 @@ pub(super) fn written(
         [take()?, take()?, take()?, take()?, take()?];
 
     let cmap_name = format!("Quorra-Redrawn-{}", if vertical { "V" } else { "H" });
-    let characters = shown
-        .iter()
-        .filter(|shown| shown.said.stated().is_some())
-        .count();
     let mut objects = BTreeMap::new();
     let mut stating = Dictionary::new();
     stating.insert(key("Subtype"), name_object("CIDFontType0C"));
@@ -260,27 +276,27 @@ pub(super) fn written(
         key("DescendantFonts"),
         Object::Array(vec![Object::Reference(descendant)].into()),
     );
-    // What the file states, and the counts of the producer's map that a reader goes on with, because
-    // the program that map stood beside goes (ADR 10278).
-    let said: Vec<(Code, Said)> = shown
-        .iter()
-        .map(|shown| (shown.code, shown.said.clone()))
-        .collect();
     let Gathered {
-        program: map, lost, ..
-    } = gathered(Some(&producer), &said, |_| false, false).ok_or(NOT_ONE_READING)?;
+        program: map,
+        lost,
+        counted,
+        ..
+    } = characters_of(&producer, &shown, counting).ok_or(NOT_ONE_READING)?;
     if let Some(map) = map {
         objects.insert(to_unicode, stream_object(map));
         dict.insert(key("ToUnicode"), Object::Reference(to_unicode));
     }
     objects.insert(id, Object::Dictionary(dict));
+    let count = |of: &dyn Fn(&Said) -> bool| shown.iter().filter(|shown| of(&shown.said)).count();
     Ok(Written {
         objects,
         font: id,
         name,
         codes: shown.len(),
-        characters,
+        characters: count(&|said| said.stated().is_some()),
+        counts: count(&|said| matches!(said, Said::Counted(text) if counting.writes(text, true))),
         lost,
+        counted,
         undrawn: shown.iter().filter(|shown| shown.refused).count(),
         unshaped: shown.iter().filter(|shown| shown.unshaped).count(),
         bytes,
@@ -612,6 +628,9 @@ pub(super) fn stands(
         let was_said = before.says(was, read_back);
         if written.lost.contains(&code_key(was)) || was_said == Said::Unknown {
             matches!(&is, Said::Unknown) || is.stated() == Some(UNKNOWN)
+        } else if written.counted.contains(&code_key(was)) {
+            // Its map states what the source's was counted on to.
+            matches!(&was_said, Said::Counted(text) if is.stated() == Some(text))
         } else {
             // Both ways: a character the source does not state is not in the archive either.
             was_said == is

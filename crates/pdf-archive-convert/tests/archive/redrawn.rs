@@ -25,7 +25,7 @@ const FOUR: Target = Target::Four(Flavour::Plain);
 const WIDTHS: &str = "fonts/widths-agree-with-the-program";
 
 /// `program-redrawn` and no other loss.
-fn redrawing() -> Authorisations {
+pub(super) fn redrawing() -> Authorisations {
     let mut authorised = Authorisations::default();
     authorised.authorise(Loss::ProgramRedrawn);
     authorised
@@ -58,7 +58,7 @@ fn under(plan: &ArchivePlan, source: &[u8]) -> (Converted, Option<Vec<u8>>) {
 
 /// How the fixture's font stands in the page's resources.
 #[derive(Clone, Copy)]
-enum Font {
+pub(super) enum Font {
     /// An object of its own.
     Object,
     /// Written inside the `/Font` dictionary.
@@ -69,7 +69,7 @@ enum Font {
 /// CIDs 1 and 2 to glyph 36, `A`, CID 3 to glyph 37, `B`, and CID 4 to glyph 0, under `encoding`
 /// and with `metrics` beside the `CIDFont`'s other keys. `named` says which codes the `/ToUnicode`
 /// states.
-fn a_page(
+pub(super) fn a_page(
     target: Target,
     font: Font,
     encoding: &str,

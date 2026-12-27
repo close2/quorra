@@ -348,7 +348,7 @@ fn every_stated_width(document: &Document, only: Option<&BTreeSet<u32>>) -> Vec<
         for key in ["Widths", "W", "DW", "DW2", "W2", "MissingWidth"] {
             let value = document.get_key(dict, key);
             if !value.is_null() {
-                let mut value = document.resolve(&value);
+                let mut value = by_value(document.resolve(&value));
                 // Table 109 assigns no code to entries past LastChar. The length remedy can
                 // remove that ignored tail; every width that positions a glyph still binds.
                 if key == "Widths"
@@ -379,6 +379,30 @@ fn every_stated_width(document: &Document, only: Option<&BTreeSet<u32>>) -> Vec<
     }
     stated.sort_unstable();
     stated
+}
+
+/// `width` with every integer outside 32 bits as the real of its value, in the spelling part 2's
+/// section 6.1.13 leaves it (ADR 10628): the number is the same one, and no text moves.
+fn by_value(width: Object) -> Object {
+    match width {
+        Object::Integer(stated) if i32::try_from(stated).is_err() =>
+        {
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "both sides of the comparison are rounded the same way"
+            )]
+            Object::Real(stated as f64)
+        }
+        Object::Array(items) => Object::Array(
+            items
+                .iter()
+                .cloned()
+                .map(by_value)
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+        other => other,
+    }
 }
 
 /// The statements of one `/W` array (ISO 32000-2 §9.7.4.3): `c [w1 … wn]` or `c_first c_last w`,

@@ -114,6 +114,9 @@ pub(super) fn bearing(rewrite: Rewrite, photographed: bool) -> Option<Unshown> {
         | Rewrite::FilterNamesSpelledOut
         | Rewrite::ExternalDataEmbedded
         | Rewrite::IntegerWrittenAsReal
+        // One name has one new spelling, a string is cut and the losses say so, and a number is no text.
+        | Rewrite::WithinTheLimits
+        | Rewrite::InkRenamed
         | Rewrite::HexadecimalDigitCompleted
         | Rewrite::RunWrittenAsDrawn
         | Rewrite::PageCountRestated

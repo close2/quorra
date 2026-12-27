@@ -5,7 +5,9 @@
 //! The producer's own characters, as ISO 32000-2 section 9.10.2 and section 14.9.4 have a reader
 //! extract them, each at the place its glyph stood on the page. Nothing is recognised in the
 //! picture and nothing is guessed: a code that names no character is left out and counted, and so is
-//! one whose character is this reader's own assumption and no statement of the file's (ADR 10001).
+//! one whose character is this reader's own assumption and no statement of the file's (ADR 10001). One
+//! kind of these is laid at a loss of its own, the character this reader counted on to past the last code
+//! a range of the font's map defines ([`to_unicode::unknown::Counting`], ADR 10626).
 //! Text the picture does not show is left out too. Which pieces the text is laid in and the box of
 //! each are [`super::pieces`]'s.
 //!
@@ -30,7 +32,7 @@ use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::super::super::decision::Because;
 use super::super::super::prepare::Spare;
-use super::super::super::to_unicode;
+use super::super::super::to_unicode::{self, unknown::Counting};
 use super::{NO_SPARE_OBJECT, pieces};
 
 /// The em of the fonts written, section 9.6.4's glyph space to the unit of text space.
@@ -72,6 +74,8 @@ pub(super) struct Layer {
     pub(super) operators: String,
     /// The fonts it selects, by their names in the page's resources.
     pub(super) fonts: Dictionary,
+    /// The codes in it whose character this reader counted on to, by the font each is shown in.
+    pub(super) counted_in: BTreeMap<ShownFont, usize>,
     /// How many of the page's codes name no character: they are not in it, or U+FFFD is.
     pub(super) unnamed: usize,
     /// How many of those are shown in each font.
@@ -141,7 +145,7 @@ impl Fonts {
         spare: &mut Spare,
         (read, ledger): (&Interpretation, &Ledger),
         into_user: Transform,
-        unknown: bool,
+        (unknown, counting): (bool, Counting),
     ) -> Result<Layer, Because> {
         let pieces = pieces::of_page(read, ledger);
         let mut layer = Layer {
@@ -156,8 +160,15 @@ impl Fonts {
                 layer.unseen = layer.unseen.saturating_add(pieces::characters(&piece.text));
                 continue;
             }
-            // A character this reader chose for itself is not the file's to state (ADR 10001).
-            let named = piece.text.chars().all(pieces::is_usable) && piece.assumed.is_none();
+            // A character this reader chose for itself is not the file's to state (ADR 10001), and one it
+            // counted on to is written as this reader's where that is accepted.
+            let usable = piece.text.chars().all(pieces::is_usable);
+            let counted = piece.counted && usable && counting.writes(&piece.text, true);
+            if let Some(font) = piece.assumed.filter(|_| counted) {
+                let codes = layer.counted_in.entry(font.clone()).or_default();
+                *codes = codes.saturating_add(1);
+            }
+            let named = usable && (piece.assumed.is_none() || counted);
             if !named {
                 layer.unnamed = layer.unnamed.saturating_add(1);
                 if let Some(font) = piece.assumed {

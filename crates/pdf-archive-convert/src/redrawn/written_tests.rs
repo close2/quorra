@@ -78,6 +78,11 @@ fn showing(font: &str, more: &[Vec<u8>], strings: &[&[u8]]) -> (Document, Select
     (document, used)
 }
 
+/// What a profile that accepts no loss has become of a code past a range's last byte.
+fn counting() -> Counting {
+    Counting::under(crate::decision::Authorisations::default(), TARGET)
+}
+
 /// `used` written, and whether the font read back out of the second file stands for it.
 fn redrawn(document: &Document, used: &SelectedFont) -> Result<(Written, bool), &'static str> {
     let font = LoadedFont::load(document, &used.dict, "F1").expect("the source's font loads");
@@ -88,7 +93,7 @@ fn redrawn(document: &Document, used: &SelectedFont) -> Result<(Written, bool), 
         next: document.next_object_number_searched(),
     };
     let written = written(
-        (document, TARGET),
+        (document, TARGET, counting()),
         used,
         &font,
         (&mut spare, &mut SubsetNames::default()),

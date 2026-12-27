@@ -18,8 +18,10 @@
 name = "keep-everything"
 sentence = "Keep it in place, else keep it somewhere, else derive it, else stop. Never discard."
 default = "stop"
-# Three files give a conversion nothing to draw: one encrypted under a password nobody gave, one that is no
-# PDF, and one that holds no page. What can be done, by what each costs: name with
+# Six kinds of file give a conversion nothing to draw: one encrypted under a password nobody gave, one encrypted
+# for a certificate whose key nobody gave, one encrypted by a method this program does not know, one that is no
+# PDF, one whose list of pages cannot be read, and one that holds no page. What can be done, by what each costs
+# (a file refused for a bound of this program is none of them, and its refusal says so): name with
 # `--password-list` the passwords you hold, each tried in turn (doc/adr/10238); ask for the password, or for the
 # file again (it needs a person); `unopenable-source = "envelope"`, at 4f alone, which files a one-page
 # archive stating the name, the size, the SHA-256 and why the file was not opened, with the file inside
@@ -36,18 +38,16 @@ default = "stop"
 # One kind of character can be lost: one this program read by counting on past the last code a range of the
 # file's map defines, where the encoding names that code or leaves it no glyph (doc/adr/10302). At Level B
 # and part 4 the font is made symbolic instead, with no encoding, and keeps it. At Levels U and A such a
-# font owes a character for the code, so U+FFFD is written for it, the loss `unknown-character`,
-# which this profile does not accept, so the document is refused with the font named.
+# font owes a character for the code, so the character this program counted on to is written for it, the
+# loss `counted-character` described at the end of this file, which this profile accepts.
 
 # A code the pages show of which neither the file nor the program it embeds states a character, such
 # as a subset's `g37` reached by its index. ISO 19005-2 section 6.2.11.7.2 asks a character of every
 # code shown, at Levels U and A only. Every character read from the file is written in either case.
-# At part 4 the same loss is a character this program read past the last code a range of the file's map
-# defines, where the map written again cannot keep it (doc/adr/10279).
 # This profile loses nothing, and a map that says U+FFFD in place of a character (the loss
 # `unknown-character`, doc/adr/10021) meets Level U's words without what they are for, so the document stops:
 # convert to 2b, or with `--or-else-to 2b`, which asks nothing of text extraction and loses nothing.
-# No row states it, because a `stop` at the three rows would also stop the maps there that lose nothing.
+# The rows about characters, at the end of this file, take the loss `counted-character` alone.
 # Not taken by any shipped profile: a Private Use value for each code, which Level A refuses and which
 # tells a reader no more; a character guessed from a glyph's shape, which would stand in the archive as
 # the file's own statement; and the operator's own table, which nothing here reads.
@@ -495,14 +495,20 @@ language = ""              # e.g. "de-DE"; empty stops rather than guessing. Onl
 remedy = "supply"          # the same, at structure elements and marked-content property lists,
 language = ""              # an inline one respelled in its content stream (ADR 2067)
 
+# One ink defined two ways. A screen paints each colour space through its own alternate space and tint
+# transform (ISO 32000-2 8.6.6.4), so each definition shows its own colour and the part admits one of them for
+# the name (ISO 19005-2 and ISO 19005-4 6.2.4.4). What can be done, by what it keeps (doc/adr/10630):
+#   `discard:ink-renamed`  every definition is kept, each after the first under an ink's name of its own: no mark
+#                          changes colour on a screen or a printer without the ink. A press that has it prints
+#                          the renamed ones in their alternate colours, or on one plate more
+#   `picture:page`         each page as the window draws it; its text stays as text under the picture
+#   `supply` with `winner` one of the file's own definitions for all: marks painted through the others change
+#                          colour. "first" or "most-used"
+#   `stop`                 no archive
+# This profile takes the first, the one that keeps every definition; the ink's own name stays in the report and
+# the history.
 [site."graphics/separations-of-one-name-agree"]
-remedy = "supply"
-winner = "first"           # or "most-used"; which of the file's OWN definitions of an ink wins
-# Keeping everything is not available here and the clause is why: one colourant defined two ways
-# has to end up defined one way, so a definition goes whatever is chosen. `first` is the most
-# conservative reading of this profile's purpose — the producer's own first statement of the ink
-# stands, and every byte written is theirs (ADR 1188). Marks painted through another definition
-# change colour, which the report says; `stop` is the answer where that may not happen (ADR 9555).
+try = ["discard:ink-renamed"]
 
 [site."fonts/embedded-cmap-states-its-own-write-mode"]
 remedy = "supply"          # built (ADR 1286): the dictionary is made to state the program's mode
@@ -571,3 +577,70 @@ args = []                  # the file specification arrives on stdin; never in a
 expects = "application/octet-stream"
 timeout = "30s"
 output-limit = "64MiB"
+
+# A code past the last one a range of the file's map defines is a kind of its own. ISO 32000-2 9.10.3 stops the
+# range where the last byte of the character reaches 255, and producers, Korean ones among them, write longer
+# runs and mean the count to go on. This program counts on when it shows, searches or copies such text. Where the
+# target asks a character of the code, or a map written again cannot keep the count, what can be done is, by what
+# it keeps (doc/questions/A2839, doc/adr/10626):
+#   `discard:counted-character`  the character counted on to is written: the archive reads as the source does
+#                                here, and the cost is that the character is this program's and not the file's
+#                                word, so the report and the file's own history name the font and the number of
+#                                codes; text laid under a picture holds it too, at every target
+#   `discard:unknown-character`  U+FFFD, or no entry at PDF/A-4: a search no longer finds the word
+#   `stop`                       no archive at this target
+# This profile writes it: the text stays, and what is written is named.
+[site."fonts/non-symbolic-truetype-uses-a-standard-encoding"]
+try = ["discard:counted-character"]
+
+[site."fonts/to-unicode-present"]
+try = ["discard:counted-character"]
+
+[site."fonts/to-unicode-maps-every-shown-code"]
+try = ["discard:counted-character"]
+
+[site."fonts/to-unicode-values-are-usable"]
+try = ["discard:counted-character"]
+
+# A name longer than 127 bytes, and a font, colourant or structure type name that is no UTF-8 (ISO 19005-2
+# 6.1.13 and 6.1.8). A name is a label: what it does is to be the same as itself and different from the others.
+# What can be done, by what it keeps (doc/adr/10628):
+#   `discard:name-renamed`  another spelling at every place the file states the name, in objects and content
+#                           alike, never one another name has; the report and the file's own history hold the
+#                           old name whole, and nothing drawn changes. Who looks for the old name, a program
+#                           for its private key or a press for its ink, does not find it
+#   `discard:name-cut`      the first 127 bytes, the rest kept nowhere
+#   `stop`                  no archive at PDF/A-2; PDF/A-4 states no such length
+# This profile takes the first: nothing leaves the file.
+[site."file-structure/bound-names-are-valid-utf8"]
+try = ["discard:name-renamed"]
+
+[site."implementation-limits/name-lengths"]
+try = ["discard:name-renamed"]
+
+# A string longer than 32767 bytes. A text field's value and an annotation's rich text are written whole as the
+# text stream ISO 32000 admits there, and a long string a page shows as several shown one after another: neither
+# loses anything. Any other, by what it keeps (doc/adr/10628):
+#   `discard:string-moved`  cut at 32767 bytes, at a whole character, and the whole of it in a stream the same
+#                           dictionary names under XXWhole and the entry's own name: nothing leaves the file,
+#                           and a reader that does not know the entry shows the first part
+#   `discard:string-cut`    cut, the rest kept nowhere
+#   `stop`                  no archive at PDF/A-2; PDF/A-4 states no such length
+# This profile takes the first: nothing leaves the file.
+[site."implementation-limits/string-lengths"]
+try = ["discard:string-moved"]
+
+# A number past the part's bounds. An integer past 32 bits where a real may stand is written as the real of the
+# same value, and flags as the signed integer of the same bits: neither loses anything. Any other, by what it
+# keeps (doc/adr/10628):
+#   `discard:number-clamped`  the nearest number the part admits, the report naming what each was; one nearer to
+#                             zero than 1.175e-38 becomes 0
+#   `stop`                    no archive at PDF/A-2; PDF/A-4 states no such bound
+# This profile stops: a value is data, and the nearest one is another.
+
+# The same values written inside a content stream: a name follows its new spelling, and a number stops.
+[site."implementation-limits/values-written-in-content-streams"]
+try = ["discard:name-renamed"]
+
+# q nested deeper than 28 inside one content stream needs no answer where the deep part stands by itself: it is
+# painted from a form of its own, which draws the same (doc/adr/10629).
