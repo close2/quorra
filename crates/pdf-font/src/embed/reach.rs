@@ -518,9 +518,11 @@ static OPERAND_BYTES: [u8; 256] = {
 /// which the walk names.
 ///
 /// `true` is the walk's own answer because the count here is the depth of the walk's stack at
-/// every operator both reach, and the walk only ever stops sooner: at its operation budget, past
-/// [`EVALUATOR_STACK`] operands, or inside an operand the bytes end in, after which there is no
-/// operator to ask about.
+/// every operator both reach, and the walk only ever stops sooner: past [`EVALUATOR_STACK`]
+/// operands, or inside an operand the bytes end in, after which there is no operator to ask about.
+/// Its operation budget never tells the two apart: an operation is a byte at least, and a `code` of
+/// more bytes than [`CHARSTRING_OPERATIONS`] is left to the walk, which stops there. Without that
+/// a glyph would cost its length, and an INDEX may give thousands of glyphs the same long bytes.
 ///
 /// Every glyph drawn is asked, so this is on the path to page one: over the 130 glyphs of a
 /// first page's four fonts the walk executed 369 thousand instructions, and this executes 126
@@ -529,6 +531,9 @@ static OPERAND_BYTES: [u8; 256] = {
 /// costs a reader is a second loop that knows Type 2's tokens; the tests below hold the two to one
 /// answer.
 pub(crate) fn plainly_sound(code: &[u8]) -> bool {
+    if !u32::try_from(code.len()).is_ok_and(|bytes| bytes <= CHARSTRING_OPERATIONS) {
+        return false;
+    }
     // None of the three passes a few times the length of `code`, so none can wrap: the plain
     // addition is what keeps an operand to a handful of instructions.
     let mut at = 0usize;
@@ -836,5 +841,17 @@ mod tests {
             assert!(plainly_sound(charstring), "{what}");
             assert_eq!(walked(charstring), None, "{what}");
         }
+    }
+
+    /// A charstring of more bytes than a glyph may spend operations is the walk's, which stops at
+    /// that many; the loop would read it to its end (review 3426, C01).
+    #[test]
+    fn a_charstring_longer_than_the_operation_budget_is_left_to_the_walk() {
+        let most = usize::try_from(CHARSTRING_OPERATIONS).expect("a million fits");
+        let repeated = |times: usize| [139, 22].repeat(times);
+        assert!(plainly_sound(&repeated(most / 2)));
+        let longer = repeated(most / 2 + 1);
+        assert!(!plainly_sound(&longer));
+        assert_eq!(walked(&longer), None);
     }
 }

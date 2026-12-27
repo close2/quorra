@@ -27,7 +27,8 @@ Neither page has an OpenType face, so the question ADR 10425 asks of each of its
 **A glyph is asked by one loop over its bytes first.** It counts operands and stems, keeps no value, and asks the same
 `type2_operands_missing` at each path operator. Where it meets a call, an escape, a reserved operator or an operator without its operands it
 answers nothing, and the walk is asked, which names the defect. The walk is as it was. Masks are in the loop, because about one glyph in
-three of these fonts has one, and a mask needs only the count of stems.
+three of these fonts has one, and a mask needs only the count of stems. A charstring of more bytes than the evaluator spends operations on a
+glyph, a million (ADR 2572), is the walk's too, which stops there: a font may give thousands of glyphs the same long bytes.
 
 **The loop can only be wrong by asking the walk.** Its count is the depth of the walk's stack at every operator both reach, and the walk
 only stops sooner. A test holds the two equal, both ways, over generated charstrings of plain tokens. Another holds that the loop never

@@ -288,7 +288,8 @@ glyph at a million (ADR 2572). This crate's own walks over charstrings spend the
 and `crates/pdf-font/src/embed/reach.rs::walk` (the subset writer's, and the check above), each of
 which answers on its own safe side when the budget runs out — the repair counts the glyph as calling
 a local subroutine, the writer keeps every subroutine, the check leaves the glyph to the evaluator,
-which stops it at the same count. A Type 1 program's charstrings reach the same evaluator
+which stops it at the same count. The one loop asked before the check's walk leaves it any
+charstring of more bytes than that. A Type 1 program's charstrings reach the same evaluator
 through `crates/pdf-font/src/type1.rs::draw`, and that file's tests hold the same pair as the CFF
 ones in `crates/pdf-font/src/cff_budget_tests.rs`: a fan-out past the budget is refused, a modest
 one is evaluated to its answer. Nothing measures a glyph's cost ahead of its evaluation: that would be a second
