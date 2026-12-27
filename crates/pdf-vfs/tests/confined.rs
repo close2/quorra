@@ -958,3 +958,117 @@ fn a_worker_s_image_names_that_are_not_names_are_refused() {
         .expect("honest names are listed");
     assert_eq!(listed.len(), 2, "{listed:?}");
 }
+
+/// A worker that says a document has `pages` pages of `text` bytes each and `images` empty images
+/// on every one of them.
+#[derive(Debug, Clone, Copy)]
+struct Verbose {
+    pages: usize,
+    text: usize,
+    images: usize,
+}
+
+impl Workers for Verbose {
+    fn spawn(
+        &self,
+        _: pdf_syntax::FileBytes,
+        _: Option<&pdf_transform::Secret>,
+        _: pdf_transform::Policy,
+        _: pdf_transform::Budget,
+    ) -> Result<Box<dyn Worker>, WorkerError> {
+        Ok(Box::new(*self))
+    }
+}
+
+impl Worker for Verbose {
+    fn ask(&self, query: &Query) -> Result<Answer, WorkerError> {
+        Ok(match query {
+            Query::PageCount => Answer::Count(self.pages),
+            Query::PageText { .. } => Answer::Bytes(vec![b'x'; self.text]),
+            Query::ExtractImages { .. } => Answer::Files(
+                (0..self.images)
+                    .map(|image| (format!("{image:06}.png"), Vec::new()))
+                    .collect(),
+            ),
+            _ => Answer::Absent,
+        })
+    }
+}
+
+fn told_by(worker: Verbose, config: Config) -> Vfs {
+    Vfs::new(
+        Box::new(FileBacking::new(committed(FIVE_PAGES))),
+        Box::new(worker),
+        config,
+    )
+}
+
+/// Review 3208's B14: a page of more images than a directory may list is refused before one of
+/// them is kept, so that asking about one of its names asks the worker again; at the ceiling the
+/// page is listed and nothing is asked twice.
+#[test]
+fn a_page_of_more_images_than_a_directory_lists_is_refused_before_any_is_kept() {
+    let of = |images: usize| {
+        told_by(
+            Verbose {
+                pages: 1,
+                text: 0,
+                images,
+            },
+            Config {
+                max_entries: 40,
+                ..Config::default()
+            },
+        )
+    };
+    let past = of(41);
+    for _ in 0..2 {
+        match past.list("/images/0001") {
+            Err(pdf_vfs::VfsError::TooManyEntries { count, ceiling, .. }) => {
+                assert_eq!((count, ceiling), (41, 40));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(past.stat("/images/0001/000000.png").is_err());
+    assert_eq!(
+        past.questions().repeated,
+        2,
+        "nothing of the answer was kept"
+    );
+    let at = of(40);
+    assert_eq!(at.list("/images/0001").expect("listed").len(), 40);
+    assert!(at.stat("/images/0001/000000.png").is_ok());
+    assert_eq!(at.questions().repeated, 0);
+}
+
+/// Review 3208's B14: `text/document.txt` is refused at the ceiling the mount's budget gives one
+/// stream, after no more of the document than fills it was asked for; a page is still read.
+#[test]
+fn the_joined_text_of_a_document_has_a_ceiling() {
+    let of = |pages: usize| {
+        let mut config = Config::default();
+        config.budget.limits.max_stream_len = 10 * 1024 - 1;
+        told_by(
+            Verbose {
+                pages,
+                text: 1023,
+                images: 0,
+            },
+            config,
+        )
+    };
+    let held = of(10)
+        .open("/text/document.txt")
+        .expect("ten pages and nine form feeds are the ceiling exactly");
+    assert_eq!(held.len(), 10 * 1024 - 1);
+    let past = of(4096);
+    match past.open("/text/document.txt") {
+        Err(error @ pdf_vfs::VfsError::TooLong { .. }) => {
+            assert_eq!(error.errno(), pdf_vfs::Errno::Overflow);
+        }
+        other => panic!("{other:?}"),
+    }
+    assert!(past.questions().asked < 20, "{:?}", past.questions());
+    assert!(past.open("/text/0011.txt").is_ok());
+}

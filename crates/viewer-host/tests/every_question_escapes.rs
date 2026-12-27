@@ -160,3 +160,59 @@ fn what_windows_runs_is_no_document() {
         );
     }
 }
+
+/// Review 3208's B10: a sentence a window says about what a document named is printed and shown as
+/// a question is, so the name in it is escaped too, and it is bounded however long the name is.
+#[test]
+fn no_sentence_shows_a_documents_controls_or_grows_with_its_name() {
+    use viewer_host::policy;
+
+    let long = format!("{HOSTILE}{}", "x".repeat(1 << 20));
+    let submission = Submission {
+        url: long.clone(),
+        method: Method::Post,
+        format: Format::Fdf,
+        media_type: long.clone(),
+        body: Vec::new(),
+        fields: 1,
+        owed: Vec::new(),
+    };
+    let published = viewer_host::PublishedPolicy {
+        identifier: long.clone(),
+        url: long.clone(),
+        commitment: pdf_signature::policy::Commitment::NotKnown,
+        specification: None,
+    };
+    let clip = viewer_host::Handed::Url(long.clone());
+    let sentences = [
+        (
+            "submission_note",
+            policy::submission_note(&submission, Some("why")),
+        ),
+        ("fetch_note", policy::fetch_note(&long, None)),
+        ("policy_fetch_note", policy::policy_fetch_note(&published)),
+        ("uri_note", policy::uri_note(&long, None)),
+        ("embedded_note", policy::embedded_note(&long, Some("why"))),
+        (
+            "opening_embedded",
+            policy::opening_embedded(&long, Some(&long)),
+        ),
+        ("media_declined", policy::media_declined("a.pdf", &clip)),
+        ("not_opened", policy::not_opened("a player", &long, &long)),
+        (
+            "dropped",
+            viewer_host::dropped(&long).expect_err("no address and no absolute path"),
+        ),
+    ];
+    for (which, sentence) in sentences {
+        assert!(
+            !sentence.contains(['\u{202e}', '\n']),
+            "{which} shows a control"
+        );
+        assert!(
+            sentence.len() < 3 * viewer_host::untrusted::SENTENCE_BYTES,
+            "{which} is {} bytes",
+            sentence.len()
+        );
+    }
+}

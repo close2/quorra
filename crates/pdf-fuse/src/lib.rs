@@ -51,7 +51,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use pdf_vfs::layout::{Kind, Write};
-use pdf_vfs::{Committed, Errno, Handle, StagedId, Vfs, VfsError};
+use pdf_vfs::{Committed, Errno, Handle, StagedId, Vfs, VfsError, untrusted};
 
 pub use crate::kernel::Mount;
 
@@ -147,7 +147,8 @@ enum Open {
     Staged(StagedId),
 }
 
-/// Where a refusal's sentence goes, because FUSE has nowhere to put one.
+/// Where a refusal's sentence goes, because FUSE has nowhere to put one. Every line it is handed is
+/// safe to print and at most [`untrusted::SENTENCE_BYTES`] long: the [`Face`] sees to both.
 pub type Sink = Box<dyn Fn(&str) + Send + Sync>;
 
 /// The face: one document as a tree, with the kernel's numbers over it.
@@ -186,7 +187,12 @@ impl Face {
             inodes: Mutex::new(Inodes::new()),
             open: Mutex::new(HashMap::new()),
             next_handle: Mutex::new(1),
-            sink,
+            // Every line is escaped and bounded here, whatever it was made of — a caller's path, a
+            // document's name, a worker's sentence — so no caller of the sink has to remember to
+            // (ADR 10413).
+            sink: Box::new(move |line: &str| {
+                sink(&untrusted::said(line, untrusted::SENTENCE_BYTES));
+            }),
         }
     }
 

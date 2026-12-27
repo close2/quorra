@@ -12,6 +12,7 @@
 //! something else.
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 
 use pdf_render::{
     BlendMode, ClipId, Color, Command, DisplayList, Image, ImageSource, LineJoin, Paint, Rect,
@@ -735,19 +736,68 @@ fn apart(commands: &[Command], to_device: pdf_render::Transform) -> bool {
             rect.max.y.ceil() + 1.0,
         ]);
     }
-    // A sweep along x: each box meets only the boxes that begin before it ends.
     boxes.sort_by(|a, b| a[0].total_cmp(&b[0]));
-    for (index, held) in boxes.iter().enumerate() {
-        for other in boxes.iter().skip(index.saturating_add(1)) {
-            if other[0] >= held[2] {
+    let mut sweep = Sweep::default();
+    boxes.into_iter().all(|next| sweep.is_clear_of(next))
+}
+
+/// Boxes as `[x0, y0, x1, y1]`, taken in the order of their left sides, no two of which meet.
+///
+/// Only boxes that do not reach each other's heights are held, so a new one is compared with those
+/// at its own heights and with none besides: elements stacked in one column, which all begin before
+/// any of them ends, then cost the order of their number and not its square (ADR 10410).
+#[derive(Default)]
+struct Sweep {
+    /// Each box's top and right, by its bottom.
+    held: BTreeMap<Height, (f32, f32)>,
+    /// How many boxes a new one was compared with, over all of them.
+    compared: usize,
+}
+
+impl Sweep {
+    /// Whether `next` meets none of the boxes before it; it is held where it does not. A box that
+    /// is not finite is taken to meet them.
+    fn is_clear_of(&mut self, next: [f32; 4]) -> bool {
+        let [left, bottom, right, top] = next;
+        if !next.iter().all(|side| side.is_finite()) {
+            return false;
+        }
+        while let Some((at, (reach, end))) = self
+            .held
+            .range(..Height(top))
+            .next_back()
+            .map(|(at, held)| (*at, *held))
+        {
+            self.compared = self.compared.saturating_add(1);
+            if reach <= bottom {
                 break;
             }
-            if other[1] < held[3] && held[1] < other[3] {
+            if end > left {
                 return false;
             }
+            // It ends before this box begins, and so before every later one.
+            self.held.remove(&at);
         }
+        self.held.insert(Height(bottom), (top, right)).is_none()
     }
-    true
+}
+
+/// A finite height as a key.
+#[derive(Clone, Copy, PartialEq)]
+struct Height(f32);
+
+impl Eq for Height {}
+
+impl Ord for Height {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.0.total_cmp(&other.0)
+    }
+}
+
+impl PartialOrd for Height {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 /// The command's extent on the job's pixels, a group's the union of its elements'; `None` where a
@@ -1039,5 +1089,64 @@ pub(crate) fn mitre(path: &pdf_render::Path, stroke: &Stroke) -> Mitre {
         (Some(_), None) => Mitre::Bevelled,
         (Some(sharpest), Some(admitted)) if sharpest <= admitted => Mitre::Kept,
         _ => Mitre::Mixed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sweep's answer over `boxes`, and how many it compared.
+    fn swept(mut boxes: Vec<[f32; 4]>) -> (bool, usize) {
+        boxes.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        let mut sweep = Sweep::default();
+        let clear = boxes.into_iter().all(|next| sweep.is_clear_of(next));
+        (clear, sweep.compared)
+    }
+
+    /// Review 3174's H20: a column of elements that all begin before any ends.
+    #[test]
+    fn a_column_of_elements_is_compared_a_few_times_each() {
+        let column: Vec<[f32; 4]> = (0..5000_u16)
+            .map(|at| {
+                let foot = f32::from(at) * 3.0;
+                [0.0, foot, 100.0, foot + 2.0]
+            })
+            .collect();
+        let (clear, compared) = swept(column);
+        assert!(clear);
+        assert!(compared <= 2 * 5000, "{compared} boxes compared");
+    }
+
+    /// Against the definition: two boxes meet where they share more than an edge.
+    #[test]
+    fn the_sweep_answers_as_every_pair_does() {
+        let mut state = 7_u32;
+        let mut below = |most: u32| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            f32::from(u16::try_from((state >> 16) % most).unwrap_or(0))
+        };
+        let (mut met, mut clear) = (0, 0);
+        for _ in 0..2000 {
+            let boxes: Vec<[f32; 4]> = (0..5)
+                .map(|_| {
+                    let (x, y) = (below(20), below(20));
+                    [x, y, x + 1.0 + below(6), y + 1.0 + below(6)]
+                })
+                .collect();
+            let pairs = boxes.iter().enumerate().any(|(index, a)| {
+                boxes
+                    .iter()
+                    .skip(index + 1)
+                    .any(|b| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3])
+            });
+            if pairs {
+                met += 1;
+            } else {
+                clear += 1;
+            }
+            assert_eq!(swept(boxes.clone()).0, !pairs, "{boxes:?}");
+        }
+        assert!(met > 100 && clear > 100, "{met} met and {clear} did not");
     }
 }

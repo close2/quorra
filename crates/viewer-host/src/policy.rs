@@ -953,7 +953,11 @@ fn request_line(submission: &Submission, url: &str, media_type: &str) -> String 
 /// `Submission::owed` into an `Event::Reported`, and a host that said both would say them twice.
 #[must_use]
 pub fn submission_note(submission: &Submission, refused: Option<&str>) -> String {
-    let what = request_line(submission, &submission.url, &submission.media_type);
+    let what = request_line(
+        submission,
+        &said(&submission.url),
+        &said(&submission.media_type),
+    );
     match refused {
         Some(why) => format!("submit-form: declined — {why}. It would have been {what}"),
         None => format!("submit-form: {what}"),
@@ -1044,6 +1048,7 @@ pub fn asked_to_fetch(url: &str) -> crate::restriction::Question {
 /// What a host says about a fetched import, whether it fetches it or declines.
 #[must_use]
 pub fn fetch_note(url: &str, refused: Option<&str>) -> String {
+    let url = said(url);
     match refused {
         Some(why) => format!("import-data: declined — {url} was not fetched: {why}"),
         None => format!("import-data: fetching GET {url}"),
@@ -1332,7 +1337,8 @@ pub fn signature_policy_declined(
 pub fn policy_fetch_note(policy: &pdf_signature::policy::PublishedPolicy) -> String {
     format!(
         "signature policy {}: fetching GET {}",
-        policy.identifier, policy.url
+        said(&policy.identifier),
+        said(&policy.url)
     )
 }
 
@@ -2269,6 +2275,7 @@ pub fn asked_to_open_remote(
 #[must_use]
 pub fn remote_note(purpose: Purpose, name: &str, refused: Option<&str>) -> String {
     let clause = asked_for(purpose);
+    let name = said(name);
     match refused {
         Some(why) => format!("{clause}: declined — {why}. The document asked for {name}"),
         None => format!("{clause}: {name}"),
@@ -2909,9 +2916,10 @@ pub fn asked_to_open_embedded(name: &str) -> crate::restriction::Question {
 /// "declined".
 #[must_use]
 pub fn embedded_note(name: &str, refused: Option<&str>) -> String {
+    let name = said(name);
     match refused {
-        Some(why) => format!("ef: declined — {why}. The fragment asked for {name:?}"),
-        None => format!("ef: {name:?}"),
+        Some(why) => format!("ef: declined — {why}. The fragment asked for \"{name}\""),
+        None => format!("ef: \"{name}\""),
     }
 }
 
@@ -2940,9 +2948,10 @@ pub fn opens_as_document(asked: Extraction, bytes: &[u8]) -> bool {
 /// What a window says as it opens the embedded file §O.2.1's `ef` named, beside the one holding it.
 #[must_use]
 pub fn opening_embedded(name: &str, fragment: Option<&str>) -> String {
-    match fragment {
-        Some(rest) => format!("opening the embedded file {name:?} at `{rest}` (§O.2.1)"),
-        None => format!("opening the embedded file {name:?} (§O.2.1)"),
+    let name = said(name);
+    match fragment.map(said) {
+        Some(rest) => format!("opening the embedded file \"{name}\" at `{rest}` (§O.2.1)"),
+        None => format!("opening the embedded file \"{name}\" (§O.2.1)"),
     }
 }
 

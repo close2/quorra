@@ -42,9 +42,11 @@
 //! as their centre moves from `GradientOrigin` to `Center`: §8.7.4.5.4's family with a first radius
 //! of 0. A family whose circles nest (no cone, `is_a_cone` in the oracle's terms) is extended back
 //! to its radius-0 apex (ADR 4424 point 3) — a family shrinking along `t` is first read backwards —
-//! and the ramp is placed on the remaining interval; a family that is a cone, or of equal radii,
-//! is [`Construct::Shading`]'s region, since section 18.3.1.2 itself calls the outside of an
-//! origin on or past the ellipse "rendered inconsistently".
+//! and the ramp is placed on the remaining interval; a family that is a cone, whose circles touch
+//! from inside, or of equal radii, is [`Construct::Shading`]'s region, since section 18.3.1.2
+//! itself calls the outside of an origin on or past the ellipse "rendered inconsistently". Circles
+//! that touch cover the half plane on one side of their common tangent alone, and `Pad` would give
+//! the other side a colour of the consumer's choosing (ADR 10411).
 //!
 //! **Extend.** `SpreadMethod` is `Pad`, which repeats the first and last stops outward (section
 //! 18.3.2 step 5). An end §8.7.4.5.3's `/Extend` does not extend gets a transparent stop at its own
@@ -179,7 +181,12 @@ fn radial(
     extend: (bool, bool),
 ) -> Result<Brush, Construct> {
     let (dx, dy, dr) = (end.x - start.x, end.y - start.y, end_radius - start_radius);
-    let nested = dr.mul_add(-dr, dx.mul_add(dx, dy * dy)) <= 0.0;
+    // The circles touch where the distance is the radii's difference, and the brush's origin is
+    // then on its ellipse; the margin is what rounding the six numbers to `f32` can hide.
+    let largest = [start.x, start.y, start_radius, end.x, end.y, end_radius]
+        .into_iter()
+        .fold(0.0_f32, |largest, value| largest.max(value.abs()));
+    let nested = dx.hypot(dy) + 4.0 * f32::EPSILON * largest < dr.abs();
     if !nested || dr == 0.0 || start_radius < 0.0 || end_radius < 0.0 {
         return Err(Construct::Shading);
     }

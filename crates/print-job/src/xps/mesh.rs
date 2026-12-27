@@ -64,6 +64,7 @@
 //! asks the same question, so the triangles written are the ones the oracle drew (ADR 4703).
 
 use std::collections::{HashMap, HashSet};
+use std::f64::consts::PI;
 use std::fmt::Write as _;
 
 use pdf_render::{Color, Corners, Point, Ramp, Shading, ShadingKind, Transform, Triangle};
@@ -77,6 +78,13 @@ use super::markup::{self, representable};
 /// oracle's region; a page whose meshes together pass it gives up its largest meshes as their
 /// regions until it holds (`write`, ADR 4878, which replaces ADR 4702 point 4's tenth).
 pub(crate) const MOST_MESH_ELEMENTS: usize = markup::MOST_ELEMENTS;
+
+/// How many corners may be tried against a side, on average over a mesh's sides, while its sides
+/// are joined ([`MeshCanvas::join_corners_on_sides`]); past it the mesh is the oracle's region. A
+/// choice, not a clause's number: a triangulation tries a handful of corners a side however many
+/// triangles meet at one point, and only a mesh whose sides lie along each other by the thousand
+/// reaches it (ADR 10410).
+const MOST_TRIED_A_SIDE: usize = 64;
 
 /// The elements a path filled by a solid colour adds.
 const SOLID_ELEMENTS: usize = 1;
@@ -176,6 +184,8 @@ struct MeshCanvas<'a> {
     /// Every point at which a band's edge crosses a side of the mesh's triangles, by the side, in
     /// order along it from its first corner (ADR 4967).
     cuts: HashMap<SideKey, Vec<(f32, Point)>>,
+    /// How many corners were tried against a side so far, which [`MOST_TRIED_A_SIDE`] bounds.
+    tried: usize,
 }
 
 impl MeshCanvas<'_> {
@@ -189,6 +199,7 @@ impl MeshCanvas<'_> {
             elements: 0,
             bounds: None,
             cuts: HashMap::new(),
+            tried: 0,
         }
     }
 
@@ -206,8 +217,10 @@ impl MeshCanvas<'_> {
 
     /// The bands of every triangle that is cut into them, and each point where a band's edge
     /// crosses a triangle's side recorded against that side, before anything is written: a
-    /// neighbour sharing the side then writes the same points along it (ADR 4967). A mesh whose
-    /// bands alone pass [`MOST_MESH_ELEMENTS`] is the region here, as it would be when written.
+    /// neighbour sharing the side then writes the same points along it (ADR 4967).
+    ///
+    /// Every triangle's elements are counted here, so a mesh past [`MOST_MESH_ELEMENTS`] is the
+    /// region before any of its sides is joined to another (ADR 10410).
     fn plan(&mut self, triangles: &[Triangle]) -> Result<Vec<Option<Bands>>, Construct> {
         let mut plans = Vec::with_capacity(triangles.len());
         let mut elements = 0_usize;
@@ -218,15 +231,32 @@ impl MeshCanvas<'_> {
                 placed.push(list);
             }
             let bands = match (triangle.corners, at) {
-                (Corners::Colours(colours), Some((list, area))) if on_a_line(colours).is_none() => {
-                    let bands = Bands::across(list, colours, area)?;
-                    elements = bands
-                        .count()
-                        .saturating_mul(BAND_ELEMENTS)
-                        .saturating_add(elements);
-                    if elements > MOST_MESH_ELEMENTS {
-                        return Err(Construct::Shading);
+                (_, None) => None,
+                (Corners::Parameters(values), Some(_)) => {
+                    let own = if one_value(values) {
+                        SOLID_ELEMENTS
+                    } else {
+                        let stops = self.ramp.map_or(0, |(_, stops)| stops.len());
+                        GRADIENT_ELEMENTS.saturating_add(stops)
+                    };
+                    elements = count_elements(elements, own)?;
+                    None
+                }
+                (Corners::Colours(colours), Some((list, area))) => {
+                    let own = match on_a_line(colours) {
+                        Some(Line::Point(_)) => Some(SOLID_ELEMENTS),
+                        // Its two stops are a band's.
+                        Some(Line::Between { .. }) => Some(BAND_ELEMENTS),
+                        None => None,
+                    };
+                    if let Some(own) = own {
+                        elements = count_elements(elements, own)?;
+                        plans.push(None);
+                        continue;
                     }
+                    let bands = Bands::across(list, colours, area)?;
+                    elements =
+                        count_elements(elements, bands.count().saturating_mul(BAND_ELEMENTS))?;
                     for side in Side::of(list) {
                         let (s0, s1) = (dot(side.start, bands.across), dot(side.end, bands.across));
                         let cuts = self.cuts.entry(side.key()).or_default();
@@ -238,11 +268,10 @@ impl MeshCanvas<'_> {
                     }
                     Some(bands)
                 }
-                _ => None,
             };
             plans.push(bands);
         }
-        self.join_corners_on_sides(&placed);
+        self.join_corners_on_sides(&placed)?;
         for cuts in self.cuts.values_mut() {
             cuts.sort_by(|x, y| x.0.total_cmp(&y.0));
             cuts.dedup_by(|x, y| same(x.1, y.1));
@@ -259,31 +288,35 @@ impl MeshCanvas<'_> {
     ///
     /// The corners on a side are found by walking from its ends along the sides that leave them:
     /// a T-junction's pieces are joined end to end, so a piece's far end is the next corner on the
-    /// side, and no corner of the mesh is compared with a side it does not reach.
-    fn join_corners_on_sides(&mut self, placed: &[[Point; 3]]) {
-        let sides: Vec<Side> = placed.iter().flat_map(|list| Side::of(*list)).collect();
-        let keys: HashSet<SideKey> = sides.iter().map(Side::key).collect();
-        let mut leaving: HashMap<[u32; 2], Vec<Point>> = HashMap::new();
-        for side in &sides {
-            leaving.entry(bits(side.low)).or_default().push(side.high);
-            leaving.entry(bits(side.high)).or_default().push(side.low);
-        }
+    /// side, and no corner of the mesh is compared with a side it does not reach. Of the sides that
+    /// leave a corner only those in the walked side's own direction are tried ([`Leaving`]), so a
+    /// fan about one point costs no more than a strip of as many triangles; and the corners tried
+    /// and the points given are bounded, past which the mesh is the region (ADR 10410).
+    fn join_corners_on_sides(&mut self, placed: &[[Point; 3]]) -> Result<(), Construct> {
+        let mut keys: HashSet<SideKey> = HashSet::new();
+        let sides: Vec<Side> = placed
+            .iter()
+            .flat_map(|list| Side::of(*list))
+            .filter(|side| keys.insert(side.key()))
+            .collect();
+        let leaving = Leaving::new(&sides);
+        let most_tried = sides.len().saturating_mul(MOST_TRIED_A_SIDE);
         let mut joins: Vec<(SideKey, (f32, Point))> = Vec::new();
-        let mut walked = HashSet::new();
         for side in &sides {
-            if !walked.insert(side.key()) {
-                continue;
-            }
             let mut on = Vec::new();
             let mut seen = HashSet::from([bits(side.low), bits(side.high)]);
             let mut frontier = vec![side.low, side.high];
             while let Some(at) = frontier.pop() {
-                for next in leaving.get(&bits(at)).into_iter().flatten() {
-                    if let Some(fraction) = side.through(*next)
-                        && seen.insert(bits(*next))
+                for next in leaving.along(at, side) {
+                    self.tried = self.tried.saturating_add(1);
+                    if self.tried > most_tried {
+                        return Err(Construct::Shading);
+                    }
+                    if let Some(fraction) = side.through(next)
+                        && seen.insert(bits(next))
                     {
-                        on.push((fraction, *next));
-                        frontier.push(*next);
+                        on.push((fraction, next));
+                        frontier.push(next);
                     }
                 }
             }
@@ -296,6 +329,10 @@ impl MeshCanvas<'_> {
                 .chain(on)
                 .chain(std::iter::once((1.0, side.high)))
                 .collect();
+            // In order along the side, so that each piece takes its own run of them rather than
+            // reading them all.
+            let mut own = self.cuts.get(&side.key()).cloned().unwrap_or_default();
+            own.sort_by(|x, y| x.0.total_cmp(&y.0));
             for pair in chain.windows(2) {
                 let [(from, low), (to, high)] = pair else {
                     continue;
@@ -304,19 +341,25 @@ impl MeshCanvas<'_> {
                 if !keys.contains(&piece.key()) {
                     continue;
                 }
-                for (at, point) in self.cuts.get(&side.key()).into_iter().flatten() {
-                    if from < at && at < to {
-                        joins.push((piece.key(), (piece.fraction_of(*point), *point)));
-                    }
+                let first = own.partition_point(|(at, _)| at <= from);
+                let last = own.partition_point(|(at, _)| at < to);
+                for (_, point) in own.get(first..last).unwrap_or_default() {
+                    joins.push((piece.key(), (piece.fraction_of(*point), *point)));
                 }
                 for (_, point) in self.cuts.get(&piece.key()).into_iter().flatten() {
                     joins.push((side.key(), (side.fraction_of(*point), *point)));
                 }
             }
+            // A point given to a side is a point its triangles state, so a mesh given more of them
+            // than it may have elements is past what a page holds.
+            if joins.len() > MOST_MESH_ELEMENTS {
+                return Err(Construct::Shading);
+            }
         }
         for (key, cut) in joins {
             self.cuts.entry(key).or_default().push(cut);
         }
+        Ok(())
     }
 
     /// `vertices`, a convex polygon of the triangle whose sides are `sides`, with every point a
@@ -388,10 +431,7 @@ impl MeshCanvas<'_> {
         match triangle.corners {
             Corners::Parameters(values) => {
                 let (ramp, stops) = self.ramp.ok_or(Construct::Shading)?;
-                if values
-                    .iter()
-                    .all(|value| value.to_bits() == values[0].to_bits())
-                {
+                if one_value(values) {
                     return self.solid(&whole, ramp.colour_at(values[0]));
                 }
                 self.gradient((list, &whole), values, area, stops)
@@ -600,6 +640,20 @@ impl MeshCanvas<'_> {
         data.push('Z');
         Ok(data)
     }
+}
+
+/// `elements` and `more` together, or the mesh's region where they pass [`MOST_MESH_ELEMENTS`].
+fn count_elements(elements: usize, more: usize) -> Result<usize, Construct> {
+    Some(elements.saturating_add(more))
+        .filter(|elements| *elements <= MOST_MESH_ELEMENTS)
+        .ok_or(Construct::Shading)
+}
+
+/// Whether a parametric triangle names one value at its three corners, and so is one colour.
+fn one_value(values: [f32; 3]) -> bool {
+    values
+        .iter()
+        .all(|value| value.to_bits() == values[0].to_bits())
 }
 
 /// §8.7.4.5.5's colour across one triangle: each channel an affine function of the list's space.
@@ -834,6 +888,96 @@ impl Side {
 /// may lie and be on it.
 const ON_A_SIDE: f32 = 1.0e-4;
 
+/// The far ends of the sides that leave each corner of a mesh, ordered so that those a line
+/// through the corner may pass are found without trying the rest (ADR 10410).
+///
+/// A far end within a fixed distance of the line is at a small angle to it where it is far from the
+/// corner and at any angle where it is near, so the ends are kept by the octave their distance lies
+/// in and by angle within it: each octave then has one angle that no end on the line can pass.
+/// Without the order a mesh of `n` triangles about one point — §8.7.4.5.5's edge flag 2 states such
+/// a fan — tries `n` ends for each of its `n` sides.
+struct Leaving(HashMap<[u32; 2], Vec<FarEnd>>);
+
+/// A side's far end as seen from the corner it leaves.
+struct FarEnd {
+    /// The whole part of the base-2 logarithm of its distance.
+    octave: i32,
+    /// Its direction as a line's, in `0..π`: a direction and its opposite are one line.
+    turn: f64,
+    point: Point,
+}
+
+impl Leaving {
+    /// The sides' two ends, each under the other.
+    fn new(sides: &[Side]) -> Self {
+        let mut ends: HashMap<[u32; 2], Vec<FarEnd>> = HashMap::new();
+        for side in sides {
+            for (corner, point) in [(side.low, side.high), (side.high, side.low)] {
+                let (distance, turn) = seen_from(corner, point);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "the logarithm of a distance between two `f32` points is within \
+                              ±300, and of no distance is `i32::MIN` by the cast's saturation"
+                )]
+                let octave = distance.log2().floor() as i32;
+                ends.entry(bits(corner)).or_default().push(FarEnd {
+                    octave,
+                    turn,
+                    point,
+                });
+            }
+        }
+        for held in ends.values_mut() {
+            held.sort_by(|x, y| x.octave.cmp(&y.octave).then(x.turn.total_cmp(&y.turn)));
+        }
+        Self(ends)
+    }
+
+    /// The far ends of the sides leaving `at` that may lie on `side`, where `at` is a corner on it:
+    /// every one [`Side::through`] accepts, and few besides.
+    fn along(&self, at: Point, side: &Side) -> Vec<Point> {
+        let mut found = Vec::new();
+        let (length, turn) = seen_from(side.low, side.high);
+        // `at` and the far end may each lie `ON_A_SIDE` of the length off the line, on either side
+        // of it; the tenth more is for `through`'s arithmetic, which is in single precision.
+        let off = 2.2 * f64::from(ON_A_SIDE) * length;
+        let mut rest = self.0.get(&bits(at)).map_or(&[][..], Vec::as_slice);
+        while let Some(octave) = rest.first().map(|end| end.octave) {
+            let (group, after) = rest.split_at(rest.partition_point(|end| end.octave <= octave));
+            rest = after;
+            let nearest = f64::from(octave).exp2();
+            if nearest > 1.1 * length {
+                break;
+            }
+            if off >= nearest {
+                found.extend(group.iter().map(|end| end.point));
+                continue;
+            }
+            let reach = (off / nearest).asin();
+            // The turns either side of the side's own, where the half circle's two ends meet.
+            for centre in [turn - PI, turn, turn + PI] {
+                let first = group.partition_point(|end| end.turn < centre - reach);
+                let last = group.partition_point(|end| end.turn <= centre + reach);
+                found.extend(
+                    group
+                        .get(first..last)
+                        .into_iter()
+                        .flatten()
+                        .map(|end| end.point),
+                );
+            }
+        }
+        found
+    }
+}
+
+/// How far `point` is from `corner`, and the direction of the line through both in `0..π`.
+fn seen_from(corner: Point, point: Point) -> (f64, f64) {
+    let across = f64::from(point.x) - f64::from(corner.x);
+    let up = f64::from(point.y) - f64::from(corner.y);
+    (across.hypot(up), up.atan2(across).rem_euclid(PI))
+}
+
 /// A point's bits, which is how a side's ends are looked up.
 fn bits(point: Point) -> [u32; 2] {
     [point.x.to_bits(), point.y.to_bits()]
@@ -1047,5 +1191,147 @@ mod tests {
                 Point::new(2.0, 2.0),
             ]
         );
+    }
+
+    /// `count` triangles about the origin, one after another round the whole circle, as §8.7.4.5.5's
+    /// edge flag 2 states them.
+    fn fan(count: u16) -> Vec<Triangle> {
+        let rim = |at: u16| {
+            let turn = std::f32::consts::TAU * f32::from(at.checked_rem(count).unwrap_or(0))
+                / f32::from(count);
+            Point::new(100.0 * turn.cos(), 100.0 * turn.sin())
+        };
+        (0..count)
+            .map(|at| Triangle {
+                points: [Point::new(0.0, 0.0), rim(at), rim(at.saturating_add(1))],
+                corners: Corners::Colours([grey(0.5); 3]),
+            })
+            .collect()
+    }
+
+    fn canvas() -> MeshCanvas<'static> {
+        MeshCanvas::new(Transform::IDENTITY, Transform::IDENTITY)
+    }
+
+    /// Review 3174's H20: a fan's sides all leave one corner, and each is tried against the few in
+    /// its own direction rather than against every other.
+    #[test]
+    fn a_fan_tries_a_few_corners_a_side() {
+        let triangles = fan(2000);
+        let mut canvas = canvas();
+        canvas.plan(&triangles).expect("a fan is planned");
+        assert!(
+            canvas.cuts.values().all(Vec::is_empty),
+            "no corner lies on a side"
+        );
+        // 4 000 sides, 2 000 of them from the centre: every pair of those is 4 000 000.
+        assert!(canvas.tried <= 4 * 4000, "{} corners tried", canvas.tried);
+    }
+
+    /// The order loses no corner: against a mesh whose spokes hold corners at every distance, the
+    /// ends found along each side are all of those [`Side::through`] accepts from that corner.
+    #[test]
+    fn the_ends_found_along_a_side_are_all_that_lie_on_it() {
+        let mut sides = Vec::new();
+        for spoke in 0..24_u8 {
+            let turn = std::f32::consts::TAU * f32::from(spoke) / 24.0;
+            for step in 0..20_i32 {
+                let reach = 100.0 * 0.5_f32.powi(step);
+                for lean in [0.0, 0.9e-2, -0.9e-2, 1.1e-2] {
+                    let end = Point::new(
+                        reach.mul_add(turn.cos(), -(lean * turn.sin())),
+                        reach.mul_add(turn.sin(), lean * turn.cos()),
+                    );
+                    sides.push(Side::new(Point::new(0.0, 0.0), end));
+                }
+            }
+        }
+        let leaving = Leaving::new(&sides);
+        let mut accepted = 0_usize;
+        for side in &sides {
+            for at in [side.low, side.high] {
+                let found: HashSet<[u32; 2]> =
+                    leaving.along(at, side).into_iter().map(bits).collect();
+                for other in &sides {
+                    let far = if same(other.low, at) {
+                        other.high
+                    } else if same(other.high, at) {
+                        other.low
+                    } else {
+                        continue;
+                    };
+                    if side.through(far).is_some() {
+                        accepted += 1;
+                        assert!(
+                            found.contains(&bits(far)),
+                            "{far:?} from {at:?} on {side:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(accepted > 1000, "only {accepted} ends lie on a side");
+    }
+
+    /// Sides along each other by the thousand are given up at the bound rather than joined pair by
+    /// pair: each triangle has a side on the x axis, from the origin to its own reach.
+    #[test]
+    fn sides_that_lie_along_each_other_are_the_region_at_the_bound() {
+        let triangles: Vec<Triangle> = (1..=4000_u16)
+            .map(|reach| Triangle {
+                points: [
+                    Point::new(0.0, 0.0),
+                    Point::new(f32::from(reach), 0.0),
+                    Point::new(1.0, f32::from(reach)),
+                ],
+                corners: Corners::Colours([grey(0.5); 3]),
+            })
+            .collect();
+        let mut canvas = canvas();
+        assert_eq!(canvas.plan(&triangles).err(), Some(Construct::Shading));
+        assert!(
+            canvas.tried <= 12_000 * MOST_TRIED_A_SIDE + 1,
+            "{} corners tried",
+            canvas.tried
+        );
+    }
+
+    /// A parametric mesh past the page's elements is the region before any side is joined.
+    #[test]
+    fn a_parametric_mesh_past_the_elements_is_refused_before_its_sides_are_joined() {
+        let ramp = Ramp {
+            stops: [0.0, 1.0]
+                .into_iter()
+                .map(|at| pdf_render::Stop {
+                    at,
+                    colour: grey(at),
+                })
+                .collect(),
+        };
+        let stops: Vec<Written> = ramp
+            .stops
+            .iter()
+            .map(|stop| Written {
+                offset: stop.at,
+                colour: stop.colour,
+                opaque: true,
+            })
+            .collect();
+        let triangle = Triangle {
+            points: [
+                Point::new(0.0, 0.0),
+                Point::new(1.0, 0.0),
+                Point::new(0.0, 1.0),
+            ],
+            corners: Corners::Parameters([0.0, 1.0, 0.5]),
+        };
+        let mut canvas = canvas();
+        canvas.ramp = Some((&ramp, &stops));
+        let most = MOST_MESH_ELEMENTS / (GRADIENT_ELEMENTS + 2);
+        assert_eq!(
+            canvas.plan(&vec![triangle; most + 1]).err(),
+            Some(Construct::Shading)
+        );
+        assert_eq!(canvas.tried, 0);
     }
 }

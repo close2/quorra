@@ -51,7 +51,7 @@ use std::time::Duration;
 
 use fuser::{INodeNo, MountOption, Notifier, SessionACL};
 use pdf_fuse::{Face, Mount};
-use pdf_vfs::{ConfinedWorkers, FileBacking, MachineFaces, Secret, Vfs};
+use pdf_vfs::{ConfinedWorkers, FileBacking, MachineFaces, Secret, Vfs, untrusted};
 
 /// How often the notifier thread asks whether the document has changed.
 ///
@@ -204,14 +204,14 @@ fn main() -> std::process::ExitCode {
     let arguments = match arguments(std::env::args_os().skip(1)) {
         Ok(arguments) => arguments,
         Err(why) => {
-            eprintln!("{why}");
+            eprintln!("{}", untrusted::lines(why.as_bytes()));
             return std::process::ExitCode::FAILURE;
         }
     };
     match run(&arguments) {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(why) => {
-            eprintln!("quorrafs: {why}");
+            eprintln!("quorrafs: {}", untrusted::lines(why.as_bytes()));
             std::process::ExitCode::FAILURE
         }
     }
@@ -228,7 +228,12 @@ fn run(arguments: &Arguments) -> Result<(), String> {
             arguments.mountpoint.display()
         ));
     }
-    let named = arguments.document.display().to_string();
+    // The document's name is whoever's who made the file, and it stands before every line the mount
+    // logs; the face makes the rest of the line safe (ADR 10413).
+    let named = untrusted::said(
+        &arguments.document.display().to_string(),
+        untrusted::SENTENCE_BYTES,
+    );
     let backing = Box::new(FileBacking::new(arguments.document.clone()));
     // RFC 0003 section 6. There is no flag for *whether* the worker is confined, and there is one
     // for what it may be handed: `--machine-fonts` is `doc/todo/59`'s port, and it widens nothing

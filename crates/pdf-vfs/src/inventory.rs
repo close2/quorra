@@ -319,14 +319,24 @@ pub(crate) fn image_names(
 /// The whole run goes into the cache under each output's own path; the cache's byte budget decides
 /// how much of it survives, which is the one place a decision about memory belongs. The
 /// inventory is noted beside it and is not under that budget, because a name is not content.
+/// A run of more images than a directory may list is refused before any of it is kept: how many a
+/// page has is the worker's word (ADR 10414).
 pub(crate) fn extract_images(
     cache: &Cache,
     current: &Current,
     page: usize,
 ) -> Result<std::collections::BTreeMap<String, Arc<[u8]>>, VfsError> {
     let directory = images_directory(current, page);
+    let run = images(current, page)?;
+    if run.len() > current.max_entries {
+        return Err(VfsError::TooManyEntries {
+            path: directory,
+            count: run.len(),
+            ceiling: current.max_entries,
+        });
+    }
     let mut kept = std::collections::BTreeMap::new();
-    for (output, bytes) in images(current, page)? {
+    for (output, bytes) in run {
         let at = format!("{directory}/{output}");
         let shared = cache.put(current.generation, &at, bytes);
         kept.insert(output, shared);
@@ -362,9 +372,14 @@ fn images(
     }
 }
 
+/// The longest name a directory's entry has on the file systems a mount is read from: POSIX's
+/// `NAME_MAX` as Linux states it, 255 bytes.
+const LONGEST_NAME: usize = 255;
+
 /// Whether a name the worker gave an extracted image is one this directory may list and the cache
-/// may key: the name [`safe_name`] would make of it, unchanged, not hidden, and with nothing a
-/// terminal would obey (review 2385's W04, ADR 4042).
+/// may key: the name [`safe_name`] would make of it, unchanged, not hidden, no longer than a file
+/// system's own [`LONGEST_NAME`], and with nothing a terminal would obey (review 2385's W04, ADR
+/// 4042).
 ///
 /// The names are `pdf_transform::images`'s own, from its pattern and the page's numbers, so an
 /// honest worker's pass; attachments' names are a document's and are made safe instead, but an
@@ -373,6 +388,7 @@ fn images(
 fn an_image_name(name: &str) -> bool {
     safe_name(name) == name
         && !name.starts_with('.')
+        && name.len() <= LONGEST_NAME
         && !name.chars().any(confined_transport::untrusted::escaped)
 }
 

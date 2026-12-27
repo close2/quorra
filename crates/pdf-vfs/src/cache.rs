@@ -33,13 +33,23 @@
 //!   be validated, listed and `stat`ed without re-running the extraction that named it (ADR
 //!   0886).
 //!
-//! Both are bounded by the document rather than by a number, and [`Cache::retain`] drops them with
-//! everything else when the generation changes.
+//! Both are far smaller than what they describe, and [`Cache::retain`] drops them with everything
+//! else when the generation changes. They are still a worker's to choose — it names as many images
+//! as it likes on as many pages as it said there are — so they have a ceiling of their own
+//! (`MOST_NOTED`): a note past it empties the rest, which costs a generation run again and
+//! nothing else (ADR 10414).
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use crate::generation::Generation;
+
+/// The most bytes the notes may take together. A choice (ADR 10414): some hundreds of thousands of
+/// notes, where a scanned book of ten thousand pages leaves a few megabytes of them.
+const MOST_NOTED: usize = 64 << 20;
+
+/// What one note costs beside the text in it: its key, its value and its place in the map.
+const NOTE_BYTES: usize = 128;
 
 /// What the cache is keyed by.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -90,6 +100,8 @@ pub struct Cache {
     entries: Mutex<Held>,
     /// The ceiling in bytes.
     budget: usize,
+    /// The notes' ceiling in bytes, [`MOST_NOTED`].
+    most_noted: usize,
 }
 
 /// The mutable half, under one lock.
@@ -112,9 +124,9 @@ struct Held {
     /// 03 s the second**, because 1023 pieces of about 1.8 MB do not fit in the budget and every
     /// entry had been evicted by the time the listing came round again (ADR 0865).
     ///
-    /// Bounded by the document rather than by a number: one note per path per generation, and
-    /// [`Cache::retain`] drops every other generation's along with its bytes. A note is a path
-    /// and eight bytes, so a scanned book of ten thousand pages costs a few megabytes.
+    /// One note per path per generation, and [`Cache::retain`] drops every other generation's
+    /// along with its bytes. A note is a path and eight bytes, so a scanned book of ten thousand
+    /// pages costs a few megabytes; [`MOST_NOTED`] bounds what they take.
     sizes: HashMap<Key, u64>,
     /// The names one *directory's* generator produced, where producing them is the expensive part.
     ///
@@ -127,9 +139,13 @@ struct Held {
     /// that is 176 ms a question against outputs of 352 bytes each — so twenty thousand questions
     /// took over an hour while the *bytes* sat in the cache untouched, `Vfs::generated` stuck at one.
     ///
-    /// Names rather than bytes, so the byte budget is untouched and this is bounded by the document:
-    /// one entry per directory per generation, dropped by [`Cache::retain`] with everything else.
+    /// Names rather than bytes, so the byte budget is untouched: one entry per directory per
+    /// generation, dropped by [`Cache::retain`] with everything else and bounded by
+    /// [`MOST_NOTED`].
     inventories: HashMap<Key, Arc<[String]>>,
+    /// How many bytes [`Self::sizes`] and [`Self::inventories`] take together, by [`NOTE_BYTES`]
+    /// and the text in them.
+    noted: usize,
     /// How many entries this cache has stopped holding *within* a generation.
     ///
     /// **The only honest explanation for a generator being run twice**, and that is what it is
@@ -146,6 +162,42 @@ struct Held {
     forgotten: u64,
 }
 
+/// What the length noted under `key` costs.
+fn note_bytes(key: &Key) -> usize {
+    key.path.len().saturating_add(NOTE_BYTES)
+}
+
+/// What `names` noted under `key` cost.
+fn inventory_bytes(key: &Key, names: &[String]) -> usize {
+    names
+        .iter()
+        .map(|name| name.len().saturating_add(size_of::<String>()))
+        .fold(note_bytes(key), usize::saturating_add)
+}
+
+impl Held {
+    /// Takes room for a note of `bytes` under the ceiling `most`, emptying the notes where they
+    /// leave too little: they are all of one kind, a run's own output remembered, so forgetting
+    /// them costs a run again and never an answer. `false` for a note no emptying makes room for.
+    fn has_room_for(&mut self, bytes: usize, most: usize) -> bool {
+        if bytes > most {
+            self.forgotten = self.forgotten.saturating_add(1);
+            return false;
+        }
+        if self.noted.saturating_add(bytes) > most {
+            let dropped = self.sizes.len().saturating_add(self.inventories.len());
+            self.forgotten = self
+                .forgotten
+                .saturating_add(u64::try_from(dropped).unwrap_or(u64::MAX));
+            self.sizes.clear();
+            self.inventories.clear();
+            self.noted = 0;
+        }
+        self.noted = self.noted.saturating_add(bytes);
+        true
+    }
+}
+
 impl Cache {
     /// A cache holding at most `budget` bytes of generated content.
     #[must_use]
@@ -153,6 +205,7 @@ impl Cache {
         Self {
             entries: Mutex::new(Held::default()),
             budget,
+            most_noted: MOST_NOTED,
         }
     }
 
@@ -185,8 +238,12 @@ impl Cache {
         // large to store at all** — which is the case the first version of this got wrong and a
         // gate caught (ADR 0865, trap 13): a page out of a real document is often bigger than a
         // small budget, and those are exactly the files whose `stat` is expensive.
-        held.sizes
-            .insert(key.clone(), u64::try_from(shared.len()).unwrap_or(u64::MAX));
+        let length = u64::try_from(shared.len()).unwrap_or(u64::MAX);
+        if let Some(noted) = held.sizes.get_mut(&key) {
+            *noted = length;
+        } else if held.has_room_for(note_bytes(&key), self.most_noted) {
+            held.sizes.insert(key.clone(), length);
+        }
         if shared.len() > self.budget {
             // Answered and not stored, so every later question about this path runs the
             // generator again: one forgetting per refusal, which is what makes the count an
@@ -259,13 +316,17 @@ impl Cache {
     /// The caller has just run the generator, so these are the run's own outputs and not a guess
     /// — the same rule [`Cache::put`]'s size note obeys, and for the same reason.
     pub fn note_inventory(&self, generation: Generation, path: &str, names: Arc<[String]>) {
-        self.lock().inventories.insert(
-            Key {
-                generation: generation.into(),
-                path: path.to_owned(),
-            },
-            names,
-        );
+        let key = Key {
+            generation: generation.into(),
+            path: path.to_owned(),
+        };
+        let mut held = self.lock();
+        if let Some(previous) = held.inventories.remove(&key) {
+            held.noted = held.noted.saturating_sub(inventory_bytes(&key, &previous));
+        }
+        if held.has_room_for(inventory_bytes(&key, &names), self.most_noted) {
+            held.inventories.insert(key, names);
+        }
     }
 
     /// Forgets everything that is not `generation`'s.
@@ -287,6 +348,16 @@ impl Cache {
         held.bytes = held.bytes.saturating_sub(dropped);
         held.sizes.retain(|key, _| key.generation == keep);
         held.inventories.retain(|key, _| key.generation == keep);
+        held.noted = held
+            .sizes
+            .keys()
+            .map(note_bytes)
+            .chain(
+                held.inventories
+                    .iter()
+                    .map(|(key, names)| inventory_bytes(key, names)),
+            )
+            .fold(0, usize::saturating_add);
     }
 
     /// How many bytes are held.
@@ -374,6 +445,43 @@ mod tests {
         assert!(cache.inventory(generation(2), "/images/0001").is_none());
         cache.retain(generation(2));
         assert!(cache.inventory(generation(1), "/images/0001").is_none());
+    }
+
+    /// Review 3208's B14: a worker that names images on page after page fills the notes' ceiling
+    /// and no more, and what was dropped is counted as forgotten.
+    #[test]
+    fn the_notes_have_a_ceiling_of_their_own() {
+        let cache = Cache {
+            most_noted: 10_000,
+            ..Cache::new(1 << 20)
+        };
+        let names: std::sync::Arc<[String]> = (0..20).map(|n| format!("{n:02}.png")).collect();
+        for page in 0..200 {
+            let directory = format!("/images/{page:04}");
+            cache.note_inventory(generation(1), &directory, std::sync::Arc::clone(&names));
+            cache.put(generation(1), &format!("{directory}/00.png"), vec![0; 1]);
+            let held = cache.lock();
+            assert!(held.noted <= 10_000, "{} bytes of notes", held.noted);
+            let counted: usize = held
+                .sizes
+                .keys()
+                .map(super::note_bytes)
+                .chain(
+                    held.inventories
+                        .iter()
+                        .map(|(key, names)| super::inventory_bytes(key, names)),
+                )
+                .sum();
+            assert_eq!(held.noted, counted, "the count is of what is held");
+        }
+        assert!(cache.inventory(generation(1), "/images/0199").is_some());
+        assert!(cache.inventory(generation(1), "/images/0000").is_none());
+        assert!(cache.forgotten() > 0);
+        let past: std::sync::Arc<[String]> = vec!["n".repeat(10_001)].into();
+        cache.note_inventory(generation(1), "/images/0200", past);
+        assert!(cache.inventory(generation(1), "/images/0200").is_none());
+        cache.retain(generation(2));
+        assert_eq!(cache.lock().noted, 0);
     }
 
     #[test]

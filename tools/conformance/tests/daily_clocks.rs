@@ -703,7 +703,13 @@ impl PlantedRun {
 
     /// [`PlantedRun::run`], with `arguments` behind its own.
     fn run_with(&self, settle: u32, arguments: &[&str]) -> Output {
+        self.run_by(settle, arguments, None)
+    }
+
+    /// [`PlantedRun::run_with`], by `clock` in place of the machine's.
+    fn run_by(&self, settle: u32, arguments: &[&str], clock: Option<&Path>) -> Output {
         Command::new("bash")
+            .envs(clock.map(|clock| ("DAILY_CLOCKS_CLOCK", clock)))
             .arg(&self.script)
             .current_dir(&self.tree)
             .arg("--records")
@@ -789,15 +795,32 @@ fn the_readings_of_a_run_are_kept_beside_their_commit() {
 /// **A run waits for what its own builds left busy, whatever `--wait` it was given** (ADR 9611): the
 /// load it reads before the first walk holds the minute it built in itself, and a run that asks for
 /// no wait would stop at it every time its builds were cold. Each build here leaves the process table
-/// busy for a second.
+/// busy until sixty seconds have been waited, by a clock the run is handed (ADR 10416): a run given
+/// fewer to settle in stops, and one given more walks.
 #[test]
 fn a_run_waits_out_what_its_own_builds_left_busy() {
     let planted = PlantedRun::new(
         "own-load",
-        "echo \"$BUSY\" > \"$PS\"; (sleep 1; : > \"$PS\") > /dev/null 2>&1 &",
+        "echo \"$BUSY\" > \"$PS\"; echo 0 > \"$PS.waited\"",
         "cat \"$ROWS\"",
     );
-    let output = planted.run(4);
+    let clock = planted.planted.directory.join("clock");
+    runnable::write_runnable(
+        &clock,
+        format!(
+            "#!/usr/bin/env bash\nPS='{}'\ncase \"$1\" in\nnow) cat \"$PS.now\" ;;\nwait)\n\
+             echo $(( $(cat \"$PS.now\") + $2 )) > \"$PS.now\"\n\
+             waited=$(( $(cat \"$PS.waited\") + $2 ))\necho \"$waited\" > \"$PS.waited\"\n\
+             [ \"$waited\" -lt 60 ] || : > \"$PS\" ;;\nesac\n",
+            planted.ps.display()
+        ),
+    )
+    .expect("the clock is written");
+    planted.planted.file("ps.now", "1000\n");
+    let output = planted.run_by(59, &[], Some(&clock));
+    assert_eq!(output.status.code(), Some(75), "{}", text(&output));
+    std::fs::write(&planted.ps, "").expect("the table is emptied");
+    let output = planted.run_by(61, &[], Some(&clock));
     let said = text(&output);
     let record = planted.record(&said);
     assert!(!record.contains("Not walked"), "{record}\n{said}");

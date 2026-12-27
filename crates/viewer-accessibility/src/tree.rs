@@ -1124,8 +1124,12 @@ fn line_runs(
     let mut ids = Vec::new();
     for line in lines {
         let direction = direction(line);
-        let mut on_line: Vec<NodeId> = Vec::new();
-        for (language, characters) in chunked(line) {
+        let languages = line
+            .languages
+            .iter()
+            .map(|(start, tag)| (*start, tag.as_str()));
+        let mut previous: Option<NodeId> = None;
+        for (language, characters) in chunked(line, languages) {
             let Some(bounds) = surrounding(&characters) else {
                 continue;
             };
@@ -1155,11 +1159,19 @@ fn line_runs(
             run.set_character_positions(positions);
             run.set_character_widths(widths);
             let id = band.run(allocated.next());
+            // The runs of one line are joined both ways, so that a caret moving by line crosses
+            // all of them. The one before is the node pushed last, so it is not looked for: a line
+            // whose language changes at every character has a run for each (ADR 10415).
+            if let Some(before) = previous
+                && let Some((_, node)) = out.last_mut()
+            {
+                node.set_next_on_line(id);
+                run.set_previous_on_line(before);
+            }
             out.push((id, run));
-            on_line.push(id);
+            previous = Some(id);
+            ids.push(id);
         }
-        join(&on_line, out);
-        ids.extend(on_line);
     }
     ids
 }
@@ -1169,25 +1181,29 @@ type Placed<'a> = (&'a str, u8, [f32; 4]);
 
 /// A line's characters as text and place, in runs of at most [`MAX_RUN`], each in one language.
 ///
-/// A run is cut where [`viewer_core::TextLine::languages`] says the language changes, because a
-/// platform states a language per run and not per character; the language crosses beside the run,
-/// `None` where the line is wholly in its element's language (ADR 8950).
+/// A run is cut where `languages`, which is [`viewer_core::TextLine::languages`] in its own order,
+/// says the language changes, because a platform states a language per run and not per character;
+/// the language crosses beside the run, `None` where the line is wholly in its element's language
+/// (ADR 8950). The characters come in the same order, so both are read once, side by side: a line
+/// may state a language for each of its characters (ADR 10415).
 ///
 /// A character whose readback does not fit a `u8` is split into consecutive characters that do,
 /// by [`split_long`]: AccessKit's character lengths are bytes in a `u8` and their sum must equal
 /// the run's value. The ordinary case is a §14.9.4 `/ActualText`, which is one character of its
 /// line (ADR 2086) and is longer than 255 bytes over a paragraph, a formula or a caption.
-fn chunked(line: &viewer_core::TextLine) -> Vec<(Option<&str>, Vec<Placed<'_>>)> {
+fn chunked<'a>(
+    line: &'a viewer_core::TextLine,
+    languages: impl Iterator<Item = (usize, &'a str)>,
+) -> Vec<(Option<&'a str>, Vec<Placed<'a>>)> {
     let mut chunks: Vec<(Option<&str>, Vec<Placed<'_>>)> = Vec::new();
     let mut at = 0usize;
     let reading = direction(line);
+    let mut languages = languages.peekable();
+    let mut language: Option<&str> = None;
     for character in &line.characters {
-        let language = line
-            .languages
-            .iter()
-            .take_while(|(start, _)| *start <= at)
-            .last()
-            .map(|(_, tag)| tag.as_str());
+        while let Some((_, tag)) = languages.next_if(|(start, _)| *start <= at) {
+            language = Some(tag);
+        }
         let text = line.text.get(at..at.saturating_add(character.bytes));
         at = at.saturating_add(character.bytes);
         let Some(text) = text.filter(|text| !text.is_empty()) else {
@@ -1248,22 +1264,6 @@ fn split_long(text: &str, bounds: [f32; 4], reading: TextDirection) -> Vec<Place
         from = to;
     }
     placed
-}
-
-/// Links the runs of one line, so that a caret moving by line crosses all of them.
-fn join(on_line: &[NodeId], out: &mut [(NodeId, Node)]) {
-    for pair in on_line.windows(2) {
-        let (Some(first), Some(second)) = (pair.first(), pair.get(1)) else {
-            continue;
-        };
-        for (id, node) in out.iter_mut() {
-            if id == first {
-                node.set_next_on_line(*second);
-            } else if id == second {
-                node.set_previous_on_line(*first);
-            }
-        }
-    }
 }
 
 /// The rectangle a run's characters cover, or `None` for a run with none.
@@ -1386,15 +1386,55 @@ fn word_starts(characters: &[(&str, u8, [f32; 4])]) -> Vec<u8> {
 /// `None` where the cell has no headers, and where none of them has anything to say — a header
 /// cell whose content drew no text has no name, and naming it with an empty string would put a
 /// stray comma in the middle of a sentence somebody is listening to.
+///
+/// **The sentence has a ceiling, [`HEADERS_BYTES`]**: how many headers a cell has and how long each
+/// is are the file's to say, and their product over a page of cells is more than a window has
+/// memory for. The order puts the most general last, so those are what is left out, and how many is
+/// said (ADR 10415).
 fn headers(node: &AccessibilityNode, spoken: &[String]) -> Option<String> {
-    let named: Vec<&str> = node
+    let mut named = node
         .headers
         .iter()
         .filter_map(|at| spoken.get(*at))
         .map(String::as_str)
         .filter(|name| !name.is_empty())
-        .collect();
-    (!named.is_empty()).then(|| format!("headers, most specific first: {}", named.join(", ")))
+        .peekable();
+    // `spoken_headers` holds each to `HEADER_BYTES`, so the first always fits.
+    let mut said = format!("headers, most specific first: {}", named.next()?);
+    while let Some(name) =
+        named.next_if(|name| said.len().saturating_add(name.len()) < HEADERS_BYTES)
+    {
+        said.push_str(", ");
+        said.push_str(name);
+    }
+    let left = named.count();
+    if left > 0 {
+        said.push_str(", and ");
+        said.push_str(&left.to_string());
+        said.push_str(" more");
+    }
+    Some(said)
+}
+
+/// The most bytes one header is said as in front of a cell. A choice (ADR 10415): some two hundred
+/// words, where Table 384's `/Short` exists because a sentence is already long to hear repeated.
+const HEADER_BYTES: usize = 1 << 10;
+
+/// The most bytes a cell's headers are said as together, before how many are left out. A choice
+/// (ADR 10415): with as many cells as a structure is read to have on a page, tens of megabytes.
+const HEADERS_BYTES: usize = 4 << 10;
+
+/// `text` cut to `most` bytes at a character's end, the cut shown as `…` within them.
+fn cut_to(text: &mut String, most: usize) {
+    const CUT: char = '…';
+    if text.len() > most {
+        let mut end = most.saturating_sub(CUT.len_utf8());
+        while !text.is_char_boundary(end) {
+            end = end.saturating_sub(1);
+        }
+        text.truncate(end);
+        text.push(CUT);
+    }
 }
 
 /// Publishes §14.8.5.5's continuation as a *relation*, on the element the reading leaves.
@@ -1691,6 +1731,8 @@ fn continued_by(view: &PageView) -> Vec<Vec<usize>> {
 ///
 /// Only the elements some cell names are computed, and each of them once: a header row is named by
 /// every cell in its column, and building its text per cell would be the same string over again.
+/// Each is held to [`HEADER_BYTES`], and a subtree is read no further than fills them: headers may
+/// stand inside headers, each then holding all the text below it (ADR 10415).
 fn spoken_headers(view: &PageView) -> Vec<String> {
     let mut out = vec![String::new(); view.nodes.len()];
     let mut wanted: Vec<usize> = view
@@ -1712,42 +1754,56 @@ fn spoken_headers(view: &PageView) -> Vec<String> {
         // repetition and not for the cell.
         if let Some(short) = header.short.as_deref() {
             if let Some(slot) = out.get_mut(at) {
-                short.trim().clone_into(slot);
+                push_words(slot, short.trim());
+                cut_to(slot, HEADER_BYTES);
             }
             continue;
         }
-        let mut text = header.name.trim().to_owned();
-        let mut inside = vec![at];
-        let mut silenced: Vec<usize> = if header.substituted || silences_below(header) {
-            vec![at]
-        } else {
-            Vec::new()
-        };
-        for (index, node) in view.nodes.iter().enumerate().skip(at.saturating_add(1)) {
-            let Some(parent) = node.parent.filter(|parent| inside.contains(parent)) else {
+        let mut text = String::new();
+        push_words(&mut text, header.name.trim());
+        // Whether each element of the subtree says nothing of what is below it, by its place after
+        // `at`. The subtree is a run, so an element is in it where its parent is at `at` or after.
+        let mut silenced = vec![header.substituted || silences_below(header)];
+        for node in view.nodes.iter().skip(at.saturating_add(1)) {
+            if text.len() > HEADER_BYTES {
+                break;
+            }
+            let Some(under) = node
+                .parent
+                .and_then(|parent| parent.checked_sub(at))
+                .and_then(|parent| silenced.get(parent).copied())
+            else {
                 break;
             };
-            inside.push(index);
-            if silenced.contains(&parent) || silences_below(node) {
-                silenced.push(index);
-                continue;
+            let silent = under || silences_below(node);
+            if !silent {
+                push_words(&mut text, node.name.trim());
             }
-            let words = node.name.trim();
-            if !words.is_empty() {
-                if !text.is_empty() {
-                    text.push(' ');
-                }
-                text.push_str(words);
-            }
-            if node.substituted {
-                silenced.push(index);
-            }
+            silenced.push(silent || node.substituted);
         }
         if let Some(slot) = out.get_mut(at) {
+            cut_to(&mut text, HEADER_BYTES);
             *slot = text;
         }
     }
     out
+}
+
+/// `words` after what `text` holds, with a space between, and no more of them than show that they
+/// are past [`HEADER_BYTES`]: one string of the file's may be megabytes long and named by every
+/// header of a page.
+fn push_words(text: &mut String, words: &str) {
+    if words.is_empty() {
+        return;
+    }
+    if !text.is_empty() {
+        text.push(' ');
+    }
+    let mut end = words.len().min(HEADER_BYTES.saturating_add(1));
+    while !words.is_char_boundary(end) {
+        end = end.saturating_add(1);
+    }
+    text.push_str(words.get(..end).unwrap_or(words));
 }
 
 /// What a form control holds, put where AT-SPI reads it, and the identifiers of any nodes that
@@ -2119,5 +2175,60 @@ fn rectangle(rect: [f32; 4]) -> Rect {
         y0: f64::from(rect[1]),
         x1: f64::from(rect[2]),
         y1: f64::from(rect[3]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Review 3174's H19: a line whose language changes at each character. Its languages are read
+    /// once each, and its runs are joined each to the next and to the one before.
+    #[test]
+    fn a_line_of_many_languages_is_read_once() {
+        const CHARACTERS: u16 = 2000;
+        let line = viewer_core::TextLine {
+            text: "a".repeat(usize::from(CHARACTERS)),
+            characters: (0..CHARACTERS)
+                .map(|at| viewer_core::Character {
+                    bytes: 1,
+                    bounds: [f32::from(at), 0.0, f32::from(at) + 1.0, 1.0],
+                })
+                .collect(),
+            languages: (0..usize::from(CHARACTERS))
+                .map(|at| (at, if at % 2 == 0 { "de" } else { "fr" }.to_owned()))
+                .collect(),
+        };
+        let mut read = 0_usize;
+        let chunks = chunked(
+            &line,
+            line.languages
+                .iter()
+                .map(|(start, tag)| (*start, tag.as_str()))
+                .inspect(|_| read += 1),
+        );
+        assert_eq!(chunks.len(), usize::from(CHARACTERS));
+        assert!(
+            chunks
+                .iter()
+                .enumerate()
+                .all(|(at, (tag, _))| *tag == Some(if at % 2 == 0 { "de" } else { "fr" }))
+        );
+        assert_eq!(read, usize::from(CHARACTERS), "each language is read once");
+
+        // Another line's run stands before these, and is joined to none of them.
+        let mut out = Vec::new();
+        let mut allocated = Allocated::default();
+        let lines = [line.clone(), line];
+        let ids = line_runs(&lines, Band::of(0), &mut allocated, &mut out);
+        assert_eq!(ids.len(), 2 * usize::from(CHARACTERS));
+        for (at, (id, node)) in out.iter().enumerate() {
+            assert_eq!(*id, ids[at]);
+            let within = at % usize::from(CHARACTERS);
+            let before = (within > 0).then(|| ids[at - 1]);
+            let after = (within + 1 < usize::from(CHARACTERS)).then(|| ids[at + 1]);
+            assert_eq!(node.previous_on_line(), before, "run {at}");
+            assert_eq!(node.next_on_line(), after, "run {at}");
+        }
     }
 }

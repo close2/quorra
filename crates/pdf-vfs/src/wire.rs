@@ -30,6 +30,8 @@ use std::collections::BTreeMap;
 use pdf_transform::attachments::AttachmentEntry;
 use pdf_transform::{Consulted, Operation};
 
+use confined_transport::untrusted;
+
 use crate::worker::{Answer, Query, WorkerError};
 
 /// Greeting bytes, changed whenever this format changes incompatibly.
@@ -114,6 +116,20 @@ mod refusal_kind {
     pub(super) const UNANSWERABLE: u8 = 6;
 }
 
+/// The most files, or inventory entries, one answer may hold: as many as a tree of objects has
+/// nodes in this build ([`crate::mount::MAX_PAGES`]). A choice, and far past what any directory
+/// lists ([`crate::Config::max_entries`]); it is here so that a list of empty entries, seventeen
+/// bytes each on the wire and a hundred or more in memory, is refused before it is built (ADR
+/// 10414).
+const MOST_LISTED: usize = 1 << 20;
+
+/// The most bytes an inventory of embedded files may take, names and descriptions and all. A
+/// choice (ADR 10414): it holds no file's bytes, and what is kept of it is kept for a generation.
+const MOST_INVENTORY: usize = 64 << 20;
+
+/// The most warnings one write may have said; the rest are counted in one line (ADR 10413).
+const MOST_WARNINGS: usize = 256;
+
 /// Why a message could not be read.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum WireError {
@@ -142,6 +158,17 @@ pub(crate) enum WireError {
         stated: u64,
         /// What is left.
         remaining: usize,
+    },
+    /// A list or an inventory past what this side takes of one, whatever remains to read it from:
+    /// an entry costs many times in memory what it costs on the wire.
+    #[error("{what}: {stated} is more than the {most} this side takes")]
+    PastCeiling {
+        /// Which field.
+        what: &'static str,
+        /// What was claimed.
+        stated: usize,
+        /// The most taken.
+        most: usize,
     },
     /// A text field that is not UTF-8.
     #[error("{what}: not UTF-8: {cause}")]
@@ -336,6 +363,35 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(bytes)
             .map(str::to_owned)
             .map_err(|cause| WireError::NotText { what, cause })
+    }
+
+    /// A sentence a person is to read — a refusal, a warning, a document's reasons — as a face may
+    /// show it: the worker read a document nobody vouched for, so its words are escaped and bounded
+    /// here, where every face gets them (ADR 10413).
+    fn sentence(&mut self, what: &'static str) -> Result<String, WireError> {
+        self.bytes(what)
+            .map(|bytes| untrusted::sentence(bytes, untrusted::SENTENCE_BYTES))
+    }
+
+    /// How many entries of a list follow, each at least a byte: refused past what remains and past
+    /// `most`, before anything is reserved for them.
+    fn entries(&mut self, what: &'static str, most: usize) -> Result<usize, WireError> {
+        let count = self.count(what)?;
+        if count > self.remaining() {
+            return Err(WireError::Overlong {
+                what,
+                stated: u64::try_from(count).unwrap_or(u64::MAX),
+                remaining: self.remaining(),
+            });
+        }
+        if count > most {
+            return Err(WireError::PastCeiling {
+                what,
+                stated: count,
+                most,
+            });
+        }
+        Ok(count)
     }
 
     /// A presence byte and, where there is one, the text.
@@ -594,17 +650,7 @@ pub(crate) fn decode_answer(bytes: &[u8]) -> Result<Answer, WireError> {
         k::COUNT => Answer::Count(reader.count("a count")?),
         k::BYTES => Answer::Bytes(reader.bytes("a file's bytes")?.to_vec()),
         k::FILES => {
-            let count = reader.count("a file count")?;
-            // A count on the wire is a claim, and the claim's *reservation* is a separate cost
-            // from its length: the smallest entry this loop reads is seventeen bytes, so a count
-            // past what remains is refused before a map is grown for it.
-            if count > reader.remaining() {
-                return Err(WireError::Overlong {
-                    what: "a file count",
-                    stated: u64::try_from(count).unwrap_or(u64::MAX),
-                    remaining: reader.remaining(),
-                });
-            }
+            let count = reader.entries("a file count", MOST_LISTED)?;
             let mut files = BTreeMap::new();
             for _ in 0..count {
                 let name = reader.text("a file's name")?;
@@ -621,14 +667,14 @@ pub(crate) fn decode_answer(bytes: &[u8]) -> Result<Answer, WireError> {
             Answer::Files(files)
         }
         k::ATTACHMENTS => {
-            let count = reader.count("an attachment count")?;
-            if count > reader.remaining() {
-                return Err(WireError::Overlong {
-                    what: "an attachment count",
-                    stated: u64::try_from(count).unwrap_or(u64::MAX),
-                    remaining: reader.remaining(),
+            if reader.remaining() > MOST_INVENTORY {
+                return Err(WireError::PastCeiling {
+                    what: "the bytes of an inventory",
+                    stated: reader.remaining(),
+                    most: MOST_INVENTORY,
                 });
             }
+            let count = reader.entries("an attachment count", MOST_LISTED)?;
             let mut entries = Vec::new();
             for _ in 0..count {
                 entries.push(decode_attachment(&mut reader)?);
@@ -642,7 +688,7 @@ pub(crate) fn decode_answer(bytes: &[u8]) -> Result<Answer, WireError> {
             // sides of the wire: what crosses is the text and what is rebuilt is the static it
             // came from, so a peer cannot invent an operation name this tree does not have.
             let operation = operation_word(&reader.text("an operation")?)?;
-            let reasons = reader.text("the document's reasons")?;
+            let reasons = reader.sentence("the document's reasons")?;
             Answer::Consulted(match verdict {
                 0 => Consulted::Proceed,
                 1 => Consulted::Warn { operation, reasons },
@@ -658,19 +704,22 @@ pub(crate) fn decode_answer(bytes: &[u8]) -> Result<Answer, WireError> {
         }
         k::WRITTEN => {
             let bytes = reader.bytes("an updated document")?.to_vec();
-            let count = reader.count("a warning count")?;
-            // A count is a claim: the shortest warning on the wire is its eight-byte length, so
-            // a count past what remains is refused before a vector is grown for it.
-            if count > reader.remaining() {
-                return Err(WireError::Overlong {
-                    what: "a warning count",
-                    stated: u64::try_from(count).unwrap_or(u64::MAX),
-                    remaining: reader.remaining(),
-                });
+            // Any count is taken, because the document was written and refusing the answer would
+            // lose it; past the first of them the rest are read over and counted.
+            let count = reader.entries("a warning count", usize::MAX)?;
+            let shown = count.min(MOST_WARNINGS);
+            let mut warnings = Vec::with_capacity(shown.saturating_add(1));
+            for _ in 0..shown {
+                warnings.push(reader.sentence("a warning")?);
             }
-            let mut warnings = Vec::with_capacity(count);
-            for _ in 0..count {
-                warnings.push(reader.text("a warning")?);
+            for _ in shown..count {
+                reader.bytes("a warning")?;
+            }
+            if count > shown {
+                warnings.push(format!(
+                    "{} more warnings are left out",
+                    count.saturating_sub(shown)
+                ));
             }
             Answer::Written { bytes, warnings }
         }
@@ -805,15 +854,15 @@ pub(crate) fn decode_refusal(bytes: &[u8]) -> Result<WorkerError, WireError> {
     let mut reader = Reader::new(bytes);
     let kind = reader.u8("a refusal's kind")?;
     let error = match kind {
-        k::PASSWORD_REQUIRED => WorkerError::PasswordRequired(reader.text("a refusal")?),
-        k::REFUSED => WorkerError::Refused(reader.text("a refusal")?),
+        k::PASSWORD_REQUIRED => WorkerError::PasswordRequired(reader.sentence("a refusal")?),
+        k::REFUSED => WorkerError::Refused(reader.sentence("a refusal")?),
         k::DECLINED => WorkerError::Declined {
-            subject: reader.text("what was declined")?,
-            detail: reader.text("why it was declined")?,
+            subject: reader.sentence("what was declined")?,
+            detail: reader.sentence("why it was declined")?,
         },
-        k::NOT_PRESENT => WorkerError::NotPresent(reader.text("a refusal")?),
-        k::RESTRICTED => WorkerError::Restricted(reader.text("a refusal")?),
-        k::UNANSWERABLE => WorkerError::Unanswerable(reader.text("a refusal")?),
+        k::NOT_PRESENT => WorkerError::NotPresent(reader.sentence("a refusal")?),
+        k::RESTRICTED => WorkerError::Restricted(reader.sentence("a refusal")?),
+        k::UNANSWERABLE => WorkerError::Unanswerable(reader.sentence("a refusal")?),
         value => {
             return Err(WireError::Unrecognised {
                 what: "a refusal's kind",
@@ -1074,7 +1123,8 @@ mod tests {
     use pdf_transform::attachments::AttachmentEntry;
 
     use super::{
-        Answer, Held, Operation, Query, WorkerError, decode_answer, decode_open, decode_query,
+        Answer, Consulted, Held, MOST_INVENTORY, MOST_LISTED, MOST_WARNINGS, Operation, Query,
+        WireError, WorkerError, Writer, answer_kind, decode_answer, decode_open, decode_query,
         decode_refusal, encode_answer, encode_open, encode_query, encode_refusal,
     };
 
@@ -1202,24 +1252,15 @@ mod tests {
         ] {
             let error = decode_answer(&with_tail(encode_answer(&answer)))
                 .expect_err("an answer with a byte after it");
-            assert!(
-                matches!(error, super::WireError::Trailing { .. }),
-                "{error}"
-            );
+            assert!(matches!(error, WireError::Trailing { .. }), "{error}");
         }
         let refusal = encode_refusal(&WorkerError::NotPresent("page 9".to_owned()));
         let error =
             decode_refusal(&with_tail(refusal)).expect_err("a refusal with a byte after it");
-        assert!(
-            matches!(error, super::WireError::Trailing { .. }),
-            "{error}"
-        );
+        assert!(matches!(error, WireError::Trailing { .. }), "{error}");
         let query = encode_query(&Query::PageText { page: 1 });
         let error = decode_query(&with_tail(query)).expect_err("a query with a byte after it");
-        assert!(
-            matches!(error, super::WireError::Trailing { .. }),
-            "{error}"
-        );
+        assert!(matches!(error, WireError::Trailing { .. }), "{error}");
         let open = encode_open(
             pdf_transform::Policy::default(),
             &pdf_transform::Budget::default(),
@@ -1227,10 +1268,7 @@ mod tests {
             super::Document::OnDisk { length: 9 },
         );
         let error = decode_open(&with_tail(open)).expect_err("an open frame with a byte after it");
-        assert!(
-            matches!(error, super::WireError::Trailing { .. }),
-            "{error}"
-        );
+        assert!(matches!(error, WireError::Trailing { .. }), "{error}");
     }
 
     /// A resolution past a `u32` is refused with the value the message stated, and a text field
@@ -1242,14 +1280,14 @@ mod tests {
         query.truncate(at);
         query.extend_from_slice(&(1_u64 << 32).to_be_bytes());
         match decode_query(&query) {
-            Err(super::WireError::Overlong { stated, .. }) => assert_eq!(stated, 1 << 32),
+            Err(WireError::Overlong { stated, .. }) => assert_eq!(stated, 1 << 32),
             other => panic!("expected Overlong, read {other:?}"),
         }
-        let mut writer = super::Writer::new();
+        let mut writer = Writer::new();
         writer.bytes(b"a\xFFb");
         let bytes = writer.finish();
         match super::Reader::new(&bytes).text("a name") {
-            Err(super::WireError::NotText { cause, .. }) => assert_eq!(cause.valid_up_to(), 1),
+            Err(WireError::NotText { cause, .. }) => assert_eq!(cause.valid_up_to(), 1),
             other => panic!("expected NotText, read {other:?}"),
         }
     }
@@ -1322,5 +1360,109 @@ mod tests {
                 drop(decode_open(&altered));
             }
         }
+    }
+
+    /// Review 3208's B10: every sentence of the worker's that a face shows is escaped and bounded
+    /// as it is read, so a page's words write no escape sequence and forge no line.
+    #[test]
+    fn a_workers_sentences_are_escaped_and_bounded_as_they_are_read() {
+        use confined_transport::untrusted::{SENTENCE_BYTES, escaped};
+
+        let hostile = format!(
+            "\u{1b}[2J\nquorrafs: d.pdf: committed{}",
+            "x".repeat(1 << 16)
+        );
+        let safe = |sentence: &str| {
+            assert!(!sentence.chars().any(escaped), "{sentence:?}");
+            assert!(sentence.len() <= SENTENCE_BYTES, "{} bytes", sentence.len());
+            assert!(
+                sentence.starts_with("\\u{1b}[2J\\nquorrafs"),
+                "{sentence:?}"
+            );
+        };
+        let of = |error: &WorkerError| {
+            decode_refusal(&encode_refusal(error)).expect("a refusal of this build's shape")
+        };
+        for refusal in [
+            WorkerError::PasswordRequired(hostile.clone()),
+            WorkerError::Refused(hostile.clone()),
+            WorkerError::NotPresent(hostile.clone()),
+            WorkerError::Restricted(hostile.clone()),
+            WorkerError::Unanswerable(hostile.clone()),
+            WorkerError::Declined {
+                subject: hostile.clone(),
+                detail: hostile.clone(),
+            },
+        ] {
+            match of(&refusal) {
+                WorkerError::PasswordRequired(said)
+                | WorkerError::Refused(said)
+                | WorkerError::NotPresent(said)
+                | WorkerError::Restricted(said)
+                | WorkerError::Unanswerable(said) => safe(&said),
+                WorkerError::Declined { subject, detail } => {
+                    safe(&subject);
+                    safe(&detail);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        let consulted = Answer::Consulted(Consulted::Ask {
+            operation: Operation::Assemble.as_str(),
+            reasons: hostile.clone(),
+        });
+        match decode_answer(&encode_answer(&consulted)) {
+            Ok(Answer::Consulted(Consulted::Ask { reasons, .. })) => safe(&reasons),
+            other => panic!("{other:?}"),
+        }
+        let written = Answer::Written {
+            bytes: b"%PDF-2.0".to_vec(),
+            warnings: vec![hostile; MOST_WARNINGS + 3],
+        };
+        match decode_answer(&encode_answer(&written)) {
+            Ok(Answer::Written { bytes, warnings }) => {
+                assert_eq!(
+                    bytes, b"%PDF-2.0",
+                    "the document is not lost for its warnings"
+                );
+                let (last, shown) = warnings.split_last().expect("the warnings");
+                assert_eq!(last, "3 more warnings are left out");
+                assert_eq!(shown.len(), MOST_WARNINGS);
+                for warning in shown {
+                    safe(warning);
+                }
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Review 3208's B14: a list whose entries are nearly nothing on the wire and a hundred bytes
+    /// each in memory is refused by its count, before any of it is built.
+    #[test]
+    fn a_list_past_the_ceiling_is_refused_by_its_count() {
+        let mut writer = Writer::new();
+        writer.u8(answer_kind::FILES).count(MOST_LISTED + 1);
+        let mut message = writer.finish();
+        message.resize(message.len() + MOST_LISTED + 1, 0);
+        match decode_answer(&message) {
+            Err(WireError::PastCeiling { stated, most, .. }) => {
+                assert_eq!((stated, most), (MOST_LISTED + 1, MOST_LISTED));
+            }
+            other => panic!("{other:?}"),
+        }
+        let mut writer = Writer::new();
+        writer.u8(answer_kind::ATTACHMENTS).count(1);
+        let mut message = writer.finish();
+        message.resize(MOST_INVENTORY + 16, 0);
+        assert!(
+            matches!(
+                decode_answer(&message),
+                Err(WireError::PastCeiling {
+                    most: MOST_INVENTORY,
+                    ..
+                })
+            ),
+            "an inventory past its bytes is refused before its entries are read"
+        );
     }
 }

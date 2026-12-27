@@ -66,12 +66,14 @@ impl World for Here {
         Ok(answer)
     }
 
+    // The document's words are in both, whichever process read it: they reach the terminal through
+    // the escape the confined route's broker writes them with (ADRs 4040, 10413).
     fn print(&mut self, text: &str) {
-        print!("{text}");
+        print!("{}", confined_transport::untrusted::lines(text.as_bytes()));
     }
 
     fn say(&mut self, text: &str) {
-        eprint!("{text}");
+        eprint!("{}", confined_transport::untrusted::lines(text.as_bytes()));
     }
 
     fn sinks(&self, to_stdout: bool) -> Box<dyn Sinks> {
