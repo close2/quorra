@@ -19,7 +19,7 @@ use pdf_syntax::{Document, Limits};
 /// The fixture's one font: `Times-Roman` with a descriptor and no program, its codes 65 to 67
 /// naming Greek small beta, Latin small a with ogonek and Cyrillic capital Zhe by the Adobe Glyph
 /// List's names. Code 68 is declared and not shown: it is `WinAnsiEncoding`'s `D`, which the shipped
-/// face draws, and a font of whose declared codes no face draws one is not read at all.
+/// face draws.
 fn a_serif_font_showing_greek_polish_and_cyrillic() -> Vec<u8> {
     a_serif_font_of("/Type1 /BaseFont /Times-Roman", "/Times-Roman")
 }

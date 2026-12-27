@@ -382,6 +382,16 @@ pub static MAPPING: &[Mapped] = &[
     // `pdf_colour`'s readers (ADR 6397). A shading is built where a page is drawn, so this class
     // reaches a check on the terms of the interpreter's own tolerances above.
     base("colour/shading-matrix-malformed"),
+    // A colour space's own entries and its profile, each replaced or used as written and said on the
+    // page (ADRs 10418 to 10424): the file's departures from the base standard's clause 8.6.
+    base("colour/icc-profile-unusable"),
+    base("colour/icc-components-mismatched"),
+    base("colour/icc-table-passed-over"),
+    base("colour/icc-device-class"),
+    base("colour/white-point-unusable"),
+    base("colour/white-point-not-unit"),
+    base("colour/indexed-table-short"),
+    base("colour/indexed-hival-past-255"),
 ];
 
 /// Section 6.2.11.4.1's row: every font a content stream renders embeds its program.
