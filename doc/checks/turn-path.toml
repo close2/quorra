@@ -105,10 +105,10 @@ device_busy_percent = 20
 # Thousands of instructions one page lookup executes: the last of 4 000 leaves under one page tree node,
 # the page before it found already (`count_the_finding`, ADR 9944). What the lookup before it passed is
 # noted beside the document (ADR 9985), so this is a search in the notes and the page's own entry; a
-# lookup that read every leaf before the page would be some four hundred times as dear. Six pairs
-# read 16.094 to 16.202. No row's `interpret_kinstructions` has the lookup in it, because both of a
-# row's children make it.
-find_page_kinstructions = 15.93 .. 16.37
+# lookup that read every leaf before the page would be some four hundred times as dear. The owner set the
+# band at 15.41 .. 15.84 (`doc/questions/A2821`); nine runs since read 15.62 to 15.75. No row's
+# `interpret_kinstructions` has the lookup in it, because both of a row's children make it.
+find_page_kinstructions = 15.41 .. 15.84
 # Thousands of instructions a page of 4 000 marks executes in naming its colour space before each
 # (`count_the_naming`, ADR 10123): a `Separation` with a sampled tint transform, a `DeviceN` with a
 # type 4 one, an `Indexed` and a `Lab`, in turn. The first `cs` of each name reads the space and every
