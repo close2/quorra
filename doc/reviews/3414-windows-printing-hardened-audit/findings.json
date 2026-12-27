@@ -1,0 +1,134 @@
+[
+ {
+  "id": "3414-C01",
+  "kind": "a limit meant for one worker laid on all",
+  "severity": "high",
+  "principle": "ADR 5309: \"the one number per profile every platform already shares\"; CLAUDE.md principle 1, a cost written down",
+  "summary": "The five minutes of processor time are a constant of `held` in `windows-sandbox`. `held` makes the job object of every confined worker on Windows, not of the print worker alone. `pdf_sandbox::lockdown::start_under` goes through it for the confined window's page worker, the image decoder, a script, a sound or film, the archiving conversion and `pdf-vfs-worker` (a PDF shown as a folder). JOB_OBJECT_LIMIT_PROCESS_TIME counts a process's user time over its life and over all its threads, so a window read for a long afternoon, a long film, a large conversion or a mounted PDF loses its worker once 300 s of processor time are used. The commit message says only \"the worker job object\" and speaks of the print dialog.",
+  "code": "crates/windows-sandbox/src/windows.rs:679-681 (`USER_TIME_LIMIT_100NS`), :809-825 (`held`); crates/pdf-sandbox/src/windows_start.rs:129-160; crates/confined-transport/src/host.rs:354-376; callers viewer-confined/src/lib.rs:1005, pdf-vfs/src/confined.rs:96, viewer-host/src/archiving/runner.rs:641, pdf-script-worker/src/client.rs:669, pdf-media-worker/src/client.rs:684",
+  "source": "Tried to refute: `Layers` has no field for a time and no caller can turn it off; `resumed` calls `held` on every path. `quorra-confined` starts another worker after a death (`Resuming`) and sends kept edits again, so the reader sees an interruption rather than a lost document there; a film, a conversion and a mount have no such recovery read here.",
+  "failing_test": "windows-sandbox or pdf-sandbox `tests/confinement_windows.rs` (Windows): give `Layers` an optional time; start a probe under `Profile::Interpreter` and query its job: LimitFlags holds no JOB_OBJECT_LIMIT_PROCESS_TIME. A probe started with a time of 1 s that spins is ended.",
+  "fix_group": "G1, the shared start on Windows: crates/windows-sandbox/src/windows.rs, crates/windows-sandbox/src/lib.rs, crates/pdf-sandbox/src/windows_start.rs, crates/print-windows/src/abi/confine.rs"
+ },
+ {
+  "id": "3414-C02",
+  "kind": "a decision undone without a word, and a layer lost",
+  "severity": "high",
+  "principle": "ADR 5197 decision 1: \"inherited by every file in the folder, those there now and those a later unpacking replaces\"; ADR 5309: \"the grant `quorra-print --install` gives a folder is `ALL APPLICATION PACKAGES`', so a separate container costs no separate grant\"; principle 3",
+  "summary": "`--install` grants quorra-print-worker.exe alone. It is the only step the project ships that grants anything, and every other worker takes its AppContainer only where its own file is granted. In a newly unpacked folder the image decoder, the page worker, the script worker and the media worker now stay without the container after `--install`, with the user's files and network open to them. The README shipped in the archive says \"Run quorra-print.exe --install once in this folder and every worker here has it\", and `quorra` prints that `quorra-print --install` \"grants the folder it is run from\". The worker replaced by a later unpacking is also no longer granted, so printing stops until `--install` is run again.",
+  "code": "crates/print-windows/src/bin/quorra-print/install.rs:42-85; crates/pdf-sandbox/src/windows_start.rs:135-136 and :248-250 (container only where granted); .github/workflows/ci.yml:1601-1608 (README), :496-502 (CI grants target/debug by its own icacls, so CI does not see it); crates/viewer-ui/src/bin/quorra/arguments.rs:438-446; doc/todo/35-confinement-off-linux.md:77-79",
+  "source": "Tried to refute: a folder granted by an earlier version keeps its inherited entry, and Program Files grants by itself; both are unharmed. The harm is for a new unpacked copy, which is what the project ships. The wish to open fewer files to containers is sound: grant each shipped worker by name.",
+  "failing_test": "In `install.rs`, a pure function that names the files to grant, tested on any system: given a folder holding quorra-print-worker, pdf-sandbox-worker and pdf-view-worker, all three are named, and quorra-print is not. In CI's `ungranted` step: copy pdf-sandbox-worker.exe too, run `--install`, and `icacls` on it lists S-1-15-2-1.",
+  "fix_group": "G2, the grant: crates/print-windows/src/bin/quorra-print/install.rs, crates/print-windows/src/bin/quorra-print/options.rs (the usage), crates/print-windows/src/confined/stepped.rs, .github/workflows/ci.yml"
+ },
+ {
+  "id": "3414-C03",
+  "kind": "an honest job ended, and its end said wrongly",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 1 (a cost written down); principle 3 asks for \"[e]xplicit memory and time budgets\"; ADR 5078 decision 3 (a death is said with its cause's figures)",
+  "summary": "Even for the print worker alone five minutes are one fixed number for a job of any length. The time is the sum over threads: render-cpu draws strips on rayon's pool, so on sixteen processors it can be used up in about twenty seconds of wall time. `--raster` or the GDI route at 600 dpi over some hundreds of pages is an honest job of that kind. No option raises the limit. The death is then reported as an exit code with the peak memory \"under the job object's ceiling\", which points the reader at memory.",
+  "code": "crates/windows-sandbox/src/windows.rs:679-681; crates/print-windows/src/confined/mod.rs:949-985 (`ended`); crates/render-cpu/src/strips.rs:285",
+  "source": "Not measured (no build, no Windows). What is certain from the code: one constant, no setting, no sentence for it. The cost of a page at 600 dpi must be measured before a number is chosen.",
+  "failing_test": "confined/tests.rs: a fake exit with the code Windows gives for the limit, or a `Held` record that says the time was reached, gives a sentence that names processor time and the setting. A policy test: the time given grows with the page count or is a setting.",
+  "fix_group": "G1, the shared start on Windows: crates/windows-sandbox/src/windows.rs, crates/windows-sandbox/src/lib.rs, crates/pdf-sandbox/src/windows_start.rs, crates/print-windows/src/abi/confine.rs"
+ },
+ {
+  "id": "3414-C04",
+  "kind": "the person's own choice refused",
+  "severity": "medium",
+  "principle": "ADR 5238 decision 1: the dialog's answer is the job's; ADR 4541: \"the dialog's DEVMODE is the job's ticket\"",
+  "summary": "`Policy` reads the installed queues once and keeps the list. With `--choose` the list is read before the dialog opens, to check the request. The Windows dialog lets a person add or find a network printer. A queue connected there is not in the kept list, so the next call that names it (`queue_defaults`, which commit 4 adds, then `device_papers` or `spool`) ends the job with \"printer ... is not an installed queue out of turn\" and status 3, after the person pressed Print. The stepped job makes a new policy for each step, but its `Choose` step makes the `queue_defaults` call inside the same step, so it fails there too.",
+  "code": "crates/print-windows/src/confined/mod.rs:727-764 (`check_printer`), :813-829 (`choose`); crates/print-windows/src/job/steps.rs:1171-1193 (`chosen_v3_dpi`)",
+  "source": "That the dialog connects a queue is known of Windows and was not tried here. Tried to refute: a named or default printer is not affected, since `choose_printer` already asks for an exact name from the same list, and shared queues the user is connected to are in it (PRINTER_ENUM_CONNECTIONS). Only a queue that appears during the dialog is refused. The chosen name comes from the broker's own dialog and needs no list.",
+  "failing_test": "confined/tests.rs: a print system whose `printers()` answers [\"Office\"] and whose `choose` answers a choice of `\\\\server\\New`. After `choose`, `queue_defaults` and `spool` with that name and the chosen DEVMODE are taken.",
+  "fix_group": "G3, the broker's policy: crates/print-windows/src/confined/mod.rs, crates/print-windows/src/confined/tests.rs, crates/print-windows/src/job/mod.rs, crates/print-windows/src/bin/quorra-print/{main,confined}.rs"
+ },
+ {
+  "id": "3414-C05",
+  "kind": "a taken-over worker may still print",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3; standing finding 3200-P07",
+  "summary": "The policy counts calls and does not hold what the person answered. A worker a document has taken over may: send the job after the dialog was cancelled, without ever opening it, or after the question was answered no; send it to any installed queue (a fax, a cloud printer) where the person named none and asked for the default, since an unpinned policy compares with nothing; put questions of its own wording as often as it likes under `--choose`; and state any number of copies and any `wait_ms` in the ticket it writes.",
+  "code": "crates/print-windows/src/confined/mod.rs:727-746 (no pinned name, no check but the list), :813-841 (`choose`, `ask`), :842-858 (`spool`); crates/print-windows/src/bin/quorra-print/confined.rs:86-92",
+  "source": "Tried to refute: one spool a job, none in a dry run, the DEVMODE's provenance and the refusal of unlisted names are held, and in the stepped job only `Deliver` and `Run` may spool. What is left needs a compromised worker, hence medium.",
+  "failing_test": "confined/tests.rs, `Policy::answer`: (a) `choose` answers Cancelled, then `spool` is OutOfTurn; (b) may_choose and no `choose` made, `spool` is OutOfTurn; (c) `ask` answers false, then `spool` is OutOfTurn; (d) no name pinned and default \"Office\", `spool` to \"Backup\" is OutOfTurn; (e) a second `ask` is OutOfTurn.",
+  "fix_group": "G3, the broker's policy: crates/print-windows/src/confined/mod.rs, crates/print-windows/src/confined/tests.rs, crates/print-windows/src/job/mod.rs, crates/print-windows/src/bin/quorra-print/{main,confined}.rs"
+ },
+ {
+  "id": "3414-C06",
+  "kind": "a recorded decision undone, and a clause said to state what it does not",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §12.2, Table 147: \"The array shall contain an even number of integers to be interpreted in pairs, with each pair specifying the first and last pages in a sub-range of pages to be printed. The first page of the PDF file shall be denoted by 1. Default value: implementation dependent\"; ADR 9441: \"a pair whose last page comes before its first is left out\"",
+  "summary": "One pair written backwards now makes `pdf-model` drop the whole entry. `[1 3 6 5]` printed pages 1 to 3 before, and every page now, in every host. ADR 9441 decided that such a pair alone is left out, and `viewer_host::PrintDefaults` still does so, with a test that can no longer be reached from a file. The commit says \"per ISO 32000-2 Table 147\"; the entry does not say what a backwards pair means. Printing every page where no page is named is a choice too: \"implementation dependent\" is about an absent entry.",
+  "code": "crates/pdf-model/src/viewer_preferences.rs:485-498 and its test at :628-639; crates/viewer-host/src/printing.rs:313-319, :838-843; crates/print-windows/src/job/steps.rs:238-264",
+  "source": "Tried to refute: an odd count and a number below 1 drop the entry already, each on a sentence of the clause. No sentence orders the two numbers of a pair. A pair past the end is ended at the last page (`selected_pages`), which is ADR 9441's reading.",
+  "failing_test": "viewer_preferences.rs: `[1 3 6 5]` gives [(1, 3)]; `[5 2]` gives none. steps.rs: a ten-page document stating `[1 3 6 5]` prints three pages.",
+  "fix_group": "G4, Table 147's ranges: crates/pdf-model/src/viewer_preferences.rs, crates/print-windows/src/job/steps.rs"
+ },
+ {
+  "id": "3414-C07",
+  "kind": "a job that was sent is reported as unread",
+  "severity": "medium",
+  "principle": "standing finding 3200-P16; RFC 0017 section 4.2's statuses",
+  "summary": "3200-P16 is not mended. The policy now knows that a job was handed to the queue (`spooled`) but keeps it private. If the worker ends, breaks a rule or is killed by the new time limit after its spool was answered, `main.rs` still prints \"the document was not read\" with status 3, and a script prints again. The new limit and the new refusals add ways to get there.",
+  "code": "crates/print-windows/src/confined/mod.rs:692 and :842-858; crates/print-windows/src/bin/quorra-print/main.rs:176-196; crates/print-windows/src/job/mod.rs:492-501",
+  "source": "Tried to refute: `serve_with` returns the bare error and `confined::run` maps it to a string; nothing reads `policy` afterwards. `spooled` is also set before the system answered, so a refused spool must not count.",
+  "failing_test": "confined/tests.rs over real pipes: a worker that spools, is answered, and closes its output. The broker's error says the job is in the queue, with its number, and the status is not 3.",
+  "fix_group": "G3, the broker's policy: crates/print-windows/src/confined/mod.rs, crates/print-windows/src/confined/tests.rs, crates/print-windows/src/job/mod.rs, crates/print-windows/src/bin/quorra-print/{main,confined}.rs"
+ },
+ {
+  "id": "3414-C08",
+  "kind": "a driver's DEVMODE refused where it could be mended",
+  "severity": "low",
+  "principle": "ADR 9672 (length only); CLAUDE.md principle 5, a choice said as one",
+  "summary": "`devmode::whole` now refuses a DEVMODE whose `dmDeviceName` or `dmFormName` fills all 32 characters without an end, and one whose `dmSize` is under 220. It is asked of the dialog's own answer as well, so a driver that fills the name of a long queue (`\\\\server.domain\\...` is often over 31 characters) or that answers an older structure makes every `--choose` print fail, `--unconfined` included.",
+  "code": "crates/print-windows/src/devmode.rs:264-299; crates/print-windows/src/abi/dialog.rs:337; crates/print-windows/src/abi/mod.rs:281",
+  "source": "Not shown on a real driver; whether one does this needs a Windows machine. The check is right for bytes a worker sent. In the broker's own answer the name can be ended in place before the bytes are remembered, and the comparison in `check_devmode` still holds.",
+  "failing_test": "devmode.rs: a function that ends both names in place turns a full `dmDeviceName` into a DEVMODE `whole` takes, with every other byte the same.",
+  "fix_group": "G5, the Windows calls: crates/print-windows/src/devmode.rs, crates/print-windows/src/abi/{mod,dialog}.rs"
+ },
+ {
+  "id": "3414-C09",
+  "kind": "a setting changed late kills the confined job alone",
+  "severity": "low",
+  "principle": "ADR 5254 decision 2: the setters behave as an in-process job's",
+  "summary": "A C host that calls `quorra_print_job_set_printer` after `prepare` and then delivers gets its job in-process, on the queue that was prepared. In the worker the new name is the pinned one, the worker names the prepared one, and the job ends with \"instead of the configured\" and loses its worker.",
+  "code": "crates/print-windows/src/job/mod.rs:453-477; crates/print-windows/src/job/steps.rs:1889-1917 (`ready.printer`)",
+  "source": "Tried to refute: `set_printer` has no stage check, and each step sends the settings of the moment.",
+  "failing_test": "the_job_in_a_worker.rs with a fake print system: prepare on \"Office\", set the printer to \"Backup\", deliver. The job here and the job in the worker answer alike.",
+  "fix_group": "G3, the broker's policy: crates/print-windows/src/confined/mod.rs, crates/print-windows/src/confined/tests.rs, crates/print-windows/src/job/mod.rs, crates/print-windows/src/bin/quorra-print/{main,confined}.rs"
+ },
+ {
+  "id": "3414-C10",
+  "kind": "a panic where the system refuses a thread",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1: every error typed; the standard library's `Scope::spawn` panics where the thread cannot be made",
+  "summary": "`spool` and `print_capabilities` start their thread with `scope.spawn`, which panics if Windows gives none. `viewer_ffi.dll` calls both in the host's process. `Builder::spawn_scoped` answers an error that fits the type already there.",
+  "code": "crates/print-windows/src/abi/mod.rs:368-407",
+  "source": "The borrows, the join and the apartment are sound; each unsafe block states its reason and the counts `unsafe_position.rs` holds do not change.",
+  "failing_test": "unsafe_position.rs, as text: `abi/mod.rs` holds no `.spawn(||` outside a `Builder`.",
+  "fix_group": "G5, the Windows calls: crates/print-windows/src/devmode.rs, crates/print-windows/src/abi/{mod,dialog}.rs"
+ },
+ {
+  "id": "3414-C11",
+  "kind": "tests that pass without what they are named for, and records left false",
+  "severity": "low",
+  "principle": "CLAUDE.md principles 1 and 4; `Where knowledge lives`",
+  "summary": "The strip that overflows was refused before too: `saturating_add` gives u32::MAX, which is past the sheet, so that half of the test and that sentence of the commit show nothing. `a_confined_job_handles_a_filename_shaped_like_a_flag` gives an absolute path, which never equalled `--confined`; it holds the `--` and not the forwarding. Every test of the policy calls `Policy::answer` itself: none holds the table of permissions per step or that `serve_with` asks the policy. Nothing holds that an open draws no frame. `Confined::start` still says the worker \"has this process's environment and directory\", `ANY_PACKAGE` still speaks of the directory, `DECODER_PROGRAM` is left without a use in its own crate's check, and todo 35 describes neither the policy nor the limit.",
+  "code": "crates/print-job/tests/gdi_bands.rs:350-369; crates/print-windows/tests/confined_worker.rs:432-461; crates/print-windows/src/confined/tests.rs:408-517; crates/print-windows/src/confined/mod.rs:311-313, :544-545; doc/todo/35-confinement-off-linux.md:68-92",
+  "source": "Read, not run.",
+  "failing_test": "confined_worker.rs with the working directory at the scratch folder and the document named `--confined`: it prints after `--`. A step test: `Prepare` with a worker that asks to spool is refused. An existing gdi strip test needs no change; drop the claim.",
+  "fix_group": "G6, tests and records: crates/print-job/tests/gdi_bands.rs, crates/print-windows/tests/confined_worker.rs, doc/todo/35-confinement-off-linux.md, new ADRs"
+ },
+ {
+  "id": "3414-C12",
+  "kind": "a report no longer written",
+  "severity": "low",
+  "principle": "ADR 4711 decision 2: \"a setting the job refused, gives the same keys with the facts only a run knows `null` or empty\"",
+  "summary": "`--route=gdi` without `--raster` is now refused while the command line is read. With `--report=json` it gave one JSON object on standard output and status 2; it now gives a sentence on standard error, the same status and no object. The job refuses the pair itself (`not_contradictory`), so the earlier check adds nothing but this loss.",
+  "code": "crates/print-windows/src/bin/quorra-print/options.rs:468-470; crates/print-windows/src/job/steps.rs:220-236",
+  "source": "Tried to refute: other contradictions refused in `consistent` give no object either, so the program is not of one mind; the ADR's sentence is about what the job refuses. Status 2 stands.",
+  "failing_test": "quorra_print.rs: `--report=json --route=gdi --dry-run OUT FILE` prints one object whose `status` is 2 and whose `stopped` names --raster.",
+  "fix_group": "G2, the grant: crates/print-windows/src/bin/quorra-print/install.rs, crates/print-windows/src/bin/quorra-print/options.rs (the usage), crates/print-windows/src/confined/stepped.rs, .github/workflows/ci.yml"
+ }
+]
