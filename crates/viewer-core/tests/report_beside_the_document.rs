@@ -134,6 +134,7 @@ fn an_answer_is_judged_by_what_was_true_when_it_was_asked() -> Result<(), Box<dy
 }
 
 /// What a file of one revision holds behind its stream, and the revision that may follow it.
+#[cfg(target_os = "linux")]
 struct Sized {
     /// The objects before the stream, with what the catalog and the form say.
     head: String,
@@ -143,6 +144,7 @@ struct Sized {
     replaced: bool,
 }
 
+#[cfg(target_os = "linux")]
 impl Sized {
     /// Writes the file: a page, an object 4 of nothing but `hole` zeros, and the table.
     fn write(&self, path: &std::path::Path) -> Result<(), Box<dyn Error>> {
@@ -179,6 +181,7 @@ impl Sized {
 }
 
 /// Writes the section that states `placed`, with no `/Prev`, and the end of the revision.
+#[cfg(target_os = "linux")]
 fn table(file: &mut std::fs::File, placed: &[(usize, u64)]) -> Result<(), Box<dyn Error>> {
     use std::io::{Seek as _, Write as _};
     let at = file.stream_position()?;
