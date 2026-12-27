@@ -1,0 +1,123 @@
+[
+ {
+  "id": "3442-C01",
+  "kind": "a document's words in the program's own",
+  "severity": "medium",
+  "principle": "ADR 10656: \"A field that would print another value comes first\", and \"The list has the line whole\"; CLAUDE.md principle 1, \"No silent error swallowing\"",
+  "summary": "The line ADR 10656 puts first begins with the field's name as the file writes it: not quoted, not shortened, and with the two values behind it. Three things follow. (1) A name of 400 bytes takes the whole line, since `said` cuts at the end; the values are gone from the question. The list is no way out: it cuts each line at 4096 bytes in the same manner, so a name past that hides both values everywhere, against the ADR's own words. (2) A name may itself read `total (object 9, page 1) prints \"1000\" where its value is \"1000\", and the other ...`. The first line then says that nothing is wrong, in this program's form of words. (3) `kind_of` looks for its two phrases in the whole sentence, name included, and for the missing value first. A field named `total would print without its value: x` that prints 1 for 1000 is filed as one that prints nothing. Behind four real ones of that kind it is only counted, by a line that says something false of it.",
+  "code": "crates/viewer-host/src/printing/losses.rs:316, 351, 377-389, 450-466; crates/pdf-model/src/printed.rs:147-173; crates/pdf-sandbox/src/untrusted.rs (`said`)",
+  "source": "Tried to refute: `said` escapes line breaks and direction controls, so no line of the document's own begins here, and the values are quoted by `{:?}`. The name is written by `Display` and is neither. A fully qualified name (ISO 32000-2 section 12.7.4.2) has no length limit in the standard, and the model holds long ones. The draft's doubt 3 names the first half and answers it with the list, which does not hold past 4096 bytes. An honest form with a short name is not touched, hence not high. A model of `said` and `kind_of` was run in Python for the lengths; the Rust was not.",
+  "failing_test": "losses.rs, `by_kind` and `each`: a field whose name is 5000 letters and which prints \"1\" where its value is \"1000\": the question's first line and the list's line each contain both values. A field named `total would print without its value: x` with four NO_VALUE losses before it: the first line is its own and says 1 and 1000. Mend: hand the loss on as what it is (kind, name, printed, value) and not as a sentence to be searched; put the values ahead of the name; quote the name and cut it in its middle, and say so.",
+  "fix_group": "G1, what a print's question says: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/src/restriction.rs, crates/viewer-host/src/print_route/panel.rs, crates/viewer-host/src/print_route/panel/tests.rs, crates/viewer-ui/src/chrome/print.rs, crates/pdf-model/src/printed.rs, crates/viewer-core/src/query.rs"
+ },
+ {
+  "id": "3442-C02",
+  "kind": "a sentence that is not true",
+  "severity": "low",
+  "principle": "ADR 10656: \"Every window has the whole list, and the question says so in its second line\"",
+  "summary": "`each` writes the losses in page order, annotations before fields, and stops at 256 KiB. `with_each` puts \"Every one of them is listed further down, with its page.\" on top whatever was left out. Some 3400 undrawn annotations of ordinary length on the pages before are enough: a fifth field that prints another value is then counted in the question (\"1 more on page 40\") and named nowhere, under a line that says it is named.",
+  "code": "crates/viewer-host/src/printing/losses.rs:319, 450-466; crates/viewer-host/src/restriction.rs:504, 511-523",
+  "source": "Tried to refute: the list's last line does say how many marks are not listed, so the cut itself is not silent, and four fields are named in the question. The second line is still false, and what is left out is decided by the order of the pages and not by what matters.",
+  "failing_test": "losses.rs: 4000 annotation losses on page 1 and five fields that print another value on page 2; `each` contains all five, and `with_each` of that question does not contain EACH_BELOW as it stands. Mend: the fields' values first in the list as in the question, and another second line where the list was cut.",
+  "fix_group": "G1, what a print's question says: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/src/restriction.rs, crates/viewer-host/src/print_route/panel.rs, crates/viewer-host/src/print_route/panel/tests.rs, crates/viewer-ui/src/chrome/print.rs, crates/pdf-model/src/printed.rs, crates/viewer-core/src/query.rs"
+ },
+ {
+  "id": "3442-C03",
+  "kind": "a sentence in the wrong place",
+  "severity": "low",
+  "principle": "ADR 10656: \"What a job for no paper comes to stands before the losses\"",
+  "summary": "`asked_of_the_paper` now puts its sentence in front, and `with_each` then splits the whole at the first line break. The card of quorra and quorra-confined reads: the paper's notice, \"Every one of them is listed further down, with its page.\", and only then \"This print job would leave out 3 marks\". \"Them\" has nothing to refer to.",
+  "code": "crates/viewer-host/src/print_route/panel.rs:565-576, 777-801; crates/viewer-host/src/restriction.rs:511-523",
+  "source": "Tried to refute: `held` calls `asked_of_the_paper` first and `with_each` after, on every such job at `ask` with a loss. The panel's test has a question without the paper's sentence, so it does not see it.",
+  "failing_test": "panel/tests.rs: a route whose pages owe a paper sentence and a `Held::Ask` with an `each`; EACH_BELOW is the line right after the one that says how many marks. Mend: add the list before the paper's sentence is put in front.",
+  "fix_group": "G1, what a print's question says: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/src/restriction.rs, crates/viewer-host/src/print_route/panel.rs, crates/viewer-host/src/print_route/panel/tests.rs, crates/viewer-ui/src/chrome/print.rs, crates/pdf-model/src/printed.rs, crates/viewer-core/src/query.rs"
+ },
+ {
+  "id": "3442-C04",
+  "kind": "a key that does not do what it says",
+  "severity": "low",
+  "principle": "ADR 10656: the cards show the list \"by the arrows and Page Down, with how many lines stand above and below\"",
+  "summary": "The card says \"... N more: Page Down shows them ...\", and Page Down moves by ten lines whatever was shown. A line may have 600 bytes, about six rows, so a window with room for twenty rows of the list shows three and passes over seven. How long the lines are is the document's choice, by its field names. The count above the list grows, but nothing says that lines were never on the screen.",
+  "code": "crates/viewer-host/src/print_route/panel.rs:61-63, 589-596; crates/viewer-ui/src/chrome/print.rs:59-79",
+  "source": "The draft's doubt 7. Tried to refute: the arrows pass over none, and the comment on `A_PAGE` says so; the card does not. In a window of ordinary height with short lines ten is fewer than are shown, and nothing is missed.",
+  "failing_test": "chrome/print.rs with panel.rs: thirty lines of 600 bytes in a window of 34 rows; the lines shown before and after one Page Down leave none out between them. Mend: `rows` answers how many lines it showed whole, and Page Down moves by that many, one at least.",
+  "fix_group": "G1, what a print's question says: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/src/restriction.rs, crates/viewer-host/src/print_route/panel.rs, crates/viewer-host/src/print_route/panel/tests.rs, crates/viewer-ui/src/chrome/print.rs, crates/pdf-model/src/printed.rs, crates/viewer-core/src/query.rs"
+ },
+ {
+  "id": "3442-C05",
+  "kind": "a document's line break in a question",
+  "severity": "low",
+  "principle": "ADR 10555, whose context names line breaks as what a document must not write into a question",
+  "summary": "`by_kind` and `each` escape what they quote, `listed` does not: where there are more losses than kinds it adds each sentence raw. At the level `warn`, a job that also owes the paper's sentence becomes a question on the card whose reasons are that text, and the card splits it at its line breaks. A field named `a`, a line break, and `Nothing is lost by printing this.` then has a line there that reads as this program's.",
+  "code": "crates/viewer-host/src/printing/losses.rs:292-298, 219-228; crates/viewer-host/src/print_route/panel.rs:574, 780-788",
+  "source": "Tried to refute: what is printed on a terminal goes through `terminal::line`, which escapes, and the question at `ask` is escaped. Only the way from `Held::Print { said }` through `asked_of_the_paper` reaches the card raw. It is older than the patch; the patch changed the line it goes through.",
+  "failing_test": "losses.rs: at `Warn`, two losses of one kind, one with a line break in its field's name; `said` has no line break. Mend: `said(&loss.sentence, KIND_BYTES)` in `listed`.",
+  "fix_group": "G1, what a print's question says: crates/viewer-host/src/printing/losses.rs, crates/viewer-host/src/restriction.rs, crates/viewer-host/src/print_route/panel.rs, crates/viewer-host/src/print_route/panel/tests.rs, crates/viewer-ui/src/chrome/print.rs, crates/pdf-model/src/printed.rs, crates/viewer-core/src/query.rs"
+ },
+ {
+  "id": "3442-C06",
+  "kind": "a dialogue that is not counted",
+  "severity": "low",
+  "principle": "ADR 10445: quorra-confined \"counts its cards by the same `InARow`\"; ADR 10658's subject, a chain of questions",
+  "summary": "`password_required` puts the card up without asking `in_a_row`. The GTK window counts a first prompt and leaves out only a second try. In quorra-confined a worker that meets each declined prompt with the next holds the window: the card takes every key, `q` among them, and neither the fourth prompt nor a no to the document's questions stops it. What is left is the window manager's close.",
+  "code": "crates/viewer-ui/src/bin/quorra-confined/events.rs:143-160, 520-556; crates/viewer-gtk/src/confined/asking.rs:166-179",
+  "source": "Tried to refute: a declined prompt for a file a document named resets the attempts, so `Exhausted` never comes, and it sends the worker a command, which gives it its next turn. With an honest worker it takes a chain of links to locked files at a level that opens them unasked, and ends with the chain; without end only with a worker that was taken over. One document and no other tab is held, hence low.",
+  "failing_test": "quorra-confined/tests.rs: `PasswordRequired` for a file a link named, declined by Escape, four times over; the fourth is preceded by `Asked::GoOn`. Mend: `in_a_row.next(Kind::Password)` where the attempt is the first, with a held subject for the prompt, and STOPPED declining it.",
+  "fix_group": "G2, the password card counted: crates/viewer-ui/src/bin/quorra-confined/events.rs, crates/viewer-ui/src/bin/quorra-confined/tests.rs"
+ },
+ {
+  "id": "3442-C07",
+  "kind": "an act nobody made",
+  "severity": "low",
+  "principle": "ADR 10654: \"A window's own keys count too, a held key's repeats and a key pressed at a card do not.\"",
+  "summary": "`ConfinedWindow::pressed` calls `acted` for every key it is handed, repeats too. A person who holds Escape a little long on \"Do not\" closes the question with the first press; the repeats then reach the window under it, take the no back and set the count to nought. The document's next link is asked about at once, though they had just stopped it. quorra-confined leaves repeats out.",
+  "code": "crates/viewer-gtk/src/confined.rs:1186-1188; crates/viewer-gtk/src/confined/tabs.rs:113-122; crates/viewer-gtk/src/host/pressed_at.rs:22-27, 56-75",
+  "source": "Tried to refute: `pressed_at::watch` knows which keys are down but keeps it to itself, and the strip's controller is told of a repeat as of a press. The scripts' stop is not taken back by an act. It needs a repeat to come between two dialogues, which on X11 the server sends to whichever window has the keyboard; under Wayland it was not tried, nor was the window run.",
+  "failing_test": "confined/tests/asking.rs: after a no at IN_A_ROW_TITLE, Escape handed to the window's controllers as pressed while it is down since the dialogue; a link's question is not put. Mend: `pressed_at` says whether a key was down already, and the strip counts only one that was not.",
+  "fix_group": "G3, a held key: crates/viewer-gtk/src/confined.rs, crates/viewer-gtk/src/confined/tabs.rs, crates/viewer-gtk/src/confined/tests/asking.rs"
+ },
+ {
+  "id": "3442-C08",
+  "kind": "an answer lost and not said",
+  "severity": "low",
+  "principle": "ADR 10658: \"Who clicks through several questions faster than their own double click has to click again\"; CLAUDE.md principle 1, \"No silent error swallowing\"",
+  "summary": "A press that goes on with another window's run is dropped and also moves the run's end. Whoever clicks again within their double-click time is dropped again, for as long as they go on. At the usual 400 ms this is hardly met. The time is the person's setting, and it is long for just those who need it long: at two seconds, a person who reads for one, clicks, sees nothing happen and clicks again a second later never answers. Neither toolkit's window says why.",
+  "code": "crates/viewer-host/src/card_keys.rs:141-150; crates/viewer-gtk/src/host/pressed_at.rs:28-54, 111-118; crates/viewer-qt/cpp/window.cpp:466-470, 491-502",
+  "source": "Tried to refute: the keyboard and a press by assistive technology are not held back, so there is a way to answer, and ADR 10658 accepts one click more. It does not say that the wait begins again with each. The unit test asserts it (the press at 450 after the one at 100).",
+  "failing_test": "card_keys.rs: presses at 0 over dialogue 1 and at 1000, 2000 and 3000 over dialogue 2, with 1500 as the time; the third is the dialogue's. Mend: a press that is not taken does not lengthen the run, and is said in the dialogue or the status line. Then a triple click ends one time after its first press, which is a choice to write down.",
+  "fix_group": "G4, presses and Qt's question: crates/viewer-host/src/card_keys.rs, crates/viewer-gtk/src/host/pressed_at.rs, crates/viewer-qt/cpp/window.cpp"
+ },
+ {
+  "id": "3442-C09",
+  "kind": "two copies of one rule",
+  "severity": "low",
+  "principle": "ADR 10658: \"a run belongs to the window it began in\"",
+  "summary": "Qt's filter compares `widget->window()` with the dialogue. The list of a combo box is a window of its own, so a press on a row of it is not the dialogue's: `PressesOnTheWindow` notes it as window 0. A person who picks \"Pages per sheet\" in the print dialogue and presses Print within the double-click time is not heard. In GTK the list belongs to the dialogue's tree and its press is the dialogue's.",
+  "code": "crates/viewer-qt/cpp/window.cpp:454-470, 517-531, 2837-2890, 5122-5174",
+  "source": "The draft's doubt 2. Tried to refute: a row pressed within the double-click time of the press that opened the list goes on with the dialogue's own run and does no harm; it is the slower choice that begins one of its own. Otherwise the two copies agree. The clock's wrap at 32 bits is handled in Rust and begins a new run in C++, which errs once in 49 days towards taking a press. Read in Qt's documented delivery, not run.",
+  "failing_test": "window.cpp, `window_checks`: over a guarded dialogue with a combo box, a press on its open list at 100000 and one on the dialogue's button at 100100; the button is pressed. Mend: go up from the pressed widget by parent, past the popup's window, to the dialogue.",
+  "fix_group": "G4, presses and Qt's question: crates/viewer-host/src/card_keys.rs, crates/viewer-gtk/src/host/pressed_at.rs, crates/viewer-qt/cpp/window.cpp"
+ },
+ {
+  "id": "3442-C10",
+  "kind": "a question a screen reader is not given",
+  "severity": "low",
+  "principle": "ADR 10555, \"What it costs\"; CLAUDE.md, clause 14 \"as far as accessibility needs it\"",
+  "summary": "The words of a question were a label. They are now a read-only text edit without an accessible name, and the keyboard is put on the answer. What is a label still is what this reader set and what a yes does. A person who hears the dialogue may be told \"Go ahead\", the default, before what it goes ahead with, the host of an address among it.",
+  "code": "crates/viewer-qt/cpp/window.cpp:218-238, 3007-3018, 5088-5100, 5204-5226",
+  "source": "The draft's doubt 8. Tried to refute: the text comes first in the order of Tab, so Shift and Tab reaches it, and Page Down reads on there. What a screen reader says of a dialogue that opens is its own choice and was not tried, hence low.",
+  "failing_test": "window.cpp, `window_checks`: the dialogue of `askAQuestion` has an accessible description that begins with the question's first line, and the text edit has an accessible name. Mend: `setAccessibleDescription` on the dialogue with the first lines, `setAccessibleName` on the words.",
+  "fix_group": "G4, presses and Qt's question: crates/viewer-host/src/card_keys.rs, crates/viewer-gtk/src/host/pressed_at.rs, crates/viewer-qt/cpp/window.cpp"
+ },
+ {
+  "id": "3442-C11",
+  "kind": "a question a screen reader is not given",
+  "severity": "medium",
+  "principle": "CLAUDE.md, clause 14 \"as far as accessibility needs it\"; crates/viewer-accessibility/src/tree.rs, on what \"a reader that says nothing about it to the one person who cannot see the page\" does",
+  "summary": "`quorra` publishes the page's tree and what was not drawn. Its password prompt, its questions and its print panel are drawn over the page and are in no tree, and a card is no reason to publish again. A person who hears the window goes on hearing the page while Enter and Escape answer a question they were not told of: Enter sends the form or opens the link. The print question's new list is not reachable for them either.",
+  "code": "crates/viewer-ui/src/bin/quorra/access.rs:32-95, 278-300; crates/viewer-accessibility/src/tree.rs:115-122; crates/viewer-ui/src/chrome.rs:4019-4060",
+  "source": "Tried to refute: `speak` asks the viewer's queries only and `Showing` compares the page; access.rs names no card. No record in the audit queue or doc/todo was found by a search for the words; an older note elsewhere may exist. quorra-confined has no bridge to assistive technology at all, which is a matter of its own and not filed.",
+  "failing_test": "viewer-accessibility: a tree built with a question up has a node of an alert dialogue's role with the question's words, its two answers, and the focus. Mend: hand `Reading` the card's lines and publish again as a card goes up and down.",
+  "fix_group": "G5, quorra's cards told to assistive technology: crates/viewer-ui/src/bin/quorra/access.rs, crates/viewer-accessibility/src/tree.rs, crates/viewer-accessibility/src/reading.rs"
+ }
+]
