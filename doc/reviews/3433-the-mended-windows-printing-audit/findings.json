@@ -1,0 +1,101 @@
+[
+ {
+  "id": "3433-C01",
+  "kind": "the worker's word taken over the queue's",
+  "severity": "medium",
+  "principle": "policy.rs, module head: \"Nothing a worker says about its job's state is believed here\"; ADR 10613 decision 1",
+  "summary": "The broker remembers what the queue took, and asks that memory only where the worker died. Where the worker answers, its answer is the result, whatever the memory holds. A worker a document has taken over can send the job and then report status 3, \"the document was not read\": the paper comes out, the person is told it did not, and prints again. It can also report status 0 and \"spooled\" having sent nothing. In the C interface the same holds for the stage, the status, the stop and `spooled` of the state it sends after a step.",
+  "code": "crates/print-windows/src/bin/quorra-print/confined.rs:90-104; crates/print-windows/src/confined/mod.rs:736-762 (`serve_with`, the `done` arm); crates/print-windows/src/job/carried.rs:210-217 (`take_state`)",
+  "source": "Tried to refute: a second send is refused by `sent`, so nothing prints twice inside one job, and an honest worker's report always agrees with the queue (`steps::deliver` stops only on an error or on `Spooled::stop`). It takes a worker already taken over; ADR 10611's list of what is not held names the losses and not whether the job was sent, which the broker does know. Hence medium.",
+  "failing_test": "confined/tests.rs, beside `a_job_the_queue_took_is_known_whatever_becomes_of_the_worker`: the script sends the spool and then `done` with status 3. Expected: the caller is told the job is in the queue. Second case: `done` with status 0 for a job to a queue and no spool; expected: not reported as printed. The same two through `take_state` for `Deliver` and `Run`.",
+  "fix_group": "G1, what the broker makes of the worker's last word: crates/print-windows/src/confined/policy.rs, confined/mod.rs, confined/tests.rs, bin/quorra-print/confined.rs, job/mod.rs, job/carried.rs, tests/the_job_in_a_worker.rs, doc/adr/10611, doc/adr/10613"
+ },
+ {
+  "id": "3433-C02",
+  "kind": "a refusal lost with the worker",
+  "severity": "low",
+  "principle": "ADR 10613 decision 2 (say what is not known, and that printing again may print twice)",
+  "summary": "The policy keeps the queue's answer only where it took the job. If the worker dies while the broker is inside the spool call and that call fails, the print system's own sentence is dropped. The person reads \"the document was not read: the worker ended\", status 3. The dropped sentence may be the one that matters: \"the job may still be in the queue\", which `cancelled` says where a half-sent job could not be taken back.",
+  "code": "crates/print-windows/src/confined/policy.rs:505-514 (`send`); crates/print-windows/src/abi/mod.rs (`cancelled`); bin/quorra-print/confined.rs:104",
+  "source": "Tried to refute: `sent` is set before the call, so the broker knows an attempt was made, but nothing reads it afterwards. Both a death and a failed spool are needed at once; hence low.",
+  "failing_test": "the_job_in_a_worker.rs: a `Queues` whose `spool` ends the worker and answers `Error::Call` with \"the job may still be in the queue\". Expected: status 7 and that sentence in the report. Today: status 3 and no word of the queue.",
+  "fix_group": "G1, what the broker makes of the worker's last word: crates/print-windows/src/confined/policy.rs, confined/mod.rs, confined/tests.rs, bin/quorra-print/confined.rs, job/mod.rs, job/carried.rs, tests/the_job_in_a_worker.rs, doc/adr/10611, doc/adr/10613"
+ },
+ {
+  "id": "3433-C03",
+  "kind": "a question put twice",
+  "severity": "low",
+  "principle": "policy.rs rule 3: \"One question\"; ADR 10611 decision 4",
+  "summary": "A yes the host gives is not remembered as the job's question. After `Prepare`, `Answer(true)`, a `Run` permits `ask` again, and the broker puts the worker's own words in the system's task dialog after the person has already answered.",
+  "code": "crates/print-windows/src/confined/policy.rs:204-207 (`Turn::Answer` sets only `answered_no`), :230-238, :452-465",
+  "source": "Tried to refute: an honest worker is at `Ready` after the yes and does not ask. The table test has rows for `[Prepare] then Run` and `[Prepare, Answer(false)] then Deliver`, and none for a yes and then `Run`. `Deliver` permits no question, so only `Run` reaches it.",
+  "failing_test": "confined/tests.rs: begin `Prepare`, `Answer(true)`, `Run` with a person there; `asking()` is refused, `sending(\"Office\", markup)` is permitted.",
+  "fix_group": "G1, what the broker makes of the worker's last word: crates/print-windows/src/confined/policy.rs, confined/mod.rs, confined/tests.rs, bin/quorra-print/confined.rs, job/mod.rs, job/carried.rs, tests/the_job_in_a_worker.rs, doc/adr/10611, doc/adr/10613"
+ },
+ {
+  "id": "3433-C04",
+  "kind": "a cost not written down",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1 (a cost written down); principle 3, a document's restrictions; ADR 10611 *What it costs*",
+  "summary": "The ADR says the broker does not hold the words of the question. It does not say that the question may never be put: a worker taken over prints without one where the reader's level is `ask`, and prints where it is `on`. The broker cannot know of the restriction without reading the document, so this is a cost and not a defect, except in one case: in a stepped job the worker's own last state said that a question waits, and `Deliver` and `Run` still let it send before a yes. The broker also knows the job's name and lets the worker state another, which is what the queue shows.",
+  "code": "doc/adr/10611 *What it costs*; crates/print-windows/src/confined/policy.rs:225-238, :468-516; confined/mod.rs:960, :987 (the name from the frame), :815 (the name it was given)",
+  "source": "Tried to refute: the levels reach the worker from the host's own settings, so the policy is still asked at one place a host supplies, and an honest worker obeys it. Only the record of the cost and the two things the broker does know are missing.",
+  "failing_test": "confined/tests.rs: after a state that says a question waits, `sending` under `Deliver` and under `Run` is refused until `Answer(true)` or an `ask` answered yes; a spool whose name is not the start's is refused.",
+  "fix_group": "G1, what the broker makes of the worker's last word: crates/print-windows/src/confined/policy.rs, confined/mod.rs, confined/tests.rs, bin/quorra-print/confined.rs, job/mod.rs, job/carried.rs, tests/the_job_in_a_worker.rs, doc/adr/10611, doc/adr/10613"
+ },
+ {
+  "id": "3433-C05",
+  "kind": "a mend no test holds",
+  "severity": "low",
+  "principle": "CLAUDE.md principle 1; review 3414, C03",
+  "summary": "The budget grows only because `steps::drawn` says when it begins a page. Take that call out and every test stays green, on Linux and on Windows, while a 600 dpi print of some hundred pages is ended at 600 s again. The probe that was to show the rest says \"The same worker under a grown budget is every other probe\", which is not so: every other probe has the starting budget and never asks for a page, so no run shows that a raised limit is obeyed. CI's confined print does show that Windows accepts the call.",
+  "code": "crates/print-windows/src/job/steps.rs:469-476; crates/print-windows/examples/confinement_probe.rs:38-40, :175-183; crates/print-windows/src/confined/time.rs (its tests are of the sum alone)",
+  "source": "Tried to refute: no print system in any test overrides `page_begun`, whose default does nothing. Removing the broker's arm does fail tests; removing the caller does not.",
+  "failing_test": "tests/the_job_as_a_library.rs: a print system that records `page_begun`; three pages of 200 by 300 points at 72 dpi record three calls of 0.06. In the probe: a worker given 1 s, raised by `page_begun` before it loops for 3 s of its own user time, reports. Needs a way to start a small budget that grows.",
+  "fix_group": "G2, the budget's proof: crates/print-windows/examples/confinement_probe.rs, examples/confinement_worker.rs, tests/the_job_as_a_library.rs"
+ },
+ {
+  "id": "3433-C06",
+  "kind": "a mend no test holds",
+  "severity": "low",
+  "principle": "review 3414, C08; CLAUDE.md principle 1",
+  "summary": "`end_names` is tested by itself. Its one call, in `read_answer`, is not: without it every test passes and a printer with a full name is refused under `--choose` again. The doubt list gives it to a person at a Windows machine.",
+  "code": "crates/print-windows/src/abi/dialog.rs:306-343; crates/print-windows/src/devmode.rs:262-275",
+  "source": "Tried to refute: `read_answer` compiles on Windows only and needs a dialog. The part from the block's bytes to one whole `DEVMODE` calls nothing of Windows' and can stand in `devmode.rs`.",
+  "failing_test": "devmode.rs: one function from the block the dialog returned to the bytes kept (names ended, cut at `dmSize` + `dmDriverExtra`, held to `whole`); a 512-byte block with a full `dmDeviceName` gives 300 whole bytes. `read_answer` calls that function and nothing else.",
+  "fix_group": "G3, the dialog's DEVMODE: crates/print-windows/src/abi/dialog.rs, src/devmode.rs"
+ },
+ {
+  "id": "3433-C07",
+  "kind": "one refusal ends the install",
+  "severity": "low",
+  "principle": "ADR 10612 decision 1; install.rs, module head: \"a folder under Program Files grants that already\"",
+  "summary": "`--install` grants the workers in the list's order and stops at the first that fails. The print's own worker is sixth of eight, so a viewer's worker whose list cannot be changed keeps printing from being granted, and the lines for those already granted are not said. It also asks `icacls` for a grant that is there: under Program Files, without an administrator, it fails with status 7 where every worker may already run.",
+  "code": "crates/print-windows/src/bin/quorra-print/install.rs:59-85 (`granted`), :88-125 (`grant`)",
+  "source": "Tried to refute: in a folder a person unpacked they own every file and all succeed. The needless failure where the grant exists is older than this change; that another file's failure stops the print's is new, since only one file was granted before.",
+  "failing_test": "install.rs: the loop taken as a function of a check and a grant. With the first worker refused, the print's worker is still granted, both lines are said and the status is 7; with every check answering yes, no grant is made and the status is 0.",
+  "fix_group": "G4, the grant: crates/print-windows/src/bin/quorra-print/install.rs, .github/workflows/ci.yml, tools/conformance/tests/workflow_platforms.rs"
+ },
+ {
+  "id": "3433-C08",
+  "kind": "an archive with a worker and no install",
+  "severity": "low",
+  "principle": "ADR 10612 decision 1 (\"each worker we ship\"); CLAUDE.md principle 3",
+  "summary": "The project ships two archives for Windows. The one with the WinUI window holds `pdf-sandbox-worker.exe` and no `quorra-print.exe`, and its README names the grant and no way to make it. The decoder there runs without its AppContainer unless the person finds `icacls`. The new test reads the first archive alone, and `quorra-print.exe` copied in would refuse, since it asks for the print's worker.",
+  "code": ".github/workflows/ci.yml:1776-1799 (`snapshot-window`); crates/print-windows/src/bin/quorra-print/install.rs:49-57 (`to_grant`); tools/conformance/tests/workflow_platforms.rs",
+  "source": "Tried to refute: the README is true as written, and the archive was so before this change. The other layers hold there; hence low. Filed because the brief asks what the list misses.",
+  "failing_test": "workflow_platforms.rs: each archive that ships a `*-worker` on Windows also says, in its own README, a step that grants it. Red today for the window's archive.",
+  "fix_group": "G4, the grant: crates/print-windows/src/bin/quorra-print/install.rs, .github/workflows/ci.yml, tools/conformance/tests/workflow_platforms.rs"
+ },
+ {
+  "id": "3433-C09",
+  "kind": "the C interface still says the old thing",
+  "severity": "low",
+  "principle": "ADR 10613 decisions 1 and 2; quorra.h",
+  "summary": "The header says a worker that ends \"stops the job at QUORRA_PRINT_UNOPENED\", and that status 1 is \"with losses said at warn, or printed past by an answer\". After this change a job in the queue is delivered with status 1 when its worker ends, and `quorra_print_losses` then answers what was known before, or nothing. Only a line of the report says that the list is not whole. `PrintJob::report_json` has no \"incomplete\" on this path either, though the ADR states it of the JSON object; only `quorra-print` adds it.",
+  "code": "crates/viewer-ffi/include/quorra.h:2979, :3012-3013; crates/print-windows/src/job/mod.rs:504-533 (`sent_unreported`); crates/print-windows/src/job/report.rs:21-80",
+  "source": "Tried to refute: losses the worker had sent with `Prepare` are kept in the job's record, so a job taken step by step loses little; under `quorra_print_job_run` nothing is known. No C function hands out the JSON, so that half reaches Rust callers alone.",
+  "failing_test": "the_job_in_a_worker.rs, `a_job_in_the_queue_is_delivered_though_its_worker_dies`: `job.report_json()[\"incomplete\"]` is a sentence. The header's two comments are words only.",
+  "fix_group": "G5, the C header (round 3416 holds it): crates/viewer-ffi/include/quorra.h, crates/print-windows/src/job/report.rs"
+ }
+]
