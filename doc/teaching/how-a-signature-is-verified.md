@@ -670,7 +670,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    field, annotation or button has to name is admitted with it by its own table (ADR 10434),
    items chosen in a list and a rich text value are filling in (ADR 10435), a second seal is
    counted wherever it may show (ADR 10436), and what a field's `/AP` names is an appearance or it
-   is a change (ADR 10440). An object that revision names and does not define was null there (§7.3.10), so one an update supplies under its
+   is a change (ADR 10440). A `/DV` that is the field's own signature goes with it (ADR 10594), and one
+   signature that two fields show at two places is no signature applied, and is named as that
+   (ADR 10596). An object that revision names and does not define was null there (§7.3.10), so one an update supplies under its
    number is ranked by what it was named for (ADR 9830), a `/P` or `/Pg` that only names a page
    excepted. An object the update adds that nothing in the document leads to is no change (ADR 9957),
    and two states whose reading has no one answer are not compared (ADR 9959), nor are two whose
