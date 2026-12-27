@@ -55,8 +55,6 @@ pub(super) struct Open {
     named_describes: bool,
     /// The files a sequence tagged `/AF` names in `/Properties`, where it is one (§14.13.5).
     files: Option<String>,
-    /// Whether it is optional content (§8.11.3.2), which a reader's settings may hide.
-    pub(super) is_optional: bool,
     /// The bytes of the operator that opened it, its operands with it, as a range of the stream.
     operator: (usize, usize),
     before: Tally,
@@ -138,7 +136,7 @@ impl Walk<'_> {
         self.painted_gone = self.painted_gone.saturating_add(usize::from(whole));
     }
 
-    /// `BDC` or `BMC` opens a sequence; `operands` are the operator's.
+    /// `BDC` or `BMC` opens a sequence; `operands` are the operator's own ([`super::own_operands`]).
     pub(super) fn open_sequence(
         &mut self,
         content: &[u8],
@@ -150,7 +148,6 @@ impl Walk<'_> {
             mcid: None,
             named_describes: false,
             files: None,
-            is_optional: matches!(operands.first(), Some((Operand::Name(tag), _)) if tag == b"OC"),
             operator: (
                 operands.first().map_or(keyword_start, |(_, start)| *start),
                 keyword_start.saturating_add(3),

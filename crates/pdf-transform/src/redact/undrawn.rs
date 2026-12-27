@@ -42,7 +42,7 @@
 //! dictionary is reached; and past [`MAX_TOKENS`] every original counts as drawn. An original wrongly found drawn keeps today's copy; one wrongly found undrawn would
 //! change another page, and the search is built so that it cannot be.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use pdf_model::Pages;
 use pdf_syntax::Document;
@@ -50,7 +50,7 @@ use pdf_syntax::lexer::{Lexer, Token};
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 
 use super::located::{Built, Key};
-use super::{AppliedPage, MAX_DEPTH};
+use super::{AppliedPage, MAX_DEPTH, kept};
 
 /// The most content-stream tokens the search reads across the whole document before it stops
 /// and counts every original as drawn.
@@ -87,17 +87,38 @@ pub(super) struct DirectEntry {
 struct Own {
     objects: HashSet<ObjectId>,
     direct: HashSet<usize>,
+    /// What the report does not call used here ([`kept::stood_in_for`]), whether or not the search
+    /// has to count it as drawn.
+    unused: HashSet<ObjectId>,
+}
+
+/// What [`drawn`] found.
+struct Drawn {
+    /// The originals something the output still draws reaches.
+    objects: HashSet<ObjectId>,
+    /// The direct entries, by their place in the search's list.
+    directs: HashSet<usize>,
+    /// The pages that reach each original.
+    uses: HashMap<ObjectId, BTreeSet<usize>>,
 }
 
 /// Lets each form or image a page copied take its original's place where nothing the output
 /// still draws reaches the original (the module's rule), and gives each page the direct entries
 /// whose holders it restates.
+///
+/// Answers the pages that use each object the report may have to name ([`kept::asked`]) as the
+/// producer wrote it.
 pub(super) fn adopt(
     document: &Document,
     applied: &mut [AppliedPage],
     counts: &HashMap<u32, usize>,
-) {
-    let candidates: HashSet<ObjectId> = applied.iter().flat_map(copied).collect();
+) -> HashMap<ObjectId, BTreeSet<usize>> {
+    let mut candidates: HashSet<ObjectId> = applied.iter().flat_map(copied).collect();
+    candidates.extend(
+        applied
+            .iter()
+            .flat_map(|page| kept::asked(document, page, counts)),
+    );
     let mut directs: Vec<DirectEntry> = Vec::new();
     let mut own_directs: Vec<HashSet<usize>> = Vec::with_capacity(applied.len());
     for page in applied.iter() {
@@ -118,9 +139,18 @@ pub(super) fn adopt(
         own_directs.push(own);
     }
     if candidates.is_empty() && directs.is_empty() {
-        return;
+        return HashMap::new();
     }
-    let (drawn, drawn_directs) = drawn(document, applied, (&candidates, &directs), &own_directs);
+    let Drawn {
+        objects: drawn,
+        directs: drawn_directs,
+        uses,
+    } = drawn(
+        document,
+        applied,
+        (&candidates, &directs),
+        (&own_directs, counts),
+    );
     // An object some page already replaces in place is not given a second edit in that place.
     let mut taken: HashSet<ObjectId> = applied
         .iter()
@@ -156,7 +186,7 @@ pub(super) fn adopt(
             }
         }
         for image in &mut page.images {
-            let kept = image.copy.is_some() || page.names.missed_images.contains_key(&image.id);
+            let kept = image.copy.is_some() || page.names.missed_images.contains(&image.id);
             if !kept && image.private && !drawn.contains(&image.id) && taken.insert(image.id) {
                 image.private = false;
             }
@@ -174,6 +204,7 @@ pub(super) fn adopt(
         direct.sort_unstable();
         page.direct_in_place = direct.into_iter().map(|i| directs[i].clone()).collect();
     }
+    uses
 }
 
 /// Where a page's direct shading or pattern entry `key` is written, if an object that outlives
@@ -312,7 +343,7 @@ fn copied(page: &AppliedPage) -> Vec<ObjectId> {
         .filter(|form| form.private && !form.placement_copy)
         .map(|form| form.id);
     let images = page.images.iter().filter(|image| {
-        image.private && image.copy.is_none() && !page.names.missed_images.contains_key(&image.id)
+        image.private && image.copy.is_none() && !page.names.missed_images.contains(&image.id)
     });
     forms
         .chain(images.map(|image| image.id))
@@ -332,85 +363,96 @@ fn located(page: &AppliedPage) -> impl Iterator<Item = ObjectId> + '_ {
         })
 }
 
-/// The shadings and patterns `page` destroyed located data of in a copy whose data may stay, each
-/// named for the warning that says so (ADR 9956), with whether its original was replaced: `false`
-/// where the producer's object is written as it was, and `true` where only copies are, which lost
-/// different data at different placements ([`super::placements`]).
+/// The shadings and patterns `page` cut that are written directly in a resource dictionary the
+/// output still holds as the producer wrote it (ADR 9956).
 ///
 /// An original this page restates with its own resources goes with them, and is not one.
-pub(super) fn kept(
+pub(super) fn kept_directly(
     document: &Document,
     applied: &[AppliedPage],
     page: &AppliedPage,
     counts: &HashMap<u32, usize>,
-) -> Vec<(String, bool)> {
-    let mut named: Vec<(String, bool)> = page
-        .names
-        .located
-        .iter()
-        .filter(|(_, built)| matches!(built, Built::New(_)))
-        .filter_map(|(key, _)| {
-            let (named, is_kept) = match key.entry() {
-                Key::Object(id) => {
-                    let replaced = applied
-                        .iter()
-                        .any(|page| page.located_in_place.contains(id));
-                    (
-                        format!("the shading or pattern object {}", id.number),
-                        !replaced,
-                    )
-                }
-                Key::Direct { name, .. } => {
-                    let is_kept = page.names.still_shown.contains(key.entry())
-                        || direct_entry(document, page, key.entry(), counts).is_some_and(|found| {
-                            !applied.iter().any(|page| {
-                                page.direct_in_place.iter().any(|replaced| {
-                                    replaced.holder == found.holder && replaced.path == found.path
-                                })
-                            })
-                        });
-                    let name = String::from_utf8_lossy(name);
-                    (format!("the shading or pattern named /{name}"), is_kept)
-                }
-                Key::Group(_) | Key::Copy(..) => return None,
-            };
-            let is_one_of_several = matches!(key, Key::Copy(..));
-            (is_kept || is_one_of_several).then_some((named, !is_kept))
+) -> BTreeSet<Key> {
+    let is_restated = |found: &DirectEntry| {
+        applied.iter().any(|page| {
+            page.direct_in_place
+                .iter()
+                .any(|replaced| replaced.holder == found.holder && replaced.path == found.path)
         })
-        .collect();
-    named.sort_unstable();
-    named.dedup();
-    named
+    };
+    let cut = page.names.located.iter();
+    cut.filter(|(_, built)| matches!(built, Built::New(_)))
+        .map(|(key, _)| key.entry())
+        .filter(|key| matches!(key, Key::Direct { .. }))
+        .filter(|key| {
+            page.names.still_shown.contains(key)
+                || direct_entry(document, page, key, counts)
+                    .is_some_and(|found| !is_restated(&found))
+        })
+        .cloned()
+        .collect()
+}
+
+/// What the resources a page's or a form's streams resolve their names in hold for `key`.
+pub(super) fn entry(document: &Document, page: &AppliedPage, key: &Key) -> Option<Object> {
+    match key {
+        Key::Object(id) => Some(Object::Reference(*id)),
+        Key::Direct {
+            form,
+            category,
+            name,
+        } => {
+            let stated = form.and_then(|id| {
+                let form = document.get(id);
+                let resources = document.get_key(&form.as_stream()?.dict, "Resources");
+                resources.as_dict().cloned()
+            });
+            let table =
+                document.get_key(stated.as_ref().unwrap_or(&page.resources), category.key());
+            table
+                .as_dict()?
+                .get_by_name(&Name::new(name.as_slice()))
+                .cloned()
+        }
+        Key::Group(_) | Key::Copy(..) => None,
+    }
 }
 
 /// Which of `candidates` and of `directs` something the output still draws reaches; every one of
-/// them where the search passed its bound.
+/// them, with no page known for any, where the search passed its bound.
 fn drawn(
     document: &Document,
     applied: &[AppliedPage],
     (candidates, directs): (&HashSet<ObjectId>, &[DirectEntry]),
-    own_directs: &[HashSet<usize>],
-) -> (HashSet<ObjectId>, HashSet<usize>) {
+    (own_directs, counts): (&[HashSet<usize>], &HashMap<u32, usize>),
+) -> Drawn {
     let mut search = Search {
         document,
         candidates,
         directs,
         drawn: HashSet::new(),
         drawn_directs: HashSet::new(),
+        uses: HashMap::new(),
+        page: None,
         entered: HashSet::new(),
         appearances: HashSet::new(),
         tokens: 0,
     };
-    let everything = || (candidates.clone(), (0..directs.len()).collect());
-    let copies_by_page: HashMap<ObjectId, Own> = applied
+    let everything = || Drawn {
+        objects: candidates.clone(),
+        directs: (0..directs.len()).collect(),
+        uses: HashMap::new(),
+    };
+    let copies_by_page: HashMap<ObjectId, (Own, &AppliedPage)> = applied
         .iter()
         .zip(own_directs)
         .map(|(page, direct)| {
             let own = Own {
                 objects: copied(page).into_iter().collect(),
                 direct: direct.clone(),
+                unused: kept::stood_in_for(document, page, counts),
             };
-            (page.page_id, own)
+            (page.page_id, (own, page))
         })
         .collect();
     let none = Own::default();
@@ -419,8 +461,17 @@ fn drawn(
         let Some(page) = pages.get(index) else {
             continue;
         };
-        let redacted = page.id.and_then(|id| copies_by_page.get(&id));
-        let own = redacted.unwrap_or(&none);
+        let redacted = page
+            .id
+            .and_then(|id| copies_by_page.get(&document.place_of(id).0));
+        let own = redacted.map_or(&none, |(own, _)| own);
+        search.page = Some(index.saturating_add(1));
+        if redacted.is_none() {
+            let (streams, _) = kept::content_streams(document, &page.dict, counts);
+            for stream in streams.iter().filter_map(Object::as_reference) {
+                search.mark(document.place_of(stream).0, &none);
+            }
+        }
         let page_resources = [(*page.resources).clone()];
         let root = index.saturating_mul(2);
         // A page whose `/Contents` does not decode whole draws what this reader cannot see past
@@ -434,10 +485,90 @@ fn drawn(
                 search.reach_entries(dict, own, 0, &mut HashSet::new());
             }
         }
-        // Appearances are carried as the producer wrote them, never through the page's copies,
-        // so a page's own copies do not stand in for anything they draw.
-        let annotations = document.get_key(&page.dict, "Annots");
-        for annotation in annotations.as_array().unwrap_or_default() {
+        let taking = redacted.map(|(_, page)| *page);
+        search.annotations(&page.dict, taking, (&page_resources, root));
+        if let Some(thumbnail) = page.dict.get("Thumb") {
+            search.reach(thumbnail, &none, 0, &mut HashSet::new());
+        }
+        if search.tokens > MAX_TOKENS {
+            return everything();
+        }
+    }
+    search.page = None;
+    // §7.7.4's `/AP` name tree maps names to appearance streams a processor may draw.
+    if let Some(catalog) = document.trailer().get("Root") {
+        let catalog = document.resolve(catalog);
+        if let Some(names) = catalog
+            .as_dict()
+            .map(|dict| document.get_key(dict, "Names"))
+            && let Some(tree) = names.as_dict().and_then(|dict| dict.get("AP"))
+        {
+            search.reach(tree, &none, 0, &mut HashSet::new());
+        }
+    }
+    if search.tokens > MAX_TOKENS {
+        return everything();
+    }
+    Drawn {
+        objects: search.drawn,
+        directs: search.drawn_directs,
+        uses: search.uses,
+    }
+}
+
+/// One search of what the output draws.
+struct Search<'a> {
+    document: &'a Document,
+    /// The originals asked about.
+    candidates: &'a HashSet<ObjectId>,
+    /// The direct entries asked about.
+    directs: &'a [DirectEntry],
+    /// Those found drawn.
+    drawn: HashSet<ObjectId>,
+    /// The direct entries found drawn, by index.
+    drawn_directs: HashSet<usize>,
+    /// The pages each original was found drawn by.
+    uses: HashMap<ObjectId, BTreeSet<usize>>,
+    /// The number of the page read now, where it is a page.
+    page: Option<usize>,
+    /// Each form already entered with resources of its own, by the root that entered it.
+    entered: HashSet<(usize, ObjectId)>,
+    /// Each appearance entry already drawn or read for its states, by the root that names it.
+    appearances: HashSet<(usize, ObjectId)>,
+    /// Content-stream tokens read so far.
+    tokens: usize,
+}
+
+impl Search<'_> {
+    /// What the annotations of `page` draw that the output carries, under the search's own `root` for
+    /// the page; `redacted` is what a redaction did to it.
+    ///
+    /// Appearances are carried as the producer wrote them, never through the page's copies, so a
+    /// page's own copies do not stand in for anything they draw.
+    fn annotations(
+        &mut self,
+        page: &Dictionary,
+        redacted: Option<&AppliedPage>,
+        (page_resources, root): (&[Dictionary], usize),
+    ) {
+        let document = self.document;
+        let none = Own::default();
+        let annotations = document.get_key(page, "Annots");
+        for (at, annotation) in annotations
+            .as_array()
+            .unwrap_or_default()
+            .iter()
+            .enumerate()
+        {
+            // One the region took is not written, so it draws nothing.
+            let is_taken = redacted.is_some_and(|page| {
+                let taken = &page.removed;
+                let id = annotation.as_reference();
+                taken.direct.contains(&at) || id.is_some_and(|id| taken.annotations.contains(&id))
+            });
+            if is_taken {
+                continue;
+            }
             let annotation = document.resolve(annotation);
             let Some(annotation) = annotation.as_dict() else {
                 continue;
@@ -456,58 +587,21 @@ fn drawn(
             for key in ["AP", "RO"] {
                 if let Some(value) = annotation.get(key) {
                     let target = (root.saturating_add(1), &none);
-                    search.appearance(value, &page_resources, target);
+                    self.appearance(value, page_resources, target);
                 }
             }
         }
-        if let Some(thumbnail) = page.dict.get("Thumb") {
-            search.reach(thumbnail, &none, 0, &mut HashSet::new());
-        }
-        if search.tokens > MAX_TOKENS {
-            return everything();
-        }
     }
-    // §7.7.4's `/AP` name tree maps names to appearance streams a processor may draw.
-    if let Some(catalog) = document.trailer().get("Root") {
-        let catalog = document.resolve(catalog);
-        if let Some(names) = catalog
-            .as_dict()
-            .map(|dict| document.get_key(dict, "Names"))
-            && let Some(tree) = names.as_dict().and_then(|dict| dict.get("AP"))
-        {
-            search.reach(tree, &none, 0, &mut HashSet::new());
-        }
-    }
-    if search.tokens > MAX_TOKENS {
-        return everything();
-    }
-    (search.drawn, search.drawn_directs)
-}
 
-/// One search of what the output draws.
-struct Search<'a> {
-    document: &'a Document,
-    /// The originals asked about.
-    candidates: &'a HashSet<ObjectId>,
-    /// The direct entries asked about.
-    directs: &'a [DirectEntry],
-    /// Those found drawn.
-    drawn: HashSet<ObjectId>,
-    /// The direct entries found drawn, by index.
-    drawn_directs: HashSet<usize>,
-    /// Each form already entered with resources of its own, by the root that entered it.
-    entered: HashSet<(usize, ObjectId)>,
-    /// Each appearance entry already drawn or read for its states, by the root that names it.
-    appearances: HashSet<(usize, ObjectId)>,
-    /// Content-stream tokens read so far.
-    tokens: usize,
-}
-
-impl Search<'_> {
     /// Records `id` drawn unless the root drawing it names a copy of it instead.
     fn mark(&mut self, id: ObjectId, copies: &Own) {
         if self.candidates.contains(&id) && !copies.objects.contains(&id) {
             self.drawn.insert(id);
+            if let Some(page) = self.page
+                && !copies.unused.contains(&id)
+            {
+                self.uses.entry(id).or_default().insert(page);
+            }
         }
     }
 

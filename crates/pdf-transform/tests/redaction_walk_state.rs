@@ -932,9 +932,11 @@ fn a_shading_a_kept_cell_paints_too_is_cut_where_the_page_paints_it() {
         let (report, out) = redacted(&source);
         // The producer's shading is still in the file, and part of it nothing shows any more.
         assert!(
-            report.warnings.iter().any(|warning| warning
-                .detail
-                .contains("the shading or pattern object 7 was cleared")),
+            report
+                .warnings
+                .iter()
+                .any(|warning| warning.detail.contains("still in this file")
+                    && warning.detail.contains("the shading or pattern object 7")),
             "{:?}",
             report.warnings
         );
@@ -1230,8 +1232,7 @@ fn an_image_a_second_path_shows_through_the_pattern_is_not_cleared_there() {
 }
 
 /// A form the region misses at one placement keeps its object, and the reader is told what is left
-/// in the file wherever that placement stands: what a form shows of its own marks is not known from
-/// where it is drawn (§12.5.6.23, ADR 10538).
+/// in the file wherever that placement stands (§12.5.6.23, ADR 10538).
 #[test]
 fn a_form_kept_for_another_placement_is_named_wherever_that_is() {
     let form = stream(
@@ -1250,10 +1251,11 @@ fn a_form_kept_for_another_placement_is_named_wherever_that_is() {
             &[&form],
         );
         let (report, _) = redacted(&source);
-        let named = report
-            .warnings
-            .iter()
-            .any(|warning| warning.detail.contains("the form object 6 was cleared"));
+        let named = report.warnings.iter().any(|warning| {
+            warning
+                .detail
+                .contains("still in this file: the form object 6 is")
+        });
         assert!(named, "{second}: {:?}", report.warnings);
     }
 }
@@ -1907,11 +1909,10 @@ fn type_3_text_in_a_clipping_mode_is_cut() {
     }
 }
 
-/// **A placement on a layer is not one the reader is certain to see** (§8.11.3): where the region
-/// takes an object at one placement and the other is in optional content, the producer's object
-/// stays in the file for a placement that may be hidden, and the report says so.
+/// **Where the region takes an object at one placement and misses it at another, the producer's
+/// object stays in the file and the report says so** (§12.5.6.23), on a layer (§8.11.3) or not.
 #[test]
-fn an_original_kept_for_a_placement_on_a_layer_is_named() {
+fn an_original_kept_for_another_placement_is_named() {
     let layer = "<< /Type /OCG /Name (Layer) >>";
     let image = grey_picture("");
     let near = "q 80 0 0 80 10 10 cm /Im Do Q";
@@ -1924,16 +1925,35 @@ fn an_original_kept_for_a_placement_on_a_layer_is_named() {
     };
     let square = form("", ".5 g 10 10 80 80 re f");
     let small = "q .5 0 0 .5 100 100 cm /X Do Q";
-    for (content, held, is_said) in [
-        (format!("{near} {far}"), form("", far), false),
-        (format!("{near} /OC /L BDC {far} EMC"), form("", far), true),
-        (format!("{near} /OC /L BDC /Y Do EMC"), form("", far), true),
-        (format!("{near} /Y Do"), form("/OC 6 0 R", far), true),
-        (format!("{near} /Y Do"), form("", far), false),
-        // A form's own marks are not asked about, so one kept is always named (ADR 10538).
-        (format!("/X Do {small}"), form("", far), true),
-        (format!("/X Do /OC /L BDC {small} EMC"), form("", far), true),
-        ("/X Do /Y Do".to_owned(), form("/OC 6 0 R", small), true),
+    for (content, held, object) in [
+        (format!("{near} {far}"), form("", far), "image object 7"),
+        (
+            format!("{near} /OC /L BDC {far} EMC"),
+            form("", far),
+            "image object 7",
+        ),
+        (
+            format!("{near} /OC /L BDC /Y Do EMC"),
+            form("", far),
+            "image object 7",
+        ),
+        (
+            format!("{near} /Y Do"),
+            form("/OC 6 0 R", far),
+            "image object 7",
+        ),
+        (format!("{near} /Y Do"), form("", far), "image object 7"),
+        (format!("/X Do {small}"), form("", far), "form object 8"),
+        (
+            format!("/X Do /OC /L BDC {small} EMC"),
+            form("", far),
+            "form object 8",
+        ),
+        (
+            "/X Do /Y Do".to_owned(),
+            form("/OC 6 0 R", small),
+            "form object 8",
+        ),
     ] {
         let source = page(
             &content,
@@ -1942,11 +1962,10 @@ fn an_original_kept_for_a_placement_on_a_layer_is_named() {
             &[layer, &image, &square, &held],
         );
         let (report, _) = redacted(&source);
-        let said = report
-            .warnings
-            .iter()
-            .any(|warning| warning.detail.contains("another placement on it"));
-        assert_eq!(said, is_said, "{content}: {:?}", report.warnings);
+        let told = format!("still in this file: the {object} is");
+        let mut warnings = report.warnings.iter();
+        let is_said = warnings.any(|warning| warning.detail.contains(&told));
+        assert!(is_said, "{content}: {:?}", report.warnings);
     }
 }
 

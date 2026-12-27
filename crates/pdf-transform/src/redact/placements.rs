@@ -19,19 +19,19 @@
 //! painted clear of every region, or repeated, and a Type 3 glyph's description, are streams this
 //! removal does not rewrite, so an object they draw is kept as the producer wrote it for them. A
 //! description that names it by the page's resources rather than its font's own is not read for it.
-//! Whether the reader sees what is kept so, and what the report says where that is not certain, is
-//! [`super::kept`]'s.
+//! What is kept so is named in the report, by [`super::kept`].
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::ops::Range;
 
 use pdf_render::Transform;
+use pdf_render::geom::Point;
 use pdf_syntax::object::{Object, ObjectId};
 
 use super::forms::{self, Asked, Slot};
 use super::located::{Asking, Key};
-use super::{ImageClear, Walk, cleared_cells, references_in};
+use super::{ImageClear, Walk, cleared_cells, contains, references_in};
 
 /// The most times one page is walked: once to learn what its placements ask, once to write it, and
 /// once more for each level of forms in forms that the copies of the level below divide.
@@ -101,15 +101,26 @@ pub(super) fn bits(transform: Transform) -> [u32; 6] {
 /// What `clears`, one placement's, take of the picture and its masks: the samples, grid by grid.
 ///
 /// Two placements of one answer share a copy, and the copy is cleared under both, so two different
-/// sets of one hash lose more than they asked and never less.
+/// sets of one hash lose more than they asked and never less. One set taken by different regions may
+/// have two hashes, and is then written twice; a picture taken whole has one, whatever took it.
 fn taken(clears: &[ImageClear]) -> u64 {
     let mut hasher = DefaultHasher::new();
     for clear in clears {
         clear.image_id.number.hash(&mut hasher);
+        clear.fill.hash(&mut hasher);
+        let square = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let square = square.map(|(x, y)| clear.ctm.apply(Point::new(x, y)));
+        let is_whole = clear
+            .regions
+            .iter()
+            .any(|region| square.iter().all(|corner| contains(*region, *corner)));
+        is_whole.hash(&mut hasher);
+        if is_whole {
+            continue;
+        }
         cleared_cells(clear.layout, (clear.ctm, &clear.regions), |row, column| {
             (row, column).hash(&mut hasher);
         });
-        clear.fill.hash(&mut hasher);
     }
     hasher.finish()
 }
@@ -174,10 +185,10 @@ impl Walk<'_> {
     }
 
     /// Counts the images and forms some stream no walk enters draws among the ones the page still
-    /// shows, not certain to show all of them.
+    /// uses.
     pub(super) fn keep_what_is_drawn_unread(&mut self) {
         for id in &self.seen.drawn_unread {
-            self.missed_images.entry(*id).or_insert(false);
+            self.missed_images.insert(*id);
             self.missed_forms.insert(*id);
         }
     }

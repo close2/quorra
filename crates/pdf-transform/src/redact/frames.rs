@@ -79,7 +79,6 @@ impl Walk<'_> {
                 // the square's box destroys every sample: the picture the image showed is gone,
                 // and what is drawn in its place is the redaction's mark (`marked`, ADR 4429).
                 self.took_whole(self.regions.iter().any(|region| holds(*region, placed)));
-                self.painted_over(Some(placed));
                 self.stencil_painted(dict, placed)?;
                 if !self.regions.iter().any(|region| overlaps(*region, placed)) {
                     // The image is nowhere near a redaction: it crosses the output untouched.
@@ -102,7 +101,6 @@ impl Walk<'_> {
                 },
             ),
             _ => {
-                self.painted_over(None);
                 if self
                     .regions
                     .iter()
@@ -179,7 +177,6 @@ impl Walk<'_> {
         // Table 93: the form is clipped to its `/BBox`.
         let bounds = super::stated::form_box(self.document, &stream.dict);
         let is_mask = matches!(entered, Entered::MaskGroup { .. });
-        let hides = self.enter_form(&stream.dict, is_mask);
         let saved = self.enter_frame(resources, placed, Some(entered), group);
         self.enter_bounds(bounds, placed);
         // A mask's group is reached through an `/ExtGState` table, a graphics state dictionary and
@@ -203,7 +200,6 @@ impl Walk<'_> {
         if form_id.is_some() {
             self.forms_open.pop();
         }
-        self.leave_form(hides);
         walked?;
 
         let edited = (!edits.is_empty()).then(|| apply_edits(&data, edits));

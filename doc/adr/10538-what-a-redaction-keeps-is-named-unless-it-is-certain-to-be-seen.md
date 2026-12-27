@@ -1,36 +1,42 @@
-# 10538 — What a redaction keeps is named unless it is certain to be seen
+# 10538 — What a redaction keeps is always named, once and in few words
 
-Status: accepted. Session 3399. Review 3398's C01 to C06. Clauses: ISO 32000-2 §12.5.6.23, §8.6.5.6, §8.7.3.1, §9.6.4, §12.5.5.
-Amends decision 3 of ADR 9964. Extends ADR 10450 and ADR 10456. Code: `redact/kept.rs`.
+Status: accepted. Sessions 3399 and 3406. Review 3398's C01 to C06 and review 3403's C01 to C04, C06 and C08. Clauses: ISO 32000-2 §12.5.6.23,
+§7.8.2, §8.5.4, §8.7.3.1, §9.6.4, §12.5.5. Amends decision 3 of ADR 9964. Extends ADR 10450. Code: `redact/kept.rs`, `redact/undrawn.rs`.
 
 ## Context
 
-An object that a page draws twice, marked once, keeps for the other placement what the region covers at this one. That is content the
-reader sees anyway, or it is what somebody marked and nobody sees again. The report has to say the second. It asked whether a placement was
-hidden, one way of hiding at a time, and each audit found another: no alpha, a hidden group, a mask's own group, a later mark, a layer
-inside the kept form.
+An object that something else uses keeps for that use what the region covers here. §12.5.6.23 has "all traces of the specified content"
+removed, so the person who marked it has to know. The report was silent where the reader was certain to see the object at its other
+place. That was asked of a page's marks one way of hiding at a time, then by a closed list of what hides nothing. Each audit found a hole
+in it: a mark of no width, an annotation outside its own box, a layer behind an operand too many. To prove that something is seen is to
+draw the page.
 
 ## Decision
 
-1. **The question is turned round. What is kept is named unless every line of one closed list holds.** The list is in `kept.rs`, and a way
-   of hiding that nobody thought of is named by it.
-2. **A form kept for another placement is always named.** What its stream draws can hide in as many ways as there are operators.
-3. **A picture passes in silence only where** it is plain `DeviceGray` or `DeviceRGB` samples with nothing beside them, is painted opaque
-   and upright, lies whole on the page and in its clip, is no smaller than where it was cut, and has no later mark or annotation near it.
-4. **A copy is named where it holds what another copy lost** and its own placement does not pass the list. Two copies that each lost the same
-   samples are not named: the samples went.
-5. **A cell kept for another tile is named unless that tile passes the list.** It is still kept, as ADR 9964 decides.
-6. **A Type 3 glyph's description is named where only removed codes showed it.** The code goes, and the font keeps the drawing.
+1. **Nothing is proved visible. An object that a region cut, and that stays in the file for another use, is named**, whole or with any of
+   the marked samples, words or marks. There is silence only where what was marked is nowhere in the written file.
+2. **What stays is read from what is written**, and not from why: the producer's object is among the objects written, or two copies of it
+   differ, so that one holds what the other lost. This holds for a page's content stream, a form, a picture and its variants, a shading, a
+   pattern, and the appearance of an annotation that the region took.
+3. **A tiling pattern's cell and a Type 3 glyph's description are named wherever a region covered their marks.** A removal changes
+   neither, so both stay, whatever else shows them.
+4. **A clipping path that a region crosses is named, unless it is one upright rectangle.** It stays whole (ADR 1248). It paints nothing,
+   but a drawing program may write a signature as a clip with a fill behind it, and then the clip has its outline. A rectangle says where
+   something was and not what, and nearly every page has one.
+5. **One object is one line, however many pages cut it.** Objects of which the same is true share a line. The line says what stays, which
+   pages use it, and what the reader can do. Lists of objects and pages, and the lines themselves, have bounds and end with a count.
+6. **These lines come before every other note of the report.** They are what a person who redacts must not miss.
 
 ## Not chosen
 
-Silence for a form that hides nothing. Review 3398 expected it. It would need a second reader of every operator, and a gap in that reader is
-marked content left without a word.
+Silence for a letterhead, which everybody sees anyway. Whether they do is what could not be decided, and one line is a small price.
 
-Following a picture's colours through a profile, a palette or a tint transform. Each may give two samples one colour.
+Naming a gradient's colours, or any colour, that stays where its paint was cut. A colour is how a mark is painted and not the mark.
+
+Comparing each object of the file with what was marked. Two pictures alike, written as two objects, are two objects: the second is content
+that no region was laid on.
 
 ## What it costs
 
-The report names more than has to be named: a logo in a form, drawn on a page twice and marked once, is one line. Where a glyph of text ends
-is not measured: its box is taken three times as wide and as high, which is a choice. Whether the glyph of a remaining Type 3 code is itself
-hidden is not asked.
+A picture on three hundred pages, marked on one, is one line. So is a font of drawn letters, at every redaction of a word in it. Numbers
+between the strings of a shown text are not compared, so a copy that differs in spacing alone is not named.

@@ -51,13 +51,6 @@ impl Walk<'_> {
             return Ok(());
         };
         let slot = self.image_placed(id, Some(range));
-        if let Some(dict) = object.as_dict() {
-            let copy = match slot {
-                Slot::Copy(copy) => Some(copy),
-                Slot::Original => None,
-            };
-            self.picture_painted((id, copy), dict, true);
-        }
         let mut clears = clears.unwrap_or_default();
         if let Slot::Copy(copy) = slot {
             for clear in &mut clears {
@@ -95,10 +88,9 @@ impl Walk<'_> {
             return;
         };
         self.image_placed(id, None);
-        self.picture_painted((id, None), dict, false);
         let masks = ["SMask", "Mask"].map(|key| dict.get(key).and_then(Object::as_reference));
         for id in masks.into_iter().flatten().chain([id]) {
-            self.missed_images.entry(id).or_insert(false);
+            self.missed_images.insert(id);
         }
     }
 
@@ -154,7 +146,7 @@ impl Walk<'_> {
         };
         for clear in &mut clears {
             clear.ctm = self.ctm;
-            self.charge_samples(clearing_work(clear))?;
+            self.charge_samples(clearing_work(clear.layout, (clear.ctm, &clear.regions)))?;
         }
         let range = from..from.saturating_add(clears.len());
         if let Some(read) = known.and_then(|at| self.images_read.get_mut(at)) {

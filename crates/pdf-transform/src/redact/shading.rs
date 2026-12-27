@@ -18,6 +18,7 @@ use pdf_render::Transform;
 use pdf_render::geom::Point;
 use pdf_syntax::object::{Name, Object};
 
+use super::certain::one_rectangle;
 use super::located::Category;
 use super::painting::named_operator;
 use super::selected::Selected;
@@ -33,6 +34,14 @@ impl Walk<'_> {
             return;
         }
         let bounds = path.bbox.unwrap_or([0.0, 0.0, 0.0, 0.0]);
+        // The boundary is restated as the producer wrote it (ADR 1248), and what is painted through
+        // an outline has its shape. A rectangle says where something was, and not what.
+        if path.bbox.is_some()
+            && self.regions.iter().any(|region| overlaps(*region, bounds))
+            && one_rectangle(path).is_none()
+        {
+            self.left.clip_kept();
+        }
         self.graphics.clip = Some(match self.graphics.clip {
             Some(clip) => [
                 clip[0].max(bounds[0]),
@@ -74,7 +83,6 @@ impl Walk<'_> {
             ));
         };
         let extent = self.shading_extent(dict);
-        self.painted_over(extent);
         if let Some(extent) = extent
             && !self.regions.iter().any(|region| overlaps(*region, extent))
         {

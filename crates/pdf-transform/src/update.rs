@@ -1462,6 +1462,8 @@ struct Carry<'a> {
     cut_links: BTreeMap<usize, usize>,
     /// The same of the go-to actions carried without their `/SD`.
     cut_structure: BTreeMap<usize, usize>,
+    /// The same of those whose `/D` names a page left out besides.
+    cut_places: BTreeMap<usize, usize>,
     /// How many other references named an object left out, and became null.
     cut_references: usize,
 }
@@ -1481,8 +1483,10 @@ enum Met {
 enum Lost {
     /// An annotation's `/Dest` or `/A`.
     Destination,
-    /// A go-to action's `/SD`.
+    /// A go-to action's `/SD`, whose `/D` names its page still.
     Structure,
+    /// A go-to action's `/SD`, whose `/D` names a page left out as well.
+    Place,
 }
 
 impl<'a> Carry<'a> {
@@ -1499,6 +1503,7 @@ impl<'a> Carry<'a> {
             pages: BTreeMap::new(),
             cut_links: BTreeMap::new(),
             cut_structure: BTreeMap::new(),
+            cut_places: BTreeMap::new(),
             cut_references: 0,
         }
     }
@@ -1566,7 +1571,8 @@ impl<'a> Carry<'a> {
     /// A structure destination names an element, or the identifier of one, in the tree of its own
     /// document. Carried without that tree it would bring the tree in behind one link, or name an
     /// element of this document that is another page's. The table makes it optional beside a required
-    /// `/D`, which goes to the same place by its page (ADR 10452).
+    /// `/D`, which it does not ask to name the same place: the `/SD` is only the one it prefers. So
+    /// what is left goes by its `/D`, or nowhere where that names a page left out (ADR 10452).
     fn without_what_is_left_out(&self, dict: &Dictionary) -> Option<(Dictionary, Lost)> {
         if let Some(kept) = self.without_a_lost_destination(dict) {
             return Some((kept, Lost::Destination));
@@ -1581,7 +1587,12 @@ impl<'a> Carry<'a> {
         }
         let mut kept = dict.clone();
         kept.remove("SD");
-        Some((kept, Lost::Structure))
+        let lost = if self.is_left_out(&self.incoming.get_key(dict, "D")) {
+            Lost::Place
+        } else {
+            Lost::Structure
+        };
+        Some((kept, lost))
     }
 
     /// An annotation whose destination is a page left out, without the entry that states it, or
@@ -1605,13 +1616,19 @@ impl<'a> Carry<'a> {
             }
             self.incoming.get_key(action, "D")
         };
-        let page = destination.as_array()?.first()?.as_reference()?;
-        if !matches!(self.met(page), Met::LeftOut) {
+        if !self.is_left_out(&destination) {
             return None;
         }
         let mut kept = dict.clone();
         crate::merge::remove_destination(&mut kept);
         Some(kept)
+    }
+
+    /// Whether `destination` names a page the carry leaves out (Table 149).
+    fn is_left_out(&self, destination: &Object) -> bool {
+        let page = destination.as_array().and_then(|place| place.first());
+        let page = page.and_then(Object::as_reference);
+        page.is_some_and(|page| matches!(self.met(page), Met::LeftOut))
     }
 
     /// Says which carried pages' links lost their target, and what else named a page left out.
@@ -1635,6 +1652,17 @@ impl<'a> Carry<'a> {
                     "{links} go-to action(s) on page {page} of source {from} named an element of \
                      that document's structure tree, which is not carried; each is carried without \
                      its /SD and goes by its /D (§12.6.4.2)"
+                ),
+            });
+        }
+        for (page, links) in &self.cut_places {
+            report.warnings.push(Warning {
+                source: from,
+                page: Some(*page),
+                detail: format!(
+                    "{links} go-to action(s) on page {page} of source {from} go nowhere here: the \
+                     /D of each names a page that is not among the pages carried, and its /SD an \
+                     element of that document's structure tree, which is not carried (§12.6.4.2)"
                 ),
             });
         }
@@ -1810,6 +1838,7 @@ impl<'a> Carry<'a> {
             let counts = match lost {
                 Lost::Destination => &mut self.cut_links,
                 Lost::Structure => &mut self.cut_structure,
+                Lost::Place => &mut self.cut_places,
             };
             let links = counts.entry(self.page).or_default();
             *links = links.saturating_add(1);

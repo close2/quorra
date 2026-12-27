@@ -262,8 +262,8 @@
 //! `marked` (marked-content sequences the removal reaches) and `tiling` (a tiling pattern's cell
 //! under the region, ADR 3946); `forms`, `located`, `mesh`, `paths`, `shading` and `type3` are the
 //! constructions those concerns call, `overlay` draws Table 195's `/RO` once they are done,
-//! `placements` decides which placement is written from which copy, `kept` which of them the reader
-//! is certain to see and what the report names because nobody is (ADR 10538), `stated` reads a dictionary's
+//! `placements` decides which placement is written from which copy, `kept` finds what of the marked
+//! content the written file still holds and names it (ADR 10538), `stated` reads a dictionary's
 //! numbers as the page does, `traces` finds what else in the file describes the region, and
 //! `verify` reads the written file back before anything is reported (ADR 3945).
 
@@ -432,6 +432,7 @@ pub(crate) fn run(
     protect: Option<&Protect>,
     report: &mut Report,
 ) -> Result<(), Refusal> {
+    let said_before = report.warnings.len();
     let ceilings = Ceilings {
         image_samples: plan.image_samples.unwrap_or(ORDINARY_JPX_SAMPLES),
         form_entries,
@@ -528,6 +529,8 @@ pub(crate) fn run(
                 // §12.5.6.23: destroy the image data. Grouped and cleared per page, so a shared
                 // image's destroyed samples belong to this page's copy alone.
                 let images = clear_images(document, edit.clears)?;
+                let length = page.content(document).len();
+                let parts = kept::parts(document, &page, (length, &edit.edits), &counts);
                 annotations = annotations.saturating_add(regions.len());
                 glyphs = glyphs.saturating_add(edit.removed);
                 inline_images = inline_images.saturating_add(edit.inline_images);
@@ -597,7 +600,8 @@ pub(crate) fn run(
                 let kept: Vec<ObjectId> = edit
                     .fonts_only_in_region
                     .iter()
-                    .filter(|id| !stripped.contains(id))
+                    // Descriptions of a Type 3 font's glyphs have a line of their own ([`kept`]).
+                    .filter(|id| !stripped.contains(id) && !edit.names.left.holds_glyphs_of(**id))
                     .filter(|id| {
                         document.get(**id).as_dict().is_some_and(|font| {
                             describes_its_glyphs(document, font) || is_type3(document, font)
@@ -660,6 +664,7 @@ pub(crate) fn run(
                     forms: edit.forms,
                     states: edit.states,
                     names: edit.names,
+                    parts,
                     located_in_place: Vec::new(),
                     direct_in_place: Vec::new(),
                     stripped_fonts: stripped,
@@ -701,29 +706,23 @@ pub(crate) fn run(
     // A copy whose original no page and no appearance still draws takes the original's place,
     // so the producer's covered marks are not left in the file for pages that only inherit the
     // name (ADR 3861).
-    undrawn::adopt(document, &mut applied, &counts);
-    // 2324-D16: a copy that could not take its original's place leaves the original, the region's
-    // content in it, for whatever else draws it, and that is said (ADR 1196, ADR 10538).
-    for (page, detail) in kept::left_in_the_file(document, &applied, &counts) {
-        report.warnings.push(Warning {
-            source: plan.source,
-            page: Some(page),
-            detail,
-        });
-    }
+    let uses = undrawn::adopt(document, &mut applied, &counts);
     let unsigning = Unsigning::of(document);
-    let written = write_document(
-        document,
-        root,
+    let mut written = write_document(
+        (document, root),
         &mut applied,
+        (&counts, &uses),
         (plan, ceilings, &checks, !refused_pages.is_empty()),
         &unsigning,
         sinks,
         protect,
     )?;
     report_unsigning(document, root, &unsigning, plan.source, report);
+    // What was marked and stays is said before every other note: a partial output, the objects that
+    // hold it, and the places its words are repeated in (ADR 10538).
+    let mut stays: Vec<Warning> = Vec::new();
     if !refused_pages.is_empty() {
-        report.warnings.push(Warning {
+        stays.push(Warning {
             source: plan.source,
             page: None,
             detail: format!(
@@ -736,6 +735,12 @@ pub(crate) fn run(
             ),
         });
     }
+    let kept = std::mem::take(&mut written.stays);
+    stays.extend(kept.into_iter().map(|(page, detail)| Warning {
+        source: plan.source,
+        page,
+        detail,
+    }));
     if written.dangling {
         report.warnings.push(Warning {
             source: plan.source,
@@ -779,12 +784,12 @@ pub(crate) fn run(
         });
     }
     removals.extend(written.restated.into_iter().map(|detail| (None, detail)));
-    report_traces(
-        report,
+    report_removals(report, plan.source, removals);
+    stays.extend(repeated_elsewhere(
         plan.source,
-        removals,
         (written.survivors, written.payloads),
-    );
+    ));
+    report.warnings.splice(said_before..said_before, stays);
     if pictures_a_page_in_xmp(document, root) {
         // 2324-D06: the search elsewhere reads words, and a thumbnail is a picture, so a page
         // drawn in the document's own XMP is named rather than passed as clean (ADR 3725).
@@ -827,14 +832,8 @@ fn page_list(pages: &[usize]) -> String {
         .join(", ")
 }
 
-/// The redaction's report of what else the removal took and of what it found outside the region
-/// still holding the removed text (`traces`, ADR 3725).
-fn report_traces(
-    report: &mut Report,
-    source: usize,
-    removals: Vec<(Option<usize>, String)>,
-    (survivors, payloads): (Vec<String>, Vec<String>),
-) {
+/// The redaction's report of what else the removal took (`traces`, ADR 3725).
+fn report_removals(report: &mut Report, source: usize, removals: Vec<(Option<usize>, String)>) {
     for (page, detail) in removals {
         report.departures.push(Departure {
             source,
@@ -842,27 +841,32 @@ fn report_traces(
             detail: format!("§12.5.6.23: {detail}"),
         });
     }
-    for place in survivors {
-        report.warnings.push(Warning {
-            source,
-            page: None,
-            detail: format!(
-                "§12.5.6.23: text the removal took also stands in {place}, outside the region; \
-                 it was written as the producer wrote it, and redacting it there is the reader's \
-                 own choice"
-            ),
-        });
-    }
-    for payload in payloads {
-        report.warnings.push(Warning {
-            source,
-            page: None,
-            detail: format!(
-                "§12.5.6.23: {payload}, reached from elsewhere in the document; it was written \
-                 as the producer wrote it, and redacting it there is the reader's own choice"
-            ),
-        });
-    }
+}
+
+/// The warnings for what was found outside the region still holding the removed text, and for the
+/// payloads of removed annotations that something else reaches (`traces`, ADR 3725).
+fn repeated_elsewhere(
+    source: usize,
+    (survivors, payloads): (Vec<String>, Vec<String>),
+) -> impl Iterator<Item = Warning> {
+    let survivors = survivors.into_iter().map(|place| {
+        format!(
+            "§12.5.6.23: text the removal took also stands in {place}, outside the region; \
+             it was written as the producer wrote it, and redacting it there is the reader's \
+             own choice"
+        )
+    });
+    let payloads = payloads.into_iter().map(|payload| {
+        format!(
+            "§12.5.6.23: {payload}, reached from elsewhere in the document; it was written \
+             as the producer wrote it, and redacting it there is the reader's own choice"
+        )
+    });
+    survivors.chain(payloads).map(move |detail| Warning {
+        source,
+        page: None,
+        detail,
+    })
 }
 
 /// The region's boxes and the annotations removed with it (`traces`), with what the report says
@@ -1253,6 +1257,9 @@ struct ClearedImage {
     /// The cleared samples, re-encoded `FlateDecode` — or `JPXDecode` where a component is
     /// deeper than Table 87's sixteen bits or signed ([`OwnRaster::written_as_jpx`]).
     encoded: Vec<u8>,
+    /// Whether a region held the centre of any sample, so that the source's object holds something
+    /// that was marked.
+    is_touched: bool,
     /// Whether a component's cleared samples were set to 1 rather than the domain's zero, whose
     /// code its depth lacks ([`deep::cleared_floor`]).
     raised: bool,
@@ -1421,6 +1428,11 @@ fn clear_images(
         })?;
         let private = placements.iter().any(|clear| clear.private);
         let role = placements.first().map_or(Role::Picture, |clear| clear.role);
+        let is_touched = placements.iter().any(|clear| {
+            let mut any = false;
+            cleared_cells(clear.layout, (clear.ctm, &clear.regions), |_, _| any = true);
+            any
+        });
         let raised = placements.first().is_some_and(|clear| {
             let (floor, opacity_floor) = clear.source.cleared_floor();
             floor.is_some() || opacity_floor.is_some()
@@ -1432,6 +1444,7 @@ fn clear_images(
             of,
             role,
             encoded,
+            is_touched,
             raised,
             written,
             opacity,
@@ -1459,6 +1472,8 @@ struct AppliedPage {
     states: Vec<(Vec<u8>, Dictionary)>,
     /// The new objects the edited content names.
     names: Names,
+    /// The producer's content streams of the page, with what was cut from each.
+    parts: Vec<kept::Part>,
     /// Each Table 195 `/RO` form the content draws after the removal, by the `/XObject` name the
     /// page's resources gain for it.
     overlays: Vec<(Vec<u8>, ObjectId)>,
@@ -1640,6 +1655,8 @@ fn holds(region: [f32; 4], inner: [f32; 4]) -> bool {
 /// image `XObject`s the page's placements ask the removal to clear (§12.5.6.23).
 struct PageEdit {
     content: Vec<u8>,
+    /// What was edited to make [`Self::content`], by places in the producer's.
+    edits: Edits,
     removed: usize,
     clears: Vec<ImageClear>,
     /// How many inline images (§8.9.7) this page spliced — each had its region samples
@@ -1689,12 +1706,11 @@ struct Names {
     /// Each form the region met at one placement and missed at another, whose object therefore
     /// stays.
     missed_forms: HashSet<ObjectId>,
-    /// The same for the images, a picture's masks with it, and whether some placement it missed is
-    /// certain to be seen whole ([`kept`]).
-    missed_images: HashMap<ObjectId, bool>,
+    /// The same for the images, a picture's masks with it.
+    missed_images: HashSet<ObjectId>,
     /// Those of both that a stream no walk enters may draw ([`placements::Seen::drawn_unread`]).
     drawn_unread: HashSet<ObjectId>,
-    /// What else stays though a region covers it ([`Walk::settle_kept`]).
+    /// What else stays though a region covers it ([`kept`]).
     left: kept::Left,
     /// Graphics states the page content names that establish a soft mask on a group's copy.
     masks: AddedMasks,
@@ -2542,9 +2558,6 @@ struct GraphicsState {
     /// opposite: `None` while nothing has clipped the page, and a box of no extent where a clip is
     /// no rectangle ([`certain`]).
     certain_clip: Option<[f32; 4]>,
-    /// Whether a graphics state dictionary stated an entry the walk does not read, which may change
-    /// what a mark shows ([`kept`]).
-    is_partly_read: bool,
 }
 
 impl Default for GraphicsState {
@@ -2570,7 +2583,6 @@ impl Default for GraphicsState {
             stroke_space: None,
             clip: None,
             certain_clip: None,
-            is_partly_read: false,
         }
     }
 }
@@ -2947,8 +2959,6 @@ struct Walk<'a> {
     /// page also draws is that page's too, whatever its own reference count says, so nothing
     /// inside one may be replaced in place.
     inside_shared: usize,
-    /// The placements of pictures followed for whether they are certain to be seen ([`kept`]).
-    kept: kept::Kept,
     /// The most samples a `JPXDecode` image is decoded to at full resolution
     /// ([`RedactPlan::image_samples`]).
     image_samples: u64,
@@ -2999,7 +3009,7 @@ struct Walk<'a> {
     /// [`Names::missed_forms`].
     missed_forms: HashSet<ObjectId>,
     /// [`Names::missed_images`], of every image the page draws clear of the region.
-    missed_images: HashMap<ObjectId, bool>,
+    missed_images: HashSet<ObjectId>,
     /// [`Names::left`].
     left: kept::Left,
     /// At which tiles the page's marks show each tiling pattern's cell ([`tiling`]).
@@ -3076,8 +3086,10 @@ const ENTRY_CHARGE: u64 = 4 << 10;
 /// How many bytes of samples read, or samples tested against a region, cost one byte of content.
 ///
 /// A content byte is lexed and its operator run; a sample is copied or mapped through one transform.
-/// At 16, [`MAX_WALKED`] is 4 Gi samples: ten 600 dpi A4 pictures, each under eight regions, are
-/// inside it, and one picture drawn at thousands of places under a region is not (ADR 10539).
+/// At 16, [`MAX_WALKED`] is 4 Gi samples, and a sample is tested against a region only where the
+/// region's own block holds it, so what a page may mark is an area and not a number of marks: a
+/// 600 dpi A4 picture has 35 Mi samples and an A0 one 558 Mi, so the marks may cover the first a
+/// hundred times over and the second seven times (ADR 10539).
 const SAMPLES_A_BYTE: u64 = 16;
 
 /// What measuring one glyph's marks costs beyond its description: an interpretation of its own,
@@ -3135,7 +3147,6 @@ impl<'a> Walk<'a> {
             form_edits: Vec::new(),
             forms_open: Vec::new(),
             inside_shared: 0,
-            kept: kept::Kept::default(),
             image_samples: ORDINARY_JPX_SAMPLES,
             form_entries: None,
             reading_back: false,
@@ -3155,7 +3166,7 @@ impl<'a> Walk<'a> {
             page_names_outside: HashSet::new(),
             still_shown: HashSet::new(),
             missed_forms: HashSet::new(),
-            missed_images: HashMap::new(),
+            missed_images: HashSet::new(),
             left: kept::Left::default(),
             cells_shown: HashMap::new(),
             cells_cleared: BTreeSet::new(),
@@ -3208,9 +3219,10 @@ impl<'a> Walk<'a> {
         }
         self.settle_page_shadings();
         let located = self.finish_located()?;
-        self.settle_kept()?;
+        self.keep_what_is_drawn_unread();
         Ok(Walked::Settled(Box::new(PageEdit {
-            content: apply_edits(content, self.edits),
+            content: apply_edits(content, self.edits.clone()),
+            edits: self.edits,
             removed: self.removed,
             clears: self.clears,
             inline_images: self.inline_cleared,
@@ -3343,7 +3355,7 @@ impl<'a> Walk<'a> {
                             }
                         }
                         if matches!(keyword, b"BDC" | b"BMC") {
-                            self.open_sequence(content, &operands, start);
+                            self.open_sequence(content, own_operands(keyword, &operands), start);
                         } else if keyword == b"EMC" {
                             self.close_sequence()?;
                         }
@@ -3483,17 +3495,19 @@ fn entry_work(content: &[u8]) -> u64 {
         .saturating_add(ENTRY_CHARGE)
 }
 
-/// How many tests of a sample against a region [`cleared_cells`] makes for `clear`.
-fn clearing_work(clear: &ImageClear) -> u64 {
-    let Some(inverse) = clear.ctm.invert() else {
+/// How many tests of a sample against a region [`cleared_cells`] makes: each region's own block of
+/// samples, so that the work grows with what is marked and not with how far apart the marks lie.
+fn clearing_work(layout: ImageLayout, (ctm, regions): (Transform, &[[f32; 4]])) -> u64 {
+    let Some(inverse) = ctm.invert() else {
         return 0;
     };
-    let (columns, rows) = candidate_block(inverse, clear.layout, &clear.regions);
     let extent = |(from, to): (usize, usize)| to.saturating_sub(from);
-    let tests = extent(columns)
-        .saturating_mul(extent(rows))
-        .saturating_mul(clear.regions.len());
-    u64::try_from(tests).unwrap_or(u64::MAX)
+    regions.iter().fold(0u64, |tests, region| {
+        let (columns, rows) = candidate_block(inverse, layout, *region);
+        let block = extent(columns).saturating_mul(extent(rows));
+        // A region clear of the picture is looked at once all the same.
+        tests.saturating_add(u64::try_from(block).unwrap_or(u64::MAX).max(1))
+    })
 }
 
 /// The operands an operator is given: the last of those before it, as many as Annex A gives it.
@@ -3506,9 +3520,9 @@ fn own_operands<'o>(keyword: &[u8], operands: &'o [(Operand, usize)]) -> &'o [(O
         b"cm" | b"Tm" | b"c" => 6,
         b"re" | b"v" | b"y" => 4,
         b"\"" => 3,
-        b"m" | b"l" | b"Tf" => 2,
+        b"m" | b"l" | b"Tf" | b"BDC" => 2,
         b"w" | b"J" | b"j" | b"M" | b"Tc" | b"Tw" | b"Tz" | b"Tr" | b"Tj" | b"'" | b"Do"
-        | b"gs" | b"sh" => 1,
+        | b"gs" | b"sh" | b"BMC" => 1,
         _ => return operands,
     };
     operands
@@ -4155,7 +4169,7 @@ fn region_still_held(
 /// Clears every sample whose centre lies in a region box under one placement: to the domain's
 /// zero, or to `fill`'s integer per component where a matte decides the cleared value.
 ///
-/// The region is inverse-mapped into image space to bound the work, then each sample centre in
+/// Each region is inverse-mapped into image space to bound the work, then each sample centre in
 /// that block is mapped forward and tested exactly — so a rotated placement clears only the
 /// samples truly inside the region, and the destruction is the region's and no more.
 fn clear_region(
@@ -4174,7 +4188,7 @@ fn clear_region(
 }
 
 /// Hands each sample whose centre a region holds under one placement to `clear`, by its row and its
-/// column.
+/// column: region by region, so that a sample two of them hold is handed over twice.
 fn cleared_cells(
     layout: ImageLayout,
     (ctm, regions): (Transform, &[[f32; 4]]),
@@ -4183,18 +4197,19 @@ fn cleared_cells(
     let Some(inverse) = ctm.invert() else {
         return;
     };
-    let (cols, rows) = candidate_block(inverse, layout, regions);
     let width = as_f32(layout.width);
     let height = as_f32(layout.height);
-    for row in rows.0..rows.1 {
-        for col in cols.0..cols.1 {
-            // §8.9.4: the image is a unit square with the first sample at the upper-left, so
-            // the first row is the top and v runs down as `row` increases.
-            let u = (as_f32(col) + 0.5) / width;
-            let v = 1.0 - (as_f32(row) + 0.5) / height;
-            let point = ctm.apply(Point::new(u, v));
-            if regions.iter().any(|region| contains(*region, point)) {
-                clear(row, col);
+    for region in regions {
+        let (cols, rows) = candidate_block(inverse, layout, *region);
+        for row in rows.0..rows.1 {
+            for col in cols.0..cols.1 {
+                // §8.9.4: the image is a unit square with the first sample at the upper-left, so
+                // the first row is the top and v runs down as `row` increases.
+                let u = (as_f32(col) + 0.5) / width;
+                let v = 1.0 - (as_f32(row) + 0.5) / height;
+                if contains(*region, ctm.apply(Point::new(u, v))) {
+                    clear(row, col);
+                }
             }
         }
     }
@@ -4205,25 +4220,23 @@ fn cleared_cells(
 fn candidate_block(
     inverse: Transform,
     layout: ImageLayout,
-    regions: &[[f32; 4]],
+    region: [f32; 4],
 ) -> ((usize, usize), (usize, usize)) {
     let mut left = f32::INFINITY;
     let mut right = f32::NEG_INFINITY;
     let mut bottom = f32::INFINITY;
     let mut top = f32::NEG_INFINITY;
-    for region in regions {
-        for (x, y) in [
-            (region[0], region[1]),
-            (region[2], region[1]),
-            (region[2], region[3]),
-            (region[0], region[3]),
-        ] {
-            let point = inverse.apply(Point::new(x, y));
-            left = left.min(point.x);
-            right = right.max(point.x);
-            bottom = bottom.min(point.y);
-            top = top.max(point.y);
-        }
+    for (x, y) in [
+        (region[0], region[1]),
+        (region[2], region[1]),
+        (region[2], region[3]),
+        (region[0], region[3]),
+    ] {
+        let point = inverse.apply(Point::new(x, y));
+        left = left.min(point.x);
+        right = right.max(point.x);
+        bottom = bottom.min(point.y);
+        top = top.max(point.y);
     }
     // v is measured up the unit square, `row` down from the top, so the smaller row bounds the
     // larger v.
@@ -4519,6 +4532,8 @@ struct Written {
     restated: Vec<String>,
     /// Each place outside the region that still holds text the removal took (`traces`).
     survivors: Vec<String>,
+    /// What of the marked content stays in the file in the producer's own objects ([`kept::said`]).
+    stays: Vec<(Option<usize>, String)>,
     /// Each removed annotation's payload the output still carries (`traces::carried_payloads`),
     /// and the associated files of what the removal took (`traces::carried_files`).
     payloads: Vec<String>,
@@ -4595,9 +4610,9 @@ fn settle_claim(
     reason = "one ordered assembly: replace, cut, copy the closure, place, look, serialise"
 )]
 fn write_document(
-    document: &Document,
-    root: ObjectId,
+    (document, root): (&Document, ObjectId),
     applied: &mut [AppliedPage],
+    (counts, uses): (&HashMap<u32, usize>, &HashMap<ObjectId, BTreeSet<usize>>),
     (plan, ceilings, checks, partial): (&RedactPlan, Ceilings, &[verify::Check], bool),
     unsigning: &Unsigning,
     sinks: &dyn Sinks,
@@ -4868,6 +4883,11 @@ fn write_document(
     let mut survivors = look_outside(&assembly, document, root, (applied, &values), &replaced);
     survivors.extend(kept.descriptions);
     let still_written = |id: ObjectId| assembly.copied(0, id).is_some() && !replaced.contains(&id);
+    // What the output carries of what a region cut is read from what was written (ADR 10538).
+    let mut edited: HashSet<ObjectId> = kept::in_place(applied).collect();
+    edited.extend(holders.keys());
+    let is_carried = |id: ObjectId| still_written(id) && !edited.contains(&id);
+    let stays = kept::said(document, applied, counts, (&is_carried, uses));
     let mut payloads = traces::carried_payloads(document, &gone, &still_written);
     let mut dropped: Vec<ObjectId> = applied
         .iter()
@@ -4949,6 +4969,7 @@ fn write_document(
             .chain(went)
             .collect(),
         survivors,
+        stays,
         payloads,
         associated: kept.files,
     })
@@ -6857,7 +6878,10 @@ mod font_reading_tests {
     use pdf_model::Pages;
     use pdf_syntax::{Document, Limits};
 
-    use super::{Walk, base_transform, interpret_allowed, map_box};
+    use super::{
+        ImageLayout, MAX_WALKED, SAMPLES_A_BYTE, Walk, base_transform, clearing_work,
+        interpret_allowed, map_box,
+    };
 
     /// How many times the content selects the font before it shows one string.
     const SELECTIONS: usize = 20_000;
@@ -6919,20 +6943,27 @@ mod font_reading_tests {
 
     /// What `asked` answers of a walk of page 1, once it is over.
     fn walked(document: &Document, asked: impl Fn(&Walk<'_>) -> usize) -> Result<usize, String> {
+        walked_under(document, &[[60.0, 690.0, 100.0, 720.0]], asked)
+    }
+
+    /// The same under `regions`, each a box of the page.
+    fn walked_under(
+        document: &Document,
+        regions: &[[f32; 4]],
+        asked: impl Fn(&Walk<'_>) -> usize,
+    ) -> Result<usize, String> {
         let pages = Pages::new(document);
         let page = pages.get(0).expect("the fixture has a page");
         let content = page.content(document);
         let draw = crate::render::page_to_draw(&page, None, false);
         let interpretation = interpret_allowed(document, &draw, None);
-        let region = map_box(base_transform(&page), [60.0, 690.0, 100.0, 720.0]);
+        let base = base_transform(&page);
+        let regions: Vec<[f32; 4]> = regions
+            .iter()
+            .map(|region| map_box(base, *region))
+            .collect();
         let counts = HashMap::new();
-        let mut walk = Walk::new(
-            document,
-            &page,
-            &interpretation,
-            vec![region].into(),
-            &counts,
-        );
+        let mut walk = Walk::new(document, &page, &interpretation, regions.into(), &counts);
         walk.run_stream(&content)?;
         Ok(asked(&walk))
     }
@@ -7036,6 +7067,111 @@ mod font_reading_tests {
         // Each place tests nearly 2^20 samples, 65 536 bytes' worth of the bound, which holds 4 096.
         let many = drawn(&places(9_000), resources, &[picture(1_024)]);
         let refused = walked(&many, |_| 0).expect_err("past the bound");
+        assert!(refused.contains("redact/walked-content"), "{refused}");
+    }
+
+    /// A one-bit scan of `width` by `height` samples.
+    fn scan(width: usize, height: usize) -> String {
+        let length = width.div_ceil(8).saturating_mul(height);
+        format!(
+            "<< /Type /XObject /Subtype /Image /Width {width} /Height {height} \
+             /BitsPerComponent 1 /ColorSpace /DeviceGray /Length {length} >>\nstream\n{}\nendstream",
+            "P".repeat(length)
+        )
+    }
+
+    /// `count` marks the size of a word, spread over a page 612 by 792 units.
+    fn words(count: u8) -> Vec<[f32; 4]> {
+        (0..count)
+            .map(|at| {
+                let left = 20.0 + 50.0 * f32::from(at % 11);
+                let bottom = 20.0 + 25.0 * f32::from(at / 11);
+                [left, bottom, left + 40.0, bottom + 12.0]
+            })
+            .collect()
+    }
+
+    /// **An honest scan is not refused** (ADR 10539): seventy points marked from corner to corner
+    /// test their own samples, and not the picture's 64 Mi once for each mark.
+    #[test]
+    fn a_scan_marked_from_corner_to_corner_is_walked() {
+        let document = drawn(
+            "q 612 0 0 792 0 0 cm /Im Do Q",
+            "/XObject << /Im 5 0 R >>",
+            &[scan(8_192, 8_192)],
+        );
+        let points: Vec<[f32; 4]> = (0..70_u8)
+            .map(|at| {
+                let (x, y) = (f32::from(at) * 8.8, f32::from(at) * 11.4);
+                [x, y, x + 1.0, y + 1.0]
+            })
+            .collect();
+        assert_eq!(
+            walked_under(&document, &points, |walk| walk.clears.len()),
+            Ok(1)
+        );
+    }
+
+    /// The limits ADR 10539 states: a 600 dpi scan of A4 and of A0 under three hundred marks the
+    /// size of a word is walked, and the marks may cover the first a hundred times over and the
+    /// second six.
+    #[test]
+    fn a_600_dpi_scan_under_hundreds_of_marks_is_inside_the_bound() {
+        // §8.3.2.3's unit is 1/72 inch, so a sheet of `side` mm has `side` / 25.4 * 600 samples.
+        let (a4, a0) = ((4_961, 7_016), (19_866, 28_087));
+        let whole = [0.0, 0.0, 612.0, 792.0];
+        let on_the_page = pdf_render::Transform::scale(612.0, 792.0);
+        let cost = |(width, height): (usize, usize), regions: &[[f32; 4]]| {
+            let layout = ImageLayout {
+                width,
+                height,
+                components: 1,
+                bits: 1,
+            };
+            clearing_work(layout, (on_the_page, regions)).div_ceil(SAMPLES_A_BYTE)
+        };
+        let words = words(240);
+        for (sheet, covered) in [(a4, 100), (a0, 6)] {
+            assert!(cost(sheet, &words) < MAX_WALKED / 8);
+            let marks = vec![whole; covered];
+            // What is left holds the reading of the samples, one bit or eight each.
+            let read = u64::try_from(sheet.0 * sheet.1).expect("a small number");
+            assert!(cost(sheet, &marks) + read.div_ceil(SAMPLES_A_BYTE) < MAX_WALKED);
+        }
+        assert!(cost(a4, &vec![whole; 124]) > MAX_WALKED);
+        assert!(cost(a0, &[whole; 8]) > MAX_WALKED);
+
+        let document = drawn(
+            "q 612 0 0 792 0 0 cm /Im Do Q",
+            "/XObject << /Im 5 0 R >>",
+            &[scan(a4.0, a4.1)],
+        );
+        assert_eq!(
+            walked_under(&document, &words, |walk| walk.clears.len()),
+            Ok(1)
+        );
+    }
+
+    /// An inline picture's samples are read and tested like any other's, and held to the same bound
+    /// (ADR 10539).
+    #[test]
+    fn an_inline_picture_is_charged_like_any_other() {
+        let side = 2_048;
+        let samples = vec![0; side * side];
+        let packed = super::flate_encode(&samples, 9).expect("zeros");
+        let hex: String = packed.iter().map(|byte| format!("{byte:02x}")).collect();
+        let one = format!(
+            "q 90 0 0 90 50 680 cm BI /W {side} /H {side} /BPC 8 /CS /G /F [/AHx /Fl] ID {hex}> EI Q\n"
+        );
+        let document = drawn(&one, "", &[]);
+        // Read once and tested under one mark: more than its 4 Mi samples, 16 to the byte.
+        let read = u64::try_from(samples.len()).expect("small") / SAMPLES_A_BYTE;
+        assert_eq!(
+            walked(&document, |walk| usize::from(walk.walked > read)),
+            Ok(1)
+        );
+        let marks = vec![[50.0, 680.0, 140.0, 770.0]; 1_100];
+        let refused = walked_under(&document, &marks, |_| 0).expect_err("past the bound");
         assert!(refused.contains("redact/walked-content"), "{refused}");
     }
 

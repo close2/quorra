@@ -11089,7 +11089,7 @@ fn an_overlay_naming_the_edited_form_draws_the_page_s_copy() {
         !report
             .warnings
             .iter()
-            .any(|warning| warning.detail.contains("as a copy of its own")),
+            .any(|warning| warning.detail.contains("still in this file")),
         "no original is kept, so none is reported kept: {:#?}",
         report.warnings
     );

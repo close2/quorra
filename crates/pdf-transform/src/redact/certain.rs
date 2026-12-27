@@ -203,11 +203,7 @@ fn largest_first<T>(items: &mut Vec<T>, of: impl Fn(&T) -> [f32; 4]) {
 impl GraphicsState {
     /// Narrows what the clip is certain to let through to `path`, where that is one rectangle.
     pub(super) fn narrow_certain_clip(&mut self, path: &PathObject) {
-        let one = match path.subpaths.as_slice() {
-            [only] => corners(only).and_then(|corners| upright(&corners, path.ctm)),
-            _ => None,
-        };
-        self.certain_clip_to(one);
+        self.certain_clip_to(one_rectangle(path));
     }
 
     /// Narrows what the clip is certain to let through to `area`, or to nothing where the clip is
@@ -215,6 +211,14 @@ impl GraphicsState {
     pub(super) fn certain_clip_to(&mut self, area: Option<[f32; 4]>) {
         let area = area.unwrap_or(NOTHING);
         self.certain_clip = Some(self.certain_clip.map_or(area, |clip| shared(clip, area)));
+    }
+}
+
+/// The rectangle `path` is, where it is one alone with its sides parallel to the page's.
+pub(super) fn one_rectangle(path: &PathObject) -> Option<[f32; 4]> {
+    match path.subpaths.as_slice() {
+        [only] => corners(only).and_then(|corners| upright(&corners, path.ctm)),
+        _ => None,
     }
 }
 

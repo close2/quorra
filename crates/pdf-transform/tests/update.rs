@@ -1671,6 +1671,46 @@ fn a_link_to_a_page_left_out_brings_neither_the_page_nor_its_tree() {
     assert!(said("1 other reference(s)"), "{warnings:?}");
 }
 
+/// **An action is said to go by its `/D` only where that names a page that came** (Table 202, which
+/// ranks `/SD` above `/D` and does not say that they name one place): one that `/Next` or `/AA`
+/// reaches, and whose `/D` names a page the tree does not list, goes nowhere.
+#[test]
+fn an_action_that_lost_both_its_places_is_said_to_go_nowhere() {
+    let page = "/Type /Page /Parent 2 0 R /MediaBox [0 0 90 90]";
+    let of = |role: &str, extra: &str| {
+        assembled(&[
+            "<< /Type /Catalog /Pages 2 0 R /StructTreeRoot 4 0 R /MarkInfo << /Marked true >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            &format!("<< {page} {extra} >>"),
+            &format!("<< /Type /StructTreeRoot /K 5 0 R /RoleMap << /Mine {role} >> >>"),
+            "<< /Type /StructElem /S /Mine /P 4 0 R /Pg 3 0 R >>",
+            &format!("<< {page} >>"),
+        ])
+    };
+    let there = "/S /GoTo /D [3 0 R /Fit] /SD [5 0 R /Fit]";
+    let nowhere = "/S /GoTo /D [6 0 R /Fit] /SD [5 0 R /Fit]";
+    let annotation = "/Type /Annot /Subtype /Link /Rect [1 1 9 9]";
+    for entries in [
+        format!("/A << {there} /Next << {nowhere} >> >>"),
+        format!("/A << {there} >> /AA << /E << {nowhere} >> >>"),
+    ] {
+        let incoming = of("/H1", &format!("/Annots [<< {annotation} {entries} >>]"));
+        let edit = Edit::InsertPages { from: 1, at: 2 };
+        let (_, warnings) = amend(&of("/P", ""), edit, Some(&incoming)).expect("inserted");
+        let said = |part: &str| warnings.iter().filter(|said| said.contains(part)).count();
+        assert_eq!(
+            said("1 go-to action(s) on page 1 of source 1 named"),
+            1,
+            "{warnings:?}"
+        );
+        assert_eq!(
+            said("1 go-to action(s) on page 1 of source 1 go nowhere"),
+            1,
+            "{warnings:?}"
+        );
+    }
+}
+
 /// **A structure destination does not bring another file's structure tree in** (ISO 32000-2
 /// §12.6.4.2, Table 202). The two trees here cannot be made one, their `/RoleMap`s stating one role
 /// two ways, so the incoming one is not carried, and a link that names an element of it goes by its

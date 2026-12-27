@@ -460,12 +460,13 @@ impl Walk<'_> {
                 .get(start..start.saturating_add(len))
                 .unwrap_or_default();
             let marks = self.code_box(&quad, codes, code)?;
-            self.code_painted_over(marks);
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
             let placed = self.code_index;
             self.code_index = self.code_index.saturating_add(1);
             self.shown_in_font(meets, marks);
-            self.glyph_drawn(codes, code, meets);
+            if meets {
+                self.glyph_taken(codes, code);
+            }
             if meets {
                 removed_marks = Some(removed_marks.map_or(marks, |union| {
                     [
@@ -580,10 +581,11 @@ impl Walk<'_> {
                 .get(start..start.saturating_add(len))
                 .unwrap_or_default();
             let marks = self.code_box(&quad, codes, code)?;
-            self.code_painted_over(marks);
             let meets = self.regions.iter().any(|region| overlaps(*region, marks));
             self.shown_in_font(meets, marks);
-            self.glyph_drawn(codes, code, meets);
+            if meets {
+                self.glyph_taken(codes, code);
+            }
             met |= meets;
         }
         Ok(met)

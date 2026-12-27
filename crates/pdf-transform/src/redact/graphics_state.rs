@@ -128,7 +128,6 @@ impl Walk<'_> {
             Object::Null => {}
             mask => self.graphics.soft_masked = mask.as_dict().is_some(),
         }
-        self.graphics.is_partly_read |= super::kept::states_more(dict);
         self.graphics.dash_entry(self.document, dict);
         Ok(())
     }

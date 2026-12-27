@@ -240,7 +240,6 @@ impl Walk<'_> {
             bbox[2] + reach,
             bbox[3] + reach,
         ];
-        self.painted_over(Some(widened));
         if !self.regions.iter().any(|region| overlaps(*region, widened)) {
             // The path is nowhere near a redaction: its bytes cross the output untouched, and a
             // pattern it paints in is drawn as the producer wrote it.

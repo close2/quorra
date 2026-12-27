@@ -8,7 +8,10 @@ use pdf_syntax::lexer::Lexer;
 use pdf_syntax::object::{Name, Object, Stream};
 use pdf_syntax::serialize::flate_encode;
 
-use super::{ImageLayout, Walk, build_inline_image, clear_region, end_of_ei, overlaps, row_stride};
+use super::{
+    ImageLayout, Walk, build_inline_image, clear_region, clearing_work, end_of_ei, overlaps,
+    row_stride,
+};
 
 impl Walk<'_> {
     /// An inline image (§8.9.7): its `BI`\u{2026}`ID`\u{2026}`EI` run is spliced when it meets the
@@ -34,7 +37,6 @@ impl Walk<'_> {
         );
         lexer.seek(scan.resume);
         let bbox = self.unit_square();
-        self.painted_over(Some(bbox));
         if let Ok(image) = &scan.image {
             self.stencil_painted(&image.dict, bbox)?;
         }
@@ -76,7 +78,10 @@ impl Walk<'_> {
     /// the original sample (ADR 1126). An image behind one of the two codecs Table 92 lets an
     /// inline image name, `DCTDecode` and `CCITTFaxDecode`, is decoded and re-expressed as an
     /// image `XObject` behind one is ([`Self::inline_filter_output`]).
-    fn spliced_inline_image(&self, stream: &Stream) -> Result<Vec<u8>, String> {
+    ///
+    /// The samples read and tested are charged to the walk's bound as an image `XObject`'s are
+    /// (ADR 10539): a run of one value takes a thousandth of its samples in the content stream.
+    fn spliced_inline_image(&mut self, stream: &Stream) -> Result<Vec<u8>, String> {
         let image = self.document.image_stream(stream).ok_or_else(|| {
             "§8.9.7: an inline image meeting the region did not decode to samples; the page is \
              refused"
@@ -113,6 +118,8 @@ impl Walk<'_> {
                     .to_owned(),
             );
         }
+        self.charge_samples(u64::try_from(samples.len()).unwrap_or(u64::MAX))?;
+        self.charge_samples(clearing_work(layout, (self.ctm, &self.regions)))?;
         clear_region(
             &mut samples,
             stride,
