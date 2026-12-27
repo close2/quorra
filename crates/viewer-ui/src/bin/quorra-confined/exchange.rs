@@ -699,7 +699,7 @@ impl Host {
                 format_args!("the worker is still performing it past the warning"),
             );
         }
-        let loses = if self.holds_unsaved_work() {
+        let loses = if self.would_lose_work() {
             viewer_host::status::AND_LOSES
         } else {
             ""
@@ -808,11 +808,16 @@ pub(crate) mod tests {
         assert_eq!(host.held.len(), 1);
     }
 
-    /// The title says that what is not saved goes with the worker, where something is not.
+    /// The title says that what is not saved goes with the worker, where something is not: an edit,
+    /// or a letter typed meanwhile for the field that has the keyboard, which is lost with it.
     #[test]
     fn a_long_wait_says_what_escape_loses() {
         let mut host = opened();
-        for (dirty, said) in [(false, false), (true, true)] {
+        for (dirty, typed, said) in [
+            (false, false, false),
+            (false, true, true),
+            (true, false, true),
+        ] {
             let _ = host.edits.told(dirty);
             let (tell, told) = channel::<()>();
             host.start(move |_| {
@@ -825,6 +830,11 @@ pub(crate) mod tests {
                 host.mind_the_exchange();
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
+            if typed {
+                host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+                host.press(&Key::Character("x".into()));
+                host.mind_the_exchange();
+            }
             let title = host.waiting_said().expect("said").to_owned();
             assert!(title.contains("press Escape"), "{title}");
             assert_eq!(
@@ -832,6 +842,8 @@ pub(crate) mod tests {
                 said,
                 "{title}"
             );
+            host.held.clear();
+            host.typing = None;
             drop(tell);
             turns(&mut host, |host| !host.busy());
             assert!(host.waiting.is_none());

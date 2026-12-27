@@ -89,6 +89,13 @@ pub const BEHIND: &str = "another question waits until the one on the screen is 
 pub const MOST_WAITING: usize = 16;
 /// What a reader is told where a question found that many waiting.
 pub const TOO_MANY: &str = "a question was answered no, because too many were waiting already";
+/// The longest question a window of a confined worker puts, in bytes of what it says. The strings a
+/// document chose are shown in one whole or not at all ([`crate::policy::shown_in_a_question`]), so
+/// one longer than a person reads is answered no rather than cut. A choice: twice what the longest
+/// path and a long address take together.
+pub const LONGEST_ASKED: usize = 16 * 1024;
+/// What a reader is told of a question longer than [`LONGEST_ASKED`].
+pub const TOO_LONG: &str = "a question was answered no, because what it names is too long to read";
 /// What a reader is told where one more question came to a window that keeps none waiting, or a
 /// script's while another script's is on the screen.
 pub const ALREADY_ASKED: &str = "another question is already on the window";

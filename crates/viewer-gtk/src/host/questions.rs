@@ -207,10 +207,8 @@ pub(crate) fn script_window(
     column.set_margin_bottom(12);
     column.set_margin_start(12);
     column.set_margin_end(12);
-    let text = gtk4::Label::new(Some(script_asks::text(question)));
-    text.set_xalign(0.0);
-    text.set_wrap(true);
-    column.append(&text);
+    let text = words_of(script_asks::text(question));
+    column.append(&no_taller_than_a_window(&text));
     let password = matches!(question, ScriptQuestion::Response { password: true, .. });
     // Whether it was answered lives beside the dialogue, for `put_a_question`'s reason.
     let answered = Rc::new(Cell::new(false));
@@ -256,6 +254,29 @@ pub(crate) fn script_window(
     (dialog, answered)
 }
 
+/// A dialogue's words, wrapped at its width: inside a word too, since an address is one word of any
+/// length and a label asks for the width of its longest.
+fn words_of(text: &str) -> gtk4::Label {
+    let label = gtk4::Label::new(Some(text));
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_wrap_mode(gtk4::pango::WrapMode::WordChar);
+    label
+}
+
+/// `words`, a document's, as tall as they are up to a height that leaves what stands under them on
+/// any screen, and scrolled past it: the sentence that says what an answer does and the buttons are
+/// this program's, and no document may push them out of sight.
+fn no_taller_than_a_window(words: &gtk4::Label) -> gtk4::ScrolledWindow {
+    const TALLEST: i32 = 320;
+    gtk4::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk4::PolicyType::Never)
+        .propagate_natural_height(true)
+        .max_content_height(TALLEST)
+        .child(words)
+        .build()
+}
+
 /// One button of a script's dialogue: its label, and the answer it gives when pressed.
 type Choice = (String, Rc<dyn Fn() -> viewer_core::ScriptAnswer>);
 
@@ -269,8 +290,7 @@ fn script_choices(
 ) -> (Vec<Choice>, Option<gtk4::Entry>) {
     use viewer_core::{AlertButton, ScriptAnswer, ScriptQuestion};
     let dim = |words: &str| {
-        let label = gtk4::Label::new(Some(words));
-        label.set_xalign(0.0);
+        let label = words_of(words);
         label.add_css_class("dim-label");
         label
     };
@@ -291,7 +311,7 @@ fn script_choices(
         }
         ScriptQuestion::Response { default, label, .. } => {
             if let Some(label) = label {
-                column.append(&dim(label));
+                column.append(&no_taller_than_a_window(&dim(label)));
             }
             let entry = gtk4::Entry::new();
             entry.set_text(default);
@@ -341,13 +361,13 @@ pub(crate) fn question_window(
     column.set_margin_start(12);
     column.set_margin_end(12);
     for (text, dim) in [(&words.reasons, false), (&words.choice, true)] {
-        let label = gtk4::Label::new(Some(text));
-        label.set_xalign(0.0);
-        label.set_wrap(true);
+        let label = words_of(text);
         if dim {
             label.add_css_class("dim-label");
+            column.append(&label);
+        } else {
+            column.append(&no_taller_than_a_window(&label));
         }
-        column.append(&label);
     }
     let buttons = gtk4::Box::new(gtk4::Orientation::Horizontal, 6);
     buttons.set_halign(gtk4::Align::End);

@@ -51,10 +51,27 @@ fn sources(under: &Path, into: &mut Vec<PathBuf>) {
 }
 
 /// The statements of `source` that print with the standard library's macros and name no escape,
-/// each by its line. One with no placeholder prints this program's own words, as its usage is. What a file's own test module prints is not the program's.
+/// each by its line. One with no placeholder prints this program's own words, as its usage is.
 fn raw_lines(source: &str) -> Vec<usize> {
-    let program = source.split("#[cfg(test)]\nmod ").next().unwrap_or(source);
+    let program = without_its_tests(source);
     let mut found = Vec::new();
+    for (at, _) in program.match_indices("dbg!(") {
+        let line_starts = program[..at].rfind('\n').map_or(0, |end| end + 1);
+        if !program[line_starts..at].trim_start().starts_with("//") {
+            found.push(program[..at].matches('\n').count() + 1);
+        }
+    }
+    for call in ["write!(", "writeln!("] {
+        for (at, _) in program.match_indices(call) {
+            let statement = statement(&program[at..]);
+            let to_the_terminal = ["stderr()", "stdout()"]
+                .iter()
+                .any(|stream| statement.contains(stream));
+            if to_the_terminal && statement.contains('{') && !statement.contains("untrusted::") {
+                found.push(program[..at].matches('\n').count() + 1);
+            }
+        }
+    }
     for (at, _) in program.match_indices("print") {
         let macro_starts = if program[..at].ends_with('e') {
             at - 1
@@ -73,13 +90,73 @@ fn raw_lines(source: &str) -> Vec<usize> {
         if !called || part_of_a_name || before.starts_with("//") {
             continue;
         }
-        let statement = &program[at..];
-        let statement = &statement[..statement.find(");\n").unwrap_or(statement.len())];
+        let statement = statement(&program[at..]);
         if statement.contains('{') && !statement.contains("untrusted::") {
             found.push(program[..at].matches('\n').count() + 1);
         }
     }
+    found.sort_unstable();
     found
+}
+
+/// `source` without the test modules written in it, whose every line is left empty so that the rest
+/// keep their numbers. A module of tests in a file of its own is a declaration, and what follows it
+/// is the program's.
+fn without_its_tests(source: &str) -> String {
+    let mut program = String::with_capacity(source.len());
+    let mut lines = source.split_inclusive('\n');
+    let mut for_tests = false;
+    while let Some(line) = lines.next() {
+        program.push_str(line);
+        if line.trim_end() == "#[cfg(test)]" {
+            for_tests = true;
+        } else if for_tests && line.starts_with("mod ") && line.trim_end().ends_with('{') {
+            for_tests = false;
+            // A module at the margin ends at the first brace there, as `rustfmt` writes it.
+            for tested in lines.by_ref() {
+                program.push('\n');
+                if tested.trim_end() == "}" {
+                    break;
+                }
+            }
+        } else if !line.starts_with([' ', '#', ')', '/']) {
+            // Another attribute, as long as it is, may stand between the two; anything else is what
+            // the first was of.
+            for_tests = false;
+        }
+    }
+    program
+}
+
+/// The macro call `from` begins with, to the parenthesis that closes it; brackets inside a string or
+/// a character count for nothing.
+fn statement(from: &str) -> &str {
+    let mut depth = 0_usize;
+    let mut quoted = false;
+    let mut characters = from.char_indices();
+    while let Some((at, character)) = characters.next() {
+        match character {
+            '\\' if quoted => {
+                characters.next();
+            }
+            '"' => quoted = !quoted,
+            '\'' if !quoted => {
+                // `'('` and `'"'`; a lifetime has no quote two characters on.
+                if from[at..].chars().nth(2) == Some('\'') {
+                    characters.nth(1);
+                }
+            }
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => {
+                depth -= 1;
+                if depth == 0 {
+                    return &from[..=at];
+                }
+            }
+            _ => {}
+        }
+    }
+    from
 }
 
 /// The reading itself: what it must refuse and what it must let by.
@@ -96,6 +173,29 @@ fn a_raw_line_is_found_and_an_escaped_one_is_not() {
         raw_lines("eprintln!(\n    \"{}\",\n    untrusted::lines(said)\n);\n"),
         [0_usize; 0]
     );
+    // What stands after a test module, in a file of its own or in this one, is the program's.
+    assert_eq!(
+        raw_lines("#[cfg(test)]\nmod tests;\nfn a() { eprintln!(\"{x}\"); }\n"),
+        [3]
+    );
+    assert_eq!(
+        raw_lines(
+            "#[cfg(test)]\nmod tests {\n    fn b() { println!(\"{x}\"); }\n}\nfn a() { println!(\"{x}\"); }\n"
+        ),
+        [5]
+    );
+    // An escape clears its own statement and not the one before it.
+    assert_eq!(
+        raw_lines(
+            "x.map(|a| eprintln!(\"{a} :)\")).ok()\n}\nfn b() { eprintln!(\"{}\", untrusted::said(a)); }\n"
+        ),
+        [1]
+    );
+    assert_eq!(
+        raw_lines("let _ = writeln!(std::io::stderr(), \"{x}\");\nwriteln!(out, \"{x}\");\n"),
+        [1]
+    );
+    assert_eq!(raw_lines("let a = dbg!(b);\n"), [1]);
 }
 
 #[test]

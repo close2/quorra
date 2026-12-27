@@ -604,7 +604,7 @@ fn find_reads_the_document_through_the_worker() {
         },
     );
     bar.set_search_mode(false);
-    assert!(window.borrow().needle.is_empty() && window.borrow().pages_left == 0);
+    assert!(window.borrow().needle.is_empty() && !window.borrow().steps.runs());
     turn_until(&window, "stopped drawing the needle's place", |window| {
         window.chrome.borrow().matches().is_empty()
     });

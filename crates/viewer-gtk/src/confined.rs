@@ -492,9 +492,9 @@ pub struct ConfinedWindow {
     find: (gtk4::SearchBar, gtk4::SearchEntry),
     /// What the find bar is looking for; the courier asks the page's places of it each exchange.
     needle: String,
-    /// How many pages the search still has to read; while it is above zero the window asks for
-    /// the next step after each one.
-    pages_left: usize,
+    /// The steps of the search that is running; while pages are left the window asks for the next
+    /// after each one.
+    steps: viewer_host::finding::Steps,
     /// The answers are owed again without a command — the needle changed while nothing was out.
     reask: bool,
     /// Where the pointer last was over the pages, in device pixels of the viewport: the point
@@ -686,7 +686,7 @@ impl ConfinedWindow {
                 chrome_layer,
                 find,
                 needle: String::new(),
-                pages_left: 0,
+                steps: viewer_host::finding::Steps::default(),
                 reask: false,
                 pointer: None,
                 arranging: arranging::Arranging::default(),
@@ -892,37 +892,6 @@ impl ConfinedWindow {
         format!("cannot open {}: {problem}", self.file.path().display())
     }
 
-    /// §7.6.4.1: the file last sent is encrypted and the worker's viewer could not open it with
-    /// what it was given — the tab's own, or one a link named, which the prompt then names. The
-    /// prompt goes up while attempts are left, and the attempts' end is said and leaves the window
-    /// open — [`viewer_host::password`]'s rules, every window's (ADR 5103).
-    fn password_required(&mut self) {
-        // The prompt on the screen is answered before another stands over it.
-        if self.prompt.is_some() {
-            return;
-        }
-        self.file.locked();
-        match self.asking.required() {
-            viewer_host::password::Ask::Prompt { attempt, of } => {
-                let me = self.me.clone();
-                self.prompt = Some(crate::host::password_window(
-                    &self.window,
-                    self.file.prompted_for(),
-                    attempt,
-                    of,
-                    Rc::new(move |typed| {
-                        if let Some(this) = me.upgrade() {
-                            this.borrow_mut().password_supplied(typed);
-                        }
-                    }),
-                ));
-            }
-            viewer_host::password::Ask::Exhausted => {
-                self.password_declined(viewer_host::password::EXHAUSTED);
-            }
-        }
-    }
-
     /// What the prompt was answered with: the file it was about opened again in the same worker
     /// with the password inside `Command::Open` (ADR 0718's direction), or the decline said.
     fn password_supplied(&mut self, typed: Option<viewer_core::Secret>) {
@@ -964,10 +933,7 @@ impl ConfinedWindow {
         self.say(why);
         if let Some(purpose) = self.file.declined() {
             self.asking = viewer_host::password::Asking::new();
-            self.dispatch(Command::Supply {
-                purpose,
-                bytes: None,
-            });
+            self.not_supplied(purpose);
         }
     }
 
@@ -1540,23 +1506,40 @@ impl ConfinedWindow {
         self.sounds.end();
         self.clips.end();
         crate::host::media_window::keep_the_media_window(self);
-        if let Some(prompt) = self.prompt.take() {
-            prompt.destroy();
-        }
+        self.withdraw_every_dialogue();
         self.worker = None;
     }
 
     /// The next occurrence anywhere in the document, or the previous one.
     fn find_next(&mut self, backward: bool) {
         if let Some(command) = viewer_host::finding::start(&self.needle, backward) {
+            self.steps.begins();
             self.dispatch(command);
+        }
+    }
+
+    /// A step of the search has answered: said, and the next asked for while pages are left — a page
+    /// a step, as the in-process window asks on idle. One that belongs to no search is nothing to
+    /// anybody: the last of a search the person has since ended, or a worker's own.
+    fn searched(&mut self, found: Option<&viewer_core::Found>, remaining: usize, wrapped: bool) {
+        if !self.steps.heard(remaining) {
+            return;
+        }
+        self.say(&viewer_host::finding::searched(
+            &self.needle,
+            found,
+            remaining,
+            wrapped,
+        ));
+        if self.steps.runs() {
+            self.dispatch(Command::Find(Find::Continue));
         }
     }
 
     /// The find bar closed: the search is forgotten and its places no longer drawn.
     fn stop_finding(&mut self) {
         self.needle.clear();
-        self.pages_left = 0;
+        self.steps.ends();
         self.dispatch(Command::Find(Find::Stop));
         self.mark();
     }
@@ -1635,11 +1618,10 @@ impl ConfinedWindow {
     /// password.
     fn worker_gone(&mut self) {
         self.worker = None;
-        if let Some(prompt) = self.prompt.take() {
-            // Destroyed rather than closed: a close is the reader's decline.
-            prompt.destroy();
-        }
-        if std::mem::take(&mut self.pages_left) > 0 && self.stopped.is_none() {
+        self.withdraw_the_prompt();
+        // Its script went with it, and the next worker's asks for itself; that the worker ended is said.
+        self.take_down_the_script();
+        if self.steps.ends() && self.stopped.is_none() {
             self.say(viewer_host::finding::CUT_SHORT);
         }
     }
@@ -1834,9 +1816,13 @@ impl ConfinedWindow {
             self.let_go();
             self.edits = viewer_host::unsaved::Edits::Saved;
             // The worker's plan was of the file that was here before.
-            self.pages_left = 0;
+            self.steps.ends();
             self.strip.rename(&self.column, self.file.name());
             self.retitle();
+        }
+        if afresh || !replaces {
+            // Annex O's `search`, which the address it was opened at may have begun.
+            self.steps.begins();
         }
         self.opening_is_due(afresh);
         self.report_due.opened();
@@ -1929,21 +1915,7 @@ impl ConfinedWindow {
                 remaining,
                 wrapped,
                 ..
-            } => {
-                self.pages_left = remaining;
-                let said = viewer_host::finding::searched(
-                    &self.needle,
-                    found.as_ref(),
-                    remaining,
-                    wrapped,
-                );
-                self.say(&said);
-                if remaining > 0 {
-                    // The search reads a page a step, and the next step is asked for once this
-                    // one is answered, as the in-process window asks on idle.
-                    self.dispatch(Command::Find(Find::Continue));
-                }
-            }
+            } => self.searched(found.as_ref(), remaining, wrapped),
             Event::OpenUri { uri, .. } => self.follow_the_link(&uri),
             // What the window needs nothing from: the count arrives with `PageChanged`, and a
             // damaged region is in the next frame the batch already asked for.

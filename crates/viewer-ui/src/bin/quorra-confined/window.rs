@@ -172,20 +172,27 @@ impl Host {
     /// What the window says as it closes, where an edit is still unsaved: the worker and its
     /// document end with the window, so what was typed and not saved is lost, and the reader is
     /// told so rather than left to find out (review 2394, U09).
+    pub(crate) fn closing_said(&self) -> Option<&'static str> {
+        self.edits.closed(
+            viewer_host::unsaved::Closing::Window,
+            self.would_lose_work(),
+        )
+    }
+
+    /// Whether ending the worker now loses something the person did: read as the window closes and
+    /// by the title that offers Escape, so that both say the same of one wait.
     ///
     /// What waits behind a busy worker counts where it may be a change: a key while a field may have
     /// the keyboard, and a button let go, because only the worker knows what is under it. A click on
     /// bare page is then one sentence too many, the price ADR 10320 takes for never one too few.
-    pub(crate) fn closing_said(&self) -> Option<&'static str> {
-        let waits = self.holds_unsaved_work()
+    pub(crate) fn would_lose_work(&self) -> bool {
+        self.holds_unsaved_work()
             || self.held.iter().any(|held| match held {
                 Held::Command { command, .. } => viewer_host::kept_edits::is_a_change(command),
                 Held::Key { .. } => self.typing.is_some() || self.may_be_a_fields(),
                 Held::Click { state, .. } => *state == winit::event::ElementState::Released,
                 _ => false,
-            });
-        self.edits
-            .closed(viewer_host::unsaved::Closing::Window, waits)
+            })
     }
 
     /// The file's own name, for the title.

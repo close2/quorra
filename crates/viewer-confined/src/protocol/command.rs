@@ -23,7 +23,7 @@ use super::view_fields::{
     decode_page_target, decode_viewing, decode_zoom, encode_page_target, encode_viewing,
     encode_zoom,
 };
-use super::wire::{Reader, Writer};
+use super::wire::{Element, Reader, Writer};
 
 /// Command discriminants. One per variant of [`viewer_core::Command`] that crosses.
 pub(super) mod command_kind {
@@ -1046,18 +1046,10 @@ pub(crate) fn decode_command_holding(
             let at = pdf_signature::x509::Instant::from_unix_seconds(reader.i64("an instant")?);
             let source = reader.string("the anchors' source")?;
             let count = reader.u32("a trust anchor count")?;
-            let mut certificates = Vec::new();
-            for _ in 0..count {
-                let name = reader.string("a trust anchor's name")?;
-                certificates.push((name, reader.bytes("a trust anchor")?.to_vec()));
-            }
+            let certificates = named_files(&mut reader, "a trust anchor", count)?;
             let lists_source = reader.string("the trusted lists' source")?;
             let count = reader.u32("a trusted list count")?;
-            let mut lists = Vec::new();
-            for _ in 0..count {
-                let name = reader.string("a trusted list's name")?;
-                lists.push((name, reader.bytes("a trusted list")?.to_vec()));
-            }
+            let lists = named_files(&mut reader, "a trusted list", count)?;
             let rules = match reader.u8("an applicability rule set")? {
                 0 => Rules::RealTimeNotRequired,
                 1 => Rules::RealTimeRequired,
@@ -1097,20 +1089,17 @@ pub(crate) fn decode_command_holding(
         k::REFERENCE_FILES => {
             let source = reader.string("the reference files' source")?;
             let count = reader.u32("a reference file count")?;
-            let mut files = Vec::new();
-            for _ in 0..count {
-                let name = reader.string("a reference file's name")?;
-                files.push((name, reader.bytes("a reference file")?.to_vec()));
-            }
+            let files = named_files(&mut reader, "a reference file", count)?;
             Command::References(viewer_core::ReferenceFiles { files, source })
         }
         k::AUDIENCE => {
             let mut lists: [Vec<String>; 3] = [Vec::new(), Vec::new(), Vec::new()];
             for names in &mut lists {
-                let count = reader.u32("a reader name count")?;
-                for _ in 0..count {
-                    names.push(reader.string("a reader's name")?);
-                }
+                let what = "a reader's name";
+                let count = as_count(what, reader.u32("a reader name count")?)?;
+                *names = reader.collected(what, count, Element::of::<String>(), |reader| {
+                    reader.string(what)
+                })?;
             }
             let [individual, title, organisation] = lists;
             let stated = reader.u8("whether a language was stated")? != 0;
@@ -1604,6 +1593,24 @@ fn encode_supplied(writer: &mut Writer, purpose: Purpose, bytes: Option<&[u8]>) 
             writer.u8(0);
         }
     }
+}
+
+/// A `u32` count as this machine's.
+fn as_count(what: &'static str, count: u32) -> Result<usize, ProtocolError> {
+    usize::try_from(count).map_err(|_| ProtocolError::Unrecognised { what, value: count })
+}
+
+/// `count` of a host's files, each a name and its bytes.
+fn named_files(
+    reader: &mut Reader<'_>,
+    what: &'static str,
+    count: u32,
+) -> Result<Vec<(String, Vec<u8>)>, ProtocolError> {
+    let count = as_count(what, count)?;
+    let counted = Element::of::<(String, Vec<u8>)>();
+    reader.collected(what, count, counted, |reader| {
+        Ok((reader.string(what)?, reader.owned_bytes(what)?))
+    })
 }
 
 /// What [`encode_supplied`] wrote.

@@ -16,8 +16,9 @@ of them carry a document's words cannot be told by looking: an error quotes a na
 `quorra-confined`, `quorra-gtk` and `quorra-qt`. Each writes the whole line through `untrusted::said`: controls and bidirectional
 controls become escapes, and a line ends at 4096 bytes. The programs' own words hold neither, so they are unchanged.
 
-**A test reads the sources** of the windows, `viewer-host` and `viewer-confined` and refuses a raw print. Its short list of
-exceptions gives each its reason.
+**A test reads the sources** of the windows, `viewer-host` and `viewer-confined` and refuses a raw print, a `write!` to either stream and a
+`dbg!`. Every file is read whole but for the test modules written in it, and each statement is judged by itself. A short list of exceptions
+gives each its reason.
 
 **What a title bar or a tab shows goes the same way**: `documents::label` and `titled` escape a file's name and a document's `/Title`,
 and each window composes its title through `terminal::line`. So do the sentences that a document cannot be opened, or has no pages.

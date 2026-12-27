@@ -1094,7 +1094,9 @@ fn a_hostile_tiling_record_is_refused_by_name() {
         display_list::encode_marked(&page.list, &marked).expect("the page encodes")
     };
     let refusal = |edit: &dyn Fn(&mut pdf_render::TilingMark)| {
-        display_list::decode_marked(&encoded(edit)).expect_err("the record is refused")
+        let bytes = encoded(edit);
+        display_list::decode_marked(&mut Reader::new(&[]), &bytes)
+            .expect_err("the record is refused")
     };
     let clips = u32::try_from(page.list.clip_count()).expect("a page's clips are few");
     assert!(matches!(
@@ -1122,7 +1124,8 @@ fn a_hostile_tiling_record_is_refused_by_name() {
         .get_mut(at.saturating_add(record.len()).saturating_sub(1))
         .expect("the cell's last byte") = 1;
     assert!(matches!(
-        display_list::decode_marked(&bytes).expect_err("the record is refused"),
+        display_list::decode_marked(&mut Reader::new(&[]), &bytes)
+            .expect_err("the record is refused"),
         ProtocolError::OutOfTable {
             what: "a tiling mark's cell",
             index: 1,

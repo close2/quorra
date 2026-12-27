@@ -2,6 +2,8 @@
 //!
 //! The bytes are unchanged by the split that made this module (ADR 2256).
 
+use std::collections::BTreeSet;
+
 use pdf_render::{Raster, RasterFormat};
 use viewer_core::Command;
 
@@ -201,7 +203,7 @@ impl HeldLists {
     /// Closes a frame: `listed` are the pages whose marks it carried and `shown` every page it
     /// carried. A page that crossed as pixels or a window is forgotten; the pages that left the
     /// frame replace the pages left before them, where their bytes fit the memo's budget.
-    pub(super) fn retain(&mut self, listed: &[usize], shown: &[usize]) {
+    pub(super) fn retain(&mut self, listed: &BTreeSet<usize>, shown: &BTreeSet<usize>) {
         let (kept, gone): (Pages, Pages) = std::mem::take(&mut self.by_page)
             .into_iter()
             .partition(|(page, _)| listed.contains(page));
@@ -285,7 +287,11 @@ pub(super) fn decode_list_payload(
     let list = if let Some(list) = held.same(page, bytes) {
         list
     } else {
-        let list = std::sync::Arc::new(display_list::decode_sharing(bytes, &mut held.shared)?);
+        let list = std::sync::Arc::new(display_list::decode_sharing_within(
+            reader,
+            bytes,
+            &mut held.shared,
+        )?);
         held.keep(page, bytes, &list);
         list
     };

@@ -2,7 +2,7 @@
 //!
 //! The bytes are unchanged by the split that made this module (ADR 2256).
 
-use pdf_render::{RasterFormat, Size};
+use pdf_render::{DisplayList, RasterFormat, Size};
 use viewer_core::{Answer, PageGeometry};
 
 use crate::Reply;
@@ -17,7 +17,7 @@ use super::payload::{
 use super::view_fields::{
     cut_code, cut_of, decode_viewing, encode_viewing, tagging_code, tagging_of,
 };
-use super::wire::{Reader, Writer, read_quads};
+use super::wire::{Counts, Element, Reader, Writer, read_quads};
 use super::{
     PAYLOAD_LIST, PAYLOAD_LIST_AGAIN, PAYLOAD_PIXELS_AGAIN, PAYLOAD_RASTER, PAYLOAD_WINDOW,
 };
@@ -654,31 +654,36 @@ pub(crate) fn decode_answer_reusing(
         k::LOGICAL_SELECTION => Reply::LogicalSelection(reader.string("the selected text")?),
         k::FRAME => {
             let answer = reader.u64("a frame answer's number")?;
-            let count = reader.usize("a frame count")?;
-            let mut frames = Vec::new();
             // The pages whose marks this frame carries: what `held` keeps is bounded by them,
             // and a page that crossed as pixels — or left the frame — is forgotten with the
             // frame that says so.
-            let mut listed = Vec::new();
-            let mut shown = Vec::new();
-            for _ in 0..count {
+            let mut listed = std::collections::BTreeSet::new();
+            let mut shown = std::collections::BTreeSet::new();
+            let framed = Element::of::<crate::Framed>().beside::<(Counts, DisplayList)>();
+            let frames = reader.table("a frame's pages", framed, |reader| {
                 let page = reader.usize("a page index")?;
-                shown.push(page);
+                // Once each: what this side holds of a page may be named again in a few bytes.
+                if !shown.insert(page) {
+                    return Err(ProtocolError::Unbuildable {
+                        what: "a frame",
+                        why: "one page is in it twice",
+                    });
+                }
                 let before = reader.remaining();
                 let kind = reader.u8("a frame payload")?;
                 let payload = match kind {
                     PAYLOAD_RASTER => crate::Payload::Raster(std::sync::Arc::new(
-                        decode_raster_payload(&mut reader)?.into(),
+                        decode_raster_payload(reader)?.into(),
                     )),
                     PAYLOAD_LIST => {
-                        listed.push(page);
-                        decode_list_payload(&mut reader, page, held)?
+                        listed.insert(page);
+                        decode_list_payload(reader, page, held)?
                     }
-                    PAYLOAD_WINDOW => decode_window_payload(&mut reader, held)?,
+                    PAYLOAD_WINDOW => decode_window_payload(reader, held)?,
                     PAYLOAD_PIXELS_AGAIN => held.pixels_again(page)?,
                     PAYLOAD_LIST_AGAIN => {
-                        listed.push(page);
-                        decode_list_again(&mut reader, page, held)?
+                        listed.insert(page);
+                        decode_list_again(reader, page, held)?
                     }
                     value => {
                         return Err(ProtocolError::Unrecognised {
@@ -688,7 +693,7 @@ pub(crate) fn decode_answer_reusing(
                     }
                 };
                 let bytes = before.saturating_sub(reader.remaining());
-                frames.push(crate::Framed {
+                Ok(crate::Framed {
                     page,
                     payload,
                     bytes,
@@ -696,8 +701,8 @@ pub(crate) fn decode_answer_reusing(
                     origin: reader.point("an origin")?,
                     // After the origin, so `bytes` stays the payload's alone (ADR 2316).
                     declined: reader.bool("whether a draw of the page declined a mark")?,
-                });
-            }
+                })
+            })?;
             held.retain(&listed, &shown);
             held.took(answer, &frames);
             Reply::Frame(frames)
@@ -811,8 +816,8 @@ pub(crate) fn decode_answer_reusing(
                     });
                 }
             };
-            let (list, marked) =
-                display_list::decode_marked(reader.bytes("a print page's display list")?)?;
+            let marks = reader.bytes("a print page's display list")?;
+            let (list, marked) = display_list::decode_marked(&mut reader, marks)?;
             Reply::PrintPage {
                 page,
                 list: std::sync::Arc::new(list),

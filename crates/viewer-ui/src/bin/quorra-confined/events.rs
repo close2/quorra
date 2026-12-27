@@ -142,6 +142,17 @@ impl Host {
             }
             Event::PasswordRequired { .. } => {
                 // The file a document named, where it is the one that asks (ADR 1332).
+                if self.password.shown {
+                    // The card stays about the file it names, with what is typed into it.
+                    viewer_host::say!("note: {}", viewer_host::password::ALREADY_ASKED);
+                    if let Some(purpose) = self.file.locked_behind_the_prompt() {
+                        self.dispatch(Command::Supply {
+                            purpose,
+                            bytes: None,
+                        });
+                    }
+                    return;
+                }
                 self.file.locked();
                 self.password_required();
             }

@@ -248,3 +248,142 @@ fn a_second_question_waits_for_the_answer_to_the_first() {
     }
     assert_eq!(answered, MOST_WAITING.saturating_add(1));
 }
+
+/// A window that asks about links, on the screen, with nothing out to its worker.
+fn a_window_that_asks(name: &str) -> Rc<RefCell<ConfinedWindow>> {
+    let mut confining = nothing_restricted();
+    confining.links = viewer_host::Links::Ask;
+    let path = written(name, &super::a_page_of_each_arm());
+    let window = a_window_confined(&path, None, confining);
+    turn_until(&window, "showed the page", |window| shown(window, 0));
+    settled(&window);
+    window
+}
+
+/// The link's question, raised by the worker.
+fn a_link() -> Event {
+    Event::OpenUri {
+        document: DOCUMENT,
+        uri: "https://example.com/".to_owned(),
+    }
+}
+
+/// A script's alert, raised by the worker as its question `number`.
+fn an_alert(number: u64) -> Event {
+    Event::ScriptAsking {
+        document: DOCUMENT,
+        question: viewer_core::ScriptQuestion::Alert {
+            message: "Go on?".to_owned(),
+            icon: viewer_core::AlertIcon::Question,
+            buttons: viewer_core::AlertButtons::YesNo,
+            title: None,
+        },
+        number: QuestionNumber::new(number),
+    }
+}
+
+/// What GTK has to do is done.
+fn idle() {
+    let context = gtk4::glib::MainContext::default();
+    while context.iteration(false) {}
+}
+
+/// **A script's dialogue and the password prompt wait with the questions** (review 3400's C02, ADR
+/// 10445): over the question of a link the worker raises a script's alert and asks for a password,
+/// and neither stands over it. Each goes up as the one before it is answered, and a second alert or
+/// a second password while the first is owed is answered and said.
+#[gtk4::test]
+fn a_script_and_a_password_wait_behind_a_question() {
+    let window = a_window_that_asks("one-dialogue");
+    let says = |sentence: &str| {
+        let sentence = crate::confined::of_the_worker(sentence.to_owned());
+        assert_eq!(window.borrow().said.as_deref(), Some(sentence.as_str()));
+    };
+    let up = || {
+        let window = window.borrow();
+        (window.script_dialogue.is_some(), window.prompt.is_some())
+    };
+    window.borrow_mut().event(a_link());
+    window.borrow_mut().event(an_alert(1));
+    window
+        .borrow_mut()
+        .event(Event::PasswordRequired { document: DOCUMENT });
+    assert_eq!(links_asked_about().len(), 1);
+    assert_eq!(up(), (false, false), "nothing stands over the link's");
+    window.borrow_mut().event(an_alert(2));
+    says(viewer_host::question_queue::ALREADY_ASKED);
+    window
+        .borrow_mut()
+        .event(Event::PasswordRequired { document: DOCUMENT });
+    says(viewer_host::password::ALREADY_ASKED);
+
+    links_asked_about()[0].close();
+    idle();
+    assert_eq!(up(), (true, false), "the script's is next");
+    let alert = window.borrow().script_dialogue.clone().expect("it is up").0;
+    alert.close();
+    idle();
+    assert_eq!(up(), (false, true), "and the prompt last");
+    let prompt = window.borrow().prompt.clone().expect("it is up");
+    prompt.close();
+    idle();
+    assert_eq!(up(), (false, false));
+    says(viewer_host::password::CANCELLED);
+}
+
+/// **A dialogue that is withdrawn makes way for the next, and one that waits is withdrawn unseen**:
+/// a script's question whose runner took it back, on the screen and behind another.
+#[gtk4::test]
+fn a_withdrawn_dialogue_makes_way() {
+    let window = a_window_that_asks("withdrawn-dialogue");
+    let withdrawn = || Event::ScriptQuestionWithdrawn { document: DOCUMENT };
+    window.borrow_mut().event(an_alert(1));
+    assert!(window.borrow().script_dialogue.is_some());
+    window.borrow_mut().event(a_link());
+    assert_eq!(links_asked_about().len(), 0, "the alert stands");
+    window.borrow_mut().event(withdrawn());
+    idle();
+    assert_eq!(links_asked_about().len(), 1);
+
+    window.borrow_mut().event(an_alert(2));
+    window.borrow_mut().event(withdrawn());
+    links_asked_about()[0].close();
+    idle();
+    assert!(window.borrow().script_dialogue.is_none());
+    window.borrow_mut().event(a_link());
+    assert_eq!(links_asked_about().len(), 1, "nothing is left standing");
+    links_asked_about()[0].close();
+    idle();
+}
+
+/// **A question too long to read is answered no and said**, since what a document chose is shown
+/// whole or not at all.
+#[gtk4::test]
+fn a_question_too_long_to_read_is_not_put() {
+    let window = a_window_that_asks("long-question");
+    window.borrow_mut().event(Event::OpenUri {
+        document: DOCUMENT,
+        uri: format!("https://example.com/{}", "a".repeat(100_000)),
+    });
+    assert_eq!(links_asked_about().len(), 0);
+    let said = crate::confined::of_the_worker(viewer_host::question_queue::TOO_LONG.to_owned());
+    assert_eq!(window.borrow().said.as_deref(), Some(said.as_str()));
+    idle();
+}
+
+/// **A step of a search nobody began makes the window send nothing** (review 3400's C08).
+#[gtk4::test]
+fn a_search_nobody_began_is_not_gone_on_with() {
+    let window = a_window_that_asks("unasked-search");
+    // The opening may have begun one, by Annex O's `search`; this one did not, and is past it.
+    window.borrow_mut().steps.ends();
+    window.borrow_mut().event(Event::Searched {
+        document: DOCUMENT,
+        found: None,
+        remaining: 1,
+        wrapped: false,
+    });
+    let window = window.borrow();
+    assert!(window.held.is_empty());
+    assert!(window.worker.as_ref().is_some_and(|worker| !worker.busy));
+}

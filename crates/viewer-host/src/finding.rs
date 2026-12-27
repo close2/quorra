@@ -68,6 +68,53 @@ impl Search {
     }
 }
 
+/// The steps of a search in a window whose document a confined worker reads: which of the worker's
+/// answers are steps of a search somebody began, so that only those are followed by the next.
+///
+/// An honest plan reads a page a step, so what is left falls at every one; it rises only where a
+/// search begins, which the person does, or the fragment a document was opened at (Annex O's
+/// `search`). A step past either answers nothing, and a window that went on after it would be kept
+/// asking by the worker for as long as the worker liked.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Steps {
+    /// How many pages the search still has to read.
+    left: usize,
+    /// Whether a search has begun whose first step has not answered.
+    begun: bool,
+}
+
+impl Steps {
+    /// A search begins, or a document opens that may begin one.
+    pub const fn begins(&mut self) {
+        self.begun = true;
+    }
+
+    /// The search ends, answering whether it was running.
+    pub const fn ends(&mut self) -> bool {
+        self.begun = false;
+        std::mem::replace(&mut self.left, 0) > 0
+    }
+
+    /// A step has answered with `remaining` pages to read; answers whether it is one of a search
+    /// that was begun. The first is held to the most pages a document has, and the origin's page is
+    /// read twice.
+    pub const fn heard(&mut self, remaining: usize) -> bool {
+        let next = remaining < self.left;
+        let first = self.begun && remaining <= pdf_model::page::MOST_PAGES.saturating_add(1);
+        if !next {
+            self.begun = false;
+        }
+        self.left = if next || first { remaining } else { 0 };
+        next || first
+    }
+
+    /// Whether pages are left to read, which is when a window asks for the next step.
+    #[must_use]
+    pub const fn runs(&self) -> bool {
+        self.left > 0
+    }
+}
+
 /// What a window says where the process that read a document went while a search was reading it: the
 /// plan went with it, and the process started in its place has none to go on with. Not started
 /// again by itself, because the page it was reading may be what ended the first.
@@ -101,7 +148,29 @@ pub fn searched(needle: &str, found: Option<&Found>, remaining: usize, wrapped: 
 mod tests {
     use viewer_core::{Command, Find, FindDirection, Found};
 
-    use super::{Search, searched, start};
+    use super::{Search, Steps, searched, start};
+
+    /// A worker's step is followed by the next only in a search that was begun, and only while what
+    /// is left falls: one unasked, one that stays where it is and one past any document's pages go
+    /// no further.
+    #[test]
+    fn only_a_search_that_was_begun_goes_on() {
+        let mut steps = Steps::default();
+        assert!(!steps.heard(1), "nobody began one");
+        assert!(!steps.runs());
+        steps.begins();
+        assert!(steps.heard(3) && steps.heard(2) && steps.runs());
+        assert!(!steps.heard(2), "no page was read");
+        assert!(!steps.runs());
+        steps.begins();
+        assert!(!steps.heard(usize::MAX), "no document has as many pages");
+        // Typed again while the first search's step is out: its answer comes first.
+        steps.begins();
+        assert!(steps.heard(5));
+        steps.begins();
+        assert!(steps.heard(4) && steps.heard(5) && steps.heard(4));
+        assert!(steps.heard(0) && !steps.runs() && !steps.ends());
+    }
 
     /// An empty needle starts nothing; a needle starts a search the way the bar points.
     #[test]

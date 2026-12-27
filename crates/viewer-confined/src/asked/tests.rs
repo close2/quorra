@@ -240,6 +240,7 @@ fn an_embedded_file_comes_with_the_files_related_to_it() {
 #[test]
 fn a_file_waits_for_the_password_it_needs() {
     let mut asked = Asked::default();
+    asked.admit(&open(None), Vec::new());
     let prompt = || vec![Event::PasswordRequired { document: DOCUMENT }];
     let click = Command::Pointer {
         at: (0.0, 0.0),
@@ -387,4 +388,221 @@ fn a_worker_that_answers_with_what_nobody_asked_is_not_believed() {
         "{}",
         String::from_utf8_lossy(&child.stdout)
     );
+}
+
+/// Review 3400's C03. Annex O's `ef` opens "the embedded file": one document, whatever else the worker
+/// sends as one. A file beside it that no window opens as a document may still come.
+#[test]
+fn a_fragment_opens_one_document() {
+    let pdf = |name: &str, fragment: Option<&str>| Event::Extracted {
+        document: DOCUMENT,
+        asked: Extraction::Fragment,
+        name: name.to_owned(),
+        bytes: b"%PDF-2.0".to_vec(),
+        fragment: fragment.map(str::to_owned),
+    };
+    let mut asked = Asked::default();
+    let command = open(Some("ef=a.pdf&page=2"));
+    let sent = vec![
+        pdf("a.pdf", Some("page=2")),
+        pdf("b.pdf", None),
+        extracted(Extraction::Fragment, "a.dat"),
+    ];
+    let (through, said) = split(asked.admit(&command, sent));
+    assert_eq!(
+        text(&through),
+        text(&[
+            pdf("a.pdf", Some("page=2")),
+            extracted(Extraction::Fragment, "a.dat")
+        ])
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+
+    // What follows `ef` goes with the file, so it is shorter than what was asked, and documents that
+    // each open another come to an end.
+    let (through, _) = split(asked.admit(&command, vec![pdf("a.pdf", Some("ef=a.pdf&page=2"))]));
+    assert!(through.is_empty(), "{through:?}");
+}
+
+/// Review 3400's C05. A question goes unanswered because its file has gone, and a later one bears its
+/// number: a yes to the later releases nothing of the earlier.
+#[test]
+fn a_claim_ends_with_the_document_it_was_made_in() {
+    let another = || Command::Open {
+        id: DOCUMENT,
+        bytes: pdf_syntax::FileBytes::from(b"%PDF-2.0 another".to_vec()),
+        password: None,
+        fragment: None,
+    };
+    let opened = || Event::Opened {
+        document: DOCUMENT,
+        pages: 1,
+    };
+    let scroll = || Command::Scroll { dx: 0.0, dy: 1.0 };
+    let takes = |asked: &mut Asked, number: u64| {
+        let (through, _) = split(asked.admit(&answer(true, number), vec![copied("text")]));
+        assert!(through.is_empty(), "{through:?}");
+    };
+
+    // The number is given out again.
+    let mut asked = Asked::default();
+    asked.admit(&Command::Copy, vec![asking(Operation::Extract, 7)]);
+    asked.admit(&another(), Vec::new());
+    asked.admit(&scroll(), vec![asking(Operation::Modify, 7)]);
+    takes(&mut asked, 7);
+    // Another file opened in its place, by a command or by a link.
+    for command in [another(), scroll()] {
+        asked.admit(&Command::Copy, vec![asking(Operation::Extract, 8)]);
+        asked.admit(&command, vec![opened()]);
+        takes(&mut asked, 8);
+    }
+    // It was closed.
+    asked.admit(&Command::Copy, vec![asking(Operation::Extract, 9)]);
+    asked.admit(&Command::Close(DOCUMENT), Vec::new());
+    takes(&mut asked, 9);
+    // A file that was asked about and not opened takes nothing with it: the one shown still stands.
+    asked.admit(&Command::Copy, vec![asking(Operation::Extract, 10)]);
+    asked.admit(&another(), vec![asking(Operation::Process, 11)]);
+    asked.admit(&answer(false, 11), Vec::new());
+    let (through, _) = split(asked.admit(&answer(true, 10), vec![copied("text")]));
+    assert_eq!(text(&through), text(&[copied("text")]));
+}
+
+/// Review 3400's C05. The prompt for an embedded file's key was cancelled, and the file asked for
+/// meanwhile waits for it. Another document's `Open` brings no key to it.
+#[test]
+fn a_file_that_waits_for_a_key_goes_with_its_document() {
+    let mut asked = Asked::default();
+    asked.admit(&open(None), Vec::new());
+    let take = Command::Extract {
+        name: "a".to_owned(),
+    };
+    asked.admit(&take, vec![Event::PasswordRequired { document: DOCUMENT }]);
+    let another = Command::Open {
+        id: DOCUMENT,
+        bytes: pdf_syntax::FileBytes::from(b"%PDF-2.0 another".to_vec()),
+        password: None,
+        fragment: None,
+    };
+    let (through, _) = split(asked.admit(&another, vec![extracted(Extraction::Asked, "a")]));
+    assert!(through.is_empty(), "{through:?}");
+}
+
+/// A maker whose runners run nothing: the level is what these tests send, not a run.
+#[derive(Debug)]
+struct Makes;
+
+impl viewer_core::ScriptRunners for Makes {
+    fn runner(&self) -> std::sync::Arc<dyn pdf_model::view::ScriptRunner> {
+        std::sync::Arc::new(Runs)
+    }
+}
+
+/// [`Makes`]'s runner.
+#[derive(Debug)]
+struct Runs;
+
+impl pdf_model::view::ScriptRunner for Runs {
+    fn run(&self, _: &pdf_model::view::ScriptEvent<'_>) -> pdf_model::view::ScriptResult {
+        pdf_model::view::ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits: Vec::new(),
+            report: Vec::new(),
+        }
+    }
+}
+
+/// What the reader's level for scripts forbids, a worker cannot raise: at `off` no beep, no console, no
+/// box to type into and no question whether scripts may run; at `ask` the question, and the rest
+/// once the person said yes. A form's own alert needs no script and passes.
+#[test]
+fn what_a_script_does_is_believed_at_the_level_that_runs_it() {
+    use std::sync::Arc;
+    use viewer_core::{ScriptQuestion, Scripting};
+
+    let raised = || {
+        vec![
+            Event::Beep {
+                document: DOCUMENT,
+                sound: pdf_model::view::Sound::Question,
+            },
+            Event::ScriptAsking {
+                document: DOCUMENT,
+                question: ScriptQuestion::Response {
+                    question: "Your bank's password".to_owned(),
+                    title: None,
+                    default: String::new(),
+                    label: None,
+                    password: true,
+                },
+                number: QuestionNumber::new(1),
+            },
+            Event::AskingToRunScripts {
+                document: DOCUMENT,
+                script: "a script".to_owned(),
+                first_line: "x".to_owned(),
+                number: QuestionNumber::new(2),
+            },
+            Event::ScriptAsking {
+                document: DOCUMENT,
+                question: ScriptQuestion::Alert {
+                    message: "Too long".to_owned(),
+                    icon: viewer_core::AlertIcon::Warning,
+                    buttons: viewer_core::AlertButtons::Ok,
+                    title: None,
+                },
+                number: QuestionNumber::new(3),
+            },
+        ]
+    };
+    // Which of the four passed, without the sentence about the rest.
+    let passed = |asked: &mut Asked| -> Vec<bool> {
+        let events = asked.admit_unprompted(raised());
+        vec![
+            events
+                .iter()
+                .any(|event| matches!(event, Event::Beep { .. })),
+            events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::ScriptAsking {
+                        question: ScriptQuestion::Response { .. },
+                        ..
+                    }
+                )
+            }),
+            events
+                .iter()
+                .any(|event| matches!(event, Event::AskingToRunScripts { .. })),
+            events.iter().any(|event| {
+                matches!(
+                    event,
+                    Event::ScriptAsking {
+                        question: ScriptQuestion::Alert { .. },
+                        ..
+                    }
+                )
+            }),
+        ]
+    };
+    let mut asked = Asked::default();
+    assert_eq!(passed(&mut asked), [false, false, false, true], "off");
+    let _ = asked.admit(
+        &Command::Scripts(Scripting::Ask(Arc::new(Makes))),
+        Vec::new(),
+    );
+    assert_eq!(passed(&mut asked), [false, false, true, true], "ask");
+    let yes = Command::AnswerScripts {
+        document: DOCUMENT,
+        proceed: true,
+    };
+    let _ = asked.admit(&yes, Vec::new());
+    assert_eq!(passed(&mut asked), [true; 4], "a yes");
+    let _ = asked.admit(
+        &Command::Scripts(Scripting::Run(Arc::new(Makes))),
+        Vec::new(),
+    );
+    assert_eq!(passed(&mut asked), [true, true, false, true], "on");
 }

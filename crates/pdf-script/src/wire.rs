@@ -75,6 +75,13 @@ const LAYOUTS: [PageLayout; 6] = [
 /// pathological form would allocate, at four times the largest form the census population holds.
 const MAX_ITEMS: u32 = 1 << 16;
 
+/// The most memory the lists of one message take where they are read, each item counted at its size
+/// there: lists stand inside lists, so [`MAX_ITEMS`] alone bounds no message.
+///
+/// The gibibyte the confined viewer's own wire allows a message (ADR 10444), whose worker writes a
+/// request that its host reads. A script's worker has less than a tenth of it to run in.
+const MOST_LISTED: usize = 1 << 30;
+
 /// Why bytes are not an encoding this module wrote.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum WireError {
@@ -165,8 +172,8 @@ pub fn decode_request(bytes: &[u8]) -> Result<Request, WireError> {
         key_down: reader.boolean()?,
         rich_value: reader.string()?,
     };
-    let count = reader.count()?;
     let mut fields = Vec::new();
+    let count = reader.count(&fields)?;
     for _ in 0..count {
         fields.push(reader.field()?);
     }
@@ -1158,12 +1165,17 @@ fn put_optional(out: &mut Vec<u8>, text: Option<&str>) {
 struct Reader<'a> {
     /// What has not been read.
     rest: &'a [u8],
+    /// How many bytes the lists read so far take in this process's memory.
+    listed: usize,
 }
 
 impl<'a> Reader<'a> {
     /// A reader past the version byte, which it checks.
     fn new(bytes: &'a [u8]) -> Result<Self, WireError> {
-        let mut reader = Self { rest: bytes };
+        let mut reader = Self {
+            rest: bytes,
+            listed: 0,
+        };
         match reader.u8()? {
             VERSION => Ok(reader),
             other => Err(WireError::Version(other)),
@@ -1240,11 +1252,19 @@ impl<'a> Reader<'a> {
             .ok_or(WireError::Invalid("destination view's number"))
     }
 
-    /// A count of items, no more than [`MAX_ITEMS`].
-    fn count(&mut self) -> Result<u32, WireError> {
+    /// A count of the items to come `into` a list, no more than [`MAX_ITEMS`], and no more over the
+    /// whole message than [`MOST_LISTED`] holds.
+    fn count<T>(&mut self, _into: &Vec<T>) -> Result<u32, WireError> {
         let count = self.u32()?;
         if count > MAX_ITEMS {
             return Err(WireError::Invalid("count"));
+        }
+        let items = usize::try_from(count).map_err(|_| WireError::Invalid("count"))?;
+        self.listed = self
+            .listed
+            .saturating_add(items.saturating_mul(size_of::<T>()));
+        if self.listed > MOST_LISTED {
+            return Err(WireError::Invalid("lists"));
         }
         Ok(count)
     }
@@ -1320,14 +1340,14 @@ impl<'a> Reader<'a> {
         let flags = self.u32()?;
         let char_limit = self.optional_u32()?;
         let page = self.optional_u32()?;
-        let count = self.count()?;
         let mut widgets = Vec::new();
+        let count = self.count(&widgets)?;
         for _ in 0..count {
             widgets.push(self.widget()?);
         }
         let options = self.options()?;
-        let count = self.count()?;
         let mut selected = Vec::new();
+        let count = self.count(&selected)?;
         for _ in 0..count {
             selected.push(self.u32()?);
         }
@@ -1368,8 +1388,8 @@ impl<'a> Reader<'a> {
 
     /// The document as a whole.
     fn document(&mut self) -> Result<DocumentState, WireError> {
-        let count = self.count()?;
         let mut info = Vec::new();
+        let count = self.count(&info)?;
         for _ in 0..count {
             info.push(InfoEntry {
                 key: self.string()?,
@@ -1381,8 +1401,8 @@ impl<'a> Reader<'a> {
                 },
             });
         }
-        let count = self.count()?;
         let mut layers = Vec::new();
+        let count = self.count(&layers)?;
         for _ in 0..count {
             layers.push(Layer {
                 number: self.u32()?,
@@ -1392,8 +1412,8 @@ impl<'a> Reader<'a> {
                 initially_on: self.boolean()?,
                 locked: self.boolean()?,
                 intent: {
-                    let count = self.count()?;
                     let mut intent = Vec::new();
+                    let count = self.count(&intent)?;
                     for _ in 0..count {
                         intent.push(self.string()?);
                     }
@@ -1401,13 +1421,13 @@ impl<'a> Reader<'a> {
                 },
             });
         }
-        let count = self.count()?;
         let mut annotations = Vec::new();
+        let count = self.count(&annotations)?;
         for _ in 0..count {
             annotations.push(self.annotation()?);
         }
-        let count = self.count()?;
         let mut pages = Vec::new();
+        let count = self.count(&pages)?;
         for _ in 0..count {
             let label = self.optional()?;
             let mut boxes = [[0.0; 4]; 5];
@@ -1418,8 +1438,8 @@ impl<'a> Reader<'a> {
             let words = match self.u8()? {
                 0 => None,
                 1 => {
-                    let count = self.count()?;
                     let mut words = Vec::new();
+                    let count = self.count(&words)?;
                     for _ in 0..count {
                         words.push(self.string()?);
                     }
@@ -1437,8 +1457,8 @@ impl<'a> Reader<'a> {
         let outline = match self.u8()? {
             0 => None,
             1 => {
-                let count = self.count()?;
                 let mut items = Vec::new();
+                let count = self.count(&items)?;
                 for _ in 0..count {
                     items.push(self.bookmark()?);
                 }
@@ -1449,8 +1469,8 @@ impl<'a> Reader<'a> {
         let fields = match self.u8()? {
             0 => None,
             1 => {
-                let count = self.count()?;
                 let mut names = Vec::new();
+                let count = self.count(&names)?;
                 for _ in 0..count {
                     names.push(self.string()?);
                 }
@@ -1526,8 +1546,8 @@ impl<'a> Reader<'a> {
                 property: self.property()?,
             },
             2 => {
-                let count = self.count()?;
                 let mut fields = Vec::new();
+                let count = self.count(&fields)?;
                 for _ in 0..count {
                     fields.push(self.string()?);
                 }
@@ -1566,8 +1586,8 @@ impl<'a> Reader<'a> {
             },
             11 => {
                 let field = self.string()?;
-                let count = self.count()?;
                 let mut indices = Vec::new();
+                let count = self.count(&indices)?;
                 for _ in 0..count {
                     indices.push(self.u32()?);
                 }
@@ -1593,8 +1613,8 @@ impl<'a> Reader<'a> {
             18 => {
                 let url = self.string()?;
                 let fields = if self.boolean()? {
-                    let count = self.count()?;
                     let mut fields = Vec::new();
+                    let count = self.count(&fields)?;
                     for _ in 0..count {
                         fields.push(self.string()?);
                     }
@@ -1641,8 +1661,8 @@ impl<'a> Reader<'a> {
 
     /// Table 234's `/Opt` entries.
     fn options(&mut self) -> Result<Vec<Choice>, WireError> {
-        let count = self.count()?;
         let mut options = Vec::new();
+        let count = self.count(&options)?;
         for _ in 0..count {
             options.push(Choice {
                 export: self.optional()?,
@@ -1787,8 +1807,8 @@ impl<'a> Reader<'a> {
         let rc = reader.boolean()?;
         let value = reader.optional()?;
         let change = reader.optional()?;
-        let count = reader.count()?;
         let mut edits = Vec::new();
+        let count = reader.count(&edits)?;
         for _ in 0..count {
             edits.push(reader.edit()?);
         }
@@ -1800,8 +1820,8 @@ impl<'a> Reader<'a> {
             4 => Ending::Declined(reader.string()?),
             _ => return Err(WireError::Invalid("ending")),
         };
-        let count = reader.count()?;
         let mut refusals = Vec::new();
+        let count = reader.count(&refusals)?;
         for _ in 0..count {
             let member = reader.string()?;
             let kind = match reader.u8()? {
@@ -1813,13 +1833,13 @@ impl<'a> Reader<'a> {
             };
             refusals.push(Refusal { member, kind });
         }
-        let count = reader.count()?;
         let mut log = Vec::new();
+        let count = reader.count(&log)?;
         for _ in 0..count {
             log.push(reader.string()?);
         }
-        let count = reader.count()?;
         let mut notes = Vec::new();
+        let count = reader.count(&notes)?;
         for _ in 0..count {
             notes.push(reader.string()?);
         }
@@ -1842,5 +1862,27 @@ impl<'a> Reader<'a> {
         } else {
             Err(WireError::Trailing(self.rest.len()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_ITEMS, MOST_LISTED, Reader, WireError};
+
+    /// The lists of one message share one bound: each within [`MAX_ITEMS`], they are refused
+    /// together once what they take here is past [`MOST_LISTED`], before the list past it is read.
+    #[test]
+    fn the_lists_of_a_message_are_counted_together() {
+        let into: Vec<[u8; 4096]> = Vec::new();
+        let counts = MAX_ITEMS.to_le_bytes().repeat(8);
+        let mut reader = Reader {
+            rest: &counts,
+            listed: 0,
+        };
+        let one = usize::try_from(MAX_ITEMS).unwrap_or(usize::MAX) * 4096;
+        for _ in 0..MOST_LISTED / one {
+            assert_eq!(reader.count(&into), Ok(MAX_ITEMS));
+        }
+        assert_eq!(reader.count(&into), Err(WireError::Invalid("lists")));
     }
 }

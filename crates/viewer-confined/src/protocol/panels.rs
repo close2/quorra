@@ -67,6 +67,7 @@ use viewer_core::{
     LineAlignment, PopupWindow, TableCell, TextLine,
 };
 
+use super::wire::{Counts, Element};
 use super::{ProtocolError, Reader, Uncarried, Writer};
 use crate::Attachment;
 
@@ -2863,18 +2864,27 @@ pub(super) fn decode_qualified(reader: &mut Reader<'_>) -> Result<QualifiedName,
 
 /// Reads [`encode_name_links`]' table back, each link from links already read.
 pub(super) fn decode_name_links(reader: &mut Reader<'_>) -> Result<NameLinksReader, ProtocolError> {
-    let partials = reader.list("a field name's partial names", |reader| {
+    let counted = Element::of::<std::sync::Arc<str>>().beside::<Counts>();
+    let partials = reader.table("a field name's partial names", counted, |reader| {
         Ok(std::sync::Arc::<str>::from(
             reader.string("a field's partial name")?,
         ))
     })?;
     let mut names = NameLinksReader::new(partials);
-    let links = reader.usize("how many links a page's field names hold")?;
-    for _ in 0..links {
+    let what = "the links a page's field names hold";
+    // A parent's presence and a partial name's index; and a name is an `Arc` of its own link, which
+    // holds its parent, its partial name and two numbers.
+    let link = Element::of::<QualifiedName>().at_least(1 + 8).beside::<(
+        Counts,
+        Option<QualifiedName>,
+        std::sync::Arc<str>,
+        [usize; 2],
+    )>();
+    reader.each(what, link, |reader| {
         let parent = reader.option_usize("a field name's parent link")?;
         let partial = reader.usize("a field name's partial name")?;
-        names.push(parent, partial).map_err(unwritten)?;
-    }
+        names.push(parent, partial).map_err(unwritten)
+    })?;
     Ok(names)
 }
 

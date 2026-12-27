@@ -7,7 +7,7 @@ use viewer_core::DocumentId;
 
 use super::error::ProtocolError;
 use super::frame::as_u64;
-use super::{MOST_LISTED, RESERVE};
+use super::{MOST_DRAWN, MOST_LISTED, RESERVE};
 
 /// Appends fields to a message.
 #[derive(Debug, Default)]
@@ -207,16 +207,71 @@ impl Writer {
 #[derive(Debug)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
-    /// How many bytes the lists read so far take in this process's memory.
-    listed: usize,
+    /// What the lists of the message have taken so far.
+    taken: Taken,
 }
+
+/// How many bytes of this process's memory the lists of one message take, as far as it is read.
+#[derive(Debug, Clone, Copy, Default)]
+struct Taken {
+    /// Everything but the marks, held to [`MOST_LISTED`].
+    listed: usize,
+    /// The marks of its display lists, held to [`MOST_DRAWN`].
+    drawn: usize,
+}
+
+/// One element of a list, as [`Reader::each`] counts it.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Element {
+    /// The fewest bytes one takes on the wire.
+    least: usize,
+    /// The bytes one takes here, beside what a list inside it is counted for.
+    here: usize,
+    /// Whether it is a display list's.
+    drawn: bool,
+}
+
+impl Element {
+    /// A `T` of at least one byte, as every element of every list is.
+    pub(super) const fn of<T>() -> Self {
+        Self {
+            least: 1,
+            here: size_of::<T>(),
+            drawn: false,
+        }
+    }
+
+    /// A `T` of a display list, at least `least` bytes on the wire.
+    pub(super) const fn drawn<T>(least: usize) -> Self {
+        Self {
+            drawn: true,
+            ..Self::of::<T>().at_least(least)
+        }
+    }
+
+    /// The same, at least `least` bytes on the wire.
+    pub(super) const fn at_least(self, least: usize) -> Self {
+        Self { least, ..self }
+    }
+
+    /// The same, with a `B` made beside each: what an `Arc` shares, or an entry kept for a later list.
+    pub(super) const fn beside<B>(self) -> Self {
+        Self {
+            here: self.here.saturating_add(size_of::<B>()),
+            ..self
+        }
+    }
+}
+
+/// What an `Arc` puts in front of what it shares.
+pub(super) type Counts = [usize; 2];
 
 impl<'a> Reader<'a> {
     /// A reader over a whole message.
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
         Self {
             rest: bytes,
-            listed: 0,
+            taken: Taken::default(),
         }
     }
 
@@ -228,23 +283,28 @@ impl<'a> Reader<'a> {
     ) -> Result<T, ProtocolError> {
         let mut inner = Self {
             rest: bytes,
-            listed: self.listed,
+            taken: self.taken,
         };
         let out = read(&mut inner);
-        self.listed = inner.listed;
+        self.taken = inner.taken;
         out
     }
 
-    /// Counts a list of `count` elements of `T` against [`MOST_LISTED`].
-    fn lists<T>(&mut self, what: &'static str, count: usize) -> Result<(), ProtocolError> {
-        self.listed = self
-            .listed
-            .saturating_add(count.saturating_mul(size_of::<T>()));
-        if self.listed > MOST_LISTED {
-            return Err(ProtocolError::TooMuch {
-                what,
-                most: MOST_LISTED,
-            });
+    /// Counts a list of `count` elements against the message's bound for its kind.
+    fn takes(
+        &mut self,
+        what: &'static str,
+        count: usize,
+        element: Element,
+    ) -> Result<(), ProtocolError> {
+        let (taken, most) = if element.drawn {
+            (&mut self.taken.drawn, MOST_DRAWN)
+        } else {
+            (&mut self.taken.listed, MOST_LISTED)
+        };
+        *taken = taken.saturating_add(count.saturating_mul(element.here));
+        if *taken > most {
+            return Err(ProtocolError::TooMuch { what, most });
         }
         Ok(())
     }
@@ -252,9 +312,7 @@ impl<'a> Reader<'a> {
     /// How many bytes are still unread.
     ///
     /// The denominator of every "is this count a length or a claim?" question, which is why it
-    /// is exposed rather than each check reaching for the field: [`display_list`](super::display_list)'s tables
-    /// multiply it by the smallest record they can hold, which is a tighter bound than
-    /// [`Self::list`]'s one-byte-per-element assumption.
+    /// is exposed rather than each check reaching for the field.
     pub(super) fn remaining(&self) -> usize {
         self.rest.len()
     }
@@ -515,44 +573,91 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// A length-prefixed list, read one element at a time.
+    /// Reads a count and, that many times, one element of a list: **the one loop over a count the
+    /// other side chose**, so a list that does not come through here has no bound
+    /// (`every_list_goes_through_the_one_reader` reads this module's sources for one, ADR 10444).
     ///
-    /// **Three bounds.** The first is the obvious one: every element of every list this format carries costs at least one byte, so a
-    /// count larger than the bytes that are left is a claim rather than a length and is refused
-    /// before anything is read.
+    /// **Two bounds, both held before an element is read.** The bytes left must hold `count` of the
+    /// smallest the element can be, or the count is a claim rather than a length. And what the
+    /// elements take here is counted over the whole message ([`Element`], [`Taken`]): an element of a few
+    /// bytes on the wire is a structure of hundreds here, so a message well under [`MAX_MESSAGE`]
+    /// could still be more than the machine has.
     ///
-    /// The second is what the count is allowed to *reserve*. `Vec::with_capacity(count)` after
-    /// that check is still `count × size_of::<T>()` bytes, and [`MAX_MESSAGE`] is two gibibytes —
-    /// so a subverted worker sending nine bytes of header and a count of 2^31 would have the host
-    /// ask its allocator for tens of gibibytes of `String` headers and abort. The list therefore
-    /// reserves at most [`RESERVE`] elements and grows into the rest, which costs a handful of
-    /// reallocations on a list longer than that and bounds a lie at a few kilobytes.
-    ///
-    /// The third is what the elements take once they are read. An element of a few bytes on the wire
-    /// is a structure of hundreds here, so a message well under [`MAX_MESSAGE`] could still be more
-    /// than the machine has. All the lists of one message are counted together, against
-    /// [`MOST_LISTED`].
+    /// `read` is given the reader, and answers nothing: [`Self::list`] and [`Self::table`] collect,
+    /// and a caller that builds something else out of its elements counts what that something takes.
     ///
     /// [`MAX_MESSAGE`]: confined_transport::frame::MAX_MESSAGE
-    pub(super) fn list<T>(
+    pub(super) fn each(
         &mut self,
         what: &'static str,
-        mut element: impl FnMut(&mut Self) -> Result<T, ProtocolError>,
-    ) -> Result<Vec<T>, ProtocolError> {
+        element: Element,
+        read: impl FnMut(&mut Self) -> Result<(), ProtocolError>,
+    ) -> Result<usize, ProtocolError> {
         let count = self.usize(what)?;
-        if count > self.rest.len() {
+        self.run(what, count, element, read)?;
+        Ok(count)
+    }
+
+    /// [`Self::each`] of a `count` already read, for a list that states it in another width.
+    pub(super) fn run(
+        &mut self,
+        what: &'static str,
+        count: usize,
+        element: Element,
+        mut read: impl FnMut(&mut Self) -> Result<(), ProtocolError>,
+    ) -> Result<(), ProtocolError> {
+        let claimed = count.saturating_mul(element.least);
+        if claimed > self.rest.len() {
             return Err(ProtocolError::Overlong {
                 what,
-                claimed: count,
+                claimed,
                 available: self.rest.len(),
             });
         }
-        self.lists::<T>(what, count)?;
-        let mut out = Vec::with_capacity(count.min(RESERVE));
+        self.takes(what, count, element)?;
         for _ in 0..count {
-            out.push(element(self)?);
+            read(self)?;
         }
+        Ok(())
+    }
+
+    /// [`Self::run`] into a list.
+    pub(super) fn collected<T>(
+        &mut self,
+        what: &'static str,
+        count: usize,
+        element: Element,
+        mut read: impl FnMut(&mut Self) -> Result<T, ProtocolError>,
+    ) -> Result<Vec<T>, ProtocolError> {
+        let mut out = Vec::new();
+        self.run(what, count, element, |reader| {
+            if out.len() == out.capacity() {
+                grow(&mut out, what, count)?;
+            }
+            out.push(read(reader)?);
+            Ok(())
+        })?;
         Ok(out)
+    }
+
+    /// A length-prefixed list, read one element at a time.
+    pub(super) fn list<T>(
+        &mut self,
+        what: &'static str,
+        element: impl FnMut(&mut Self) -> Result<T, ProtocolError>,
+    ) -> Result<Vec<T>, ProtocolError> {
+        self.table(what, Element::of::<T>(), element)
+    }
+
+    /// [`Self::list`] of elements counted as `counted` says.
+    pub(super) fn table<T>(
+        &mut self,
+        what: &'static str,
+        counted: Element,
+        element: impl FnMut(&mut Self) -> Result<T, ProtocolError>,
+    ) -> Result<Vec<T>, ProtocolError> {
+        let count = self.usize(what)?;
+        self.collected(what, count, counted, element)
     }
 
     /// [`Self::list`] of a thing there are never more than `most` of.
@@ -562,11 +667,7 @@ impl<'a> Reader<'a> {
         most: usize,
         element: impl FnMut(&mut Self) -> Result<T, ProtocolError>,
     ) -> Result<Vec<T>, ProtocolError> {
-        let mut ahead = Self {
-            rest: self.rest,
-            listed: 0,
-        };
-        let claimed = ahead.usize(what)?;
+        let claimed = self.usize(what)?;
         if claimed > most {
             return Err(ProtocolError::Impossible {
                 what,
@@ -574,7 +675,7 @@ impl<'a> Reader<'a> {
                 most,
             });
         }
-        self.list(what, element)
+        self.collected(what, claimed, Element::of::<T>(), element)
     }
 
     pub(super) fn strings(&mut self, what: &'static str) -> Result<Vec<String>, ProtocolError> {
@@ -606,6 +707,20 @@ impl<'a> Reader<'a> {
         })?;
         Ok(ObjectId::new(number, generation))
     }
+}
+
+/// Makes room in `out`, which is full, for more of the `count` elements it is to hold.
+///
+/// It doubles from [`RESERVE`], so a count that lies costs what was sent and not what was claimed, and
+/// never past `count`, so a list read whole takes what [`Reader::run`] counted for it. While it moves,
+/// the smaller one stands beside it.
+fn grow<T>(out: &mut Vec<T>, what: &'static str, count: usize) -> Result<(), ProtocolError> {
+    let more = out.len().max(RESERVE).min(count.saturating_sub(out.len()));
+    out.try_reserve_exact(more)
+        .map_err(|_| ProtocolError::NoRoom {
+            what,
+            bytes: more.saturating_mul(size_of::<T>()),
+        })
 }
 
 /// Reads a length-prefixed run of quadrilaterals.

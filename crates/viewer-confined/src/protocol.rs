@@ -112,8 +112,8 @@ pub(crate) const FRAME_HEADER_LEN: usize = confined_transport::frame::HEADER_LEN
 
 /// How many elements a list reserves before it has read any of them.
 ///
-/// See [`Reader::list`]: a count on the wire is a claim, and the claim's *reservation* is a
-/// separate cost from the claim's length. Two hundred and fifty-six is past every list a real
+/// A count on the wire is a claim, and the claim's *reservation* is a separate cost from the claim's
+/// length. Two hundred and fifty-six is past every list a real
 /// document produces here — a page's popups, a document's schema columns, an outline level — so
 /// the growth path is the exceptional one and the reallocations it costs are nobody's hot loop.
 const RESERVE: usize = 256;
@@ -124,6 +124,14 @@ const RESERVE: usize = 256;
 /// A choice, and far past what an honest worker sends: a gibibyte holds the structure of a hundred
 /// full pages, or some ten million of a document's fields' names.
 const MOST_LISTED: usize = 1 << 30;
+
+/// The most memory the marks of one message's display lists take on the side that reads them, counted
+/// as [`MOST_LISTED`] counts.
+///
+/// **What an honest worker can have held**: it builds these same structures before it sends them, under
+/// the interpreter's address space of four gibibytes, and `pdf_model` gives one page's list two of them
+/// ([`pdf_model::MAX_LIST_BYTES`]). A page kept within that is never refused here.
+const MOST_DRAWN: usize = pdf_model::MAX_LIST_BYTES.saturating_mul(2);
 
 /// Frame kind: a command for the viewer, from the host.
 pub(crate) const FRAME_COMMAND: u8 = 1;

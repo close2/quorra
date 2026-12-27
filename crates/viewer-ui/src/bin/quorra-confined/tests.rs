@@ -103,6 +103,21 @@ fn exhausted_attempts_leave_the_window_open() {
     );
 }
 
+/// A second `PasswordRequired` while the card is up leaves the card as it is, about its own file,
+/// with what was typed into it and one attempt counted.
+#[test]
+fn a_second_password_request_leaves_the_card_that_is_up() {
+    let mut host = a_host();
+    for _ in 0..2 {
+        host.event(Event::PasswordRequired {
+            document: DocumentId(0),
+        });
+        host.password_key(&Key::Character("x"));
+    }
+    assert!(host.password.shown);
+    assert_eq!(host.asking.attempts(), 1, "one prompt, one attempt");
+}
+
 /// Escape while the card is up declines the prompt; it is not [`Host::abort`].
 ///
 /// The distinction is the whole reason `password_key` runs before the page keys: an Escape

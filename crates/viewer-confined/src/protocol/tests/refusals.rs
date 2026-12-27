@@ -446,3 +446,169 @@ fn the_lists_of_one_message_share_one_bound() {
     assert_eq!(reader.inside(first, read), Ok(half));
     assert!(reader.inside(second, read).is_err());
 }
+
+/// A list whose elements are `least` bytes on the wire, all zero, one past what `most` holds of
+/// `here` bytes each: its count and its bytes.
+fn one_too_many(most: usize, here: usize, least: usize) -> Vec<u8> {
+    let count = most / here + 1;
+    let mut bytes = (count as u64).to_be_bytes().to_vec();
+    bytes.resize(bytes.len() + count * least, 0);
+    bytes
+}
+
+/// Review 3400's C01: the links a page's field names are made of are counted as every list is. One is
+/// nine bytes on the wire and an `Arc` of its own here.
+#[test]
+fn the_links_of_field_names_are_counted() {
+    // One partial name of no bytes, which every link of zeros names, and no parent.
+    let mut bytes = [1_u64.to_be_bytes(), 0_u64.to_be_bytes()].concat();
+    bytes.extend(one_too_many(MOST_LISTED, 64, 9));
+    let refused = panels::decode_qualified(&mut Reader::new(&bytes)).unwrap_err();
+    assert!(
+        matches!(refused, ProtocolError::TooMuch { .. }),
+        "{refused}"
+    );
+}
+
+/// Review 3400's C01: what this side holds of a page is named again in eighteen bytes, so a page is in
+/// one frame once.
+#[test]
+fn a_page_is_in_one_frame_once() {
+    let framed = crate::Framed {
+        page: 3,
+        payload: crate::Payload::Raster(std::sync::Arc::new(
+            Raster {
+                width: 1,
+                height: 1,
+                format: RasterFormat::Rgba8,
+                data: vec![0; 4],
+            }
+            .into(),
+        )),
+        bytes: 0,
+        again: false,
+        origin: (0.0, 0.0),
+        declined: false,
+    };
+    let naming = |pages: &[u64]| {
+        let mut held = HeldLists::default();
+        held.took(1, std::slice::from_ref(&framed));
+        let mut bytes = vec![answer_kind::FRAME];
+        bytes.extend_from_slice(&2_u64.to_be_bytes());
+        bytes.extend_from_slice(&(pages.len() as u64).to_be_bytes());
+        for page in pages {
+            bytes.extend_from_slice(&page.to_be_bytes());
+            bytes.push(PAYLOAD_PIXELS_AGAIN);
+            // The origin, and that nothing was declined.
+            bytes.extend_from_slice(&[0; 9]);
+        }
+        decode_answer_reusing(&bytes, &mut held)
+    };
+    assert!(naming(&[3]).is_ok());
+    let refused = naming(&[3, 3]).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            ProtocolError::Unbuildable {
+                what: "a frame",
+                ..
+            }
+        ),
+        "{refused}"
+    );
+}
+
+/// The marks of a display list are counted too: a step that closes a path is one byte on the wire and
+/// the size of a curve here.
+#[test]
+fn the_steps_of_a_path_are_counted() {
+    // A page of no size, no overprinting and no clip, and one path.
+    let mut bytes = vec![0; 10];
+    bytes.extend_from_slice(&1_u64.to_be_bytes());
+    bytes.extend(one_too_many(
+        MOST_DRAWN,
+        size_of::<pdf_render::geom::PathCommand>(),
+        1,
+    ));
+    let refused = display_list::decode(&bytes).unwrap_err();
+    assert!(
+        matches!(refused, ProtocolError::TooMuch { .. }),
+        "{refused}"
+    );
+}
+
+/// What the bound leaves an honest document: a form of two million fields, each with a widget and a
+/// name of its own, and more commands than the fullest page `pdf_model` keeps.
+#[test]
+fn an_honest_message_is_far_inside_the_bound() {
+    let field = size_of::<viewer_core::FormField>() + size_of::<viewer_core::FormWidget>();
+    // A link and a partial name (`panels::decode_name_links`).
+    let named = field + 64 + 32;
+    assert!(MOST_LISTED / named >= 2_000_000, "{named} bytes a field");
+    assert!(MOST_DRAWN > pdf_model::MAX_LIST_BYTES);
+}
+
+/// Every list this protocol reads comes through [`Reader::run`], the one loop over a count the other
+/// side chose (ADR 10444): no other source here loops over a number it read or reserves room by one.
+#[test]
+fn every_list_goes_through_the_one_reader() {
+    fn sources(under: &std::path::Path, into: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(under).expect("the sources stand here") {
+            let path = entry.expect("the directory lists").path();
+            if path.is_dir() {
+                if !path.ends_with("tests") {
+                    sources(&path, into);
+                }
+            } else if !path.ends_with("wire.rs") {
+                into.push(path);
+            }
+        }
+    }
+    /// The lines of `source` that go round it. A writer's loop and room are by what it holds, or a byte's.
+    fn round(source: &str) -> Vec<usize> {
+        let program = source.split("\nmod tests {").next().unwrap_or(source);
+        let by_what_it_holds = ["0..list.", ".len()", "0..=u8::MAX"];
+        program
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| {
+                let line = line.trim_start();
+                !line.starts_with("//")
+                    && (line.starts_with("while ")
+                        || [
+                            "in 0..",
+                            "(0..",
+                            "loop {",
+                            "with_capacity(",
+                            "reserve(",
+                            "reserve_exact(",
+                        ]
+                        .iter()
+                        .any(|way| line.contains(way)))
+                    && !by_what_it_holds.iter().any(|held| line.contains(held))
+            })
+            .map(|(at, _)| at + 1)
+            .collect()
+    }
+    assert_eq!(round("a\n    for _ in 0..count {\n"), [2]);
+    assert_eq!(round("let out = Vec::with_capacity(steps);"), [1]);
+    assert_eq!(round("(0..count).map(read)"), [1]);
+    assert_eq!(round("for at in 0..list.clip_count() {"), [0_usize; 0]);
+
+    let mut files = Vec::new();
+    sources(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/protocol"),
+        &mut files,
+    );
+    assert!(files.len() > 15, "the sources are read: {}", files.len());
+    let mut found = Vec::new();
+    for path in files {
+        let source = std::fs::read_to_string(&path).expect("a source is text");
+        found.extend(
+            round(&source)
+                .into_iter()
+                .map(|line| format!("{}:{line}", path.display())),
+        );
+    }
+    assert!(found.is_empty(), "not through `Reader::run`: {found:#?}");
+}

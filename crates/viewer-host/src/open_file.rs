@@ -351,6 +351,13 @@ impl OpenFile {
         self.prompting = self.carried.take();
     }
 
+    /// A `PasswordRequired` that came while a prompt was up: the prompt stays about its own file, and
+    /// the file carried is not asked about. `Some` where there was one, which the worker holds for
+    /// its password until it is told that none comes, as [`Self::declined`] says.
+    pub fn locked_behind_the_prompt(&mut self) -> Option<Purpose> {
+        self.carried.take().map(|offer| offer.purpose)
+    }
+
     /// Whether the prompt is about a file a document named rather than the window's own.
     #[must_use]
     pub fn prompts_for_an_offer(&self) -> bool {
