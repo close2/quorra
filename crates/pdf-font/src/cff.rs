@@ -35,13 +35,15 @@ use std::rc::Rc;
 use skrifa::GlyphId;
 use skrifa::outline::OutlinePen;
 use skrifa::raw::FontRead;
-use skrifa::raw::ps::cff::charset::CharsetKind;
+use skrifa::raw::ps::cff::charset::{Charset, CharsetKind};
 use skrifa::raw::ps::cff::dict;
+use skrifa::raw::ps::cff::encoding::{CustomEncoding, Encoding as StatedEncoding};
 use skrifa::raw::ps::cff::{CffFontRef, Subfont};
 use skrifa::raw::ps::cs::{self, CommandSink};
 use std::sync::{Arc, Mutex};
 
 use crate::embed::reach::CleanSubrs;
+use skrifa::raw::ps::string::Sid;
 use skrifa::raw::ps::transform::Transform;
 use skrifa::raw::tables::cff::Cff;
 use skrifa::raw::types::Fixed;
@@ -216,7 +218,9 @@ impl CodeToGlyph {
         }
 
         let mut builtin = Box::new([None; 256]);
-        if let Some(encoding) = font.encoding() {
+        if let Some(stated) = stated_encoding(data) {
+            builtin = codes_of(&stated, &charset);
+        } else if let Some(encoding) = font.encoding() {
             // Only a custom charset is walked; a predefined one is a static table `read-fonts`
             // answers directly, and is left to answer.
             let custom = matches!(charset.kind(), CharsetKind::Custom(_));
@@ -240,6 +244,74 @@ impl CodeToGlyph {
 
         Ok(Self::Named(NameKeyed::new(&by_glyph, builtin)))
     }
+}
+
+/// The encoding a program states itself, at the offset its Top DICT's `Encoding` gives; `None`
+/// where that names one of the two predefined ones, or where nothing is read there.
+///
+/// Read by the dependency's own readers in the order `CffFontRef` reads them, the last statement
+/// standing, because `CffFontRef::encoding` hands out no more than one code's answer at a time.
+fn stated_encoding(data: &[u8]) -> Option<CustomEncoding<'_>> {
+    let offset = dict::entries(top_dict(data)?, None)
+        // not a repair: an entry that does not read states nothing, to `CffFontRef` as here.
+        .filter_map(Result::ok)
+        .filter_map(|entry| match entry {
+            dict::Entry::Encoding(offset) => Some(offset),
+            _ => None,
+        })
+        .last()?;
+    match StatedEncoding::new(data, offset) {
+        Some(StatedEncoding::Custom(custom)) => Some(custom),
+        // not a repair: a predefined encoding, or none that reads, is the caller's to answer.
+        Some(StatedEncoding::Predefined(_)) | None => None,
+    }
+}
+
+/// The glyph each of the 256 codes selects under a program's own encoding (Adobe Technical Note
+/// #5176, section 12): glyphs are numbered from 1 in the order the table lists their codes, and a
+/// supplement gives a further code to a glyph by its name's identifier. A code stated twice is its
+/// first statement's, a supplement's before the table's.
+///
+/// One pass over the table. Asked a code at a time, the dependency searches the table from its
+/// start 256 times, which was 122 of the 173 thousand instructions [`CodeToGlyph::read`] itself
+/// executed on a first page with four such fonts (ADR 10578).
+fn codes_of(encoding: &CustomEncoding<'_>, charset: &Charset<'_>) -> Box<[Option<u16>; 256]> {
+    let mut codes = Box::new([None; 256]);
+    let mut glyph = 1u16;
+    let mut next = |code: u8| {
+        codes[usize::from(code)].get_or_insert(glyph);
+        // At most 255 ranges of 256 codes are listed, which a `u16` numbers.
+        glyph = glyph.saturating_add(1);
+    };
+    match encoding {
+        CustomEncoding::Format0(listed, _) => listed.iter().for_each(|&code| next(code)),
+        CustomEncoding::Format1(ranges, _) => {
+            for range in *ranges {
+                for further in 0..=range.n_left {
+                    // A range that runs past code 255 numbers glyphs that no code selects.
+                    next(range.first.saturating_add(further));
+                }
+            }
+        }
+    }
+    let (CustomEncoding::Format0(_, supplements) | CustomEncoding::Format1(_, supplements)) =
+        encoding;
+    for (at, supplement) in supplements.iter().enumerate() {
+        if supplements
+            .iter()
+            .take(at)
+            .any(|earlier| earlier.code == supplement.code)
+        {
+            continue;
+        }
+        // not a repair: a supplement naming no glyph of the charset leaves its code to the table,
+        // as the dependency's own search does.
+        if let Some(glyph) = charset.glyph_id(Sid::new(supplement.glyph.get())) {
+            // not a repair: a width conversion that declines where the value does not fit.
+            codes[usize::from(supplement.code)] = u16::try_from(glyph.to_u32()).ok();
+        }
+    }
+    codes
 }
 
 /// Reads a font program's units per em.
@@ -474,9 +546,13 @@ fn defect_in(
     clean: Option<&Mutex<CleanSubrs>>,
 ) -> Option<crate::upstream_defect::Defect> {
     use skrifa::raw::ps::cff::index::Index;
-    // Every glyph is walked: an operator short of its operands (2345-T09) is any path operator, so
-    // no byte's absence rules it out. A glyph is walked once, when its outline is first built.
+    // Every glyph is asked: an operator short of its operands (2345-T09) is any path operator, so
+    // no byte's absence rules it out. A glyph is asked once, when its outline is first built.
     let charstring = font.charstrings().get(usize::from(glyph))?;
+    // Before anything the walk needs is located: most glyphs need none of it (ADR 10578).
+    if crate::embed::reach::plainly_sound(charstring) {
+        return None;
+    }
     // not a repair: an offset past the address space is no INDEX, and no walk.
     let local_at = usize::try_from(subfont.subrs_offset()).ok()?;
     let local = match local_at {
@@ -501,33 +577,33 @@ fn defect_in(
     reached.defect
 }
 
-/// Whether [`upstream_defect`]'s walk of glyph `glyph` reaches the charstring's end rather than
-/// stopping where it cannot follow, so that a test's "no defect" covers the whole glyph.
+/// What the whole walk of glyph `glyph` finds, asked whether or not
+/// [`plainly_sound`](crate::embed::reach::plainly_sound) answers for it, and what that answers:
+/// `None` where the walk stops before the charstring's end, so that a test's "no defect" covers
+/// the whole glyph.
 #[cfg(test)]
-pub(crate) fn walked_whole(data: &[u8], glyph: u16) -> bool {
+pub(crate) fn walked_whole(
+    data: &[u8],
+    glyph: u16,
+) -> Option<(Option<crate::upstream_defect::Defect>, bool)> {
     use skrifa::raw::ps::cff::index::Index;
-    let Ok(font) = open(data) else { return false };
-    let Some(subfont) = selected_font_dict(&font, GlyphId::from(glyph))
-        .and_then(|index| font.subfont(index, &[]).ok())
-    else {
-        return false;
+    let font = open(data).ok()?;
+    let subfont = font
+        .subfont(selected_font_dict(&font, GlyphId::from(glyph))?, &[])
+        .ok()?;
+    let local = match usize::try_from(subfont.subrs_offset()).ok()? {
+        0 => Index::Empty,
+        at => Index::new(data.get(at..)?, false).ok()?,
     };
-    let local = match usize::try_from(subfont.subrs_offset()) {
-        Ok(0) => Index::Empty,
-        Ok(at) => match data.get(at..).map(|bytes| Index::new(bytes, false)) {
-            Some(Ok(index)) => index,
-            _ => return false,
-        },
-        Err(_) => return false,
-    };
-    let Some(charstring) = font.charstrings().get(usize::from(glyph)) else {
-        return false;
-    };
+    let charstring = font.charstrings().get(usize::from(glyph))?;
     let mut reached = crate::embed::reach::Reached::for_defects(font.global_subrs(), &local);
-    !matches!(
-        reached.walk(charstring),
-        crate::embed::reach::Walk::Unfollowable
-    )
+    if reached.walk(charstring) == crate::embed::reach::Walk::Unfollowable {
+        return None;
+    }
+    Some((
+        reached.defect,
+        crate::embed::reach::plainly_sound(charstring),
+    ))
 }
 
 /// The advance widths a bare CFF states for the given glyphs, in the program's own units.
@@ -789,14 +865,17 @@ fn open(data: &[u8]) -> Result<CffFontRef<'_>, CffError> {
     CffFontRef::new_cff(data, 0, None).map_err(|e| malformed(&e))
 }
 
+/// The bytes of a program's Top DICT, the first of its Top DICT INDEX.
+fn top_dict(data: &[u8]) -> Option<&[u8]> {
+    // not a repair: no Top DICT is `None`, and each caller says what that leaves it.
+    Cff::read(data.into()).ok()?.top_dicts().get(0)
+}
+
 /// Refuses a program whose Top DICT states a `CharstringType` other than 2, which is Adobe
 /// Technical Note #5176 Table 9's default and the one type the outline reader interprets.
 fn type2_charstrings(data: &[u8]) -> Result<(), CffError> {
     // not a repair: a Top DICT that does not read is refused by the reader that opened the program.
-    let Some(top) = Cff::read(data.into())
-        .ok()
-        .and_then(|cff| cff.top_dicts().get(0))
-    else {
+    let Some(top) = top_dict(data) else {
         return Ok(());
     };
     // The entry's two bytes, 12 6, found without reading the DICT where it states no such entry,
@@ -829,6 +908,10 @@ fn malformed(error: &skrifa::raw::ps::error::Error) -> CffError {
 #[cfg(test)]
 #[path = "cff_scale_tests.rs"]
 mod scale_tests;
+
+#[cfg(test)]
+#[path = "cff_encoding_tests.rs"]
+mod encoding_tests;
 
 #[cfg(test)]
 #[path = "cff_budget_tests.rs"]
