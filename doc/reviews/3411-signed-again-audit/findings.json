@@ -1,0 +1,57 @@
+[
+ {
+  "id": "3411-C01",
+  "kind": "an entry the tables define is let through as nobody's",
+  "severity": "medium",
+  "principle": "ADR 10595 point 4: \"An entry that a widget's or a field's table defines is none of these, whatever it holds\". ISO 32000-2 §12.7.4.2: \"A field dictionary that does not have a partial field name ( T entry) of its own shall not be considered a field but simply a Widget annotation.\" §14.9.2: \"A language identifier shall either be the empty text string, to indicate that the language is unknown\"",
+  "summary": "A field that waited may gain, as an empty string, every table entry that OF_NO_SEAL does not list. OF_NO_SEAL leaves out what STAMP_ENTRIES and SEAL_ENTRIES hold, and /Lock and /SV. For an added field that is harmless, because those keys are answered before `goes_with_the_signature`. `is_signed_alone` has no such arms. So /T (), /Lang (), /TU (), /Contents (), /DA (), /Ff (), /Lock () and /SV () gained by a waiting field are `a signature applied` at levels 2 and 3. Two of them say something while empty: /T () makes a widget without a name a field of its own, and /Lang () says that the language is unknown. An added field with /Lock () is refused, and the same entry gained by a waiting one is permitted. The base aac262a28 refused all of these at level 2.",
+  "code": "crates/pdf-signature/src/revision.rs:4548-4558 (`goes_with_the_signature`), :4564-4580 (`is_signed_alone`), :587-589 (`OF_NO_SEAL`); compare :2924-2932",
+  "source": "Tried to refute. `redefined` calls `is_signed_alone` with every moved key; /T is not in FILLING_WRITES, `is_gained` finds it absent before and an empty string now, and `only_locks` reads /F alone. The empty string is kept by the parser (only a null is dropped). Nothing after it asks the entry: it names no object. A lock is not escaped, because `Subjects` names a field by both states' names. Hence medium and not high.",
+  "failing_test": "crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs: `for entry in [\"/Lock ()\", \"/SV ()\", \"/Lang ()\", \"/Ff ()\"] { let c = waiting(\"\", entry, &[]); refused(&c, no_change); refused(&c, filling); }` (level 3 may call /Lang an annotation modified). And a signed file with 6 `<< /FT /Sig /T (Second) /Kids [7 0 R] >>` and 7 its widget without /T: the update gives 6 `/V 8 0 R` and 7 `/AP << /N 9 0 R >> /T ()`; no level permits it. Mend: `goes_with_the_signature` also answers no for a key of STAMP_ENTRIES or SEAL_ENTRIES and for Lock and SV.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs)"
+ },
+ {
+  "id": "3411-C02",
+  "kind": "a report that says what is not so",
+  "severity": "low",
+  "principle": "ISO 32000-2 §12.7.5.5: \"signature fields shall never refer to more than one annotation\"; ADR 10436: a widget that shows nowhere is no location; ADR 10596 point 2",
+  "summary": "`Kind::SignatureAtTwoPlaces` is given to every pair `is_seen` counts, and `is_seen` reads the dictionary alone. (a) Two fields of one value, one listed in a page's /Annots and one in /Fields only: the signature is shown at one place, and the report says \"shown at more than one place\". (b) A field that states an /AP or /MK of its own beside its one separate widget: the field has no /Rect, so it counts as seen, and one place is again called two. Before 3410 both were refused without a name; now the name is wrong. (c) The sentence in notes.rs follows a count, so it reads \"2 one signature shown at more than one place, which is no signature applied\". The signature's dictionary keeps `Kind::Signing`, so the same list also says \"1 a signature applied\": the person is told both.",
+  "code": "crates/pdf-signature/src/revision.rs:2567-2585, :2601-2616 (`is_seen`); crates/viewer-core/src/notes.rs:2841, :3546-3549",
+  "source": "Tried to refute: nothing between `seals` and `place_object` asks a page's /Annots, and `take_back` leaves a Judged claim alone. The signature's own object is AsAValue, is not in `seals`, and /V is a place it may stand in. The refusal errs on the safe side; only the words are wrong. The ADR says the quotation is about a field and not a signature; the report's sentence does not.",
+  "failing_test": "crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs: `one_signature_with_two_seals_is_named_as_that` again with `/Annots [6 0 R]` and `/Fields [5 0 R 6 0 R 7 0 R]`: no object is SignatureAtTwoPlaces (the update may stay refused). viewer-core notes: the list for the two-seal file does not hold both `a signature applied` and `no signature applied`, and reads as a count of fields, for instance \"2 signature fields or widgets that show one signature between them (§12.7.5.5 gives a signature one place)\".",
+  "fix_group": "G2-the-words (crates/viewer-core/src/notes.rs, crates/pdf-signature/src/revision.rs)"
+ },
+ {
+  "id": "3411-C03",
+  "kind": "an entry compared with another that nobody asked",
+  "severity": "low",
+  "principle": "ADR 10594 point 1: \"/DV goes with a signature where it is that signature\"; ISO 32000-2 §12.7.5.5: \"the field value ( V ), if present, shall be a signature dictionary\"",
+  "summary": "`goes_with_the_signature` asks that /DV equals /V and not that /V is a signature. An added signature field may have its new signature in a widget below it (`above_a_new_one`), and then its own /V may be anything: with /V (Paid) /DV (Paid) the field is `a signature applied`, and a reset puts \"Paid\" in it. The ADR and the test beside it refuse /DV (Paid). The half with /V alone stood at aac262a28.",
+  "code": "crates/pdf-signature/src/revision.rs:4554-4556, :2916-2935; crates/pdf-signature/src/revision/signing.rs:276-282 (`gains_one`)",
+  "source": "Tried to refute: `value_of` stops at the first /V that is not null and answers None for a string, so `gains_one` asks `above_a_new_one`, which holds the field for its kid's /V. `is_in_the_form` is true, the kid is Signing, and a string names no object for `take_back` to ask.",
+  "failing_test": "crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs: an update that adds 6 `<< /FT /Sig /T (Second) /V (Paid) /DV (Paid) /Kids [7 0 R] >>` and the widget 7 with `/V 8 0 R /AP << /N 9 0 R >>`; `is_refused`. Mend: where a signature field states a /V, it is refused unless that /V is its new signature.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs)"
+ },
+ {
+  "id": "3411-C04",
+  "kind": "a value that a field below takes",
+  "severity": "low",
+  "principle": "ISO 32000-2 Table 226, /V and /DV: \"(Optional; inheritable)\"; §12.7.4.1: \"if they are not explicitly specified for a given field, their values are taken from those of its parent in the field hierarchy\"",
+  "summary": "Stood before 3410. A waiting signature field that has fields below it is signed, and each field below that states no /V now has the signature as its value. The update is `a signature applied` and nothing is said of the other field. With 3410 the /DV goes the same way, so the sentence of the new test, \"The signature of one field is the default value of no other\", holds only where fields do not lie under one another.",
+  "code": "crates/pdf-signature/src/revision.rs:3056-3068; crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs, `a_new_signature_is_no_other_fields_default_value`",
+  "source": "Tried to file it against 3410 and refuted that: §12.7.6.3 removes the /V of a field without a default value, and the field below then takes the /V above it, which is the same signature. A reset therefore leaves the same with the /DV and without it. A lock on the field below does see it (`inherited_from`, `covered_beneath`), so only the certification's ranking is silent.",
+  "failing_test": "crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs: a signed file with 6 `<< /FT /Sig /T (a) /Kids [7 0 R] >>` and 7 `<< /FT /Tx /T (name) /Parent 6 0 R /Subtype /Widget /Rect [0 0 9 9] >>`; the update gives 6 `/V 8 0 R` (and again with `/DV 8 0 R`); `is_refused`. Mend: a field with a named field among its /Kids is not signed by its own /V.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs)"
+ },
+ {
+  "id": "3411-C05",
+  "kind": "tests that pass without what they are for, and two wrong attributions",
+  "severity": "low",
+  "principle": "ISO 32000-2 §7.3.7: an entry whose value is null is the same as no entry; CLAUDE.md principle 5, a claim names where it comes from",
+  "summary": "(a) The parser drops an entry that is a direct null (parser.rs:514). So `added(\"/DV null\")` and `added(\"/ABCD_Seal null\")` test a field without the entry and are green on the base, and the two `Object::Null` arms of `goes_with_the_signature` are never reached from a file. (b) Of OF_NO_SEAL's fourteen names the tests write five (A, AA, OC, RV, PMD); the other nine can be taken out with every test green. (c) No test reads the new sentence in notes.rs. (d) The comment on OF_NO_SEAL has Tables 166 and 191 give /PMD to a widget. ISO 32000-2 does not have the entry; the Arlington model files it under Adobe's Extension Level 3. (e) claim.rs says of /DR \"(Table 228)\", while ADR 10594 rightly says that no table gives one to a field.",
+  "code": "crates/pdf-signature/src/revision.rs:4549-4556, :583-589; crates/pdf-signature/src/revision/claim.rs:325; crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs:115, :206",
+  "source": "Read in the parser, in `doc/md/` and in Arlington's AnnotWidget.tsv. (e) stood before.",
+  "failing_test": "Loop over all of OF_NO_SEAL in `an_entry_of_no_table_is_let_through_where_it_is_empty`, each as an empty string on an added field. Leave the null cases out, or name them as what §7.3.7 makes of them, and take the null arms out.",
+  "fix_group": "G1-the-comparison (crates/pdf-signature/src/revision.rs, crates/pdf-signature/src/revision/tests/what_a_signature_brings.rs)"
+ }
+]

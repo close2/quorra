@@ -507,6 +507,13 @@ pub enum Kind {
     /// Neither state places the object, or an update wrote it so that this reader could not read it, so
     /// nothing is known about it — not even that it changed.
     Unplaceable,
+    /// A signature that is seen at two places, and the fields or widgets on pages that show it.
+    ///
+    /// §12.7.5.5: "The location of a signature within a document can have a bearing on its legal
+    /// meaning. For this reason, signature fields shall never refer to more than one annotation." Two
+    /// seals of one signature are no signature applied, whether one field has both or each has a
+    /// field, and no level lists what they are (ADR 10596).
+    SignatureAtTwoPlaces,
     /// None of the above. A change, named, and ranked as permitted by no level.
     Unclassified,
 }
@@ -560,8 +567,9 @@ const STAMP_ENTRIES: [&str; 20] = [
 /// Stated as what is let through, for [`STAMP_ENTRIES`]' reason. `/A` and `/AA` act on whoever opens
 /// the page, and a layer (`/OC`) shows the seal or does not, so none of them is signing (ADR
 /// 10379). `/AR.SigFieldData` is an entry a widespread signing program writes; no clause names it,
-/// and it holds a string.
-const SEAL_ENTRIES: [&str; 10] = [
+/// and it holds a string. What else goes with a signature by what it says is asked by
+/// [`goes_with_the_signature`].
+const SEAL_ENTRIES: [&str; 9] = [
     "AP",
     "AS",
     "MK",
@@ -570,8 +578,60 @@ const SEAL_ENTRIES: [&str; 10] = [
     "Lang",
     "TU",
     "TM",
-    "DV",
     "AR.SigFieldData",
+];
+
+/// Every entry that a table gives a widget or a field: Table 166's, of any annotation; Table 191's, of a
+/// widget; Table 226's, of any field; Table 228's, of variable text; and those of Tables 230, 232, 234
+/// and 235, of a button, a text, a choice and a signature. `/PMD` is not the standard's: Adobe's
+/// Supplement to it (`ExtensionLevel` 3) gives it to the widget of a barcode field.
+///
+/// None of them is an entry of nobody's table, whatever it holds ([`goes_with_the_signature`]).
+const OF_A_TABLE: [&str; 44] = [
+    "Type",
+    "Subtype",
+    "Rect",
+    "Contents",
+    "P",
+    "NM",
+    "M",
+    "F",
+    "AP",
+    "AS",
+    "Border",
+    "C",
+    "StructParent",
+    "OC",
+    "AF",
+    "ca",
+    "CA",
+    "BM",
+    "Lang",
+    "H",
+    "MK",
+    "A",
+    "AA",
+    "BS",
+    "Parent",
+    "FT",
+    "Kids",
+    "T",
+    "TU",
+    "TM",
+    "Ff",
+    "V",
+    "DV",
+    "DA",
+    "Q",
+    "DS",
+    "RV",
+    "Opt",
+    "MaxLen",
+    "TI",
+    "I",
+    "Lock",
+    "SV",
+    "PMD",
 ];
 
 /// The entries by which a field's own dictionary says how its widget looks and what it does when a
@@ -1998,22 +2058,28 @@ impl<'a> Evidence<'a> {
         if self.buckets.get(&number) == Some(&Bucket::Added) {
             return false;
         }
-        let listed = self.on_a_page.get_or_init(|| {
-            let mut listed = BTreeSet::new();
-            for page in view::pages(self.signed, &self.allowance)? {
-                let page = self.signed.get(self.signed.defined_id(page));
-                let annotations = annotations_of(self.signed, page.as_dict()?);
-                if !self.allowance.members(annotations.len()) {
-                    return None;
-                }
-                let named = annotations.iter().filter_map(Object::as_reference);
-                listed.extend(named.map(|id| id.number));
-            }
-            Some(listed)
-        });
+        let listed = self
+            .on_a_page
+            .get_or_init(|| self.listed_on_pages(self.signed));
         listed
             .as_ref()
             .is_none_or(|listed| listed.contains(&number))
+    }
+
+    /// The objects that the pages of `document`, one of the two states, list among their annotations;
+    /// `None` where the pages are more than this comparison reads.
+    fn listed_on_pages(&self, document: &Document) -> Option<BTreeSet<u32>> {
+        let mut listed = BTreeSet::new();
+        for page in view::pages(document, &self.allowance)? {
+            let page = document.get(document.defined_id(page));
+            let annotations = annotations_of(document, page.as_dict()?);
+            if !self.allowance.members(annotations.len()) {
+                return None;
+            }
+            let named = annotations.iter().filter_map(Object::as_reference);
+            listed.extend(named.map(|id| id.number));
+        }
+        Some(listed)
     }
 
     /// Whether changed object `number` is the array of a page's annotations and nothing else.
@@ -2559,8 +2625,10 @@ fn raise_what_was_claimed(evidence: &Evidence<'_>, claimed: [Claimed; 4], claims
 /// > reason, signature fields shall never refer to more than one annotation.
 ///
 /// So two seals of one signature are no signature applied: one of them stands where the signer put
-/// none. A widget that shows nowhere is no location, and is let stand beside a seal ([`is_seen`]).
-/// Two fields of one value are asked as one, and so are two values that are one signature.
+/// none, and a file cannot say which. A widget that shows nowhere is no location, and is let stand beside
+/// a seal ([`is_seen`]). Those that pages list are the places the signature is seen at, and where there
+/// are two they are named with it ([`Kind::SignatureAtTwoPlaces`]); a dictionary that no page lists is
+/// taken back without that name. Two fields of one value are asked as one, and so are two values that are one signature.
 fn one_annotation_for_each_signature(evidence: &Evidence<'_>, claims: &mut Claims) {
     let mut taken_back = BTreeSet::new();
     let mut seals: BTreeMap<Identity, Vec<u32>> = BTreeMap::new();
@@ -2608,14 +2676,41 @@ fn one_annotation_for_each_signature(evidence: &Evidence<'_>, claims: &mut Claim
             seals.entry(signature).or_default().push(number);
         }
     }
-    taken_back.extend(
-        seals
-            .into_values()
-            .filter(|of_it| of_it.len() > 1)
-            .flatten(),
-    );
+    let on_a_page = OnceCell::new();
+    let stands_on_one = |number: u32| {
+        on_a_page
+            .get_or_init(|| evidence.listed_on_pages(evidence.current))
+            .as_ref()
+            .is_some_and(|listed| listed.contains(&number))
+    };
+    let mut at_two_places = BTreeSet::new();
+    for of_it in seals.into_values().filter(|of_it| of_it.len() > 1) {
+        let on_pages: BTreeSet<u32> = of_it
+            .iter()
+            .copied()
+            .filter(|&number| stands_on_one(number))
+            .collect();
+        taken_back.extend(of_it);
+        if on_pages.len() > 1 {
+            // The dictionary of the signature is no signature applied either.
+            at_two_places.extend(on_pages.iter().filter_map(|&number| {
+                let after = evidence.after(number);
+                let held = evidence
+                    .signatures
+                    .value_of(State::Current, after.as_dict()?)?;
+                held.number
+            }));
+            at_two_places.extend(on_pages);
+        }
+    }
     for number in taken_back {
         claims.place_object(number, Claim::NOT_PLACED);
+    }
+    for number in at_two_places {
+        claims.place_object(
+            number,
+            Claim::refused(Kind::SignatureAtTwoPlaces, Exercise::Unrecognised),
+        );
     }
 }
 
@@ -2962,18 +3057,26 @@ impl Evidence<'_> {
         let field = field_type(self.current, dict);
         let kind = match (field.as_deref(), is_annotation(dict)) {
             (Some("Sig"), _)
-                if !is_another_annotation(dict) && self.signatures.gains_one(number, dict) =>
+                if !is_another_annotation(dict)
+                    && self.signatures.gains_one(number, dict)
+                    && !self.signatures.is_taken_below(number) =>
             {
                 if dict.iter().all(|(key, value)| match key.as_bytes() {
                     b"Lock" => self.states(Part::Lock, value),
                     b"SV" => self.states(Part::Seed, value),
-                    key => named_in(&STAMP_ENTRIES, key) || named_in(&SEAL_ENTRIES, key),
+                    key => {
+                        named_in(&STAMP_ENTRIES, key)
+                            || named_in(&SEAL_ENTRIES, key)
+                            || goes_with_the_signature(dict, key, value)
+                    }
                 }) {
                     Kind::Signing
                 } else {
                     Kind::Unclassified
                 }
             }
+            // It holds a signature, and one that is another field's as well.
+            (Some("Sig"), _) if self.signatures.is_taken_below(number) => Kind::Unclassified,
             (Some("Sig"), _) => Kind::UnsignedSignatureField,
             (None, true) => Kind::Annotation,
             // A field of any other type is a form being built rather than filled in,
@@ -3104,13 +3207,10 @@ impl Evidence<'_> {
                     (Some(_), _) => return UNDONE,
                     (None, Some(holds))
                         if self.signatures.is_new(holds)
-                            && self.signatures.is_in_the_form(number, dict) =>
+                            && self.signatures.is_in_the_form(number, dict)
+                            && !self.signatures.is_taken_below(number) =>
                     {
-                        let is_locked = moved
-                            .iter()
-                            .all(|key| named_in(&FILLING_WRITES, key) || key == b"F")
-                            && only_locks(was, dict);
-                        if filling || is_locked {
+                        if filling || is_signed_alone(was, dict, &moved) {
                             return signed(Stands::InAList);
                         }
                     }
@@ -3220,7 +3320,9 @@ impl Evidence<'_> {
             if let Some(kids) = dict.get("Kids") {
                 holders.push((number, held.number, kids.clone()));
             }
-            if self.shows_or_acts(was.as_ref(), &dict, &mut asked) {
+            if self.signatures.is_taken_below(number)
+                || self.shows_or_acts(was.as_ref(), &dict, &mut asked)
+            {
                 with_a_seal.insert(held.number);
                 continue;
             }
@@ -4577,6 +4679,47 @@ fn can_be_a_value(document: &Document, value: &Object) -> bool {
     }
 }
 
+/// Whether the entry `key` of the signature field `dict`, holding `value`, says nothing but what its
+/// signature says.
+///
+/// `/DV` (Table 226) is "The default value to which the field reverts when a reset-form action is
+/// executed", so it goes with the signature where it is the field's own `/V`, which each caller has found
+/// to be a new signature: a reset then leaves the field as it was signed, and with any other value it
+/// puts something there that nobody signed by (ADR 10594).
+///
+/// An entry that no table gives the field or its widget may stand in any dictionary (§7.3.7), and is
+/// there "to enable PDF processors to change behaviour based on such data" (Annex E.1). One that holds
+/// something is therefore a statement this comparison cannot read, and is refused; an empty string is no
+/// data to act on (ADR 10595).
+fn goes_with_the_signature(dict: &Dictionary, key: &[u8], value: &Object) -> bool {
+    if key == b"DV" {
+        return same_value(dict.get("V"), Some(value));
+    }
+    matches!(value, Object::String(text) if text.is_empty()) && !named_in(&OF_A_TABLE, key)
+}
+
+/// Whether a signature field that waited as `was` is `now` signed and nothing else, `moved` being the
+/// entries that differ: it holds what a fill writes, may be locked, and gained beside them only what
+/// goes with its signature ([`goes_with_the_signature`]) or a `/DR`, whose names are asked as the
+/// seal's. An entry that it stated before is not gained.
+fn is_signed_alone(was: &Dictionary, now: &Dictionary, moved: &BTreeSet<Vec<u8>>) -> bool {
+    let stated = |dict: &Dictionary, key: &[u8]| {
+        let mut entries = dict.iter();
+        entries
+            .find(|(stated, _)| stated.as_bytes() == key)
+            .map(|(_, value)| value.clone())
+    };
+    let is_gained = |key: &[u8]| {
+        stated(was, key).is_none()
+            && stated(now, key)
+                .is_some_and(|value| key == b"DR" || goes_with_the_signature(now, key, &value))
+    };
+    only_locks(was, now)
+        && moved
+            .iter()
+            .all(|key| named_in(&FILLING_WRITES, key) || key == b"F" || is_gained(key))
+}
+
 /// Whether the flags of `now` are those of `was` with none but Table 167's Print, Locked and
 /// `LockedContents` added: the seal of a field that is signed is printed and stays where it is, and
 /// is seen no more and no less than it was.
@@ -4778,6 +4921,7 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             | Kind::AnnotationAppearance
             | Kind::SignatureUndone
             | Kind::UnsignedSignatureField
+            | Kind::SignatureAtTwoPlaces
             | Kind::Unclassified => Verdict::NotPermitted,
             _ => Verdict::Unrankable,
         },
@@ -4797,9 +4941,10 @@ fn verdict(level: Modification, kind: Kind, disposition: Disposition) -> Verdict
             // level does not permit, not one it could not rank (review 2319 G05, ADR 3938). A
             // replaced catalog stays unranked: the replacement may restate the same document,
             // and this reader does not resolve a whole catalog to an operation.
-            Kind::SignatureUndone | Kind::UnsignedSignatureField | Kind::Unclassified => {
-                Verdict::NotPermitted
-            }
+            Kind::SignatureUndone
+            | Kind::UnsignedSignatureField
+            | Kind::SignatureAtTwoPlaces
+            | Kind::Unclassified => Verdict::NotPermitted,
             _ => Verdict::Unrankable,
         },
         // Table 257 states three values and a default of 2. A `/P` that is none of them is an
@@ -4823,6 +4968,8 @@ mod tests {
     mod what_a_lock_covers;
     #[path = "what_a_save_says_besides.rs"]
     mod what_a_save_says_besides;
+    #[path = "what_a_signature_brings.rs"]
+    mod what_a_signature_brings;
     #[path = "what_an_added_object_needs.rs"]
     mod what_an_added_object_needs;
     #[path = "what_an_added_page_is.rs"]

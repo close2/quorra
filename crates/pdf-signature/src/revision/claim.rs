@@ -242,6 +242,7 @@ pub(super) fn written(evidence: &Evidence<'_>, number: u32, claim: Claim) -> Vec
         claim.kind,
         Kind::Unclassified
             | Kind::Unplaceable
+            | Kind::SignatureAtTwoPlaces
             | Kind::CatalogReplaced
             | Kind::RestatedUnchanged
             | Kind::OutsideTheDocument
@@ -319,12 +320,16 @@ fn of_an_entry(
     }
     match stands {
         Stands::InAList => match key {
-            // Of a signature field a signature, and of any other what a person filled in.
-            b"V" if field_type(evidence.current, dict).as_deref() == Some("Sig") => Place::Value,
+            // Of a signature field a signature, and of any other what a person filled in. A `/DV` that
+            // is admitted beside it is the signature again ([`super::goes_with_the_signature`]).
+            b"V" | b"DV" if field_type(evidence.current, dict).as_deref() == Some("Sig") => {
+                Place::Value
+            }
             b"V" => Place::Of(Part::Value),
             b"Kids" => Place::FieldList,
-            // What a field's appearance is drawn with (Table 228), beside the appearance; and the
-            // icons it draws (Table 192), whose colours and captions are written there.
+            // What a signing program says its seal is drawn with, though Table 224 gives a `/DR` to the
+            // form and no table one to a field; and the icons a widget draws (Table 192), whose
+            // colours and captions are written there.
             b"AP" | b"DR" | b"MK" => Place::Shown,
             b"Parent" | b"P" | b"Dest" => Place::Beside,
             b"Lock" => Place::Of(Part::Lock),
