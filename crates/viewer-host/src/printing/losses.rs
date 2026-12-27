@@ -10,7 +10,9 @@
 //!
 //! **A job that leaves out much is asked about like one that leaves out little** (ADR 10555): the
 //! question says one line a kind, with its count and its pages, and is as short for a thousand marks as
-//! for ten. Every mark by itself is beside it, for a window that has room to scroll.
+//! for ten. **A field that would print another value than its own comes before every other mark**, with its
+//! name and both values, because a person who reads the paper has no way to see it (ADR 10656). Every mark
+//! by itself is beside the question, for the window to list under it.
 //!
 //! **The level is the reader's and a host supplies it** ([`PrintLosses`], `--print-losses=`):
 //! `CLAUDE.md`'s rule that a restriction's policy is asked once, in a place a host can reach, and
@@ -137,7 +139,7 @@ pub enum Held {
         /// The question: a line for each kind of loss, with how many and on which pages, and a kind
         /// of one by its own sentence.
         question: Question,
-        /// Every loss, a line each with its page and object number, for a window that scrolls the
+        /// Every loss, a line each with its page and object number, which a window lists under the
         /// question ([`Question::with_each`]). It ends at 256 KiB, and says so.
         each: String,
         /// What the window says where the person declined.
@@ -295,9 +297,19 @@ fn listed(losses: &[Loss]) -> String {
     parts.join("; ")
 }
 
-/// The most kinds of loss a question names. A choice: what stands on a card with this program's own
-/// words under it; the rest are counted in one line.
+/// The most kinds of loss a question names besides those of a field's value. A choice: what stands on a
+/// card with this program's own words under it; the rest are counted in one line.
 const MOST_KINDS: usize = 8;
+
+/// The most fields of one kind a question names with their values. A choice: what a form's few totals
+/// take, where a line that only counted them would leave out the one thing to look at.
+const MOST_FIELDS: usize = 4;
+
+/// The kind of a field that prints a value that is not its own.
+const ANOTHER_VALUE: &str = "a field prints something else than its value";
+
+/// The kind of a field that prints nothing of its value.
+const NO_VALUE: &str = "a field would print without its value";
 
 /// The most bytes a line about one kind quotes of a loss's sentence.
 const KIND_BYTES: usize = 400;
@@ -307,7 +319,8 @@ const KIND_BYTES: usize = 400;
 const MOST_EACH: usize = 256 * 1024;
 
 /// One line a kind of loss, in the order they are met: how many there are and on which pages, or the
-/// loss's own sentence where it is the only one.
+/// loss's own sentence where it is the only one. What is about a field's value comes first, the first
+/// [`MOST_FIELDS`] of each kind by their own sentences, and no other kind takes its place.
 fn by_kind(losses: &[Loss]) -> Vec<String> {
     let mut places: BTreeMap<String, usize> = BTreeMap::new();
     let mut kinds: Vec<(String, Vec<&Loss>)> = Vec::new();
@@ -319,19 +332,33 @@ fn by_kind(losses: &[Loss]) -> Vec<String> {
             None => kinds.push((kind, vec![loss])),
         }
     }
-    let mut lines: Vec<String> = kinds
-        .iter()
-        .take(MOST_KINDS)
-        .map(|(kind, alike)| match alike.as_slice() {
-            [only] => said(&only.sentence, KIND_BYTES),
-            alike => format!(
-                "{} times on {}: {}",
-                alike.len(),
-                on_pages(alike),
-                said(kind, KIND_BYTES)
-            ),
-        })
-        .collect();
+    let line = |kind: &str, alike: &[&Loss]| match alike {
+        [only] => said(&only.sentence, KIND_BYTES),
+        alike => format!(
+            "{} times on {}: {}",
+            alike.len(),
+            on_pages(alike),
+            said(kind, KIND_BYTES)
+        ),
+    };
+    let mut lines = Vec::new();
+    for value in [ANOTHER_VALUE, NO_VALUE] {
+        let Some(at) = kinds.iter().position(|(kind, _)| kind == value) else {
+            continue;
+        };
+        let (kind, alike) = kinds.remove(at);
+        let (named, more) = alike.split_at(alike.len().min(MOST_FIELDS));
+        lines.extend(named.iter().map(|loss| said(&loss.sentence, KIND_BYTES)));
+        if !more.is_empty() {
+            lines.push(format!("{} more on {}: {kind}", more.len(), on_pages(more)));
+        }
+    }
+    lines.extend(
+        kinds
+            .iter()
+            .take(MOST_KINDS)
+            .map(|(kind, alike)| line(kind, alike)),
+    );
     let rest = kinds.get(MOST_KINDS..).unwrap_or_default();
     if !rest.is_empty() {
         let count: usize = rest.iter().map(|(_, alike)| alike.len()).sum();
@@ -350,14 +377,8 @@ fn by_kind(losses: &[Loss]) -> Vec<String> {
 fn kind_of(sentence: &str) -> String {
     if sentence.starts_with("field ") {
         for (says, kind) in [
-            (
-                " would print without its value: ",
-                "a field would print without its value",
-            ),
-            (
-                " where its value is ",
-                "a field prints something else than its value",
-            ),
+            (" would print without its value: ", NO_VALUE),
+            (" where its value is ", ANOTHER_VALUE),
         ] {
             if sentence.contains(says) {
                 return kind.to_owned();
@@ -515,8 +536,8 @@ mod tests {
             question.reasons.lines().collect::<Vec<_>>(),
             [
                 "This print job would leave out 1001 marks the document specifies:",
-                "1000 times on pages 1–10: an annotation was not drawn: it has no /AP",
                 &losses[1000].sentence,
+                "1000 times on pages 1–10: an annotation was not drawn: it has no /AP",
                 "Nothing has been sent to the printer, and the job is waiting on your answer.",
             ]
         );
@@ -538,6 +559,54 @@ mod tests {
         );
         assert!(!question.reasons.contains('\u{202e}'));
         assert!(all.len() < MOST_EACH + 100 && all.contains("not listed here"));
+    }
+
+    /// Finding 3423-C03: a field that prints another value is named before every kind of undrawn
+    /// annotation, however many of those there are, with what it prints and what its value is; past four
+    /// such fields the rest are counted, as a kind of their own.
+    #[test]
+    fn a_field_that_prints_another_value_is_named_first() {
+        let mut losses: Vec<Loss> = (0..20)
+            .map(|at| Loss {
+                page: 0,
+                sentence: format!("page 1: a mark of kind {at} (object {at}) was not drawn"),
+            })
+            .collect();
+        let total = |at: usize| Loss {
+            page: at,
+            sentence: format!(
+                "field total{at} (object 9, page {}) prints \"1\" where its value is \"1000\"",
+                at + 1
+            ),
+        };
+        losses.push(total(0));
+        let lines = by_kind(&losses);
+        assert_eq!(lines[0], losses[20].sentence);
+        assert_eq!(lines.len(), 1 + MOST_KINDS + 1);
+        assert_eq!(lines[9], "and 12 marks of 12 further kinds");
+        losses.extend((1..7).map(total));
+        let lines = by_kind(&losses);
+        assert_eq!(lines[3], losses[23].sentence);
+        assert_eq!(
+            lines[4],
+            "3 more on pages 5–7: a field prints something else than its value"
+        );
+        assert_eq!(lines.len(), 5 + MOST_KINDS + 1);
+    }
+
+    /// The question says that every mark is listed, before the lines a person has to scroll for.
+    #[test]
+    fn a_question_with_a_list_says_so_at_its_top() {
+        let Held::Ask { question, each, .. } = hold_counted(one(), PrintLosses::Ask) else {
+            panic!("ask asks");
+        };
+        let whole = question.with_each(&each);
+        let lines: Vec<&str> = whole.reasons.lines().collect();
+        assert_eq!(lines[0], question.reasons.lines().next().expect("a line"));
+        assert_eq!(lines[1], crate::restriction::EACH_BELOW);
+        assert_eq!(lines.last(), Some(&one()[0].sentence.as_str()));
+        assert_eq!(whole.choice, question.choice);
+        assert_eq!(question.with_each(""), question);
     }
 
     /// The pages of a kind, a run by its ends, and past six runs how many more.

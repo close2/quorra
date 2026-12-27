@@ -278,6 +278,9 @@ struct Host {
     question: QuestionCard,
     permissions: RestrictionsCard,
     asked: Option<asking::Asked>,
+    /// How many questions the document has put since the person last did something, after which it is
+    /// asked about itself (ADR 10445).
+    in_a_row: viewer_host::question_queue::InARow,
     /// Which file this window holds, by which the card is known to ask about one that has gone
     /// (ADR 9837).
     files: viewer_host::asker::Files,
@@ -470,6 +473,7 @@ impl Host {
             question: QuestionCard::default(),
             permissions: RestrictionsCard::default(),
             asked: None,
+            in_a_row: viewer_host::question_queue::InARow::default(),
             files: viewer_host::asker::Files::default(),
             password: PasswordCard::default(),
             chrome: None,

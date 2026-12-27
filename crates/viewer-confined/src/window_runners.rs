@@ -94,6 +94,12 @@ impl WindowRunners {
         }
     }
 
+    /// Whether a run may be made for `document` now.
+    #[cfg(test)]
+    pub(crate) fn runs(&self, document: viewer_core::DocumentId) -> bool {
+        self.level.runs(document)
+    }
+
     /// How many calls the worker's relays have made of this window.
     pub(crate) fn calls(&self) -> usize {
         self.calls

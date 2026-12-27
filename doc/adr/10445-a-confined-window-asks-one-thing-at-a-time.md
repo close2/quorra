@@ -1,8 +1,9 @@
 # 10445 — A confined window asks one thing at a time
 
-Status: accepted. Sessions 3379 and 3405. Findings 3208-B09 and 3404-C04. Builds on ADRs 9741, 9837 and 10370.
+Status: accepted. Sessions 3379, 3405 and 3425. Findings 3208-B09, 3404-C04, 3405-N02, 3423-C01 and C05. Builds on ADRs 9741, 9837,
+10370 and 10654.
 
-Code: `crates/viewer-host/src/question_queue.rs` (`MOST_WAITING`, `InARow`), `crates/viewer-gtk/src/confined/asking.rs`.
+Code: `crates/viewer-host/src/question_queue.rs` (`MOST_WAITING`, `InARow`), `crates/viewer-gtk/src/confined/asking.rs`, `crates/viewer-ui/src/bin/quorra-confined/asking.rs`.
 
 ## Context
 
@@ -22,8 +23,8 @@ could answer the second, which a document can time. The other windows keep one c
 - **A script's question that waits still runs out** when its time does, and leaves the queue unseen. A tab that closes takes its waiting
   dialogues along, and a worker that ends takes its script's and its prompt.
 
-- **After three dialogues in a row without an act of the person's between them, the window asks whether the document may go on**
-  (`InARow`). A dialogue takes the whole window, the other tabs too, so a script that answers each answer with another alert would hold
+- **After three dialogues in a row without an act of the person's between them (ADR 10654), the window asks whether the document may go
+  on** (`InARow`). A dialogue takes the whole window, the other tabs too, so a script that answers each answer with another alert would hold
   them all. At a no, the document's scripts put up no box until its tab closes, and its other questions are declined until the person
   acts in the window again; both are said. The asking dialogue is not lost: it is the next one after a yes. A second try at a password is
   not counted, because the person's own typing asked for it.
@@ -32,7 +33,9 @@ could answer the second, which a document can time. The other windows keep one c
 press meant for one could again answer another. Closing the tab at the third alert would lose what was typed into its form. This way
 nothing the person typed is touched, whatever they answer.
 
-`quorra-confined` keeps no queue: it answers a question that finds another on the window no, and says so (`ALREADY_ASKED`).
+`quorra-confined` keeps no queue: it answers a question that finds another on the window no, and says so (`ALREADY_ASKED`). It counts its
+cards by the same `InARow`, and its question whether the document may go on holds the fourth until the answer. A script's box is no card
+there: it is answered at once and shown nowhere.
 
 ## What it costs
 
@@ -40,6 +43,5 @@ nothing the person typed is touched, whatever they answer.
 - A form that honestly asks more than three things in a row puts one more question before the fourth.
 - A file opened by a link in a tab that was told no stays as quiet as the one before it: the worker says which file is open, so its word
   is not one to begin afresh on.
-- `quorra-confined` and the windows that run a script in their own process have no such limit. The first holds one document and no other
-  tab; in the others a script's budget ends the chain.
+- The windows that run a script in their own process have no such limit: a script's budget ends the chain.
 - The chooser for a fresh copy is outside the queue. Only a person's own save opens it.

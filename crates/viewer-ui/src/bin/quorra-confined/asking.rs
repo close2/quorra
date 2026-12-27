@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use pdf_model::submission::Submission;
 use viewer_core::{Command, CopyProtection, DocumentId, Event, Purpose, QuestionNumber, Wanted};
+use viewer_host::question_queue::{ALREADY_ASKED, Kind, NOW_STOPPED, STOPPED, Turn};
 use viewer_ui::chrome::Chrome;
 use winit::keyboard::{Key, NamedKey};
 
@@ -93,6 +94,11 @@ pub(crate) enum Asked {
         /// The document the offer named, which the copy is of whichever is asked about later.
         document: DocumentId,
     },
+    /// Whether the document may go on asking, after three questions in a row (ADR 10445).
+    GoOn {
+        /// The question that waits for the answer, and is put on a yes.
+        next: Box<(Asked, viewer_host::Question)>,
+    },
 }
 
 impl Asked {
@@ -100,7 +106,7 @@ impl Asked {
     /// The processing §12.11.6 asks about is another file's, which has not opened; and a link and a
     /// composed request outlive a close, as `viewer_host::native_window::Asked::lost_its_asker`
     /// states it.
-    const fn goes_with_the_file(&self, event: &Event) -> bool {
+    fn goes_with_the_file(&self, event: &Event) -> bool {
         match self {
             Self::Restricted { operation, .. } => {
                 !matches!(operation, pdf_model::restriction::Operation::Process)
@@ -113,6 +119,7 @@ impl Asked {
             | Self::Media { .. }
             | Self::Fetch { .. }
             | Self::FreshCopy { .. } => true,
+            Self::GoOn { next } => next.0.goes_with_the_file(event),
         }
     }
 }
@@ -208,9 +215,22 @@ impl Host {
             }
         }
         if self.asked.is_some() {
-            self.decline(asked, viewer_host::question_queue::ALREADY_ASKED);
+            self.decline(asked, ALREADY_ASKED);
             return;
         }
+        match self.in_a_row.next(Kind::Question) {
+            Turn::Put => self.put_on_the_card(asked, words),
+            Turn::Stopped => self.decline(asked, STOPPED),
+            Turn::AskFirst => {
+                let may_it = viewer_host::question_queue::may_go_on(&self.name());
+                let next = Box::new((asked, words.clone()));
+                self.put_on_the_card(Asked::GoOn { next }, &may_it);
+            }
+        }
+    }
+
+    /// Puts the question on the card, which is free.
+    fn put_on_the_card(&mut self, asked: Asked, words: &viewer_host::Question) {
         self.asked = Some(asked);
         self.question
             .ask(&viewer_host::question_queue::in_sight(words.clone()));
@@ -275,6 +295,7 @@ impl Host {
                 "note: no copy was offered — {why}; your changes are still unsaved, and the next \
                  save offers it again"
             ),
+            Asked::GoOn { next } => self.decline(next.0, why),
         }
     }
 
@@ -373,6 +394,16 @@ impl Host {
             }
             Asked::FreshCopy { .. } => {
                 viewer_host::say!("note: no copy was written, and your changes are still unsaved");
+            }
+            Asked::GoOn { next } => {
+                self.in_a_row.answered(proceed);
+                let (asked, words) = *next;
+                if proceed {
+                    self.put_the_question(asked, &words);
+                } else {
+                    self.decline(asked, STOPPED);
+                    viewer_host::say!("note: {NOW_STOPPED}");
+                }
             }
         }
     }

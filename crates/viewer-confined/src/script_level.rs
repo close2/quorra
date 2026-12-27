@@ -11,9 +11,10 @@
 //! a run needs a yes for one of the worker's documents, and a worker that was taken over could spend one
 //! document's yes on another's script — or on its own, which it could as well have called that document's.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use viewer_core::{Command, DocumentId, Event, Scripting};
+use pdf_model::restriction::Operation;
+use viewer_core::{Command, DocumentId, Event, QuestionNumber, Scripting};
 
 /// The level this window sent, and the documents whose scripts the person allowed.
 #[derive(Debug, Clone, Default)]
@@ -25,39 +26,68 @@ pub(crate) struct ScriptLevel {
     /// The documents the person said yes to. A yes stands whenever the level asks again, as the
     /// worker's viewer keeps it, and goes with its document.
     yes: BTreeSet<DocumentId>,
-    /// The documents sent to be opened that have not opened, so that a yes carried over to a worker
-    /// that replaced another outlives the opening it is for, and no later one.
-    arriving: BTreeSet<DocumentId>,
+    /// The documents that wait for the answer about their processing (ISO 32000-2 §12.11.6), each beside
+    /// the one open under its name.
+    waiting: BTreeMap<DocumentId, Waiting>,
+    /// The one of those let go on by the command whose answer is being read, and whether its scripts run.
+    let_in: Option<(DocumentId, bool)>,
+}
+
+/// The most documents that wait at once. A choice: a window has one arriving, and a worker that names more
+/// makes this side hold no more.
+const MOST_WAITING: usize = 64;
+
+/// A document that waits for the answer about its processing.
+#[derive(Debug, Clone, Copy)]
+struct Waiting {
+    /// The question about it.
+    question: QuestionNumber,
+    /// Whether the person said yes to its scripts, in the worker this one replaced.
+    yes: bool,
 }
 
 impl ScriptLevel {
     /// Notes `command`, once everything the commands before it caused has been noted.
+    ///
+    /// **An opening that is tried takes no yes away.** The document stays open where the password is
+    /// wrong, the file cannot be read or the person's edits hold it, and its scripts run on; only
+    /// [`Event::Opened`] says that another has its place (ADR 10655).
     pub(crate) fn told(&mut self, command: &Command) {
+        self.let_in = None;
+        let question = match command {
+            Command::InAnswerTo { question, .. } => Some(*question),
+            _ => None,
+        };
         match command.bare() {
             Command::Scripts(scripting) => {
                 self.on = matches!(scripting, Scripting::Run(_));
                 self.ask = matches!(scripting, Scripting::Ask(_));
             }
-            Command::AnswerScripts { document, proceed }
-            | Command::Reopened {
+            Command::AnswerScripts { document, proceed } => self.answered(*document, *proceed),
+            Command::Reopened {
                 document,
                 scripts: Some(proceed),
                 ..
-            } => {
-                if *proceed {
-                    self.yes.insert(*document);
-                } else {
-                    self.yes.remove(document);
+            } => match self.waiting.get_mut(document) {
+                Some(waiting) => waiting.yes = *proceed,
+                None => self.answered(*document, *proceed),
+            },
+            Command::Answer { document, proceed } => {
+                let answers = self.waiting.get(document).is_some_and(|waiting| {
+                    question.is_none_or(|question| question == waiting.question)
+                });
+                if answers
+                    && let Some(waiting) = self.waiting.remove(document)
+                    && *proceed
+                {
+                    self.let_in = Some((*document, waiting.yes));
                 }
             }
+            // One file arrives under a name at a time.
             Command::Open { id, .. } => {
-                self.yes.remove(id);
-                self.arriving.insert(*id);
+                self.waiting.remove(id);
             }
-            Command::Close(document) => {
-                self.yes.remove(document);
-                self.arriving.remove(document);
-            }
+            Command::Close(document) => self.gone(*document),
             _ => {}
         }
     }
@@ -66,15 +96,41 @@ impl ScriptLevel {
     pub(crate) fn heard(&mut self, event: &Event) {
         match event {
             Event::Opened { document, .. } => {
-                if !self.arriving.remove(document) {
-                    self.yes.remove(document);
+                let yes = self.let_in.take() == Some((*document, true));
+                self.answered(*document, yes);
+            }
+            Event::Asking {
+                document,
+                operation: Operation::Process,
+                number,
+                ..
+            } => {
+                let waiting = Waiting {
+                    question: *number,
+                    yes: false,
+                };
+                if self.waiting.len() < MOST_WAITING || self.waiting.contains_key(document) {
+                    self.waiting.insert(*document, waiting);
                 }
             }
-            Event::Closed(document) => {
-                self.yes.remove(document);
-            }
+            Event::Closed(document) => self.gone(*document),
             _ => {}
         }
+    }
+
+    /// The person's answer about the document open under this name.
+    fn answered(&mut self, document: DocumentId, proceed: bool) {
+        if proceed {
+            self.yes.insert(document);
+        } else {
+            self.yes.remove(&document);
+        }
+    }
+
+    /// Nothing is open or arriving under this name any more.
+    fn gone(&mut self, document: DocumentId) {
+        self.yes.remove(&document);
+        self.waiting.remove(&document);
     }
 
     /// Whether the scripts of `document` run.
@@ -87,9 +143,8 @@ impl ScriptLevel {
         match (self.on, self.ask) {
             (true, _) => None,
             (false, false) => Some("this window's level for scripts is off"),
-            (false, true) => self
-                .yes
-                .is_empty()
+            // A document let go on runs its opening scripts before its opening is heard.
+            (false, true) => (self.yes.is_empty() && self.let_in.is_none_or(|(_, yes)| !yes))
                 .then_some("this window's level for scripts asks first, and nobody has said yes"),
         }
     }
@@ -104,7 +159,8 @@ impl ScriptLevel {
 mod tests {
     use std::sync::Arc;
 
-    use viewer_core::{Command, DocumentId, Event, ScriptRunners, Scripting};
+    use pdf_model::restriction::Operation;
+    use viewer_core::{Command, DocumentId, Event, QuestionNumber, ScriptRunners, Scripting};
 
     use super::ScriptLevel;
     use crate::window_runners::tests::Makes;
@@ -116,6 +172,16 @@ mod tests {
         let mut level = ScriptLevel::default();
         let maker: Arc<dyn ScriptRunners> = Arc::new(Makes);
         level.told(&Command::Scripts(Scripting::Ask(maker)));
+        level
+    }
+
+    /// The same, with a yes for the document open under [`ONE`].
+    fn allowed() -> ScriptLevel {
+        let mut level = at_ask();
+        level.told(&open(ONE));
+        level.heard(&opened(ONE));
+        level.told(&answer(ONE, true));
+        assert!(level.runs(ONE));
         level
     }
 
@@ -136,6 +202,33 @@ mod tests {
         Event::Opened { document, pages: 1 }
     }
 
+    /// §12.11.6's question about a file for [`ONE`]'s place, and its answer.
+    fn may_it_be_processed(number: u64) -> Event {
+        Event::Asking {
+            document: ONE,
+            operation: Operation::Process,
+            notes: Vec::new(),
+            number: QuestionNumber::new(number),
+        }
+    }
+
+    fn process(number: u64, proceed: bool) -> Command {
+        let answer = Command::Answer {
+            document: ONE,
+            proceed,
+        };
+        answer.in_answer_to(QuestionNumber::new(number))
+    }
+
+    /// What a worker that replaced another is told of the person's answer.
+    fn again() -> Command {
+        Command::Reopened {
+            document: ONE,
+            presented: true,
+            scripts: Some(true),
+        }
+    }
+
     /// Finding 3404-C03: a yes is the document's it was given for, a no takes it back, and it goes with
     /// the document.
     #[test]
@@ -149,15 +242,64 @@ mod tests {
         assert!(!level.runs(ONE) && level.forbids_a_run().is_some());
 
         for gone in [opened(ONE), Event::Closed(ONE)] {
-            level.told(&answer(ONE, true));
+            let mut level = allowed();
             level.heard(&gone);
             assert!(!level.runs(ONE), "{gone:?}");
         }
-        for gone in [open(ONE), Command::Close(ONE)] {
+        let mut level = allowed();
+        level.told(&Command::Close(ONE));
+        assert!(!level.runs(ONE));
+    }
+
+    /// Finding 3423-C02: an opening that comes to nothing leaves the document open and its yes with it,
+    /// and the one that comes to something takes it, as does one nobody sent for.
+    #[test]
+    fn a_yes_outlives_an_opening_that_comes_to_nothing() {
+        let nothing = [
+            Event::PasswordRequired { document: ONE },
+            Event::OpenFailed {
+                document: ONE,
+                reason: "no pages".to_owned(),
+            },
+            // What the viewer says where the person's unsaved edits hold the document in its place.
+            Event::Reported {
+                document: ONE,
+                page: None,
+                notes: vec!["not followed".to_owned()],
+            },
+        ];
+        for heard in nothing {
+            let mut level = allowed();
+            level.told(&open(ONE));
+            level.heard(&heard);
+            assert!(level.runs(ONE), "{heard:?}");
+            assert!(level.forbids_a_run().is_none(), "{heard:?}");
+            // The password again, and right.
+            let mut tried = level.clone();
+            tried.told(&open(ONE));
+            tried.heard(&opened(ONE));
+            assert!(!tried.runs(ONE), "{heard:?}");
+            // Or a yes said again, and another document in the place of this one.
             level.told(&answer(ONE, true));
-            level.told(&gone);
-            assert!(!level.runs(ONE), "{gone:?}");
+            level.heard(&opened(ONE));
+            assert!(!level.runs(ONE), "{heard:?}");
         }
+    }
+
+    /// A file whose processing is asked about leaves the open one's yes alone until it is let go on, and
+    /// has none of its own then. A no leaves everything as it was.
+    #[test]
+    fn a_file_that_waits_to_be_processed_takes_no_yes() {
+        let mut level = allowed();
+        level.told(&open(ONE));
+        level.heard(&may_it_be_processed(7));
+        assert!(level.runs(ONE));
+        let mut declined = level.clone();
+        declined.told(&process(7, false));
+        assert!(declined.runs(ONE));
+        level.told(&process(7, true));
+        level.heard(&opened(ONE));
+        assert!(!level.runs(ONE));
     }
 
     /// A worker that replaces another is told the person's answer, before or after the document has
@@ -165,24 +307,53 @@ mod tests {
     /// is asked about again.
     #[test]
     fn a_yes_given_again_outlives_the_opening_it_is_for() {
-        let again = Command::Reopened {
-            document: ONE,
-            presented: true,
-            scripts: Some(true),
-        };
         let mut before = at_ask();
         before.told(&open(ONE));
-        before.told(&again);
+        before.heard(&may_it_be_processed(7));
+        before.told(&again());
+        assert!(before.forbids_a_run().is_some(), "it is not let go on yet");
+        before.told(&process(7, true));
+        assert!(
+            before.forbids_a_run().is_none(),
+            "its opening scripts run before its opening is heard"
+        );
         before.heard(&opened(ONE));
         assert!(before.runs(ONE));
         let mut after = at_ask();
         after.told(&open(ONE));
         after.heard(&opened(ONE));
-        after.told(&again);
+        after.told(&again());
         assert!(after.runs(ONE));
         for mut level in [before, after] {
             level.heard(&opened(ONE));
             assert!(!level.runs(ONE));
+        }
+    }
+
+    /// The answer carried over is for the file that waited: not for one that opens after a no to it, nor
+    /// for one that opens later than the answer to its question was read, nor for one a second opening
+    /// brought.
+    #[test]
+    fn an_answer_carried_over_is_for_no_other_file() {
+        let waits = || {
+            let mut level = at_ask();
+            level.told(&open(ONE));
+            level.heard(&may_it_be_processed(7));
+            level.told(&again());
+            level
+        };
+        for between in [
+            vec![process(7, false)],
+            vec![process(7, true), Command::Presented],
+            vec![open(ONE)],
+            vec![process(6, true)],
+        ] {
+            let mut level = waits();
+            for command in &between {
+                level.told(command);
+            }
+            level.heard(&opened(ONE));
+            assert!(!level.runs(ONE), "{between:?}");
         }
     }
 }

@@ -187,7 +187,7 @@ pub struct Host {
     ///
     /// One at a time — the next is put up once this one is answered (ADR 9741) — and `None` while
     /// nothing is outstanding, so that a dialogue closed twice answers once.
-    question: Option<(Asked, String)>,
+    question: Option<(Asked, viewer_host::Question)>,
     /// RFC 0008 section 4.2's `app.alert` or `app.response` a script is waiting on: which
     /// document's, what that document is called, and what it asks — taken once, by the answer,
     /// so that a dialogue closed twice answers once (ADR 1628).

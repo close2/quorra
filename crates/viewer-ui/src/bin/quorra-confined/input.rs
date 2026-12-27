@@ -139,6 +139,9 @@ impl Host {
             return;
         }
         self.pressing = state == ElementState::Pressed;
+        if self.pressing {
+            self.in_a_row.acted();
+        }
         if self.must_hold() {
             self.hold(Held::Click {
                 cursor: self.cursor,
@@ -232,8 +235,19 @@ impl Host {
         if event.state != ElementState::Pressed {
             return;
         }
-        let at = self.cards.pressed(self.card_up(), event.repeat);
+        let at = self.pressed_where(event.repeat);
         self.press_at(&event.logical_key, at, false);
+    }
+
+    /// The card a key pressed now is pressed at, or none. A key that is no card's is the person's act in the
+    /// document, after which it may ask again ([`viewer_host::question_queue::InARow`]); a repeat is the
+    /// press it repeats.
+    fn pressed_where(&mut self, repeat: bool) -> Option<Standing> {
+        let at = self.cards.pressed(self.card_up(), repeat);
+        if at.is_none() && !repeat {
+            self.in_a_row.acted();
+        }
+        at
     }
 
     /// The card that is up and takes the keys, in the order the cards are drawn over each other.
@@ -253,7 +267,7 @@ impl Host {
     /// A key pressed now, at the card on the screen.
     #[cfg(test)]
     pub(crate) fn press(&mut self, key: &Key) {
-        let at = self.cards.pressed(self.card_up(), false);
+        let at = self.pressed_where(false);
         self.press_at(key, at, false);
     }
 

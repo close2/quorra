@@ -26,7 +26,7 @@
 use std::borrow::Cow;
 use std::collections::VecDeque;
 
-use viewer_core::{Command, DocumentId, PointerAction};
+use viewer_core::{Command, Committing, DocumentId, Edit, PointerAction};
 
 use crate::native_window::Asked;
 
@@ -212,18 +212,25 @@ impl InARow {
     }
 }
 
-/// Whether `command` is something a person does to the page itself, by hand: a press, words typed, a
-/// field left. The keys a window reads are its own to count ([`InARow::acted`]).
+/// Whether `command` is something a person does by hand and nothing else causes: a press on the page,
+/// words typed, Enter in a field, a row of the side panel. The keys a window reads are its own to count
+/// ([`InARow::acted`]).
+///
+/// **A field left is none.** A control says that it lost the keyboard, and a dialogue takes the keyboard
+/// from it, so each dialogue would give the next its turn (ADR 10654). The file chosen for a field is
+/// read as the field is left, and is none for the same reason; the path typed before it was one.
 #[must_use]
 pub const fn is_the_persons(command: &Command) -> bool {
-    matches!(
-        command,
-        Command::Pointer {
-            action: PointerAction::Pressed,
-            ..
-        } | Command::Edit(_)
-            | Command::CommitField { .. }
-    )
+    match command {
+        Command::Pointer { action, .. } => matches!(action, PointerAction::Pressed),
+        Command::Edit(edit) => !matches!(edit, Edit::ChooseFile { .. }),
+        Command::CommitField { by, .. } => matches!(by, Committing::Enter),
+        Command::Activate(_)
+        | Command::SetGroup { .. }
+        | Command::GoTo(_)
+        | Command::Extract { .. } => true,
+        _ => false,
+    }
 }
 
 /// The question whether a document may go on asking ([`Turn::AskFirst`]).
@@ -368,9 +375,9 @@ impl<A> QuestionQueue<A> {
 mod tests {
     use super::{
         BEHIND, Held, InARow, Kind, LONGEST_ASKED, MOST_IN_A_ROW, QUESTION_WAITS, QuestionQueue,
-        Turn, in_sight, readable,
+        Turn, in_sight, is_the_persons, readable,
     };
-    use viewer_core::DocumentId;
+    use viewer_core::{Command, Committing, DocumentId, Edit, PageTarget, PointerAction};
 
     /// A question about `about`.
     fn question(about: &'static str) -> Held<&'static str> {
@@ -487,6 +494,62 @@ mod tests {
             "it may be about the act"
         );
         assert_eq!(row.next(Kind::Script), Turn::Stopped);
+    }
+
+    /// Findings 3423-C01 and C05: what a dialogue, a worker or a timer causes is no act of the person's,
+    /// and a click in the side panel is one.
+    #[test]
+    fn an_act_is_what_only_a_person_causes() {
+        let object = pdf_syntax::ObjectId {
+            number: 4,
+            generation: 0,
+        };
+        let pointer = |action| Command::Pointer {
+            at: (1.0, 1.0),
+            action,
+        };
+        let commit = |by| Command::CommitField {
+            field: "A".into(),
+            by,
+        };
+        for act in [
+            pointer(PointerAction::Pressed),
+            commit(Committing::Enter),
+            Command::Edit(Edit::SetField {
+                field: "A".into(),
+                value: viewer_core::Entered::Text("1".to_owned()),
+            }),
+            Command::Activate(object),
+            Command::SetGroup {
+                group: object,
+                on: true,
+            },
+            Command::GoTo(PageTarget::Next),
+            Command::Extract {
+                name: "a.txt".to_owned(),
+            },
+        ] {
+            assert!(is_the_persons(&act), "{act:?}");
+        }
+        for caused in [
+            commit(Committing::Unstated),
+            Command::Edit(Edit::ChooseFile {
+                field: "A".into(),
+                pathname: "a.txt".to_owned(),
+                bytes: Vec::<u8>::new().into(),
+                mime: None,
+            }),
+            pointer(PointerAction::Moved),
+            pointer(PointerAction::Released),
+            Command::Tick { millis: 0 },
+            Command::Presented,
+            Command::Answer {
+                document: DocumentId(1),
+                proceed: true,
+            },
+        ] {
+            assert!(!is_the_persons(&caused), "{caused:?}");
+        }
     }
 
     /// A question raised while an earlier one waits goes behind it, whatever is up.

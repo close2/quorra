@@ -487,6 +487,68 @@ fn a_document_that_keeps_asking_does_not_hold_the_window() {
     idle();
 }
 
+/// **A field that loses the keyboard gives the document no more questions** (finding 3423-C01). Each
+/// dialogue takes the keyboard from the field that has it, and the control commits the field: the fourth
+/// alert is preceded by the window's question all the same, and a no to it stands.
+#[gtk4::test]
+fn a_field_that_a_dialogue_leaves_does_not_begin_the_count_again() {
+    let mut confining = nothing_restricted();
+    confining.links = viewer_host::Links::Ask;
+    let path = written("alerts-over-a-field", &a_form_calculating("1"));
+    let window = a_window_confined(&path, None, confining);
+    turn_until(&window, "showed the page", |window| shown(window, 0));
+    settled(&window);
+    // What the control says as the keyboard leaves it, which a display without a window manager does not
+    // take from it more than once.
+    let left = || {
+        window
+            .borrow_mut()
+            .field_changed(crate::controls::FieldChange::Commit {
+                field: "A".into(),
+                enter: false,
+            });
+    };
+    let alert_up = || window.borrow().script_dialogue.clone();
+    for number in 1..=3 {
+        window.borrow_mut().event(an_alert(number));
+        left();
+        alert_up().expect("it is put").0.close();
+        idle();
+    }
+    window.borrow_mut().event(an_alert(4));
+    assert!(alert_up().is_none(), "the person is asked first");
+    let may_it = titled(viewer_host::question_queue::IN_A_ROW_TITLE).expect("the window asks");
+    left();
+    button(&may_it, viewer_host::restriction::DO_NOT).emit_clicked();
+    idle();
+    left();
+    window.borrow_mut().event(a_link());
+    assert!(links_asked_about().is_empty(), "nobody did anything");
+    settled(&window);
+}
+
+/// **A click in the side panel is the person's act** (finding 3423-C05): an outline entry clicked again and
+/// again puts its link's question each time, also after a no to the document's questions.
+#[gtk4::test]
+fn a_click_in_the_side_panel_is_an_act() {
+    let window = a_window_that_asks("outline-links");
+    let row = window.borrow().row_sink();
+    // An entry of no object in this document: what is asked here is what the click counts for.
+    let entry = viewer_host::panel::RowAction::Activate(pdf_syntax::ObjectId {
+        number: 999,
+        generation: 0,
+    });
+    for _ in 0..5 {
+        row(&entry);
+        window.borrow_mut().event(a_link());
+        assert!(titled(viewer_host::question_queue::IN_A_ROW_TITLE).is_none());
+        assert_eq!(links_asked_about().len(), 1);
+        links_asked_about()[0].close();
+        idle();
+    }
+    settled(&window);
+}
+
 /// **Enter twice** (finding 3404-C02): the second search is begun before the first has answered, and each is
 /// heard. The first finds its word on this page, and the second has pages to read, which the window asks for.
 #[gtk4::test]

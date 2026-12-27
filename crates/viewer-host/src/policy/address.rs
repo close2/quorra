@@ -10,6 +10,10 @@
 //! another program, and a browser reads what RFC 3986 does not allow in a way of its own: a backslash ends
 //! the authority, a tab is dropped, a percent-escape in a host is undone. An address with any of these is
 //! said to name no host that can be told, which is a reason to say no, and never a name that may be wrong.
+//!
+//! **So is one whose host is a number in another spelling.** RFC 3986 section 3.2.2 has one spelling of an
+//! IPv4 address, four decimal numbers, and takes `2130706433`, `0x7f000001` and `127.1` for names; what
+//! opens the link takes each for `127.0.0.1`, which is this machine.
 
 use super::shown_in_a_question;
 
@@ -59,12 +63,33 @@ fn goes(address: &str) -> Goes {
         return Goes::Unclear;
     }
     match crate::submit::checked_authority(&format!("{scheme}://{place}")) {
-        Ok((host, _)) => Goes::To {
+        Ok((host, _)) if !is_a_number_misspelt(host) => Goes::To {
             host: host.to_owned(),
             user,
         },
-        Err(_) => Goes::Unclear,
+        Ok(_) | Err(_) => Goes::Unclear,
     }
+}
+
+/// Whether `host` ends in a number and is no IPv4 address as RFC 3986 section 3.2.2 writes one:
+///
+/// ```text
+/// IPv4address = dec-octet "." dec-octet "." dec-octet "." dec-octet
+/// ```
+///
+/// The standard library's parser takes this grammar and no other: no octal, no fewer parts, no leading
+/// nought. A last label of digits, or of `0x` and hexadecimal digits, is what makes a browser read the
+/// whole host as an address.
+fn is_a_number_misspelt(host: &str) -> bool {
+    let last = host.trim_end_matches('.').rsplit('.').next();
+    let is_a_number = last.is_some_and(|label| {
+        label.bytes().all(|byte| byte.is_ascii_digit())
+            || label
+                .strip_prefix("0x")
+                .or_else(|| label.strip_prefix("0X"))
+                .is_some_and(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    });
+    is_a_number && host.parse::<std::net::Ipv4Addr>().is_err()
 }
 
 /// `reasons`, the part of a question that shows `address`, under the line that says where it goes.
@@ -182,6 +207,39 @@ mod tests {
             "a.".repeat(200)
         );
         assert_eq!(goes(&long), Goes::Unclear, "no name is that long");
+    }
+
+    /// Finding 3423-C06: `127.0.0.1` in other spellings, which RFC 3986 takes for names and a browser for
+    /// addresses, names no host. The one spelling of section 3.2.2 does, and so does a name with a number
+    /// in it.
+    #[test]
+    fn a_number_that_is_no_address_names_no_host() {
+        for host in [
+            "2130706433",
+            "0x7f000001",
+            "0X7F.1",
+            "127.1",
+            "127.0.0.1.",
+            "0177.0.0.1",
+            "0300.0250.1.1",
+            "256.0.0.1",
+            "1.2.3.4.5",
+            "bank.example.0x",
+        ] {
+            assert_eq!(goes(&format!("http://{host}:80/")), Goes::Unclear, "{host}");
+        }
+        for name in [
+            "127.0.0.1",
+            "192.168.1.10",
+            "3com.example",
+            "0x7f.example",
+            "1.2.3.a4",
+        ] {
+            assert_eq!(
+                host(&format!("http://{name}/")),
+                Some((name.to_owned(), false))
+            );
+        }
     }
 
     /// Finding 3404-C05: the host is the question's first line, and what hides it is said to.

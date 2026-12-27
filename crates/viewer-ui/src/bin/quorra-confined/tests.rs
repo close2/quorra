@@ -434,6 +434,44 @@ fn a_second_question_is_declined_while_one_is_up() {
     std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
 }
 
+/// **A document that meets each answer with its next question is asked about** (finding 3405-N02): the
+/// fourth in a row waits behind the question whether the document may go on. After a yes it is put, after a
+/// no it and those that follow are declined, until the person does something in the document.
+#[test]
+fn a_document_that_keeps_asking_is_asked_about() {
+    use super::asking::Asked;
+    let mut host = a_host();
+    let link = || Event::OpenUri {
+        document: DocumentId(0),
+        uri: "https://example.org/linked".to_owned(),
+    };
+    let three = |host: &mut Host| {
+        for _ in 0..3 {
+            assert!(matches!(host.asked, Some(Asked::Link { .. })));
+            host.press(&Key::Named(NamedKey::Escape));
+            assert!(
+                host.asked.is_none(),
+                "answering one is no act in the document"
+            );
+            host.event(link());
+        }
+        assert!(matches!(host.asked, Some(Asked::GoOn { .. })));
+        assert!(host.question.shown);
+    };
+    host.event(link());
+    three(&mut host);
+    host.press(&Key::Named(NamedKey::Enter));
+    // The one that waited is up, and has its two more.
+    three(&mut host);
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.asked.is_none() && !host.question.shown);
+    host.event(link());
+    assert!(host.asked.is_none(), "the document's questions are stopped");
+    host.click(winit::event::ElementState::Pressed);
+    host.event(link());
+    assert!(matches!(host.asked, Some(Asked::Link { .. })));
+}
+
 /// §12.7.6.2's request as the worker raises it, to `url`.
 fn submits_to(url: &str) -> Event {
     Event::Submit {

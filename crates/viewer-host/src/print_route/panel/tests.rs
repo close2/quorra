@@ -272,7 +272,10 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
                 route,
                 Held::Ask {
                     question,
-                    each: String::new(),
+                    each: format!(
+                        "Each of them:\npage 1: a mark (object 4)\npage 2: {}",
+                        "a word ".repeat(200)
+                    ),
                     declined: "nothing was printed".to_owned(),
                 },
                 [LETTER],
@@ -285,6 +288,34 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
             .iter()
             .any(|line| line.text == "this job leaves out 2 marks")
     );
+    // Every mark is on the card, by scrolling, in lines a low window can show; the paper's notice comes
+    // first and the answers stay (findings 3423-C03 and C07).
+    let scrolled = |panel: &Panel| -> Vec<String> {
+        let lines = panel.lines();
+        let shown = lines.iter().filter(|line| line.look == LineLook::Scrolled);
+        shown.map(|line| line.text.clone()).collect()
+    };
+    let whole = scrolled(&panel);
+    assert_eq!(
+        whole[..4],
+        [
+            "this job leaves out 2 marks",
+            crate::restriction::EACH_BELOW,
+            "Each of them:",
+            "page 1: a mark (object 4)"
+        ]
+    );
+    assert_eq!(whole.len(), 7, "the long one is in three pieces");
+    assert!(whole.iter().all(|line| line.len() <= 600));
+    assert!(!panel.move_by(-1), "it is at its top");
+    assert!(panel.move_by(3));
+    assert_eq!(scrolled(&panel), whole[3..]);
+    let lines = panel.lines();
+    assert!(lines.iter().any(|line| line.text.starts_with("… 3 above")));
+    assert!(lines.iter().any(|line| line.text == "your level asks"));
+    assert!(panel.move_by(super::A_PAGE));
+    assert_eq!(scrolled(&panel), whole[6..], "its last line stays");
+    assert!(!panel.move_by(1));
     assert_eq!(
         panel.escape(),
         Escape::Declined("nothing was printed".to_owned())

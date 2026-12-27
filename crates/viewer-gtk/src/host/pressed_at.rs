@@ -1,10 +1,13 @@
-//! A dialogue is answered only by a key pressed at it (ADR 10370).
+//! A dialogue is answered only by a key or a press of the pointer made at it (ADR 10370).
 //!
 //! GTK hands a key to the modal dialogue on top whatever window it was typed into, so a key that was in the
 //! queue as a document's question went up would answer it: an Enter typed into a form could send the form.
 //! And a key held down since before goes on repeating into the dialogue. The windows this program draws
 //! its own cards in follow the same rule through `viewer_host::card_keys`; here a dialogue is a window,
 //! and what is watched is the window's.
+//!
+//! The second press of a double click belongs to the window the first was made in, whatever has gone up
+//! under the pointer meanwhile ([`Presses`], ADR 10658).
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -12,14 +15,46 @@ use std::rc::Rc;
 
 use gtk4::glib;
 use gtk4::prelude::*;
+use viewer_host::card_keys::Presses;
 
 thread_local! {
+    /// The run of presses the last one belongs to, over all this program's windows.
+    static PRESSES: RefCell<Presses> = RefCell::new(Presses::default());
+    /// How many dialogues have been guarded, which numbers them from one; a window that is none is 0.
+    static GUARDED: Cell<u64> = const { Cell::new(0) };
     /// The keys, by hardware code, that are down in any of this program's windows. GTK 4 says of no
     /// press that it is a repeat, so one that comes while its key is here is.
     static DOWN: RefCell<BTreeSet<u32>> = const { RefCell::new(BTreeSet::new()) };
 }
 
-/// Keeps count of the keys down in `window`, which holds documents and may have a dialogue put over it.
+/// Whether a press made at `time` is that of the window numbered `whose`.
+fn is_its_own(time: u32, whose: u64) -> bool {
+    let setting = gtk4::Settings::default().map_or(0, |settings| settings.gtk_double_click_time());
+    // not a repair: the setting has no negative value, and one would say that no press goes on with another.
+    let double_click = u32::try_from(setting).unwrap_or(0);
+    PRESSES.with_borrow_mut(|presses| presses.pressed(time, double_click, whose))
+}
+
+/// Hands every press in `window` to `takes` before any widget has it, by its time; one it does not take
+/// goes nowhere.
+fn hear_the_presses(window: &impl IsA<gtk4::Window>, takes: impl Fn(u32) -> bool + 'static) {
+    let presses = gtk4::EventControllerLegacy::new();
+    presses.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    presses.connect_event(move |_, event| {
+        let is_a_press = matches!(
+            event.event_type(),
+            gtk4::gdk::EventType::ButtonPress | gtk4::gdk::EventType::TouchBegin
+        );
+        if is_a_press && !takes(event.time()) {
+            return glib::Propagation::Stop;
+        }
+        glib::Propagation::Proceed
+    });
+    window.as_ref().add_controller(presses);
+}
+
+/// Keeps count of the keys down and of the presses in `window`, which holds documents and may have a
+/// dialogue put over it.
 pub(crate) fn watch(window: &impl IsA<gtk4::Window>) {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -31,9 +66,14 @@ pub(crate) fn watch(window: &impl IsA<gtk4::Window>) {
         DOWN.with_borrow_mut(|down| down.remove(&code));
     });
     window.as_ref().add_controller(keys);
+    hear_the_presses(window, |time| {
+        is_its_own(time, 0);
+        // A double click on the page is the page's, also where a dialogue went and came between.
+        true
+    });
 }
 
-/// Keeps from `dialog`, about to be presented over `parent`, every key that was not pressed at it.
+/// Keeps from `dialog`, about to be presented over `parent`, every key and press that was not made at it.
 ///
 /// One that comes before the dialogue's first frame goes to what has the keyboard in `parent`, which is
 /// what the person was looking at; the repeats of one that was down by then go nowhere.
@@ -68,6 +108,14 @@ pub(crate) fn guard(dialog: &gtk4::Window, parent: &impl IsA<gtk4::Window>) {
         before.borrow_mut().remove(&code);
     });
     dialog.add_controller(keys);
+    let number = GUARDED.get().wrapping_add(1);
+    GUARDED.set(number);
+    let seen = Rc::clone(&drawn);
+    // A run that began before there was anything to see is nobody's answer, and no more its second press.
+    hear_the_presses(dialog, move |time| {
+        let seen = seen.get();
+        is_its_own(time, if seen { number } else { 0 }) && seen
+    });
     if dialog.is_mapped() {
         after_a_frame(dialog, drawn);
     } else {
@@ -143,6 +191,17 @@ mod tests {
             }
         }
         goes_on
+    }
+
+    /// **A double click answers one dialogue** (finding 3405-N02): the press that goes on with one made in
+    /// the window under it, or in the dialogue before it, is not the dialogue's.
+    #[gtk4::test]
+    fn a_dialogue_takes_no_press_that_goes_on_with_another() {
+        assert!(super::is_its_own(10_000, 0));
+        assert!(!super::is_its_own(10_100, 1));
+        assert!(super::is_its_own(20_000, 1));
+        assert!(!super::is_its_own(20_100, 2));
+        assert!(super::is_its_own(30_000, 2));
     }
 
     /// Runs the main loop until `done`.

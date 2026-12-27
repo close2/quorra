@@ -119,10 +119,56 @@ impl CardKeys {
     }
 }
 
+/// Which dialogue a run of quick presses of the pointer began at, for the windows whose dialogues are
+/// windows of their own.
+///
+/// **The second press of a double click is the first one's.** A question answered by the first goes, and
+/// the next one goes up under the pointer: it has been on the screen, so [`CardKeys`]' rule lets the press
+/// through, and nobody has read it. How close together two presses are is the toolkit's own setting for
+/// a double click (ADR 10658).
+#[derive(Debug, Default)]
+pub struct Presses {
+    /// When the last press was made, in the display's milliseconds, and where its run began.
+    last: Option<(u32, u64)>,
+}
+
+impl Presses {
+    /// A press at `time` over the dialogue `whose`, or over `0` for a window that is none: whether it is
+    /// that window's, which it is unless it goes on with a run, each press within `double_click`
+    /// milliseconds of the one before, that began at another.
+    ///
+    /// Asked twice of one press, it says the same.
+    pub fn pressed(&mut self, time: u32, double_click: u32, whose: u64) -> bool {
+        let began_at = match self.last {
+            // The display's clock goes round every 49 days.
+            Some((last, at)) if time.wrapping_sub(last) <= double_click => at,
+            _ => whose,
+        };
+        self.last = Some((time, began_at));
+        began_at == whose
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Card, CardKeys, Goes};
+    use super::{Card, CardKeys, Goes, Presses};
     use crate::print_route::panel::Stage;
+
+    /// Finding 3405-N02: a double click on the button of one question is no answer to the next, which the
+    /// first press put up, nor is a third press; one made after that is.
+    #[test]
+    fn a_double_click_is_the_dialogues_it_began_at() {
+        let mut presses = Presses::default();
+        assert!(presses.pressed(u32::MAX - 50, 400, 1));
+        assert!(!presses.pressed(100, 400, 2), "the clock went round");
+        assert!(!presses.pressed(100, 400, 2), "the same press, asked again");
+        assert!(!presses.pressed(450, 400, 2));
+        assert!(presses.pressed(900, 400, 2));
+        assert!(presses.pressed(1000, 400, 2), "its own double click");
+        // From a page: a link clicked twice does not answer the question it raises.
+        assert!(presses.pressed(9000, 400, 0));
+        assert!(!presses.pressed(9200, 400, 3));
+    }
 
     /// The window up, with `Question` put up and not yet drawn.
     fn a_question_not_drawn() -> CardKeys {

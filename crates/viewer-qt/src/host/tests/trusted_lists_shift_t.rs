@@ -24,8 +24,8 @@ fn temporary(name: &str) -> PathBuf {
 fn shift_t(host: &mut Host) -> Option<(Vec<String>, String)> {
     host.key(T, true, false);
     match &host.question {
-        Some((viewer_host::native_window::Asked::TrustedLists { references }, text)) => {
-            Some((references.clone(), text.clone()))
+        Some((viewer_host::native_window::Asked::TrustedLists { references }, words)) => {
+            Some((references.clone(), words.reasons.clone()))
         }
         _ => None,
     }

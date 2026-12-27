@@ -578,7 +578,7 @@ pub mod ffi {
         /// this reader has said to ask before it goes ahead.
         ///
         /// The same shape as `password` one line up, and the same reason: a dialogue is a Qt
-        /// object and Rust does not call one. What it holds is `question_prompt`'s two sentences,
+        /// object and Rust does not call one. What it holds is `question_prompt` and `question_choice`,
         /// and what comes back is `answer_question` (ADR 1145).
         question: bool,
         /// A document's script asks the person something — `app.alert` or `app.response` — and
@@ -791,7 +791,8 @@ pub mod ffi {
         verdict: u8,
         /// The question's window title.
         title: String,
-        /// What the job would leave out, each mark with its page and object number.
+        /// What the job would leave out, by kind and then each mark with its page and object number,
+        /// for a dialogue that scrolls it.
         reasons: String,
         /// What the reader set, and what the two answers do — `go_ahead` and `do_not`, the
         /// buttons every question here has.
@@ -996,13 +997,14 @@ pub mod ffi {
         /// `viewer_host::password`'s so that three hosts ask the same question, and only Rust has
         /// them. Asked once, when `QtUpdate::password` says so.
         fn password_prompt(self: &Host) -> String;
-        /// `CLAUDE.md`'s *ask* level: what to put in front of the person, in one string of two
-        /// paragraphs.
+        /// `CLAUDE.md`'s *ask* level: what the document wants, which may be long and scrolls.
         ///
         /// A function rather than a string built in C++ for `password_prompt`'s reason: the words
         /// are `viewer_host::restriction`'s so that three windows put one question, and only Rust
         /// has them. Asked once, when `QtUpdate::question` says so.
         fn question_prompt(self: &Host) -> String;
+        /// What this reader set and what the two answers do, which stand under it.
+        fn question_choice(self: &Host) -> String;
         /// What that dialogue's window is called: `viewer_host::Subject`'s title for what the
         /// question is about, so that a form's question is not titled as a restriction.
         fn question_title(self: &Host) -> String;

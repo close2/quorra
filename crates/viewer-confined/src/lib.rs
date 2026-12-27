@@ -1374,6 +1374,8 @@ impl Confined {
         match kind {
             protocol::FRAME_EVENTS => {
                 let events = protocol::decode_events(&payload)?;
+                // As in every answer: both that keep the person's yes hear which document went.
+                self.scripts.heard(&events);
                 Ok(self.asked.admit_unprompted(events))
             }
             protocol::FRAME_REFUSAL => Err(refusal(&payload)),

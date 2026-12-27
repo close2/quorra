@@ -665,12 +665,13 @@ fn the_losses_hold_the_job_at_the_readers_level(program: &Path, document: &Path,
         "the C program failed on the held job:\n{}",
         String::from_utf8_lossy(&ran.stderr)
     );
+    // A part may be several lines, as the question's reasons are: it ends where the next one is said.
     let line = |level: &str, part: &str| -> String {
-        let start = format!("held {level} {part}: ");
-        said.lines()
-            .find_map(|line| line.strip_prefix(&start))
-            .expect("the program says each part of the decision at each level")
-            .to_owned()
+        let (_, from) = said
+            .split_once(&format!("held {level} {part}: "))
+            .expect("the program says each part of the decision at each level");
+        let part = from.split_once("\nheld ").map_or(from, |(part, _)| part);
+        part.trim_end().to_owned()
     };
     for (level, verdict) in [("refuse", 2), ("ask", 1), ("warn", 0), ("print", 0)] {
         let verdict = if lossy { verdict } else { 0 };
@@ -918,8 +919,9 @@ fn what_the_window_owed(said: &str) {
         // Tab reaches the push-button and Space presses it: the submission's owed sentence, then
         // the reader's default level for a form leaving this machine, which asks.
         "said: page 1: this annotation submits — Table 240 bit 11's ExclNonUserAnnots",
-        // `viewer_host::may_submit`'s question, its reasons and its choice as one record.
-        "window question: This document asks to send its form from this mach | You have set this \
+        // `viewer_host::may_submit`'s question, its reasons and its choice as one record; the
+        // host stands on its first line (ADR 10555).
+        "window question: The host this goes to: \u{2068}example.org\u{2069}\nThis docu | You have set this \
          reader to ask before a form is sent",
         "window answered no: submit-form: declined — you answered \"Do not\". It would have been \
          POST https://example.org/submit",

@@ -325,28 +325,24 @@ fn a_flood_is_one_sentence() {
 #[cfg(unix)]
 const CHILD: &str = "ASKED_BY_A_CHILD";
 
-/// The same over a whole [`crate::Confined`] and each way a command is sent: a program that writes
-/// this build's greeting and then, whatever it is sent, text for the clipboard.
+/// Runs `check` over a whole [`crate::Confined`] whose worker is a program that writes this build's
+/// greeting and then `answers`, one after another, whatever it is sent.
 ///
-/// In a child, because the worker program is named in the process's environment.
+/// In a child running the test `name` again, because the worker program is named in the process's
+/// environment.
 #[cfg(unix)]
-#[test]
-fn a_worker_that_answers_with_what_nobody_asked_is_not_believed() {
+fn over_a_worker_that_says(
+    name: &str,
+    answers: &[Vec<Event>],
+    check: impl FnOnce(crate::Confined),
+) {
     use std::os::unix::fs::PermissionsExt as _;
 
     if std::env::var_os(CHILD).is_some() {
-        let mut confined = crate::Confined::start().expect("the greeting is this build's");
-        let one = confined.handle(&Command::Undo).expect("an answer");
-        assert!(split(one).0.is_empty());
-        let several = confined
-            .handle_all(&[Command::Undo, Command::Copy, Command::Redo])
-            .expect("three answers");
-        assert_eq!(text(&split(several).0), text(&[copied("pay here")]));
-        let unprompted = confined.anticipate().expect("an answer");
-        assert!(split(unprompted).0.is_empty());
+        check(crate::Confined::start().expect("the greeting is this build's"));
         return;
     }
-    let folder = std::env::temp_dir().join(format!("asked-{}", std::process::id()));
+    let folder = std::env::temp_dir().join(format!("asked-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&folder).expect("a folder");
     let confinement = pdf_sandbox::lockdown::Confinement {
         landlock: pdf_sandbox::lockdown::LandlockLevel::Unavailable,
@@ -355,8 +351,8 @@ fn a_worker_that_answers_with_what_nobody_asked_is_not_believed() {
     };
     let mut says =
         confined_transport::greeting::encode(&crate::protocol::IDENTITY, confinement).to_vec();
-    let payload = crate::protocol::encode_events(&[copied("pay here")]).expect("encodes");
-    for _ in 0..5 {
+    for events in answers {
+        let payload = crate::protocol::encode_events(events).expect("encodes");
         says.extend(confined_transport::frame::header(
             crate::protocol::FRAME_EVENTS,
             payload.len(),
@@ -376,10 +372,7 @@ fn a_worker_that_answers_with_what_nobody_asked_is_not_believed() {
     std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).expect("runnable");
 
     let child = std::process::Command::new(std::env::current_exe().expect("this test"))
-        .args([
-            "--exact",
-            "asked::tests::a_worker_that_answers_with_what_nobody_asked_is_not_believed",
-        ])
+        .args(["--exact", &format!("asked::tests::{name}")])
         .env(CHILD, "1")
         .env(crate::WORKER_PATH_VARIABLE, &worker)
         .output()
@@ -389,6 +382,53 @@ fn a_worker_that_answers_with_what_nobody_asked_is_not_believed() {
         child.status.success(),
         "{}",
         String::from_utf8_lossy(&child.stdout)
+    );
+}
+
+/// The same over each way a command is sent: a worker that answers everything with text for the clipboard.
+#[cfg(unix)]
+#[test]
+fn a_worker_that_answers_with_what_nobody_asked_is_not_believed() {
+    let answers: [Vec<Event>; 5] = std::array::from_fn(|_| vec![copied("pay here")]);
+    over_a_worker_that_says(
+        "a_worker_that_answers_with_what_nobody_asked_is_not_believed",
+        &answers,
+        |mut confined| {
+            let one = confined.handle(&Command::Undo).expect("an answer");
+            assert!(split(one).0.is_empty());
+            let several = confined
+                .handle_all(&[Command::Undo, Command::Copy, Command::Redo])
+                .expect("three answers");
+            assert_eq!(text(&split(several).0), text(&[copied("pay here")]));
+            let unprompted = confined.anticipate().expect("an answer");
+            assert!(split(unprompted).0.is_empty());
+        },
+    );
+}
+
+/// Finding 3429-C05: a document said to be gone where the page is read ahead takes the person's yes from
+/// what stops a run as from what stops an event.
+#[cfg(unix)]
+#[test]
+fn a_document_that_goes_in_a_reading_ahead_takes_its_yes() {
+    let answers = [Vec::new(), Vec::new(), vec![Event::Closed(DOCUMENT)]];
+    over_a_worker_that_says(
+        "a_document_that_goes_in_a_reading_ahead_takes_its_yes",
+        &answers,
+        |mut confined| {
+            let ask = viewer_core::Scripting::Ask(std::sync::Arc::new(Makes));
+            let yes = Command::AnswerScripts {
+                document: DOCUMENT,
+                proceed: true,
+            };
+            for command in [Command::Scripts(ask), yes] {
+                confined.handle(&command).expect("an answer");
+            }
+            assert!(confined.scripts.runs(DOCUMENT) && confined.asked.scripts.runs(DOCUMENT));
+            confined.anticipate().expect("an answer");
+            assert!(!confined.asked.scripts.runs(DOCUMENT));
+            assert!(!confined.scripts.runs(DOCUMENT));
+        },
     );
 }
 

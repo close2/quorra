@@ -1,6 +1,6 @@
 # 10554 — The level for scripts holds against the worker too
 
-Status: accepted. Sessions 3402 and 3405. Found while mending review 3400; finding 3404-C03. Extends ADR 10442. Builds on ADRs 5382, 5398 and 5445.
+Status: accepted. Sessions 3402, 3405 and 3425. Found while mending review 3400; findings 3404-C03, 3423-C02 and 3429-C05. Extends ADR 10442. Builds on ADRs 5382, 5398 and 5445.
 Rule: `CLAUDE.md`, *A document's restrictions are the reader's to set*. Clause of the exception: XFA 3.3 page 642.
 
 Code: `crates/viewer-confined/src/script_level.rs` (`ScriptLevel`), `asked.rs` (`forbidden`), `window_runners.rs` (`Runners::runner_for`).
@@ -27,7 +27,8 @@ nobody asked for.
 window that declines: a request to run one of a document's scripts is answered as if no runner could be had.
 
 **A yes is one document's.** The answer to the question names the document, and so does every event of a script's, so an event needs the
-yes of the document it names. The yes goes when that document closes or another opens in its place.
+yes of the document it names. The yes goes when that document closes or another has opened in its place, and not when an opening was only tried
+(ADR 10655). What stops an event and what stops a run keep it each for themselves, and both hear every answer of the worker's.
 
 **A run needs a yes for one of the worker's documents, and not for its own.** The worker asks for a run under a number it makes up, and
 nothing on this side says which document that is. Comparing it would hold against no worker that was taken over, since such a worker

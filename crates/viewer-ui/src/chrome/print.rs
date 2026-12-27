@@ -4,8 +4,11 @@
 //! has no window manager behind its chrome and no toolkit print dialogue. What it shows is
 //! [`viewer_host::print_route::panel::Panel::lines`] unchanged — the queues this machine's CUPS
 //! listed, the job, and what the panel last said — so every sentence is the host's and this card
-//! only places it.
+//! only places it. A question too long for the window is shown from the line the person scrolled to, and the
+//! card says how many lines it does not show: what a yes does and the keys are always in the window
+//! (ADR 10656).
 
+use pdf_font::shaping::Label;
 use pdf_render::DisplayList;
 use viewer_host::print_route::panel::{Line, LineLook};
 
@@ -24,6 +27,59 @@ const BOLD: Style = Style {
     italic: false,
 };
 
+/// The panel's `lines` wrapped to `inner`, as many of the scrolled ones as leave the rest within `fit` rows,
+/// with a row that says how many more there are. Lines past that are not laid out: a list may have
+/// thousands.
+fn rows(
+    chrome: &Chrome,
+    lines: &[Line],
+    size: f32,
+    inner: f32,
+    fit: usize,
+) -> Vec<(Label, LineLook)> {
+    let wrapped = |line: &Line| -> Vec<(Label, LineLook)> {
+        let rows = wrap(chrome, &line.text, size, inner);
+        rows.into_iter().map(|row| (row, line.look)).collect()
+    };
+    let is_scrolled = |line: &&Line| line.look == LineLook::Scrolled;
+    let of_those = lines.iter().filter(is_scrolled).count();
+    let at = lines
+        .iter()
+        .position(|line| line.look == LineLook::Scrolled)
+        .unwrap_or(lines.len());
+    let (above, from) = lines.split_at(at);
+    let (scrolled, below) = from.split_at(of_those);
+    let mut out: Vec<_> = above.iter().flat_map(wrapped).collect();
+    let below: Vec<_> = below.iter().flat_map(wrapped).collect();
+    let room = fit.saturating_sub(out.len().saturating_add(below.len()));
+    let mut shown: Vec<(Label, LineLook)> = Vec::new();
+    // How many lines are shown whole, and in how many rows, where one more row says that others are not.
+    let (mut whole, mut in_rows) = (0_usize, 0_usize);
+    for line in scrolled {
+        shown.extend(wrapped(line));
+        if shown.len() > room {
+            break;
+        }
+        if shown.len() < room {
+            (whole, in_rows) = (whole.saturating_add(1), shown.len());
+        }
+    }
+    if shown.len() > room {
+        // The first line at least begins, in a window too low for the whole of it.
+        shown.truncate(in_rows.max(1));
+        out.append(&mut shown);
+        let more = format!(
+            "… {} more: Page Down shows them …",
+            of_those.saturating_sub(whole)
+        );
+        out.push((Label::new(&more), LineLook::Quiet));
+    } else {
+        out.append(&mut shown);
+    }
+    out.extend(below);
+    out
+}
+
 /// The panel's `lines` as a card over the page, each wrapped to the card's width; the chosen
 /// queue on the restrictions card's cursor.
 #[must_use]
@@ -39,20 +95,23 @@ pub fn print_card(
     let step = size * 1.4;
     let card_wide = PRINT_WIDTH * scale;
     let inner = (card_wide - pad * 2.0).max(0.0);
-    let wrapped: Vec<(pdf_font::shaping::Label, LineLook)> = lines
-        .iter()
-        .flat_map(|line| {
-            wrap(chrome, &line.text, size, inner)
-                .into_iter()
-                .map(move |label| (label, line.look))
-        })
-        .collect();
     #[expect(
         clippy::cast_precision_loss,
-        reason = "a line count and a window's extent, both thousands at most"
+        reason = "a window's extent, thousands at most"
     )]
-    let (wide, tall, rows) = (width as f32, height as f32, wrapped.len() as f32);
-    let card_tall = pad * 2.0 + rows * step;
+    let (wide, tall) = (width as f32, height as f32);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a count of rows in a window, never negative"
+    )]
+    let fit = ((tall - pad * 2.0) / step).max(0.0) as usize;
+    let wrapped = rows(chrome, lines, size, inner, fit);
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a line count, thousands at most"
+    )]
+    let card_tall = pad * 2.0 + wrapped.len() as f32 * step;
     let mut list = dimmed(wide, tall);
     let (left, top) = (
         (wide - card_wide).max(0.0) / 2.0,
@@ -70,7 +129,7 @@ pub fn print_card(
         }
         let (style, colour) = match look {
             LineLook::Title | LineLook::Chosen => (BOLD, CARD_INK),
-            LineLook::Body | LineLook::Offered => (Style::default(), CARD_INK),
+            LineLook::Body | LineLook::Scrolled | LineLook::Offered => (Style::default(), CARD_INK),
             LineLook::Quiet => (Style::default(), DIMMED),
         };
         chrome.label(
@@ -90,7 +149,49 @@ pub fn print_card(
 mod tests {
     use viewer_host::print_route::panel::{Line, LineLook};
 
-    use super::{Chrome, print_card};
+    use super::{CARD_PADDING, Chrome, Label, PRINT_WIDTH, TEXT_SIZE, print_card, rows, wrap};
+
+    /// Finding 3423-C07: a question of more lines than the window has rows keeps what stands under them, the
+    /// keys last, and says how many lines are not shown; one that fits is shown whole.
+    #[test]
+    fn a_long_question_keeps_its_answers_in_the_window() {
+        let chrome = Chrome::new().expect("the compiled-in faces load");
+        let line = |text: &str, look| Line {
+            text: text.to_owned(),
+            look,
+        };
+        let asks = |count: usize| {
+            let mut lines = vec![line("Print", LineLook::Title)];
+            let kind = "an annotation was not drawn ".repeat(14);
+            lines.extend((0..count).map(|_| line(&kind, LineLook::Scrolled)));
+            lines.push(line("What a yes does.", LineLook::Quiet));
+            lines.push(line("Enter, Escape", LineLook::Quiet));
+            lines
+        };
+        let inner = PRINT_WIDTH - CARD_PADDING * 2.0;
+        let of = |count: usize, fit: usize| {
+            let rows = rows(&chrome, &asks(count), TEXT_SIZE, inner, fit);
+            rows.into_iter().map(|(row, _)| row).collect::<Vec<Label>>()
+        };
+        let each = wrap(&chrome, &asks(1)[1].text, TEXT_SIZE, inner).len();
+        assert!(each > 1, "a line of the list takes several rows");
+        let more = |left: usize| Label::new(&format!("… {left} more: Page Down shows them …"));
+        let shown = of(300, 34);
+        assert!(shown.len() <= 34, "{}", shown.len());
+        assert_eq!(shown[shown.len() - 1], Label::new("Enter, Escape"));
+        assert_eq!(shown[shown.len() - 2], Label::new("What a yes does."));
+        let whole = (34 - 4) / each;
+        assert_eq!(shown[shown.len() - 3], more(300 - whole));
+        assert_eq!(shown.len(), 4 + whole * each);
+        // To the row: one fewer than the whole takes leaves a line out.
+        assert_eq!(of(2, 3 + 2 * each).len(), 3 + 2 * each);
+        let short = of(2, 2 + 2 * each);
+        assert_eq!(short[short.len() - 3], more(1));
+        assert!(short.len() <= 2 + 2 * each);
+        // A window too low for anything of the list still says that there is one.
+        let lowest = of(2, 2);
+        assert_eq!(lowest[lowest.len() - 3], more(2));
+    }
 
     /// The card is drawn over the dimmed page, and the chosen queue alone carries the cursor: a
     /// card whose queue is chosen draws one rectangle more than the same card with none chosen.

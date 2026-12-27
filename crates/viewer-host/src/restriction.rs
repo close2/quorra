@@ -499,13 +499,25 @@ pub struct Question {
     pub choice: String,
 }
 
+/// What a question says under its first line where what it counts is listed one by one under it, since the
+/// list may begin where a person has not scrolled to.
+pub const EACH_BELOW: &str = "Every one of them is listed further down, with its page.";
+
 impl Question {
     /// The same question with every one of what it counts below it, for a window that scrolls what a
-    /// document wants and so keeps the answers in sight ([`crate::printing::Held::Ask`]'s `each`).
+    /// document wants and so keeps the answers in sight ([`crate::printing::Held::Ask`]'s `each`). The
+    /// question itself where nothing is listed.
     #[must_use]
     pub fn with_each(&self, each: &str) -> Self {
+        if each.is_empty() {
+            return self.clone();
+        }
+        let (first, rest) = self
+            .reasons
+            .split_once('\n')
+            .unwrap_or((self.reasons.as_str(), ""));
         Self {
-            reasons: format!("{}\n\n{each}", self.reasons),
+            reasons: format!("{first}\n{EACH_BELOW}\n{rest}\n\n{each}"),
             choice: self.choice.clone(),
         }
     }

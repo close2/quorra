@@ -55,7 +55,16 @@ pub const NOT_SENT: &str = "so this window sends it nothing: it has no print pat
 const CHOOSING_KEYS: &str = "↑ ↓ queue   ·   Enter to print   ·   Escape to close";
 
 /// The keys while the reader's level asks about the marks a job leaves out.
-const HOLDING_KEYS: &str = "Enter — print   ·   Escape — do not print";
+const HOLDING_KEYS: &str =
+    "Enter — print   ·   Escape — do not print   ·   ↓ ↑ Page Down Page Up — the list";
+
+/// How many lines or queues Page Down and Page Up move by ([`Panel::move_by`]). A choice: what a window of
+/// ordinary height shows of lines that are not long. The arrows pass over none.
+pub const A_PAGE: isize = 10;
+
+/// The longest line of a question the card scrolls by, in bytes; a longer one is cut into several, so that
+/// each can be brought into a low window whole.
+const LONGEST_LINE: usize = 600;
 
 /// The keys while the job is under way.
 const PRINTING_KEYS: &str = "Escape to stop the job; nothing is sent until its last page is in";
@@ -162,6 +171,9 @@ pub enum LineLook {
     Title,
     /// What the card says.
     Body,
+    /// What a question says of the job, from the line the person has scrolled to: the card shows as many
+    /// of these as leave its other lines in the window, and says how many it does not.
+    Scrolled,
     /// What the card says less loudly: the job, the keys.
     Quiet,
     /// The queue the keys act on.
@@ -244,8 +256,12 @@ enum Phase {
     Holding {
         /// The route the job takes on *print*.
         route: Box<PressRoute>,
-        /// The question, as `crate::printing::hold` worded it.
-        question: crate::Question,
+        /// What it says of the job, a line each, every mark listed at its end.
+        says: Vec<String>,
+        /// The first of those lines the card shows.
+        from: usize,
+        /// What the two answers do.
+        choice: String,
         /// What is said on *do not print*.
         declined: String,
     },
@@ -547,11 +563,16 @@ impl Panel {
                 Some(route)
             }
             Held::Ask {
-                question, declined, ..
+                question,
+                each,
+                declined,
             } => {
+                let question = question.with_each(&each);
                 self.phase = Phase::Holding {
                     route: Box::new(route),
-                    question,
+                    says: question.reasons.lines().flat_map(pieces).collect(),
+                    from: 0,
+                    choice: question.choice,
                     declined,
                 };
                 None
@@ -564,8 +585,14 @@ impl Panel {
         }
     }
 
-    /// Moves the choice `by` queues, within the list. Answers whether it moved.
+    /// Moves the choice `by` queues within the list, or the question `by` lines. Answers whether it moved.
     pub fn move_by(&mut self, by: isize) -> bool {
+        if let Phase::Holding { says, from, .. } = &mut self.phase {
+            let to = from
+                .saturating_add_signed(by)
+                .min(says.len().saturating_sub(1));
+            return std::mem::replace(from, to) != to;
+        }
         if !matches!(self.phase, Phase::Choosing) || self.queues.is_empty() {
             return false;
         }
@@ -668,10 +695,16 @@ impl Panel {
                 lines.extend(self.shown_queues());
                 CHOOSING_KEYS
             }
-            Phase::Holding { question, .. } => {
-                let reasons = question.reasons.lines();
-                lines.extend(reasons.map(|reason| line(reason, LineLook::Body)));
-                lines.push(line(&question.choice, LineLook::Quiet));
+            Phase::Holding {
+                says, from, choice, ..
+            } => {
+                if *from > 0 {
+                    let above = format!("… {from} above: Page Up shows them …");
+                    lines.push(line(&above, LineLook::Quiet));
+                }
+                let shown = says.get(*from..).unwrap_or_default();
+                lines.extend(shown.iter().map(|said| line(said, LineLook::Scrolled)));
+                lines.push(line(choice, LineLook::Quiet));
                 HOLDING_KEYS
             }
             Phase::Printing { queue, page } => {
@@ -720,15 +753,34 @@ impl Panel {
     }
 }
 
-/// `held`, with what a job that asks for no paper comes to, `why`, put to the person beside
-/// whatever the reader's level puts there. A job refused already is refused.
+/// `said`, one line of a question, in pieces of at most [`LONGEST_LINE`] bytes, each ending at a space
+/// where it has one.
+fn pieces(said: &str) -> Vec<String> {
+    let mut rest = said.trim();
+    let mut pieces = Vec::new();
+    while !rest.is_empty() {
+        let mut end = rest.floor_char_boundary(LONGEST_LINE);
+        if end < rest.len()
+            && let Some(space) = rest[..end].rfind(' ')
+        {
+            end = space;
+        }
+        let (piece, after) = rest.split_at(end);
+        pieces.push(piece.to_owned());
+        rest = after.trim_start();
+    }
+    pieces
+}
+
+/// `held`, with what a job that asks for no paper comes to, `why`, put to the person ahead of
+/// whatever the reader's level puts there, which may be long. A job refused already is refused.
 fn asked_of_the_paper(held: Held, why: &str, queue: &str) -> Held {
     let choice = "Printing sends the job all the same; not printing sends nothing, and the list of \
                   queues stands.";
     match held {
         Held::Print { said } => Held::Ask {
             question: crate::Question {
-                reasons: said.map_or_else(|| why.to_owned(), |said| format!("{said}; {why}")),
+                reasons: said.map_or_else(|| why.to_owned(), |said| format!("{why}\n{said}")),
                 choice: choice.to_owned(),
             },
             each: String::new(),
@@ -740,7 +792,7 @@ fn asked_of_the_paper(held: Held, why: &str, queue: &str) -> Held {
             declined,
         } => Held::Ask {
             question: crate::Question {
-                reasons: format!("{}\n{why}", question.reasons),
+                reasons: format!("{why}\n{}", question.reasons),
                 ..question
             },
             each,

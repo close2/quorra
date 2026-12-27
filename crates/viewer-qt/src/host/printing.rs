@@ -442,8 +442,11 @@ impl Host {
                 }
             }
             viewer_host::printing::Held::Ask {
-                question, declined, ..
+                question,
+                each,
+                declined,
             } => {
+                let question = question.with_each(&each);
                 hold.verdict = 1;
                 hold.reasons = question.reasons;
                 hold.choice = question.choice;

@@ -192,6 +192,10 @@ impl App {
         let changed = match key {
             Key::Named(NamedKey::ArrowUp) => panel.move_by(-1),
             Key::Named(NamedKey::ArrowDown) => panel.move_by(1),
+            Key::Named(NamedKey::PageUp) => panel.move_by(-viewer_host::print_route::panel::A_PAGE),
+            Key::Named(NamedKey::PageDown) => {
+                panel.move_by(viewer_host::print_route::panel::A_PAGE)
+            }
             Key::Named(NamedKey::Enter) => match panel.enter() {
                 Enter::Nothing => false,
                 Enter::Asked => {

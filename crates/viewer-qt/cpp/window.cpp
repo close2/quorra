@@ -77,7 +77,10 @@
 #include <QTabBar>
 #include <QTabWidget>
 #include <QAbstractTextDocumentLayout>
+#include <QScrollBar>
 #include <QTextBlock>
+#include <QTextEdit>
+#include <QTextOption>
 #include <QTextLayout>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -206,6 +209,32 @@ QLabel* plainLabel(const QString& said, QWidget* parent)
     label->setTextFormat(Qt::PlainText);
     label->setText(said);
     return label;
+}
+
+/// `said`, a document's words in a question, as tall as they are up to a height that leaves what stands
+/// under them on any screen, and scrolled past it: what an answer does and the buttons are this program's,
+/// and no document may push them out of sight (ADR 10555). A word of any length is broken, since an address
+/// is one. It can take the keyboard, so that Page Down reads on; a dialogue puts the keyboard on its answer.
+QTextEdit* scrolledWords(const QString& said, QWidget* parent)
+{
+    constexpr int kWide = 420;
+    constexpr int kTallest = 320;
+    auto* words = new QTextEdit(parent);
+    words->setReadOnly(true);
+    words->setTabChangesFocus(true);
+    words->setAcceptRichText(false);
+    words->setFrameStyle(QFrame::NoFrame);
+    words->setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+    words->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    // A label's ground, as the words of every other dialogue stand on.
+    words->viewport()->setAutoFillBackground(false);
+    words->setPlainText(said);
+    words->setMinimumWidth(kWide);
+    words->document()->setTextWidth(kWide - words->verticalScrollBar()->sizeHint().width());
+    const int tall = static_cast<int>(std::ceil(words->document()->size().height()));
+    words->setMinimumHeight(std::min(tall, kTallest));
+    words->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    return words;
 }
 
 /// `said` as a tooltip, which shows it as the characters it is.
@@ -407,13 +436,20 @@ static QWidget* newDocumentPage(QWidget* view)
 /// of a key held down since before are no press of their own. An Enter typed into a form would otherwise
 /// answer the question the form had just raised. `viewer_host::card_keys` states the rule for the windows
 /// that draw their own cards.
+///
+/// **The second press of a double click is the first one's** (ADR 10658): made at the dialogue before, or
+/// at the page, it answers nothing in the one that has gone up under the pointer since. The rule is
+/// `viewer_host::card_keys::Presses`', kept here because every press reaches Qt's filter first.
 class PressedAt final : public QObject {
 public:
     explicit PressedAt(const QDialog& dialog)
-        : dialog_(dialog)
+        : dialog_(dialog), number_(++guarded_)
     {
         qApp->installEventFilter(this);
     }
+
+    /// Notes a press on a window that is no dialogue of these.
+    static void elsewhere(const QMouseEvent& press) { isOf(press, 0); }
 
     bool eventFilter(QObject* watched, QEvent* event) override
     {
@@ -426,7 +462,11 @@ public:
             painted_ = true;
             return false;
         case QEvent::MouseButtonPress:
-            return !painted_;
+        case QEvent::MouseButtonDblClick: {
+            // A run that began before there was anything to see is nobody's answer, nor is its second press.
+            const bool own = isOf(*static_cast<const QMouseEvent*>(event), painted_ ? number_ : 0);
+            return !own || !painted_;
+        }
         case QEvent::ShortcutOverride:
         case QEvent::KeyPress: {
             const auto* key = static_cast<const QKeyEvent*>(event);
@@ -445,9 +485,49 @@ public:
     }
 
 private:
+    /// Whether `press` is of the window `whose`: it is, unless it goes on with a run of presses, each
+    /// within a double click's time of the one before, that began at another. A press reaches the filter
+    /// once for each widget it is offered to, and is told the same each time.
+    static bool isOf(const QMouseEvent& press, quint64 whose)
+    {
+        const quint64 at = press.timestamp();
+        const auto within = static_cast<quint64>(QApplication::doubleClickInterval());
+        if (!pressed_ || at < lastPress_ || at - lastPress_ > within) {
+            runBeganAt_ = whose;
+        }
+        pressed_ = true;
+        lastPress_ = at;
+        return runBeganAt_ == whose;
+    }
+
+    static inline quint64 guarded_ = 0;
+    static inline bool pressed_ = false;
+    static inline quint64 lastPress_ = 0;
+    static inline quint64 runBeganAt_ = 0;
+
     const QDialog& dialog_;
+    const quint64 number_;
     bool painted_ = false;
     QSet<int> pressedHere_;
+};
+
+/// Tells [`PressedAt`] of every press no dialogue has taken, for as long as the program runs: a link
+/// clicked twice raises its question with the first press and would answer it with the second. A dialogue's
+/// own filter was installed later, so it is asked first, and the press it has noted is not another's.
+class PressesOnTheWindow final : public QObject {
+public:
+    using QObject::QObject;
+
+    bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        const auto type = event->type();
+        if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonDblClick) {
+            if (watched->isWidgetType()) {
+                PressedAt::elsewhere(*static_cast<const QMouseEvent*>(event));
+            }
+        }
+        return false;
+    }
 };
 
 /// Refuses a call into the host that arrives while another one is running.
@@ -1868,6 +1948,7 @@ MainWindow::MainWindow(rust::Box<Host> host)
     // A dropped file opens beside the document in front, as a chosen one does (ADR 4149).
     setAcceptDrops(true);
     QAccessible::installActivationObserver(this);
+    qApp->installEventFilter(new PressesOnTheWindow(qApp));
 
     // The ground the pages are laid on. **Not ISO 32000-2 §11.4.7's 𝑊**, which is the page's own
     // colour and is composited by the rasteriser inside §14.11.2.1's crop box; what lies outside
@@ -2923,11 +3004,10 @@ void MainWindow::runThePrintDialogue()
         question.setWindowTitle(text(hold.title));
         question.setModal(true);
         auto* column = new QVBoxLayout(&question);
-        for (const rust::String* words : {&hold.reasons, &hold.choice}) {
-            auto* said = plainLabel(text(*words), &question);
-            said->setWordWrap(true);
-            column->addWidget(said);
-        }
+        column->addWidget(scrolledWords(text(hold.reasons), &question), 1);
+        auto* choice = plainLabel(text(hold.choice), &question);
+        choice->setWordWrap(true);
+        column->addWidget(choice);
         auto* buttons = new QDialogButtonBox(&question);
         buttons->addButton(text(host_->go_ahead()), QDialogButtonBox::AcceptRole);
         // The default is the one that prints nothing: a page missing a mark is what the question
@@ -2935,6 +3015,7 @@ void MainWindow::runThePrintDialogue()
         QPushButton* decline =
             buttons->addButton(text(host_->do_not()), QDialogButtonBox::RejectRole);
         decline->setDefault(true);
+        decline->setFocus();
         connect(buttons, &QDialogButtonBox::accepted, &question, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &question, &QDialog::reject);
         column->addWidget(buttons);
@@ -5004,10 +5085,10 @@ void MainWindow::askAQuestion()
     dialog.setWindowTitle(text(host_->question_title()));
     dialog.setModal(true);
     auto* column = new QVBoxLayout(&dialog);
-    const rust::String prompt = host_->question_prompt();
-    auto* said = plainLabel(text(prompt), &dialog);
-    said->setWordWrap(true);
-    column->addWidget(said);
+    column->addWidget(scrolledWords(text(host_->question_prompt()), &dialog), 1);
+    auto* choice = plainLabel(text(host_->question_choice()), &dialog);
+    choice->setWordWrap(true);
+    column->addWidget(choice);
     // The words on the buttons are `viewer_host::restriction`'s, not Qt's standard Ok and Cancel:
     // three windows put one question and a person reading a status bar afterwards is told which
     // word they pressed.
@@ -5016,6 +5097,7 @@ void MainWindow::askAQuestion()
         buttons->addButton(text(host_->go_ahead()), QDialogButtonBox::AcceptRole);
     buttons->addButton(text(host_->do_not()), QDialogButtonBox::RejectRole);
     proceed->setDefault(true);
+    proceed->setFocus();
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     column->addWidget(buttons);
@@ -5119,12 +5201,10 @@ void MainWindow::askForAScript()
     dialog.setWindowTitle(text(host_->script_question_title()));
     dialog.setModal(true);
     auto* column = new QVBoxLayout(&dialog);
-    auto* said = plainLabel(text(host_->script_question_text()), &dialog);
-    said->setWordWrap(true);
-    column->addWidget(said);
+    column->addWidget(scrolledWords(text(host_->script_question_text()), &dialog), 1);
     const QString detail = text(host_->script_question_detail());
     if (!detail.isEmpty()) {
-        column->addWidget(plainLabel(detail, &dialog));
+        column->addWidget(scrolledWords(detail, &dialog));
     }
     const QtScriptEntry asked = host_->script_question_entry();
     QLineEdit* entry = nullptr;
@@ -5142,6 +5222,7 @@ void MainWindow::askForAScript()
         QPushButton* button = buttons->addButton(text(labels[index]), QDialogButtonBox::ActionRole);
         if (index + 1 == labels.size()) {
             button->setDefault(true);
+            button->setFocus();
         }
         const int at = static_cast<int>(index);
         connect(button, &QPushButton::clicked, &dialog, [&dialog, &pressed, at] {
@@ -5658,6 +5739,61 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
             }
             if (!pressed) {
                 fail(QStringLiteral("a question was not answered by a key pressed at it"));
+            }
+        }
+        // **The second press of a double click answers nothing in a dialogue that has gone up since the
+        // first** (ADR 10658), and one made there after that does.
+        {
+            bool painted = false;
+            bool second = false;
+            bool later = false;
+            const auto press = [](QWidget* at, QEvent::Type type, quint64 when) {
+                const QPointF where(2, 2);
+                const auto held = type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+                QMouseEvent hand(type, where, at->mapToGlobal(where), Qt::LeftButton, held, Qt::NoModifier);
+                hand.setTimestamp(when);
+                QCoreApplication::sendEvent(at, &hand);
+            };
+            press(&window, QEvent::MouseButtonPress, 100000);
+            QTimer hand;
+            hand.setInterval(0);
+            QObject::connect(&hand, &QTimer::timeout, &window, [&] {
+                auto* asked = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (asked == nullptr) {
+                    return;
+                }
+                // Painted first, and pressed at the next turn of the loop.
+                if (!painted) {
+                    asked->repaint();
+                    painted = true;
+                    return;
+                }
+                hand.stop();
+                const QPointer<QPushButton> button = asked->findChild<QPushButton*>();
+                press(button, QEvent::MouseButtonDblClick, 100050);
+                press(button, QEvent::MouseButtonRelease, 100060);
+                second = !asked->isVisible();
+                if (!second) {
+                    press(button, QEvent::MouseButtonPress, 200000);
+                    press(button, QEvent::MouseButtonRelease, 200010);
+                    later = !asked->isVisible();
+                    asked->reject();
+                }
+            });
+            hand.start();
+            window.askAQuestion();
+            if (second) {
+                fail(QStringLiteral("a question was answered by the second press of a double click"));
+            } else if (!later) {
+                fail(QStringLiteral("a question was not answered by a click made at it"));
+            }
+        }
+        // A document's words of any length leave what stands under them on the screen (ADR 10555).
+        {
+            const std::unique_ptr<QTextEdit> words(
+                scrolledWords(QStringLiteral("word ").repeated(20000), nullptr));
+            if (words->minimumSizeHint().height() > 400 || words->minimumHeight() > 400) {
+                fail(QStringLiteral("a long question asks for a height of %1").arg(words->minimumHeight()));
             }
         }
         if (!wentUp(&MainWindow::askForAPassword)) {
