@@ -30,7 +30,9 @@
 //! (ADR 5221), each named as open where it is not.
 
 pub mod band;
+pub mod policy;
 pub mod stepped;
+pub mod time;
 pub mod wire;
 
 use std::io::{PipeReader, PipeWriter, Read, Write};
@@ -41,6 +43,8 @@ use serde_json::{Value, json};
 
 use crate::system::{BandJob, PrintSystem};
 use crate::{DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog};
+pub use policy::{Asked, Policy, Queued, Turn};
+pub use time::ProcessorTime;
 use wire::{Frame, WireError};
 
 /// The worker's program, beside `quorra-print` (ADR 5157): the job's half that reads the document,
@@ -84,6 +88,9 @@ pub const DOCUMENT_LIMIT: u64 = 2 << 30;
 /// The largest payload the broker reads from the worker: a package or a band stream, which the job
 /// holds to its spool budget before it is written, so anything past the ceiling is not a package.
 pub const PACKAGE_LIMIT: u64 = MEMORY_CEILING;
+
+/// The call a worker makes before it reads a page (ADR 10610).
+const PAGE_BEGUN: &str = "page_begun";
 
 /// The largest payload either side reads in a call: a PNG sample, a `DEVMODE`.
 const CALL_LIMIT: u64 = 1 << 20;
@@ -309,8 +316,19 @@ impl Installed {
 }
 
 /// `ALL APPLICATION PACKAGES`, the SID every `AppContainer` is matched by: what an install grants
-/// read and execute on the directory that holds [`WORKER_PROGRAM`] (ADRs 5159 and 5197).
+/// read and execute on each of [`shipped_workers`] (ADRs 5159 and 10612).
 pub const ANY_PACKAGE: &str = "S-1-15-2-1";
+
+/// The workers a Windows archive ships, each by its program's name: what `quorra-print --install`
+/// grants, what the archive's packaging step looks for, and what
+/// `tools/conformance/tests/workflow_platforms.rs` holds against every worker this tree builds, so
+/// that one added later is not forgotten (ADR 10612). A line that begins with `#` is a comment.
+pub fn shipped_workers() -> impl Iterator<Item = &'static str> {
+    include_str!("shipped-workers.txt")
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+}
 
 /// Whether the `AppContainer` named `container` may start `program`: on Windows, whether the
 /// file's own access-control list grants [`ANY_PACKAGE`] or that container read and execute
@@ -391,6 +409,18 @@ pub enum ConfinedError {
         said: String,
         /// The job object's peak and ceiling, where it was held in one.
         memory: String,
+    },
+    /// The worker used all the processor time it was given, and was ended for that (ADR 10610).
+    #[error(
+        "the worker was ended because it had used all the processor time it was given, {} s over \
+         all its threads together{said}",
+        allowed.as_secs()
+    )]
+    OutOfTime {
+        /// What it was given.
+        allowed: std::time::Duration,
+        /// The last line it wrote to its standard error, after a colon, where it wrote one.
+        said: String,
     },
 }
 
@@ -518,6 +548,8 @@ pub struct Confined {
     #[cfg(windows)]
     job: crate::abi::confine::Job,
     ceiling: Option<u64>,
+    /// The processor time it has been given so far.
+    time: ProcessorTime,
     win32k: Win32k,
     token: Token,
     container: Container,
@@ -537,12 +569,13 @@ impl Drop for Confined {
 
 impl Confined {
     /// Starts `command`'s program with its arguments as a worker, its standard streams piped,
-    /// held on Windows in a job object whose ceiling is `ceiling` bytes before its first
-    /// instruction runs, with win32k refused from its creation where `win32k` asks (ADR 5157),
+    /// held on Windows in a job object whose ceilings are `ceiling` bytes of memory and `time` of
+    /// the processor (ADR 10610) before its first instruction runs, with win32k refused from its creation where `win32k` asks (ADR 5157),
     /// with a restricted token where `token` asks (ADR 5221), and in the `AppContainer` named
     /// `container`, with no capability, where one is named (ADR 5159) — the two made as one
     /// token; then reads its hello. On Windows only the program and the arguments are read from
-    /// `command`: the worker has this process's environment and directory.
+    /// `command`: a worker is given the system's directory and the two variables that name it, and
+    /// nothing of this process's own (ADR 10614).
     ///
     /// # Errors
     ///
@@ -552,6 +585,7 @@ impl Confined {
     pub fn start(
         command: &mut Command,
         ceiling: u64,
+        time: ProcessorTime,
         win32k: Win32kAtStart,
         token: TokenAtStart,
         container: Option<&str>,
@@ -559,7 +593,7 @@ impl Confined {
         let asked = std::time::Instant::now();
         #[cfg(windows)]
         let (process, job, input, output, errors, profile) = {
-            use crate::abi::confine::{Layers, NotStarted, Started};
+            use crate::abi::confine::{Ceilings, Layers, NotStarted, Started};
             let arguments: Vec<&std::ffi::OsStr> = command.get_args().collect();
             let Started {
                 process,
@@ -571,7 +605,10 @@ impl Confined {
             } = crate::abi::confine::start(
                 command.get_program(),
                 &arguments,
-                ceiling,
+                Ceilings {
+                    memory: ceiling,
+                    processor_time: Some(time.allowed()),
+                },
                 Layers {
                     refuse_win32k: win32k == Win32kAtStart::Refused,
                     restrict_token: token == TokenAtStart::Restricted,
@@ -615,15 +652,15 @@ impl Confined {
         #[cfg(not(windows))]
         let profile = std::time::Duration::ZERO;
         let created = asked.elapsed();
-        let said = Some(std::thread::spawn(move || last_line(errors)));
         let mut confined = Self {
             process,
             input,
             output,
-            said,
+            said: None,
             #[cfg(windows)]
             job,
             ceiling: cfg!(windows).then_some(ceiling),
+            time,
             win32k: Win32k::NotWindows,
             token: Token::NotWindows,
             container: Container::NotWindows,
@@ -634,6 +671,10 @@ impl Confined {
             },
             exited: false,
         };
+        // Without a reader the worker would wait on a full pipe, so a thread the system does not
+        // give ends it.
+        let errors_read = std::thread::Builder::new().spawn(move || last_line(errors));
+        confined.said = Some(errors_read.map_err(ConfinedError::Start)?);
         let hello = confined.next(CALL_LIMIT)?;
         confined.times.hello = asked.elapsed().saturating_sub(created);
         confined.win32k = Win32k::from_json(&hello.header["hello"])?;
@@ -671,196 +712,8 @@ impl Confined {
     }
 }
 
-/// What the broker permits a confined worker to ask of the print system in one run or step.
-#[derive(Debug, Clone, Default)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "three independent broker capability flags plus the one-shot spooled latch"
-)]
-pub struct Policy {
-    /// Queue pinned by the caller before the dialog runs; ignored once `may_choose` is granted.
-    pub pinned_printer: Option<String>,
-    /// Whether the worker may ask the broker to open the print dialog (`"choose"`).
-    pub may_choose: bool,
-    /// Whether the worker may ask the broker to put the confirmation question (`"ask"`).
-    pub may_ask: bool,
-    /// Whether the worker may send a job to `"spool"` or `"spool_bands"`.
-    pub may_spool: bool,
-    /// Maximum payload bytes allowed on `"spool"` or `"spool_bands"`.
-    pub max_spool: u64,
-    spooled: bool,
-    chosen_printer: Option<String>,
-    chosen_devmode: Option<Vec<u8>>,
-    known_printers: Option<Vec<String>>,
-}
-
-impl Policy {
-    /// Creates a broker policy with the given caller-authorized capabilities.
-    #[must_use]
-    pub fn new(
-        pinned_printer: Option<String>,
-        may_choose: bool,
-        may_ask: bool,
-        may_spool: bool,
-        spool_budget: u64,
-    ) -> Self {
-        Self {
-            pinned_printer,
-            may_choose,
-            may_ask,
-            may_spool,
-            max_spool: spool_budget,
-            spooled: false,
-            chosen_printer: None,
-            chosen_devmode: None,
-            known_printers: None,
-        }
-    }
-
-    /// Seeds the policy with the printer and `DEVMODE` returned by an earlier `"choose"` step.
-    pub(crate) fn with_choice(mut self, printer: Option<String>, devmode: Option<Vec<u8>>) -> Self {
-        self.chosen_printer = printer;
-        self.chosen_devmode = devmode;
-        self
-    }
-
-    fn is_unc(printer: &str) -> bool {
-        printer.starts_with(r"\\") || printer.starts_with("//")
-    }
-
-    fn check_printer(
-        &mut self,
-        printer: &str,
-        system: &mut dyn PrintSystem,
-    ) -> Result<(), ConfinedError> {
-        if let Some(chosen) = &self.chosen_printer {
-            if printer != chosen {
-                return Err(ConfinedError::OutOfTurn(format!(
-                    "printer {printer:?} instead of the chosen {chosen:?}"
-                )));
-            }
-        } else if !self.may_choose
-            && let Some(pinned) = &self.pinned_printer
-            && printer != pinned
-        {
-            return Err(ConfinedError::OutOfTurn(format!(
-                "printer {printer:?} instead of the configured {pinned:?}"
-            )));
-        }
-        if self.known_printers.is_none()
-            && let Ok(known) = system.printers()
-        {
-            self.known_printers = Some(known);
-        }
-        match &self.known_printers {
-            Some(known) if !known.iter().any(|queue| queue == printer) => Err(
-                ConfinedError::OutOfTurn(format!("printer {printer:?} is not an installed queue")),
-            ),
-            None if Self::is_unc(printer) => Err(ConfinedError::OutOfTurn(format!(
-                "UNC printer path {printer:?} is not an installed queue"
-            ))),
-            _ => Ok(()),
-        }
-    }
-
-    fn check_devmode(&self, devmode: Option<&[u8]>) -> Result<(), ConfinedError> {
-        let Some(bytes) = devmode else {
-            return Ok(());
-        };
-        if self.chosen_devmode.as_deref() == Some(bytes) {
-            Ok(())
-        } else {
-            Err(ConfinedError::OutOfTurn(
-                "a DEVMODE the broker's dialog did not issue".to_owned(),
-            ))
-        }
-    }
-
-    /// Validates `frame` against this policy and dispatches it to `system`.
-    ///
-    /// # Errors
-    ///
-    /// [`ConfinedError::OutOfTurn`] when the call, printer, `DEVMODE`, or payload violates policy;
-    /// [`ConfinedError::Wire`] when the frame does not decode.
-    pub fn answer(
-        &mut self,
-        frame: &Frame,
-        system: &mut dyn PrintSystem,
-    ) -> Result<(Value, Vec<u8>), ConfinedError> {
-        let header = &frame.header;
-        let call = wire::text(header, "call").map_err(|_| {
-            ConfinedError::OutOfTurn(format!(
-                "a message that is neither a call nor done: {header}"
-            ))
-        })?;
-        match call {
-            "queue_defaults" | "input_bins" => {
-                self.check_printer(wire::text(header, "printer")?, system)?;
-            }
-            "takes_png" => {
-                if u64::try_from(frame.payload.len()).unwrap_or(u64::MAX) > CALL_LIMIT {
-                    return Err(ConfinedError::OutOfTurn(
-                        "a PNG sample past CALL_LIMIT".to_owned(),
-                    ));
-                }
-                self.check_printer(wire::text(header, "printer")?, system)?;
-            }
-            "device_papers" => {
-                self.check_printer(wire::text(header, "printer")?, system)?;
-                let devmode = devmode_of(header)?;
-                self.check_devmode(devmode.as_deref())?;
-            }
-            "choose" => {
-                if !self.may_choose {
-                    return Err(ConfinedError::OutOfTurn(
-                        "\"choose\" when the dialog was not requested".to_owned(),
-                    ));
-                }
-                let request = wire::request_from(&header["request"])?;
-                self.check_printer(&request.printer, system)?;
-                self.may_choose = false;
-                let answered = system.choose(&request);
-                if let Ok(dialog::Answer::Print(ref choice)) = answered {
-                    self.chosen_printer = Some(choice.printer.clone());
-                    self.chosen_devmode = Some(choice.devmode.clone());
-                }
-                return Ok(match answered {
-                    Ok(answer) => (json!({ "answer": wire::answer_to(&answer) }), Vec::new()),
-                    Err(error) => (json!({ "error": wire::error_to(&error) }), Vec::new()),
-                });
-            }
-            "ask" => {
-                if !self.may_ask {
-                    return Err(ConfinedError::OutOfTurn(
-                        "\"ask\" when interaction was not requested".to_owned(),
-                    ));
-                }
-            }
-            "spool" | "spool_bands" => {
-                if !self.may_spool || self.spooled {
-                    return Err(ConfinedError::OutOfTurn(format!(
-                        "{call:?} when spooling is not permitted"
-                    )));
-                }
-                if u64::try_from(frame.payload.len()).unwrap_or(u64::MAX) > self.max_spool {
-                    return Err(ConfinedError::OutOfTurn(format!(
-                        "{call:?} payload past the spool budget of {} bytes",
-                        self.max_spool
-                    )));
-                }
-                self.check_printer(wire::text(header, "printer")?, system)?;
-                let devmode = devmode_of(header)?;
-                self.check_devmode(devmode.as_deref())?;
-                self.spooled = true;
-            }
-            _ => {}
-        }
-        answer(frame, system)
-    }
-}
-
 impl Confined {
-    /// Runs `start` under a default non-interactive, non-spooling [`Policy`].
+    /// Runs `start` under the [`Policy`] of a job that may ask for nothing: a probe's.
     ///
     /// # Errors
     ///
@@ -902,11 +755,56 @@ impl Confined {
                 drop(exit_of(&mut self.process, true));
                 return Ok(finished);
             }
-            let (answer, payload) = policy.answer(&frame, system)?;
-            if let Err(error) = wire::write(&mut self.input, &answer, &payload) {
-                return Err(self.ended(&error.to_string()));
-            }
+            self.answer(&frame, policy, system)?;
         }
+    }
+
+    /// One call of the worker's answered: a page begun by this broker itself, and every other by
+    /// `system` as far as `policy` permits it.
+    fn answer(
+        &mut self,
+        frame: &Frame,
+        policy: &mut Policy,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(), ConfinedError> {
+        let (answer, payload) = if frame.header["call"] == PAGE_BEGUN {
+            policy.may_read(PAGE_BEGUN)?;
+            let megapixels = frame.header["megapixels"]
+                .as_f64()
+                .ok_or_else(|| wire::shape("a page's megapixels"))?;
+            let answered = match self.allow(self.time.with_page(megapixels)) {
+                Ok(()) => json!({ "answer": null }),
+                Err(error) => json!({ "error": wire::error_to(&error) }),
+            };
+            (answered, Vec::new())
+        } else {
+            policy.answer(frame, system)?
+        };
+        wire::write(&mut self.input, &answer, &payload)
+            .map_err(|error| self.ended(&error.to_string()))
+    }
+
+    /// The worker held to `time` from here on.
+    #[cfg_attr(
+        not(windows),
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "only Windows' job object can refuse the change"
+        )
+    )]
+    fn allow(&mut self, time: ProcessorTime) -> Result<(), Error> {
+        #[cfg(windows)]
+        if let Some(memory) = self.ceiling.filter(|_| time != self.time) {
+            crate::abi::confine::allow_processor_time(
+                &self.job,
+                crate::abi::confine::Ceilings {
+                    memory,
+                    processor_time: Some(time.allowed()),
+                },
+            )?;
+        }
+        self.time = time;
+        Ok(())
     }
 
     /// `start` and `document` written to the worker; a failed pipe is its death, read as such.
@@ -939,7 +837,8 @@ impl Confined {
         }
     }
 
-    /// The worker's death, said: its exit, its last line, and the job object's peak and ceiling.
+    /// The worker's death, said: its exit, its last line, and the job object's peak and ceiling; or
+    /// that it had used the processor time it was given, which is no matter of memory.
     ///
     /// **It is ended before it is waited for**: a closed pipe is the worker's to choose, and one
     /// that closes a pipe and stays would hold this wait, and the window behind it, for as long as
@@ -962,6 +861,15 @@ impl Confined {
         } else {
             format!(": {said}")
         };
+        #[cfg(windows)]
+        if crate::abi::confine::processor_time(&self.process)
+            .is_ok_and(|used| used >= self.time.allowed())
+        {
+            return ConfinedError::OutOfTime {
+                allowed: self.time.allowed(),
+                said,
+            };
+        }
         #[cfg(windows)]
         let memory = match (crate::abi::confine::peak(&self.job), self.ceiling) {
             (Ok(peak), Some(ceiling)) => format!(
@@ -1325,6 +1233,14 @@ impl PrintSystem for Brokered {
             }),
             &[],
             wire::device_papers_from,
+        )
+    }
+
+    fn page_begun(&mut self, megapixels: f64) -> Result<(), Error> {
+        self.decoded(
+            &json!({ "call": PAGE_BEGUN, "megapixels": megapixels }),
+            &[],
+            |_| Ok(()),
         )
     }
 

@@ -105,6 +105,10 @@ fn worker(probe: &str, target: Option<&str>) -> i32 {
                 .to_owned(),
             );
         }
+        // A document's endless loop: the job object is what ends it.
+        "processor-time" => loop {
+            std::hint::spin_loop();
+        },
         "privilege" | "privilege-control" => lines.extend(privilege()),
         other => lines.push(format!("no probe is named {other:?}")),
     }

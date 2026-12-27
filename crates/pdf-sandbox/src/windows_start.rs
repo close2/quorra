@@ -144,7 +144,12 @@ pub fn start_under(
     } = windows_sandbox::start(
         program.as_os_str(),
         arguments,
-        ceiling,
+        windows_sandbox::Ceilings {
+            memory: ceiling,
+            // None of this crate's workers does one job of a known size: a page worker, a film, a
+            // script and a mounted document work for as long as a person uses them (ADR 10610).
+            processor_time: None,
+        },
         windows_sandbox::Layers {
             refuse_win32k: true,
             restrict_token: true,

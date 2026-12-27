@@ -1,5 +1,7 @@
 # 5078 — The broker holds the print worker in a job object before it is sent a byte
 
+> **Amended by ADR 10610**: the print worker's job object also holds a budget of processor time.
+
 Session 2609. Status: **accepted and built** (`print-windows`' `abi::confine::hold`, `peak`;
 `confined::Confined::start`). RFC 0017 section 4.4; ADRs 4521, 5077.
 

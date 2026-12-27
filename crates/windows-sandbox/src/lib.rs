@@ -14,9 +14,10 @@
 //!
 //! - `start`: a program created suspended — win32k's system calls refused from creation, in an
 //!   `AppContainer` with no capability, under a restricted token made one with the container's —
-//!   held in a job object with a committed-memory ceiling, and only then resumed.
+//!   held in a job object at the starter's `Ceilings`, and only then resumed, with the system's
+//!   directory and two variables in place of its starter's own (ADR 10614).
 //! - The read-backs a started process asks of itself: `win32k_refused`, `in_app_container`,
-//!   `token_is_restricted` and `job_memory_ceiling`, so that a layer asked for and not applied
+//!   `token_is_restricted`, `job_memory_ceiling` and `job_processor_time`, so that a layer asked for and not applied
 //!   is reported as missing rather than assumed (ADR 5079).
 //! - The probes a test asks of a started process: `enables_privilege` and
 //!   `opens_device_context`.
@@ -47,10 +48,11 @@ mod windows;
 
 #[cfg(windows)]
 pub use windows::{
-    Job, Layers, NotStarted, SharedSection, SharedView, Started, container_may_run,
-    enables_privilege, exit, exited, in_app_container, job_admits_no_other_process,
-    job_memory_ceiling, module_path, opens_device_context, peak, process_id, start,
-    token_is_elevated, token_is_restricted, win32k_refused,
+    Ceilings, Job, Layers, NotStarted, SharedSection, SharedView, Started, allow_processor_time,
+    container_may_run, enables_privilege, exit, exited, in_app_container,
+    job_admits_no_other_process, job_memory_ceiling, job_processor_time, module_path,
+    opens_device_context, peak, process_id, processor_time, start, token_is_elevated,
+    token_is_restricted, win32k_refused,
 };
 
 /// Starts `command`'s program, at a moment when it can inherit nothing of a worker's.

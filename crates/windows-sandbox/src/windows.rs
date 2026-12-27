@@ -55,7 +55,9 @@
 //! and that what the process did before it was associated is not examined, which is why nothing
 //! untrusted reaches the worker until the assignment has succeeded. `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`
 //! "\[c]auses all processes associated with the job to terminate when the last handle to the job is
-//! closed", so a worker never outlives the broker that holds the handle.
+//! closed", so a worker never outlives the broker that holds the handle. The processor time under
+//! `JOB_OBJECT_LIMIT_PROCESS_TIME` is set only where the starter states one ([`Ceilings`], ADR 10610):
+//! a worker that works for as long as a person uses it has none.
 //!
 //! **The worker is the job's only process** (ADR 9739): `ActiveProcessLimit` is one under
 //! `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`, because the memory ceiling above is each process's own and a
@@ -83,9 +85,9 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 
 use windows::Win32::Foundation::{
-    ERROR_NOT_ALL_ASSIGNED, FreeLibrary, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ, GetLastError,
-    HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, HMODULE, LUID, LocalFree, SetHandleInformation,
-    WAIT_OBJECT_0, WAIT_TIMEOUT,
+    ERROR_NOT_ALL_ASSIGNED, FILETIME, FreeLibrary, GENERIC_ALL, GENERIC_EXECUTE, GENERIC_READ,
+    GetLastError, HANDLE, HANDLE_FLAG_INHERIT, HLOCAL, HMODULE, LUID, LocalFree,
+    SetHandleInformation, WAIT_OBJECT_0, WAIT_TIMEOUT,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
@@ -123,12 +125,13 @@ use windows::Win32::System::SystemServices::{
 use windows::Win32::System::Threading::{
     CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, CreateProcessW,
     DETACHED_PROCESS, DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-    GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessMitigationPolicy, INFINITE,
-    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcessToken,
-    PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES,
-    PROCESS_INFORMATION, ProcessSystemCallDisablePolicy, ResumeThread, STARTF_USESTDHANDLES,
-    STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
+    GetCurrentProcess, GetExitCodeProcess, GetProcessId, GetProcessMitigationPolicy,
+    GetProcessTimes, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    OpenProcessToken, PROC_THREAD_ATTRIBUTE_CHILD_PROCESS_POLICY,
+    PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+    PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION,
+    ProcessSystemCallDisablePolicy, ResumeThread, STARTF_USESTDHANDLES, STARTUPINFOEXW,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
 };
 use windows::Win32::System::WindowsProgramming::PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
 use windows::core::{PCWSTR, PWSTR, s, w};
@@ -195,6 +198,21 @@ pub enum NotStarted {
     Held(Error),
 }
 
+/// What the job object holds a worker to: the starter's numbers, none of them this crate's.
+///
+/// The memory ceiling is the starter's profile's. The processor time is a budget only a starter
+/// whose worker does one job of a known size can state, so there is none unless it is given: a
+/// window's page worker, a film's decoder and a mounted document's server work for as long as a
+/// person uses them (ADR 10610).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ceilings {
+    /// The committed memory of its process, in bytes.
+    pub memory: u64,
+    /// The processor time its process may use in user mode, over all its threads together and over
+    /// its whole life; no limit where `None`. [`allow_processor_time`] moves it.
+    pub processor_time: Option<std::time::Duration>,
+}
+
 /// What a worker is created under besides its job object.
 #[derive(Debug, Clone, Copy)]
 pub struct Layers<'a> {
@@ -207,7 +225,7 @@ pub struct Layers<'a> {
 }
 
 /// `created`'s safe face: `program` started with `arguments`, its standard streams piped, held
-/// in a job object whose ceiling is `ceiling` bytes before it runs, and under each of `layers`.
+/// in a job object at `ceilings` before it runs, and under each of `layers`.
 ///
 /// # Errors
 ///
@@ -216,7 +234,7 @@ pub struct Layers<'a> {
 pub fn start(
     program: &OsStr,
     arguments: &[&OsStr],
-    ceiling: u64,
+    ceilings: Ceilings,
     layers: Layers<'_>,
 ) -> Result<Started, NotStarted> {
     let Layers {
@@ -235,7 +253,7 @@ pub fn start(
         created(
             &name,
             line,
-            ceiling,
+            ceilings,
             refuse_win32k,
             restrict_token,
             container.as_deref(),
@@ -407,7 +425,7 @@ fn command_line(program: &OsStr, arguments: &[&OsStr]) -> Vec<u16> {
 unsafe fn created(
     name: &[u16],
     mut line: Vec<u16>,
-    ceiling: u64,
+    ceilings: Ceilings,
     refuse_win32k: bool,
     restrict_token: bool,
     container: Option<&[u16]>,
@@ -423,13 +441,23 @@ unsafe fn created(
         None => None,
     };
     let profile = asked.elapsed();
-    let started = attributed(name, &mut line, ceiling, refuse_win32k, token.as_ref(), sid)
-        .map(|started| Started { profile, ..started });
+    let started = attributed(
+        name,
+        &mut line,
+        ceilings,
+        refuse_win32k,
+        token.as_ref(),
+        sid,
+    )
+    .map(|started| Started { profile, ..started });
     if let Some(sid) = sid {
         FreeSid(sid);
     }
     started
 }
+
+/// The unit `PerProcessUserTimeLimit` counts in: a hundred nanoseconds.
+const TICK_NANOSECONDS: u128 = 100;
 
 /// Held while a worker's pipe ends are inheritable, and while [`spawn_apart`] starts a program.
 ///
@@ -568,7 +596,7 @@ unsafe fn own_token(access: TOKEN_ACCESS_MASK) -> Result<OwnedHandle, Error> {
 unsafe fn attributed(
     name: &[u16],
     line: &mut [u16],
-    ceiling: u64,
+    ceilings: Ceilings,
     refuse_win32k: bool,
     token: Option<&OwnedHandle>,
     sid: Option<PSID>,
@@ -667,7 +695,7 @@ unsafe fn attributed(
     }
     DeleteProcThreadAttributeList(list);
     created.map_err(NotStarted::Created)?;
-    let (process, job) = resumed(&information, ceiling)?;
+    let (process, job) = resumed(&information, ceilings)?;
     Ok(Started {
         process,
         job,
@@ -678,12 +706,13 @@ unsafe fn attributed(
     })
 }
 
-/// User-mode CPU time ceiling for a confined worker, in 100-nanosecond ticks (5 minutes).
-/// Waiting on broker IPC consumes zero user time, so interactive dialogs are unaffected.
-const USER_TIME_LIMIT_100NS: i64 = 300 * 10_000_000;
-
-/// Minimal double-NUL-terminated UTF-16 environment block and safe working directory for a worker,
-/// keeping broker secrets and arbitrary/UNC working directories out of the child process.
+/// What every worker this crate starts is given in place of its starter's environment and working
+/// directory: `SystemRoot` and `WINDIR` alone, as a double-NUL-terminated UTF-16 block, and the
+/// system's own directory (ADR 10614).
+///
+/// A starter's variables hold whatever its person's session put there, and its directory may be the
+/// document's or a share's; a worker reads none of either. The two that are given name where Windows
+/// is, which the system's own libraries read.
 fn worker_environment() -> (Vec<u16>, Option<Vec<u16>>) {
     let system_root =
         std::env::var_os("SystemRoot").unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
@@ -790,11 +819,11 @@ unsafe fn inheritable(given: &[OwnedHandle; 3]) -> Result<(), Error> {
 /// where either fails, having run nothing.
 unsafe fn resumed(
     information: &PROCESS_INFORMATION,
-    ceiling: u64,
+    ceilings: Ceilings,
 ) -> Result<(OwnedHandle, Job), NotStarted> {
     let process = OwnedHandle::from_raw_handle(information.hProcess.0);
     let thread = OwnedHandle::from_raw_handle(information.hThread.0);
-    let job = match held(information.hProcess, ceiling) {
+    let job = match held(information.hProcess, ceilings) {
         Ok(job) => job,
         Err(error) => {
             drop(TerminateProcess(information.hProcess, 1));
@@ -809,34 +838,90 @@ unsafe fn resumed(
     Ok((process, job))
 }
 
-/// A job object with the ceiling, one process, kill-on-close and death on an unhandled exception,
+/// A job object with the ceilings, one process, kill-on-close and death on an unhandled exception,
 /// and `process` in it.
-unsafe fn held(process: HANDLE, ceiling: u64) -> Result<Job, Error> {
+unsafe fn held(process: HANDLE, ceilings: Ceilings) -> Result<Job, Error> {
     let job = CreateJobObjectW(None, PCWSTR::null()).map_err(failed("CreateJobObjectW"))?;
     let job = Job(OwnedHandle::from_raw_handle(job.0));
     let handle = HANDLE(job.0.as_raw_handle());
+    limited(handle, ceilings)?;
+    AssignProcessToJobObject(handle, process).map_err(failed("AssignProcessToJobObject"))?;
+    Ok(job)
+}
+
+/// Every limit of a worker's job object, written whole: `SetInformationJobObject` replaces the
+/// record, so a later change of one number states the others again.
+unsafe fn limited(job: HANDLE, ceilings: Ceilings) -> Result<(), Error> {
     let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
     // Death on an unhandled exception ends the worker at once rather than holding it for the
     // system's error reporting, so the broker reads its death while the job is still its own.
     limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY
-        | JOB_OBJECT_LIMIT_PROCESS_TIME
         | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
         | JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
     limits.BasicLimitInformation.ActiveProcessLimit = 1;
-    limits.BasicLimitInformation.PerProcessUserTimeLimit = USER_TIME_LIMIT_100NS;
-    limits.ProcessMemoryLimit = usize::try_from(ceiling).unwrap_or(usize::MAX);
+    limits.ProcessMemoryLimit = usize::try_from(ceilings.memory).unwrap_or(usize::MAX);
+    if let Some(time) = ceilings.processor_time {
+        limits.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_PROCESS_TIME;
+        limits.BasicLimitInformation.PerProcessUserTimeLimit =
+            i64::try_from(time.as_nanos() / TICK_NANOSECONDS).unwrap_or(i64::MAX);
+    }
     let size = u32::try_from(size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>())
         .map_err(|_| refused("SetInformationJobObject", "the limit record is past 4 GiB"))?;
     SetInformationJobObject(
-        handle,
+        job,
         JobObjectExtendedLimitInformation,
         (&raw const limits).cast(),
         size,
     )
-    .map_err(failed("SetInformationJobObject"))?;
-    AssignProcessToJobObject(handle, process).map_err(failed("AssignProcessToJobObject"))?;
-    Ok(job)
+    .map_err(failed("SetInformationJobObject"))
+}
+
+/// `limited`'s safe face for a job already running: its worker held to `ceilings` from now on, the
+/// processor time counted from the process's start and not from this call.
+///
+/// # Errors
+///
+/// The [`CallError`](crate::CallError) of the call that failed; the worker is then held to what it
+/// was held to before.
+pub fn allow_processor_time(job: &Job, ceilings: Ceilings) -> Result<(), Error> {
+    // SAFETY: the job's handle is open while `job` lives; the record is a local of the size passed
+    // with it.
+    unsafe { limited(HANDLE(job.0.as_raw_handle()), ceilings) }
+}
+
+/// `user_time`'s safe face: the processor time `process` has used in user mode over all its
+/// threads, which is what [`Ceilings::processor_time`] is held against; read after its end as well.
+///
+/// # Errors
+///
+/// The [`CallError`](crate::CallError) of `GetProcessTimes`.
+pub fn processor_time(process: &OwnedHandle) -> Result<std::time::Duration, Error> {
+    // SAFETY: the process handle is open while the borrow lives.
+    unsafe { user_time(HANDLE(process.as_raw_handle())) }
+}
+
+/// `GetProcessTimes`' user time.
+unsafe fn user_time(process: HANDLE) -> Result<std::time::Duration, Error> {
+    let (mut created, mut ended, mut kernel, mut user) = (
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+        FILETIME::default(),
+    );
+    GetProcessTimes(
+        process,
+        &raw mut created,
+        &raw mut ended,
+        &raw mut kernel,
+        &raw mut user,
+    )
+    .map_err(failed("GetProcessTimes"))?;
+    let ticks = (u64::from(user.dwHighDateTime) << 32) | u64::from(user.dwLowDateTime);
+    // A tick is a hundred nanoseconds, so ten million of them are a second.
+    let seconds = ticks / 10_000_000;
+    let rest = u32::try_from(ticks % 10_000_000).unwrap_or(0);
+    Ok(std::time::Duration::new(seconds, rest.saturating_mul(100)))
 }
 
 /// `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`'s `PeakProcessMemoryUsed`.
@@ -1204,6 +1289,26 @@ pub fn job_memory_ceiling() -> Result<Option<u64>, Error> {
                 .contains(JOB_OBJECT_LIMIT_PROCESS_MEMORY)
         })
         .map(|limits| u64::try_from(limits.ProcessMemoryLimit).unwrap_or(u64::MAX)))
+}
+
+/// The processor time this process's job object holds it to, read from inside it (ADR 10610):
+/// `None` where the process is in no job, or in one that states none.
+///
+/// # Errors
+///
+/// The [`CallError`](crate::CallError) of `IsProcessInJob` or `QueryInformationJobObject`.
+pub fn job_processor_time() -> Result<Option<std::time::Duration>, Error> {
+    // SAFETY: as `job_memory_ceiling`'s.
+    let limits = unsafe { own_job_limits() }?;
+    Ok(limits
+        .filter(|limits| {
+            limits
+                .BasicLimitInformation
+                .LimitFlags
+                .contains(JOB_OBJECT_LIMIT_PROCESS_TIME)
+        })
+        .and_then(|limits| u64::try_from(limits.BasicLimitInformation.PerProcessUserTimeLimit).ok())
+        .map(|ticks| std::time::Duration::from_micros(ticks / 10)))
 }
 
 /// Whether this process is the only one its job object admits: `ActiveProcessLimit` read as one

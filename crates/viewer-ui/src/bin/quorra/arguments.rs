@@ -427,8 +427,8 @@ fn supersample_factor(word: Option<std::ffi::OsString>) -> u32 {
 /// for untrusted files deserves them in the first line rather than in a release note. Linux has
 /// seccomp-BPF and Landlock, and macOS a Seatbelt profile (ADR 4521); Windows has a job object,
 /// win32k refused and a restricted token wherever a worker starts, and the `AppContainer` that
-/// keeps it from files and the network only where its folder grants one (ADRs 5285, 5309, 5350,
-/// 5389) — which is a fact about the installation rather than the build, so the sentence names the
+/// keeps it from files and the network only where its file grants one (ADRs 5285, 5309, 5350,
+/// 5389, 10612) — which is a fact about the installation rather than the build, so the sentence names the
 /// condition and the worker's own greeting says which held. AT-SPI is Linux's too, and
 /// AccessKit's other two adapters are not wired in here — a build that quietly exposed nothing
 /// would look exactly like one whose bridge is broken (ADR 0214).
@@ -440,9 +440,10 @@ fn say_what_this_build_cannot_do() {
         println!(
             "note: the image decoder's, the scripts', the media's, the confined window's and the \
              archiving conversion's workers are each held to their own memory ceiling in a job \
-             object, with win32k's system calls refused and a restricted token; each is kept from files and the network by an AppContainer only \
-             where its folder grants ALL APPLICATION PACKAGES read and execute, as \
-             `quorra-print --install` grants the folder it is run from."
+             object, with win32k's system calls refused and a restricted token; each is kept from \
+             files and the network by an AppContainer only where ALL APPLICATION PACKAGES may read \
+             and execute it, which `quorra-print --install` grants each worker in its own folder, \
+             once after each unpacking."
         );
     }
     if !pdf_sandbox::lockdown::ENFORCED_BY_THIS_BUILD && !cfg!(windows) {

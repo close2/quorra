@@ -359,6 +359,26 @@ fn the_gdi_route_writes_bands_held_to_the_budget() {
     let said = format!("{report}{errors}");
     assert_eq!(status, 2, "{said}");
     assert!(said.contains("asked together with --raster"), "{said}");
+    // A setting the job refused gives the report's own keys (ADR 4711), in either reading.
+    for reading in ["--unconfined", "--confined"] {
+        let (status, json, errors) = run(&[
+            reading,
+            "--route=gdi",
+            "--report=json",
+            "--dry-run",
+            &written,
+            &two,
+        ]);
+        assert_eq!(status, 2, "{json}{errors}");
+        let job: serde_json::Value = serde_json::from_str(&json).expect("one JSON object");
+        assert_eq!(job["status"], 2);
+        assert!(
+            job["stopped"]
+                .as_str()
+                .is_some_and(|why| why.contains("asked together with --raster")),
+            "{json}"
+        );
+    }
 }
 
 /// `--n-up` divides one paper (ADR 4869): two pages on A4 are one sheet, and with no paper to

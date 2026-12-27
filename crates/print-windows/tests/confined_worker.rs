@@ -5,7 +5,7 @@
 //! `examples/confinement_probe.rs` (ADRs 5078 and 5079).
 //!
 //! Every test here holds where the code runs, Windows included, and CI's `print-windows` job runs
-//! them there after `quorra-print --install` has granted the build directory (ADR 5253). None
+//! them there after `quorra-print --install` has granted the worker (ADRs 5253, 10612). None
 //! sends a job to a queue: a queue a test asks for is one no system has installed, so the
 //! broker's answer is the print system's refusal rather than a sheet of paper; and each run of the
 //! program is bounded, so one that waits on a queue, a dialog or a silent worker fails by name
@@ -373,6 +373,7 @@ fn a_worker_that_ends_without_its_report_is_said_with_its_exit_and_its_last_word
     let ended = Confined::start(
         &mut command,
         print_windows::confined::MEMORY_CEILING,
+        print_windows::confined::ProcessorTime::of(None),
         print_windows::confined::Win32kAtStart::Open,
         print_windows::confined::TokenAtStart::Full,
         None,
@@ -458,4 +459,33 @@ fn a_confined_job_handles_a_filename_shaped_like_a_flag() {
         std::fs::read(&there).expect("reads confined package"),
         std::fs::read(&here).expect("reads unconfined package"),
     );
+}
+
+/// The document's name reaches the worker after its own `--`, so one that spells an option is still
+/// a document: named from its own folder, it is the option's word and nothing else.
+#[test]
+fn a_document_named_as_an_option_is_printed_from_its_own_folder() {
+    let directory = scratch("option-name");
+    for name in ["--confined", "--unconfined"] {
+        std::fs::write(directory.join(name), fixtures::vector_page()).expect("writes the document");
+        let output = Command::new(env!("CARGO_BIN_EXE_quorra-print"))
+            .args(["--confined", "--dry-run", "out.xps", "--", name])
+            .current_dir(&directory)
+            .stdin(Stdio::null())
+            .output()
+            .expect("quorra-print runs");
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.status.code(), Some(0), "{said}");
+        assert!(said.contains(&format!("document: {name}")), "{said}");
+        assert!(
+            said.contains("confinement: the document is read in"),
+            "{said}"
+        );
+        assert!(directory.join("out.xps").is_file(), "{said}");
+        std::fs::remove_file(directory.join("out.xps")).expect("removes the package");
+    }
 }

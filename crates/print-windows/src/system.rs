@@ -89,6 +89,18 @@ pub trait PrintSystem: Send {
         papers: &[Option<SheetPaper>],
     ) -> Result<Vec<DevicePaper>, Error>;
 
+    /// A page of `megapixels`, at the job's resolution, is about to be read. A print system in the
+    /// job's own process has nothing to do with that; a confined worker's broker lengthens its
+    /// budget of processor time by it (ADR 10610).
+    ///
+    /// # Errors
+    ///
+    /// Where the broker could not be told, or could not lengthen the budget.
+    fn page_begun(&mut self, megapixels: f64) -> Result<(), Error> {
+        let _ = megapixels;
+        Ok(())
+    }
+
     /// The print dialog, as [`crate::choose`] opens it.
     ///
     /// # Errors

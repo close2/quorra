@@ -331,7 +331,7 @@ fn a_letter_sheet_at_96_dpi_has_no_row_past_the_paper() {
 }
 
 #[test]
-fn non_positive_dpi_bad_sheet_sizes_and_overflowing_strips_are_refused() {
+fn a_resolution_a_sheet_size_or_a_strip_that_cannot_be_is_refused() {
     for bad_dpi in [0.0_f32, -72.0, f32::NAN, f32::INFINITY] {
         let mut bytes = Vec::from(*b"QGDIBND1");
         bytes.extend_from_slice(&bad_dpi.to_bits().to_le_bytes());
@@ -347,7 +347,7 @@ fn non_positive_dpi_bad_sheet_sizes_and_overflowing_strips_are_refused() {
         assert!(gdi::read(&bytes).is_err(), "sheet {width}x{height}");
     }
 
-    // A strip at top = u32::MAX - 5 with height = 10 overflows u32 instead of fitting in 20 rows.
+    // Ten rows from the last few a `u32` counts are not in a sheet of 20.
     let mut bytes = Vec::from(*b"QGDIBND1");
     bytes.extend_from_slice(&72.0_f32.to_bits().to_le_bytes());
     bytes.extend_from_slice(&1_u32.to_le_bytes());
@@ -366,5 +366,5 @@ fn non_positive_dpi_bad_sheet_sizes_and_overflowing_strips_are_refused() {
     bytes.extend_from_slice(&0_u32.to_le_bytes()); // biClrUsed
     bytes.extend_from_slice(&0_u32.to_le_bytes()); // biClrImportant
     bytes.extend_from_slice(&[0_u8; 120]);
-    assert!(gdi::read(&bytes).is_err(), "overflowing strip top+height");
+    assert!(gdi::read(&bytes).is_err(), "a strip past its sheet");
 }

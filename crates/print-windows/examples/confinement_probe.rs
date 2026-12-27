@@ -35,6 +35,10 @@
 //!   control is refused too, the account has no such group to lose, and the pair is reported and
 //!   not judged.
 //!
+//! - `processor-time`: a worker given one second of processor time (ADR 10610) and looping past it is
+//!   ended, and the broker says it was the time and not the memory. The same worker under a grown
+//!   budget is every other probe.
+//!
 //! Every other probe runs with the broker's own token, so that its layer is the one it reads.
 #![expect(
     clippy::print_stdout,
@@ -43,13 +47,17 @@
 )]
 
 use std::process::Command;
+use std::time::Duration;
 
 use print_windows::confined::{
-    APP_CONTAINER, Confined, Finished, Start, TokenAtStart, Win32kAtStart,
+    APP_CONTAINER, Confined, Finished, ProcessorTime, Start, TokenAtStart, Win32kAtStart,
 };
 
 /// The job object's ceiling the memory probe runs under.
 const CEILING: u64 = 256 << 20;
+
+/// The processor time the `processor-time` probe's worker is given, and uses in a loop.
+const ONE_SECOND: Duration = Duration::from_secs(1);
 
 fn main() {
     std::process::exit(broker());
@@ -102,6 +110,18 @@ fn broker() -> i32 {
             failed.push(probe);
         }
     }
+    // This probe's worker reports nothing: what holds is that it is ended, and for its own reason.
+    match probed("processor-time") {
+        Err(said) if said.contains("all the processor time it was given, 1 s") => {
+            println!("processor-time: {said}");
+            println!("processor-time: held");
+        }
+        other => {
+            println!("processor-time: {other:?}");
+            println!("processor-time: DID NOT HOLD");
+            failed.push("processor-time");
+        }
+    }
     if failed.is_empty() {
         0
     } else {
@@ -152,8 +172,15 @@ fn probed(probe: &str) -> Result<Finished, String> {
                 .to_string(),
         );
     }
-    let worker = Confined::start(&mut command, CEILING, win32k, token, container)
-        .map_err(|error| error.to_string())?;
+    let worker = Confined::start(
+        &mut command,
+        CEILING,
+        ProcessorTime::of((probe == "processor-time").then_some(ONE_SECOND)),
+        win32k,
+        token,
+        container,
+    )
+    .map_err(|error| error.to_string())?;
     let confinement = worker.installed().sentence();
     println!("{probe}: {confinement}");
     let start = Start {

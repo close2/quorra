@@ -1,5 +1,7 @@
 # 5159 — The print worker runs in an AppContainer with no capability
 
+> **Amended by ADR 10616**: a print worker that is not in its container is ended, not only reported.
+
 Session 2619. Status: **accepted and built** (`abi::confine`, `confined::Container`,
 `examples/confinement_worker.rs`). RFC 0017 section 4.4; `doc/todo/35` phase 4; ADRs 5081, 5157.
 

@@ -388,3 +388,24 @@ fn trays_queries_the_jobs_configured_print_system() {
     assert_eq!(bins.len(), 1);
     assert_eq!(bins[0].name, "Upper");
 }
+
+/// §12.2 Table 147's `/PrintPageRange`: a pair written backwards names no pages and is left out, as
+/// ADR 9441 leaves out one that names a page the document has not, and the pairs beside it print
+/// their pages. Pages 1 to 3 of ten, and not all ten.
+#[test]
+fn a_backwards_pair_beside_a_whole_one_prints_the_whole_ones_pages() {
+    let bytes = fixtures::framed_pages(&[(200, 300); 10]);
+    let text = String::from_utf8(bytes).expect("the fixture is ASCII");
+    let catalog = "<< /Type /Catalog /Pages 2 0 R";
+    assert!(text.contains(catalog));
+    // The offsets after it move, so the document is read by its repaired cross-references.
+    let stated = text.replacen(
+        catalog,
+        &format!("{catalog} /ViewerPreferences << /PrintPageRange [1 3 6 5] >>"),
+        1,
+    );
+    let mut job = job(stated.into_bytes(), None);
+    assert_eq!(job.prepare(), Ok(Prepared::Ready), "{:?}", job.report());
+    let said = job.report().join("\n");
+    assert!(said.contains("3 of 10"), "{said}");
+}

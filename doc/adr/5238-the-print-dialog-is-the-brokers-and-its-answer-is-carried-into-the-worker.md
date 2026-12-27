@@ -1,5 +1,7 @@
 # 5238 — The print dialog is the broker's, and its answer is carried into the worker
 
+> **Amended by ADR 10611**: the broker remembers what the dialog answered, and holds the worker to it.
+
 Session 2629. Status: **accepted and built** (`Brokered::choose`, the broker's `choose` call,
 `wire::request_to`/`request_from`/`answer_to`/`answer_from`, `Options::confined`). RFC 0017
 sections 4.3 and 4.4; `doc/todo/35`'s printer item 1; supersedes ADR 5199's decision 3. ADRs 4541,

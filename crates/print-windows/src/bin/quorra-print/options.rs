@@ -5,9 +5,8 @@ use std::time::Duration;
 
 use pdf_model::restriction::Operation;
 use print_windows::job::{
-    DPI_RANGE, GDI_IS_A_RASTER, Level, PagesPerSheet, RASTER_REFUSES_NOTHING, Route, Scaling, Tray,
-    TrayAsked, page_ranges, pages_per_sheet, paper_named, route_named, scaling_named, spool_size,
-    tray_asked,
+    DPI_RANGE, Level, PagesPerSheet, RASTER_REFUSES_NOTHING, Route, Scaling, Tray, TrayAsked,
+    page_ranges, pages_per_sheet, paper_named, route_named, scaling_named, spool_size, tray_asked,
 };
 use print_windows::wait::DEFAULT_CEILING;
 use print_windows::{Duplex, Paper};
@@ -18,7 +17,7 @@ pub(crate) const USAGE: &str = "usage: quorra-print [--printer NAME] [--choose] 
      [--paper A3|A4|A5|Letter|Legal|Tabloid|auto] [--tray auto|manual|cassette|tractor|sheet-feeder|NAME] \
      [--scale fit|actual|shrink] [--n-up 1|2|4] \
      [--dpi N] [--jpeg-passthrough] [--native-colour] [--restrictions LIST] [--wait[=SECONDS]] \
-     [--max-spool SIZE] [--no-fallback] [--raster] [--route auto|xps|gdi] [--password-stdin] [--confined|--unconfined] [--dry-run OUT] [--report text|json] \
+     [--max-spool SIZE] [--max-cpu-time SECONDS] [--no-fallback] [--raster] [--route auto|xps|gdi] [--password-stdin] [--confined|--unconfined] [--dry-run OUT] [--report text|json] \
      FILE.pdf...\n\
      SIZE is a number of bytes, or one followed by kB, MB, GB (powers of 1000) or KiB, MiB, GiB \
      (powers of 1024); the default is 512MB.\n\
@@ -26,8 +25,9 @@ pub(crate) const USAGE: &str = "usage: quorra-print [--printer NAME] [--choose] 
      OPERATION:LEVEL pairs and losses:LEVEL, the level for a page that would print without a \
      mark; with no level for losses a job without --choose refuses such a page.\n\
      On Windows each document is read in a confined worker unless --unconfined is given; \
-     `quorra-print --install` grants the worker's AppContainer read and execute on \
-     quorra-print-worker.exe, once, after unpacking.";
+     `quorra-print --install` lets the AppContainer of each worker in this folder run it, once \
+     after each unpacking. --max-cpu-time is the processor time that worker may use over all its \
+     threads; without it the time grows with the pages and their resolution.";
 
 /// What the command line asked for.
 #[derive(Debug, Default, PartialEq)]
@@ -77,6 +77,9 @@ pub(crate) struct Options {
     /// `--max-spool SIZE`: the spool budget (RFC 0017 section 3.8, ADR 4709); the job's default
     /// where absent.
     pub(crate) max_spool: Option<NonZeroU64>,
+    /// `--max-cpu-time SECONDS`: the confined worker's whole budget of processor time; one that
+    /// grows with the job where absent (ADR 10610).
+    pub(crate) max_cpu_time: Option<Duration>,
     /// `--no-fallback`: refuse rather than send a region as the oracle's raster (ADR 4710).
     pub(crate) no_fallback: bool,
     /// `--raster`: every page as the oracle's raster, at `--dpi` or the printer's resolution (RFC
@@ -119,7 +122,8 @@ impl Options {
         }
     }
 
-    /// Serializes these options canonically as `--key=value` and boolean flags followed by `--`
+    /// The command line the worker reads its job from: every option but `--max-cpu-time`, which is
+    /// its broker's to hold it to. Serializes these options canonically as `--key=value` and boolean flags followed by `--`
     /// and `path`, so option values or paths equal to `--confined` or `--unconfined` cannot
     /// corrupt worker argument parsing.
     pub(crate) fn worker_arguments(&self, path: &str) -> Vec<String> {
@@ -268,6 +272,9 @@ pub(crate) enum Refusal {
 /// The longest `--wait=SECONDS` takes: a day, past which a job is not waited for but forgotten.
 const MAX_WAIT_SECONDS: u64 = 86_400;
 
+/// The longest `--max-cpu-time=SECONDS` takes: a week of processor time.
+const MAX_CPU_SECONDS: u64 = 604_800;
+
 /// The options RFC 0017 section 4.2 states that a later phase of RFC 0017 section 6 builds, with that
 /// phase: the transports past native XPS and GDI, each with its reason in ADR 4869 — a route by
 /// its word, `--route=ipp` and `--route=raw`, as a value is matched spelled with its option.
@@ -359,6 +366,7 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Refusal> {
             "--dry-run" => options.dry_run = Some(value),
             "--route" => options.route = route_named(&value).ok_or_else(bad)?,
             "--max-spool" => options.max_spool = Some(spool_size(&value).ok_or_else(bad)?),
+            "--max-cpu-time" => options.max_cpu_time = Some(cpu_time(&value).ok_or_else(bad)?),
             "--report" => {
                 options.json = match value.as_str() {
                     "text" => false,
@@ -370,6 +378,14 @@ pub(crate) fn parse(arguments: &[String]) -> Result<Options, Refusal> {
         }
     }
     consistent(options)
+}
+
+/// `--max-cpu-time`'s whole number of seconds, from 1 to [`MAX_CPU_SECONDS`].
+fn cpu_time(value: &str) -> Option<Duration> {
+    let seconds = value.parse::<u64>().ok()?;
+    (1..=MAX_CPU_SECONDS)
+        .contains(&seconds)
+        .then(|| Duration::from_secs(seconds))
 }
 
 /// The key `--restrictions`' list sets a loss's level under: an annotation a printed page would
@@ -465,8 +481,10 @@ fn consistent(options: Options) -> Result<Options, Refusal> {
     if options.raster && options.no_fallback {
         return Err(Refusal::Usage(RASTER_REFUSES_NOTHING.to_owned()));
     }
-    if options.route == Route::Gdi && !options.raster {
-        return Err(Refusal::Usage(GDI_IS_A_RASTER.to_owned()));
+    if options.max_cpu_time.is_some() && options.reading == Reading::Unconfined {
+        return Err(Refusal::Usage(
+            "--max-cpu-time holds the confined worker, and --unconfined starts none".to_owned(),
+        ));
     }
     if options.dry_run.is_some() && options.files.len() > 1 {
         return Err(Refusal::Usage(
@@ -856,6 +874,10 @@ mod tests {
     fn a_malformed_line_is_a_usage_error() {
         for line in [
             "a.pdf --copies 0",
+            "a.pdf --max-cpu-time 0",
+            "a.pdf --max-cpu-time 604801",
+            "a.pdf --max-cpu-time 1.5",
+            "a.pdf --max-cpu-time 60 --unconfined",
             "a.pdf --duplex sideways",
             "a.pdf --pages 3-1",
             "a.pdf --pages 0",
@@ -871,15 +893,25 @@ mod tests {
     }
 
     #[test]
-    fn collate_takes_no_value_and_route_gdi_requires_raster() {
+    fn collate_takes_no_value() {
         assert_eq!(
             parse(&words("--collate=yes a.pdf")).err(),
             Some(Refusal::Usage("--collate takes no value".to_owned()))
         );
-        assert_eq!(
-            parse(&words("--route=gdi a.pdf")).err(),
-            Some(Refusal::Usage(GDI_IS_A_RASTER.to_owned()))
+    }
+
+    /// ADR 10610: the budget is the broker's, which holds the worker to it; the worker is not told.
+    #[test]
+    fn the_processor_time_stated_stays_with_the_broker() {
+        let options = parse(&words("--max-cpu-time=90 a.pdf")).expect("parses");
+        assert_eq!(options.max_cpu_time, Some(Duration::from_secs(90)));
+        assert!(
+            !options
+                .worker_arguments("a.pdf")
+                .iter()
+                .any(|argument| argument.contains("cpu"))
         );
+        assert_eq!(parse(&words("a.pdf")).expect("parses").max_cpu_time, None);
     }
 
     #[test]

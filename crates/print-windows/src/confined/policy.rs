@@ -1,0 +1,520 @@
+//! What a confined print's worker may ask of its broker, step by step (ADR 10611).
+//!
+//! The worker reads the document, so a document may have taken it over; the broker holds it to
+//! what the person asked for. What the broker holds is only what it knows itself: the settings the
+//! person or the host gave, what the dialog and the question answered, and what was sent. Nothing a
+//! worker says about its job's state is believed here.
+//!
+//! | turn | reads the queue | dialog | question | sends |
+//! |---|---|---|---|---|
+//! | the whole job | yes | where `--choose` asked | where a person is there | to a queue |
+//! | the state, an answer | no | no | no | no |
+//! | choose | yes | yes | no | no |
+//! | prepare | the first time | no | no | no |
+//! | deliver | no | no | no | once prepared, to a queue |
+//! | run | where not yet prepared | no | where a person is there | to a queue |
+//!
+//! Over the table stand five rules, which hold from one step to the next:
+//!
+//! 1. **One queue.** The dialog's choice, since the person made it there; else the queue named when
+//!    the job was prepared; else the system's default. A queue chosen in the dialog is looked up in
+//!    no list, because the dialog may just have connected it.
+//! 2. **A dialog that was to open must have answered.** After a cancel, a failure, or no dialog at
+//!    all, nothing is sent.
+//! 3. **One question.** After a no, or a question that could not be put, nothing is sent.
+//! 4. **One job**, no larger than the budget it was prepared under, followed for as long as the
+//!    person said and no longer.
+//! 5. **A chosen job goes under the dialog's own `DEVMODE`**, byte for byte.
+
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use super::wire::{self, Frame};
+use super::{CALL_LIMIT, ConfinedError, answer, devmode_of, wait_of};
+use crate::job::{Status, Stop};
+use crate::system::PrintSystem;
+use crate::{Spooled, dialog};
+
+/// What the person, or the host for them, asked of the job: the broker's own copy.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asked {
+    /// The queue named; the system's default where `None`.
+    pub printer: Option<String>,
+    /// Whether the job goes to a queue, rather than its package to the caller.
+    pub to_queue: bool,
+    /// Whether somebody is there to be asked the job's one question.
+    pub person: bool,
+    /// The most bytes a job may be.
+    pub max_spool: u64,
+    /// How long the job is followed in the queue.
+    pub wait: Option<Duration>,
+}
+
+/// The step of the job the worker is taking.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    /// The whole job in one run, the print dialog first where `dialog`.
+    Whole {
+        /// Whether the person asked for the dialog.
+        dialog: bool,
+    },
+    /// The job's state read, and nothing done.
+    State,
+    /// The dialog.
+    Choose,
+    /// The pages read and written.
+    Prepare,
+    /// The caller's answer to the job's question.
+    Answer(bool),
+    /// The job sent.
+    Deliver,
+    /// Every step not yet taken, but the dialog.
+    Run,
+}
+
+/// What one turn permits: a row of the module's table.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each is one column of the table, a yes or a no"
+)]
+struct Permits {
+    queue: bool,
+    dialog: bool,
+    question: bool,
+    send: bool,
+}
+
+/// What became of the print dialog.
+#[derive(Debug, Clone, Default)]
+enum Dialog {
+    /// Nobody asked for one.
+    #[default]
+    Unasked,
+    /// Asked for, and not answered yet.
+    Owed,
+    /// The person's choice.
+    Chosen {
+        /// The queue.
+        printer: String,
+        /// The whole `DEVMODE`.
+        devmode: Vec<u8>,
+    },
+    /// Cancelled, or not opened: nothing is sent.
+    Closed,
+}
+
+/// What the job was prepared under, which a setting changed later does not move: the job here
+/// goes where it was prepared for as well.
+#[derive(Debug, Clone)]
+struct Prepared {
+    printer: Option<String>,
+    person: bool,
+    max_spool: u64,
+}
+
+/// A job the queue took, with what the print system answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Queued {
+    /// The queue.
+    pub printer: String,
+    /// What the print system answered.
+    pub spooled: Spooled,
+}
+
+impl Queued {
+    /// The report's lines for a job in the queue whose worker did not report: what was sent, and
+    /// what is not known because `why`. Nobody is to print it again for want of a report.
+    #[must_use]
+    pub fn lines(&self, why: &str) -> Vec<String> {
+        vec![
+            self.spooled.sentence(&self.printer),
+            format!(
+                "the job was sent, and its report is not whole: {why}; what the document lost, or \
+                 was printed past, is known only as far as it is said here. Printing it again \
+                 prints it twice"
+            ),
+        ]
+    }
+
+    /// The stop the queue's own answer is, under a wait: the job failed there, or is still there.
+    #[must_use]
+    pub fn stop(&self) -> Option<Stop> {
+        self.spooled.stop()
+    }
+
+    /// The status of a job in the queue whose worker did not report. It printed, and there is
+    /// something to read, which is what status 1 says; the queue's own failure or a ceiling that
+    /// passed is said as it always is.
+    #[must_use]
+    pub fn status(&self) -> Status {
+        self.stop().map_or(Status::Warned, |stop| stop.status)
+    }
+}
+
+/// The broker's record of one job, held from its first step to its last.
+#[derive(Debug, Clone, Default)]
+pub struct Policy {
+    asked: Asked,
+    permits: Permits,
+    dialog: Dialog,
+    prepared: Option<Prepared>,
+    default_printer: Option<String>,
+    installed: Option<Vec<String>>,
+    question_put: bool,
+    answered_no: bool,
+    sent: bool,
+    queued: Option<Queued>,
+}
+
+fn out_of_turn(what: impl Into<String>) -> ConfinedError {
+    ConfinedError::OutOfTurn(what.into())
+}
+
+impl Policy {
+    /// The policy for a job run whole: the dialog first where `dialog`, else the queue `asked`
+    /// names.
+    #[must_use]
+    pub fn whole(asked: Asked, dialog: bool) -> Self {
+        let mut policy = Self::default();
+        policy.begin(Turn::Whole { dialog }, asked);
+        policy
+    }
+
+    /// The job's next step, under the settings of the moment: the module's table.
+    pub fn begin(&mut self, turn: Turn, asked: Asked) {
+        self.asked = asked;
+        let first = self.prepared.is_none();
+        let to_queue = self.asked.to_queue;
+        self.permits = match turn {
+            Turn::Whole { dialog } => {
+                if dialog {
+                    self.dialog = Dialog::Owed;
+                }
+                self.prepare(dialog);
+                Permits {
+                    queue: true,
+                    dialog,
+                    question: self.person(),
+                    send: to_queue,
+                }
+            }
+            Turn::State => Permits::default(),
+            Turn::Answer(yes) => {
+                self.answered_no |= !yes;
+                Permits::default()
+            }
+            Turn::Choose => {
+                // The dialog opens once, before anything is prepared, for a job that goes to a
+                // queue; asked for at any other moment it stops the job, here as in the process.
+                let opens = first && to_queue && matches!(self.dialog, Dialog::Unasked);
+                self.dialog = if opens { Dialog::Owed } else { Dialog::Closed };
+                Permits {
+                    queue: opens,
+                    dialog: opens,
+                    ..Permits::default()
+                }
+            }
+            Turn::Prepare => {
+                self.prepare(false);
+                Permits {
+                    queue: first,
+                    ..Permits::default()
+                }
+            }
+            Turn::Deliver => Permits {
+                send: !first && to_queue,
+                ..Permits::default()
+            },
+            Turn::Run => {
+                self.prepare(false);
+                Permits {
+                    queue: first,
+                    question: self.person(),
+                    send: to_queue,
+                    ..Permits::default()
+                }
+            }
+        };
+    }
+
+    /// The job the queue took, where one was sent.
+    #[must_use]
+    pub fn queued(&self) -> Option<&Queued> {
+        self.queued.as_ref()
+    }
+
+    /// The settings the job is prepared under, taken the first time.
+    fn prepare(&mut self, dialog: bool) {
+        if self.prepared.is_none() {
+            self.prepared = Some(Prepared {
+                printer: self.asked.printer.clone(),
+                person: self.asked.person || dialog || matches!(self.dialog, Dialog::Chosen { .. }),
+                max_spool: self.asked.max_spool,
+            });
+        }
+    }
+
+    /// Whether the job was prepared with a person there to ask.
+    fn person(&self) -> bool {
+        self.prepared
+            .as_ref()
+            .is_some_and(|prepared| prepared.person)
+    }
+
+    /// Whether a step that reads the queue, or a page, is under way.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfinedError::OutOfTurn`] naming `call` where it is not.
+    pub(super) fn may_read(&self, call: &str) -> Result<(), ConfinedError> {
+        if self.permits.queue {
+            Ok(())
+        } else {
+            Err(out_of_turn(format!(
+                "{call:?} in a step that reads no queue"
+            )))
+        }
+    }
+
+    /// Whether the person's own answers let the job go on: a dialog that was to open has chosen,
+    /// and no answer was no.
+    fn go_on(&self, call: &str) -> Result<(), ConfinedError> {
+        match self.dialog {
+            Dialog::Owed => Err(out_of_turn(format!("{call:?} before the dialog was asked"))),
+            Dialog::Closed => Err(out_of_turn(format!(
+                "{call:?} after the dialog chose nothing"
+            ))),
+            Dialog::Unasked | Dialog::Chosen { .. } if self.answered_no => {
+                Err(out_of_turn(format!("{call:?} after the person said no")))
+            }
+            Dialog::Unasked | Dialog::Chosen { .. } => Ok(()),
+        }
+    }
+
+    /// The one queue this job may name, held against `printer`.
+    fn check_printer(
+        &mut self,
+        printer: &str,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(), ConfinedError> {
+        let instead = |of: &str| {
+            Err(out_of_turn(format!(
+                "printer {printer:?} instead of {of:?}"
+            )))
+        };
+        if let Dialog::Chosen {
+            printer: chosen, ..
+        } = &self.dialog
+        {
+            return if printer == chosen {
+                Ok(())
+            } else {
+                instead(chosen)
+            };
+        }
+        let named = match &self.prepared {
+            Some(prepared) => &prepared.printer,
+            None => &self.asked.printer,
+        };
+        if let Some(named) = named {
+            if printer != named {
+                return instead(named);
+            }
+        } else {
+            if self.default_printer.is_none() {
+                self.default_printer = system.default_printer().ok().flatten();
+            }
+            match &self.default_printer {
+                Some(default) if printer == default => {}
+                Some(default) => return instead(default),
+                None => {
+                    return Err(out_of_turn(format!(
+                        "printer {printer:?} where none was named and none is the default"
+                    )));
+                }
+            }
+        }
+        if self.installed.is_none() {
+            self.installed = system.printers().ok();
+        }
+        match &self.installed {
+            Some(known) if known.iter().any(|queue| queue == printer) => Ok(()),
+            Some(_) => Err(out_of_turn(format!(
+                "printer {printer:?}, which is not an installed queue"
+            ))),
+            None => Err(out_of_turn(format!(
+                "printer {printer:?}, where the queues cannot be listed"
+            ))),
+        }
+    }
+
+    /// Whether `devmode` is the dialog's own, where a call carries one.
+    fn check_devmode(&self, devmode: Option<&[u8]>) -> Result<(), ConfinedError> {
+        match (devmode, &self.dialog) {
+            (None, _) => Ok(()),
+            (Some(bytes), Dialog::Chosen { devmode, .. }) if devmode == bytes => Ok(()),
+            (Some(_), _) => Err(out_of_turn("a DEVMODE the broker's dialog did not issue")),
+        }
+    }
+
+    /// `frame`'s call held to the job, put to `system`, and what it answered remembered.
+    ///
+    /// # Errors
+    ///
+    /// [`ConfinedError::OutOfTurn`] where the call is not one this job may make now;
+    /// [`ConfinedError::Wire`] where the frame does not decode.
+    pub fn answer(
+        &mut self,
+        frame: &Frame,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(Value, Vec<u8>), ConfinedError> {
+        let header = &frame.header;
+        let call = wire::text(header, "call").map_err(|_| {
+            out_of_turn(format!(
+                "a message that is neither a call nor done: {header}"
+            ))
+        })?;
+        match call {
+            "printers" => {
+                self.may_read(call)?;
+                let answered = system.printers();
+                if let Ok(known) = &answered {
+                    self.installed = Some(known.clone());
+                }
+                return Ok(match answered {
+                    Ok(known) => (json!({ "answer": known }), Vec::new()),
+                    Err(error) => (json!({ "error": wire::error_to(&error) }), Vec::new()),
+                });
+            }
+            "default_printer" => {
+                self.may_read(call)?;
+                let answered = system.default_printer();
+                if let Ok(default) = &answered {
+                    self.default_printer.clone_from(default);
+                }
+                return Ok(match answered {
+                    Ok(default) => (json!({ "answer": default }), Vec::new()),
+                    Err(error) => (json!({ "error": wire::error_to(&error) }), Vec::new()),
+                });
+            }
+            "queue_defaults" | "input_bins" => {
+                self.may_read(call)?;
+                self.check_printer(wire::text(header, "printer")?, system)?;
+            }
+            "takes_png" => {
+                self.may_read(call)?;
+                if length(frame) > CALL_LIMIT {
+                    return Err(out_of_turn(format!("a PNG sample past {CALL_LIMIT} bytes")));
+                }
+                self.check_printer(wire::text(header, "printer")?, system)?;
+            }
+            "device_papers" => {
+                self.may_read(call)?;
+                self.check_printer(wire::text(header, "printer")?, system)?;
+                self.check_devmode(devmode_of(header)?.as_deref())?;
+            }
+            "choose" => return self.choose(header, system),
+            "ask" => return self.ask(frame, system),
+            "spool" | "spool_bands" => return self.send(call, frame, system),
+            _ => {}
+        }
+        answer(frame, system)
+    }
+
+    /// The dialog, opened once on the queue the job would go to, and its answer remembered.
+    fn choose(
+        &mut self,
+        header: &Value,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(Value, Vec<u8>), ConfinedError> {
+        if !self.permits.dialog || !matches!(self.dialog, Dialog::Owed) {
+            return Err(out_of_turn("\"choose\" where no dialog is to open"));
+        }
+        let request = wire::request_from(&header["request"])?;
+        self.check_printer(&request.printer, system)?;
+        let answered = system.choose(&request);
+        self.dialog = match &answered {
+            Ok(dialog::Answer::Print(choice)) => Dialog::Chosen {
+                printer: choice.printer.clone(),
+                devmode: choice.devmode.clone(),
+            },
+            Ok(dialog::Answer::Cancelled) | Err(_) => Dialog::Closed,
+        };
+        Ok(match answered {
+            Ok(answer) => (json!({ "answer": wire::answer_to(&answer) }), Vec::new()),
+            Err(error) => (json!({ "error": wire::error_to(&error) }), Vec::new()),
+        })
+    }
+
+    /// The job's question, put once; anything but a yes ends the job's way to a queue.
+    fn ask(
+        &mut self,
+        frame: &Frame,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(Value, Vec<u8>), ConfinedError> {
+        if !self.permits.question || self.question_put {
+            return Err(out_of_turn("\"ask\" where no question is to be put"));
+        }
+        self.go_on("ask")?;
+        self.question_put = true;
+        let answered = answer(frame, system)?;
+        self.answered_no |= answered.0["answer"] != Value::Bool(true);
+        Ok(answered)
+    }
+
+    /// The job, sent once, and the queue's answer remembered whatever becomes of the worker.
+    fn send(
+        &mut self,
+        call: &str,
+        frame: &Frame,
+        system: &mut dyn PrintSystem,
+    ) -> Result<(Value, Vec<u8>), ConfinedError> {
+        if !self.permits.send || self.sent {
+            return Err(out_of_turn(format!("{call:?} where nothing is to be sent")));
+        }
+        self.go_on(call)?;
+        let max_spool = self
+            .prepared
+            .as_ref()
+            .map_or(0, |prepared| prepared.max_spool);
+        if length(frame) > max_spool {
+            return Err(out_of_turn(format!(
+                "{call:?} of more than the job's budget of {max_spool} bytes"
+            )));
+        }
+        let header = &frame.header;
+        let printer = wire::text(header, "printer")?;
+        self.check_printer(printer, system)?;
+        let devmode = devmode_of(header)?;
+        self.check_devmode(devmode.as_deref())?;
+        if devmode.is_none() && matches!(self.dialog, Dialog::Chosen { .. }) {
+            return Err(out_of_turn(format!(
+                "{call:?} under a ticket that is not the dialog's DEVMODE"
+            )));
+        }
+        // To the millisecond, which is what the frame carries.
+        if wait_of(header)?.map(|wait| wait.as_millis())
+            != self.asked.wait.map(|wait| wait.as_millis())
+        {
+            return Err(out_of_turn(format!(
+                "{call:?} with a wait nobody asked for"
+            )));
+        }
+        self.sent = true;
+        let answered = answer(frame, system)?;
+        if let Some(spooled) = answered.0.get("answer") {
+            self.queued = Some(Queued {
+                printer: printer.to_owned(),
+                spooled: wire::spooled_from(spooled)?,
+            });
+        }
+        Ok(answered)
+    }
+}
+
+/// The frame's payload in bytes.
+fn length(frame: &Frame) -> u64 {
+    u64::try_from(frame.payload.len()).unwrap_or(u64::MAX)
+}

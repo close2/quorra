@@ -1146,16 +1146,20 @@ jobs:
             if ($dlls | Where-Object { $_ -match '^(user32|gdi32)\.dll$' }) { Fail "$worker imports user32.dll or gdi32.dll" }
           }
           # An AppContainer reads only what ALL APPLICATION PACKAGES (S-1-15-2-1) may read (ADR 5159).
-          # The build directory was granted by `quorra-print --install` above; the examples' folder
-          # inherits it. A copy in a folder that grants the container nothing is refused by name
-          # before a worker is created, and is started once its own `--install` has run (ADR 5197).
+          # `quorra-print --install` above granted each worker we ship, by name (ADR 10612); the
+          # probe's own worker ships nowhere, so its grant is made here.
+          icacls "$bin/examples/confinement_worker.exe" /grant '*S-1-15-2-1:(RX)' /Q
+          if ($LASTEXITCODE -ne 0) { Fail "icacls on the probe's worker exited $LASTEXITCODE" }
           & "$bin/examples/confinement_probe.exe"
           $probeStatus = $LASTEXITCODE
           New-Item -ItemType Directory -Force $work | Out-Null
           $bare = Join-Path $work 'ungranted'
           New-Item -ItemType Directory -Force $bare | Out-Null
           icacls $bare /inheritance:r /grant:r "${env:USERNAME}:(OI)(CI)(F)" '*S-1-5-18:(OI)(CI)(F)' /Q | Out-Null
-          Copy-Item "$bin/quorra-print.exe", "$bin/quorra-print-worker.exe" $bare
+          # A copy in a folder that grants the container nothing is refused by name before a worker
+          # is created, and is started once its own `--install` has run (ADR 5197), which grants the
+          # viewer's workers beside it as well and nothing that is not a worker (ADR 10612).
+          Copy-Item "$bin/quorra-print.exe", "$bin/quorra-print-worker.exe", "$bin/pdf-sandbox-worker.exe" $bare
           $document = Join-Path $work 'vector-page.pdf'
           $said = (& "$bare/quorra-print.exe" --paper Letter --dry-run (Join-Path $work 'ungranted.xps') $document) -join "`n"
           $bareStatus = $LASTEXITCODE
@@ -1164,6 +1168,13 @@ jobs:
           if ($said -notmatch 'is not granted read and execute') { Fail 'the ungranted copy did not name the grant' }
           & "$bare/quorra-print.exe" --install
           if ($LASTEXITCODE -ne 0) { Fail "the copy's --install exited $LASTEXITCODE" }
+          # Read by its number, which no display language changes.
+          foreach ($name in 'quorra-print.exe', 'quorra-print-worker.exe', 'pdf-sandbox-worker.exe') {
+            $sddl = (Get-Acl "$bare/$name").Sddl
+            Write-Output "${name}: $sddl"
+            $granted = $sddl -match ';;;(AC|S-1-15-2-1)\)'
+            if ($granted -ne ($name -like '*-worker.exe')) { Fail "--install left $name granted: $granted" }
+          }
           # Its start, stage by stage (ADR 5198), three times: the first meets a program the
           # system has not loaded before and is printed, not judged; the second and third are held,
           # by their median, to this runner's band in doc/checks/print-start.toml (ADRs 5223, 6190).
@@ -1434,7 +1445,7 @@ jobs:
             target: x86_64-pc-windows-msvc
             exe: '.exe'
             archive: zip
-            bins: quorra quorra-confined quorra-transform quorra-retrieve quorra-retrieve-worker quorra-draw quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker pdf-media-worker pdf-script-worker quorra-sound
+            bins: quorra quorra-confined quorra-transform quorra-transform-worker quorra-retrieve quorra-retrieve-worker quorra-draw quorra-print quorra-print-worker quorrafs-projected pdf-vfs-worker pdf-sandbox-worker pdf-view-worker pdf-media-worker pdf-script-worker quorra-sound
     runs-on: ${{ matrix.os }}
     name: snapshot (${{ matrix.target }})
     # Twice the longest of the fifteen green legs of 2026-10-20 to 22, 2016 s, rounded up: that leg
@@ -1577,6 +1588,14 @@ jobs:
           for binary in ${{ matrix.bins }}; do
             cp "target/release/$binary$exe" "$stage"/
           done
+          # `quorra-print --install` grants the workers this list names (ADR 10612), and a program
+          # whose worker is not beside it does nothing, so an archive without one is not made.
+          if [ "$target" = x86_64-pc-windows-msvc ]; then
+            workers=$(grep -v '^#' crates/print-windows/src/confined/shipped-workers.txt | tr -d '\r')
+            for worker in $workers; do
+              [ -f "$stage/$worker$exe" ] || { echo "the archive has no $worker" >&2; exit 1; }
+            done
+          fi
           # Stripping is Linux's here. macOS signs what it strips and Windows keeps its
           # symbols in a separate file, so a portable `strip` step would be three steps.
           if [ "$target" = x86_64-unknown-linux-gnu ]; then
@@ -1601,8 +1620,9 @@ jobs:
           memory, with win32k's system calls refused and a restricted token. An AppContainer with
           no capability closes files and the network to it, but only where this folder lets one run:
           an AppContainer runs only a program ALL APPLICATION PACKAGES may read and execute, which a
-          folder you unpacked into does not grant. Run quorra-print.exe --install once in this folder
-          and every worker here has it. Until then a worker of the viewer's runs without the
+          folder you unpacked into does not grant. Run quorra-print.exe --install in this folder and
+          each worker here has it. Run it again after you unpack a newer snapshot over this one: a
+          replaced file has lost it. Until then a worker of the viewer's runs without the
           AppContainer." ;;
           *) echo "no sentence says what confines a worker on $target" >&2; exit 1 ;;
           esac
@@ -1630,6 +1650,7 @@ jobs:
             quorra-gtk)         echo "the GTK 4 host" ;;
             quorra-qt)          echo "the Qt 6 Widgets host" ;;
             quorra-transform)   echo "render, split, merge, optimise, redact, attachments, and 'archive' -- the PDF/A conversion" ;;
+            quorra-transform-worker) echo "worker: the confined reader every quorra-transform command runs in, and a window's PDF/A conversion" ;;
             quorra-retrieve)    echo "a document's text, outline, structure and annotations as JSON; 'archive-check' is the PDF/A validation; needs quorra-retrieve-worker beside it" ;;
             quorra-retrieve-worker) echo "worker: the confined reader every quorra-retrieve question is answered in" ;;
             quorrafs)           echo "mounts a PDF as a directory over FUSE (needs pdf-vfs-worker beside it)" ;;
@@ -1637,7 +1658,7 @@ jobs:
             pdf-sandbox-worker) echo "worker: decodes JPEG, JPEG 2000, JBIG2 and CCITT fax images out of process" ;;
             pdf-view-worker)    echo "worker: the confined viewer that quorra-confined spawns" ;;
             pdf-vfs-worker)     echo "worker: the confined generator the file-system faces spawn" ;;
-            quorra-print)       echo "prints a PDF through Windows' print system with no window; run 'quorra-print --install' once first" ;;
+            quorra-print)       echo "prints a PDF through Windows' print system with no window; run 'quorra-print --install' first, after each unpacking" ;;
             quorra-print-worker) echo "worker: reads each document quorra-print prints, in an AppContainer" ;;
             libpdf_vfs_ffi.so)  echo "the C ABI over the file-system core, for the KIO plugin" ;;
             quorra_vfs.h)       echo "that ABI's header" ;;

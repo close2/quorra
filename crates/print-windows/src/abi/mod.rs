@@ -363,46 +363,45 @@ unsafe fn xps_driver(handle: PRINTER_HANDLE) -> Option<bool> {
     Some(driver.dwPrinterDriverAttributes & PRINTER_DRIVER_XPS != 0)
 }
 
-/// [`spool_in_apartment`]'s safe face. Runs on a scoped thread in the multithreaded apartment so
-/// an STA caller is never refused with `RPC_E_CHANGED_MODE`.
-pub(crate) fn spool(job: &Job<'_>) -> Result<Spooled, Error> {
+/// `work` on a thread of its own, joined: it enters the apartment it needs there, so that a caller's
+/// thread is never asked to change its own, nor refused with `RPC_E_CHANGED_MODE` for being in
+/// another. A thread the system does not give, and one that panicked, are `call`'s typed error: the
+/// host's process is not this library's to end.
+pub(super) fn on_own_thread<T: Send>(
+    call: &'static str,
+    work: impl FnOnce() -> Result<T, Error> + Send,
+) -> Result<T, Error> {
     std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                // SAFETY: `spool_in_apartment` leaves the apartment only when its own
-                // `CoInitializeEx` succeeded, and only after `spool_package` has returned, so
-                // every COM object of the job — the status sink's connection included — is
-                // released inside the apartment it was made in; the streams it hands Windows are
-                // filled from slices that outlive the calls that read them, and a `DEVMODE` is
-                // copied into a buffer aligned for one before it is converted.
-                unsafe { spool_in_apartment(job) }
-            })
+        std::thread::Builder::new()
+            .spawn_scoped(scope, work)
+            .map_err(|error| refused(call, format!("no thread for it: {error}")))?
             .join()
-            .unwrap_or_else(|_| Err(refused("StartXpsPrintJob1", "the spooling thread panicked")))
+            .unwrap_or_else(|_| Err(refused(call, "its thread panicked")))
+    })
+}
+
+/// [`spool_in_apartment`]'s safe face.
+pub(crate) fn spool(job: &Job<'_>) -> Result<Spooled, Error> {
+    on_own_thread("StartXpsPrintJob1", || {
+        // SAFETY: `spool_in_apartment` leaves the apartment only when its own `CoInitializeEx`
+        // succeeded, and only after `spool_package` has returned, so every COM object of the job —
+        // the status sink's connection included — is released inside the apartment it was made in;
+        // the streams it hands Windows are filled from slices that outlive the calls that read
+        // them, and a `DEVMODE` is copied into a buffer aligned for one before it is converted.
+        unsafe { spool_in_apartment(job) }
     })
 }
 
 /// The queue's `PrintCapabilities` document, as the print ticket provider writes it for the
-/// queue's default ticket (ADR 4949). Runs on a scoped thread in the multithreaded apartment so
-/// an STA caller is never refused with `RPC_E_CHANGED_MODE`.
+/// queue's default ticket (ADR 4949).
 pub(crate) fn print_capabilities(printer: &str) -> Result<String, Error> {
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                // SAFETY: `capabilities_in_apartment` leaves the apartment only when its own
-                // `CoInitializeEx` succeeded and after the provider is closed and the stream read,
-                // so the stream is released inside the apartment it was made in; the provider
-                // handle is closed on every path that opened it, and the stream is read into a
-                // buffer whose length is the count `Read` is given.
-                unsafe { capabilities_in_apartment(printer) }
-            })
-            .join()
-            .unwrap_or_else(|_| {
-                Err(refused(
-                    "PTGetPrintCapabilities",
-                    "the capabilities thread panicked",
-                ))
-            })
+    on_own_thread("PTGetPrintCapabilities", || {
+        // SAFETY: `capabilities_in_apartment` leaves the apartment only when its own
+        // `CoInitializeEx` succeeded and after the provider is closed and the stream read, so the
+        // stream is released inside the apartment it was made in; the provider handle is closed on
+        // every path that opened it, and the stream is read into a buffer whose length is the
+        // count `Read` is given.
+        unsafe { capabilities_in_apartment(printer) }
     })
 }
 

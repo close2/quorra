@@ -465,6 +465,11 @@ fn named<T>(
 /// 1-based page numbering, other features of PDF use zero-based page numbering" — so a
 /// producer writing 0 is a producer that read the NOTE the wrong way round, and shifting its
 /// numbers here would be this reader guessing at an intent the file does not state.
+///
+/// **A pair whose last page comes before its first is left out, and the pairs beside it stay.** No
+/// sentence of the entry orders the two numbers of a pair, so this is a choice (ADRs 9441 and
+/// 10615) and not the clause's word: both numbers are pages of the file and every other pair reads,
+/// so nothing else the producer stated is put in doubt.
 fn page_range(document: &Document, preferences: &Dictionary) -> Vec<(i64, i64)> {
     let array = document.get_key(preferences, "PrintPageRange");
     let Some(items) = array.as_array() else {
@@ -487,14 +492,9 @@ fn page_range(document: &Document, preferences: &Dictionary) -> Vec<(i64, i64)> 
         .as_chunks::<2>()
         .0
         .iter()
-        .try_fold(Vec::new(), |mut ranges, &[first, last]| {
-            if first > last {
-                return None;
-            }
-            ranges.push((first, last));
-            Some(ranges)
-        })
-        .unwrap_or_default()
+        .map(|&[first, last]| (first, last))
+        .filter(|&(first, last)| first <= last)
+        .collect()
 }
 
 /// Whether Table 147's `/Enforce` array names this preference.
@@ -627,14 +627,14 @@ mod tests {
     /// "implementation dependent" default.
     #[test]
     fn a_page_range_below_the_first_page_states_nothing() {
-        for stated in ["[0 8]", "[0 -1]", "[0 0 1 2]", "[5 2]", "[1 2 6 3]"] {
+        for stated in ["[0 8]", "[0 -1]", "[0 0 1 2]"] {
             let doc = document(&format!(
                 "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences \
                  << /PrintPageRange {stated} >> >>"
             ));
             assert!(
                 ViewerPreferences::read(&doc).print_page_range.is_empty(),
-                "{stated} does not state valid ascending 1-based page sub-ranges"
+                "{stated} numbers a page below the first"
             );
         }
         let doc = document(
@@ -645,6 +645,27 @@ mod tests {
             vec![(1, 1)],
             "the control: a one-page sub-range of a file whose first page is 1"
         );
+    }
+
+    /// ADR 9441's choice, in the one place every host reads: a backwards pair is left out alone, and
+    /// where it was the only one the document states no range.
+    #[test]
+    fn a_backwards_pair_is_left_out_and_the_pairs_beside_it_stay() {
+        for (stated, read) in [
+            ("[1 3 6 5]", vec![(1, 3)]),
+            ("[6 5 1 3]", vec![(1, 3)]),
+            ("[5 2]", Vec::new()),
+        ] {
+            let doc = document(&format!(
+                "<< /Type /Catalog /Pages 2 0 R /ViewerPreferences \
+                 << /PrintPageRange {stated} >> >>"
+            ));
+            assert_eq!(
+                ViewerPreferences::read(&doc).print_page_range,
+                read,
+                "{stated}"
+            );
+        }
     }
 
     /// Table 29's two display entries, including the one name §12.2 does not share.

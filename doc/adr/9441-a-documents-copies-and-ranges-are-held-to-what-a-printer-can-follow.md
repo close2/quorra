@@ -1,5 +1,7 @@
 # 9441 — A document's copies and page ranges are held to what a printer can follow
 
+> **Amended by ADR 10615**: a backwards pair is left out where the entry is read, for every host.
+
 Status: accepted. Session 3155. Answers review 2372's R06. Clauses: ISO 32000-2 §12.2, Table 147's
 `/NumCopies` and `/PrintPageRange`.
 

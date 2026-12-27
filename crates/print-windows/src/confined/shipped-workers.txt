@@ -1,0 +1,11 @@
+# The worker programs a Windows archive ships, one a line (ADR 10612). `quorra-print --install` grants
+# each to ALL APPLICATION PACKAGES, .github/workflows/ci.yml's Package step refuses an archive without
+# one, and tools/conformance/tests/workflow_platforms.rs holds the list to what the tree builds.
+pdf-media-worker
+pdf-sandbox-worker
+pdf-script-worker
+pdf-vfs-worker
+pdf-view-worker
+quorra-print-worker
+quorra-retrieve-worker
+quorra-transform-worker

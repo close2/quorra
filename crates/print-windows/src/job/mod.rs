@@ -46,6 +46,7 @@ pub use print_job::capabilities::InputBin;
 pub use print_job::sheet::{PagesPerSheet, Scaling};
 pub use print_job::ticket::Tray;
 
+use crate::confined::{Asked, Queued, Turn};
 use crate::system::{PrintSystem, ThisProcess};
 use crate::{Duplex, Paper, Spooled};
 
@@ -450,32 +451,24 @@ impl PrintJob {
     }
 
     /// `step` taken by the job's worker, where it has one; `None` where the job is this process's.
-    /// A worker that does not answer is a stop, and the job has no worker after it.
+    /// A worker that does not answer is a stop, and the job has no worker after it — but a job the
+    /// queue already holds is said to be there, so that nobody prints it again (ADR 10613).
     fn stepped(&mut self, step: carried::Step) -> Option<Result<carried::Outcome, Stop>> {
         let carried = self.carried.as_mut()?;
-        let has_chosen = carried.worker.has_chosen();
-        let to_queue = self.settings.output == Output::Queue;
-        let max_spool = self.settings.max_spool().get();
-        let pinned = (!has_chosen)
-            .then(|| self.settings.printer.clone())
-            .flatten();
-        let policy = match step {
-            carried::Step::State | carried::Step::Prepare | carried::Step::Answer(_) => {
-                crate::confined::Policy::new(pinned, false, false, false, 0)
-            }
-            carried::Step::Choose => {
-                crate::confined::Policy::new(pinned, to_queue, false, false, 0)
-            }
-            carried::Step::Deliver => {
-                crate::confined::Policy::new(pinned, false, false, to_queue, max_spool)
-            }
-            carried::Step::Run => crate::confined::Policy::new(
-                pinned,
-                false,
-                self.settings.interactive || self.stage == Stage::Chosen || has_chosen,
-                to_queue,
-                max_spool,
-            ),
+        let turn = match step {
+            carried::Step::State => Turn::State,
+            carried::Step::Choose => Turn::Choose,
+            carried::Step::Prepare => Turn::Prepare,
+            carried::Step::Answer(yes) => Turn::Answer(yes),
+            carried::Step::Deliver => Turn::Deliver,
+            carried::Step::Run => Turn::Run,
+        };
+        let asked = Asked {
+            printer: self.settings.printer.clone(),
+            to_queue: self.settings.output == Output::Queue,
+            person: self.settings.interactive,
+            max_spool: self.settings.max_spool().get(),
+            wait: self.settings.wait,
         };
         let mut system = self
             .system
@@ -483,8 +476,9 @@ impl PrintJob {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let answered = carried::step_to(step, &self.settings)
             .map_err(crate::confined::ConfinedError::from)
-            .and_then(|header| carried.worker.step(&header, policy, system.as_mut()));
+            .and_then(|header| carried.worker.step(&header, turn, asked, system.as_mut()));
         drop(system);
+        let queued = carried.worker.queued().cloned();
         let outcome = answered.and_then(|frame| {
             carried::take_state(self, step, &frame.header["state"], frame.payload)
                 .map_err(crate::confined::ConfinedError::from)
@@ -493,11 +487,44 @@ impl PrintJob {
             Ok(outcome) => outcome,
             Err(error) => {
                 self.carried = None;
-                Err(self.stopped(Stop {
-                    status: Status::Unopened,
-                    why: format!("the confined worker that held the job did not answer: {error}"),
-                }))
+                let why = format!("the confined worker that held the job did not answer: {error}");
+                match queued {
+                    Some(queued) => self.sent_unreported(step, &queued, &why),
+                    None => Err(self.stopped(Stop {
+                        status: Status::Unopened,
+                        why,
+                    })),
+                }
             }
+        })
+    }
+
+    /// The job as the queue holds it, its worker gone before it reported `step`: delivered, with
+    /// what is not known said, or stopped where the queue itself said it failed or still waits.
+    fn sent_unreported(
+        &mut self,
+        step: carried::Step,
+        queued: &Queued,
+        why: &str,
+    ) -> Result<carried::Outcome, Stop> {
+        if self.spooled.is_some() {
+            // Reported when it was sent. No step follows a delivered job, here as in the process.
+            return Err(self.out_of_order(&format!("the job is in the queue already, and {why}")));
+        }
+        self.record.printer = Some(queued.printer.clone());
+        self.record.lines.extend(queued.lines(why));
+        self.spooled = Some(queued.spooled.clone());
+        if let Some(stop) = queued.stop() {
+            return Err(self.stopped(stop));
+        }
+        self.stage = Stage::Delivered;
+        self.record.status = self.record.status.max(queued.status());
+        Ok(match step {
+            carried::Step::Deliver => {
+                carried::Outcome::Delivered(Delivered::Spooled(queued.spooled.clone()))
+            }
+            // Only these two steps send anything (`confined::policy`'s table).
+            _ => carried::Outcome::Ran(self.record.status),
         })
     }
 

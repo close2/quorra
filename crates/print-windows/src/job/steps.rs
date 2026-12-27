@@ -182,6 +182,8 @@ pub(super) fn choose(
     system: &mut dyn PrintSystem,
     record: &mut Record,
 ) -> Result<Plan, Stop> {
+    // Before the dialog opens, so that nobody chooses a printer for a job that cannot be one.
+    not_contradictory(settings)?;
     let Some(destination) = destination(settings, system, record)? else {
         return Err(stop(
             Status::Usage,
@@ -317,7 +319,14 @@ pub(super) fn prepare(
         .collect::<Result<Vec<_>, Stop>>()?;
     let (arranged, orientation) =
         arrangement(settings, &plan, &preferences, scaling_held, &sizes, record)?;
-    let pages = drawn(&mut viewer, &selected, &arranged.media, plan.dpi.0)?;
+    let pages = drawn(
+        &mut viewer,
+        &selected,
+        &sizes,
+        &arranged.media,
+        plan.dpi.0,
+        system,
+    )?;
     for page in &pages {
         for report in &page.reports {
             record.say(format!("page {}: {report}", page.page.saturating_add(1)));
@@ -444,17 +453,27 @@ fn arrangement(
 fn drawn(
     viewer: &mut Viewer,
     selected: &[usize],
+    sizes: &[(f32, f32)],
     media: &[arrange::PageMedia],
     dpi: f32,
+    system: &mut dyn PrintSystem,
 ) -> Result<Vec<Box<PrintPage>>, Stop> {
     let mut current = start_sheet(dpi);
     let mut pages: Vec<Box<PrintPage>> = Vec::new();
-    for (&index, placed) in selected.iter().zip(media) {
+    for ((&index, &(width, height)), placed) in selected.iter().zip(sizes).zip(media) {
         let sheet = Sheet {
             media: placed.media,
             scale: pixels_per_unit(dpi) * placed.page_scale,
             page_scale: placed.page_scale,
         };
+        // A confined worker's budget of processor time grows by the page it is about to read.
+        let megapixels = f64::from(width * sheet.scale) * f64::from(height * sheet.scale) / 1e6;
+        system.page_begun(megapixels).map_err(|error| {
+            stop(
+                Status::Unsent,
+                format!("page {} was not begun: {error}", index.saturating_add(1)),
+            )
+        })?;
         if sheet != current {
             let events: Vec<Event> = viewer
                 .handle(Command::Print(Printing::Paper(sheet)))
@@ -1926,23 +1945,37 @@ pub(super) fn deliver(
         }),
     }
     .map_err(|error| stop(Status::Unsent, format!("not spooled: {error}")))?;
-    record.say(format!(
-        "spooled: {} pages as {:?} to {printer}{}",
-        spooled.pages,
-        spooled.target,
-        spooled
-            .job
-            .map_or_else(String::new, |job| format!(", job {job}"))
-    ));
-    match &spooled.waited {
-        None => Ok(spooled),
-        Some(Ended::Printed(how)) => {
-            record.say(format!("printed: {how}"));
-            Ok(spooled)
-        }
-        Some(Ended::Failed(how)) => Err(stop(Status::Unsent, format!("not printed: {how}"))),
-        Some(Ended::StillQueued(how)) => {
-            Err(stop(Status::StillQueued, format!("not yet printed: {how}")))
+    record.say(spooled.sentence(printer));
+    if let Some(stop) = spooled.stop() {
+        return Err(stop);
+    }
+    if let Some(Ended::Printed(how)) = &spooled.waited {
+        record.say(format!("printed: {how}"));
+    }
+    Ok(spooled)
+}
+
+impl Spooled {
+    /// The report's line for a job the queue `printer` took: said by the job that sent it, and by a
+    /// broker whose worker did not live to say it.
+    pub(crate) fn sentence(&self, printer: &str) -> String {
+        format!(
+            "spooled: {} pages as {:?} to {printer}{}",
+            self.pages,
+            self.target,
+            self.job
+                .map_or_else(String::new, |job| format!(", job {job}"))
+        )
+    }
+
+    /// The stop a followed job's end is, where it did not print within the wait.
+    pub(crate) fn stop(&self) -> Option<Stop> {
+        match &self.waited {
+            None | Some(Ended::Printed(_)) => None,
+            Some(Ended::Failed(how)) => Some(stop(Status::Unsent, format!("not printed: {how}"))),
+            Some(Ended::StillQueued(how)) => {
+                Some(stop(Status::StillQueued, format!("not yet printed: {how}")))
+            }
         }
     }
 }
