@@ -40,8 +40,8 @@
 //! §12.5.6.23: "If a portion of an image is contained in a redaction region, that portion of the
 //! image data shall be destroyed; clipping or image masks shall not be used to hide that data."
 //! An image `XObject` whose placement meets the region has its **samples overwritten in the
-//! source grid**: each sample whose centre, mapped through the placing transform into the display
-//! list's space, lies in a region box has all of its component bits set to **zero** — the image's
+//! source grid**: each sample whose area, placed by the transform into the display list's space, a
+//! region covers any part of (ADR 10634) has all of its component bits set to **zero** — the image's
 //! own zero in the integer sample domain of §8.9.5.2, which maps through any `/Decode` array to
 //! that array's `Dmin` and so carries none of the original sample. The image is then re-encoded
 //! with `FlateDecode` and written as a new stream, so the cleared samples are gone from the
@@ -263,7 +263,8 @@
 //! under the region, ADR 3946); `forms`, `located`, `mesh`, `paths`, `shading` and `type3` are the
 //! constructions those concerns call, `overlay` draws Table 195's `/RO` once they are done,
 //! `placements` decides which placement is written from which copy, `kept` finds what of the marked
-//! content the written file still holds and names it (ADR 10538), `stated` reads a dictionary's
+//! content the written file still holds and names it (ADR 10538), `named` says which references keep
+//! a stream in it (ADR 10635), `stated` reads a dictionary's
 //! numbers as the page does, `traces` finds what else in the file describes the region, and
 //! `verify` reads the written file back before anything is reported (ADR 3945).
 
@@ -279,6 +280,7 @@ mod kept;
 mod located;
 mod marked;
 mod mesh;
+mod named;
 mod overlay;
 mod painting;
 mod parent_tree;
@@ -466,7 +468,7 @@ pub(crate) fn run(
     // times each object is referenced across the whole document. It is counted once here rather
     // than per placement; `redact` is an offline verb, so the one walk of every in-use object is
     // affordable where it would not be on the launch path.
-    let counts = reference_counts(document);
+    let counts = named::reference_counts(document);
 
     let pages = Pages::new(document);
     let mut applied: Vec<AppliedPage> = Vec::new();
@@ -530,12 +532,15 @@ pub(crate) fn run(
                 // image's destroyed samples belong to this page's copy alone.
                 let images = clear_images(document, edit.clears)?;
                 let length = page.content(document).len();
-                let parts = kept::parts(document, &page, (length, &edit.edits), &counts);
+                let parts = kept::parts(document, &page, (length, &edit.edits));
                 annotations = annotations.saturating_add(regions.len());
                 glyphs = glyphs.saturating_add(edit.removed);
                 inline_images = inline_images.saturating_add(edit.inline_images);
                 cut_paths = cut_paths.saturating_add(edit.paths);
-                let pictures = images.iter().filter(|image| image.role == Role::Picture);
+                let pictures = images.iter().filter(|image| {
+                    // A mask of fewer samples may lose one where the picture loses none.
+                    image.role == Role::Picture && image.is_touched
+                });
                 let pictures: HashSet<ObjectId> = pictures.map(|image| image.id).collect();
                 cleared_images = cleared_images.saturating_add(pictures.len());
                 // Table 195's `/RO`, strictly after the removal: `edit.content` is the page with
@@ -718,8 +723,9 @@ pub(crate) fn run(
         protect,
     )?;
     report_unsigning(document, root, &unsigning, plan.source, report);
-    // What was marked and stays is said before every other note: a partial output, the objects that
-    // hold it, and the places its words are repeated in (ADR 10538).
+    // What was marked and stays is said before every other note, the heaviest first: a partial
+    // output, the objects that hold it, the places its words are repeated in, and what has its shape
+    // alone (ADR 10538).
     let mut stays: Vec<Warning> = Vec::new();
     if !refused_pages.is_empty() {
         stays.push(Warning {
@@ -735,12 +741,13 @@ pub(crate) fn run(
             ),
         });
     }
-    let kept = std::mem::take(&mut written.stays);
-    stays.extend(kept.into_iter().map(|(page, detail)| Warning {
+    let kept::Said { objects, shapes } = std::mem::take(&mut written.stays);
+    let warning = |(page, detail)| Warning {
         source: plan.source,
         page,
         detail,
-    }));
+    };
+    stays.extend(objects.into_iter().map(warning));
     if written.dangling {
         report.warnings.push(Warning {
             source: plan.source,
@@ -789,6 +796,7 @@ pub(crate) fn run(
         plan.source,
         (written.survivors, written.payloads),
     ));
+    stays.extend(shapes.into_iter().map(warning));
     report.warnings.splice(said_before..said_before, stays);
     if pictures_a_page_in_xmp(document, root) {
         // 2324-D06: the search elsewhere reads words, and a thumbnail is a picture, so a page
@@ -1257,7 +1265,7 @@ struct ClearedImage {
     /// The cleared samples, re-encoded `FlateDecode` — or `JPXDecode` where a component is
     /// deeper than Table 87's sixteen bits or signed ([`OwnRaster::written_as_jpx`]).
     encoded: Vec<u8>,
-    /// Whether a region held the centre of any sample, so that the source's object holds something
+    /// Whether a region covered any sample, so that the source's object holds something
     /// that was marked.
     is_touched: bool,
     /// Whether a component's cleared samples were set to 1 rather than the domain's zero, whose
@@ -1428,11 +1436,7 @@ fn clear_images(
         })?;
         let private = placements.iter().any(|clear| clear.private);
         let role = placements.first().map_or(Role::Picture, |clear| clear.role);
-        let is_touched = placements.iter().any(|clear| {
-            let mut any = false;
-            cleared_cells(clear.layout, (clear.ctm, &clear.regions), |_, _| any = true);
-            any
-        });
+        let is_touched = placements.iter().any(takes_any);
         let raised = placements.first().is_some_and(|clear| {
             let (floor, opacity_floor) = clear.source.cleared_floor();
             floor.is_some() || opacity_floor.is_some()
@@ -1725,7 +1729,7 @@ struct ImageClear {
     /// The placement: the unit square \[0,1]² of image space maps through this into the display
     /// list's coordinates, where the region boxes are.
     ctm: Transform,
-    /// The display-space region boxes a sample centre is tested against.
+    /// The display-space region boxes a sample's area is tested against.
     regions: Arc<[[f32; 4]]>,
     /// The sample grid and packing, read once at planning time so the clearing needs no
     /// resources: width, height, colour components, and bits per component (§8.9.5).
@@ -3321,6 +3325,11 @@ impl<'a> Walk<'a> {
                     operands.push((Operand::Other, start));
                 }
                 Token::ArrayClose | Token::DictClose => {}
+                // §7.3.2's booleans and §7.3.9's null are operands and no operators, as the
+                // interpreter reads them (ADR 2759): the operands before one are not used up.
+                Token::Keyword(b"true" | b"false" | b"null") => {
+                    operands.push((Operand::Other, start));
+                }
                 Token::Keyword(keyword) => {
                     if keyword == b"BI" {
                         self.painted = self.painted.saturating_add(1);
@@ -3355,7 +3364,8 @@ impl<'a> Walk<'a> {
                             }
                         }
                         if matches!(keyword, b"BDC" | b"BMC") {
-                            self.open_sequence(content, own_operands(keyword, &operands), start);
+                            let own = own_operands(keyword, &operands).len();
+                            self.open_sequence(content, (&operands, own), start);
                         } else if keyword == b"EMC" {
                             self.close_sequence()?;
                         }
@@ -3498,9 +3508,7 @@ fn entry_work(content: &[u8]) -> u64 {
 /// How many tests of a sample against a region [`cleared_cells`] makes: each region's own block of
 /// samples, so that the work grows with what is marked and not with how far apart the marks lie.
 fn clearing_work(layout: ImageLayout, (ctm, regions): (Transform, &[[f32; 4]])) -> u64 {
-    let Some(inverse) = ctm.invert() else {
-        return 0;
-    };
+    let inverse = ctm.invert();
     let extent = |(from, to): (usize, usize)| to.saturating_sub(from);
     regions.iter().fold(0u64, |tests, region| {
         let (columns, rows) = candidate_block(inverse, layout, *region);
@@ -3722,72 +3730,6 @@ fn apply_edits(content: &[u8], mut edits: Vec<(usize, usize, Vec<u8>)>) -> Vec<u
     }
     out.extend_from_slice(&content[cursor..]);
     out
-}
-
-/// How many times each object number is referenced across the whole document.
-///
-/// The single-referrer guard on clearing a shared image ([`Walk::owns`]) reads this:
-/// an image referenced exactly once, from a resource path the redacted page does not share, is
-/// the redacted page's alone, so overwriting its samples cannot destroy another placement's
-/// picture. Counted over the trailer and every in-use object; [`Document::get`] keys its cache by
-/// object number, so generation zero reaches every object.
-fn reference_counts(document: &Document) -> HashMap<u32, usize> {
-    let mut counts: HashMap<u32, usize> = HashMap::new();
-    for (_key, value) in document.trailer().iter() {
-        tally_references(value, &mut counts, 0);
-    }
-    for number in document.xref().object_numbers() {
-        let object = document.get(document.defined_id(number));
-        tally_references(&object, &mut counts, 0);
-    }
-    counts
-}
-
-/// Adds every indirect reference in `object` to `counts`, following arrays, dictionaries and a
-/// stream's dictionary; bounded by [`MAX_DEPTH`] against a pathological nesting.
-fn tally_references(object: &Object, counts: &mut HashMap<u32, usize>, depth: usize) {
-    if depth >= MAX_DEPTH {
-        return;
-    }
-    let next = depth.saturating_add(1);
-    match object {
-        Object::Reference(id) => {
-            let count = counts.entry(id.number).or_insert(0);
-            *count = count.saturating_add(1);
-        }
-        Object::Array(items) => {
-            for item in items.iter() {
-                tally_references(item, counts, next);
-            }
-        }
-        Object::Dictionary(dict) => {
-            for (key, value) in dict.iter() {
-                if !names_a_content_stream(key) {
-                    tally_references(value, counts, next);
-                }
-            }
-        }
-        Object::Stream(stream) => {
-            for (key, value) in stream.dict.iter() {
-                if !names_a_content_stream(key) {
-                    tally_references(value, counts, next);
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-/// Whether `key` is a marked-content reference's `/Stm`, which names the content stream a
-/// structure element's sequence is in (ISO 32000-2 §14.7.5.2, Table 357) and draws nothing.
-///
-/// [`reference_counts`] counts placements a removal could destroy by overwriting an object, and a
-/// tagged form is named by one `/Stm` per sequence besides the `Do` that draws it: counted, every
-/// tagged form would read as shared, be copied for its page, and leave the producer's stream,
-/// marks the region covered included, carried into the output by the structure tree's
-/// references (ADR 3849).
-fn names_a_content_stream(key: &Name) -> bool {
-    key.as_bytes() == b"Stm"
 }
 
 /// A positive integer dimension entry (`/Width`, `/Height`), or a refusal naming it.
@@ -4166,12 +4108,8 @@ fn region_still_held(
     Ok(before.0 != samples || before.1 != opacity.map(|(channel, _)| channel))
 }
 
-/// Clears every sample whose centre lies in a region box under one placement: to the domain's
-/// zero, or to `fill`'s integer per component where a matte decides the cleared value.
-///
-/// Each region is inverse-mapped into image space to bound the work, then each sample centre in
-/// that block is mapped forward and tested exactly — so a rotated placement clears only the
-/// samples truly inside the region, and the destruction is the region's and no more.
+/// Clears every sample a region covers any part of under one placement ([`cleared_cells`]): to the
+/// domain's zero, or to `fill`'s integer per component where a matte decides the cleared value.
 fn clear_region(
     samples: &mut [u8],
     stride: usize,
@@ -4187,27 +4125,37 @@ fn clear_region(
     });
 }
 
-/// Hands each sample whose centre a region holds under one placement to `clear`, by its row and its
-/// column: region by region, so that a sample two of them hold is handed over twice.
+/// How much of a sample a region may reach, in points, and not cover it, where it misses the sample's
+/// middle: the rounding of a place on a page, a third of a micrometre.
+///
+/// A region drawn along the edge of a sample would otherwise take its neighbour as well. A page of
+/// 14400 points a side (Annex C) has its places in steps of a thousandth of a point.
+const SAMPLE_ROUNDING: f64 = 1.0 / 1024.0;
+
+/// Whether a region covers any sample of the image under this placement.
+fn takes_any(clear: &ImageClear) -> bool {
+    let mut any = false;
+    cleared_cells(clear.layout, (clear.ctm, &clear.regions), |_, _| any = true);
+    any
+}
+
+/// Hands each sample a region covers any part of under one placement to `clear`, by its row and its
+/// column: region by region, so that a sample two of them cover is handed over twice.
+///
+/// A sample is one value for the whole of its area, so what a region covers of that area is said by
+/// all of it, wherever the sample's middle lies (ADR 10634).
 fn cleared_cells(
     layout: ImageLayout,
     (ctm, regions): (Transform, &[[f32; 4]]),
     mut clear: impl FnMut(usize, usize),
 ) {
-    let Some(inverse) = ctm.invert() else {
-        return;
-    };
-    let width = as_f32(layout.width);
-    let height = as_f32(layout.height);
+    let axes = SampleAxes::new(layout, ctm);
     for region in regions {
-        let (cols, rows) = candidate_block(inverse, layout, *region);
+        let spans = axes.under(*region);
+        let (cols, rows) = candidate_block(ctm.invert(), layout, *region);
         for row in rows.0..rows.1 {
             for col in cols.0..cols.1 {
-                // §8.9.4: the image is a unit square with the first sample at the upper-left, so
-                // the first row is the top and v runs down as `row` increases.
-                let u = (as_f32(col) + 0.5) / width;
-                let v = 1.0 - (as_f32(row) + 0.5) / height;
-                if contains(*region, ctm.apply(Point::new(u, v))) {
+                if axes.is_covered(&spans, (row, col)) {
                     clear(row, col);
                 }
             }
@@ -4215,13 +4163,96 @@ fn cleared_cells(
     }
 }
 
+/// The directions in which a sample and a region may lie clear of each other: two convex shapes do
+/// where they are apart along one of the normals of their sides.
+struct SampleAxes(Vec<Axis>);
+
+/// One direction, with where the samples of a grid lie along it.
+struct Axis {
+    /// The direction in the display list's space, of length one.
+    normal: [f64; 2],
+    /// Where the middle of the first sample of the first row lies.
+    first: f64,
+    /// How much further each column and each row lies.
+    steps: [f64; 2],
+    /// Half the length of every sample.
+    reach: f64,
+}
+
+impl SampleAxes {
+    fn new(layout: ImageLayout, ctm: Transform) -> Self {
+        let count = |samples: usize| f64::from(u32::try_from(samples).unwrap_or(u32::MAX)).max(1.0);
+        // §8.9.4: the image is a unit square with the first sample at the upper left, so a row
+        // further on lies further down it.
+        let across = [ctm.a, ctm.b].map(|side| f64::from(side) / count(layout.width));
+        let down = [ctm.c, ctm.d].map(|side| -f64::from(side) / count(layout.height));
+        let corner = [(ctm.c, ctm.e), (ctm.d, ctm.f)]
+            .map(|(side, origin)| f64::from(side) + f64::from(origin));
+        let along =
+            |normal: [f64; 2], side: [f64; 2]| normal[0].mul_add(side[0], normal[1] * side[1]);
+        let axis = |normal: [f64; 2]| {
+            let steps = [along(normal, across), along(normal, down)];
+            Axis {
+                normal,
+                first: along(normal, corner) + f64::midpoint(steps[0], steps[1]),
+                steps,
+                reach: f64::midpoint(steps[0].abs(), steps[1].abs()),
+            }
+        };
+        let mut directions = vec![axis([1.0, 0.0]), axis([0.0, 1.0])];
+        // The sides of an upright sample have the region's own normals.
+        let is_upright = (ctm.b == 0.0 && ctm.c == 0.0) || (ctm.a == 0.0 && ctm.d == 0.0);
+        for side in [across, down].into_iter().filter(|_| !is_upright) {
+            let length = side[0].hypot(side[1]);
+            if length > 0.0 {
+                directions.push(axis([-side[1] / length, side[0] / length]));
+            }
+        }
+        Self(directions)
+    }
+
+    /// The part of each direction that `region` takes.
+    fn under(&self, region: [f32; 4]) -> Vec<(f64, f64)> {
+        let [x0, y0, x1, y1] = region.map(f64::from);
+        self.0
+            .iter()
+            .map(|axis| {
+                let ends = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+                    .map(|(x, y)| axis.normal[0].mul_add(x, axis.normal[1] * y));
+                ends.iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(low, high), end| {
+                        (low.min(*end), high.max(*end))
+                    })
+            })
+            .collect()
+    }
+
+    /// Whether the sample at `row` and `col` has some of its area under the region of `spans`: more
+    /// than [`SAMPLE_ROUNDING`] along every direction, or its middle, which is all there is to ask of
+    /// a sample smaller than that.
+    fn is_covered(&self, spans: &[(f64, f64)], (row, col): (usize, usize)) -> bool {
+        let at = |index: usize| f64::from(u32::try_from(index).unwrap_or(u32::MAX));
+        self.0.iter().zip(spans).all(|(axis, (low, high))| {
+            let middle = axis.steps[0].mul_add(at(col), axis.steps[1].mul_add(at(row), axis.first));
+            let shared = (middle + axis.reach).min(*high) - (middle - axis.reach).max(*low);
+            shared > SAMPLE_ROUNDING || (*low <= middle && middle <= *high)
+        })
+    }
+}
+
 /// The block of sample columns and rows a region can reach, over-approximated from its inverse-
 /// mapped corners and padded by one sample; the exact per-sample test narrows it.
+///
+/// It is the whole grid where a picture is placed on a line or a point, whose transform has no
+/// inverse.
 fn candidate_block(
-    inverse: Transform,
+    inverse: Option<Transform>,
     layout: ImageLayout,
     region: [f32; 4],
 ) -> ((usize, usize), (usize, usize)) {
+    let Some(inverse) = inverse else {
+        return ((0, layout.width), (0, layout.height));
+    };
     let mut left = f32::INFINITY;
     let mut right = f32::NEG_INFINITY;
     let mut bottom = f32::INFINITY;
@@ -4267,7 +4298,7 @@ fn clamp_index(value: f32, max: usize) -> usize {
     value.clamp(0.0, as_f32(max)) as usize
 }
 
-/// A sample count as `f32` for the sample-centre arithmetic.
+/// A sample count as `f32` for the arithmetic of [`candidate_block`].
 #[expect(
     clippy::cast_precision_loss,
     reason = "a MAX_SAMPLES-bounded count's imprecision only shifts the candidate block, which \
@@ -4533,7 +4564,7 @@ struct Written {
     /// Each place outside the region that still holds text the removal took (`traces`).
     survivors: Vec<String>,
     /// What of the marked content stays in the file in the producer's own objects ([`kept::said`]).
-    stays: Vec<(Option<usize>, String)>,
+    stays: kept::Said,
     /// Each removed annotation's payload the output still carries (`traces::carried_payloads`),
     /// and the associated files of what the removal took (`traces::carried_files`).
     payloads: Vec<String>,
@@ -4671,7 +4702,7 @@ fn write_document(
             .map_err(|error| Refusal::Assembly(error.to_string()))?;
     }
     let (mut replaced, mut restated_slots, restated_tree, copy_keys, kept, unshown) =
-        cut_traces(&mut assembly, document, (root, &catalog), applied)?;
+        cut_traces(&mut assembly, document, (root, &catalog), (applied, counts))?;
     // A structure tree root the catalog states directly, restated, is written into the catalog,
     // which is then replaced rather than copied (ADR 3845).
     let replaced_root = match (replaced_root, &restated_tree) {
@@ -5328,7 +5359,8 @@ fn key_placement_copies(
 /// reserves a slot for each field and structure element that described what was removed, to be
 /// restated without it (`traces`, ADR 3725). Taken before the closure walk, which both cut.
 ///
-/// An element the removal emptied is written as the null object too, so that the parent tree's
+/// A stream that only the structure tree would still reach is written as the null object
+/// ([`named::gone`]). An element the removal emptied is written as the null object too, so that the parent tree's
 /// entries naming it name nothing (`traces::emptied`, ADR 4429).
 ///
 /// Answers every source object this replaced, the redacted pages' included, each slot with what
@@ -5337,7 +5369,7 @@ fn cut_traces(
     assembly: &mut Assembly<'_>,
     document: &Document,
     (root, catalog): (ObjectId, &Dictionary),
-    applied: &[AppliedPage],
+    (applied, counts): (&[AppliedPage], &HashMap<u32, usize>),
 ) -> Result<Cut, Refusal> {
     let assembly_error =
         |error: pdf_syntax::serialize::AssemblyError| Refusal::Assembly(error.to_string());
@@ -5347,9 +5379,10 @@ fn cut_traces(
         .collect();
     gone.sort_by_key(|id| (id.number, id.generation));
     gone.dedup();
-    let gone_set: HashSet<ObjectId> = gone.iter().copied().collect();
+    let (gone_from_file, unwritten) = named::gone(document, applied, counts);
     let mut replaced: HashSet<ObjectId> = applied.iter().map(|page| page.page_id).collect();
     written_null(assembly, &gone, &mut replaced)?;
+    written_null(assembly, &unwritten, &mut replaced)?;
     let items: Vec<traces::Item> = applied
         .iter()
         .flat_map(|page| {
@@ -5359,7 +5392,7 @@ fn cut_traces(
             })
         })
         .collect();
-    let (mut restated, descriptions) = traces::field_values(document, &gone_set);
+    let (mut restated, descriptions) = traces::field_values(document, &gone_from_file.annotations);
     let mut kept = traces::Kept {
         descriptions,
         files: traces::files_of_the_whole(
@@ -5390,7 +5423,7 @@ fn cut_traces(
         document,
         (root, catalog),
         (&items, &placements),
-        &gone_set,
+        &gone_from_file,
         (&keyed_copies, document.next_object_number_searched()),
     )?;
     kept.descriptions.extend(elements.kept.descriptions);

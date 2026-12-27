@@ -114,11 +114,7 @@ pub(super) fn adopt(
     counts: &HashMap<u32, usize>,
 ) -> HashMap<ObjectId, BTreeSet<usize>> {
     let mut candidates: HashSet<ObjectId> = applied.iter().flat_map(copied).collect();
-    candidates.extend(
-        applied
-            .iter()
-            .flat_map(|page| kept::asked(document, page, counts)),
-    );
+    candidates.extend(applied.iter().flat_map(|page| kept::asked(document, page)));
     let mut directs: Vec<DirectEntry> = Vec::new();
     let mut own_directs: Vec<HashSet<usize>> = Vec::with_capacity(applied.len());
     for page in applied.iter() {
@@ -145,12 +141,7 @@ pub(super) fn adopt(
         objects: drawn,
         directs: drawn_directs,
         uses,
-    } = drawn(
-        document,
-        applied,
-        (&candidates, &directs),
-        (&own_directs, counts),
-    );
+    } = drawn(document, applied, (&candidates, &directs), &own_directs);
     // An object some page already replaces in place is not given a second edit in that place.
     let mut taken: HashSet<ObjectId> = applied
         .iter()
@@ -424,7 +415,7 @@ fn drawn(
     document: &Document,
     applied: &[AppliedPage],
     (candidates, directs): (&HashSet<ObjectId>, &[DirectEntry]),
-    (own_directs, counts): (&[HashSet<usize>], &HashMap<u32, usize>),
+    own_directs: &[HashSet<usize>],
 ) -> Drawn {
     let mut search = Search {
         document,
@@ -450,7 +441,7 @@ fn drawn(
             let own = Own {
                 objects: copied(page).into_iter().collect(),
                 direct: direct.clone(),
-                unused: kept::stood_in_for(document, page, counts),
+                unused: kept::stood_in_for(document, page),
             };
             (page.page_id, (own, page))
         })
@@ -467,7 +458,7 @@ fn drawn(
         let own = redacted.map_or(&none, |(own, _)| own);
         search.page = Some(index.saturating_add(1));
         if redacted.is_none() {
-            let (streams, _) = kept::content_streams(document, &page.dict, counts);
+            let streams = kept::content_streams(document, &page.dict);
             for stream in streams.iter().filter_map(Object::as_reference) {
                 search.mark(document.place_of(stream).0, &none);
             }
@@ -487,7 +478,10 @@ fn drawn(
         }
         let taking = redacted.map(|(_, page)| *page);
         search.annotations(&page.dict, taking, (&page_resources, root));
-        if let Some(thumbnail) = page.dict.get("Thumb") {
+        // A redacted page is written without its thumbnail (ADR 3717).
+        if redacted.is_none()
+            && let Some(thumbnail) = page.dict.get("Thumb")
+        {
             search.reach(thumbnail, &none, 0, &mut HashSet::new());
         }
         if search.tokens > MAX_TOKENS {

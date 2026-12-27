@@ -1175,6 +1175,40 @@ fn field_type(document: &Document, field: ObjectId) -> Option<Vec<u8>> {
     None
 }
 
+/// What a content item of the structure tree may name that the output does not hold.
+pub(super) struct Gone {
+    /// The annotations the removal took.
+    pub(super) annotations: HashSet<ObjectId>,
+    /// The streams nothing kept but those annotations and the content of the redacted pages.
+    pub(super) streams: HashSet<ObjectId>,
+    /// Each redacted page with each stream its `/Contents` named, which are one new stream now.
+    pub(super) contents: HashSet<(ObjectId, ObjectId)>,
+}
+
+impl Gone {
+    /// The stream a marked-content reference `item` states its sequence is in, `None` for the
+    /// content of `page`, which Table 357 has it leave out.
+    fn stream(&self, page: Option<ObjectId>, item: &Dictionary) -> Option<ObjectId> {
+        let stream = item.get("Stm").and_then(Object::as_reference)?;
+        let is_content = page.is_some_and(|page| self.contents.contains(&(page, stream)));
+        (!is_content).then_some(stream)
+    }
+
+    /// Whether the content item `item`, of `page`, is an annotation that is gone, by an object
+    /// reference, or a sequence of such an annotation's appearance: by the stream, which nothing else
+    /// kept, or by its owner (Table 357's `/StmOwn`).
+    fn has_taken(&self, document: &Document, page: Option<ObjectId>, item: &Dictionary) -> bool {
+        let is_gone = |id: Option<ObjectId>| id.is_some_and(|id| self.annotations.contains(&id));
+        if item.get("MCID").is_none() {
+            return is_gone(named_place(document, item, "Obj"));
+        }
+        self.stream(page, item).is_some_and(|stream| {
+            let owner = item.get("StmOwn").and_then(Object::as_reference);
+            self.streams.contains(&stream) || is_gone(owner)
+        })
+    }
+}
+
 /// One content item the removal reached: the page and stream that hold it, and its identifier.
 #[derive(Clone, Copy)]
 pub(super) struct Item {
@@ -1339,7 +1373,7 @@ fn marks_of(
     dict: &Dictionary,
     (place, page): (&Place, Option<ObjectId>),
     (items, placements): (&[Item], &[(ObjectId, usize, ObjectId)]),
-    removed: &HashSet<ObjectId>,
+    gone: &Gone,
     children: &mut Vec<(Place, Dictionary, usize)>,
 ) -> Marks {
     // The form's own stream as written: a sequence reached in a placement copy is not in it.
@@ -1379,7 +1413,11 @@ fn marks_of(
             }
             Object::Dictionary(item) if item.get("MCID").is_some() => {
                 let at = named_place(document, &item, "Pg").or(page);
-                let stream = item.get("Stm").and_then(Object::as_reference);
+                if gone.has_taken(document, at, &item) {
+                    count(in_place(Some(true)));
+                    continue;
+                }
+                let stream = gone.stream(at, &item);
                 let mcid = document.integer_key(&item, "MCID");
                 count(in_place(
                     mcid.and_then(|mcid| reached(at, stream, mcid))
@@ -1432,12 +1470,8 @@ fn marks_of(
                 }
             }
             Object::Dictionary(item) if item.get("Obj").is_some() => {
-                let object = named_place(document, &item, "Obj");
-                count(in_place(
-                    object
-                        .is_some_and(|object| removed.contains(&object))
-                        .then_some(true),
-                ));
+                let taken = gone.has_taken(document, page, &item);
+                count(in_place(taken.then_some(true)));
             }
             Object::Dictionary(child) => {
                 children.extend(
@@ -1450,24 +1484,25 @@ fn marks_of(
         }
     }
     marks.copies = copies;
-    marks.gone_at = gone_items(document, dict, page, items, removed);
+    marks.gone_at = gone_items(document, dict, page, items, gone);
     marks.reached_in_place = reached_in_place;
     marks.reached_copies = reached_copies;
     marks
 }
 
 /// The positions in `dict`'s `/K` of the content items that name nothing the output holds: a
-/// sequence of the page's content the removal wrote again as an artifact (`super::marked`), and
-/// an object reference to an annotation it took (ADR 4429). `page` is the page `dict` states or
+/// sequence of the page's content the removal wrote again as an artifact (`super::marked`), an
+/// object reference to an annotation it took (ADR 4429), and a sequence of such an annotation's
+/// appearance (ADR 10635). `page` is the page `dict` states or
 /// inherits.
 fn gone_items(
     document: &Document,
     dict: &Dictionary,
     page: Option<ObjectId>,
     items: &[Item],
-    removed: &HashSet<ObjectId>,
+    gone: &Gone,
 ) -> Vec<usize> {
-    let gone = |page: Option<ObjectId>, stream: Option<ObjectId>, mcid: i64| {
+    let is_emptied = |page: Option<ObjectId>, stream: Option<ObjectId>, mcid: i64| {
         items.iter().any(|item| {
             Some(item.page) == page
                 && item.reached.stream == stream
@@ -1481,18 +1516,16 @@ fn gone_items(
         .enumerate()
         .filter(
             |(_, kid)| match crate::structure::resolved_kid(document, kid) {
-                Object::Integer(mcid) => gone(page, None, mcid),
+                Object::Integer(mcid) => is_emptied(page, None, mcid),
                 Object::Dictionary(item) if item.get("MCID").is_some() => {
                     let at = named_place(document, &item, "Pg").or(page);
-                    let stream = item.get("Stm").and_then(Object::as_reference);
-                    document
-                        .integer_key(&item, "MCID")
-                        .is_some_and(|mcid| gone(at, stream, mcid))
+                    let stream = gone.stream(at, &item);
+                    gone.has_taken(document, at, &item)
+                        || document
+                            .integer_key(&item, "MCID")
+                            .is_some_and(|mcid| is_emptied(at, stream, mcid))
                 }
-                Object::Dictionary(item) if item.get("Obj").is_some() => {
-                    named_place(document, &item, "Obj")
-                        .is_some_and(|object| removed.contains(&object))
-                }
+                Object::Dictionary(item) => gone.has_taken(document, page, &item),
                 _ => false,
             },
         )
@@ -1688,7 +1721,7 @@ pub(super) fn elements(
     document: &Document,
     (catalog_id, catalog): (ObjectId, &Dictionary),
     (items, placements): (&[Item], &[(ObjectId, usize, ObjectId)]),
-    removed: &HashSet<ObjectId>,
+    gone: &Gone,
     (keyed, stand_in): (&HashSet<(ObjectId, usize)>, u32),
 ) -> Result<Elements, Refusal> {
     let Some(root) = catalog.get("StructTreeRoot") else {
@@ -1711,7 +1744,7 @@ pub(super) fn elements(
                 .ok_or(catalog_id),
         ),
         (items, placements),
-        removed,
+        gone,
     )?;
 
     let pruned = emptied(&found);
@@ -1982,7 +2015,7 @@ fn walk(
     document: &Document,
     (tree, root): (&Dictionary, Result<ObjectId, ObjectId>),
     (items, placements): (&[Item], &[(ObjectId, usize, ObjectId)]),
-    removed: &HashSet<ObjectId>,
+    gone: &Gone,
 ) -> Result<Walked, Refusal> {
     // Breadth first from the root, each element with its place, the page it inherits, its
     // parent's place, and the element whose `/K` holds it (the root's for the root's kids) with
@@ -2023,7 +2056,7 @@ fn walk(
             &dict,
             (&place, page),
             (items, placements),
-            removed,
+            gone,
             &mut children,
         );
         direct = direct.saturating_add(

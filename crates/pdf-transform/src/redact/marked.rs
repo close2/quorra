@@ -10,6 +10,12 @@
 //! an inline property list loses the three, and the sequence's `/MCID` is recorded so that the
 //! structure element it belongs to loses its own (`super::traces`).
 //!
+//! More operands may stand before the operator than it takes. §7.8.2 has an operator's operands
+//! "immediately precede that operator", so the first of them are nobody's, and a reader that takes
+//! them all the same reads the words. Everything on the line is therefore asked: each dictionary, at
+//! any depth, loses the three entries, and a string or an array that stands there by itself, which no
+//! sequence has a use for, is written as `0`.
+//!
 //! A property list named from `/Properties` is a resource other content may use; restating it
 //! for this one sequence is a construction this verb does not make, so a sequence the removal
 //! reached whose named list states any of the three refuses the page by name, as every other
@@ -29,7 +35,7 @@ use pdf_syntax::lexer::{Lexer, Token};
 use pdf_syntax::object::{Name, Object, ObjectId};
 
 use super::traces::file_names;
-use super::{Operand, Walk, collect_array, skip_dictionary};
+use super::{MAX_DEPTH, Operand, Walk, collect_array, skip_dictionary};
 
 /// The property-list entries that describe a sequence's content (§14.9.3, §14.9.4, §14.9.5).
 pub(super) const DESCRIBING: [&[u8]; 3] = [b"ActualText", b"Alt", b"E"];
@@ -46,16 +52,16 @@ pub(super) struct Tally {
 
 /// One open `BDC` or `BMC`: what it states and what the walk had removed when it opened.
 pub(super) struct Open {
-    /// The top-level entries of an inline property list that describe the content, as byte
-    /// ranges of the stream to delete.
-    describing: Vec<(usize, usize)>,
+    /// What stands before the operator and describes the content, as byte ranges of the stream with
+    /// what each is written as.
+    describing: Vec<(usize, usize, &'static [u8])>,
     /// The `/MCID` its property list states.
     mcid: Option<i64>,
     /// Whether a named property list states a describing entry.
     named_describes: bool,
     /// The files a sequence tagged `/AF` names in `/Properties`, where it is one (§14.13.5).
-    files: Option<String>,
-    /// The bytes of the operator that opened it, its operands with it, as a range of the stream.
+    files: Vec<String>,
+    /// The bytes of the operator that opened it, all that stands before it with it, as a range of the stream.
     operator: (usize, usize),
     before: Tally,
 }
@@ -79,39 +85,76 @@ pub(super) struct Reached {
     pub(super) copy: Option<usize>,
 }
 
-/// The top-level entries of the inline dictionary that starts at `start`: each key, its byte
-/// range, and its value where that is an integer or spells one.
-fn entries(content: &[u8], start: usize) -> Vec<(Vec<u8>, usize, usize, Option<i64>)> {
-    let mut lexer = Lexer::at(content, start);
-    if lexer.next_token() != Some(Token::DictOpen) {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
+/// What an inline property list states of its sequence.
+#[derive(Default)]
+struct Stated {
+    /// The byte ranges of the describing entries, at any depth, none inside another.
+    describing: Vec<(usize, usize)>,
+    /// The `/MCID` among its own entries.
+    mcid: Option<i64>,
+}
+
+/// Reads the inline dictionary whose opening bracket `lexer` is past, `depth` dictionaries and arrays
+/// deep in the property list.
+fn read_list(lexer: &mut Lexer<'_>, depth: usize, out: &mut Stated) {
     loop {
         lexer.skip_whitespace();
-        let key_start = lexer.position();
+        let start = lexer.position();
         let Some(Token::Name(key)) = lexer.next_token() else {
             break;
         };
-        lexer.skip_whitespace();
-        let integer = match lexer.next_token() {
-            Some(Token::Integer(value)) => Some(value),
-            // The integer a real spells, as the reader reads the entry (ADR 9716).
-            Some(Token::Real(value)) => Object::Real(value).as_integral(),
-            Some(Token::ArrayOpen) => {
-                collect_array(&mut lexer);
-                None
-            }
-            Some(Token::DictOpen) => {
-                skip_dictionary(&mut lexer);
-                None
-            }
-            Some(_) => None,
-            None => break,
+        let before = out.describing.len();
+        let Some(value) = lexer.next_token() else {
+            break;
         };
-        out.push((key, key_start, lexer.position(), integer));
+        let was_read = match value {
+            Token::Integer(value) if depth == 0 && key == b"MCID" => {
+                out.mcid = Some(value);
+                true
+            }
+            // The integer a real spells, as the reader reads the entry (ADR 9716).
+            Token::Real(value) if depth == 0 && key == b"MCID" => {
+                out.mcid = Object::Real(value).as_integral();
+                true
+            }
+            value => read_value(lexer, &value, depth, out),
+        };
+        if !was_read || DESCRIBING.contains(&key.as_slice()) {
+            out.describing.truncate(before);
+            out.describing.push((start, lexer.position()));
+        }
     }
-    out
+}
+
+/// Reads what is left of the value that `token` begins, and answers whether it was shallow enough
+/// to be looked into.
+fn read_value(lexer: &mut Lexer<'_>, token: &Token<'_>, depth: usize, out: &mut Stated) -> bool {
+    let next = depth.saturating_add(1);
+    match token {
+        Token::DictOpen if next >= MAX_DEPTH => {
+            skip_dictionary(lexer);
+            false
+        }
+        Token::ArrayOpen if next >= MAX_DEPTH => {
+            collect_array(lexer);
+            false
+        }
+        Token::DictOpen => {
+            read_list(lexer, next, out);
+            true
+        }
+        Token::ArrayOpen => {
+            let mut was_read = true;
+            while let Some(token) = lexer.next_token() {
+                if token == Token::ArrayClose {
+                    break;
+                }
+                was_read &= read_value(lexer, &token, next, out);
+            }
+            was_read
+        }
+        _ => true,
+    }
 }
 
 impl Walk<'_> {
@@ -136,56 +179,83 @@ impl Walk<'_> {
         self.painted_gone = self.painted_gone.saturating_add(usize::from(whole));
     }
 
-    /// `BDC` or `BMC` opens a sequence; `operands` are the operator's own ([`super::own_operands`]).
+    /// `BDC` or `BMC` opens a sequence. `operands` are all that stand before it, the last `own` of
+    /// them the operator's ([`super::own_operands`]).
     pub(super) fn open_sequence(
         &mut self,
         content: &[u8],
-        operands: &[(Operand, usize)],
+        (operands, own): (&[(Operand, usize)], usize),
         keyword_start: usize,
     ) {
         let mut open = Open {
             describing: Vec::new(),
             mcid: None,
             named_describes: false,
-            files: None,
+            files: Vec::new(),
             operator: (
                 operands.first().map_or(keyword_start, |(_, start)| *start),
                 keyword_start.saturating_add(3),
             ),
             before: self.tally(),
         };
-        match operands.get(1) {
-            Some((Operand::Other, start)) => {
-                for (key, from, to, integer) in entries(content, *start) {
-                    if key == b"MCID" {
-                        open.mcid = integer;
+        let takes = match content.get(keyword_start..) {
+            Some(rest) if rest.starts_with(b"BMC") => 1,
+            _ => 2,
+        };
+        // The tag is the first of the operands. Where there are more or fewer than there should be,
+        // any name may be read as the list's, so each is looked up.
+        let tag = (operands.len() == takes && own == takes).then_some(0);
+        let is_files = |(operand, _): &(Operand, usize)| matches!(operand, Operand::Name(name) if name == b"AF");
+        let names_files = operands.iter().any(is_files);
+        let ends = operands.iter().skip(1).map(|(_, start)| *start);
+        let ends = ends.chain(std::iter::once(keyword_start));
+        for (at, ((operand, start), end)) in operands.iter().zip(ends).enumerate() {
+            match operand {
+                Operand::Other => {
+                    let mut lexer = Lexer::at(content, *start);
+                    if lexer.next_token() != Some(Token::DictOpen) {
+                        continue;
                     }
-                    if DESCRIBING.contains(&key.as_slice()) {
-                        open.describing.push((from, to));
-                    }
+                    let mut stated = Stated::default();
+                    read_list(&mut lexer, 0, &mut stated);
+                    // The operator's own list is the last, and speaks before a left-over one.
+                    open.mcid = stated.mcid.or(open.mcid);
+                    let entries = stated.describing.into_iter();
+                    open.describing
+                        .extend(entries.map(|(from, to)| (from, to, &b""[..])));
                 }
+                Operand::Name(name) if tag != Some(at) => {
+                    self.open_named(&mut open, name, names_files);
+                }
+                Operand::Str(_) | Operand::Array(_) => {
+                    open.describing.push((*start, end, b"0 "));
+                }
+                Operand::Name(_) | Operand::Number(_) => {}
             }
-            Some((Operand::Name(name), _)) => {
-                let properties = self.document.get_key(&self.resources, "Properties");
-                if matches!(operands.first(), Some((Operand::Name(tag), _)) if tag == b"AF") {
-                    open.files = properties
-                        .as_dict()
-                        .and_then(|table| table.get_by_name(&Name::new(name.as_slice())))
-                        .map(|files| file_names(self.document, files));
-                }
-                let list = properties
-                    .as_dict()
-                    .map(|table| self.document.get_key(table, &String::from_utf8_lossy(name)));
-                if let Some(list) = list.as_ref().and_then(Object::as_dict) {
-                    open.mcid = self.document.integer_key(list, "MCID");
-                    open.named_describes = list.iter().any(|(key, value)| {
-                        DESCRIBING.contains(&key.as_bytes()) && *value != Object::Null
-                    });
-                }
-            }
-            _ => {}
         }
         self.sequences.push(open);
+    }
+
+    /// Reads into `open` the property list `name` stands for in `/Properties` (§14.6.2), and the
+    /// files it is where the sequence `names_files`.
+    fn open_named(&self, open: &mut Open, name: &[u8], names_files: bool) {
+        let properties = self.document.get_key(&self.resources, "Properties");
+        let stated = properties
+            .as_dict()
+            .and_then(|table| table.get_by_name(&Name::new(name)));
+        let Some(stated) = stated else {
+            return;
+        };
+        if names_files {
+            open.files.push(file_names(self.document, stated));
+        }
+        let list = self.document.resolve(stated);
+        if let Some(list) = list.as_dict() {
+            open.mcid = self.document.integer_key(list, "MCID").or(open.mcid);
+            open.named_describes |= list
+                .iter()
+                .any(|(key, value)| DESCRIBING.contains(&key.as_bytes()) && *value != Object::Null);
+        }
     }
 
     /// `EMC` closes the innermost sequence this stream opened; one closing nothing this stream
@@ -209,7 +279,7 @@ impl Walk<'_> {
                     .to_owned(),
             );
         }
-        if let Some(files) = open.files {
+        for files in open.files {
             let sequence = format!(
                 "a marked-content sequence tagged /AF, part or all of which the removal took, names \
                  {files}"
@@ -241,8 +311,8 @@ impl Walk<'_> {
             self.edits
                 .push((from, to, redaction_artifact(self.document).to_vec()));
         } else {
-            for (from, to) in open.describing {
-                self.edits.push((from, to, Vec::new()));
+            for (from, to, instead) in open.describing {
+                self.edits.push((from, to, instead.to_vec()));
             }
         }
         if let Some(mcid) = open.mcid {

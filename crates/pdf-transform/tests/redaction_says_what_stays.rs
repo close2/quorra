@@ -1001,8 +1001,25 @@ fn whatever_the_file_still_holds_is_said() {
             "50.125",
         ),
     ];
-    let mut silent = Vec::new();
-    for (case, content, more, trace) in rows {
+    // What becomes of each: the page refused, the mark gone, or the object that is named.
+    let expected = [
+        "gone",
+        "gone",
+        "the image object 8",
+        "the form object 9",
+        "the image object 6",
+        "refused",
+        "refused",
+        "the Type 3 font object 9",
+        "the Type 3 font object 9",
+        "clipping paths",
+        "clipping paths",
+        "gone",
+        "gone",
+    ];
+    assert_eq!(rows.len(), expected.len());
+    let mut wrong = Vec::new();
+    for ((case, content, more, trace), expected) in rows.iter().zip(expected) {
         let own = [picture(""), FONT.to_owned()];
         let empty = "<< /Spare true >>".to_owned();
         let more = more
@@ -1018,13 +1035,800 @@ fn whatever_the_file_still_holds_is_said() {
             &more,
         );
         let (report, out) = redact(&source);
-        // A page refused is written nowhere, and keeps nothing.
-        let Some(out) = out else {
-            continue;
+        let held = out.as_ref().map(|out| holds(out, trace));
+        let is_right = match (expected, held) {
+            // A page refused is written nowhere, and keeps nothing.
+            ("refused", None) => !report.refused.is_empty(),
+            ("gone", Some(false)) => lines(&report).is_empty(),
+            (object, Some(true)) => names(&report, object),
+            _ => false,
         };
-        if holds(&out, trace) && lines(&report).is_empty() {
-            silent.push((case, report.refused, report.warnings));
+        if !is_right {
+            wrong.push(format!("{case}: {held:?}, {:?}", lines(&report)));
         }
     }
-    assert!(silent.is_empty(), "{silent:#?}");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `source` with `entries` among its catalog's.
+fn catalogued(source: Vec<u8>, entries: &str) -> Vec<u8> {
+    let mut objects = objects_of(source);
+    objects[0] = objects[0].replace("/Type /Catalog", &format!("/Type /Catalog {entries}"));
+    assemble(&objects)
+}
+
+/// **What only the structure tree points at goes** (§14.7.5.2, Table 357): a marked-content
+/// reference's `/Stm` names the stream its sequence is in and keeps it for nobody, so neither the
+/// look of a stamp the region took nor the content of the page stays for it, and the reference to
+/// the stamp's sequence goes with the stamp.
+#[test]
+fn what_only_the_structure_tree_points_at_goes() {
+    let tree = "/StructTreeRoot 9 0 R /MarkInfo << /Marked true >>";
+    let root = "<< /Type /StructTreeRoot /K 10 0 R >>";
+    let element = |item: &str| {
+        format!("<< /Type /StructElem /S /Figure /P 9 0 R /Pg 3 0 R /K << /Type /MCR {item} >> >>")
+    };
+    let drawing = "/Span << /MCID 0 >> BDC 10 10 40.125 40 re f EMC";
+    let stamp = |at: &str| {
+        format!("<< /Type /Annot /Subtype /Stamp /F 4 /AP << /N 7 0 R >> /Rect [{at}] >>")
+    };
+    let (near, far) = (stamp("10 10 90 90"), stamp("110 110 190 190"));
+    let of_stamp = element("/Pg 3 0 R /Stm 7 0 R /StmOwn 6 0 R /MCID 0");
+    let tagged = |annotations: &str| {
+        let more = [&near, &form("", drawing), &far, root, &of_stamp];
+        let source = annotated(page("", "", REGION, &more), annotations);
+        catalogued(source, tree)
+    };
+    let alone = tagged("6 0 R");
+    goes("a stamp", &alone, "40.125");
+    assert!(!holds(&redacted(&alone).1, "/MCR"), "the reference stays");
+    // Shown by a second stamp the look stays, and the reference to the first one's sequence goes.
+    let shared = tagged("6 0 R 8 0 R");
+    stays("a stamp of two", &shared, "40.125", "the form object 7");
+    assert!(!holds(&redacted(&shared).1, "/MCR"), "the reference stays");
+
+    let content = "/P << /MCID 0 >> BDC 20 20 40.125 9 re f 100 100 30 9 re f EMC";
+    let empty = "<< /Spare true >>";
+    let of_page = element("/Pg 3 0 R /Stm 4 0 R /MCID 0");
+    let source = page(content, "", REGION, &[empty, empty, empty, root, &of_page]);
+    let source = catalogued(source, tree);
+    goes("the page's content", &source, "40.125");
+    // What is left of the sequence is still the element's.
+    assert!(holds(&redacted(&source).1, "/MCR"), "the reference went");
+}
+
+/// **Whichever key keeps a stream the region cut, the report names the stream** (§12.5.6.23): each
+/// row is a place the standard gives a reference in, and each is asked of an appearance taken with
+/// its annotation, of the page's content, of a picture and of a form.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table: one row for each key, all asked the same question"
+)]
+fn whichever_key_keeps_a_stream_it_is_named() {
+    let grey = "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+                /ColorSpace /DeviceGray";
+    let nested = |entries: &str| stream(entries, "");
+    let of_catalog = |holder: String| (String::from("/Held 11 0 R"), holder);
+    // What the catalog states, object 11, and whether the stream stays for it; `@` is the stream.
+    let rows: Vec<(&str, (String, String), bool)> = vec![
+        // §14.7.5: what a structure element names. `/Stm` keeps nothing.
+        (
+            "a marked-content reference's /Stm",
+            of_catalog("<< /Type /MCR /Stm @ /MCID 0 >>".to_owned()),
+            false,
+        ),
+        (
+            "an object reference's /Obj",
+            of_catalog("<< /Type /OBJR /Obj @ >>".to_owned()),
+            true,
+        ),
+        // §12.5.5 and Table 192: the looks of an annotation, by state, and a button's icons.
+        (
+            "/AP /N",
+            of_catalog("<< /AP << /N @ >> >>".to_owned()),
+            true,
+        ),
+        (
+            "/AP /R",
+            of_catalog("<< /AP << /R @ >> >>".to_owned()),
+            true,
+        ),
+        (
+            "/AP /D of a state",
+            of_catalog("<< /AP << /D << /On @ >> >> >>".to_owned()),
+            true,
+        ),
+        (
+            "/MK /I",
+            of_catalog("<< /MK << /I @ >> >>".to_owned()),
+            true,
+        ),
+        (
+            "/MK /RI",
+            of_catalog("<< /MK << /RI @ >> >>".to_owned()),
+            true,
+        ),
+        (
+            "/MK /IX",
+            of_catalog("<< /MK << /IX @ >> >>".to_owned()),
+            true,
+        ),
+        ("/RO", of_catalog("<< /RO @ >>".to_owned()), true),
+        // §7.7.4 and §12.7.7: what the name dictionary maps.
+        (
+            "the /AP name tree",
+            (
+                "/Names << /AP << /Names [(a) @] >> >>".to_owned(),
+                String::new(),
+            ),
+            true,
+        ),
+        (
+            "a template page",
+            (
+                "/Names << /Templates << /Names [(a) 11 0 R] >> >>".to_owned(),
+                "<< /Type /Template /MediaBox [0 0 9 9] /Contents @ >>".to_owned(),
+            ),
+            true,
+        ),
+        // §7.8.3: the resources of a form, a pattern, and a Type 3 font.
+        (
+            "a form's /XObject",
+            of_catalog(form("/Resources << /XObject << /X @ >> >>", "")),
+            true,
+        ),
+        (
+            "a pattern's /XObject",
+            of_catalog(nested(
+                "/PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 9 9] /XStep 9 /YStep 9 \
+                 /Resources << /XObject << /X @ >> >>",
+            )),
+            true,
+        ),
+        (
+            "a Type 3 font's /XObject",
+            of_catalog(
+                "<< /Type /Font /Subtype /Type3 /Resources << /XObject << /X @ >> >> >>".to_owned(),
+            ),
+            true,
+        ),
+        (
+            "a glyph's description",
+            of_catalog("<< /Type /Font /Subtype /Type3 /CharProcs << /a @ >> >>".to_owned()),
+            true,
+        ),
+        // Table 57's soft mask and transfer function, Table 87's keys of an image.
+        (
+            "a soft mask's /G",
+            of_catalog("<< /SMask << /S /Luminosity /G @ >> >>".to_owned()),
+            true,
+        ),
+        (
+            "an image's /SMask",
+            of_catalog(nested(&format!("{grey} /SMask @"))),
+            true,
+        ),
+        (
+            "an image's /Mask",
+            of_catalog(nested(&format!("{grey} /Mask @"))),
+            true,
+        ),
+        (
+            "an image's /Alternates",
+            of_catalog(nested(&format!("{grey} /Alternates [<< /Image @ >>]"))),
+            true,
+        ),
+        // §12.3.4, §14.5, §14.13, §14.3.2 and Table 299's poster.
+        ("a /Thumb", of_catalog("<< /Thumb @ >>".to_owned()), true),
+        (
+            "private data",
+            of_catalog("<< /PieceInfo << /Any << /Private << /P @ >> >> >> >>".to_owned()),
+            true,
+        ),
+        (
+            "an associated file",
+            of_catalog("<< /AF [<< /Type /Filespec /F (a) /EF << /F @ >> >>] >>".to_owned()),
+            true,
+        ),
+        (
+            "a poster",
+            of_catalog("<< /Movie << /Poster @ >> >>".to_owned()),
+            true,
+        ),
+    ];
+    let drawing = "20 20 40.125 9 re f";
+    let look = form("", drawing);
+    let subjects: [(&str, &str, usize, &str); 4] = [
+        ("", "40.125", 6, "the form object 6"),
+        (drawing, "40.125", 4, "the page content object 4"),
+        (NEAR, "LLLL", 7, "the image object 7"),
+        ("/X Do", "40.125", 8, "the form object 8"),
+    ];
+    for (case, (catalog, holder), is_kept) in &rows {
+        for (content, trace, number, object) in subjects {
+            let of = |text: &str| text.replace('@', &format!("{number} 0 R"));
+            let holder = if holder.is_empty() {
+                "<< >>"
+            } else {
+                holder.as_str()
+            };
+            let holder = of(holder);
+            // Each of the others is written without the marks, so that one stream alone has them.
+            let spare = "<< /Spare true >>".to_owned();
+            let only = |at: usize, text: String| if at == number { text } else { spare.clone() };
+            let stamp = "<< /Type /Annot /Subtype /Stamp /F 4 /AP << /N 6 0 R >> \
+                         /Rect [10 10 90 90] >>";
+            let source = page(
+                content,
+                "/XObject << /Im 7 0 R /X 8 0 R >>",
+                REGION,
+                &[
+                    &only(6, look.clone()),
+                    &only(7, picture("")),
+                    &only(8, look.clone()),
+                    &only(6, stamp.to_owned()),
+                    &spare,
+                    &holder,
+                ],
+            );
+            let source = catalogued(source, &of(catalog));
+            let source = if number == 6 {
+                annotated(source, "9 0 R")
+            } else {
+                source
+            };
+            let case = format!("{case} names {object}");
+            // A picture or a form that nothing draws besides is written without the marks in its own
+            // place, for whatever names it; the others have no place of their own to be written in.
+            if *is_kept && number < 7 {
+                stays(&case, &source, trace, object);
+            } else if holds(&redacted(&source).1, trace) {
+                assert!(*is_kept, "{case}");
+                stays(&case, &source, trace, object);
+            } else {
+                goes(&case, &source, trace);
+            }
+        }
+    }
+}
+
+/// **A look taken with its annotation is named with all it draws through** (§12.5.5): a Type 3 font,
+/// a tiling pattern, a shading and its function that something else uses, and a button's icon.
+#[test]
+fn what_a_look_taken_whole_draws_through_is_named() {
+    let glyph = stream("", "100 0 d0 10 10 40.125 40 re f");
+    let font = GLYPHS.replace("7 0 R /b 8 0 R", "9 0 R");
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 \
+         /YStep 100 /Resources << >>",
+        "10 10 40.125 40 re f",
+    );
+    let pattern = "<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceGray \
+                   /Coords [10 10 40.125 40] /Function 9 0 R >> >>";
+    let function = "<< /FunctionType 2 /Domain [0 1] /N 1 /C0 [0.40125] /C1 [1] >>";
+    let icon = form("", "10 10 40.125 40 re f");
+    let unsaid = icon.replace("/Type /XObject /Subtype /Form ", "");
+    for (case, resources, marks, held, object) in [
+        (
+            "a font",
+            "/Font << /H 8 0 R >>",
+            "BT /H 60 Tf (a) Tj ET",
+            font.as_str(),
+            "the Type 3 font object 8",
+        ),
+        (
+            "a cell",
+            "/Pattern << /H 8 0 R >>",
+            "/Pattern cs /H scn 0 0 80 80 re f",
+            &cell,
+            "the tiling pattern object 8",
+        ),
+        (
+            "a shading",
+            "/Pattern << /H 8 0 R >>",
+            "/Pattern cs /H scn 0 0 80 80 re f",
+            pattern,
+            "the shading or pattern object 8",
+        ),
+        ("an icon", "", "", &icon, "the form object 8"),
+        ("an icon of no kind", "", "", &unsaid, "the form object 8"),
+    ] {
+        let more = if case == "a shading" {
+            function
+        } else {
+            &glyph
+        };
+        let look = form(&format!("/Resources << {resources} >>"), marks);
+        let stamp = "<< /Type /Annot /Subtype /Widget /FT /Btn /F 4 /AP << /N 7 0 R >> \
+                     /MK << /I 8 0 R >> /Rect [10 10 90 90] >>";
+        let stamp = if case.starts_with("an icon") {
+            stamp.to_owned()
+        } else {
+            stamp.replace("/MK << /I 8 0 R >> ", "")
+        };
+        let source = annotated(page("", "", REGION, &[&stamp, &look, held, more]), "6 0 R");
+        goes(&format!("{case} of its own"), &source, "0.125");
+        let source = catalogued(source, "/Held 8 0 R");
+        let report = stays(case, &source, "0.125", object);
+        if case == "a shading" {
+            assert!(names(&report, "the shading data object 9"), "{report:?}");
+        }
+    }
+}
+
+/// A glyph's description that a font of a look taken whole shares with another font is named, though
+/// the font of the look is written nowhere.
+#[test]
+fn a_description_two_fonts_share_is_named() {
+    let glyph = stream("", "100 0 d0 10 10 40.125 40 re f");
+    let look = form(
+        "/Resources << /Font << /H 8 0 R >> >>",
+        "BT /H 60 Tf (a) Tj ET",
+    );
+    let stamp = "<< /Type /Annot /Subtype /Stamp /F 4 /AP << /N 7 0 R >> /Rect [10 10 90 90] >>";
+    let font = GLYPHS.replace("7 0 R /b 8 0 R", "9 0 R");
+    let more = [stamp, &look, &font, &glyph, &font];
+    let source = annotated(page("", "", REGION, &more), "6 0 R");
+    goes("a font of its own", &source, "40.125");
+    let source = catalogued(source, "/Held 10 0 R");
+    let report = stays(
+        "shared",
+        &source,
+        "40.125",
+        "the glyph description object 9",
+    );
+    assert_eq!(lines(&report).len(), 1, "{:?}", lines(&report));
+}
+
+/// An annotation two redacted pages have is taken once, so a look it shares with a third stays for
+/// that one, though a structure element points at it.
+#[test]
+fn an_annotation_of_two_pages_is_counted_once() {
+    let first = Pages::first(3);
+    let stamp = |rect: &str| {
+        let look = first + 3;
+        format!("<< /Type /Annot /Subtype /Stamp /F 4 /AP << /N {look} 0 R >> /Rect [{rect}] >>")
+    };
+    let source = Pages {
+        pages: &[
+            (first, "", Some(REGION)),
+            (first, "", Some(REGION)),
+            (first, "", None),
+        ],
+        more: &[
+            &stream("", ""),
+            &stamp("10 10 90 90"),
+            &stamp("10 10 90 90"),
+            &form("", "/Span << /MCID 0 >> BDC 10 10 40.125 40 re f EMC"),
+            &format!("<< /Type /MCR /Stm {} 0 R /MCID 0 >>", first + 3),
+        ],
+    }
+    .write();
+    let mut objects = objects_of(source);
+    for (at, annotation) in [(2, first + 1), (4, first + 1), (6, first + 2)] {
+        objects[at] = objects[at].replace("/Annots [", &format!("/Annots [{annotation} 0 R "));
+        if !objects[at].contains("/Annots") {
+            let entry = format!("/Type /Page /Annots [{annotation} 0 R]");
+            objects[at] = objects[at].replace("/Type /Page", &entry);
+        }
+    }
+    let source = catalogued(assemble(&objects), &format!("/Held {} 0 R", first + 4));
+    let object = format!("the form object {}", first + 3);
+    stays("two pages", &source, "40.125", &object);
+}
+
+/// **A drawing made of rectangles is named** (§8.5.4): twelve bars, each a clip and one large fill or
+/// a picture of one sample, leave their places, from which a reader draws them again. One picture
+/// written in strips, and the few rectangles that bound other marks, say nothing.
+#[test]
+fn a_drawing_made_of_rectangles_is_named() {
+    let places = |bar: fn(usize, usize) -> String| {
+        let bars = (0..12).map(|at| bar(12 + 6 * at, 2 + at % 3));
+        bars.collect::<Vec<_>>().join(" ")
+    };
+    let clipped = places(|x, width| format!("q {x}.125 15 {width} 70 re W n 0 0 200 200 re f Q"));
+    let pictures = places(|x, width| format!("q {width} 0 0 70 {x}.125 15 cm /Bar Do Q"));
+    let inline = places(|x, width| {
+        format!("q {width} 0 0 70 {x}.125 15 cm BI /W 1 /H 1 /IM true ID \u{0} EI Q")
+    });
+    let shaded = places(|x, width| format!("q {x}.125 15 {width} 70 re W n /S sh Q"));
+    let bar = stream(
+        "/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        "K",
+    );
+    let resources = "/XObject << /Bar 6 0 R >> /Shading << /S << /ShadingType 2 \
+                     /ColorSpace /DeviceGray /Coords [0 0 0 200] \
+                     /Function << /FunctionType 2 /Domain [0 1] /N 1 >> >> >>";
+    let of = |content: &str| page(content, resources, REGION, &[&bar]);
+    for content in [&clipped, &pictures, &inline, &shaded] {
+        let report = stays(
+            content,
+            &of(content),
+            "24.125",
+            "the places of 12 rectangles",
+        );
+        assert_eq!(lines(&report).len(), 1, "{:?}", lines(&report));
+    }
+    let strips = (0..8).map(|at| format!("q 80 0 0 10 10.125 {} cm /Bar Do Q", 10 + 10 * at));
+    let strips = strips.collect::<Vec<_>>().join(" ");
+    let three = clipped.split(" Q").take(3).collect::<Vec<_>>().join(" Q") + " Q";
+    let lines_of_text = (0..9).map(|at| {
+        let y = 12 + 9 * at;
+        format!("q 10.125 {y} 80 9 re W n 20 {y} 9 5 re f Q")
+    });
+    let lines_of_text = lines_of_text.collect::<Vec<_>>().join(" ");
+    for content in [&strips, &three, &lines_of_text] {
+        let (report, _) = redacted(&of(content));
+        assert_eq!(lines(&report), Vec::<&str>::new(), "{content}");
+    }
+}
+
+/// How many pictures a report says were cleared.
+fn cleared(report: &Report) -> usize {
+    match &report.outputs[0].origin {
+        pdf_transform::Origin::Redacted { images, .. } => *images,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// **A sample goes where the region covers any of its area**, whether or not it covers its middle:
+/// §8.9.5.2 has a sample paint a cell of the unit square, and its value is what the covered part of
+/// the cell showed. A picture of one row 50 units high is asked about in its lower two fifths, and a
+/// picture the box of whose corners alone meets the region keeps every sample and is not counted.
+#[test]
+fn a_sample_covered_in_part_goes() {
+    let row = stream(
+        "/Type /XObject /Subtype /Image /Width 8 /Height 1 /BitsPerComponent 8 \
+         /ColorSpace /DeviceGray",
+        "LLLLRRRR",
+    );
+    let inline = "BI /W 8 /H 1 /BPC 8 /CS /G ID LLLLRRRR EI";
+    let of = |place: &str, draws: &str, region: &str| {
+        let content = format!("q {place} cm {draws} Q");
+        page(&content, "/XObject << /Im 6 0 R >>", region, &[&row])
+    };
+    let lower = "80 0 0 50 10 10";
+    for draws in ["/Im Do", inline] {
+        // An object the resources name is written whatever draws it.
+        let trace = if draws == inline {
+            "LLLLRRRR EI"
+        } else {
+            "LLLL"
+        };
+        goes("its lower part", &of(lower, draws, "5 5 95 30"), trace);
+        let (report, _) = redacted(&of(lower, draws, "5 5 95 30"));
+        assert_eq!(cleared(&report), 1, "{draws}");
+        // The region ends on the line between two samples, and takes the first four.
+        let (_, file) = redacted(&of(lower, draws, "10 5 50 30"));
+        if draws != inline {
+            assert!(holds(&file, "RRRR") && !holds(&file, "LLLL"), "{draws}");
+        }
+        // A square on its corner, the region in the box round it and clear of it.
+        let source = of("50 50 -50 50 100 50", draws, "50 50 60 60");
+        let (report, file) = redacted(&source);
+        assert!(holds(&file, "LLLLRRRR"), "{draws}");
+        assert_eq!(cleared(&report), 0, "{draws}");
+        assert_eq!(lines(&report), Vec::<&str>::new(), "{draws}");
+    }
+}
+
+/// **The words of a sequence go with it wherever they stand before `BDC`** (§14.9.4, §7.8.2): in the
+/// operator's own list, in one an operand too many follows, in a list inside it, and in a string
+/// that is nobody's operand. A list named from the resources refuses the page there too.
+#[test]
+fn the_words_of_a_sequence_go_wherever_they_stand() {
+    for before in [
+        "/Span << /ActualText (SECRET) >> BDC",
+        "/Span << /ActualText (SECRET) >> 5 BDC",
+        "/Span << /ActualText (SECRET) >> true BDC",
+        "/Span << /ActualText (SECRET) >> /P2 BDC",
+        "/Span << /ActualText (SECRET) >> << /MCID 0 >> BDC",
+        "/Span << /MCID 0 /X [<< /Alt (SECRET) >>] >> BDC",
+        "/Span (SECRET) << /MCID 0 >> BDC",
+        "[(SECRET)] /Span << /MCID 0 >> BDC",
+        "<< /ActualText (SECRET) >> /Span BMC",
+    ] {
+        let source = page(
+            &format!("{before} {NEAR} EMC 100 100 9 9 re f"),
+            "/XObject << /Im 6 0 R >>",
+            REGION,
+            &[&picture("")],
+        );
+        goes(before, &source, "SECRET");
+        // One the removal does not reach keeps its words.
+        let far = page(
+            &format!("{before} {FAR} EMC {NEAR}"),
+            "/XObject << /Im 6 0 R >>",
+            REGION,
+            &[&picture("")],
+        );
+        assert!(holds(&redacted(&far).1, "SECRET"), "{before}");
+    }
+    for before in ["/Span /P1 BDC", "/Span /P1 5 BDC", "/Span /P1 null BDC"] {
+        let source = page(
+            &format!("{before} {NEAR} EMC"),
+            "/XObject << /Im 6 0 R >> /Properties << /P1 << /ActualText (SECRET) >> >>",
+            REGION,
+            &[&picture("")],
+        );
+        let (report, file) = redact(&source);
+        assert!(file.is_none(), "{before}: {:?}", report.warnings);
+    }
+}
+
+/// **Two copies are the same only where all they hold is** (§8.9.7): what stands in the data of an
+/// inline picture opens no array and begins no comment, and a number in an array is compared unless
+/// the array is a `TJ`'s.
+#[test]
+fn copies_that_differ_behind_an_inline_picture_are_named() {
+    for before in [
+        "BI /W 1 /H 1 /BPC 8 /CS /G ID [ EI",
+        "BI /W 1 /H 1 /BPC 8 /CS /G ID % EI",
+        "[1 2] 0 d",
+    ] {
+        let held = form("", &format!("{before} 10 10 80.125 80 re f"))
+            .replace("[0 0 200 200]", "[0 0 100 100]");
+        let source = region_of(
+            page(
+                "/X Do q 1 0 0 1 100 0 cm /X Do Q",
+                "/XObject << /X 6 0 R >>",
+                "1 1 2 2",
+                &[&held],
+            ),
+            "5 95 50 95 5 5 50 5 150 95 195 95 150 5 195 5",
+        );
+        let (report, _) = redacted(&source);
+        assert!(names(&report, "the form object 6"), "{before}: {report:?}");
+        assert!(lines(&report)[0].contains("cut differently"), "{before}");
+    }
+}
+
+/// **A line names the pages that hold the marks, and no other** (§12.5.6.23): the alternate of a
+/// picture page 1 cut is page 2's, and a content stream page 2 rewrites for its own region still
+/// holds in it what page 1 marked.
+#[test]
+fn a_line_names_the_pages_that_hold_the_marks() {
+    let first = Pages::first(2);
+    let resources = format!("/XObject << /Im {} 0 R >>", first + 1);
+    let alternates = format!("/Alternates [<< /Image {} 0 R >>]", first + 2);
+    let source = Pages {
+        pages: &[(first, &resources, Some(REGION)), (first, &resources, None)],
+        more: &[
+            &stream("", NEAR),
+            &picture(&alternates),
+            &picture("/Name /Alternate"),
+        ],
+    }
+    .write();
+    let (picture_named, alternate) = (
+        format!("the image object {}", first + 1),
+        format!("image object {}", first + 2),
+    );
+    let report = stays("an alternate", &source, "LLLLRRRR", &picture_named);
+    let said = lines(&report);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(
+        names(&report, &alternate) && said[0].contains("page 2 uses them"),
+        "{said:?}"
+    );
+
+    let first = Pages::first(3);
+    let source = Pages {
+        pages: &[
+            (first, "", Some("5 5 95 25")),
+            (first, "", Some("5 100 95 120")),
+            (first, "", None),
+        ],
+        more: &[&stream("", "10 10 20.125 9 re f")],
+    }
+    .write();
+    let object = format!("the page content object {first}");
+    let report = stays("a stream of three", &source, "20.125", &object);
+    let said = lines(&report);
+    assert!(said[0].contains("marked on page 1 is"), "{said:?}");
+    assert!(said[0].contains("pages 2 to 3 use it"), "{said:?}");
+}
+
+/// **The words come before the shapes**: that marked text stands elsewhere is said before what is
+/// said of a clip and of a Type 3 glyph.
+#[test]
+fn repeated_words_are_said_before_shapes() {
+    let words = "BT /F1 12 Tf 20 20 Td (SECRET) Tj ET";
+    let clip = "q 10 10 m 50.125 60 l 60 10 l h W n 0 0 200 200 re f Q";
+    let source = page(
+        &format!("{clip} {words} {NEAR} {FAR}"),
+        "/XObject << /Im 6 0 R >> /Font << /F1 7 0 R >>",
+        REGION,
+        &[&picture(""), FONT],
+    );
+    let source = catalogued(source, "/Outlines 8 0 R");
+    let mut objects = objects_of(source);
+    objects.push("<< /Type /Outlines /First 9 0 R /Last 9 0 R /Count 1 >>".to_owned());
+    objects.push("<< /Title (Secret plans) /Parent 8 0 R /Dest [3 0 R /Fit] >>".to_owned());
+    let (report, _) = redacted(&assemble(&objects));
+    let at = |words: &str| {
+        let mut warnings = report.warnings.iter();
+        let found = warnings.position(|warning| warning.detail.contains(words));
+        found.unwrap_or_else(|| panic!("{words}: {:?}", report.warnings))
+    };
+    assert_eq!(at("the image object 6"), 0);
+    assert!(at("the image object 6") < at("also stands in"));
+    assert!(at("also stands in") < at("clipping paths"));
+}
+
+/// **A cap says what it leaves out, and what a joined line says is true of each page in it**: ten
+/// pictures of the same two pages, and pictures of page sets that all differ, used and not used.
+#[test]
+fn a_cap_says_what_it_leaves_out() {
+    let first = Pages::first(2);
+    let table = (0..10).map(|at| format!("/I{at} {} 0 R", first + 1 + at));
+    let resources = format!("/XObject << {} >>", table.collect::<Vec<_>>().join(" "));
+    let draws = (0..10).map(|at| NEAR.replace("/Im", &format!("/I{at}")));
+    let mut more = vec![stream("", &draws.collect::<Vec<_>>().join(" "))];
+    more.extend((0..10).map(|_| picture("")));
+    let more: Vec<&str> = more.iter().map(String::as_str).collect();
+    let source = Pages {
+        pages: &[(first, &resources, Some(REGION)), (first, &resources, None)],
+        more: &more,
+    }
+    .write();
+    let (report, _) = redacted(&source);
+    let pictures: Vec<&str> = lines(&report)
+        .into_iter()
+        .filter(|line| line.contains("image object"))
+        .collect();
+    assert_eq!(pictures.len(), 1, "{pictures:?}");
+    assert!(
+        pictures[0].contains("and 2 more objects of the same pages"),
+        "{pictures:?}"
+    );
+
+    // Each page marks a picture of its own, which the next page draws.
+    let count = 21;
+    let first = Pages::first(count);
+    let resources: Vec<String> = (0..count)
+        .map(|at| {
+            let own = first + 1 + at;
+            let before = first + 1 + (at + count - 1) % count;
+            format!("/XObject << /Im {own} 0 R /Other {before} 0 R >>")
+        })
+        .collect();
+    let pages: Vec<(usize, &str, Option<&str>)> = resources
+        .iter()
+        .map(|resources| (first, resources.as_str(), Some(REGION)))
+        .collect();
+    let mut more = vec![stream(
+        "",
+        &format!("{NEAR} q 80 0 0 80 110 110 cm /Other Do Q"),
+    )];
+    more.extend((0..count).map(|_| picture("")));
+    let last = the_last_of_six(&pages, &more, "", "the image object");
+    assert!(last.contains("one or more of pages"), "{last}");
+    assert!(last.contains("To take one out"), "{last}");
+
+    // Each page's content is held by the catalog alone.
+    let pages: Vec<(usize, &str, Option<&str>)> = (0..count)
+        .map(|at| (first + at, "", Some(REGION)))
+        .collect();
+    let more = vec![stream("", "10 10 40.125 9 re f"); count];
+    let held = (0..count).map(|at| format!("{} 0 R", first + at));
+    let held = format!("/Held [{}]", held.collect::<Vec<_>>().join(" "));
+    let last = the_last_of_six(&pages, &more, &held, "the page content object");
+    assert!(last.contains("could not take them out"), "{last}");
+}
+
+/// The last line that names an `object`, of a file whose lines on them reach the cap of six; the
+/// catalog states `entries` too.
+fn the_last_of_six(
+    pages: &[(usize, &str, Option<&str>)],
+    more: &[String],
+    entries: &str,
+    object: &str,
+) -> String {
+    let more: Vec<&str> = more.iter().map(String::as_str).collect();
+    let source = Pages { pages, more: &more }.write();
+    let (report, _) = redacted(&catalogued(source, entries));
+    let mut said = lines(&report);
+    said.retain(|line| line.contains(object));
+    assert_eq!(said.len(), 6, "{said:?}");
+    assert!(said[5].contains("more objects of these pages"), "{said:?}");
+    said[5].to_owned()
+}
+
+/// Page numbers past the sixth run of them are counted, up to the last: a picture eight pages mark,
+/// one here and one there.
+#[test]
+fn many_runs_of_pages_end_in_the_last() {
+    let count = 17;
+    let first = Pages::first(count);
+    let resources = format!("/XObject << /Im {} 0 R >>", first + 1);
+    let pages: Vec<(usize, &str, Option<&str>)> = (0..count)
+        .map(|at| (first, resources.as_str(), (at % 2 == 0).then_some(REGION)))
+        .collect();
+    let source = Pages {
+        pages: &pages,
+        more: &[&stream("", NEAR), &picture("")],
+    }
+    .write();
+    let object = format!("the image object {}", first + 1);
+    let report = stays("nine pages", &source, "LLLLRRRR", &object);
+    let said = lines(&report)
+        .into_iter()
+        .find(|line| line.contains(&object))
+        .expect("the picture's line");
+    assert!(
+        said.contains("pages 1, 3, 5, 7, 9, 11 and 3 more up to page 17"),
+        "{said}"
+    );
+    assert!(
+        said.contains("pages 2, 4, 6, 8, 10, 12 and 2 more up to page 16"),
+        "{said}"
+    );
+}
+
+/// A form a pattern holds as well is said to be held there, and one nothing of the kind holds is not.
+#[test]
+fn a_form_a_pattern_holds_says_so() {
+    let cell = stream(
+        "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 100 100] /XStep 100 \
+         /YStep 100 /Resources << /XObject << /X 6 0 R >> >>",
+        "0 0 9 9 re f",
+    );
+    for (other, is_held) in [
+        ("/Pattern cs /P scn 100 100 100 100 re f", true),
+        ("q 1 0 0 1 100 100 cm /X Do Q", false),
+    ] {
+        let source = page(
+            &format!("/X Do {other}"),
+            "/XObject << /X 6 0 R >> /Pattern << /P 7 0 R >>",
+            REGION,
+            &[&form("", "20 20 40.125 40 re f"), &cell],
+        );
+        let report = stays(other, &source, "40.125", "the form object 6");
+        let said = lines(&report)[0];
+        assert_eq!(said.contains("may hold it as well"), is_held, "{said}");
+    }
+}
+
+/// Two Type 3 fonts of which the same is true share one line, which counts the characters of both.
+#[test]
+fn two_fonts_share_one_line() {
+    let glyph = stream("", "100 0 d0 10 10 40.125 40 re f");
+    let source = page(
+        "BT /F1 40 Tf 20 20 Td (a) Tj /F2 40 Tf (b) Tj ET",
+        "/Font << /F1 6 0 R /F2 9 0 R >>",
+        REGION,
+        &[GLYPHS, &glyph, &glyph, GLYPHS],
+    );
+    let report = stays("two fonts", &source, "40.125", "the Type 3 font object 6");
+    let said = lines(&report);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(names(&report, "the Type 3 font object 9"), "{said:?}");
+    assert!(said[0].contains("the shapes of 2 characters"), "{said:?}");
+}
+
+/// **The function of a shading holds the colours under the region** (§8.7.4.5), and is named where
+/// something else keeps it.
+#[test]
+fn the_function_of_a_cut_shading_is_named() {
+    let samples = stream(
+        "/FunctionType 0 /Domain [0 1 0 1] /Range [0 1] /Size [8 8] /BitsPerSample 8",
+        &"LLLLRRRR".repeat(8),
+    );
+    let source = page(
+        "q 200 0 0 200 0 0 cm /S sh Q",
+        "/Shading << /S << /ShadingType 1 /ColorSpace /DeviceGray /Function 6 0 R >> >>",
+        "0 0 130 200",
+        &[&samples],
+    );
+    goes("a function of its own", &source, "LLLL");
+    let source = catalogued(source, "/Held 6 0 R");
+    stays(
+        "a function of two",
+        &source,
+        "LLLLRRRR",
+        "the shading data object 6",
+    );
 }

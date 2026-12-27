@@ -20,7 +20,7 @@ use super::placements::bits;
 use super::{
     Decoded, ImageClear, ImageLayout, OwnRaster, Role, Source, StatedMask, StatedMasks, Walk,
     clearing_work, decode_pairs, deep, held_once, matte_samples, narrow, positive_dim, row_stride,
-    widened_decode,
+    takes_any, widened_decode,
 };
 
 /// One image read to be cleared, and the placements it was cleared under.
@@ -36,6 +36,10 @@ pub(super) struct Read {
     placed: HashMap<[u32; 6], Range<usize>>,
 }
 
+/// What one placement of an image asks: the place of its clears among the walk's, and the clears
+/// themselves where they are not there yet.
+type Asked = (Range<usize>, Option<Vec<ImageClear>>);
+
 impl Walk<'_> {
     /// Clears an image `XObject` that meets the region at this placement, the `Do` at `at` drawing a
     /// copy where another placement loses other samples of it or none ([`super::placements`]).
@@ -45,8 +49,15 @@ impl Walk<'_> {
         (entry, object): (&Object, &Object),
         at: (usize, usize),
     ) -> Result<(), String> {
+        let Some((range, clears)) = self.clears_here(name, entry, object)? else {
+            // The box round the picture meets a region and no sample of it does.
+            if let Some(dict) = object.as_dict() {
+                self.image_missed(entry, dict);
+            }
+            return Ok(());
+        };
         self.images_cut = self.images_cut.saturating_add(1);
-        let (range, clears) = self.clears_here(name, entry, object)?;
+        self.picture_cut(self.unit_square());
         let Some(id) = entry.as_reference() else {
             return Ok(());
         };
@@ -95,7 +106,8 @@ impl Walk<'_> {
     }
 
     /// The clears of the image `entry` at this placement: their place among the walk's, and the
-    /// clears themselves where they are not there yet.
+    /// clears themselves where they are not there yet; `None` where no sample of the picture or of a
+    /// mask of it is covered.
     ///
     /// A placement drawn like an earlier one shares its clears, and an image is read once and its
     /// clears placed again at each other transform, so what is read and cut is what the page draws
@@ -105,12 +117,12 @@ impl Walk<'_> {
         name: &[u8],
         entry: &Object,
         object: &Object,
-    ) -> Result<(Range<usize>, Option<Vec<ImageClear>>), String> {
+    ) -> Result<Option<Asked>, String> {
         let from = self.clears.len();
         let Some(id) = entry.as_reference() else {
             // Refused there, by name.
             let clears = self.plan_image_clear(name, entry, object)?;
-            return Ok((from..from, Some(clears)));
+            return Ok(Some((from..from, Some(clears))));
         };
         let is_owned = self.owns(id, "XObject");
         let spaces = self.document.get_key(&self.resources, "ColorSpace");
@@ -121,7 +133,7 @@ impl Walk<'_> {
             .position(|read| (read.id, read.is_owned) == (id, is_owned) && read.spaces == spaces);
         let read = known.and_then(|at| self.images_read.get(at));
         if let Some(range) = read.and_then(|read| read.placed.get(&place)) {
-            return Ok((range.clone(), None));
+            return Ok(Some((range.clone(), None)));
         }
         // An image that holds a sample no codestream can state is asked about at each placement
         // ([`Self::no_unwritable_zero_kept`]).
@@ -148,6 +160,9 @@ impl Walk<'_> {
             clear.ctm = self.ctm;
             self.charge_samples(clearing_work(clear.layout, (clear.ctm, &clear.regions)))?;
         }
+        if !clears.iter().any(takes_any) {
+            return Ok(None);
+        }
         let range = from..from.saturating_add(clears.len());
         if let Some(read) = known.and_then(|at| self.images_read.get_mut(at)) {
             read.placed.insert(place, range.clone());
@@ -160,7 +175,7 @@ impl Walk<'_> {
                 placed: HashMap::from([(place, range.clone())]),
             });
         }
-        Ok((range, Some(clears)))
+        Ok(Some((range, Some(clears))))
     }
 
     /// Plans clearing an image `XObject` that meets the region (§12.5.6.23), or refuses by name.

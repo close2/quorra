@@ -9,8 +9,8 @@ use pdf_syntax::object::{Name, Object, Stream};
 use pdf_syntax::serialize::flate_encode;
 
 use super::{
-    ImageLayout, Walk, build_inline_image, clear_region, clearing_work, end_of_ei, overlaps,
-    row_stride,
+    ImageLayout, Walk, build_inline_image, cleared_cells, clearing_work, end_of_ei, overlaps,
+    row_stride, zero_sample,
 };
 
 impl Walk<'_> {
@@ -52,7 +52,11 @@ impl Walk<'_> {
                  page is refused rather than leave its samples under a redaction"
             )
         })?;
-        let replacement = self.spliced_inline_image(&stream)?;
+        let Some(replacement) = self.spliced_inline_image(&stream)? else {
+            // The box round the picture meets a region and no sample of it does.
+            return Ok(());
+        };
+        self.picture_cut(bbox);
         // `scan.resume` is past `EI` *and* the white space that delimits it (§7.2.3); the edit
         // ends at `EI` itself so that separator crosses the output byte for byte with the rest of
         // the surrounding stream. Trimming the white space back off `resume` finds it.
@@ -67,10 +71,10 @@ impl Walk<'_> {
 
     /// Builds the replacement `BI`\u{2026}`ID`\u{2026}`EI` run for an inline image whose region
     /// samples are destroyed (§12.5.6.23), or refuses the page by name where it cannot be cleared
-    /// without trace (trap 5, principle 1).
+    /// without trace (trap 5, principle 1); `None` where the region covers none of its samples.
     ///
     /// A codec-free image's samples come from [`pdf_syntax::Document::image_stream`] exactly as an image
-    /// `XObject`'s do, are zeroed by [`clear_region`] under this placement, re-encoded
+    /// `XObject`'s do, are zeroed ([`cleared_cells`]) under this placement, re-encoded
     /// `FlateDecode`, and written back under a dictionary carrying every §8.9.7 key the source
     /// stated (its `/Width`, `/Height`, `/BitsPerComponent`, colour space, `/Decode`,
     /// `/ImageMask`\u{2026}) with only the old encoding replaced. Zero is the sample domain's own
@@ -81,7 +85,7 @@ impl Walk<'_> {
     ///
     /// The samples read and tested are charged to the walk's bound as an image `XObject`'s are
     /// (ADR 10539): a run of one value takes a thousandth of its samples in the content stream.
-    fn spliced_inline_image(&mut self, stream: &Stream) -> Result<Vec<u8>, String> {
+    fn spliced_inline_image(&mut self, stream: &Stream) -> Result<Option<Vec<u8>>, String> {
         let image = self.document.image_stream(stream).ok_or_else(|| {
             "§8.9.7: an inline image meeting the region did not decode to samples; the page is \
              refused"
@@ -120,18 +124,19 @@ impl Walk<'_> {
         }
         self.charge_samples(u64::try_from(samples.len()).unwrap_or(u64::MAX))?;
         self.charge_samples(clearing_work(layout, (self.ctm, &self.regions)))?;
-        clear_region(
-            &mut samples,
-            stride,
-            layout,
-            (self.ctm, &self.regions),
-            None,
-        );
+        let mut is_touched = false;
+        cleared_cells(layout, (self.ctm, &self.regions), |row, col| {
+            zero_sample(&mut samples, stride, layout, row, col);
+            is_touched = true;
+        });
+        if !is_touched {
+            return Ok(None);
+        }
         let encoded = flate_encode(&samples, 6).ok_or_else(|| {
             "§8.9.7: an inline image's cleared samples could not be re-encoded; the page is refused"
                 .to_owned()
         })?;
-        build_inline_image(self.document, &dict, &self.resources, &encoded)
+        build_inline_image(self.document, &dict, &self.resources, &encoded).map(Some)
     }
 
     /// The samples an inline image's codec delivers as a filter, and their layout, or the
