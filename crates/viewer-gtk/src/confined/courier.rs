@@ -12,8 +12,13 @@
 //! the view are asked after every batch rather than when the window wants them because a batch is
 //! only ever sent when the window will want both, and two questions on this thread cost the window
 //! nothing while two round trips from GTK's thread would each be a wait.
+//!
+//! **A page that is being read does not hold the next batch** (ADR 10620): a batch is answered with what
+//! there is after [`Confined::read_on`]'s few milliseconds, and while the page is still being read this
+//! thread takes the window's next batch before it asks for more of the page. When the page is there the
+//! window is told so, with the questions of the last batch asked again.
 
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 
 use viewer_confined::{Canceller, Confined, ConfinedError, Framed, Reply};
 use viewer_core::{Command, Event, Query, Viewing};
@@ -36,7 +41,13 @@ pub(crate) struct Exchanged {
     /// What a print job was answered with this exchange, where one was asked or granted (ADR
     /// 5261).
     pub printing: Option<Printed>,
+    /// Whether a page of the screen is still being read, by the worker's word.
+    pub reading: bool,
 }
+
+/// How often at most the worker is asked for a page it is still reading: [`Confined::read_on`]'s own
+/// wait, kept on this side too, so that a worker which answers at once has neither thread run in a circle.
+const PACE: std::time::Duration = std::time::Duration::from_millis(12);
 
 /// What the window sends the courier: the reader's commands, and the find bar's needle and the
 /// pointer's last point the answers are to be asked about.
@@ -92,6 +103,21 @@ pub(crate) struct Batch {
     pub attachments: bool,
 }
 
+impl Batch {
+    /// Leaves of a batch that was answered the questions whose answers the page changes when it is
+    /// there: its commands are done, and what was asked for once was given once.
+    fn only_what_the_page_changes(&mut self) {
+        self.commands.clear();
+        self.panels.clear();
+        self.presentation = false;
+        self.printing = None;
+        self.miniatures.clear();
+        self.previews.clear();
+        self.free_texts.clear();
+        self.attachments = false;
+    }
+}
+
 /// What a batch asks about an annotation a person takes hold of (ADR 8397).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Hold {
@@ -111,6 +137,9 @@ pub(crate) enum Told {
     /// One batch, answered; boxed, because the answers it carries make it many times the size of
     /// the other two and every message on the channel would pay for it.
     Exchanged(Box<Exchanged>),
+    /// The page an earlier batch left being read, or some of what reading it said: the answers to that
+    /// batch's questions as they are now. It answers no batch.
+    Read(Box<Exchanged>),
     /// The worker is gone or unusable, and this is why. The courier ends after saying it, and
     /// the worker it held is dropped, which kills and reaps it.
     Failed(ConfinedError),
@@ -151,7 +180,7 @@ pub(crate) fn start(
             }
             let mut batch = opening;
             loop {
-                let answer = match exchange(&mut confined, &batch) {
+                let answer = match exchange(&mut confined, &mut batch) {
                     Ok(exchanged) => Told::Exchanged(Box::new(exchanged)),
                     Err(problem) => {
                         // Dropped before the window hears of it, so a window that starts another
@@ -164,18 +193,79 @@ pub(crate) fn start(
                 if !tell(answer) {
                     return;
                 }
-                batch = match asks.recv() {
-                    Ok(batch) => batch,
+                batch = match next(&mut confined, batch, &asks, &tell) {
+                    Ok(Some(batch)) => batch,
                     // The window let go of its end: the worker is dropped with the thread.
-                    Err(_) => return,
+                    Ok(None) => return,
+                    Err(problem) => {
+                        drop(confined);
+                        tell(Told::Failed(problem));
+                        return;
+                    }
                 };
             }
         })
 }
 
+/// The window's next batch, waited for, with the page `last` left being read told on `tell` when it is
+/// there: `None` where the window has let go of its end.
+fn next(
+    confined: &mut Confined,
+    mut last: Batch,
+    asks: &Receiver<Batch>,
+    tell: &impl Fn(Told) -> bool,
+) -> Result<Option<Batch>, ConfinedError> {
+    if confined.is_reading() {
+        last.only_what_the_page_changes();
+    }
+    while confined.is_reading() {
+        match asks.try_recv() {
+            Ok(batch) => return Ok(Some(batch)),
+            Err(TryRecvError::Disconnected) => return Ok(None),
+            Err(TryRecvError::Empty) => {}
+        }
+        let began = std::time::Instant::now();
+        let events = confined.read_on()?;
+        if !events.is_empty() || !confined.is_reading() {
+            let read = answers(confined, &last, events)?;
+            last.dirty = read.dirty;
+            if !tell(Told::Read(Box::new(read.exchanged))) {
+                return Ok(None);
+            }
+        }
+        if confined.is_reading() {
+            match asks.recv_timeout(PACE.saturating_sub(began.elapsed())) {
+                Ok(batch) => return Ok(Some(batch)),
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    }
+    Ok(asks.recv().ok())
+}
+
 /// Sends one batch and asks for the frame and the view it left.
-fn exchange(confined: &mut Confined, batch: &Batch) -> Result<Exchanged, ConfinedError> {
-    let events = confined.handle_all(&batch.commands)?;
+fn exchange(confined: &mut Confined, batch: &mut Batch) -> Result<Exchanged, ConfinedError> {
+    let mut events = confined.handle_all_beside(&batch.commands)?;
+    // An ordinary page is read within this, and arrives with the turn that asked for it.
+    events.extend(confined.read_on()?);
+    let answered = answers(confined, batch, events)?;
+    batch.dirty = answered.dirty;
+    Ok(answered.exchanged)
+}
+
+/// What [`answers`] makes: what the window is told, and whether an edit is unsaved after it.
+struct Answered {
+    exchanged: Exchanged,
+    dirty: bool,
+}
+
+/// Asks `batch`'s questions after what caused `events`.
+fn answers(
+    confined: &mut Confined,
+    batch: &Batch,
+    events: Vec<Event>,
+) -> Result<Answered, ConfinedError> {
     // `Reply::None` is the worker's answer with no document focused — before the open, or after a
     // failed one — and it is no frame rather than an error. Any other reply is refused inside
     // `Confined::query` as `ConfinedError::WrongAnswer`, so nothing else reaches these arms.
@@ -194,11 +284,15 @@ fn exchange(confined: &mut Confined, batch: &Batch) -> Result<Exchanged, Confine
     });
     let heard = Heard::ask(confined, batch, dirty)?;
     let printing = printing::ask(confined, batch.printing.as_ref(), &events)?;
-    Ok(Exchanged {
-        events,
-        frames,
-        view,
-        heard,
-        printing,
+    Ok(Answered {
+        exchanged: Exchanged {
+            events,
+            frames,
+            view,
+            heard,
+            printing,
+            reading: confined.is_reading(),
+        },
+        dirty,
     })
 }

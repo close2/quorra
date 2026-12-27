@@ -145,7 +145,10 @@ pub(super) fn hover(window: &Rc<RefCell<ConfinedWindow>>, viewer: &mut Viewer, a
     let began = std::time::Instant::now();
     loop {
         turn_until(window, "answered the pointer's batch", |window| {
-            window.worker.as_ref().is_some_and(|worker| !worker.busy)
+            window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
         });
         // Both halves: a leave the display sent after the answer forgets the window's point and
         // shows nothing under it, while the answer it heard still names the point.

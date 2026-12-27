@@ -345,11 +345,36 @@ impl ConfinedWindow {
                 ),
             );
         }
-        let editor_kept = editing.is_none() || windows.iter().any(|window| window.note == editing);
+        let editor_kept = editing.is_none_or(|note| {
+            self.is_reopening(note) || windows.iter().any(|window| window.note == Some(note))
+        });
         self.popups_shown = popups;
         if !editor_kept {
             self.end_note();
         }
+    }
+
+    /// Asks for the window of the note being typed into where a new worker has it closed: the click that
+    /// opened it went to the dead one, and is not among what the new one is given. The editor stands
+    /// until that is answered.
+    pub(super) fn open_the_note_again(&mut self) {
+        let Some(note) = self.note_editor.as_ref().map(|editor| editor.note) else {
+            return;
+        };
+        let open = viewer_host::popup::open(&self.heard);
+        if !open.iter().any(|window| window.note == Some(note))
+            && let Some(worker) = self.worker.as_mut()
+        {
+            worker.reopening = Some(note);
+            self.dispatch(Command::Activate(note));
+        }
+    }
+
+    /// Whether [`Self::open_the_note_again`] asked for `note`'s window and has not been answered.
+    fn is_reopening(&self, note: pdf_syntax::ObjectId) -> bool {
+        self.worker
+            .as_ref()
+            .is_some_and(|worker| worker.reopening == Some(note))
     }
 
     /// The note's editor at `at`, in logical pixels of the overlay, among the controls' positions.

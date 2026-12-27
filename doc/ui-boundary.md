@@ -175,9 +175,12 @@ What follows is why each later addition passed the test.
   An XFA form's script is a call of the same frame whose run asks the form's three questions back
   while it runs: `FRAME_FORM_QUESTION` from the host, answered from the worker's form with
   `FRAME_FORM_ANSWER` (ADR 5501).
+- A command may be sent as `FRAME_COMMAND_BESIDE`, whose answer does not wait for a page the command
+  brings onto the screen: a `FRAME_EVENTS_READING` says that one is still being read, and the host asks
+  for its end with `FRAME_READ_ON` when it has nothing else to say (ADR 10620).
 
 Each of these crosses the confined window's wire, whose greeting moves whenever the wire's shape
-does: it is `PDFVCF42`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
+does: it is `PDFVCF43`, the `MAGIC` in `crates/viewer-confined/src/protocol.rs`, and
 `tools/conformance/tests/greetings.rs` holds this sentence to it. It last moved when
 that number began to take the bytes it needs in place of eight (ADR 10618), and before that when a
 save gained its number, which the three events that hand its bytes over carry and the word that it is on

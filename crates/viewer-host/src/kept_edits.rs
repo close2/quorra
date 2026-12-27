@@ -1581,6 +1581,14 @@ impl KeptEdits {
         !matches!(self.phase, Phase::Together | Phase::Reopening)
     }
 
+    /// Whether a worker that takes a dead one's place is behind it: it is opening the file, or has not
+    /// been given everything the dead one held. What it answers meanwhile is an earlier state of the
+    /// document, over which a window places no control and no note (ADR 10619).
+    #[must_use]
+    pub const fn is_behind(&self) -> bool {
+        !matches!(self.phase, Phase::Together)
+    }
+
     /// The changes a dead worker held that the one replacing it has not answered yet: until it has, what
     /// it says of what they change is older than what the window shows.
     fn owed(&self) -> impl Iterator<Item = &Edit> {

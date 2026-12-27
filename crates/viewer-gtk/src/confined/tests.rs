@@ -16,6 +16,8 @@ use super::{ConfinedDevice, ConfinedWindow, Confining, Content};
 /// The hostile fan-out `viewer-confined`'s own cancel test draws (ADR 0241), one file for both.
 #[path = "../../../viewer-confined/tests/support/amplification.rs"]
 mod amplification;
+#[path = "../../../viewer-confined/tests/support/three_pages.rs"]
+mod three_pages;
 
 /// The shared adapter's lock, held by the device test's device for its life (ADR 2675).
 #[path = "../../../../tools/conformance/test-support/gpu_lock.rs"]
@@ -262,6 +264,46 @@ fn both_payload_arms_reach_the_screen_and_a_key_turns_the_page() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// **A page that is still being read holds nothing up** (ADR 10620): the turn onto it is answered at once,
+/// the page before leaves the screen because what stands over it is the new one's, the title says the
+/// wait as it says any long one, and a second turn leaves for page three without waiting for a page two
+/// that never ends. The same worker answers all of it.
+#[gtk4::test]
+fn a_page_still_being_read_is_left_by_the_next_key() {
+    let path = written("unread", &three_pages::three_pages(true));
+    let window = a_window(&path);
+    turn_until(&window, "showed page one", |window| shown(window, 0));
+    let next = || {
+        window
+            .borrow_mut()
+            .pressed(gtk4::gdk::Key::Page_Down, gtk4::gdk::ModifierType::empty());
+    };
+    next();
+    turn_until(&window, "answered the turn beside page two", |window| {
+        window.at.as_ref().is_some_and(|at| at.0 == 1)
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| !worker.busy && worker.reading_since.is_some())
+    });
+    assert!(
+        !window.borrow().slots.iter().any(|slot| slot.page == 0),
+        "page one stands under page two's title"
+    );
+    until_the_wait_is_said(&window);
+    next();
+    turn_until(&window, "showed page three", |window| shown(window, 2));
+    assert_eq!(window.borrow().workers, 1);
+    turn_until(&window, "waits for nothing", |window| {
+        window.waiting() == viewer_host::Waiting::Nothing
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
+    });
+    let _ = std::fs::remove_file(&path);
+}
+
 /// The loop turned until the title says that the wait is long, which is what makes Escape end it
 /// (ADR 9747).
 fn until_the_wait_is_said(window: &Rc<RefCell<ConfinedWindow>>) {
@@ -280,7 +322,10 @@ fn escape_ends_a_busy_worker_without_blocking() {
     let window = a_window(&path);
     turn_until(&window, "sent the page to a worker", |window| {
         window.viewport.is_some()
-            && window.worker.as_ref().is_some_and(|worker| worker.busy)
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_some())
             && window
                 .worker
                 .as_ref()
@@ -377,7 +422,10 @@ fn a_worker_killed_mid_page_is_replaced_at_the_readers_view() {
             window.viewport.is_some()
                 && window.at.is_some()
                 && window.held.is_empty()
-                && window.worker.as_ref().is_some_and(|worker| worker.busy)
+                && window
+                    .worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.waits_since().is_some())
         },
     );
     assert!(
@@ -385,7 +433,7 @@ fn a_worker_killed_mid_page_is_replaced_at_the_readers_view() {
             .borrow()
             .worker
             .as_ref()
-            .is_some_and(|worker| worker.busy),
+            .is_some_and(|worker| worker.waits_since().is_some()),
         "the premise: the worker is still reading the page"
     );
     let pid = the_workers_process(&window.borrow()).expect("the worker is running");

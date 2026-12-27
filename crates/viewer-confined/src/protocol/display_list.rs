@@ -16,7 +16,7 @@
 //! is a place a length could otherwise become an allocation or an index:
 //!
 //! - **A count is checked against the bytes that could hold it, before anything is reserved.**
-//!   [`count`] takes the smallest number of bytes one element of that table can occupy and
+//!   [`table`] takes the smallest number of bytes one element of that table can occupy and
 //!   refuses a count the message is too short for. That is tighter than the parent module's
 //!   [`Reader::list`], which can only assume one byte an element, and it costs one
 //!   multiplication.
@@ -2160,7 +2160,7 @@ fn blend_tag(blend: BlendMode) -> u8 {
 // Decoding
 // ---------------------------------------------------------------------------------------------
 
-/// The smallest number of bytes each table's element can occupy, for [`count`].
+/// The smallest number of bytes each table's element can occupy, for [`table`].
 mod least {
     /// A path: its own step count.
     pub(super) const PATH: usize = 8;

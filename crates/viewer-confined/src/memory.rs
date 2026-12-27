@@ -108,7 +108,11 @@ impl Memory {
                 if memory.ahead == Some(page) {
                     memory.ahead = None;
                 }
-                if !memory.here.contains(&page) && memory.here.len() < MOST_PAGES {
+                // The oldest goes first: it is of a page the view has left while the worker read on.
+                if !memory.here.contains(&page) {
+                    if memory.here.len() >= MOST_PAGES {
+                        memory.here.remove(0);
+                    }
                     memory.here.push(page);
                 }
             }

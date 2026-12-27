@@ -28,7 +28,10 @@ fn published_beside(window: &Rc<RefCell<ConfinedWindow>>, viewer: &Viewer) -> (S
         |window| {
             window.speaking.published.is_some()
                 && window.held.is_empty()
-                && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+                && window
+                    .worker
+                    .as_ref()
+                    .is_some_and(|worker| worker.waits_since().is_none())
         },
     );
     let window = window.borrow();

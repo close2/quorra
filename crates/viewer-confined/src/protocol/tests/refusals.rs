@@ -524,9 +524,9 @@ fn the_lists_of_one_message_share_one_bound() {
 /// A list whose elements are `least` bytes on the wire, all zero, one past what `most` holds of
 /// `here` bytes each: its count and its bytes.
 fn one_too_many(most: usize, here: usize, least: usize) -> Vec<u8> {
-    let count = most / here + 1;
+    let count = most.div_euclid(here).saturating_add(1);
     let mut bytes = (count as u64).to_be_bytes().to_vec();
-    bytes.resize(bytes.len() + count * least, 0);
+    bytes.resize(bytes.len().saturating_add(count.saturating_mul(least)), 0);
     bytes
 }
 

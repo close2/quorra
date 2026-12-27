@@ -1294,9 +1294,12 @@ int32_t quorra_print_page_copy(const quorra_viewer *viewer, size_t page, uint8_t
  * QUORRA_PRINT_HELD_SAID first where it has one; ASK puts HELD_TITLE, HELD_REASONS and HELD_CHOICE
  * to the person with "Go ahead" and "Do not", draws the job on the first, and on the second (or a
  * window closed unanswered) spools nothing and says HELD_DECLINED; REFUSE spools nothing and says
- * HELD_SAID. Each mark is named with its page and object number. QUORRA_WRONG_KIND for a level
- * that is none; QUORRA_NO_ANSWER where no print operation is running or a page is not its
- * document's. */
+ * HELD_SAID. At ASK a mark is named with its page and object number where it is the only one of its
+ * kind, and the others are counted by kind (ADR 10555); at the other levels every mark is named.
+ * QUORRA_WRONG_KIND for a level that is none; QUORRA_NO_ANSWER where no print operation is running, a
+ * page is not its document's, or, at every level, PROCEED too, a page has not been answered for yet:
+ * where the operation is still running and the pages are its document's, the job is not over, and the
+ * caller asks again later (ADR 10459). */
 #define QUORRA_PRINT_HOLD_PRINT  0u
 #define QUORRA_PRINT_HOLD_ASK    1u
 #define QUORRA_PRINT_HOLD_REFUSE 2u
@@ -3024,7 +3027,8 @@ typedef struct quorra_print_loss_batch quorra_print_loss_batch;
 
 /* RFC 0017 section 4.2's exit statuses. */
 #define QUORRA_PRINT_PRINTED       0   /* spooled, or handed over, with no loss */
-#define QUORRA_PRINT_WARNED        1   /* with losses said at warn, or printed past by an answer */
+#define QUORRA_PRINT_WARNED        1   /* with losses said at warn or printed past by an answer, or sent
+                                         * with its report incomplete (ADR 10613) */
 #define QUORRA_PRINT_USAGE         2   /* a setting the job cannot take, no page, a step out of order */
 #define QUORRA_PRINT_UNOPENED      3   /* the document does not open, or needs a password */
 #define QUORRA_PRINT_RESTRICTED    4   /* refused by a restriction (Table 22), or by the level on */
@@ -3057,9 +3061,12 @@ int32_t quorra_print_job_open(const uint8_t *bytes, size_t len, const char *name
 /* Where the document is read (ADR 5254): quorra_print_job_open holds the job on Windows in
  * quorra-print-worker beside the host's program, confined as quorra-print confines its own, and
  * elsewhere reads it in this process. quorra_print_job_open_in names the worker's path, or reads
- * the document in this process where worker is null. A worker that cannot start, or ends, stops
- * the job at QUORRA_PRINT_UNOPENED, the report saying why. quorra_print_job_confinement is the
- * line saying what confines the reading and what does not. */
+ * the document in this process where worker is null. A worker that cannot start, or ends before
+ * the queue has taken the job, stops the job at QUORRA_PRINT_UNOPENED, the report saying why. One
+ * that ends after that leaves the job delivered: the status is QUORRA_PRINT_WARNED, or the queue's
+ * own under a wait, and the report says that the rest is not known and that printing again prints
+ * twice; quorra_print_losses then has only what was known before (ADR 10613).
+ * quorra_print_job_confinement is the line saying what confines the reading and what does not. */
 int32_t quorra_print_job_open_in(const uint8_t *bytes, size_t len, const char *name,
                                  const char *password, const char *worker,
                                  quorra_print_job **job);

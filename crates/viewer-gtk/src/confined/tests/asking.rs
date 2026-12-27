@@ -243,7 +243,7 @@ fn a_second_question_waits_for_the_answer_to_the_first() {
     loop {
         // After a few in a row the window asks whether the document may go on.
         if let Some(may_it) = titled(viewer_host::question_queue::IN_A_ROW_TITLE) {
-            assert!(links_asked_about().is_empty());
+            assert_eq!(links_asked_about().len(), 0);
             button(&may_it, viewer_host::restriction::GO_AHEAD).emit_clicked();
             idle();
         }
@@ -414,7 +414,7 @@ fn a_print_with_many_losses_is_asked_about() {
             sentence: format!(
                 "page {}: an annotation (object {at}) was not drawn: it states no appearance this \
                  program draws",
-                at + 1
+                at.saturating_add(1)
             ),
         })
         .collect();
@@ -443,9 +443,9 @@ fn titled(title: &str) -> Option<gtk4::Window> {
 fn a_document_that_keeps_asking_does_not_hold_the_window() {
     let window = a_window_that_asks("one-alert-after-another");
     let alert_up = || window.borrow().script_dialogue.clone();
-    let mut number = 0;
+    let mut number = 0_u64;
     let mut next = || {
-        number += 1;
+        number = number.saturating_add(1);
         window.borrow_mut().event(an_alert(number));
     };
     for _ in 0..3 {

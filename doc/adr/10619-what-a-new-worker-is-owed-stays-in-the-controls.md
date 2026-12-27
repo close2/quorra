@@ -1,9 +1,9 @@
 # 10619 — What was typed stands in its control until the new worker has it
 
-Status: accepted. Session 3416. Review 3419's C01 and C03 to C06. Builds on ADRs 9743, 10546, 10547 and 10550.
+Status: accepted. Session 3416. Review 3419's C01 and C03 to C06, and review 3429's C01. Builds on ADRs 9743, 10546, 10547 and 10550.
 
-Code: `crates/viewer-host/src/kept_edits.rs` (`fields_owed`, `owes_words_to`), `native_window.rs` (`fields_waiting`),
-`in_order.rs` (`held_back`), `c_text.rs` (`with_its_breaks`); `crates/viewer-gtk/src/confined/filling.rs`;
+Code: `crates/viewer-host/src/kept_edits.rs` (`fields_owed`, `owes_words_to`, `is_behind`), `native_window.rs` (`fields_waiting`),
+`in_order.rs` (`held_back`), `c_text.rs` (`with_its_breaks`); `crates/viewer-gtk/src/confined/filling.rs` (`open_the_note_again`);
 `crates/viewer-core/src/viewer.rs` (`field_holds`, `note_says`); `crates/pdf-transform/src/pattern.rs`.
 
 ## Context
@@ -18,6 +18,11 @@ and the next key was sent as the old text with one letter more.
 **Every place a change can wait is asked**: the batch, the queue, the list a new worker is given, and what a print job
 holds back. While a change to a field or a note is in any of them, nothing is written into its control. When the list has
 been given and answered, the controls are filled once from the answer.
+
+**The control itself stands as long.** While a new worker is behind, its answers name the fields and the open notes of an
+earlier state of the document, so the window makes and removes no control and no note's window from them. A note whose
+window a click had opened is closed in the new worker, since clicks are not in the list. The window asks for it to be
+opened once the list has been answered, and the editor stands until then.
 
 **A control that spells every line break as a line feed gives the separators back.** Qt's text editor turns U+2028 and
 U+2029 into line feeds. Those before and behind what the person changed are the document's own characters, so they are

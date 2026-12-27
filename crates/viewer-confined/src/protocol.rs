@@ -91,7 +91,7 @@ pub(crate) use wire::{Reader, Writer};
 /// question — and a host would discover that at the worst moment there is, in the middle of putting
 /// a reader back after a death, as a refusal of something the reader never asked for. The greeting
 /// is the cheap place to find it out instead.
-pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF42";
+pub(crate) const MAGIC: &[u8; 8] = b"PDFVCF43";
 
 /// This protocol as its greeting names it: [`MAGIC`], and the build stamp of the sources on both
 /// ends, which refuses a worker built from another tree (ADR 4123).
@@ -194,6 +194,44 @@ pub(crate) const FRAME_SCRIPT_ANSWER: u8 = 11;
 pub(crate) const FRAME_FORM_QUESTION: u8 = 12;
 /// Frame kind: the worker's form's answer to a [`FRAME_FORM_QUESTION`], from the worker.
 pub(crate) const FRAME_FORM_ANSWER: u8 = 13;
+/// Frame kind: a [`FRAME_COMMAND`] whose answer does not wait for a page it brings onto the screen
+/// (ADR 10620). The payload is a [`FRAME_COMMAND`]'s; the answer is a [`FRAME_EVENTS`], or a
+/// [`FRAME_EVENTS_READING`] where the page is still being read.
+pub(crate) const FRAME_COMMAND_BESIDE: u8 = 14;
+/// Frame kind: the host has nothing else to say, so the worker goes on with the page the view waits
+/// for before it answers, for a short while or to its end ([`encode_read_on`], ADR 10620). Answered as a
+/// [`FRAME_COMMAND_BESIDE`] is, and at once where nothing is being read.
+pub(crate) const FRAME_READ_ON: u8 = 15;
+/// Frame kind: a [`FRAME_EVENTS`] from a worker that is still reading a page the view waits for. Sent
+/// only in answer to the two frames above.
+pub(crate) const FRAME_EVENTS_READING: u8 = 16;
+
+/// Writes a [`FRAME_READ_ON`]'s payload: whether the answer waits for the page's end.
+pub(crate) fn encode_read_on(to_its_end: bool) -> Vec<u8> {
+    vec![u8::from(to_its_end)]
+}
+
+/// Reads a [`FRAME_READ_ON`]'s payload.
+///
+/// # Errors
+///
+/// [`ProtocolError`] where the byte is missing, is neither, or has bytes after it.
+pub(crate) fn decode_read_on(bytes: &[u8]) -> Result<bool, ProtocolError> {
+    let what = "how long to read a page on";
+    let mut reader = Reader::new(bytes);
+    let to_its_end = match reader.u8(what)? {
+        0 => false,
+        1 => true,
+        other => {
+            return Err(ProtocolError::Unrecognised {
+                what,
+                value: other.into(),
+            });
+        }
+    };
+    reader.end(what)?;
+    Ok(to_its_end)
+}
 
 /// ISO 19005's target as `--archive` names it: `2b`, `4f`. The word rather than a byte of its own,
 /// so that the wire reads a target by the one grammar every face already reads (ADR 4444).

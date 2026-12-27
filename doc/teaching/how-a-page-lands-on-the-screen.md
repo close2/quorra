@@ -702,7 +702,10 @@ a **vocabulary and not a trait** (ADR 0116, `doc/ui-boundary.md`): a host sends 
    host as the smaller of pixels and marks (ADR 0607), and a page past the bound as the window it
    shows (ADR 1944, ADR 1986). A page that is still what the last answer carried does not cross
    again: the worker names it, and the host checks that it holds it
-   (`crates/viewer-confined/src/protocol/last_sent.rs`, ADR 10210). `Command::RenderReady` and `Event::NeedsRender` never cross that
+   (`crates/viewer-confined/src/protocol/last_sent.rs`, ADR 10210). A page a turn asks for is read
+   on a thread of the worker's own, and a host that asked for its batch "beside" the read has the
+   worker's answers while it goes on, the next key among them
+   (`crates/viewer-confined/src/worker/turning.rs`, ADR 10620). `Command::RenderReady` and `Event::NeedsRender` never cross that
    pipe: the confined process holds the rasteriser and answers the render round trip itself
    (`crates/viewer-confined/src/protocol.rs`; `Uncarried`, in
    `crates/viewer-confined/src/protocol/error.rs`), so item 3's duty is the worker's there

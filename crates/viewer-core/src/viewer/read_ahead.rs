@@ -347,7 +347,14 @@ impl AheadRead {
     /// once [`Viewer::read_ahead_arrived`] has answered.
     #[must_use]
     pub fn arrived(self) -> Anticipated {
-        Anticipated::of_a_read_ahead(self.id, self.page, self.document, self.read, self.under)
+        let stopped = self.speculation.is_cancelled();
+        Anticipated::of_a_read_ahead(
+            self.id,
+            self.page,
+            self.document,
+            (self.read, stopped),
+            self.under,
+        )
     }
 }
 
@@ -510,7 +517,12 @@ impl Viewer {
             )
         };
         let ahead = self.ahead.take()?;
-        self.out = Some(Out::of(ahead.id, vec![page], ahead.under));
+        self.out = Some(Out::of(
+            ahead.id,
+            vec![page],
+            ahead.under,
+            ahead.speculation,
+        ));
         Some(Arrived {
             page,
             foreseen,

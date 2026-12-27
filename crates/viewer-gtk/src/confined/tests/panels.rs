@@ -404,7 +404,10 @@ fn a_document_opens_on_the_panel_it_asks_for() {
     window.borrow_mut().reask = true;
     window.borrow_mut().send_held();
     turn_until(&window, "answered the exchange after", |window| {
-        window.worker.as_ref().is_some_and(|worker| !worker.busy)
+        window
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.waits_since().is_none())
     });
     assert_eq!(shown_on(&window.borrow()), None);
     assert!(

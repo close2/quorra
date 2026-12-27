@@ -715,6 +715,22 @@ fn a_frame_payload_this_build_does_not_define_is_refused() {
     );
 }
 
+/// A command that does not wait for its page, and a page read on, are kinds this protocol defines, and
+/// how long a page is read on is one of two things (ADR 10620).
+#[test]
+fn a_page_read_beside_the_answers_crosses_and_how_long_round_trips() {
+    for kind in [FRAME_COMMAND_BESIDE, FRAME_READ_ON, FRAME_EVENTS_READING] {
+        let header = confined_transport::frame::header(kind, 0);
+        assert_eq!(parse_frame_header(header), Some((kind, 0)));
+    }
+    for to_its_end in [false, true] {
+        assert_eq!(decode_read_on(&encode_read_on(to_its_end)), Ok(to_its_end));
+    }
+    for refused in [&[][..], &[2], &[1, 0]] {
+        assert!(decode_read_on(refused).is_err(), "{refused:?}");
+    }
+}
+
 /// The read ahead's two frames are kinds this protocol defines, and its answer crosses each of
 /// its three states and refuses anything else (ADR 4244).
 #[test]

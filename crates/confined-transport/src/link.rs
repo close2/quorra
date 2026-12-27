@@ -708,14 +708,26 @@ mod resources {
     /// three the same way, as a figure nobody saw.
     #[must_use]
     pub fn tell_the_host(notice: &[u8]) -> bool {
-        let Some(mut held) = held() else {
-            return false;
-        };
+        held().is_some_and(|mut held| write_notice(&mut held, notice))
+    }
+
+    /// [`tell_the_host`] where the host is waiting on this process, and `false` at once where it is
+    /// not: for a figure of work that goes on between two exchanges, which is not to stop for the next
+    /// one to tell it (ADR 10620).
+    #[must_use]
+    pub fn tell_a_waiting_host(notice: &[u8]) -> bool {
+        ASKING.lock().is_ok_and(|mut held| {
+            held.exchange != Exchange::Closed && write_notice(&mut held, notice)
+        })
+    }
+
+    /// Writes one notice, and answers whether it was written.
+    fn write_notice(port: &mut Port, notice: &[u8]) -> bool {
         let Port {
             link: Some(_),
             out: Some(out),
             ..
-        } = &mut *held
+        } = port
         else {
             return false;
         };
@@ -855,5 +867,6 @@ mod resources {
 
 pub use resources::{
     ask_the_host, exchange_with_the_host, exchange_with_the_host_holding, requests_go_to_the_host,
-    send_to_the_host, tell_the_host, waiting_for_an_exchange, while_the_host_waits,
+    send_to_the_host, tell_a_waiting_host, tell_the_host, waiting_for_an_exchange,
+    while_the_host_waits,
 };

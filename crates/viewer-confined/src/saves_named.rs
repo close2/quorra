@@ -66,7 +66,7 @@ impl SavesNamed {
 
 #[cfg(test)]
 mod tests {
-    use viewer_core::{Command, DocumentId, Event, SaveNumber};
+    use viewer_core::{Command, DocumentId, Event, QuestionNumber, SaveNumber};
 
     use super::{MOST, SavesNamed};
 
@@ -107,6 +107,33 @@ mod tests {
         assert_eq!(told(&next, second), 1);
         assert_eq!(told(&next, first), 0, "a dead worker's save is none of its");
         assert_eq!(told(&next, SaveNumber::new(u64::MAX)), 0);
+    }
+
+    /// The word for a save given in answer to a question is the same word inside the answer, and an answer
+    /// with no save in it is sent as it is.
+    #[test]
+    fn a_save_named_in_an_answer_is_named_as_the_worker_does() {
+        let mut named = SavesNamed::default();
+        let save = arrives(&mut named, 7);
+        let question = QuestionNumber::new(3);
+        let answers = |answer| Command::InAnswerTo {
+            question,
+            answer: Box::new(answer),
+        };
+        let word = answers(Command::Written {
+            document: DOCUMENT,
+            save,
+        });
+        let Some(Command::InAnswerTo {
+            question: asked,
+            answer,
+        }) = named.as_the_worker_says(&word)
+        else {
+            panic!("an answer that names a save is said again");
+        };
+        assert_eq!(asked, question);
+        assert!(matches!(*answer, Command::Written { save, .. } if save.get() == 7));
+        assert!(named.as_the_worker_says(&answers(Command::Save)).is_none());
     }
 
     #[test]

@@ -113,8 +113,12 @@ pub(super) fn control<W: IsA<gtk4::Widget>>(window: &Rc<RefCell<ConfinedWindow>>
 
 /// The window's loop turned until the worker has answered everything sent.
 pub(super) fn settled(window: &Rc<RefCell<ConfinedWindow>>) {
-    turn_until(window, "answered every batch", |window| {
-        window.held.is_empty() && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+    turn_until(window, "answered every batch and read its page", |window| {
+        window.held.is_empty()
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
     });
 }
 
@@ -379,7 +383,11 @@ fn a_change_held_behind_a_batch_is_not_taken_back_by_its_answer() {
     turn_until(&window, "answered every batch", |window| {
         assert_eq!(entry.text(), "Grace");
         assert_eq!(drop.selected(), 2);
-        window.held.is_empty() && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+        window.held.is_empty()
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
     });
     let fields = viewer_host::form::fields(&window.borrow().heard);
     assert_eq!(value_of(&fields, "name").as_deref(), Some("Grace"));
@@ -401,7 +409,11 @@ fn a_box_ticked_behind_a_batch_is_not_taken_back_by_its_answer() {
     assert!(holds_a_turn(&window), "the tick waits behind the text");
     turn_until(&window, "answered every batch", |window| {
         assert!(check.is_active());
-        window.held.is_empty() && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+        window.held.is_empty()
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
     });
     let fields = viewer_host::form::fields(&window.borrow().heard);
     assert!(fields.iter().any(

@@ -283,6 +283,8 @@ pub struct Viewer {
     /// Whether the host makes a signed document's report on a thread of its own
     /// ([`Self::reports_beside`]).
     reports_beside: bool,
+    /// Whether a search waits for a page the host is reading ([`Self::searches_beside_the_read`]).
+    searches_beside: bool,
     /// §7.6.5.1's certificate and key, as [`Command::Recipient`] last supplied them, and none until
     /// a host does (ADR 2822). Read by an open only after the file has said it needs one.
     recipient: Option<crate::RecipientSecret>,
@@ -540,6 +542,7 @@ impl Viewer {
             restrictions: crate::RestrictionPolicy::default(),
             trust: Arc::default(),
             reports_beside: false,
+            searches_beside: false,
             scripting: crate::Scripting::Off,
             memo_budget: pdf_model::content::MEMO_BUDGET,
             sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,

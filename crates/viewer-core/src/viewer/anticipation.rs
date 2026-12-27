@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use pdf_model::progress::Speculation;
 use pdf_render::{DisplayList, TargetSpec};
 
 use super::{DocumentId, Viewer};
@@ -35,6 +36,17 @@ impl Viewer {
                 |(id, open): (&DocumentId, &Open)| open.wants_its_report_made().then_some(*id);
             self.documents.iter().find_map(waits).and_then(of)
         })
+    }
+
+    /// Whether a step of a search leaves a page alone while this host reads it ([`Self::read_out`]):
+    /// it then says how many pages remain and has read none, and the step after the page's end finds it
+    /// read (ADR 10620).
+    ///
+    /// Off until a host says so, and then such a step reads the page a second time in place. A host
+    /// that says so sends the next step only after it has given the read some time: it would be
+    /// answered the same at once.
+    pub const fn searches_beside_the_read(&mut self, beside: bool) {
+        self.searches_beside = beside;
     }
 
     /// Whether this host makes the report of a document that is signed, or may have been, on a thread of its own, by running a
@@ -311,6 +323,7 @@ impl Viewer {
             self.out = None;
         }
         let serial = self.next_out;
+        let stop = Speculation::asked_for();
         let read_out = {
             let (anticipating, more) = self.set_up_the_read(true)?;
             let foreseen = anticipating.foresee(viewport, scale);
@@ -328,6 +341,7 @@ impl Viewer {
                 more,
                 ink: open.ink,
                 layers: open.layers_by_zoom,
+                stop: stop.clone(),
             }
         };
         self.next_out = serial.wrapping_add(1);
@@ -338,11 +352,41 @@ impl Viewer {
                 .collect(),
             serial,
             put_off: false,
+            stop: Some(stop),
         });
         // The screen's own read is the one that runs: a read ahead still out is of a page the view
         // has no use for yet, or one its host has lost, and two never run at once (ADR 10246).
         self.cancel_read_ahead();
         Some(read_out)
+    }
+
+    /// Whether the read that is out ([`Self::read_out`]) is still of a page the screen waits for. It is
+    /// not once the view has gone on to another page, or its document is closed or no longer in front.
+    #[must_use]
+    pub fn wants_the_read(&self) -> bool {
+        self.out.as_ref().is_some_and(|out| {
+            self.focused == Some(out.document)
+                && self.focused().is_some_and(|open| {
+                    out.pages.iter().any(|&page| {
+                        open.on(page).is_some_and(|on_screen| {
+                            on_screen.interpreted.is_none() || on_screen.behind.is_some()
+                        })
+                    })
+                })
+        })
+    }
+
+    /// Lets go of the read that is out: it stops at the interpreter's next periodic check, what it
+    /// brings back is dropped, and its pages are to be handed out again where they are on the screen
+    /// ([`Self::awaits_a_read`]).
+    ///
+    /// For a host that turns on without waiting for a page it has left, the confined worker (ADR
+    /// 10620). The thread is the host's, and it waits for that one's end before it runs the next
+    /// read, so that two never run at once.
+    pub fn let_go_of_the_read(&mut self) {
+        if let Some(stop) = self.out.take().and_then(|out| out.stop) {
+            stop.cancel();
+        }
     }
 
     /// Takes in the read [`Reader::read`] or [`ReadOut::read`] made, as [`Self::anticipate`]
@@ -365,6 +409,19 @@ impl Viewer {
         read: Anticipated,
         parts: Option<&pdf_model::progress::Parts>,
     ) -> impl Iterator<Item = Event> + use<> {
+        // What was let go before its end is a part of a page, and no page.
+        if read.stopped {
+            return Vec::new().into_iter();
+        }
+        self.take_a_whole_read_in(read, parts)
+    }
+
+    /// [`Self::anticipated`] of a read that ran to its end.
+    fn take_a_whole_read_in(
+        &mut self,
+        read: Anticipated,
+        parts: Option<&pdf_model::progress::Parts>,
+    ) -> std::vec::IntoIter<Event> {
         let mut events = Vec::new();
         let Anticipated {
             id,
@@ -373,6 +430,7 @@ impl Viewer {
             read,
             out,
             more,
+            stopped: _,
         } = read;
         if let Some(read_under) = &out
             && self
@@ -508,6 +566,7 @@ impl Viewer {
             pages: Vec::new(),
             serial: self.next_out,
             put_off: true,
+            stop: None,
         });
         self.next_out = self.next_out.wrapping_add(1);
         true
@@ -676,6 +735,8 @@ pub struct Anticipated {
     out: Option<ReadUnder>,
     /// The other pages a [`ReadOut`] read after the first, in page order (ADR 2360).
     more: Vec<(usize, crate::open::Read)>,
+    /// Whether the read was let go before it ended, so that what it read is a part of a page.
+    stopped: bool,
 }
 
 impl Anticipated {
@@ -685,7 +746,7 @@ impl Anticipated {
         id: DocumentId,
         page: usize,
         document: Arc<pdf_syntax::Document>,
-        read: crate::open::Read,
+        (read, stopped): (crate::open::Read, bool),
         under: ReadUnder,
     ) -> Self {
         Self {
@@ -695,6 +756,7 @@ impl Anticipated {
             read: Some(read),
             out: Some(under),
             more: Vec::new(),
+            stopped,
         }
     }
 }
@@ -748,6 +810,8 @@ pub struct ReadOut {
     ink: u64,
     /// [`Open::layers_by_zoom`] when it was handed out.
     layers: u64,
+    /// What stops it ([`Viewer::let_go_of_the_read`]).
+    stop: Speculation,
 }
 
 /// The pages a [`ReadOut`] is reading, as the viewer remembers them until the read comes back.
@@ -758,16 +822,29 @@ pub(super) struct Out {
     serial: u64,
     /// Whether no read is running: the host does other work first ([`Viewer::put_off_the_read`]).
     put_off: bool,
+    /// What stops the read, where one is running.
+    stop: Option<Speculation>,
 }
 
 impl Out {
-    /// The read of `pages` that runs under `under`.
-    pub(super) fn of(document: DocumentId, pages: Vec<usize>, under: ReadUnder) -> Self {
+    /// Whether `page` of `document` is being read.
+    pub(super) fn reads(&self, document: DocumentId, page: usize) -> bool {
+        !self.put_off && self.document == document && self.pages.contains(&page)
+    }
+
+    /// The read of `pages` that runs under `under`, which `stop` stops.
+    pub(super) fn of(
+        document: DocumentId,
+        pages: Vec<usize>,
+        under: ReadUnder,
+        stop: Speculation,
+    ) -> Self {
         Self {
             document,
             pages,
             serial: under.serial,
             put_off: false,
+            stop: Some(stop),
         }
     }
 }
@@ -778,12 +855,15 @@ impl ReadOut {
     /// because the drawing beside the read is of the first page alone (ADR 2360).
     #[must_use]
     pub fn read(&self, parts: &pdf_model::progress::Parts) -> Anticipated {
-        let read = parts.during(|| self.first_read(self.object.clone()));
-        let more = self
-            .more
-            .iter()
-            .map(|(page, object)| (*page, self.first_read(object.clone())))
-            .collect();
+        let (read, more) = self.stop.during(|| {
+            let read = parts.during(|| self.first_read(self.object.clone()));
+            let more = self
+                .more
+                .iter()
+                .map(|(page, object)| (*page, self.first_read(object.clone())))
+                .collect();
+            (read, more)
+        });
         Anticipated {
             id: self.id,
             page: self.page,
@@ -796,6 +876,7 @@ impl ReadOut {
                 layers: self.layers,
             }),
             more,
+            stopped: self.stop.is_cancelled(),
         }
     }
 
@@ -916,6 +997,7 @@ impl Reader<'_> {
             })),
             out: None,
             more: Vec::new(),
+            stopped: false,
         }
     }
 }

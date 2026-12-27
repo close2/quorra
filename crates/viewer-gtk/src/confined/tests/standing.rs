@@ -217,7 +217,10 @@ fn a_zoom_leaves_no_turn_bare_and_a_scroll_sends_no_page_again() {
         window.workers == 2
             && shown(window, 1)
             && window.held.is_empty()
-            && window.worker.as_ref().is_some_and(|worker| !worker.busy)
+            && window
+                .worker
+                .as_ref()
+                .is_some_and(|worker| worker.waits_since().is_none())
             && window.bytes.saturating_sub(sent) > 100_000
     });
     assert!(window.borrow().stopped.is_none());

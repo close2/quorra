@@ -339,6 +339,19 @@ struct Worker {
     busy: bool,
     /// When the batch that is out went, which says how long the reader has waited for it.
     asked: Instant,
+    /// Since when the reader has waited for a page the worker still reads, whatever it has answered
+    /// meanwhile (ADR 10620).
+    reading_since: Option<Instant>,
+    /// The note whose editor stands and whose window this worker is asked to open again, since the one
+    /// that had it open is gone (ADR 10619).
+    reopening: Option<pdf_syntax::ObjectId>,
+}
+
+impl Worker {
+    /// Since when the reader has waited for this worker: for the page it reads, or for its answer.
+    fn waits_since(&self) -> Option<Instant> {
+        self.reading_since.or(self.busy.then_some(self.asked))
+    }
 }
 
 /// What the window is told at its start, besides the file.
@@ -636,9 +649,7 @@ impl ConfinedWindow {
         overlay.connect_get_child_position(move |_, child| filling::position_of(&placing, child));
         let find = crate::host::find_bar();
         let mut side = panels::Side::new();
-        let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
-        column.append(&find.0);
-        column.append(&side.beside(&overlay));
+        let column = one_under_the_other(&find.0, &side.beside(&overlay));
         let this = Rc::new_cyclic(|me| {
             RefCell::new(Self {
                 file: OpenFile::at(path.to_owned(), embedded),
@@ -1020,6 +1031,8 @@ impl ConfinedWindow {
             canceller,
             busy: true,
             asked: Instant::now(),
+            reading_since: None,
+            reopening: None,
         });
         self.keep_polling();
     }
@@ -1318,14 +1331,16 @@ impl ConfinedWindow {
     }
 
     /// The sentence for a wait that has outlasted [`viewer_host::drawing::WARN`]: a page's marks
-    /// drawing on this side, or a batch the worker has not answered. It says what the abort costs
-    /// here, where the process it ends holds the document.
+    /// drawing on this side, a batch the worker has not answered, or a page it still reads. It says what
+    /// the abort costs here, where the process it ends holds the document.
     fn long_wait(&self) -> Option<String> {
         let page = self.drawing.overlong().map(Some).or_else(|| {
             self.worker
                 .as_ref()
                 .filter(|worker| {
-                    worker.busy && worker.asked.elapsed() >= viewer_host::drawing::WARN
+                    worker
+                        .waits_since()
+                        .is_some_and(|since| since.elapsed() >= viewer_host::drawing::WARN)
                 })
                 .map(|_| self.at.as_ref().map(|at| at.0))
         })?;
@@ -1715,7 +1730,11 @@ impl ConfinedWindow {
                     ),
                 ),
                 Told::Exchanged(exchanged) => {
-                    self.exchanged(*exchanged);
+                    self.exchanged(*exchanged, true);
+                    self.send_held();
+                }
+                Told::Read(exchanged) => {
+                    self.exchanged(*exchanged, false);
                     self.send_held();
                 }
                 Told::Failed(problem) => {
@@ -1728,18 +1747,34 @@ impl ConfinedWindow {
         self.keep_polling();
     }
 
-    /// One batch's answer: the events said or served, and the frame taken.
-    fn exchanged(&mut self, exchanged: Exchanged) {
+    /// One batch's answer, or the page a batch left being read: the events said or served, and the frame
+    /// taken. A page `answers_a_batch` not, and a batch may be out behind it: what waits for that one's
+    /// answer goes on waiting (ADR 10620).
+    fn exchanged(&mut self, exchanged: Exchanged, answers_a_batch: bool) {
         let Exchanged {
             events,
             frames,
             view,
             heard,
             printing,
+            reading,
         } = exchanged;
         self.heard = heard;
-        self.changed_in_the_batch.clear();
-        self.note_in_the_batch = None;
+        let mut a_batch_is_out = false;
+        if let Some(worker) = self.worker.as_mut() {
+            a_batch_is_out = !answers_a_batch && worker.busy;
+            worker.reading_since = reading.then(|| worker.reading_since.unwrap_or(worker.asked));
+        }
+        if answers_a_batch {
+            self.changed_in_the_batch.clear();
+            self.note_in_the_batch = None;
+            let opens = |held: &Command| matches!(held, Command::Activate(_));
+            if let Some(worker) = self.worker.as_mut()
+                && !self.held.iter().any(opens)
+            {
+                worker.reopening = None;
+            }
+        }
         if self.file.is_open()
             && events
                 .iter()
@@ -1747,24 +1782,33 @@ impl ConfinedWindow {
         {
             self.let_the_gestures_go();
         }
-        self.play_the_waiting_press();
-        self.after_the_answers();
+        if !a_batch_is_out {
+            self.play_the_waiting_press();
+            self.after_the_answers();
+        }
         // Before the events: `Event::Printing` opens the dialogue on what this carried.
         self.print_answered(printing);
         self.mark();
         self.show_what_is_under();
-        self.place_fields();
-        self.follow_the_walk();
-        self.place_popups();
+        let behind = self.kept.is_behind();
+        if !behind {
+            self.place_fields();
+            if !a_batch_is_out {
+                self.follow_the_walk();
+            }
+            self.place_popups();
+        }
         self.build_panels();
         self.hold_the_miniatures();
         self.hold_the_previews();
         self.take_the_presentation();
-        let making_again = self.kept.is_restoring();
-        let kept = self.kept.answered(&events, self.heard.focused());
-        if making_again && !self.kept.is_restoring() {
+        let kept = answers_a_batch
+            .then(|| self.kept.answered(&events, self.heard.focused()))
+            .flatten();
+        if behind && !self.kept.is_behind() {
             // The worker has every change it was owed, so its answer is what the controls show.
             self.place_fields();
+            self.open_the_note_again();
             self.place_popups();
         }
         for event in events {
@@ -1774,7 +1818,9 @@ impl ConfinedWindow {
                 self.event(event);
             }
         }
-        self.search_on();
+        if !a_batch_is_out {
+            self.search_on();
+        }
         if let Some(said) = kept {
             self.say(&said);
         }
@@ -1783,9 +1829,11 @@ impl ConfinedWindow {
         }
         // The worker is free from here and not from the first event: what an event sends is held
         // until every one is read, since the events left are still about the batch before it.
-        self.file.answered();
-        if let Some(worker) = self.worker.as_mut() {
-            worker.busy = false;
+        if answers_a_batch {
+            self.file.answered();
+            if let Some(worker) = self.worker.as_mut() {
+                worker.busy = false;
+            }
         }
         if self.stopped.is_some() {
             return;
@@ -1803,6 +1851,11 @@ impl ConfinedWindow {
                 self.kept.looked(view);
             }
             self.take(frames);
+        } else if let Some(view) = view.filter(|_| reading) {
+            // What stands over the page is the page's the view has come to, so the page before does not
+            // stand under it.
+            self.slots.retain(|slot| slot.page == view.page);
+            self.present();
         }
         // Each placement carries the pictures with it, as the in-process window's does (ADR 5357).
         self.place_the_pictures();
@@ -2354,7 +2407,10 @@ impl ConfinedWindow {
     /// Keeps the poll alive while the courier or the drawing thread has work out, and lets it go
     /// once neither has.
     fn keep_polling(&mut self) {
-        let wanted = self.worker.as_ref().is_some_and(|worker| worker.busy)
+        let wanted = self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.waits_since().is_some())
             || self.drawing.interval().is_some()
             || self.drawing.inside().is_some()
             || self.portal_calls.interval().is_some()
@@ -2392,6 +2448,17 @@ impl ConfinedWindow {
     pub fn window(&self) -> &gtk4::ApplicationWindow {
         &self.window
     }
+}
+
+/// A column of `above` and `below`.
+fn one_under_the_other(
+    above: &impl IsA<gtk4::Widget>,
+    below: &impl IsA<gtk4::Widget>,
+) -> gtk4::Box {
+    let column = gtk4::Box::new(gtk4::Orientation::Vertical, 0);
+    column.append(above);
+    column.append(below);
+    column
 }
 
 /// The page area with the layers over it, bottom to top: the pages and the pictures held up over

@@ -605,13 +605,16 @@ fn a_close_over_a_print_job_ends_the_job() {
 
 /// One page with a §12.5.6.4 text note, `old`, that the file opens (Table 175's `/Open`), and the text
 /// field `name`, `old` as well.
-fn an_open_note_and_a_field() -> Vec<u8> {
+fn a_note_and_a_field(open: bool) -> Vec<u8> {
+    let note = format!(
+        "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [20 250 40 270] /Open {open} /Contents (old) >>"
+    );
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] /DR << /Font << /F1 6 0 R >> \
          >> /DA (/F1 12 Tf 0 g) >> >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Annots [4 0 R 5 0 R] >>",
-        "<< /Type /Annot /Subtype /Text /P 3 0 R /Rect [20 250 40 270] /Open true /Contents (old) >>",
+        note.as_str(),
         "<< /Type /Annot /Subtype /Widget /P 3 0 R /FT /Tx /T (name) /V (old) /F 4 \
          /DA (/F1 12 Tf 0 g) /Rect [20 20 160 50] >>",
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
@@ -648,8 +651,32 @@ fn note_says(window: &ConfinedWindow) -> Option<String> {
 /// pressed meanwhile adds to what the person sees. In a note's editor and in a field's control.
 #[gtk4::test]
 fn a_restart_writes_the_files_words_over_nothing_that_was_typed() {
-    let path = written("typed-over-a-restart", &an_open_note_and_a_field());
+    typed_over_a_restart(true);
+}
+
+/// **And the editor itself stands where a click opened its window** (review 3429's C01): the new worker
+/// has the window closed, as the file states it, and is asked to open it before the editor goes by what
+/// is open. The control of the field is the one the person types into throughout.
+#[gtk4::test]
+fn a_restart_takes_no_editor_whose_window_a_click_opened() {
+    typed_over_a_restart(false);
+}
+
+/// Types into a note and a field, ends the worker, types on at the next one's first answer, and judges what
+/// the controls showed and the document holds; the note's window open as the file states, or by a click.
+fn typed_over_a_restart(open: bool) {
+    let path = written(
+        &format!("typed-over-a-restart-{open}"),
+        &a_note_and_a_field(open),
+    );
     let window = a_window(&path);
+    if !open {
+        turn_until(&window, "showed the page", |window| super::shown(window, 0));
+        settled(&window);
+        window
+            .borrow_mut()
+            .dispatch(Command::Activate(pdf_syntax::ObjectId::new(4, 0)));
+    }
     let entry = super::filling::control::<gtk4::Entry>(&window, "name");
     turn_until(&window, "opened the note", |window| {
         note_says(window).as_deref() == Some("old")
@@ -703,6 +730,15 @@ fn a_restart_writes_the_files_words_over_nothing_that_was_typed() {
         !window.kept.is_restoring()
     });
     settled(&window);
+    assert!(
+        window
+            .borrow()
+            .note_editor
+            .as_ref()
+            .is_some_and(|editor| editor.buffer() == buffer),
+        "the editor typed into is gone"
+    );
+    assert!(entry.parent().is_some(), "or the control");
     assert_eq!(note_says(&window.borrow()).as_deref(), Some("hellox"));
     assert_eq!(name_holds(&window.borrow()).as_deref(), Some("hellox"));
     let seen = seen.borrow();

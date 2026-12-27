@@ -142,15 +142,24 @@ impl Viewer {
     /// stepping the plan needs `&mut`, and doing both in one function would mean holding the
     /// first across the second.
     fn find_step(&mut self, id: DocumentId, events: &mut Vec<Event>) {
-        let Some(page) = self
+        let Some(searching) = self
             .documents
             .get(&id)
             .and_then(|open| open.searching.as_ref())
             .filter(|searching| !searching.is_done())
-            .map(crate::search::Searching::page)
         else {
             return;
         };
+        let page = searching.page();
+        if self.searches_beside && self.out.as_ref().is_some_and(|out| out.reads(id, page)) {
+            events.push(Event::Searched {
+                document: id,
+                found: None,
+                remaining: searching.remaining,
+                wrapped: searching.wrapped,
+            });
+            return;
+        }
         let text = self.readback(id, page);
         let Some(open) = self.documents.get_mut(&id) else {
             return;
