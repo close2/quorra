@@ -10,8 +10,8 @@ use super::{DocumentId, Viewer};
 use crate::RenderRequest;
 use crate::command::Command;
 use crate::event::Event;
-use crate::open::Open;
 use crate::open::kept::KeptPage;
+use crate::open::{Open, Report};
 
 impl Viewer {
     /// What the focused document still has to read that page one does not need, for a host to
@@ -63,8 +63,16 @@ impl Viewer {
     /// revision of its file is being asked for one (ADR 10466).
     #[must_use]
     pub fn report_waits(&self) -> bool {
+        self.focused().is_some_and(|open| open.report.waits())
+    }
+
+    /// Whether the person was told that the front document's signatures are being checked, and has not
+    /// been told more: what a window's title names. A document that names no signature is not said to
+    /// have one while its earlier revisions are asked, though [`Self::report_waits`] for it too.
+    #[must_use]
+    pub fn checks_signatures(&self) -> bool {
         self.focused()
-            .is_some_and(|open| open.report.waits())
+            .is_some_and(|open| open.report == Report::Waiting)
     }
 
     /// Makes here every report a person waits for and nothing is making, for a host that could get

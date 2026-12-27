@@ -5,6 +5,7 @@
 
 use super::what_a_change_was::{LEVELS, SECOND_VALUE, after, signed_with_page};
 use super::*;
+use crate::revision::Kind;
 
 /// The fixture's page, listing `annotations`.
 fn page(annotations: &str) -> String {
@@ -183,6 +184,9 @@ fn several_items_chosen_in_a_list_are_a_field_filled_in() {
         (list, "/V (a) /I [7]", None),
         (list, "/V (a) /I [0 (b)]", None),
         (list, "/V (a) /I (a)", None),
+        // None is selected, and one is named.
+        (list, "/V (a) /I []", None),
+        (list, "/V (other) /I []", None),
         (list, "/I [0]", None),
         (list, "/TI 2", None),
         (list, "/V (a) /TI (b)", None),
@@ -201,6 +205,58 @@ fn several_items_chosen_in_a_list_are_a_field_filled_in() {
         (format!("{list} /V (b) /I [0 2]"), Some(1)),
     ] {
         is_permitted_from(&now, &written_again(&chosen, &now, &[]), from);
+    }
+}
+
+/// **`/I` alone tells two items of one export value apart**, which is what Table 234 requires it for:
+/// "when two or more elements in the Opt array have different names but the same export value". And no
+/// item is selected where a person typed a text that is none of them (Table 233, bit 19).
+#[test]
+fn an_item_is_chosen_by_its_place_and_a_typed_text_by_none() {
+    let named = "/FT /Ch /T (Answer) /Opt [[(1) (Red)] [(1) (Blue)] [(2) (Green)]]";
+    let first = format!("{named} /V (1) /I [0]");
+    for (value, from) in [
+        ("/V (1) /I [1]", Some(1)),
+        ("/V (1) /I [2]", None),
+        ("/V (1) /I [0 1]", None),
+        ("/V (1) /I []", None),
+        ("/V (1)", None),
+    ] {
+        let now = format!("{named} {value}");
+        let comparison = written_again(&first, &now, &[]);
+        is_permitted_from(value, &comparison, from);
+        if from.is_some() {
+            let kinds = comparison.kinds();
+            assert!(kinds.iter().any(|(kind, _)| *kind == Kind::FieldFilledIn));
+        }
+    }
+    // One that named another item than the value when it was signed is no choice made since.
+    let differs = format!("{named} /V (1) /I [2]");
+    let now = format!("{named} /V (1) /I [1]");
+    is_permitted_from("differs", &written_again(&differs, &now, &[]), None);
+
+    let combo = |flags: u32| format!("/FT /Ch /Ff {flags} /T (Answer) /Opt [(a) [(b) (Bee)]]");
+    for (flags, value, from) in [
+        (393_216, "/V (other) /I []", Some(1)),
+        (393_216, "/V (a) /I [0]", Some(1)),
+        (393_216, "/V (a) /I []", None),
+        (393_216, "/V (Bee) /I []", None),
+        (393_216, "/V (other) /I [0]", None),
+        (131_072, "/V (other) /I []", None),
+    ] {
+        let was = combo(flags);
+        let now = format!("{was} {value}");
+        is_permitted_from(&now, &written_again(&was, &now, &[]), from);
+    }
+}
+
+/// **A name may be shown for one item and be another's export value**, and the values are of one kind.
+#[test]
+fn values_are_read_as_export_values_or_as_names_shown() {
+    let list = "/FT /Ch /Ff 2097152 /T (Answer) /Opt [[(b) (a)] [(c) (b)]]";
+    for value in ["/V [(a) (b)] /I [0 1]", "/V [(b) (c)] /I [0 1]"] {
+        let now = format!("{list} {value}");
+        is_permitted_from(value, &written_again(list, &now, &[]), Some(1));
     }
 }
 
@@ -485,16 +541,105 @@ fn a_button_shown_in_another_state_than_its_value_is_said() {
             "/V /Off /AS /Yes",
             true,
         ),
+        // The page shows that nothing was chosen.
         (
-            "another of the set",
+            "a radio button of a value",
             &radio,
             "/V /Off /AS /Off",
             "/V /Yes /AS /Off",
-            false,
+            true,
         ),
     ] {
         let comparison = written_again(&format!("{field} {was}"), &format!("{field} {now}"), &[]);
         is_permitted_from(case, &comparison, Some(1));
         assert_eq!(comparison.shows_another_state(), said, "{case}");
     }
+    // At level 3 the same box may move in the same update.
+    let comparison = written_again(
+        &format!("{ticked} /V /Off /AS /Off"),
+        &format!("{ticked} /V /Off /AS /Yes /BS << /W 2 >>"),
+        &[],
+    );
+    is_permitted_from("a box with another border", &comparison, Some(2));
+    assert!(
+        comparison.shows_another_state(),
+        "a box with another border"
+    );
+}
+
+/// **A set of radio buttons is asked as one** (§12.7.5.2.4: "The parent field's V entry holds a name
+/// object corresponding to the appearance state of whichever child field is currently in the on
+/// state"). One that is off beside the one that is on says nothing.
+#[test]
+fn a_set_of_radio_buttons_with_a_value_and_none_on_is_said() {
+    let field =
+        |value: &str| format!("<< /FT /Btn /Ff 32768 /T (Answer) {value} /Kids [7 0 R 8 0 R] >>");
+    let kid = |own: &str, state: &str| {
+        format!(
+            "<< /Type /Annot /Subtype /Widget /Parent 6 0 R /Rect [0 0 5 5] /P 3 0 R \
+             /AS /{state} /AP << /N << /{own} 9 0 R /Off 9 0 R >> >> >>"
+        )
+    };
+    for (case, own, was, now, said) in [
+        ("none on", ["A", "B"], ["Off", "Off"], ["Off", "Off"], true),
+        ("on", ["A", "B"], ["Off", "Off"], ["Off", "B"], false),
+        ("another", ["A", "B"], ["Off", "Off"], ["A", "Off"], true),
+        ("alike", ["B", "B"], ["Off", "Off"], ["B", "Off"], false),
+        (
+            "alike, none",
+            ["B", "B"],
+            ["Off", "Off"],
+            ["Off", "Off"],
+            true,
+        ),
+    ] {
+        let signed = signed_with_page(
+            &catalog("6 0 R"),
+            &page("7 0 R 8 0 R"),
+            &[
+                &field(""),
+                &kid(own[0], was[0]),
+                &kid(own[1], was[1]),
+                APPEARANCE,
+            ],
+        );
+        let (value, one, other) = (field("/V /B"), kid(own[0], now[0]), kid(own[1], now[1]));
+        let mut objects = vec![(6, value.as_str())];
+        if now[0] != was[0] {
+            objects.push((7, &one));
+        }
+        if now[1] != was[1] {
+            objects.push((8, &other));
+        }
+        let comparison = after(signed, &objects);
+        is_permitted_from(case, &comparison, Some(1));
+        assert_eq!(comparison.shows_another_state(), said, "{case}");
+    }
+    // A check box with a name of its own that takes its value from the field above (Table 226).
+    let named = kid("B", "Off").replace("/Type /Annot", "/Type /Annot /T (One)");
+    let own = named.replace("/T (One)", "/T (Two) /V /Off");
+    let above = |value: &str| format!("<< /FT /Btn /T (Answer) {value} /Kids [7 0 R 8 0 R] >>");
+    for (kids, said) in [([&named, &own], true), ([&own, &own], false)] {
+        let signed = signed_with_page(
+            &catalog("6 0 R"),
+            &page("7 0 R 8 0 R"),
+            &[&above("/V /Off"), kids[0], kids[1], APPEARANCE],
+        );
+        let comparison = after(signed, &[(6, &above("/V /B"))]);
+        is_permitted_from("a value from above", &comparison, Some(1));
+        assert_eq!(comparison.shows_another_state(), said, "from above");
+    }
+    // The value stood, and the update turned the button of it off.
+    let signed = signed_with_page(
+        &catalog("6 0 R"),
+        &page("7 0 R 8 0 R"),
+        &[
+            &field("/V /B"),
+            &kid("A", "Off"),
+            &kid("B", "B"),
+            APPEARANCE,
+        ],
+    );
+    let comparison = after(signed, &[(8, &kid("B", "Off"))]);
+    assert!(comparison.shows_another_state(), "turned off");
 }

@@ -2846,6 +2846,7 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
             comparison.updates_after(),
             said.join("; ")
         ));
+        notes.extend(done_besides(comparison));
     }
     if let Some(level) = compared.level {
         if let Some(restated) = compared.restated {
@@ -3367,6 +3368,23 @@ fn ranked_by_level(
     });
 }
 
+/// What an update did that no table ranks and a person has to be told, whichever transform the signature
+/// states and whether it states one (ADRs 10434, 10441 and 10469).
+fn done_besides(comparison: &pdf_signature::revision::Comparison) -> impl Iterator<Item = String> {
+    let acts = "an annotation that an update added or changed has an action (§12.6) that came with it: \
+                nothing here says what the action does when a person uses it, or when the page it is on \
+                is opened (Table 197)";
+    let differs = "a check box or a radio button now shows another answer than its field's value, where \
+                   the standard has the two be one (§12.7.5.2): the page shows one answer and the form \
+                   holds another";
+    [
+        comparison.brings_an_action().then(|| acts.to_owned()),
+        comparison.shows_another_state().then(|| differs.to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+}
+
 /// What the two tables that rank a change do not name and this program admits beside what they do
 /// (ADRs 10342 and 10343), said wherever everything that changed was permitted: a person who is told
 /// that an update held only what the tables allow is told what else it held.
@@ -3392,20 +3410,6 @@ fn admitted_besides(comparison: &pdf_signature::revision::Comparison) -> String 
         said.push_str(
             ". The catalog also declares a developer extension beside the validation material, \
              which the table does not name and this program admits, as nothing shows it",
-        );
-    }
-    if comparison.brings_an_action() {
-        said.push_str(
-            ". An annotation among them has an action (§12.6) that came with an update: the table \
-             permits the annotation and says nothing of what the action does when a person uses it, \
-             or when the page it is on is opened (Table 197)",
-        );
-    }
-    if comparison.shows_another_state() {
-        said.push_str(
-            ". A check box or a radio button among them now shows another state than its field's value \
-             names, where the standard has the two be one (§12.7.5.2): the page shows one answer and \
-             the form holds another",
         );
     }
     said
@@ -3515,7 +3519,7 @@ fn what_changed(kind: pdf_signature::revision::Kind) -> &'static str {
         Kind::FieldFilledIn => "a form field filled in",
         Kind::FieldDrawnAgain => {
             "a form field drawn again with the value it had, and whether it shows that value is asked \
-             of check boxes and radio buttons alone"
+             of check boxes and radio buttons alone, and said below where one does not"
         }
         Kind::Signing => "a signature applied",
         Kind::SignatureUndone => "a signature taken away or changed",
@@ -5946,6 +5950,107 @@ mod tests {
                 "{more:?} {end:?} {before:?}: {said}"
             );
         }
+    }
+
+    /// **What an update did that no table ranks is said of every signature** (review 3382 C03, ADR
+    /// 10469): of an ordinary one, which states no level, of a certification that permits it, and of
+    /// one that permits nothing.
+    #[test]
+    fn an_action_and_a_button_shown_otherwise_are_said_whatever_the_signature_is() {
+        const ACTS: &str = "has an action (§12.6) that came with it";
+        const DIFFERS: &str = "the page shows one answer and the form holds another";
+        let of_level = |level: &str| {
+            let (perms, reference) = if level.is_empty() {
+                (String::new(), String::new())
+            } else {
+                (
+                    "/Perms << /DocMDP 4 0 R >>".to_owned(),
+                    format!(
+                        "/Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 {level} >> >> ]"
+                    ),
+                )
+            };
+            (
+                format!(
+                    "<< /Type /Catalog /Pages 2 0 R {perms} \
+                     /AcroForm << /Fields [5 0 R 6 0 R] /SigFlags 3 >> >>"
+                ),
+                format!(
+                    "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached {reference} \
+                     /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                     /Contents <00112233445566778899aabbccddeeff> >>"
+                ),
+            )
+        };
+        let ticked = |state: &str| {
+            format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Btn /T (Agreed) /Rect [0 0 5 5] /V /Off \
+                 /AS /{state} /AP << /N << /Yes 7 0 R /Off 7 0 R >> >> >>"
+            )
+        };
+        let form = "<< /Type /XObject /Subtype /Form /BBox [0 0 5 5] /Length 0 >>\n\
+                    stream\n\nendstream";
+        for level in ["", "/P 1", "/P 2", "/P 3"] {
+            let (catalog, signature) = of_level(level);
+            let said = |objects: &[(u32, &str)]| {
+                let mut bytes = signed_document_with(&catalog, &signature, &[&ticked("Off"), form]);
+                append(&mut bytes, objects);
+                let document = Document::open(bytes).expect("a valid file");
+                about(&document, &crate::TrustPolicy::default()).notes
+            };
+            let times = |notes: &[String], what: &str| {
+                notes.iter().filter(|note| note.contains(what)).count()
+            };
+            let shown = said(&[(6, &ticked("Yes"))]);
+            assert_eq!(times(&shown, DIFFERS), 1, "{level}: {shown:?}");
+            assert_eq!(times(&shown, ACTS), 0, "{level}: {shown:?}");
+            let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Annots [8 0 R] >>";
+            let link = "<< /Type /Annot /Subtype /Link /Rect [0 0 5 5] /A 9 0 R >>";
+            let action = "<< /S /URI /URI (https://example.org) >>";
+            let linked = said(&[(3, page), (8, link), (9, action)]);
+            assert_eq!(times(&linked, ACTS), 1, "{level}: {linked:?}");
+            assert_eq!(times(&linked, DIFFERS), 0, "{level}: {linked:?}");
+        }
+    }
+
+    /// **A look for a declaration that stopped is said to have stopped** (ADR 10438), and not that
+    /// something was found against it.
+    #[test]
+    fn a_declaration_not_followed_is_said_as_that() {
+        let signature = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                         /Reference [ << /Type /SigRef /TransformMethod /DocMDP /TransformParams \
+                         << /Type /TransformParams /V /1.2 /P 3 >> >> ] \
+                         /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                         /Contents <00112233445566778899aabbccddeeff> >>";
+        let catalog = "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> \
+                       /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>";
+        let declares = catalog.replace(
+            "/AcroForm",
+            "/DSS 30 0 R /Extensions << /ESIC << /BaseVersion /1.7 /ExtensionLevel 5 >> >> \
+             /AcroForm",
+        );
+        let mut bytes = signed_document(catalog, signature);
+        append(
+            &mut bytes,
+            &[
+                (1, &declares),
+                (30, "<< /Type /DSS /Certs [31 0 R] >>"),
+                (31, "<< /Length 4 >>\nstream\nDER.\nendstream"),
+            ],
+        );
+        for _ in 0..400 {
+            append(&mut bytes, &[(1, &declares)]);
+        }
+        let document = Document::open(bytes).expect("a valid file");
+        let said = about(&document, &crate::TrustPolicy::default())
+            .notes
+            .join("\n");
+        assert!(
+            said.contains("and found nothing for or against the declaration"),
+            "{said}"
+        );
+        assert!(!said.contains("shall invalidate the signature"), "{said}");
     }
 
     /// **A listed signer's revocation is said with the route it was asked by** (ADR 4160): through

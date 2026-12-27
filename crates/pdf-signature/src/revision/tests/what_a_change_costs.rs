@@ -716,3 +716,42 @@ fn a_kids_array_many_filled_buttons_share_is_read_once() {
         updated(signed(&catalog, page, &extra), &objects)
     });
 }
+
+/// Fields that all have one item of one shared list, whose names are as long as there are fields; and
+/// check boxes that all name one value as long.
+#[test]
+fn a_long_name_many_fields_share_is_read_once() {
+    for button in [false, true] {
+        grows_with_the_file("fields sharing a long name", |count| {
+            let long = "n".repeat(usize::try_from(count).expect("a small count") * 4096);
+            let (shared, field, filled) = if button {
+                (
+                    format!("({long})"),
+                    "/FT /Btn /AS /Off /AP << /N << /Yes 6 0 R /Off 6 0 R >> >>",
+                    "/V 6 0 R",
+                )
+            } else {
+                (
+                    format!("[[(x) ({long})]]"),
+                    "/FT /Ch /Opt 6 0 R",
+                    "/V (x) /I [0]",
+                )
+            };
+            let widget = format!("{field} /T (a) /Rect [0 0 5 5]");
+            let catalog = CATALOG.replace("[5 0 R]", &format!("[5 0 R {}]", references(7, count)));
+            let mut extra = vec![shared];
+            extra.extend((0..count).map(|_| format!("<< {widget} >>")));
+            let objects: Vec<(u32, String)> = (7..7 + count)
+                .map(|number| (number, format!("<< {widget} {filled} >>")))
+                .collect();
+            let page = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>";
+            let bytes = updated(signed(&catalog, page, &extra), &objects);
+            let judgement = counted(bytes.clone()).1.against(Modification::FormFilling);
+            assert!(
+                matches!(judgement, Judgement::WithinWhatIsPermitted { .. }),
+                "{judgement:?}"
+            );
+            bytes
+        });
+    }
+}

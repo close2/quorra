@@ -51,7 +51,8 @@ anything before each object it wrote for that. Telling that file from one of a s
 and where no other signature stands the same hand could write the document anew and leave no trace. The report is no promise that a file
 was never signed, and nothing in it says so.
 
-`quorra`'s title says "signatures not checked yet" for such a document too while its report is made (`Viewer::report_waits`).
+A title names the check only where the person was told of one (`Viewer::checks_signatures`). A host that answers in turns waits for every
+report still to be said (`Viewer::report_waits`).
 
 Tests: `viewer-core`'s `report_beside_the_document::an_unsigned_files_report_reads_no_more_of_a_longer_file` counts the octets read;
 `notes::tests::a_certification_behind_an_update_that_leads_back_to_nothing_is_reported`,

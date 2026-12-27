@@ -1335,7 +1335,7 @@ impl Comparison {
     }
 
     /// Whether an annotation the updates created or modified gained an action: an `/A` or an `/AA` it
-    /// did not state, or states otherwise.
+    /// did not state, or states otherwise; or what such an entry names was written again.
     ///
     /// Table 257's level 3 permits the annotation and its tables give it the action, so the change is
     /// ranked as the annotation is, and what it does when a person uses it, or opens its page (Table
@@ -1873,7 +1873,8 @@ struct Evidence<'a> {
     /// The object streams the current table reads objects from.
     carriers: BTreeSet<u32>,
     /// The changed objects the document leads to ([`reach::still_reached`]). One written over an
-    /// object of the signed revision may be missing here, and is judged by what it was.
+    /// object of the signed revision may be missing here, and is judged by what it was, but for what
+    /// left with its store ([`Self::has_left_with_its_store`]).
     of_the_document: BTreeSet<u32>,
     /// The document timestamps the updates added.
     timestamps: Timestamps,
@@ -2047,9 +2048,10 @@ impl<'a> Evidence<'a> {
     fn named(&self) -> Named {
         let mut named = Named::default();
         for (&number, &bucket) in &self.buckets {
-            let is_outside = bucket == Bucket::Added
+            let is_outside = (bucket == Bucket::Added
                 && !self.of_the_document.contains(&number)
-                && !self.carries_the_update(number);
+                && !self.carries_the_update(number))
+                || self.has_left_with_its_store(number);
             if bucket == Bucket::Removed || is_outside {
                 continue;
             }
@@ -2143,6 +2145,13 @@ impl<'a> Evidence<'a> {
             && !self.named.elsewhere.contains(&number)
             && !self.named.properties.contains(&number)
             && !self.named.arrays.contains_key(&number)
+    }
+
+    /// Whether changed object `number` is one the signed revision had in its document security store
+    /// and nowhere else, and that the document leads to no more ([`reach::still_reached`]).
+    fn has_left_with_its_store(&self, number: u32) -> bool {
+        self.ways(number).is_some_and(Ways::only_the_store)
+            && !self.of_the_document.contains(&number)
     }
 
     /// The ways the signed revision reaches changed object `number`, where it does.
@@ -2290,6 +2299,16 @@ fn classify(
         }
         claims.place_object(number, claim);
     }
+    // A field whose value alone was written again is drawn from it as one that was written is.
+    for field in part::place_what_stood(&evidence, &mut claims) {
+        let Object::Dictionary(dict) = evidence.after(field) else {
+            continue;
+        };
+        for (widget, dict) in evidence.fields_after.widgets(field, &dict) {
+            let filled = Exercise::Did(Operation::FormFilledIn);
+            of_a_field.show(widget, filled, Bucket::Redefined, &dict);
+        }
+    }
 
     one_annotation_for_each_signature(&evidence, &mut claims);
     raise_what_was_claimed(
@@ -2353,6 +2372,10 @@ fn classify(
 /// [`Comparison::brings_an_action`].
 fn brings_an_action(evidence: &Evidence<'_>, claims: &Claims) -> bool {
     claims.of_kind(Kind::Annotation).into_iter().any(|number| {
+        // An action the signed revision's annotation names, or what it runs, written again.
+        if evidence.ways(number).is_some_and(|ways| ways.acts) {
+            return !evidence.after(number).is_null();
+        }
         let Object::Dictionary(now) = evidence.after(number) else {
             return false;
         };
@@ -2815,8 +2838,8 @@ impl Evidence<'_> {
             }
         }
         // Where the tree yields no page, a reader looks for the objects that say they are one.
-        if bucket == Bucket::Added
-            && !self.of_the_document.contains(&number)
+        if (bucket == Bucket::Added && !self.of_the_document.contains(&number)
+            || self.has_left_with_its_store(number))
             && dict
                 .as_ref()
                 .is_none_or(|dict| name(dict, "Type").as_deref() != Some("Page"))
@@ -2957,11 +2980,16 @@ impl Evidence<'_> {
 
     /// The claim of a field filled in and changed no other way, `was` before and `now` since.
     fn filled_in(&self, was: &Dictionary, now: &Dictionary) -> Claim {
-        let value = inherited_value(self.current, now);
-        if !can_be_a_value(self.current, &value) {
+        if !self.fields_after.has_a_value(now) {
             return Claim::NOT_PLACED;
         }
-        let kind = if same_value(Some(&inherited_value(self.signed, was)), Some(&value)) {
+        // Another item of the same export value is another choice (Table 234's `/I`).
+        let is_the_choice = same_value(was.get("I"), now.get("I"));
+        let kind = if is_the_choice
+            && self
+                .fields_after
+                .has_the_value_of(now, &self.fields_before, was)
+        {
             Kind::FieldDrawnAgain
         } else {
             Kind::FieldFilledIn
@@ -3020,7 +3048,7 @@ impl Evidence<'_> {
         let filling = filling::is_filling(
             self,
             field.as_deref().unwrap_or_default(),
-            dict,
+            (was, dict),
             moved.iter().map(Vec::as_slice),
         );
         if field.is_some()
@@ -3062,7 +3090,7 @@ impl Evidence<'_> {
         // What a field holds is no entry of its widget's, so a value is judged above or not at all.
         if field.as_deref() != Some("Sig")
             && moved.iter().any(|key| key == b"V")
-            && !can_be_a_value(self.current, &inherited_value(self.current, dict))
+            && !self.fields_after.has_a_value(dict)
         {
             return Claim::NOT_PLACED;
         }
@@ -4491,11 +4519,6 @@ pub(crate) fn field_type(document: &Document, dict: &Dictionary) -> Option<Strin
     None
 }
 
-/// The value of a field: Table 226's inheritable `/V`, null where it holds none.
-fn inherited_value(document: &Document, dict: &Dictionary) -> Object {
-    defaults::inherited(document, dict, "V")
-}
-
 /// Whether `value` may be the value of a field other than a signature field: a name (§12.7.5.2), a
 /// text string or stream (§12.7.5.3), an array of them (§12.7.5.4), or none. A dictionary is the
 /// value of a signature field alone (§12.7.5.5), and an update that writes one here did not fill
@@ -4504,6 +4527,7 @@ fn can_be_a_value(document: &Document, value: &Object) -> bool {
     match value {
         Object::Dictionary(_) => false,
         Object::Array(members) => members.iter().all(|member| {
+            steps::step();
             !matches!(
                 document.resolve(member),
                 Object::Dictionary(_) | Object::Array(_) | Object::Stream(_)
@@ -4595,6 +4619,7 @@ fn restated(before: &Object, after: &Object) -> bool {
 /// rewrite, one has a rectangle that differs only in this and seven have rectangles that really
 /// moved, and the difference decides whether each is a filled field or a modified annotation.
 fn same_value(before: Option<&Object>, after: Option<&Object>) -> bool {
+    steps::step();
     match (before, after) {
         (Some(Object::Integer(before)), Some(Object::Real(after)))
         | (Some(Object::Real(after)), Some(Object::Integer(before))) => {
@@ -4759,6 +4784,8 @@ mod tests {
     mod what_an_added_page_is;
     #[path = "what_an_update_adds.rs"]
     mod what_an_update_adds;
+    #[path = "what_goes_with_an_annotation.rs"]
+    mod what_goes_with_an_annotation;
     #[path = "what_people_do_to_a_signed_file.rs"]
     mod what_people_do_to_a_signed_file;
     #[path = "what_reads_otherwise.rs"]
