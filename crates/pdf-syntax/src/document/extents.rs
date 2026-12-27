@@ -192,9 +192,13 @@ mod tests {
     /// which is read to the end of the file, and as many of those behind an integer, which are read
     /// to see that it begins no reference. What the pass came to is what each reads as alone,
     /// and an object it did not come to is not said to be read within anything.
+    ///
+    /// Under miri there are 200 of each: the interpreter is there for the pass's reading of
+    /// objects over one another, which every header past the first repeats, and at 200 a pass that
+    /// read each to its end would read fifty times the file, which the last assertion refuses.
     #[test]
     fn objects_that_run_to_one_end_cost_the_file_once() {
-        const HEADERS: usize = 20_000;
+        const HEADERS: usize = if cfg!(miri) { 200 } else { 20_000 };
         const CLOSE: &str = "\nendobj\n";
         let closed = ")".repeat(HEADERS);
         for (head, end_of_all, is_open) in [
