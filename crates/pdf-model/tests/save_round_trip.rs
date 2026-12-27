@@ -1808,11 +1808,13 @@ fn ratchet(tally: &Tally, population: usize) {
         tally.with_text_field,
         80,
     );
-    gate_ratchet::floor("saved under Restrict(On)", tally.on.saved, 957);
+    // `poppler-742-0-fuzzed.pdf`'s page tree leads to no page, and a copy that states one over the
+    // pages found holds the edit, so it saves (ADR 10326) and its free text is one more checked.
+    gate_ratchet::floor("saved under Restrict(On)", tally.on.saved, 958);
     gate_ratchet::floor(
         "free texts checked under Restrict(On)",
         tally.on.free_texts_checked,
-        955,
+        956,
     );
     gate_ratchet::floor(
         "field values checked under Restrict(On)",
