@@ -1895,7 +1895,7 @@ impl App {
             drawing.push_str(" — ");
             drawing.push_str(viewer_host::native_window::NOT_CENTRED_TITLE);
         }
-        if self.viewer.report_waits() {
+        if self.viewer.checks_signatures() {
             drawing.push_str(" — ");
             drawing.push_str(viewer_host::status::CHECKING_SIGNATURES);
         }
