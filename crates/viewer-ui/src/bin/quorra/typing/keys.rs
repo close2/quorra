@@ -54,7 +54,7 @@ impl App {
             Key::Named(NamedKey::Escape) => return self.abandon_on_escape(&aim),
             // Table 231 bit 14's password is not to be read, and a clipboard is where it would be.
             Key::Character("c" | "x") if self.control && echo.is_some() => {
-                println!("note: a password field's value is not copied");
+                viewer_host::tell!("note: a password field's value is not copied");
                 return true;
             }
             // Ctrl + C, X and V, which needed no message at all — see `clipped`.

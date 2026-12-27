@@ -93,12 +93,6 @@ impl ConfinedWindow {
             self.unpack(asked, name, bytes, fragment);
             return;
         }
-        if asked == viewer_core::Extraction::Asked
-            && let Err(refusal) = self.owed.answered_with_an_extraction(bytes.len())
-        {
-            self.say(&refusal);
-            return;
-        }
         let directory = self.directory();
         let said = viewer_host::saving::extracted(
             asked,
@@ -137,8 +131,7 @@ impl ConfinedWindow {
                 // A cell, so the one answer the dialogue gives moves the bytes out rather than
                 // copying the document.
                 let held = std::cell::Cell::new(Some((bytes, fragment)));
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Embedded.title(),
                     &question,
                     Rc::new(move |proceed| {
@@ -212,8 +205,7 @@ impl ConfinedWindow {
                 let me = self.me.clone();
                 let asker = self.asker();
                 let name = name.to_owned();
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Document.title(),
                     &question,
                     Rc::new(move |proceed| {
@@ -303,8 +295,7 @@ impl ConfinedWindow {
                 let me = self.me.clone();
                 let asker = self.asker();
                 let (name, path) = (name.to_owned(), path.to_owned());
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Document.title(),
                     &question,
                     Rc::new(move |proceed| {
@@ -357,8 +348,7 @@ impl ConfinedWindow {
             viewer_host::Sending::Ask(words) => {
                 let me = self.me.clone();
                 let asker = self.asker();
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Fetch.title(),
                     &words,
                     Rc::new(move |proceed| {
@@ -431,8 +421,7 @@ impl ConfinedWindow {
                     let words = unreached.question();
                     let asker = self.asker();
                     let me = self.me.clone();
-                    crate::host::question_window(
-                        &self.window,
+                    self.put_the_question(
                         unreached.subject().title(),
                         &words,
                         Rc::new(move |proceed| {
@@ -484,8 +473,7 @@ impl ConfinedWindow {
                 let me = self.me.clone();
                 let asker = self.asker();
                 let name = name.to_owned();
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Import.title(),
                     &question,
                     Rc::new(move |proceed| {

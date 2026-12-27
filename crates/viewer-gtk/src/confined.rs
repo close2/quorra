@@ -445,8 +445,6 @@ pub struct ConfinedWindow {
     /// Whether the document's report and its open sequence are still owed, which its first frame on
     /// the screen asks for (ADRs 1044, 1602).
     report_due: viewer_host::report::Due,
-    /// The saves and the copies the worker was asked for and has not answered.
-    owed: viewer_host::saving::Owed,
     /// One picture per page shown, reused across frames.
     pictures: Vec<gtk4::Picture>,
     /// The textures those widgets show, each kept until its pixels change (ADR 10122).
@@ -663,7 +661,6 @@ impl ConfinedWindow {
                 edits: viewer_host::unsaved::Edits::default(),
                 kept: viewer_host::kept_edits::KeptEdits::default(),
                 report_due: viewer_host::report::Due::default(),
-                owed: viewer_host::saving::Owed::default(),
                 pictures: Vec::new(),
                 textures: crate::page::Textures::default(),
                 slots: Vec::new(),
@@ -856,7 +853,7 @@ impl ConfinedWindow {
             .map_err(|problem| self.cannot_open(&problem))?;
         let supply = self.confining.reader.commands();
         for refusal in &supply.refused {
-            eprintln!("note: {refusal}");
+            viewer_host::say!("note: {refusal}");
         }
         let (width, height, scale) = self.viewport.unwrap_or((0, 0, 1.0));
         let mut opening = vec![Command::Resize {
@@ -900,6 +897,10 @@ impl ConfinedWindow {
     /// prompt goes up while attempts are left, and the attempts' end is said and leaves the window
     /// open — [`viewer_host::password`]'s rules, every window's (ADR 5103).
     fn password_required(&mut self) {
+        // The prompt on the screen is answered before another stands over it.
+        if self.prompt.is_some() {
+            return;
+        }
         self.file.locked();
         match self.asking.required() {
             viewer_host::password::Ask::Prompt { attempt, of } => {
@@ -995,7 +996,6 @@ impl ConfinedWindow {
             if handed.lost {
                 self.edits_lost();
             }
-            self.owed = viewer_host::saving::Owed::of_waiting(&self.held);
             // Ahead of the view, which may be of a page the opening scripts first ran without.
             let presented = self.report_due.reopening(handed.same);
             opening.extend(self.kept.reopened(DOCUMENT, presented));
@@ -1081,7 +1081,7 @@ impl ConfinedWindow {
     /// is otherwise — the newest viewport only, since an older one is a size nobody will see.
     pub(crate) fn dispatch(&mut self, command: Command) {
         if let Some(stopped) = &self.stopped {
-            eprintln!("note: not sent, because {stopped}");
+            viewer_host::say!("note: not sent, because {stopped}");
             return;
         }
         let Some(command) = self.kept.goes_first(command) else {
@@ -1481,8 +1481,7 @@ impl ConfinedWindow {
             viewer_host::Link::Ask(words) => {
                 let me = self.me.clone();
                 let asker = self.asker();
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::Subject::Link.title(),
                     &words,
                     Rc::new(move |proceed| {
@@ -1578,7 +1577,7 @@ impl ConfinedWindow {
     /// because a needle and a copy's count can carry what the reader typed or the document holds.
     fn say(&mut self, what: &str) {
         let said = of_the_worker(what.to_owned());
-        eprintln!("{said}");
+        viewer_host::say!("{said}");
         self.said = Some(said);
     }
 
@@ -1609,7 +1608,7 @@ impl ConfinedWindow {
     fn stop(&mut self, said: String) {
         self.print_lost(&said);
         let said = of_the_worker(said);
-        eprintln!("{said}");
+        viewer_host::say!("{said}");
         self.stopped = Some(said);
         self.worker_gone();
         if let Some(said) = self.kept.abandoned() {
@@ -1627,17 +1626,15 @@ impl ConfinedWindow {
     /// Takes what `goes` out of what waits for the worker, and says that it was not done, and `why`.
     fn waited_in_vain(&mut self, goes: viewer_host::kept_edits::Goes, why: &str) {
         let waited: Vec<Command> = self.held.extract_if(.., |held| goes.takes(held)).collect();
-        self.owed = viewer_host::saving::Owed::of_waiting(&self.held);
         if let Some(said) = viewer_host::kept_edits::not_done(&waited, why) {
             self.say(&said);
         }
     }
 
-    /// The worker is gone, whether another is started or not, and with it the saves it owed and a
-    /// file it held for a password.
+    /// The worker is gone, whether another is started or not, and with it a file it held for a
+    /// password.
     fn worker_gone(&mut self) {
         self.worker = None;
-        self.owed = viewer_host::saving::Owed::default();
         if let Some(prompt) = self.prompt.take() {
             // Destroyed rather than closed: a close is the reader's decline.
             prompt.destroy();
@@ -1668,7 +1665,7 @@ impl ConfinedWindow {
         match self.resuming.after(problem) {
             Resume::Stop => self.stop(problem.to_string()),
             Resume::Reopen(reopen) => {
-                eprintln!(
+                viewer_host::say!(
                     "{problem}; starting another and returning to page {} at the magnification \
                      and position the reader was at — attempt {} of {}.",
                     reopen.view.page.saturating_add(1),
@@ -1836,7 +1833,6 @@ impl ConfinedWindow {
             // Another file's objects are not the ones held, so its page starts with nothing held.
             self.let_go();
             self.edits = viewer_host::unsaved::Edits::Saved;
-            self.owed = viewer_host::saving::Owed::default();
             // The worker's plan was of the file that was here before.
             self.pages_left = 0;
             self.strip.rename(&self.column, self.file.name());
@@ -1882,13 +1878,13 @@ impl ConfinedWindow {
             Event::Opened { .. } => self.document_opened(),
             asked @ Event::NeedsFile { .. } => self.asked_for_a_file(asked),
             Event::Refused { notes, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     of_the_worker(viewer_host::policy::refused(&notes))
                 );
             }
             Event::Warned { notes, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     of_the_worker(viewer_host::policy::warned(&notes))
                 );
@@ -1998,7 +1994,7 @@ impl ConfinedWindow {
                 declined,
             } = framed;
             if declined {
-                eprintln!(
+                viewer_host::say!(
                     "note: page {} drew without a mark it could not draw",
                     page.saturating_add(1)
                 );
@@ -2119,7 +2115,7 @@ impl ConfinedWindow {
             self.trace.say(Topic::Frames, format_args!("{traced}"));
         }
         for said in &handed.said {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         for draw in handed.back {
             self.drawing.ask(draw);
@@ -2165,7 +2161,7 @@ impl ConfinedWindow {
                 continue;
             };
             for declined in &done.declined {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     of_the_worker(format!(
                         "page {}: {declined:?}",
@@ -2179,7 +2175,7 @@ impl ConfinedWindow {
                     Content::Pixels(Arc::new(raster.into()), (0.0, 0.0))
                 }
                 Some(Rendered::Failed(why)) => {
-                    eprintln!(
+                    viewer_host::say!(
                         "note: {}",
                         of_the_worker(format!(
                             "page {} could not be drawn: {why}",
@@ -2324,7 +2320,8 @@ impl ConfinedWindow {
             title.push_str(viewer_host::video::HOLDING);
         }
         if self.strip.is_front(self.column.upcast_ref()) {
-            self.window.set_title(Some(&title));
+            self.window
+                .set_title(Some(&viewer_host::terminal::line(format_args!("{title}"))));
         }
     }
 
@@ -2439,7 +2436,7 @@ fn print_the_report(page: Option<usize>, notes: Vec<String>) {
             Some(page) => format!("page {}: {note}", page.saturating_add(1)),
             None => format!("document: {note}"),
         };
-        eprintln!("{}", of_the_worker(line));
+        viewer_host::say!("{}", of_the_worker(line));
     }
 }
 

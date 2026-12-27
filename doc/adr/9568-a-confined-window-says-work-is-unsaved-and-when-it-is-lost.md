@@ -1,6 +1,7 @@
 # 9568 — A confined window says work is unsaved, says when it is lost, and takes no save it did not ask for
 
 **Amended by ADR 10320**: a change the worker has not answered counts as unsaved at a close.
+**Amended by ADR 10442**: `Owed` is gone; an answer nobody asked for ends in `viewer-confined`, before any window.
 
 Session 3180. Status: **accepted**, built in `crates/viewer-host/src/unsaved.rs` (`Edits`, `Closing`),
 `crates/viewer-host/src/saving.rs` (`Owed`), and both confined windows. Answers review 3174's H04, H05 and H14 and

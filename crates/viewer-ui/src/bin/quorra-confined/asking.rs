@@ -139,7 +139,7 @@ impl Host {
     /// Takes down the card of a question nobody can answer any more, and says so.
     pub(crate) fn take_down_the_card(&mut self) {
         if self.asked.take().is_some() {
-            eprintln!("note: {}", viewer_host::asker::withdrawn(1));
+            viewer_host::say!("note: {}", viewer_host::asker::withdrawn(1));
             self.question.answered();
             self.card_changed();
         }
@@ -149,7 +149,7 @@ impl Host {
     pub(crate) fn open_uri(&mut self, uri: &str) {
         let uri = viewer_host::resolve_uri(Some(self.file.path()), uri);
         match viewer_host::link(&uri, self.links) {
-            viewer_host::Link::Say(note) => eprintln!("{note}"),
+            viewer_host::Link::Say(note) => viewer_host::say!("{note}"),
             viewer_host::Link::Ask(words) => self.put_the_question(Asked::Link { uri }, &words),
         }
     }
@@ -180,7 +180,7 @@ impl Host {
                 &question,
             ),
             viewer_host::Remote::Refuse(why) => {
-                eprintln!("note: {why}");
+                viewer_host::say!("note: {why}");
                 self.dispatch(wanted.supplied(None));
             }
         }
@@ -208,7 +208,7 @@ impl Host {
             }
         }
         if self.asked.is_some() {
-            self.decline(asked, "another question is already on the window");
+            self.decline(asked, viewer_host::question_queue::ALREADY_ASKED);
             return;
         }
         self.asked = Some(asked);
@@ -220,9 +220,9 @@ impl Host {
     /// A question that was never put, said with the reason and answered as a `no`.
     fn decline(&mut self, asked: Asked, why: &str) {
         match asked {
-            Asked::Link { uri } => eprintln!("{}", viewer_host::uri_note(&uri, Some(why))),
+            Asked::Link { uri } => viewer_host::say!("{}", viewer_host::uri_note(&uri, Some(why))),
             Asked::Remote { wanted, name, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::remote_note(wanted.purpose, &name, Some(why))
                 );
@@ -234,27 +234,27 @@ impl Host {
                 document,
                 submission,
             } => {
-                eprintln!(
+                viewer_host::say!(
                     "{}",
                     viewer_host::policy::submission_note(&submission, Some(why))
                 );
                 self.dispatch(Command::Unanswered { document });
             }
             Asked::Reach { unreached } => {
-                eprintln!("{}", unreached.declined(why));
+                viewer_host::say!("{}", unreached.declined(why));
                 if let Some(command) = unreached.ended() {
                     self.dispatch(command);
                 }
             }
             Asked::Fetch { wanted, url } => {
-                eprintln!("{}", viewer_host::fetch_note(&url, Some(why)));
+                viewer_host::say!("{}", viewer_host::fetch_note(&url, Some(why)));
                 self.dispatch(wanted.supplied(None));
             }
-            Asked::Launched { name, .. } => eprintln!(
+            Asked::Launched { name, .. } => viewer_host::say!(
                 "note: {}",
                 viewer_host::remote_note(Purpose::LaunchDocument, &name, Some(why))
             ),
-            Asked::Media { document, handed } => eprintln!(
+            Asked::Media { document, handed } => viewer_host::say!(
                 "note: {}",
                 viewer_host::policy::media_note(&document, &handed.describe(), why)
             ),
@@ -263,14 +263,14 @@ impl Host {
                 operation,
                 number,
             } => {
-                eprintln!("note: {} ({why})", viewer_host::declined(operation));
+                viewer_host::say!("note: {} ({why})", viewer_host::declined(operation));
                 let answer = Command::Answer {
                     document,
                     proceed: false,
                 };
                 self.dispatch(answer.in_answer_to(number));
             }
-            Asked::FreshCopy { .. } => eprintln!(
+            Asked::FreshCopy { .. } => viewer_host::say!(
                 "note: no copy was offered — {why}; your changes are still unsaved, and the next \
                  save offers it again"
             ),
@@ -298,12 +298,12 @@ impl Host {
             return;
         };
         match asked {
-            Asked::Link { uri } => eprintln!("{}", viewer_host::answered(&uri, proceed)),
+            Asked::Link { uri } => viewer_host::say!("{}", viewer_host::answered(&uri, proceed)),
             Asked::Remote { wanted, name, path } if proceed => {
                 self.supply_remote(wanted, &name, path, None);
             }
             Asked::Remote { wanted, name, .. } => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::remote_declined(wanted.purpose, &name)
                 );
@@ -317,7 +317,7 @@ impl Host {
                 document,
                 submission,
             } => {
-                eprintln!(
+                viewer_host::say!(
                     "{}",
                     viewer_host::policy::submission_note(&submission, Some(&you_did_not()))
                 );
@@ -325,7 +325,7 @@ impl Host {
             }
             Asked::Reach { unreached } if proceed => self.resend(*unreached),
             Asked::Reach { unreached } => {
-                eprintln!("{}", unreached.declined(&you_did_not()));
+                viewer_host::say!("{}", unreached.declined(&you_did_not()));
                 if let Some(command) = unreached.ended() {
                     self.dispatch(command);
                 }
@@ -334,23 +334,23 @@ impl Host {
                 self.start_fetch(wanted, url, None);
             }
             Asked::Fetch { wanted, url } => {
-                eprintln!("{}", viewer_host::fetch_note(&url, Some(&you_did_not())));
+                viewer_host::say!("{}", viewer_host::fetch_note(&url, Some(&you_did_not())));
                 self.dispatch(wanted.supplied(None));
             }
             Asked::Launched { name, path } if proceed => {
                 hand_over(&name, &path, &viewer_host::policy::handed(&name));
             }
-            Asked::Launched { name, .. } => eprintln!(
+            Asked::Launched { name, .. } => viewer_host::say!(
                 "note: {}",
                 viewer_host::remote_declined(Purpose::LaunchDocument, &name)
             ),
             Asked::Media { document, handed } if proceed => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::hand_over_media(&document, &handed, None)
                 );
             }
-            Asked::Media { document, handed } => eprintln!(
+            Asked::Media { document, handed } => viewer_host::say!(
                 "note: {}",
                 viewer_host::policy::media_declined(&document, &handed)
             ),
@@ -360,19 +360,18 @@ impl Host {
                 number,
             } => {
                 if !proceed {
-                    eprintln!("note: {}", viewer_host::declined(operation));
+                    viewer_host::say!("note: {}", viewer_host::declined(operation));
                 }
                 self.dispatch(Command::Answer { document, proceed }.in_answer_to(number));
             }
             Asked::FreshCopy { document } if proceed => {
-                self.owed.asked_for_a_copy();
                 self.dispatch(Command::SaveFreshCopy {
                     document,
                     protection: CopyProtection::Carried,
                 });
             }
             Asked::FreshCopy { .. } => {
-                eprintln!("note: no copy was written, and your changes are still unsaved");
+                viewer_host::say!("note: no copy was written, and your changes are still unsaved");
             }
         }
     }
@@ -395,7 +394,7 @@ impl Host {
             self.media_files,
             viewer_host::policy::DESKTOP_PORTAL,
         ) {
-            viewer_host::Handing::Hand { handed, note } => eprintln!(
+            viewer_host::Handing::Hand { handed, note } => viewer_host::say!(
                 "note: {}",
                 viewer_host::hand_over_media(&label, &handed, note.as_ref())
             ),
@@ -406,7 +405,7 @@ impl Host {
                 },
                 &question,
             ),
-            viewer_host::Handing::Refuse(said) => eprintln!("note: {said}"),
+            viewer_host::Handing::Refuse(said) => viewer_host::say!("note: {said}"),
         }
     }
 
@@ -423,7 +422,7 @@ impl Host {
         ) {
             None => {}
             Some(viewer_host::Launched::Program(said) | viewer_host::Launched::Refuse(said)) => {
-                eprintln!("note: {said}");
+                viewer_host::say!("note: {said}");
             }
             Some(viewer_host::Launched::Hand { warning }) => hand_over(
                 name,
@@ -457,7 +456,7 @@ impl Host {
         let bytes = match viewer_host::policy::read_linked(purpose, &path) {
             Ok((file, bytes)) => {
                 if let Some(note) = note {
-                    eprintln!("note: {note}");
+                    viewer_host::say!("note: {note}");
                 }
                 if purpose == Purpose::LaunchDocument {
                     self.launched_elsewhere(name, &path, &bytes);
@@ -466,7 +465,7 @@ impl Host {
                 Some(bytes)
             }
             Err(error) => {
-                eprintln!(
+                viewer_host::say!(
                     "note: {}",
                     viewer_host::remote_note(purpose, name, Some(&error.to_string()))
                 );
@@ -502,7 +501,7 @@ fn you_did_not() -> String {
 /// where it could not be (ADR 2171).
 fn hand_over(name: &str, path: &Path, said: &str) {
     match viewer_host::policy::hand_over(path) {
-        Ok(()) => eprintln!("note: {said}"),
-        Err(error) => eprintln!("note: Launch: {name} could not be handed over — {error}"),
+        Ok(()) => viewer_host::say!("note: {said}"),
+        Err(error) => viewer_host::say!("note: Launch: {name} could not be handed over — {error}"),
     }
 }

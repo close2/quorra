@@ -391,8 +391,7 @@ impl ConfinedWindow {
             Held::Refuse(said) => self.refuse_the_print(said),
             Held::Ask { question, declined } => {
                 let me = self.me.clone();
-                crate::host::question_window(
-                    &self.window,
+                self.put_the_question(
                     viewer_host::printing::PRINT_LOSSES_TITLE,
                     &question,
                     Rc::new(move |proceed| {

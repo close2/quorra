@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use viewer_core::{Answer, Command, Find, PointerAction, Query};
+use viewer_host::{say, tell};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
@@ -62,7 +63,7 @@ impl App {
         if matches!(act, viewer_host::WindowAct::DeleteHeld) {
             self.delete_the_held();
         } else {
-            println!("note: {}", self.arranging.toggle_arranging());
+            tell!("note: {}", self.arranging.toggle_arranging());
             self.drawing = None;
         }
         self.redraw();
@@ -72,7 +73,7 @@ impl App {
     /// held in a tab that still waits for a page's read is not outlined, and is not deleted.
     fn delete_the_held(&mut self) {
         if self.arranging.held().is_none() {
-            println!("note: {}", viewer_host::annotating::NOTHING_HELD);
+            tell!("note: {}", viewer_host::annotating::NOTHING_HELD);
             return;
         }
         let file = self.viewer.in_front();
@@ -81,12 +82,12 @@ impl App {
             self.catch_up();
         }
         if !shown || self.viewer.in_front() != file {
-            println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
+            tell!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
             return;
         }
         match self.arranging.delete_held(&self.viewer) {
             Some(command) => self.dispatch(command),
-            None => println!("note: {}", viewer_host::annotating::NOTHING_HELD),
+            None => tell!("note: {}", viewer_host::annotating::NOTHING_HELD),
         }
     }
 
@@ -94,7 +95,7 @@ impl App {
     fn let_go_of_annotations(&mut self) -> bool {
         let arranging = self.arranging.let_go();
         if arranging {
-            println!("note: the page's annotations are let go");
+            tell!("note: the page's annotations are let go");
             self.redraw();
         }
         arranging
@@ -232,7 +233,7 @@ impl App {
         };
         self.measured =
             viewer_host::measuring::said(points.len(), traced.as_ref(), located.as_ref());
-        println!("note: {}", self.measured);
+        tell!("note: {}", self.measured);
         self.retitle();
     }
 }
@@ -828,7 +829,7 @@ impl App {
         // **A synchronous sound or movie holds the reader** until it ends: every other key is
         // refused and said (Table 212's `/Synchronous`, ADR 3343; Table 307's, ADR 3853).
         if let Some(held) = self.held() {
-            println!("note: {held}");
+            tell!("note: {held}");
             return;
         }
         // **And the up and down arrows, which move its selection** (ADR 1786): the keys a native
@@ -951,7 +952,7 @@ impl App {
             viewer_host::Decided::Activate { annotation, .. } => {
                 self.dispatch(Command::Activate(annotation));
             }
-            viewer_host::Decided::Say(said) => println!("note: {said}"),
+            viewer_host::Decided::Say(said) => tell!("note: {said}"),
             viewer_host::Decided::Send(command) => self.send(command),
             viewer_host::Decided::Fill(commands) => {
                 for command in commands {
@@ -1030,7 +1031,7 @@ impl App {
             viewer_host::WindowAct::Measure => {
                 let on = self.measuring.toggle();
                 self.measured = viewer_host::measuring::switched(on);
-                println!("note: {}", self.measured);
+                tell!("note: {}", self.measured);
                 self.retitle();
             }
             // The rows are taken as the menu goes up, because what it says is a function of two
@@ -1051,7 +1052,7 @@ impl App {
             // sends no `Command::Delegate` and places no toolkit control: what it draws is the
             // widget's own appearance stream, which is inside that rectangle by construction. So
             // the answer is the same one the native hosts give for a page whose controls all fit.
-            viewer_host::WindowAct::FitControls => println!(
+            viewer_host::WindowAct::FitControls => tell!(
                 "note: every §12.7 control on this page already fits its /Rect — this host draws \
                  the widget's own appearance rather than placing a toolkit control, so there is \
                  no minimum size to magnify for"
@@ -1068,7 +1069,7 @@ impl App {
                     viewer_host::PrintKey::Ask(command) => self.dispatch(command),
                     viewer_host::PrintKey::End(said) => {
                         self.finish_the_print();
-                        println!("note: {said}");
+                        tell!("note: {said}");
                     }
                 }
             }
@@ -1088,20 +1089,20 @@ impl App {
             // This window draws its own chrome and has no text entry to put a dialogue in, so the
             // key says where the two preferences are set instead (ADR 4191).
             viewer_host::WindowAct::Preferences => {
-                println!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
+                tell!("note: {}", viewer_host::preferences::IN_WORDS_ONLY);
             }
             // §10.8.3: the state is this window's, because it is a preference a person toggles
             // and `viewer-core` holds none; what crosses is the answer (ADR 1228).
             viewer_host::WindowAct::Separations => {
                 self.separations = !self.separations;
                 self.dispatch(Command::Separations(self.separations));
-                println!("note: {}", viewer_host::separations_note(self.separations));
+                tell!("note: {}", viewer_host::separations_note(self.separations));
             }
             // §14.11.2.2, for `Separations`' reason (ADR 2440).
             viewer_host::WindowAct::Guidelines => {
                 self.guidelines = !self.guidelines;
                 self.dispatch(Command::Guidelines(self.guidelines));
-                println!("note: {}", viewer_host::guidelines_note(self.guidelines));
+                tell!("note: {}", viewer_host::guidelines_note(self.guidelines));
             }
             // The trusted lists' fetch, under the level the menu holds (ADR 2886).
             viewer_host::WindowAct::TrustedLists => self.fetch_trusted_lists(),
@@ -1115,10 +1116,10 @@ impl App {
             }
             viewer_host::WindowAct::FreeText => {
                 self.drawing = if self.drawing.is_some() {
-                    println!("note: not drawing a free text annotation after all");
+                    tell!("note: not drawing a free text annotation after all");
                     None
                 } else {
-                    println!("note: drag out a rectangle for a free text annotation (§12.5.6.6)");
+                    tell!("note: drag out a rectangle for a free text annotation (§12.5.6.6)");
                     Some(Drawing::Armed)
                 };
             }
@@ -1129,7 +1130,7 @@ impl App {
     fn show_the_archive_card(&mut self, choosing: viewer_host::archiving::Choosing) {
         self.cards.put_up();
         self.archive_card.show(choosing);
-        println!(
+        tell!(
             "note: {}: {}",
             viewer_host::archiving::CHOOSING_TITLE,
             viewer_host::archiving::CHOOSING
@@ -1304,7 +1305,7 @@ impl App {
             }
         }
         if self.loading.take().is_some() {
-            println!("note: {}", viewer_host::loading::READ);
+            tell!("note: {}", viewer_host::loading::READ);
         }
         // **What page one does not need is read beside it** (ADR 1543): the outline and the
         // placed page tree, which the open no longer reads, on a thread of their own while
@@ -1337,7 +1338,7 @@ impl App {
         self.loading = None;
         self.ahead = None;
         let said = viewer_host::cannot_open(&self.title, OPENING_STOPPED);
-        eprintln!("{said}");
+        say!("{said}");
         self.refused.say(said);
     }
 
@@ -1441,7 +1442,7 @@ impl App {
             return;
         }
         if self.loading.is_none() {
-            println!("note: {sentence}");
+            tell!("note: {sentence}");
         }
         self.loading = Some(said);
         self.retitle();

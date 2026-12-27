@@ -118,6 +118,13 @@ pub(crate) const FRAME_HEADER_LEN: usize = confined_transport::frame::HEADER_LEN
 /// the growth path is the exceptional one and the reallocations it costs are nobody's hot loop.
 const RESERVE: usize = 256;
 
+/// The most memory the lists of one message take on the side that reads it, their elements counted
+/// at their size here and not at their size on the wire.
+///
+/// A choice, and far past what an honest worker sends: a gibibyte holds the structure of a hundred
+/// full pages, or some ten million of a document's fields' names.
+const MOST_LISTED: usize = 1 << 30;
+
 /// Frame kind: a command for the viewer, from the host.
 pub(crate) const FRAME_COMMAND: u8 = 1;
 /// Frame kind: a question for the viewer, from the host.

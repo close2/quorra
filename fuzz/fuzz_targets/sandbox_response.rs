@@ -17,6 +17,7 @@
 //! - **What decodes once decodes again to the same.**
 //! - **Every length the answer states is recomputed from the bytes** (the module doc of
 //!   `protocol`): a bilevel answer's rows are `ceil(width / 8)` bytes each, as many as the height,
+//!   or one byte for each square of a reduced grid,
 //!   with `concealed` no more than `delivered` and `delivered` no more than the height; a raster's
 //!   samples are `width × height × channels` fields of the precision's width, with a precision in
 //!   `1..=MAX_PRECISION`, a stated grid no smaller than the raster and one depth a channel or
@@ -66,11 +67,19 @@ fuzz_target!(|data: &[u8]| {
         }
         Err(_) => {}
         Ok(Decoded::Bilevel(image)) => {
-            let stride = u64::from(image.width).div_ceil(8);
+            // Packed rows of the filter's grid, or one byte for each square of a reduced one.
+            let (row, rows) = if image.reduction > 1 {
+                (
+                    image.width.div_ceil(image.reduction),
+                    image.height.div_ceil(image.reduction),
+                )
+            } else {
+                (image.width.div_ceil(8), image.height)
+            };
             assert_eq!(
                 u64::try_from(image.rows.len()).ok(),
-                stride.checked_mul(u64::from(image.height)),
-                "the rows are not ceil(width / 8) bytes each, one per row"
+                u64::from(row).checked_mul(u64::from(rows)),
+                "the rows are not the grid's"
             );
             assert!(image.width > 0 && image.height > 0, "an empty grid");
             assert!(

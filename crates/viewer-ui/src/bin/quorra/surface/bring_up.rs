@@ -34,7 +34,7 @@ impl App {
         // assumed. The presenter reports uncaptured device errors itself, for the same
         // silent-window reason the Vello host did.
         let Ok(mut instance) = joined(self.instancing.take()) else {
-            eprintln!("{INSTANCE_PANICKED}");
+            viewer_host::say!("{INSTANCE_PANICKED}");
             return self.software_marked(window);
         };
         self.launch.mark("graphics instance");
@@ -54,7 +54,7 @@ impl App {
             && !self.backend_asked_for
             && let Some(named) = self.backend.take()
         {
-            println!(
+            viewer_host::tell!(
                 "note: no graphics adapter behind the {} backend, which is the one this build \
                  asks for first on this platform, so every backend was offered instead",
                 named.name()
@@ -89,7 +89,7 @@ impl App {
                 // proof about raster's constructors rather than a state anybody has seen — and it
                 // is still a sentence rather than a panic, because the alternative to a window
                 // that cannot present is a window nobody can read.
-                eprintln!(
+                viewer_host::say!(
                     "the graphics device came up with no surface to present through ({}), so the \
                      page is drawn on the processor instead",
                     renderer.adapter_description()
@@ -108,9 +108,11 @@ impl App {
         let presenter = match ungrounded.ground() {
             Ok(presenter) => presenter,
             Err(why) => {
-                eprintln!("the graphics device could not put anything on this window: {why}");
-                eprintln!("  asked for: {}", self.backend_description());
-                eprintln!(
+                viewer_host::say!(
+                    "the graphics device could not put anything on this window: {why}"
+                );
+                viewer_host::say!("  asked for: {}", self.backend_description());
+                viewer_host::say!(
                     "Drawing on the processor instead, which opens no graphics driver. Pages \
                      will be slower."
                 );
@@ -183,8 +185,8 @@ impl App {
                 crate::composer::Composer::new(surface, self.proxy_pages, self.waker.clone()),
             ))),
             Err(problem) => {
-                eprintln!(
-                    "this window cannot be drawn on without a graphics device: {problem}\n\
+                viewer_host::say!(
+                    "this window cannot be drawn on without a graphics device: {problem}. \
                      The software path is compiled for X11 and Wayland here; a session that is \
                      neither has no way to show a page without a device."
                 );
@@ -218,13 +220,13 @@ impl App {
         instance: Option<&raster_gpu::LaunchInstance>,
         problem: &render_raster::QuorraRasterError,
     ) -> Option<Surface> {
-        eprintln!("the graphics device could not be brought up: {problem}");
-        eprintln!("  asked for: {}", self.backend_description());
+        viewer_host::say!("the graphics device could not be brought up: {problem}");
+        viewer_host::say!("  asked for: {}", self.backend_description());
         if let Some(instance) = instance {
             // What *this* instance could see, which is the number that distinguishes a backend
             // this machine does not have (none) from a driver that failed later (some).
             let visible = QuorraWindowRenderer::adapters_on(instance.instance());
-            eprintln!(
+            viewer_host::say!(
                 "  adapters behind it: {}",
                 if visible.is_empty() {
                     "none — this machine has no adapter for that backend".to_owned()
@@ -237,7 +239,7 @@ impl App {
         // `--backend` out of. Its own all-backends instance, so it costs a driver load — which is
         // acceptable here and nowhere else on this path: this run has already failed.
         let every = raster_gpu::Device::adapter_names();
-        eprintln!(
+        viewer_host::say!(
             "  adapters on this machine: {}",
             if every.is_empty() {
                 "none".to_owned()
@@ -246,7 +248,7 @@ impl App {
             }
         );
         if self.backend_asked_for {
-            eprintln!(
+            viewer_host::say!(
                 "Refused rather than started on another backend: --backend named one, and a flag \
                  that silently did something else would be worse than no flag. Try --backend with \
                  one of {}, or --cpu, which opens no graphics driver at all.",
@@ -254,7 +256,7 @@ impl App {
             );
             return None;
         }
-        eprintln!(
+        viewer_host::say!(
             "Drawing on the processor instead, which opens no graphics driver. Pages will be slower."
         );
         self.software(window)

@@ -350,7 +350,7 @@ impl Host {
         let (x, y) = travel.distance();
         let (dx, dy) = (-x * self.scale, -y * self.scale);
         if zoom_probe_enabled() {
-            eprintln!(
+            viewer_host::say!(
                 "zoom-record {{\"v\":1,\"host\":\"qt\",\"pid\":{},\"kind\":\"scroll-dispatch\",\"unit\":\"{}\",\"dx_device\":{dx},\"dy_device\":{dy}}}",
                 std::process::id(),
                 if pixels { "pixels" } else { "notches" },
@@ -392,7 +392,7 @@ impl Host {
             viewer_host::ZoomTravel::Factor(factor) => (0, factor),
         };
         if zoom_probe_enabled() {
-            eprintln!(
+            viewer_host::say!(
                 "zoom-record {{\"v\":1,\"host\":\"qt\",\"pid\":{},\"kind\":\"zoom-accumulator\",\"amount\":{amount},\"unit\":\"{}\",\"steps\":{steps},\"factor\":{factor},\"core_x\":{x},\"core_y\":{y}}}",
                 std::process::id(),
                 if pixels { "pixels" } else { "notches" },
@@ -407,7 +407,9 @@ impl Host {
             && zoom_probe_enabled()
             && let Some(placed) = viewer_host::placement_receipt(&self.state.viewer)
         {
-            eprintln!("zoom-probe qt zoom-geometry {{\"anchor_x\":{x},\"anchor_y\":{y},{placed}}}");
+            viewer_host::say!(
+                "zoom-probe qt zoom-geometry {{\"anchor_x\":{x},\"anchor_y\":{y},{placed}}}"
+            );
         }
     }
 

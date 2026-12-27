@@ -91,7 +91,7 @@ impl Host {
         if self.ui.status.text() != sentence.as_str() {
             // Not `say`: a sentence that changes every tick is not one for the terminal.
             if !self.ui.loading.is_visible() {
-                println!("note: {sentence}");
+                viewer_host::tell!("note: {sentence}");
             }
             self.ui.status.set_text(&sentence);
             self.ui.status.set_tooltip_text(Some(&sentence));

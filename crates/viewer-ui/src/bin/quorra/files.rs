@@ -58,10 +58,10 @@ impl App {
         match viewer_host::may_open_extracted(asked, name, self.restrictions.embedded_documents()) {
             viewer_host::Unpacking::Open => self.open_embedded(document, name, bytes, fragment),
             viewer_host::Unpacking::Warn(note) => {
-                println!("note: {note}");
+                viewer_host::tell!("note: {note}");
                 self.open_embedded(document, name, bytes, fragment);
             }
-            viewer_host::Unpacking::Refuse(why) => println!("note: {why}"),
+            viewer_host::Unpacking::Refuse(why) => viewer_host::tell!("note: {why}"),
             viewer_host::Unpacking::Ask(question) => self.put_a_question(
                 crate::app::Pending::Embedded {
                     document,
@@ -82,7 +82,7 @@ impl App {
         bytes: Vec<u8>,
         fragment: Option<String>,
     ) {
-        println!(
+        viewer_host::tell!(
             "note: {}",
             viewer_host::opening_embedded(name, fragment.as_deref())
         );
@@ -115,8 +115,8 @@ impl App {
             name,
             bytes,
         ) {
-            Ok(said) => println!("{said}"),
-            Err(refusal) => println!("note: {refusal}"),
+            Ok(said) => viewer_host::tell!("{said}"),
+            Err(refusal) => viewer_host::tell!("note: {refusal}"),
         }
     }
 
@@ -125,7 +125,7 @@ impl App {
     /// what takes the unsaved mark off (ADR 8415).
     pub(crate) fn write_saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) -> bool {
         let Some(path) = self.path_of(document) else {
-            println!("note: {}", viewer_host::asker::ASKER_GONE);
+            viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
         Self::said_of_a_save(viewer_host::saving::saved(&path, bytes))
@@ -140,7 +140,7 @@ impl App {
     ) -> bool {
         let Some((path, original)) = self.path_of(document).zip(self.viewer.file_of(document))
         else {
-            println!("note: {}", viewer_host::asker::ASKER_GONE);
+            viewer_host::tell!("note: {}", viewer_host::asker::ASKER_GONE);
             return false;
         };
         Self::said_of_a_save(viewer_host::saving::appended(&path, &original, update))
@@ -150,11 +150,11 @@ impl App {
     fn said_of_a_save(said: Result<String, String>) -> bool {
         match said {
             Ok(said) => {
-                println!("{said}");
+                viewer_host::tell!("{said}");
                 true
             }
             Err(refusal) => {
-                println!("note: {refusal}");
+                viewer_host::tell!("note: {refusal}");
                 false
             }
         }
@@ -176,7 +176,7 @@ impl App {
     /// argument parsers took — so the third copy of a sentence turned out to be where two hosts
     /// stop agreeing not with each other but with *themselves*.
     pub(crate) fn say_refused(notes: &[String]) {
-        println!("note: {}", crate::said(&viewer_host::refused(notes)));
+        viewer_host::tell!("note: {}", crate::said(&viewer_host::refused(notes)));
     }
 
     /// The bytes of §12.6.4.3's file, from a path `viewer_host::remote` has already decided on.
@@ -189,7 +189,7 @@ impl App {
         match viewer_host::policy::read_linked(purpose, path) {
             Ok((_, bytes)) => Some(bytes),
             Err(refusal) => {
-                println!(
+                viewer_host::tell!(
                     "note: {}",
                     viewer_host::remote_note(purpose, name, Some(&refusal.to_string()))
                 );
@@ -222,7 +222,7 @@ impl App {
         match viewer_host::read_import(self.directory_of(document).as_deref(), name) {
             Ok(bytes) => Some(bytes),
             Err(refusal) => {
-                println!(
+                viewer_host::tell!(
                     "{}",
                     viewer_host::supply_note(purpose, &refusal.to_string())
                 );

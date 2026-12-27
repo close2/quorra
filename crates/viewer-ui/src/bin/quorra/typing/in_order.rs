@@ -40,7 +40,7 @@ impl App {
         if given.stands(&self.viewer) {
             return true;
         }
-        println!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
+        viewer_host::tell!("note: {}", viewer_host::in_order::NOT_THERE_ANY_MORE);
         if to_type {
             self.keyboard = Keyboard::Astray;
         }
@@ -92,7 +92,7 @@ impl App {
         self.catch_up();
         let stands = given.stands(&self.viewer);
         if !stands {
-            println!("note: {}", in_order::NOT_THERE_ANY_MORE);
+            viewer_host::tell!("note: {}", in_order::NOT_THERE_ANY_MORE);
         }
         stands
     }
@@ -144,7 +144,7 @@ impl App {
             self.keyboard = Keyboard::Settled;
             return false;
         }
-        println!(
+        viewer_host::tell!(
             "note: {} (Escape or a click on the page gives the page its keys back)",
             viewer_host::in_order::NOT_THERE_ANY_MORE
         );

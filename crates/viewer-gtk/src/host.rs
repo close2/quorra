@@ -957,6 +957,6 @@ pub(crate) fn with(me: &Weak<RefCell<Host>>, what: impl FnOnce(&mut Host)) {
     };
     match host.try_borrow_mut() {
         Ok(mut host) => what(&mut host),
-        Err(_) => eprintln!("note: the host was busy and an action was dropped"),
+        Err(_) => viewer_host::say!("note: the host was busy and an action was dropped"),
     }
 }

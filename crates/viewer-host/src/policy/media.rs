@@ -670,7 +670,7 @@ impl Portal {
                     Some(told) => told.finished(failure),
                     None => {
                         if let Some(failure) = failure {
-                            eprintln!("note: {failure}");
+                            crate::say!("note: {failure}");
                         }
                     }
                 }

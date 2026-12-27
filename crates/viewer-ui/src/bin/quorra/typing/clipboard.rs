@@ -45,7 +45,7 @@ impl App {
         // gesture is `Command::Copy` and both orders arrive together on `Event::Copied` (ADR 1144).
         // What stays here is the platform and the sentence, which is what a host actually owns.
         if !matches!(self.viewer.query(Query::Selection), Answer::Selected(_)) {
-            println!("note: nothing on the page is selected to copy");
+            viewer_host::tell!("note: nothing on the page is selected to copy");
             return;
         }
         self.dispatch(Command::Copy);
@@ -56,13 +56,13 @@ impl App {
         let Some(copied) = viewer_host::copied(logical, page_order) else {
             return;
         };
-        println!(
+        viewer_host::tell!(
             "note: copied {} characters in {}",
             copied.text.chars().count(),
             copied.order
         );
         if let Err(error) = self.platform_clipboard.put(&copied.text) {
-            println!("note: {error}, so the copy stayed inside this program");
+            viewer_host::tell!("note: {error}, so the copy stayed inside this program");
         }
         self.clipboard = copied.text;
     }
@@ -92,7 +92,7 @@ impl App {
                     .get(low..high)
                     .unwrap_or_default()
                     .clone_into(&mut self.clipboard);
-                println!(
+                viewer_host::tell!(
                     "note: {} {} bytes out of the field",
                     if text == "c" { "copied" } else { "cut" },
                     self.clipboard.len()
@@ -104,7 +104,7 @@ impl App {
                 // `typed_into_value` consumes both keys in one — so nothing this puts on the
                 // session's clipboard is a value the document said to obscure.
                 if let Err(error) = self.platform_clipboard.put(&self.clipboard) {
-                    println!("note: {error}, so the copy stayed inside this program");
+                    viewer_host::tell!("note: {error}, so the copy stayed inside this program");
                 }
                 if text == "c" {
                     self.redraw();

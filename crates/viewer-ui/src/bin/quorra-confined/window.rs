@@ -24,7 +24,7 @@ impl Host {
     pub(crate) fn bring_up(&mut self, window: &Arc<Window>) -> Presentation {
         if let Some(instancing) = self.instancing.take() {
             let Ok(instance) = instancing.join() else {
-                eprintln!(
+                viewer_host::say!(
                     "the thread creating the graphics instance panicked; drawing on the \
                      processor instead"
                 );
@@ -55,19 +55,19 @@ impl Host {
                                 );
                                 return Presentation::Device(device);
                             }
-                            Err(why) => eprintln!(
+                            Err(why) => viewer_host::say!(
                                 "the graphics device could not put anything on this window \
                                  ({why}); drawing on the processor instead"
                             ),
                         },
-                        Err(renderer) => eprintln!(
+                        Err(renderer) => viewer_host::say!(
                             "the graphics device came up with no surface to present through \
                              ({}); drawing on the processor instead",
                             renderer.adapter_description()
                         ),
                     }
                 }
-                Err(problem) => eprintln!(
+                Err(problem) => viewer_host::say!(
                     "no graphics device for this window ({problem}); drawing on the processor \
                      instead"
                 ),
@@ -87,7 +87,7 @@ impl Host {
             Err(problem) => {
                 // Nothing can put pixels on this window; a blank window for ever is the worse
                 // answer.
-                eprintln!("no software surface for this window: {problem}");
+                viewer_host::say!("no software surface for this window: {problem}");
                 std::process::exit(1);
             }
         }
@@ -158,20 +158,30 @@ impl Host {
             drawn.push_str(lost);
         }
         match &self.stopped {
-            Some(said) => format!("{mark}{} — {said}{drawn} — confined", self.heading),
-            None => format!("{mark}{}{loading}{drawn} — confined", self.heading),
+            Some(said) => viewer_host::terminal::line(format_args!(
+                "{mark}{} — {said}{drawn} — confined",
+                self.heading
+            )),
+            None => viewer_host::terminal::line(format_args!(
+                "{mark}{}{loading}{drawn} — confined",
+                self.heading
+            )),
         }
     }
 
     /// What the window says as it closes, where an edit is still unsaved: the worker and its
     /// document end with the window, so what was typed and not saved is lost, and the reader is
     /// told so rather than left to find out (review 2394, U09).
+    ///
+    /// What waits behind a busy worker counts where it may be a change: a key while a field may have
+    /// the keyboard, and a button let go, because only the worker knows what is under it. A click on
+    /// bare page is then one sentence too many, the price ADR 10320 takes for never one too few.
     pub(crate) fn closing_said(&self) -> Option<&'static str> {
-        let waits = self.changing
-            || self.kept.a_change_is_out()
+        let waits = self.holds_unsaved_work()
             || self.held.iter().any(|held| match held {
                 Held::Command { command, .. } => viewer_host::kept_edits::is_a_change(command),
-                Held::Key { .. } => self.typing.is_some(),
+                Held::Key { .. } => self.typing.is_some() || self.may_be_a_fields(),
+                Held::Click { state, .. } => *state == winit::event::ElementState::Released,
                 _ => false,
             });
         self.edits

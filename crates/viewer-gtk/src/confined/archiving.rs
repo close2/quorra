@@ -147,7 +147,6 @@ impl ConfinedWindow {
         refusal: &str,
         carried: Option<HandlerCipher>,
     ) {
-        self.owed.answered_with_an_offer();
         let question = viewer_host::saving::fresh_copy_question(refusal, carried);
         self.say(&question.words);
         let (me, me_too) = (self.me.clone(), self.me.clone());
@@ -186,7 +185,6 @@ impl ConfinedWindow {
         if !self.still_asks(asker) {
             return;
         }
-        self.owed.asked_for_a_copy();
         self.dispatch(Command::SaveFreshCopy {
             document,
             protection,
@@ -197,10 +195,6 @@ impl ConfinedWindow {
     /// [`viewer_host::saving::fresh_copy`] on this side, where the person chose one.
     /// The worker is told once the copy is on disk, which takes its unsaved mark off (ADR 8415).
     pub(super) fn fresh_copy(&mut self, document: DocumentId, bytes: &[u8]) {
-        if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
-            self.say(&refusal);
-            return;
-        }
         let said = viewer_host::saving::fresh_copy(self.file.path(), bytes);
         if said.is_ok() {
             self.kept.saved();

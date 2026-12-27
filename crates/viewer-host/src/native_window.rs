@@ -2519,7 +2519,7 @@ pub trait NativeWindow {
             .map(crate::Loading::join);
         let Some(Ok((viewer, opened))) = joined else {
             if joined.is_some() {
-                eprintln!("the thread opening the document panicked; opening it here instead");
+                crate::say!("the thread opening the document panicked; opening it here instead");
             }
             self.dispatch(resize);
             self.open_document(None);

@@ -78,7 +78,7 @@ impl Host {
                 }
                 Key::Named(NamedKey::Escape) => {
                     self.astray = false;
-                    eprintln!("note: the keyboard is back on the page");
+                    viewer_host::say!("note: the keyboard is back on the page");
                     return Typed::Taken;
                 }
                 Key::Named(NamedKey::Shift | NamedKey::Control | NamedKey::Alt) => {}
@@ -122,7 +122,9 @@ impl Host {
             Key::Named(NamedKey::Escape) => {
                 self.typing = None;
                 self.dispatch(Command::CancelField { field });
-                eprintln!("note: the typing is abandoned and the keyboard is back on the page");
+                viewer_host::say!(
+                    "note: the typing is abandoned and the keyboard is back on the page"
+                );
                 return Typed::Taken;
             }
             // Table 231 bit 13 clear restricts the text "to a single line", so Enter is no
@@ -133,7 +135,7 @@ impl Host {
                     field,
                     by: viewer_core::Committing::Enter,
                 });
-                eprintln!("note: the keyboard is back on the page");
+                viewer_host::say!("note: the keyboard is back on the page");
                 return Typed::Taken;
             }
             Key::Named(NamedKey::Backspace) => Keystroke::Backspace,
@@ -236,7 +238,7 @@ impl Host {
         self.settling = false;
         self.typing_goes_on = false;
         if let Some(field) = &self.typing {
-            eprintln!("note: typing into the field {field}");
+            viewer_host::say!("note: typing into the field {field}");
         }
     }
 
@@ -281,7 +283,7 @@ impl Host {
             } | ControlKind::Combo { editable: true, .. }
         );
         if !single_line || field.read_only {
-            eprintln!(
+            viewer_host::say!(
                 "note: {} is not a single-line text field this window types into",
                 field.name.shown()
             );
@@ -309,25 +311,24 @@ impl Host {
             Ok(Reply::Measured { traced, located }) => (Some(*traced), located),
             _ => (None, None),
         };
-        eprintln!(
+        viewer_host::say!(
             "note: {}",
             viewer_host::measuring::said(points, traced.as_ref(), located.as_ref())
         );
     }
 
-    /// Sends the reader's save to the worker, and owes its answer one write.
+    /// Sends the reader's save to the worker.
     pub(crate) fn ask_to_save(&mut self) {
         if self.stopped.is_some() {
             return;
         }
-        self.owed.asked_to_save();
         self.dispatch(Command::Save);
     }
 
     /// Writes §7.5.6's update beside the file with the flagship's writer (ADR 4031), and answers
     /// the sentence to say — **on the worker's word for nothing** (review 2385's W01, ADR 4039):
-    /// only while a save the reader asked for is owed, and only where the bytes begin with the
-    /// document's own, which `viewer_host::saving::saved_update` checks.
+    /// a save the reader did not ask for never arrives (ADR 10442), and one they did is written only
+    /// where the bytes begin with the document's own, which `viewer_host::saving::saved_update` checks.
     ///
     /// Where the bytes are on disk the worker is told so, which is what takes its unsaved mark off
     /// (`Command::Written`, ADR 8415); a write refused leaves the mark on.
@@ -336,7 +337,7 @@ impl Host {
         document: viewer_core::DocumentId,
         bytes: &[u8],
     ) -> String {
-        self.write_owed(document, bytes.len(), |path, handed| {
+        self.write_the_save(document, |path, handed| {
             viewer_host::saving::saved_update(path, handed, bytes)
         })
     }
@@ -349,36 +350,29 @@ impl Host {
         document: viewer_core::DocumentId,
         update: &viewer_core::Appended,
     ) -> String {
-        self.write_owed(document, update.section.len(), |path, handed| {
+        self.write_the_save(document, |path, handed| {
             viewer_host::saving::appended(path, handed, update)
         })
     }
 
     /// The whole copy the person accepted, written beside the document by
-    /// [`viewer_host::saving::fresh_copy`] and never over it, only while one is owed (ADR 10331).
+    /// [`viewer_host::saving::fresh_copy`] and never over it (ADR 10331).
     pub(crate) fn write_fresh_copy(
         &mut self,
         document: viewer_core::DocumentId,
         bytes: &[u8],
     ) -> String {
-        if let Err(refusal) = self.owed.answered_with_a_copy(bytes.len()) {
-            return format!("note: {refusal}");
-        }
         let said = viewer_host::saving::fresh_copy(self.file.path(), bytes);
         self.put_down(document, said)
     }
 
-    /// The save the reader asked for and the worker answered with `length` bytes, written by
-    /// `write` from the document's path and the file the worker was handed.
-    fn write_owed(
+    /// The save the reader asked for, written by `write` from the document's path and the file the
+    /// worker was handed.
+    fn write_the_save(
         &mut self,
         document: viewer_core::DocumentId,
-        length: usize,
         write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
     ) -> String {
-        if let Err(refusal) = self.owed.answered_with_a_save(length) {
-            return format!("note: {refusal}");
-        }
         let Some(handed) = self.file.handed() else {
             return "note: the confined viewer sent a saved document before it was handed one, and \
                     nothing was written"
@@ -407,7 +401,7 @@ impl Host {
 
 /// What is said of a key typed for a field that has gone.
 fn say_it_went() {
-    eprintln!(
+    viewer_host::say!(
         "note: {} (Escape or a click gives the page its keys back)",
         viewer_host::in_order::NOT_THERE_ANY_MORE
     );

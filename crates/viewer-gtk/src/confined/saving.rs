@@ -47,7 +47,6 @@ impl ConfinedWindow {
                 if let Some(language) = language {
                     self.dispatch(language);
                 }
-                self.owed.asked_to_save();
                 self.dispatch(Command::Save);
             }
             Step::Ask(question) => self.ask_typing_language(&question),
@@ -119,12 +118,12 @@ impl ConfinedWindow {
     }
 
     /// `Event::Saved`: the update the worker's viewer wrote, written beside the document by
-    /// [`viewer_host::saving::saved_update`] on this side — only while a save the person asked for
-    /// is owed, and once the update is checked to extend the file (ADR 9568).
+    /// [`viewer_host::saving::saved_update`] on this side, once the update is checked to extend the
+    /// file. One the person did not ask for never arrives (ADR 10442).
     /// The worker is told once the update is on disk, which takes its unsaved mark off
     /// (ADR 8415).
     pub(super) fn saved(&mut self, document: viewer_core::DocumentId, bytes: &[u8]) {
-        self.write_owed(document, bytes.len(), |path, handed| {
+        self.write_the_save(document, |path, handed| {
             viewer_host::saving::saved_update(path, handed, bytes)
         });
     }
@@ -133,23 +132,18 @@ impl ConfinedWindow {
     /// sent what the update appends, and [`viewer_host::saving::appended`] copies the file it was
     /// handed under it (ADR 10158).
     fn appended(&mut self, document: viewer_core::DocumentId, update: &viewer_core::Appended) {
-        self.write_owed(document, update.section.len(), |path, handed| {
+        self.write_the_save(document, |path, handed| {
             viewer_host::saving::appended(path, handed, update)
         });
     }
 
-    /// The save the person asked for and the worker answered with `length` bytes, written by
-    /// `write` from the document's path and the file the worker was handed.
-    fn write_owed(
+    /// The save the person asked for, written by `write` from the document's path and the file the
+    /// worker was handed.
+    fn write_the_save(
         &mut self,
         document: viewer_core::DocumentId,
-        length: usize,
         write: impl FnOnce(&std::path::Path, &pdf_syntax::FileBytes) -> Result<String, String>,
     ) {
-        if let Err(refusal) = self.owed.answered_with_a_save(length) {
-            self.say(&refusal);
-            return;
-        }
         let Some(handed) = self.file.handed() else {
             self.say("the worker sent a saved document before it was handed one, and nothing was written");
             return;

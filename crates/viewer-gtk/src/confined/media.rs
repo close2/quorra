@@ -75,7 +75,7 @@ impl ConfinedWindow {
             other => {
                 let what = super::unserved(&other);
                 if self.unserved.insert(what) {
-                    eprintln!(
+                    viewer_host::say!(
                         "note: the document asked for {what}, which the confined GTK window does \
                          not yet serve (doc/todo/15); open it without --confined for it"
                     );
@@ -151,8 +151,7 @@ impl ConfinedWindow {
         let asker = self.asker();
         // The dialogue's answer is called once; the clip is taken out of its cell then.
         let handed = RefCell::new(Some(handed));
-        crate::host::question_window(
-            &self.window,
+        self.put_the_question(
             viewer_host::Subject::Media.title(),
             question,
             Rc::new(move |proceed| {

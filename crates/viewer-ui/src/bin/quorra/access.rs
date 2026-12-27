@@ -116,10 +116,11 @@ impl App {
         let asked = bridge.requested();
         for one in asked {
             let Some(means) = one.means else {
-                println!(
+                viewer_host::tell!(
                     "note: an assistive technology asked for {:?} on node {:?}, which this host \
                      does not carry out",
-                    one.action, one.node
+                    one.action,
+                    one.node
                 );
                 continue;
             };

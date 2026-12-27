@@ -105,7 +105,7 @@ impl Host {
             self.restrictions = standing.window();
             self.departures = standing.document();
             self.dispatch(command);
-            eprintln!("{}", viewer_host::chosen(chose));
+            viewer_host::say!("{}", viewer_host::chosen(chose));
         } else if let Some(chosen) = self.permissions.act_level() {
             match chosen {
                 ActLevel::Submissions(level) => self.submissions = level,
@@ -122,7 +122,7 @@ impl Host {
                     return;
                 }
             }
-            eprintln!("{}", viewer_host::act_chosen(chosen));
+            viewer_host::say!("{}", viewer_host::act_chosen(chosen));
         } else {
             return;
         }

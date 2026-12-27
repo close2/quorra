@@ -50,7 +50,7 @@ impl App {
                 self.arrivals.wait(viewer_host::Named::file(path), false);
                 self.open_the_next();
             }
-            Err(refused) => println!("note: {}", crate::said(&refused)),
+            Err(refused) => viewer_host::tell!("note: {}", crate::said(&refused)),
         }
     }
 
@@ -107,7 +107,7 @@ impl App {
         self.answer_what_waited_for_the_print();
         if self.printing {
             if self.arrivals.waits() {
-                println!("note: {}", viewer_host::printing::HELD);
+                viewer_host::tell!("note: {}", viewer_host::printing::HELD);
             }
             return;
         }
@@ -130,7 +130,7 @@ impl App {
                     return;
                 }
                 Err(refusal) => {
-                    println!("note: {}", crate::said(&refusal.to_string()));
+                    viewer_host::tell!("note: {}", crate::said(&refusal.to_string()));
                     self.arrivals.settle(id);
                 }
             }
@@ -142,7 +142,7 @@ impl App {
     /// not started ([`Self::open_the_next`]).
     pub(crate) fn open_arriving(&mut self, password: viewer_core::Secret) {
         if self.printing {
-            println!("note: {}", viewer_host::printing::HELD);
+            viewer_host::tell!("note: {}", viewer_host::printing::HELD);
             self.arrivals.keep_typed(password);
             return;
         }
@@ -154,7 +154,7 @@ impl App {
         match arriving.opening(Some(password)) {
             Ok(open) => self.dispatch(open),
             Err(refusal) => {
-                println!("note: {}", crate::said(&refusal.to_string()));
+                viewer_host::tell!("note: {}", crate::said(&refusal.to_string()));
                 self.given_up(id);
             }
         }

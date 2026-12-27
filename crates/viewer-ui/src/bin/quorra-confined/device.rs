@@ -526,7 +526,7 @@ impl Device {
         // `Surface::configure` failure reports only here (the flagship's `put_up`, same rule).
         let said = self.uncaptured.take();
         if let Some(said) = &said {
-            eprintln!("the graphics device said: {}", said.last.trim());
+            viewer_host::say!("the graphics device said: {}", said.last.trim());
         }
         match outcome {
             Ok(()) => Presented::Shown,

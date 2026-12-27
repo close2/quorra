@@ -375,3 +375,74 @@ fn a_page_count_past_any_document_s_is_refused() {
         assert!(decode_events(&bytes).is_ok(), "{event:?}");
     }
 }
+
+/// Review 3208's B06. A page's elements, and its annotations beside them, are held to the number
+/// and the depth `viewer_core` answers with, on the side that builds a tree out of them: past them
+/// two of that tree's nodes would have one identifier.
+#[test]
+fn a_structure_past_what_the_core_answers_with_is_refused() {
+    use viewer_core::{AccessibilityNode, PageStructure, StructureCut, Tagging};
+
+    let crosses = |nodes: Vec<AccessibilityNode>, widgets: Vec<AccessibilityNode>| {
+        let page = PageStructure {
+            page: 0,
+            nodes,
+            widgets,
+            tagging: Tagging::Reached,
+            drawn: None,
+            cut: StructureCut::default(),
+        };
+        let encoded = encode_answer(&Answer::Accessibility(vec![page]), &Marks::default())
+            .expect("this answer crosses");
+        decode_answer(&encoded)
+    };
+    let flat = |count: usize| vec![panel_answers::a_node(None); count];
+    let chain = |levels: usize| -> Vec<AccessibilityNode> {
+        (0..levels)
+            .map(|at| panel_answers::a_node(at.checked_sub(1)))
+            .collect()
+    };
+    let most = StructureCut::NODES;
+    assert!(crosses(flat(most), flat(most)).is_ok());
+    for (nodes, widgets) in [(flat(most + 1), flat(0)), (flat(0), flat(most + 1))] {
+        let refused = crosses(nodes, widgets).unwrap_err();
+        assert!(
+            matches!(refused, ProtocolError::Impossible { claimed, .. } if claimed == most + 1),
+            "{refused}"
+        );
+    }
+    // The deepest element the core walks to, with one of its several widgets below it.
+    assert!(crosses(chain(StructureCut::DEPTH + 1), flat(0)).is_ok());
+    let refused = crosses(chain(StructureCut::DEPTH + 2), flat(0)).unwrap_err();
+    assert!(
+        matches!(refused, ProtocolError::TooDeep { .. }),
+        "{refused}"
+    );
+}
+
+/// What a message's lists take in memory is bounded over the whole message, however it is divided:
+/// a string of no bytes is eight on the wire and three times that here, and an event is a message
+/// inside the message.
+#[test]
+fn the_lists_of_one_message_share_one_bound() {
+    let string = size_of::<String>();
+    let half = MOST_LISTED / string / 2 + 1;
+    let mut bytes = Vec::new();
+    for _ in 0..2 {
+        bytes.extend_from_slice(&(half as u64).to_be_bytes());
+        bytes.resize(bytes.len() + half * 8, 0);
+    }
+    let mut reader = Reader::new(&bytes);
+    assert_eq!(reader.strings("half").expect("half fits").len(), half);
+    let refused = reader.strings("the other half").unwrap_err();
+    assert!(
+        matches!(refused, ProtocolError::TooMuch { .. }),
+        "{refused}"
+    );
+
+    let (first, second) = bytes.split_at(bytes.len() / 2);
+    let mut reader = Reader::new(&[]);
+    let read = |reader: &mut Reader<'_>| reader.strings("half").map(|read| read.len());
+    assert_eq!(reader.inside(first, read), Ok(half));
+    assert!(reader.inside(second, read).is_err());
+}

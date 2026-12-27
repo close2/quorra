@@ -1453,3 +1453,27 @@ fn a_pages_fields_say_a_bounded_number_of_bytes_between_them() {
     assert_eq!(whole.text, text);
     assert!(inside.cut.field_text, "{:?}", inside.cut);
 }
+
+/// However many annotations a page has, it answers with no more of them than
+/// [`viewer_core::StructureCut::NODES`]: `pdf_model::tab_order` reads fewer. A confined worker's
+/// answer past that number is refused, so an honest one must never reach it.
+#[test]
+fn a_page_answers_with_a_bounded_number_of_annotations() {
+    let notes = viewer_core::StructureCut::NODES + 1;
+    let annots: Vec<String> = (0..notes)
+        .map(|at| format!("{} 0 R", at.saturating_add(4)))
+        .collect();
+    let page = format!(
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{}] >>",
+        annots.join(" ")
+    );
+    let note = "<< /Type /Annot /Subtype /Text /Contents (a) /Rect [10 10 30 30] /P 3 0 R >>";
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        &page,
+    ];
+    objects.extend(std::iter::repeat_n(note, notes));
+    let page = answered(assembled(&objects));
+    assert!((1..=viewer_core::StructureCut::NODES).contains(&page.widgets.len()));
+}

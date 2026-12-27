@@ -11,7 +11,7 @@
 //! window's deadline, respawn and death bound.
 //!
 //! **The questions are the in-process window's too.** *Ask*'s one question per document is put by
-//! [`crate::host::question_window`] in the in-process window's words, and a script's own
+//! [`ConfinedWindow::put_the_question`] in the in-process window's words, and a script's own
 //! `app.alert` or `app.response` by [`crate::host::script_window`]; each answer is a command, as in
 //! process, and a question its runner withdrew comes down.
 //!
@@ -84,8 +84,7 @@ impl ConfinedWindow {
         let asker = self.asker();
         let me = self.me.clone();
         let words = viewer_host::asked_to_run_scripts(script, first_line);
-        crate::host::question_window(
-            &self.window,
+        self.put_the_question(
             viewer_host::Subject::Scripts.title(),
             &words,
             Rc::new(move |proceed| {
@@ -113,6 +112,16 @@ impl ConfinedWindow {
         question: &ScriptQuestion,
         number: QuestionNumber,
     ) {
+        // An honest worker's viewer waits for one answer before its script asks again.
+        if self.script_dialogue.is_some() {
+            self.say(viewer_host::question_queue::ALREADY_ASKED);
+            let answer = Command::AnswerScript {
+                document,
+                answer: ScriptAnswer::dismissed(question),
+            };
+            self.dispatch(answer.in_answer_to(number));
+            return;
+        }
         self.say(&script_asks::put(self.file.name(), question));
         let password = matches!(question, ScriptQuestion::Response { password: true, .. });
         let me = self.me.clone();

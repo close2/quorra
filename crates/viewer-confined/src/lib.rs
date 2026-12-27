@@ -107,6 +107,7 @@
 // Landlock through safe wrappers, and everything else in this crate is bytes and pipes.
 
 mod answering;
+mod asked;
 mod memory;
 mod notice;
 mod printing;
@@ -979,6 +980,9 @@ pub struct Confined {
     memory: Memory,
     /// Whether this worker has been sent a document, so that another is another's pages.
     opened: bool,
+    /// What the person asked for that has an effect outside the window, which the worker's events
+    /// are held against (ADR 10442).
+    asked: asked::Asked,
 }
 
 impl Confined {
@@ -1026,6 +1030,7 @@ impl Confined {
             progress: None,
             memory: Memory::default(),
             opened: false,
+            asked: asked::Asked::default(),
         })
     }
 
@@ -1139,6 +1144,10 @@ impl Confined {
     /// The render round trip happens on the other side, so a command that changes the page comes
     /// back with the page already drawn: [`Query::Frame`] has the pixels.
     ///
+    /// **An event that acts outside the window is here only where `command` asked for it**, and once:
+    /// text for the clipboard, a saved or extracted file, the grant of a conversion or of a print. One
+    /// that nobody asked for is taken out, and an [`Event::Reported`] at the end says so (ADR 10442).
+    ///
     /// # Errors
     ///
     /// See [`ConfinedError`]. [`ConfinedError::Uncarried`] for
@@ -1151,9 +1160,22 @@ impl Confined {
             &payload,
             protocol::command_descriptor(command),
         )?;
+        self.caused(command, kind, &payload)
+    }
+
+    /// The events of a frame that answers `command`, as far as `command` asked for them.
+    fn caused(
+        &mut self,
+        command: &Command,
+        kind: u8,
+        payload: &[u8],
+    ) -> Result<Vec<Event>, ConfinedError> {
         match kind {
-            protocol::FRAME_EVENTS => protocol::decode_events(&payload).map_err(Into::into),
-            protocol::FRAME_REFUSAL => Err(refusal(&payload)),
+            protocol::FRAME_EVENTS => {
+                let events = protocol::decode_events(payload)?;
+                Ok(self.asked.admit(command, events))
+            }
+            protocol::FRAME_REFUSAL => Err(refusal(payload)),
             _ => Err(ConfinedError::UnrecognisedFrame),
         }
     }
@@ -1204,14 +1226,9 @@ impl Confined {
         }
         let mut events = Vec::new();
         let mut first_error = None;
-        for _ in commands {
+        for command in commands {
             let (kind, payload) = self.receive()?;
-            let answered = match kind {
-                protocol::FRAME_EVENTS => protocol::decode_events(&payload).map_err(Into::into),
-                protocol::FRAME_REFUSAL => Err(refusal(&payload)),
-                _ => Err(ConfinedError::UnrecognisedFrame),
-            };
-            match answered {
+            match self.caused(command, kind, &payload) {
                 Ok(caused) => events.extend(caused),
                 Err(error) => {
                     first_error.get_or_insert(error);
@@ -1334,7 +1351,10 @@ impl Confined {
     pub fn anticipate(&mut self) -> Result<Vec<Event>, ConfinedError> {
         let (kind, payload) = self.exchange(protocol::FRAME_ANTICIPATE, &[], None)?;
         match kind {
-            protocol::FRAME_EVENTS => Ok(protocol::decode_events(&payload)?),
+            protocol::FRAME_EVENTS => {
+                let events = protocol::decode_events(&payload)?;
+                Ok(self.asked.admit_unprompted(events))
+            }
             protocol::FRAME_REFUSAL => Err(refusal(&payload)),
             _ => Err(ConfinedError::UnrecognisedFrame),
         }

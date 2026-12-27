@@ -26,11 +26,17 @@
 //!   among it.
 //!
 //! Everything read here is still written on to this process's own standard error, so an operator
-//! watching a terminal sees what the worker said.
+//! watching a terminal sees what the worker said, up to `MOST_SHOWN`: a worker may write for as
+//! long as it lives, and this process's standard error may be a log on somebody's disk.
 
-use std::io::{Read, Write as _};
+use std::io::Read;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
+
+/// How much of what one worker says is written on, in bytes as they are shown.
+///
+/// A choice: a mebibyte is hours of an honest worker's diagnostics, and no log is lost to it.
+const MOST_SHOWN: usize = 1 << 20;
 
 /// A worker's standard error being read, and what is kept of it.
 #[derive(Debug)]
@@ -52,9 +58,10 @@ impl LastWords {
     pub fn listen(program: &str, stderr: impl Read + Send + 'static) -> Option<Self> {
         let said = Arc::new(Tail::default());
         let heard = Arc::clone(&said);
+        let named = program.to_owned();
         match std::thread::Builder::new()
             .name(format!("{program} diagnostics"))
-            .spawn(move || read_to_the_end(stderr, &heard))
+            .spawn(move || read_to_the_end(&named, stderr, &heard, &mut std::io::stderr()))
         {
             Ok(listener) => Some(Self { said, listener }),
             Err(error) => {
@@ -124,9 +131,19 @@ impl Tail {
     }
 }
 
-/// Reads the worker's standard error to its end, echoing it and keeping the tail.
-fn read_to_the_end(mut stderr: impl Read, said: &Tail) {
+/// Reads the standard error of `program` to its end, writing the first [`MOST_SHOWN`] bytes of it on
+/// to `shown_on` and keeping the tail.
+///
+/// Past them it is still read, because a worker blocked writing to a full pipe never answers, and
+/// because what a worker says last is why it ended.
+fn read_to_the_end(
+    program: &str,
+    mut stderr: impl Read,
+    said: &Tail,
+    shown_on: &mut impl std::io::Write,
+) {
     let mut buffer = [0u8; 4096];
+    let mut left = Some(MOST_SHOWN);
     loop {
         match stderr.read(&mut buffer) {
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
@@ -139,7 +156,18 @@ fn read_to_the_end(mut stderr: impl Read, said: &Tail) {
                 // obeys an escape sequence (ADR 4040). A failed write to this process's own
                 // standard error has nowhere better to be said.
                 let shown = crate::untrusted::lines(chunk);
-                let _ = std::io::stderr().write_all(shown.as_bytes());
+                if let Some(room) = left {
+                    left = room.checked_sub(shown.len());
+                    let _ = if left.is_some() {
+                        shown_on.write_all(shown.as_bytes())
+                    } else {
+                        writeln!(
+                            shown_on,
+                            "\n{program}: it has said {MOST_SHOWN} bytes, and nothing more of \
+                             what it says is shown"
+                        )
+                    };
+                }
                 said.push(&shown);
             }
         }
@@ -173,6 +201,30 @@ mod tests {
             "no control or bidi character in {kept:?}"
         );
         assert_eq!(kept, r"\u{1b}]52;c;aGk=\u{7}dying \u{202e}here");
+    }
+
+    /// Review 3208's B08. A worker writes without end, a line at a time, and then why it stops. What
+    /// is written on is bounded and says that it is, once; all of it is read; and its last words are
+    /// still its last.
+    #[test]
+    fn a_worker_that_never_stops_talking_is_shown_so_much_of_it() {
+        use std::io::Read as _;
+
+        let lines = b"a line that says nothing new\n".iter().copied().cycle();
+        let talk: Vec<u8> = lines.take(8 * super::MOST_SHOWN).collect();
+        let mut pipe = talk.chain(&b"\nmemory allocation failed\n"[..]);
+        let words = Tail::default();
+        let mut shown = Vec::new();
+        super::read_to_the_end("a worker", &mut pipe, &words, &mut shown);
+        assert!(shown.len() > super::MOST_SHOWN / 2, "{}", shown.len());
+        assert!(shown.len() < super::MOST_SHOWN + 200, "{}", shown.len());
+        let shown = String::from_utf8(shown).expect("text");
+        assert_eq!(shown.matches("nothing more of what it says").count(), 1);
+        let mut left = Vec::new();
+        pipe.read_to_end(&mut left).expect("a buffer reads");
+        assert!(left.is_empty(), "the pipe is drained");
+        let last = words.take().expect("said");
+        assert!(last.ends_with("memory allocation failed"), "{last}");
     }
 
     #[test]

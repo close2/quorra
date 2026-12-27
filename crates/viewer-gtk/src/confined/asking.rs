@@ -10,18 +10,132 @@
 //! releases — a print's grant, an archive's, a document opened — comes back as the event this window
 //! already serves.
 //!
-//! Every question this window puts stands in a window of its own and says which file raised it:
-//! a yes about one that has gone since — a link's file opened in its place, or the worker started
+//! **One question stands at a time**, whichever of the window's documents raised it ([`Questions`]),
+//! as in the in-process windows (ADR 9741): a person answers the words in front of them. Each says
+//! which file raised it: a yes about one that has gone since — a link's file opened in its place, or the worker started
 //! afresh — is said and carried out nowhere ([`ConfinedWindow::still_asks`], ADR 9837).
 
-use std::rc::Rc;
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+
+use gtk4::glib;
 
 use viewer_core::{Command, DocumentId, Event, QuestionNumber};
 use viewer_host::asker::{ASKER_GONE, Asker, Whereabouts};
+use viewer_host::question_queue::{Held, MOST_WAITING, QuestionQueue, TOO_MANY};
 
 use super::ConfinedWindow;
 
+/// The questions of one toplevel: whether one is on the screen, and those behind it.
+#[derive(Default)]
+pub(super) struct Questions {
+    /// Whether a question is up and not answered.
+    standing: Cell<bool>,
+    /// The ones waiting, at most [`MOST_WAITING`].
+    waiting: RefCell<QuestionQueue<Waiting>>,
+}
+
+/// What a waiting question is about.
+struct Waiting {
+    /// The document that raised it.
+    window: Weak<RefCell<ConfinedWindow>>,
+    /// The file that document held then, which it goes with.
+    asker: Asker,
+    /// The dialogue's title.
+    title: String,
+    /// What to do with the answer.
+    answer: Rc<dyn Fn(bool)>,
+}
+
+/// Puts up the question that has waited longest, once none stands. One whose file has gone since is
+/// taken out and said withdrawn (ADR 9837).
+fn put_the_next(strip: &Rc<super::tabs::Strip>) {
+    loop {
+        let standing = strip.questions.standing.get();
+        let next = strip
+            .questions
+            .waiting
+            .borrow_mut()
+            .take_next(false, |_| standing);
+        let Some(Held::Question { about, words }) = next else {
+            return;
+        };
+        let Some(window) = about.window.upgrade() else {
+            continue;
+        };
+        let mut window = window.borrow_mut();
+        if window.files.whereabouts(about.asker) == Whereabouts::Here {
+            window.put_up(&about.title, &words, about.answer);
+            return;
+        }
+        window.say(&viewer_host::asker::withdrawn(1));
+    }
+}
+
 impl ConfinedWindow {
+    /// Puts the question `words` to the person, or behind the one on the screen; `answer` is given
+    /// what they pressed, once, and never while this window is borrowed for asking it.
+    pub(super) fn put_the_question(
+        &mut self,
+        title: &str,
+        words: &viewer_host::Question,
+        answer: Rc<dyn Fn(bool)>,
+    ) {
+        let questions = &self.strip.questions;
+        let full = questions.waiting.borrow().len() >= MOST_WAITING;
+        if full {
+            self.say(TOO_MANY);
+            glib::idle_add_local_once(move || answer(false));
+            return;
+        }
+        let standing = questions.standing.get();
+        let about = Waiting {
+            window: self.me.clone(),
+            asker: self.asker(),
+            title: title.to_owned(),
+            answer,
+        };
+        let words = words.clone();
+        let mut waiting = questions.waiting.borrow_mut();
+        let waits = waiting.raise(Held::Question { about, words }, false, |_| standing);
+        let now = if waits.is_none() {
+            waiting.take_next(false, |_| standing)
+        } else {
+            None
+        };
+        drop(waiting);
+        if let Some(waits) = waits {
+            self.say(waits);
+        }
+        if let Some(Held::Question { about, words }) = now {
+            self.put_up(&about.title, &words, about.answer);
+        }
+    }
+
+    /// Puts a question on the screen, which is free. The next goes up from an idle once this one's
+    /// answer has been carried out, so that a question the answer itself raises stands before it.
+    fn put_up(&self, title: &str, words: &viewer_host::Question, answer: Rc<dyn Fn(bool)>) {
+        let strip = Rc::downgrade(&self.strip);
+        self.strip.questions.standing.set(true);
+        crate::host::question_window(
+            &self.window,
+            title,
+            words,
+            Rc::new(move |proceed| {
+                if let Some(strip) = strip.upgrade() {
+                    strip.questions.standing.set(false);
+                }
+                answer(proceed);
+                let strip = strip.clone();
+                glib::idle_add_local_once(move || {
+                    if let Some(strip) = strip.upgrade() {
+                        put_the_next(&strip);
+                    }
+                });
+            }),
+        );
+    }
+
     /// The file in this tab now, as the one that asks.
     pub(super) fn asker(&self) -> Asker {
         self.files.asker(super::DOCUMENT)
@@ -65,8 +179,7 @@ impl ConfinedWindow {
         let asker = (operation != pdf_model::restriction::Operation::Process).then(|| self.asker());
         let me = self.me.clone();
         let words = viewer_host::asked(operation, notes);
-        crate::host::question_window(
-            &self.window,
+        self.put_the_question(
             viewer_host::Subject::Restricted.title(),
             &words,
             Rc::new(move |proceed| {

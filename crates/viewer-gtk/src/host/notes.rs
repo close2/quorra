@@ -549,7 +549,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
         let (edge, ground) = (viewer_host::popup::EDGE, viewer_host::popup::PAPER);
         cr.set_source_rgb(f64::from(edge.r), f64::from(edge.g), f64::from(edge.b));
         if let Err(error) = cr.paint() {
-            eprintln!("note: cannot draw a popup window's edge: {error}");
+            viewer_host::say!("note: cannot draw a popup window's edge: {error}");
             return;
         }
         cr.set_source_rgb(
@@ -559,7 +559,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
         );
         cr.rectangle(1.0, 1.0, f64::from(width) - 2.0, f64::from(height) - 2.0);
         if let Err(error) = cr.fill() {
-            eprintln!("note: cannot draw a popup window's paper: {error}");
+            viewer_host::say!("note: cannot draw a popup window's paper: {error}");
         }
     });
     frame.set_child(Some(&paper));
@@ -610,7 +610,7 @@ fn popup_window(window: &viewer_host::Window<'_>) -> (gtk4::Overlay, Vec<NoteTex
                 f64::from(colour.b),
             );
             if let Err(error) = cr.paint() {
-                eprintln!("note: cannot draw a popup window's title bar: {error}");
+                viewer_host::say!("note: cannot draw a popup window's title bar: {error}");
             }
         });
         painted.set_child(Some(&ground));

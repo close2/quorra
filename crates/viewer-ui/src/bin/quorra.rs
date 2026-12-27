@@ -221,7 +221,7 @@ fn open_document(
     let bytes = match pdf_syntax::FileBytes::on_disk(path) {
         Ok(bytes) => bytes,
         Err(error) => {
-            eprintln!("cannot open {}: {error}", path.to_string_lossy());
+            viewer_host::say!("cannot open {}: {error}", path.to_string_lossy());
             std::process::exit(1);
         }
     };
@@ -265,7 +265,7 @@ fn open_document(
         // Said out loud rather than swallowed: a person who named six files and got four anchors
         // or four target documents would otherwise read verdicts and pages computed under a supply
         // they did not make (trap 5).
-        eprintln!("note: {refusal}");
+        viewer_host::say!("note: {refusal}");
     }
     // **§10.8.3's simulation, before the document for `Command::Restrict`'s reason**: it decides
     // what colour every mark of the first interpretation is, and a preference applied after the
@@ -440,7 +440,7 @@ fn main() {
     let chrome = match Chrome::new() {
         Ok(chrome) => Some(chrome),
         Err(problem) => {
-            eprintln!("note: no panel: {problem}");
+            viewer_host::say!("note: no panel: {problem}");
             None
         }
     };

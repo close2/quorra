@@ -39,9 +39,10 @@ impl App {
         };
         let end = window.text.as_deref().map_or(0, str::len);
         let caret = self.note_offset(window, at).unwrap_or(end);
-        println!(
+        viewer_host::tell!(
             "note: typing into the text note {} {} at {caret} of {end}",
-            note.number, note.generation
+            note.number,
+            note.generation
         );
         self.typing = Some(Typing::at_offset(Target::Note(note), super::MIDDLE, caret));
         self.redraw();
@@ -87,7 +88,7 @@ impl App {
                 let middle = (f32::midpoint(from.0, at.0), f32::midpoint(from.1, at.1));
                 self.typing = self.aim_at_free_text(middle);
                 if self.typing.is_none() {
-                    println!("note: {}", viewer_host::annotating::NO_FREE_TEXT);
+                    viewer_host::tell!("note: {}", viewer_host::annotating::NO_FREE_TEXT);
                 }
                 self.redraw();
             }
@@ -154,7 +155,7 @@ impl App {
         let (next, moved) = match *key {
             Key::Named(NamedKey::Escape) => {
                 self.typing = None;
-                println!("note: the keyboard is back on the page");
+                viewer_host::tell!("note: the keyboard is back on the page");
                 self.redraw();
                 return true;
             }

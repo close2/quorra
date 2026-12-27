@@ -72,7 +72,7 @@ impl Host {
             viewer_host::PrintKey::End(said) => {
                 self.dispatch(Command::Print(Printing::Finish));
                 self.print.standing = false;
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
         }
     }
@@ -133,7 +133,7 @@ impl Host {
                 Look::Same => {}
                 Look::Changed => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     self.card_changed();
                 }
@@ -218,7 +218,7 @@ impl Host {
         };
         let start = panel.held(route, held, sizes);
         if let Some(said) = panel.said() {
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
         }
         if let Some(route) = start {
             self.start_the_press_print(route);
@@ -233,7 +233,7 @@ impl Host {
         };
         let (grant, pages, template) = (panel.grant(), panel.pages().to_vec(), panel.template());
         let title = panel.title().to_owned();
-        println!(
+        viewer_host::tell!(
             "note: printing to {} in the press's colourants, over IPP",
             route.queue()
         );
@@ -273,14 +273,14 @@ impl Host {
                 self.print.job = None;
                 self.print.panel = None;
                 for note in &notes {
-                    println!("note: {note}");
+                    viewer_host::tell!("note: {note}");
                 }
                 // A worker gone took its print operation with it; there is nothing to end.
                 if self.print.standing {
                     self.dispatch(Command::Print(Printing::Finish));
                     self.print.standing = false;
                 }
-                println!("note: {ending}");
+                viewer_host::tell!("note: {ending}");
                 self.card_changed();
                 false
             }
@@ -350,11 +350,11 @@ impl Host {
                 [],
             );
             if let Some(said) = panel.said() {
-                println!("note: {said}");
+                viewer_host::tell!("note: {said}");
             }
         }
         if self.print.panel.take().is_some() {
-            println!(
+            viewer_host::tell!(
                 "note: the print panel is closed: the confined viewer that granted the print is \
                  gone ({why})"
             );
@@ -375,7 +375,7 @@ impl Host {
                 Enter::Nothing => false,
                 Enter::Asked => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     true
                 }
@@ -387,14 +387,14 @@ impl Host {
             Key::Named(NamedKey::Escape) => match panel.escape() {
                 Escape::Close => {
                     self.print.panel = None;
-                    println!(
+                    viewer_host::tell!(
                         "note: the print panel is closed; the window shows what would print until \
                          the print key ends it"
                     );
                     true
                 }
                 Escape::Declined(said) => {
-                    println!("note: {said}");
+                    viewer_host::tell!("note: {said}");
                     true
                 }
                 Escape::StopJob => {

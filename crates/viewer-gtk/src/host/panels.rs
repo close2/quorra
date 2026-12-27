@@ -229,7 +229,9 @@ impl Host {
                     picture: entry.thumbnail.as_ref().and_then(|image| {
                         page::thumbnail(image)
                             .inspect_err(|error| {
-                                eprintln!("note: cannot show page {index}'s /Thumb: {error}");
+                                viewer_host::say!(
+                                    "note: cannot show page {index}'s /Thumb: {error}"
+                                );
                             })
                             .ok()
                     }),
@@ -332,7 +334,7 @@ impl Host {
                     panel::attachment_preview(&host.state.viewer, name).and_then(|image| {
                         page::thumbnail(&image)
                             .inspect_err(|error| {
-                                eprintln!("note: cannot show {name:?}'s preview: {error}");
+                                viewer_host::say!("note: cannot show {name:?}'s preview: {error}");
                             })
                             .ok()
                     })

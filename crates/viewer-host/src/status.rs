@@ -115,6 +115,15 @@ pub fn still_drawing(page: Option<usize>) -> String {
     format!("{what} is taking a long time to draw — press Escape to stop drawing it")
 }
 
+/// What follows [`crate::loading::reading`]'s sentence where Escape ends the reading, as it ends a
+/// draw past [`still_drawing`]'s.
+pub const ESCAPE_ENDS_IT: &str = " — press Escape to stop reading it";
+
+/// What follows [`still_drawing`]'s sentence, or the one about a page being read, where the key it
+/// offers ends the worker that holds the person's unsaved changes: they are lost with it, and the
+/// person decides knowing that.
+pub const AND_LOSES: &str = "; what is not saved is lost then";
+
 /// What a window says once the person has pressed the key [`still_drawing`] offered.
 ///
 /// **It names what the abort costs, which is the part a person cannot see.** The page keeps
@@ -164,7 +173,7 @@ fn drawing_of(page: Option<usize>) -> String {
 /// rule 2 is that the crate has no filesystem, so which file it was is the host's to say.
 #[must_use]
 pub fn cannot_open(named: &str, reason: &str) -> String {
-    format!("{named} could not be opened: {reason}")
+    crate::terminal::line(format_args!("{named} could not be opened: {reason}"))
 }
 
 /// What a window says about a document that opened and has no pages in it.
@@ -177,7 +186,9 @@ pub fn cannot_open(named: &str, reason: &str) -> String {
 /// broken file behind it look identical.
 #[must_use]
 pub fn no_pages(named: &str) -> String {
-    format!("{named} states no pages (§7.7.3.2's /Count is zero), so there is nothing to show")
+    crate::terminal::line(format_args!(
+        "{named} states no pages (§7.7.3.2's /Count is zero), so there is nothing to show"
+    ))
 }
 
 /// What a title bar says of the §8.7.4.5.2 function shadings the graphics device declined and drew

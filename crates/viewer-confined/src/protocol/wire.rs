@@ -5,9 +5,9 @@
 use pdf_syntax::ObjectId;
 use viewer_core::DocumentId;
 
-use super::RESERVE;
 use super::error::ProtocolError;
 use super::frame::as_u64;
+use super::{MOST_LISTED, RESERVE};
 
 /// Appends fields to a message.
 #[derive(Debug, Default)]
@@ -207,12 +207,46 @@ impl Writer {
 #[derive(Debug)]
 pub(crate) struct Reader<'a> {
     rest: &'a [u8],
+    /// How many bytes the lists read so far take in this process's memory.
+    listed: usize,
 }
 
 impl<'a> Reader<'a> {
     /// A reader over a whole message.
     pub(crate) fn new(bytes: &'a [u8]) -> Self {
-        Self { rest: bytes }
+        Self {
+            rest: bytes,
+            listed: 0,
+        }
+    }
+
+    /// Reads a message inside this one, with what its lists take counted against the same bound.
+    pub(super) fn inside<T>(
+        &mut self,
+        bytes: &'a [u8],
+        read: impl FnOnce(&mut Self) -> Result<T, ProtocolError>,
+    ) -> Result<T, ProtocolError> {
+        let mut inner = Self {
+            rest: bytes,
+            listed: self.listed,
+        };
+        let out = read(&mut inner);
+        self.listed = inner.listed;
+        out
+    }
+
+    /// Counts a list of `count` elements of `T` against [`MOST_LISTED`].
+    fn lists<T>(&mut self, what: &'static str, count: usize) -> Result<(), ProtocolError> {
+        self.listed = self
+            .listed
+            .saturating_add(count.saturating_mul(size_of::<T>()));
+        if self.listed > MOST_LISTED {
+            return Err(ProtocolError::TooMuch {
+                what,
+                most: MOST_LISTED,
+            });
+        }
+        Ok(())
     }
 
     /// How many bytes are still unread.
@@ -483,8 +517,7 @@ impl<'a> Reader<'a> {
 
     /// A length-prefixed list, read one element at a time.
     ///
-    /// **Two bounds, and the second is the one that took a round to see.** The first is the
-    /// obvious one: every element of every list this format carries costs at least one byte, so a
+    /// **Three bounds.** The first is the obvious one: every element of every list this format carries costs at least one byte, so a
     /// count larger than the bytes that are left is a claim rather than a length and is refused
     /// before anything is read.
     ///
@@ -494,6 +527,11 @@ impl<'a> Reader<'a> {
     /// ask its allocator for tens of gibibytes of `String` headers and abort. The list therefore
     /// reserves at most [`RESERVE`] elements and grows into the rest, which costs a handful of
     /// reallocations on a list longer than that and bounds a lie at a few kilobytes.
+    ///
+    /// The third is what the elements take once they are read. An element of a few bytes on the wire
+    /// is a structure of hundreds here, so a message well under [`MAX_MESSAGE`] could still be more
+    /// than the machine has. All the lists of one message are counted together, against
+    /// [`MOST_LISTED`].
     ///
     /// [`MAX_MESSAGE`]: confined_transport::frame::MAX_MESSAGE
     pub(super) fn list<T>(
@@ -509,11 +547,34 @@ impl<'a> Reader<'a> {
                 available: self.rest.len(),
             });
         }
+        self.lists::<T>(what, count)?;
         let mut out = Vec::with_capacity(count.min(RESERVE));
         for _ in 0..count {
             out.push(element(self)?);
         }
         Ok(out)
+    }
+
+    /// [`Self::list`] of a thing there are never more than `most` of.
+    pub(super) fn list_of_at_most<T>(
+        &mut self,
+        what: &'static str,
+        most: usize,
+        element: impl FnMut(&mut Self) -> Result<T, ProtocolError>,
+    ) -> Result<Vec<T>, ProtocolError> {
+        let mut ahead = Self {
+            rest: self.rest,
+            listed: 0,
+        };
+        let claimed = ahead.usize(what)?;
+        if claimed > most {
+            return Err(ProtocolError::Impossible {
+                what,
+                claimed,
+                most,
+            });
+        }
+        self.list(what, element)
     }
 
     pub(super) fn strings(&mut self, what: &'static str) -> Result<Vec<String>, ProtocolError> {

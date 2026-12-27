@@ -521,10 +521,9 @@ pub(super) fn encode_event(event: &Event) -> Result<Vec<u8>, Uncarried> {
     clippy::too_many_lines,
     reason = "one arm per variant of a `viewer-core` enum, and the count is that enum's. Splitting it would put half the vocabulary in another function and lose the property the whole module rests on: the compiler naming the variant nobody handled"
 )]
-pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
+fn read_event(reader: &mut Reader<'_>) -> Result<Event, ProtocolError> {
     use event_kind as k;
 
-    let mut reader = Reader::new(bytes);
     let what = "an event";
     let event = match reader.u8(what)? {
         k::OPENED => Event::Opened {
@@ -613,7 +612,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::TRANSITION => Event::Transition {
             document: reader.document(what)?,
-            transition: decode_transition(&mut reader)?,
+            transition: decode_transition(reader)?,
         },
         k::SEARCHED => Event::Searched {
             document: reader.document("a document")?,
@@ -726,7 +725,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::LIST_OPENS => Event::ListOpens {
             document: reader.document(what)?,
-            field: super::panels::decode_qualified(&mut reader)?,
+            field: super::panels::decode_qualified(reader)?,
         },
         k::PRINTING => Event::Printing {
             document: reader.document(what)?,
@@ -745,18 +744,18 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         },
         k::REFUSED => Event::Refused {
             document: reader.document(what)?,
-            operation: operation_of(&mut reader)?,
+            operation: operation_of(reader)?,
             notes: reader.strings("a refusal's notes")?,
         },
         k::ASKING => Event::Asking {
             document: reader.document(what)?,
-            operation: operation_of(&mut reader)?,
+            operation: operation_of(reader)?,
             notes: reader.strings("a question's notes")?,
             number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
         },
         k::WARNED => Event::Warned {
             document: reader.document(what)?,
-            operation: operation_of(&mut reader)?,
+            operation: operation_of(reader)?,
             notes: reader.strings("a warning's notes")?,
         },
         k::ATTACHMENTS_CHANGED => Event::AttachmentsChanged {
@@ -777,7 +776,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
         k::SCRIPT_ASKING => Event::ScriptAsking {
             document: reader.document(what)?,
             number: viewer_core::QuestionNumber::new(reader.u64("a question's number")?),
-            question: read_script_question(&mut reader)?,
+            question: read_script_question(reader)?,
         },
         k::SCRIPT_QUESTION_WITHDRAWN => Event::ScriptQuestionWithdrawn {
             document: reader.document(what)?,
@@ -873,7 +872,7 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
                     });
                 }
             };
-            let sound = read_sound(&mut reader)?;
+            let sound = read_sound(reader)?;
             Event::Media {
                 document,
                 content_type,
@@ -905,6 +904,12 @@ pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
     Ok(event)
 }
 
+/// One event that is a message of its own.
+#[cfg(test)]
+pub(super) fn decode_event(bytes: &[u8]) -> Result<Event, ProtocolError> {
+    read_event(&mut Reader::new(bytes))
+}
+
 /// Encodes everything one command caused, as one payload.
 ///
 /// # Errors
@@ -928,7 +933,10 @@ pub(crate) fn encode_events(events: &[Event]) -> Result<Vec<u8>, Uncarried> {
 pub(crate) fn decode_events(bytes: &[u8]) -> Result<Vec<Event>, ProtocolError> {
     let what = "a run of events";
     let mut reader = Reader::new(bytes);
-    let events = reader.list(what, |reader| decode_event(reader.bytes(what)?))?;
+    let events = reader.list(what, |reader| {
+        let event = reader.bytes(what)?;
+        reader.inside(event, read_event)
+    })?;
     reader.end(what)?;
     Ok(events)
 }

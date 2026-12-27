@@ -183,10 +183,7 @@ impl Host {
         if what.is_empty() {
             return;
         }
-        println!(
-            "note: {}",
-            viewer_host::untrusted::said(what, viewer_host::untrusted::SENTENCE_BYTES)
-        );
+        viewer_host::tell!("note: {what}");
         what.clone_into(&mut self.message);
         self.update.status = true;
     }

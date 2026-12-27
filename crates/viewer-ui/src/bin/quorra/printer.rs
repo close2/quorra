@@ -67,7 +67,7 @@ impl App {
                 Look::Same => {}
                 Look::Changed => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     self.redraw();
                 }
@@ -97,7 +97,7 @@ impl App {
         });
         let start = panel.held(route, held, sizes);
         if let Some(said) = panel.said() {
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
         }
         if let Some(route) = start {
             self.start_the_press_print(route);
@@ -115,7 +115,7 @@ impl App {
         let (grant, template) = (panel.grant(), panel.template());
         let title = panel.title().to_owned();
         let queue = route.queue().to_owned();
-        println!("note: printing to {queue} in the press's colourants, over IPP");
+        viewer_host::tell!("note: printing to {queue} in the press's colourants, over IPP");
         // The job spools in the press's colourants, so its pages are drawn for that press
         // (§11.4.7's output device, ADR 9174).
         self.dispatch(Command::Print(Printing::OntoPress));
@@ -155,10 +155,10 @@ impl App {
                 self.press_print = None;
                 self.print_panel = None;
                 for note in &notes {
-                    println!("note: {note}");
+                    viewer_host::tell!("note: {note}");
                 }
                 self.finish_the_print();
-                println!("note: {ending}");
+                viewer_host::tell!("note: {ending}");
                 self.redraw();
                 false
             }
@@ -187,7 +187,7 @@ impl App {
                 Enter::Nothing => false,
                 Enter::Asked => {
                     if let Some(said) = panel.said() {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                     true
                 }
@@ -199,14 +199,14 @@ impl App {
             Key::Named(NamedKey::Escape) => match panel.escape() {
                 Escape::Close => {
                     self.print_panel = None;
-                    println!(
+                    viewer_host::tell!(
                         "note: the print panel is closed; the window shows what would print until \
                          the print key ends it"
                     );
                     true
                 }
                 Escape::Declined(said) => {
-                    println!("note: {said}");
+                    viewer_host::tell!("note: {said}");
                     true
                 }
                 Escape::StopJob => {

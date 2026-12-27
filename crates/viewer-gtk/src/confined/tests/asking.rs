@@ -185,3 +185,66 @@ fn a_script_s_console_request_through_the_worker_is_said_as_in_process() {
         Some(viewer_host::script_timers::console(&name, request))
     );
 }
+
+/// The questions on the screen about a link.
+fn links_asked_about() -> Vec<gtk4::Window> {
+    gtk4::Window::list_toplevels()
+        .into_iter()
+        .filter_map(|widget| widget.downcast::<gtk4::Window>().ok())
+        .filter(|dialog| {
+            dialog.title().as_deref() == Some(viewer_host::Subject::Link.title())
+                && dialog.is_visible()
+        })
+        .collect()
+}
+
+/// **One question stands at a time** (review 3208's B09, ADR 9741). The worker sends two links in one
+/// answer, as §12.6.2's `/Next` lets one press do: the first is asked about and the second waits, and
+/// goes up, about itself, once the first is answered. Then it sends forty: one is up, sixteen wait,
+/// and each of the rest is answered no, said, and opened nowhere.
+#[gtk4::test]
+fn a_second_question_waits_for_the_answer_to_the_first() {
+    use viewer_host::question_queue::{BEHIND, MOST_WAITING, TOO_MANY};
+
+    let mut confining = nothing_restricted();
+    confining.links = viewer_host::Links::Ask;
+    let path = written("two-links", &super::a_page_of_each_arm());
+    let window = a_window_confined(&path, None, confining);
+    turn_until(&window, "showed the page", |window| shown(window, 0));
+    let says = |sentence: &str| {
+        let sentence = crate::confined::of_the_worker(sentence.to_owned());
+        assert_eq!(window.borrow().said.as_deref(), Some(sentence.as_str()));
+    };
+    let link = |at: usize| Event::OpenUri {
+        document: DOCUMENT,
+        uri: format!("https://example.com/{at}"),
+    };
+    let declined = |at: usize| viewer_host::answered(&format!("https://example.com/{at}"), false);
+    window.borrow_mut().event(link(1));
+    window.borrow_mut().event(link(2));
+    says(BEHIND);
+    assert_eq!(links_asked_about().len(), 1);
+    for at in [1, 2] {
+        turn_until(&window, "asked about the link", |_| {
+            links_asked_about().len() == 1
+        });
+        links_asked_about()[0].close();
+        says(&declined(at));
+    }
+    let context = gtk4::glib::MainContext::default();
+    while context.iteration(false) {}
+    assert_eq!(links_asked_about().len(), 0);
+
+    for at in 0..40 {
+        window.borrow_mut().event(link(at));
+    }
+    says(TOO_MANY);
+    let mut answered = 0_usize;
+    while let Some(dialog) = links_asked_about().first() {
+        assert_eq!(links_asked_about().len(), 1);
+        dialog.close();
+        answered = answered.saturating_add(1);
+        while context.iteration(false) {}
+    }
+    assert_eq!(answered, MOST_WAITING.saturating_add(1));
+}

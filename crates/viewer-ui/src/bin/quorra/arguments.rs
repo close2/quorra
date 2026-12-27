@@ -197,7 +197,7 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
             match parse_topics(list) {
                 Ok(topics) => trace.topics = topics,
                 Err(word) => {
-                    eprintln!(
+                    viewer_host::say!(
                         "--trace={word}: not a topic. One of: {}, or all — each optionally \
                          prefixed with - to leave it out.",
                         topic_names()
@@ -216,11 +216,11 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
             // no backend is a typing mistake, and the list of what would have worked is a better
             // answer than a launch that quietly ignored the flag.
             let Some(word) = arguments.next() else {
-                eprintln!("--backend wants one of: {}", backend_names());
+                viewer_host::say!("--backend wants one of: {}", backend_names());
                 std::process::exit(2);
             };
             let Some(named) = Backend::parse(&word.to_string_lossy()) else {
-                eprintln!(
+                viewer_host::say!(
                     "--backend {}: not a backend. One of: {}",
                     word.to_string_lossy(),
                     backend_names()
@@ -241,7 +241,7 @@ pub(crate) fn arguments(began: std::time::Instant) -> Arguments {
                 // Refused here rather than carried and refused later, for `--backend`'s reason: a
                 // word with nothing after it, a directory that is not one, or a level its word
                 // does not take is a typing mistake.
-                eprintln!("{complaint}");
+                viewer_host::say!("{complaint}");
                 std::process::exit(2);
             }
         } {
@@ -345,7 +345,7 @@ fn print_licences() -> ! {
                 |_| format!("beside this executable ({THIRD_PARTY_NOTICES})"),
                 |path| path.display().to_string(),
             );
-            eprintln!(
+            viewer_host::say!(
                 "{place}: {error}. The notices of the crates linked into this program travel in \
                  that file beside it in every release archive; for a build of your own, \
                  tools/third-party-notices.py --target <triple> --out <that path> writes it."
@@ -356,7 +356,7 @@ fn print_licences() -> ! {
 }
 
 fn audience_usage() {
-    eprintln!(
+    viewer_host::say!(
         "  {} N | {} T | {} O | {} TAG",
         viewer_host::READER_NAME,
         viewer_host::READER_TITLE,
@@ -396,7 +396,7 @@ fn coverage_choice(word: Option<std::ffi::OsString>) -> CoverageChoice {
 fn retained_pages(word: Option<std::ffi::OsString>) -> usize {
     let read = word.and_then(|value| value.to_string_lossy().parse::<usize>().ok());
     let Some(pages) = read else {
-        eprintln!(
+        viewer_host::say!(
             "--proxy-pages wants a count of pages, 0 or more (default {})",
             crate::stale::PROXY_PAGES
         );
@@ -454,7 +454,7 @@ fn say_what_this_build_cannot_do() {
         );
     }
     if let Some(missing) = viewer_accessibility::Bridge::shortfall() {
-        println!("note: {missing}");
+        viewer_host::tell!("note: {missing}");
     }
 }
 
@@ -493,13 +493,13 @@ pub(crate) fn backend_names() -> String {
 /// asserts over its reader, which `CLAUDE.md` says is always the reader's to turn off, and what a
 /// document may ask this machine to start, which is `viewer_host::Links`.
 fn policy_usage() {
-    eprintln!("  {}", viewer_host::IGNORE_RESTRICTIONS);
+    viewer_host::say!("  {}", viewer_host::IGNORE_RESTRICTIONS);
     eprintln!("                perform every operation a document says its reader may not —");
     eprintln!("                filling in a field or copying text under §7.6.4.2's permission");
     eprintln!("                flags, or an author's §12.8.2.2 certification. This is the");
     eprintln!("                default, because CLAUDE.md says a document's restrictions are the");
     eprintln!("                reader's and that turning them off shall always be possible.");
-    eprintln!(
+    viewer_host::say!(
         "  {}L or {}O:L,O:L",
         viewer_host::RESTRICTIONS,
         viewer_host::RESTRICTIONS
@@ -508,26 +508,26 @@ fn policy_usage() {
     eprintln!("                modify or assemble and L is off, on, ask or warn — ask holds the");
     eprintln!("                operation until it is answered, warn does it and says what the");
     eprintln!("                document said. --restrictions=copy:ask,annotate:on.");
-    eprintln!("  {}L", viewer_host::LINKS);
+    viewer_host::say!("  {}L", viewer_host::LINKS);
     eprintln!("                what §12.6.4.8's link does: L is refuse, ask, warn or open.");
     eprintln!("                Opening one hands a URI the *document* chose to xdg-open, which");
     eprintln!("                starts whichever program this machine opens that scheme with, so");
     eprintln!("                ask is the default — nothing is handed over without a keypress —");
     eprintln!("                and only http, https and mailto are handed over at all.");
-    eprintln!("  {}L", viewer_host::REMOTE_DOCUMENTS);
+    viewer_host::say!("  {}L", viewer_host::REMOTE_DOCUMENTS);
     eprintln!("                what §12.6.4.3's remote go-to does: L is refuse, ask, warn or");
     eprintln!("                open. The file a document names is looked for beside the document");
     eprintln!("                and nowhere else, at every level; ask is the default, so nothing");
     eprintln!("                is opened in place of what you are reading without a keypress.");
-    eprintln!("  {}L", viewer_host::EMBEDDED_DOCUMENTS);
+    viewer_host::say!("  {}L", viewer_host::EMBEDDED_DOCUMENTS);
     eprintln!("                what §O.2.1's ef does when a URI's fragment names a file carried");
     eprintln!("                inside the document: L is refuse, ask, warn or open; ask is the");
     eprintln!("                default, so nothing is unpacked and opened without a keypress.");
-    eprintln!("  {}L", viewer_host::SUBMISSIONS);
+    viewer_host::say!("  {}L", viewer_host::SUBMISSIONS);
     eprintln!("                what a document may send to a server: §12.7.6.2's form, and");
     eprintln!("                Annex O's fdf naming an absolute URI, which is fetched. L is");
     eprintln!("                refuse, ask, warn or send; ask is the default.");
-    eprintln!("  {}S", viewer_host::SEPARATIONS);
+    viewer_host::say!("  {}S", viewer_host::SEPARATIONS);
     eprintln!("                §10.8.3's separation simulation: S is on or off. Off is what a");
     eprintln!("                screen does — §10.8.2's alternate space and tint transform — and");
     eprintln!("                on asks for the colours a press making separations would produce.");
@@ -603,7 +603,7 @@ fn usage() {
     eprintln!("                else: --trace=frames to chase a slow page, --trace=-pointer for");
     eprintln!("                everything but the flood a moving mouse makes.");
     policy_usage();
-    eprintln!("  {} D", viewer_host::TRUST_ANCHORS);
+    viewer_host::say!("  {} D", viewer_host::TRUST_ANCHORS);
     eprintln!("                believe the certification authorities in directory D, as PEM or");
     eprintln!("                DER, when answering the third of the three questions a signature");
     eprintln!("                asks (§12.8.1): is the signer anyone to believe. This program");
@@ -611,11 +611,11 @@ fn usage() {
     eprintln!("                word the answer is that nobody named one — which is a statement");
     eprintln!("                about this program and not about any document.");
     audience_usage();
-    eprintln!("  {}", viewer_host::ACCEPT_UNKNOWN_REVOCATION);
+    viewer_host::say!("  {}", viewer_host::ACCEPT_UNKNOWN_REVOCATION);
     eprintln!("                act on a signature whose revocation status the document's own");
     eprintln!("                §12.8.4 material does not settle. Nothing computes a clean answer");
     eprintln!("                from an absent one either way; this decides what to do with one.");
-    eprintln!("  {} D", viewer_host::REFERENCE_FILES);
+    viewer_host::say!("  {} D", viewer_host::REFERENCE_FILES);
     eprintln!("                let a reference XObject import its page from the PDF files in");
     eprintln!("                directory D (§8.10.4). Which file a reference names is decided by");
     eprintln!("                §14.4's identifier and never by the path the document states, so");

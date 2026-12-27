@@ -60,7 +60,7 @@ impl Host {
             return;
         }
         let what = &viewer_host::untrusted::said(what, viewer_host::untrusted::SENTENCE_BYTES);
-        println!("note: {what}");
+        viewer_host::tell!("note: {what}");
         self.ui.status.set_text(what);
         // The label ellipsizes at the end, so a long sentence loses its tail — and the longest
         // sentence this window says is the one that names the way out of a refusal, whose tail is
@@ -76,11 +76,13 @@ impl Host {
         // ADR 1831's sentence, where a page was drawn on the processor rather than the device, and
         // the pages whose marks a draw left to the library's converter (ADR 2290).
         let lane = self.state.title_notes();
-        self.ui.window.set_title(Some(&format!(
-            "{mark}{} — {}{lane}",
-            self.named(),
-            self.state.showing.caption
-        )));
+        self.ui
+            .window
+            .set_title(Some(&viewer_host::terminal::line(format_args!(
+                "{mark}{} — {}{lane}",
+                self.named(),
+                self.state.showing.caption
+            ))));
     }
 
     /// Shows the document the way one of Table 29's six page modes asks for.
@@ -248,10 +250,7 @@ pub(super) const NO_POSITION_TO_SET: &str = "this document asks for its window i
                                   its own window, so it stays where the platform put it";
 
 pub(super) fn named(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || path.display().to_string(),
-        |name| name.to_string_lossy().into_owned(),
-    )
+    viewer_host::documents::label(path)
 }
 
 /// Device pixels as the logical ones GTK lays out in.
@@ -381,7 +380,9 @@ fn surround(widget: &impl IsA<gtk4::Widget>) {
         level(colour.b)
     ));
     let Some(display) = gtk4::gdk::Display::default() else {
-        eprintln!("note: no display to style the page's surround on; it stays the toolkit's");
+        viewer_host::say!(
+            "note: no display to style the page's surround on; it stays the toolkit's"
+        );
         return;
     };
     gtk4::style_context_add_provider_for_display(
@@ -710,7 +711,7 @@ pub(crate) fn chrome_layer(state: &Rc<RefCell<Chrome>>) -> gtk4::DrawingArea {
     let state = Rc::clone(state);
     chrome.set_draw_func(move |area, cr, _, _| {
         if let Err(error) = draw_chrome(area, cr, &state.borrow()) {
-            eprintln!("note: cannot draw the chrome: {error}");
+            viewer_host::say!("note: cannot draw the chrome: {error}");
         }
     });
     chrome
@@ -884,13 +885,9 @@ pub(super) fn zoom_probe_enabled() -> bool {
     *ENABLED.get_or_init(|| std::env::var_os("PDFVIEWER_ZOOM_PROBE").is_some())
 }
 
-#[expect(
-    clippy::print_stderr,
-    reason = "explicitly requested toolkit measurement trace"
-)]
 pub(super) fn zoom_probe(message: std::fmt::Arguments<'_>) {
     if zoom_probe_enabled() {
-        eprintln!("zoom-probe gtk us={} {message}", glib::monotonic_time());
+        viewer_host::say!("zoom-probe gtk us={} {message}", glib::monotonic_time());
     }
 }
 
@@ -1062,10 +1059,9 @@ impl ZoomProbe {
         sequence
     }
 
-    #[expect(clippy::print_stderr, reason = "explicitly enabled diagnostic receipt")]
     pub(super) fn record(&self, kind: &str, fields: std::fmt::Arguments<'_>) {
         if self.window != 0 {
-            eprintln!(
+            viewer_host::say!(
                 "zoom-record {{\"v\":1,\"host\":\"gtk\",\"pid\":{},\"window\":{},\"us\":{},\"kind\":\"{kind}\",{fields}}}",
                 std::process::id(),
                 self.window,

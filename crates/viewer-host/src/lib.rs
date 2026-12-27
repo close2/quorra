@@ -139,6 +139,8 @@
 //!   the chosen file read and named, and the names a removal is chosen from (ADR 4147).
 //! - [`dropping`] — a dropped file turned into the path [`open_chosen`] opens, and a dropped
 //!   address refused by name rather than fetched (ADR 4149).
+//! - [`terminal`] — the one way a window's program prints a line, which may carry a document's
+//!   words: nothing in it is obeyed by the terminal (ADR 10443);
 //! - [`trace`] — `--trace=<topics>`, in the line format `viewer-ui` prints, so that two hosts'
 //!   launch timelines can be read side by side. `CLAUDE.md` makes the launch path a measured
 //!   thing and a host is a program a person runs.
@@ -214,6 +216,7 @@ pub mod spool;
 pub mod stand_in;
 pub mod status;
 pub mod submit;
+pub mod terminal;
 pub mod trace;
 pub mod trusted_list_fetch;
 pub mod typing;

@@ -384,7 +384,7 @@ impl ConfinedWindow {
                 image.and_then(|image| {
                     crate::page::thumbnail(image)
                         .inspect_err(|error| {
-                            eprintln!("note: cannot show {name:?}'s preview: {error}");
+                            viewer_host::say!("note: cannot show {name:?}'s preview: {error}");
                         })
                         .ok()
                 })
@@ -405,7 +405,7 @@ impl ConfinedWindow {
             let picture = entry.thumbnail.as_ref().and_then(|image| {
                 crate::page::thumbnail(image)
                     .inspect_err(|error| {
-                        eprintln!("note: cannot show page {page}'s /Thumb: {error}");
+                        viewer_host::say!("note: cannot show page {page}'s /Thumb: {error}");
                     })
                     .ok()
             });
@@ -470,10 +470,7 @@ impl ConfinedWindow {
                     this.want_the_panel(Tab::Layers);
                 }
                 // §7.11.4's bytes come back as `Event::Extracted`, which `extracted` writes.
-                RowAction::Extract { name } => {
-                    this.owed.asked_to_extract();
-                    this.dispatch(Command::Extract { name });
-                }
+                RowAction::Extract { name } => this.dispatch(Command::Extract { name }),
                 RowAction::Inert => {}
             }
         })

@@ -85,10 +85,8 @@
 
 #![forbid(unsafe_code)]
 #![expect(
-    clippy::print_stderr,
     clippy::expect_used,
-    reason = "a command-line application: standard error is a reporting channel, and a machine \
-              that cannot create a window or an event loop should stop loudly"
+    reason = "a command-line application: a machine that cannot create a window or an event loop should stop loudly"
 )]
 
 #[path = "quorra-confined/archiving.rs"]
@@ -329,10 +327,6 @@ struct Host {
     /// Whether another document opened in the window in the exchange whose events are being read, so
     /// that what waits behind them was done to the one before it (ADR 9993).
     another_opened: bool,
-    /// What the reader asked the worker to write and it has not answered yet: a worker's `Saved` is
-    /// written only while one is owed, so a worker cannot write beside the document unasked
-    /// (review 2385's W01, ADR 4039).
-    owed: viewer_host::saving::Owed,
     /// §12.7.4.2's qualified name of the text field the keyboard is in, or nothing (ADR 1592).
     typing: Option<pdf_model::view::QualifiedName>,
     /// Whether the field typed into has the keyboard without the worker's focus: a worker started again
@@ -348,7 +342,8 @@ struct Host {
     settling: bool,
     /// Which card each key was pressed at (ADR 10370).
     cards: viewer_host::card_keys::CardKeys,
-    /// Whether a keystroke is out with the worker whose value it has not answered.
+    /// Whether an errand is out with the worker that may change the document before anything here knows
+    /// the change: a keystroke, whose value the worker is asked for first, or a box being turned.
     changing: bool,
     /// Whether a press on the page was sent whose release has not come.
     pressing: bool,
@@ -394,8 +389,16 @@ struct Opened {
 /// One function rather than two call sites, because the first worker and the one that replaces a
 /// dead one must be given the same thing: a window whose *second* worker lost the port would draw
 /// a page differently after a crash, which is the shape nobody would look for.
-fn start_worker(canceller: &Canceller, faces: bool) -> Result<Confined, ConfinedError> {
+///
+/// `memory` is what the document's workers are remembered by, so that a page that ended one is not
+/// read ahead by the next (ADR 10406).
+fn start_worker(
+    canceller: &Canceller,
+    faces: bool,
+    memory: viewer_confined::Memory,
+) -> Result<Confined, ConfinedError> {
     let mut confined = Confined::start_with(canceller)?;
+    confined.remember_in(memory);
     if faces {
         confined.offer_machine_faces();
     }
@@ -480,7 +483,6 @@ impl Host {
             departures: viewer_core::RestrictionOverride::NONE,
             carried_departures: None,
             another_opened: false,
-            owed: viewer_host::saving::Owed::default(),
             typing: None,
             typing_goes_on: false,
             astray: false,
@@ -598,7 +600,9 @@ impl ApplicationHandler<Woken> for Host {
             WindowEvent::RedrawRequested => self.present(),
             // Said rather than ignored (trap 5): ADR 4149 makes a drop open in every window that
             // can hold a second document, and this one holds one (ADR 9175).
-            WindowEvent::DroppedFile(path) => println!("note: {}", arguments::dropped(&path)),
+            WindowEvent::DroppedFile(path) => {
+                viewer_host::tell!("note: {}", arguments::dropped(&path));
+            }
             _ => {}
         }
     }
@@ -738,7 +742,7 @@ impl Host {
     /// for as long as it liked, so it is taken back first.
     fn leave(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(said) = self.closing_said() {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         self.drawing.superseded(false);
         self.end_a_busy_worker();

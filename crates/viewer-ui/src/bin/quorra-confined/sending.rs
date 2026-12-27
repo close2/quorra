@@ -38,7 +38,7 @@ impl Host {
             // A submit not sent is a cancelled one, whose `postSubmit` the form still runs
             // (XFA 3.3 page 389, ADR 2764).
             viewer_host::Sending::Refuse(why) => {
-                eprintln!(
+                viewer_host::say!(
                     "{}",
                     viewer_host::policy::submission_note(&submission, Some(&why))
                 );
@@ -59,7 +59,7 @@ impl Host {
                 self.put_the_question(Asked::Fetch { wanted, url }, &words);
             }
             viewer_host::Sending::Refuse(why) => {
-                eprintln!("{}", viewer_host::fetch_note(&url, Some(&why)));
+                viewer_host::say!("{}", viewer_host::fetch_note(&url, Some(&why)));
                 self.dispatch(wanted.supplied(None));
             }
         }
@@ -72,12 +72,12 @@ impl Host {
         submission: Submission,
         warned: Option<viewer_host::Warning>,
     ) {
-        eprintln!(
+        viewer_host::say!(
             "{}",
             viewer_host::policy::submission_note(&submission, None)
         );
         if let Err(sentence) = self.submitter.send(document, submission, warned, None) {
-            eprintln!("note: {sentence}");
+            viewer_host::say!("note: {sentence}");
             self.dispatch(Command::Unanswered { document });
         }
     }
@@ -87,7 +87,7 @@ impl Host {
     pub(crate) fn resend(&mut self, unreached: viewer_host::submit::Unreached) {
         let ended = unreached.ended();
         if let Err(sentence) = self.submitter.resend(unreached, None) {
-            eprintln!("note: {sentence}");
+            viewer_host::say!("note: {sentence}");
             if let Some(command) = ended {
                 self.dispatch(command);
             }
@@ -101,9 +101,9 @@ impl Host {
         url: String,
         warned: Option<viewer_host::Warning>,
     ) {
-        eprintln!("{}", viewer_host::fetch_note(&url, None));
+        viewer_host::say!("{}", viewer_host::fetch_note(&url, None));
         if let Err(sentence) = self.submitter.fetch(wanted, url, warned, None) {
-            eprintln!("note: {sentence}");
+            viewer_host::say!("note: {sentence}");
         }
     }
 
@@ -132,20 +132,20 @@ impl Host {
                     bytes,
                     note,
                 } => {
-                    eprintln!("{note}");
+                    viewer_host::say!("{note}");
                     self.dispatch(answers.respond(document, url, format, bytes));
                 }
                 viewer_host::submit::Reply::Document { bytes, note } => {
                     match viewer_host::submit::keep_answer(&bytes) {
-                        Ok(path) => eprintln!(
+                        Ok(path) => viewer_host::say!(
                             "{note}; kept at {}, and not opened: this window holds one document \
                              and opens none beside it",
                             path.display()
                         ),
-                        Err(sentence) => eprintln!("{note}; {sentence}"),
+                        Err(sentence) => viewer_host::say!("{note}; {sentence}"),
                     }
                 }
-                viewer_host::submit::Reply::Say(note) => eprintln!("{note}"),
+                viewer_host::submit::Reply::Say(note) => viewer_host::say!("{note}"),
                 viewer_host::submit::Reply::Ask(unreached) => {
                     let words = unreached.question();
                     self.put_the_question(Asked::Reach { unreached }, &words);

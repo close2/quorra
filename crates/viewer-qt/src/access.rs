@@ -223,10 +223,11 @@ impl Host {
         };
         for one in bridge.requested() {
             let Some(means) = one.means else {
-                eprintln!(
+                viewer_host::say!(
                     "note: an assistive technology asked for {:?} on node {:?}, which this host \
                      does not carry out",
-                    one.action, one.node
+                    one.action,
+                    one.node
                 );
                 continue;
             };
@@ -300,10 +301,7 @@ impl Host {
                 .trace
                 .say(Topic::Access, format_args!("refused: {said}"));
             // A link's or a field's words are the document's (ADR 4040).
-            eprintln!(
-                "note: {}",
-                viewer_host::untrusted::said(&said, viewer_host::untrusted::SENTENCE_BYTES)
-            );
+            viewer_host::say!("note: {said}");
         }
         match clicked {
             viewer_host::Clicked::Toggles {

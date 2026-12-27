@@ -1476,7 +1476,7 @@ impl App {
         // took the front under them was not asked about (ADR 10348).
         self.menu.hide();
         if self.archive_card.take().is_some() {
-            println!("note: {}", viewer_host::archiving::NOT_CHOSEN);
+            viewer_host::tell!("note: {}", viewer_host::archiving::NOT_CHOSEN);
         }
     }
 
@@ -1648,7 +1648,7 @@ impl App {
         self.restrip();
         self.retitle();
         self.redraw();
-        println!(
+        viewer_host::tell!(
             "note: {}",
             viewer_host::documents::opened_beside(&label, self.documents.len())
         );
@@ -1774,7 +1774,7 @@ impl App {
             return true;
         };
         if self.close_asked {
-            println!("note: {ASKED}");
+            viewer_host::tell!("note: {ASKED}");
             return false;
         }
         // A card waits for a presentation to end, and a person who asked to close has ended it.
@@ -1800,7 +1800,7 @@ impl App {
     ) {
         self.close_asked = false;
         if !proceed {
-            println!("note: {}", viewer_host::unsaved::STAYS);
+            viewer_host::tell!("note: {}", viewer_host::unsaved::STAYS);
             return;
         }
         match closing {
@@ -1860,7 +1860,7 @@ impl App {
                 self.bring_the_presentation_forward();
                 self.retitle();
                 self.redraw();
-                println!(
+                viewer_host::tell!(
                     "note: {}",
                     viewer_host::documents::closed(&label, self.documents.len())
                 );
@@ -1971,7 +1971,7 @@ impl App {
             // for, so it is withdrawn rather than left standing.
             viewer_host::drew_after_all(None)
         };
-        println!("note: {said}");
+        viewer_host::tell!("note: {said}");
         self.still_drawing = overlong.then_some(said);
         self.retitle();
     }
@@ -2040,7 +2040,7 @@ impl App {
                 .is_some_and(crate::renderer::Window::abandon);
         self.still_drawing = None;
         if stopped {
-            println!("note: {}", viewer_host::stopped_drawing(None));
+            viewer_host::tell!("note: {}", viewer_host::stopped_drawing(None));
         }
         self.retitle();
     }
@@ -2090,9 +2090,11 @@ impl App {
         // and whose metadata stream this reader refused, which is the one situation where the
         // fallback to §14.3.3's `/Info /Title` is still a substitution rather than the clause.
         if let Some(Err(error)) = self.metadata.as_ref() {
-            println!("note: this document's §14.3.2 metadata stream could not be read: {error}");
+            viewer_host::tell!(
+                "note: this document's §14.3.2 metadata stream could not be read: {error}"
+            );
             if self.display_doc_title() {
-                println!(
+                viewer_host::tell!(
                     "note: it also asks for its title in the title bar (§12.2's \
                      /DisplayDocTitle), which names XMP's dc:title; §14.3.3's /Info /Title is \
                      shown instead"
@@ -2178,7 +2180,7 @@ impl App {
             || !self.articles.is_empty()
             || layers > 0
         {
-            println!(
+            viewer_host::tell!(
                 "{}: {} outline item(s), {layers} layer entr(ies), {} embedded file(s), {} \
                  article thread(s) — press o for the panel",
                 self.title,
@@ -2224,12 +2226,12 @@ impl App {
             match viewer_host::policy::entering_full_screen(self.restrictions.full_screen()) {
                 viewer_host::Entering::Enter(said) => {
                     if let Some(said) = said {
-                        println!("note: {said}");
+                        viewer_host::tell!("note: {said}");
                     }
                 }
                 viewer_host::Entering::Stay(said) => {
                     self.presenting.hold();
-                    println!("note: {said}");
+                    viewer_host::tell!("note: {said}");
                 }
                 viewer_host::Entering::Ask(question) => {
                     self.presenting.hold();
@@ -2252,7 +2254,7 @@ impl App {
             self.open_on_the_asked_panel(opening.mode);
         }
         if opening.layout != PageLayout::SinglePage {
-            println!(
+            viewer_host::tell!(
                 "note: this document opens in the {:?} page layout (§7.7.2) — press l for the \
                  next of Table 29's six",
                 opening.layout
@@ -2304,7 +2306,7 @@ impl App {
     /// the next arrangement is is not a fact about a toolkit; which key says so is this host's.
     pub(crate) fn cycle_layout(&mut self) {
         self.layout = viewer_host::next_layout(self.layout);
-        println!("page layout: {:?} (§7.7.2)", self.layout);
+        viewer_host::tell!("page layout: {:?} (§7.7.2)", self.layout);
         self.dispatch(Command::Layout(self.layout));
     }
 }

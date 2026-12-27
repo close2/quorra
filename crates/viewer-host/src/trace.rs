@@ -215,11 +215,7 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        println!(
-            "trace: {:9.3} {}",
-            self.began.elapsed().as_secs_f64(),
-            shown(what)
-        );
+        crate::tell!("trace: {:9.3} {what}", self.began.elapsed().as_secs_f64());
     }
 
     /// A continuation of the line above, carrying no clock because it happened at the same moment.
@@ -227,14 +223,8 @@ impl Trace {
         if !self.on(topic) {
             return;
         }
-        println!("trace: {:9}   {}", "", shown(what));
+        crate::tell!("trace: {:9}   {what}", "");
     }
-}
-
-/// A trace line as a terminal is given it: a URI, a font's or a resource's name in it is the
-/// document's, so it is escaped and bounded as every other sentence is (ADRs 4040, 10413).
-fn shown(what: std::fmt::Arguments<'_>) -> String {
-    crate::untrusted::said(&what.to_string(), crate::untrusted::SENTENCE_BYTES)
 }
 
 #[cfg(test)]

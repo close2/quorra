@@ -313,7 +313,7 @@ impl Host {
         let kept = self.kept.answered(&events, focus);
         for event in events {
             if self.kept.withholds(&event) {
-                eprintln!("note: {}", viewer_host::kept_edits::WITHHELD);
+                viewer_host::say!("note: {}", viewer_host::kept_edits::WITHHELD);
                 continue;
             }
             self.event(event);
@@ -321,7 +321,7 @@ impl Host {
         self.answering = false;
         self.file.answered();
         if let Some(said) = kept {
-            eprintln!("note: {said}");
+            viewer_host::say!("note: {said}");
         }
         if let Some(dirty) = self.kept.moved_mark() {
             self.marked(dirty);
@@ -376,11 +376,16 @@ impl Host {
     ///
     /// Escape is the abort and `q` the quit only on the page — the card's Escape declines the
     /// prompt, and a field's Escape and `q` are the field's — so a key pressed at a card is not asked
-    /// about here, and one for a field is held like any other. **`q` waits as well while it is not known whether a field has the keyboard**:
+    /// about here, and one for a field is held like any other. **Once the title offers Escape to end a
+    /// long wait, it ends the wait whatever has the keyboard**: a field's Escape could only follow an
+    /// answer that may never come. **`q` waits as well while it is not known whether a field has the keyboard**:
     /// somebody who clicks in a field and types a word beginning with it has not asked to leave, and
     /// leaving loses what is not saved (ADR 10318). Escape does not wait there. A click may have led to
     /// a page that takes for ever, and Escape is how a person ends that.
     pub(crate) fn acts_at_once(&self, key: &Key) -> bool {
+        if self.ends_the_wait(key) {
+            return true;
+        }
         if self.typing.is_some() {
             return false;
         }
@@ -391,13 +396,29 @@ impl Host {
         }
     }
 
+    /// Whether `key` is the one the title offers while the worker is out past `WARN`. With Shift it is,
+    /// too, while a field has the keyboard; on the page Shift and Escape stop a conversion.
+    pub(crate) fn ends_the_wait(&self, key: &Key) -> bool {
+        self.waiting.is_some()
+            && matches!(key, Key::Named(NamedKey::Escape))
+            && (self.typing.is_some() || !self.modifiers.shift_key())
+    }
+
+    /// Whether the worker holds a change no save has written, or is out with one.
+    pub(crate) fn holds_unsaved_work(&self) -> bool {
+        self.edits.unsaved() || self.changing || self.kept.a_change_is_out()
+    }
+
     /// Whether a letter pressed now may be meant for a field: which one has the keyboard is still to be
     /// asked or answered, or the one that had it went.
     pub(crate) fn may_be_a_fields(&self) -> bool {
         self.astray
             || self.settling
             || self.asking_focus
-            || self.held.iter().any(|held| matches!(held, Held::Focus))
+            || self
+                .held
+                .iter()
+                .any(|held| matches!(held, Held::Focus | Held::Click { .. }))
     }
 
     /// Sends one command to the worker on a thread of its own, with the frame and view it leaves
@@ -485,7 +506,9 @@ impl Host {
                 format_args!("the worker was told the window rests: {ahead:?}"),
             ),
             // The next command finds the worker's state as the exchange does, and says it there.
-            Err(problem) => eprintln!("the worker did not read the next page ahead: {problem}"),
+            Err(problem) => {
+                viewer_host::say!("the worker did not read the next page ahead: {problem}");
+            }
         }
     }
 
@@ -515,7 +538,7 @@ impl Host {
                 said,
             } => {
                 if let Some(said) = said {
-                    eprintln!("note: {}", crate::events::said_of_the_worker(&said));
+                    viewer_host::say!("note: {}", crate::events::said_of_the_worker(&said));
                 }
                 self.kept.sending(&[command]);
                 self.take_the_answer(commanded);
@@ -523,7 +546,7 @@ impl Host {
             Answer::OnAButton(button) => self.on_button = Some(button),
             Answer::Gone => self.typing_has_gone(),
             Answer::Unread(problem) => {
-                eprintln!(
+                viewer_host::say!(
                     "note: the last key or click was not done, because the field could not be read"
                 );
                 self.died(&problem);
@@ -596,13 +619,10 @@ impl Host {
             // What was set aside was done to the document that stood here, and to no other.
             let waited = take_what_goes(&mut later, &mut self.typing, Goes::AllButAnswers);
             if let Some(said) = not_done(&waited, ANOTHER_OPENED) {
-                eprintln!("note: {said}");
+                viewer_host::say!("note: {said}");
             }
         }
         self.held.extend(later);
-        if another_opened {
-            self.owe_what_waits();
-        }
     }
 
     /// Does what was held, in order, until the worker is busy again or `WARN` of this thread has
@@ -679,16 +699,28 @@ impl Host {
                 format_args!("the worker is still performing it past the warning"),
             );
         }
+        let loses = if self.holds_unsaved_work() {
+            viewer_host::status::AND_LOSES
+        } else {
+            ""
+        };
         let waiting = match reading.fraction() {
             Some(fraction) if fraction < 1.0 => {
-                let sentence = viewer_host::loading::reading(reading);
+                let sentence = format!(
+                    "{}{}{loses}",
+                    viewer_host::loading::reading(reading),
+                    viewer_host::status::ESCAPE_ENDS_IT
+                );
                 Waiting::Reading(match viewer_host::loading::bar(reading, 20) {
                     Some(bar) => format!("{bar} {sentence}"),
                     None => sentence,
                 })
             }
             // The unit is the worker's command, which may be a whole view rather than one page.
-            _ => Waiting::Drawing(viewer_host::status::still_drawing(None)),
+            _ => {
+                let said = viewer_host::status::still_drawing(None);
+                Waiting::Drawing(format!("{said}{loses}"))
+            }
         };
         if self.waiting.as_ref() == Some(&waiting) {
             return;
@@ -702,7 +734,7 @@ impl Host {
                 Waiting::Reading(_) => viewer_host::loading::reading(reading),
                 Waiting::Drawing(said) => said.clone(),
             };
-            println!("note: {said}");
+            viewer_host::tell!("note: {said}");
         }
         self.waiting = Some(waiting);
         self.retitle();
@@ -739,6 +771,71 @@ pub(crate) mod tests {
     /// A host with no window and no worker, as `tests::a_host` builds it.
     fn a_host() -> Host {
         Host::new(PathBuf::from("held.pdf"), 0, true, false, Instant::now())
+    }
+
+    /// **Escape ends the wait the title says it ends, whatever has the keyboard** (review 3367's C04).
+    /// A letter in a field, and the wheel brings a page that takes for ever: the title offers Escape,
+    /// and says what goes with the worker. Before the title offers it, Escape is the field's and waits.
+    #[test]
+    fn escape_ends_a_long_wait_while_a_field_has_the_keyboard() {
+        use super::Waiting;
+
+        let long = |host: &mut Host| {
+            host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+            host.waiting = Some(Waiting::Drawing("it takes long".to_owned()));
+        };
+        let mut host = a_host();
+        let _open = opening(&mut host);
+        host.typing = Some(pdf_model::view::QualifiedName::root("name"));
+        host.press(&Key::Named(NamedKey::Escape));
+        assert!(host.stopped.is_none(), "control: nothing was offered");
+        assert_eq!(host.held.len(), 1);
+
+        for modifiers in [ModifiersState::empty(), ModifiersState::SHIFT] {
+            let mut host = a_host();
+            let _open = opening(&mut host);
+            long(&mut host);
+            host.modifiers = modifiers;
+            host.press(&Key::Named(NamedKey::Escape));
+            assert!(host.stopped.is_some(), "{modifiers:?}");
+        }
+        // Any other key is still the field's.
+        let mut host = a_host();
+        let _open = opening(&mut host);
+        long(&mut host);
+        host.press(&Key::Character("q".into()));
+        assert!(host.stopped.is_none() && !host.leaving);
+        assert_eq!(host.held.len(), 1);
+    }
+
+    /// The title says that what is not saved goes with the worker, where something is not.
+    #[test]
+    fn a_long_wait_says_what_escape_loses() {
+        let mut host = opened();
+        for (dirty, said) in [(false, false), (true, true)] {
+            let _ = host.edits.told(dirty);
+            let (tell, told) = channel::<()>();
+            host.start(move |_| {
+                let _ = told.recv();
+                super::Answer::Unchanged
+            });
+            let began = Instant::now();
+            while host.waiting.is_none() {
+                assert!(began.elapsed().as_secs() < 60, "never said to be long");
+                host.mind_the_exchange();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            let title = host.waiting_said().expect("said").to_owned();
+            assert!(title.contains("press Escape"), "{title}");
+            assert_eq!(
+                title.contains(viewer_host::status::AND_LOSES),
+                said,
+                "{title}"
+            );
+            drop(tell);
+            turns(&mut host, |host| !host.busy());
+            assert!(host.waiting.is_none());
+        }
     }
 
     /// An open that has not finished until the sender is dropped: the worker busy, as on the
@@ -884,7 +981,7 @@ pub(crate) mod tests {
     /// wake would.
     pub(crate) fn opened_on(bytes: Vec<u8>) -> Host {
         let mut host = a_host();
-        host.confined = Some(crate::start_worker(&host.canceller, false).expect(
+        host.confined = Some(crate::start_worker(&host.canceller, false, host.resuming.memory()).expect(
             "`pdf-view-worker` is built beside the tests: cargo build -p viewer-confined --bins",
         ));
         host.send(Command::Resize {
@@ -946,15 +1043,20 @@ pub(crate) mod tests {
              /DA (/F1 12 Tf 0 g) /Rect [10 10 210 40] >>",
             "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
         ]);
+        on_disk(stem, &bytes)
+    }
+
+    /// The document `bytes` are, in a file and open in a host's worker.
+    fn on_disk(stem: &str, bytes: &[u8]) -> (Host, PathBuf) {
         let directory =
             std::env::temp_dir().join(format!("quorra-confined-{stem}-{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("a directory");
         let path = directory.join("form.pdf");
-        std::fs::write(&path, &bytes).expect("written");
+        std::fs::write(&path, bytes).expect("written");
         let mut host = a_host();
         host.file = viewer_host::open_file::OpenFile::at(path, None);
         let handed = host.file.for_a_new_worker().expect("opens");
-        host.confined = Some(crate::start_worker(&host.canceller, false).expect(
+        host.confined = Some(crate::start_worker(&host.canceller, false, host.resuming.memory()).expect(
             "`pdf-view-worker` is built beside the tests: cargo build -p viewer-confined --bins",
         ));
         for command in [
@@ -1177,6 +1279,99 @@ pub(crate) mod tests {
         ends(host, directory);
     }
 
+    /// Ends the worker that has the file at `path` open, as a memory ceiling or a panic would: with no
+    /// answer.
+    #[cfg(target_os = "linux")]
+    fn end_the_worker_of(path: &std::path::Path) {
+        let me = std::process::id().to_string();
+        let holds = |pid: &str| {
+            let status = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let parent = status.rsplit(')').next()?.split(' ').nth(2)?;
+            let mut open = std::fs::read_dir(format!("/proc/{pid}/fd")).ok()?;
+            (parent == me
+                && open.any(|entry| {
+                    entry
+                        .and_then(|entry| std::fs::read_link(entry.path()))
+                        .is_ok_and(|held| held == path)
+                }))
+            .then_some(())
+        };
+        let pid = std::fs::read_dir("/proc")
+            .expect("/proc lists the processes")
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .find(|pid| holds(pid).is_some())
+            .expect("a worker holds the file");
+        let killed = std::process::Command::new("kill")
+            .args(["-9", &pid])
+            .status();
+        assert!(killed.expect("kill runs").success());
+    }
+
+    /// Finding 3367-C05. Page one has a field and the next page takes long to read. The reader fills
+    /// the field, makes the page larger, and rests: the worker reads page two ahead, and dies of it.
+    /// Nobody is told. The reader scrolls: the scroll finds the worker dead. Another is started; the
+    /// field, the magnification and the scroll are all there; and when the window rests again, page
+    /// two is not read ahead a second time.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_page_read_ahead_that_ended_a_worker_costs_no_scroll_and_no_second_worker() {
+        let long = "1 1 2 2 re f ".repeat(1_500_000);
+        let bytes = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DR << /Font << /F1 5 0 R \
+             >> >> /DA (/F1 12 Tf 0 g) >> >>",
+            "<< /Type /Pages /Kids [3 0 R 6 0 R] /Count 2 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (name) /V (Ada) /F 4 /P 3 0 R \
+             /DA (/F1 12 Tf 0 g) /Rect [10 10 210 40] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 7 0 R >>",
+            &format!("<< /Length {} >>\nstream\n{long}\nendstream", long.len()),
+        ]);
+        let (mut host, directory) = on_disk("read-ahead", &bytes);
+        fill(&mut host, "Grace");
+        host.dispatch(Command::Zoom {
+            zoom: viewer_core::Zoom::Scale(2.0),
+            at: None,
+        });
+        turns(&mut host, |_| false);
+        let seen = |host: &mut Host| match host
+            .confined
+            .as_mut()
+            .expect("a worker")
+            .query(viewer_core::Query::View)
+        {
+            Ok(viewer_confined::Reply::View(view)) => view,
+            other => panic!("a view, not {other:?}"),
+        };
+        let before = seen(&mut host);
+        let reads_ahead = |host: &mut Host| host.confined.as_mut().expect("a worker").read_ahead();
+        host.tell_the_worker_it_rests();
+        assert_eq!(
+            reads_ahead(&mut host).expect("asked"),
+            viewer_confined::Ahead::Reading,
+            "control: page two is being read"
+        );
+
+        end_the_worker_of(&directory.join("form.pdf"));
+        host.dispatch(Command::Scroll { dx: 0.0, dy: 30.0 });
+        turns(&mut host, |_| false);
+        assert!(host.stopped.is_none(), "{:?}", host.stopped);
+        let after = seen(&mut host);
+        assert_eq!((after.page, after.zoom), (before.page, before.zoom));
+        assert!(
+            (after.scroll.1 - before.scroll.1 - 30.0).abs() < 0.01,
+            "the scroll was lost: {before:?}, {after:?}"
+        );
+        assert_eq!(name_holds(&mut host).as_deref(), Some("Grace"));
+        assert_eq!(
+            reads_ahead(&mut host).expect("asked"),
+            viewer_confined::Ahead::Nothing,
+            "page two is read ahead again"
+        );
+        drop(host);
+        std::fs::remove_dir_all(&directory).expect("removed");
+    }
+
     /// **What waits as another document opens in the window is not done to that one** (ADR 9993):
     /// neither the change, nor the save behind it, nor a key typed into a field, whose keyboard ends.
     /// What the opening itself asks for stays.
@@ -1208,8 +1403,6 @@ pub(crate) mod tests {
             "the opening's own: {left:?}"
         );
         assert!(host.typing.is_none());
-        let said = host.write_saved(DOCUMENT, b"anything");
-        assert!(said.contains("never asked for"), "{said}");
     }
 
     /// **A key that only moves the reader is done in the document that opened meanwhile** (ADR

@@ -946,7 +946,7 @@ fn listen_motion(
             return;
         };
         let Ok(mut host) = host.try_borrow_mut() else {
-            eprintln!("note: the host was busy and an action was dropped");
+            viewer_host::say!("note: the host was busy and an action was dropped");
             motion_probe.record("motion-outcome", format_args!("\"sequence\":{sequence},\"outcome\":\"host-busy\""));
             return;
         };

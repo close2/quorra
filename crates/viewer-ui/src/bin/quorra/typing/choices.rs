@@ -29,7 +29,7 @@ impl App {
         // in the core for `App::toggle_button`'s reason — the core refuses the edit, and a program
         // that opened a list nothing could be picked out of looks broken rather than obedient.
         if pressed.read_only {
-            println!("note: the field {} is read-only (Table 227)", pressed.field);
+            viewer_host::tell!("note: the field {} is read-only (Table 227)", pressed.field);
             return None;
         }
         Some(pressed)
@@ -314,7 +314,7 @@ impl App {
             None
         };
         if let Some(chosen) = chosen.filter(|chosen| *chosen != selected) {
-            println!(
+            viewer_host::tell!(
                 "note: {}: option {option} of Table 234's /Opt selected with an arrow",
                 choosing.field
             );
@@ -458,7 +458,7 @@ impl App {
             // An ordinary field, whose value every keystroke has already sent.
             Ok(None) => true,
             Err(refusal) => {
-                println!("note: {refusal}");
+                viewer_host::tell!("note: {refusal}");
                 false
             }
         }

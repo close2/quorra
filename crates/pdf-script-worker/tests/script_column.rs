@@ -280,6 +280,7 @@ fn examine(path: &Path, tally: &Arc<Tally>) -> usize {
                 format!("died: {}", detail.split(':').next().unwrap_or_default())
             }
             Cause::Garbled(_) => "garbled".to_owned(),
+            Cause::Late(_) => "late".to_owned(),
         };
         if cause == "SIGSYS"
             && let (Ok(mut kills), Cause::Died(detail)) = (tally.kills.lock(), &death.cause)

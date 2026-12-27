@@ -380,7 +380,7 @@ impl App {
                 Some(Hit::Activate(_) | Hit::Extract(_) | Hit::SetGroup { .. } | Hit::GoTo(_))
             )
         {
-            println!("note: {}", viewer_host::native_window::PANELS_BEHIND);
+            viewer_host::tell!("note: {}", viewer_host::native_window::PANELS_BEHIND);
             return;
         }
         match hit {

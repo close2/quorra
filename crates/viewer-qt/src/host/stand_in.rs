@@ -22,7 +22,7 @@ impl Host {
         let began = probing.then(std::time::Instant::now);
         let views = self.frame_views();
         if let Some(began) = began {
-            eprintln!(
+            viewer_host::say!(
                 "zoom-probe qt snapshot retrieval_ns={} frames={}",
                 began.elapsed().as_nanos(),
                 views.len()
@@ -162,7 +162,7 @@ fn describe(
         },
         Err(error) => {
             // A malformed raster is refused by name, before C++ can read its bytes.
-            eprintln!("note: {error}");
+            viewer_host::say!("note: {error}");
             QtFrameView {
                 frame: no_frame(),
                 pixels: &[],

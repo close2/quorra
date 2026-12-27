@@ -144,7 +144,7 @@ pub(crate) fn picture_of(
             bytes,
         }),
         Err(error) => {
-            eprintln!("note: {error}");
+            viewer_host::say!("note: {error}");
             None
         }
     }

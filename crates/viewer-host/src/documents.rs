@@ -334,12 +334,16 @@ impl<T> Documents<T> {
 /// path is measured in directories; the whole path is what the window's title says, which is the
 /// division every program with tabs makes. A path with no final component — which is a directory,
 /// and not something this program opens — falls back to the whole of it rather than to nothing.
+///
+/// A file's name is whoever's who made the file, and it reaches tabs, title bars and sentences, so
+/// it is written as [`crate::untrusted::said`] writes a document's words (ADR 10443).
 #[must_use]
 pub fn label(path: &std::path::Path) -> String {
-    path.file_name().map_or_else(
+    let name = path.file_name().map_or_else(
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
-    )
+    );
+    crate::untrusted::said(&name, crate::untrusted::SENTENCE_BYTES)
 }
 
 /// What a tab says: ISO 32000-2 §14.3.3's `/Title`, where the document states one, and otherwise
@@ -371,7 +375,10 @@ pub fn titled(information: &pdf_model::metadata::Information, path: &std::path::
         .as_deref()
         .map(str::trim)
         .filter(|title| !title.is_empty())
-        .map_or_else(|| label(path), str::to_owned)
+        .map_or_else(
+            || label(path),
+            |title| crate::untrusted::said(title, crate::untrusted::SENTENCE_BYTES),
+        )
 }
 
 /// What a window's title bar calls a document whose §12.2 `/DisplayDocTitle` is true, or `None`

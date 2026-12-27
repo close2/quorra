@@ -42,7 +42,7 @@ impl App {
     pub(crate) fn ask_for_files(&mut self, files: Files) {
         let names = attaching::detachable(&self.viewer);
         if files == Files::Detach && names.is_empty() {
-            println!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
+            viewer_host::tell!("note: {}", crate::said(attaching::NOTHING_TO_DETACH));
             return;
         }
         self.close_the_find_bar();
@@ -64,7 +64,7 @@ impl App {
                 }
             }
             Files::Detach => {
-                println!(
+                viewer_host::tell!(
                     "note: {}",
                     crate::said(&format!("attached files: {}", names.join(", ")))
                 );
@@ -122,10 +122,10 @@ impl App {
             Files::Detach => self.dispatch(attaching::detach(typed)),
             Files::AttachToDocument | Files::AttachToPage => {
                 match attaching::read_to_attach(std::path::Path::new(typed)) {
-                    Err(refused) => println!("note: {}", crate::said(&refused)),
+                    Err(refused) => viewer_host::tell!("note: {}", crate::said(&refused)),
                     Ok(chosen) if files == Files::AttachToPage => {
                         let said = self.arranging.carry(chosen);
-                        println!("note: {}", crate::said(&said));
+                        viewer_host::tell!("note: {}", crate::said(&said));
                     }
                     Ok(chosen) => {
                         self.dispatch(chosen.into_command(viewer_core::AttachHome::Document));

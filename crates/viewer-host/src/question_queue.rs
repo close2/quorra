@@ -83,6 +83,16 @@ pub const PASSWORD_WAITS: &str = "the password prompt waits until the presentati
 /// is one they never knew was waiting.
 pub const BEHIND: &str = "another question waits until the one on the screen is answered";
 
+/// How many questions wait behind the one on the screen, for a window whose documents are read by a
+/// confined worker: what it raises is no document's necessarily, and a person faced with a flood of
+/// questions reads none of them. A choice, past what a chain of actions asks.
+pub const MOST_WAITING: usize = 16;
+/// What a reader is told where a question found that many waiting.
+pub const TOO_MANY: &str = "a question was answered no, because too many were waiting already";
+/// What a reader is told where one more question came to a window that keeps none waiting, or a
+/// script's while another script's is on the screen.
+pub const ALREADY_ASKED: &str = "another question is already on the window";
+
 impl<A> Held<A> {
     /// Which dialogue it is.
     #[must_use]

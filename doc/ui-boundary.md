@@ -161,6 +161,9 @@ What follows is why each later addition passed the test.
   screen's own read where the view reaches the page first (ADR 10247). A page that ended a worker is
   left out by `Viewer::read_nothing_ahead_of`; the worker says which page it reads as a notice, and
   `viewer_confined::Resuming::memory` carries that from one worker to the next (ADR 10406).
+- `Confined` believes an event that acts outside the window only in the answer to the command that asked for it, and once: a copy, a save,
+  an embedded file, a conversion, a print. The rest it takes out and says (ADR 10442). It refuses a message whose lists would take
+  more than a gibibyte (ADR 10444).
 - Page one's interpretation before a viewport, `Viewer::anticipate`, crosses as a frame kind of the
   same sort, `FRAME_ANTICIPATE`, asked for after the open so that the open's answer does not wait
   for the page and the page asks its host for anything inside an exchange (ADR 4271).

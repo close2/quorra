@@ -746,43 +746,7 @@ fn every_panel_answer_round_trips() {
 
     // §14.7.
     let mut nodes = vec![
-        AccessibilityNode {
-            parent: None,
-            role: "Document".to_owned(),
-            standard: Ok(pdf_model::structure::StandardType::Document),
-            name: String::new(),
-            substituted: false,
-            titled: false,
-            language: Some("en-GB".to_owned()),
-            name_languages: Vec::new(),
-            quads: Vec::new(),
-            header_scope: None,
-            cell: None,
-            summary: None,
-            short: None,
-            bounds: None,
-            allocation: None,
-            artifact: None,
-            print_field: None,
-            control: None,
-            field_flags: viewer_core::FieldFlags::default(),
-            value: None,
-            value_lines: Vec::new(),
-            annotation: None,
-            annotation_place: None,
-            headers: Vec::new(),
-            continues_a_list: false,
-            continued_from: None,
-            interleaving: Vec::new(),
-            lines: Vec::new(),
-            drawn: None,
-            enclosed_a_refusal: false,
-            decoration: pdf_model::structure::TextDecoration::None,
-            decoration_colour: None,
-            position: pdf_model::structure::TextPosition::Normal,
-            alignment: None,
-            background: None,
-        },
+        a_node(None),
         // A `Table` whose `/Summary` crossed, because §14.8.5.7 wrote it "[f]or use in
         // non-visual rendering" and the only non-visual renderer is on the host's side of
         // this boundary.
@@ -1825,4 +1789,45 @@ fn a_cut_with_a_bit_no_build_writes_is_refused() {
         decode_answer(&encoded).is_err(),
         "a tenth flag is no cut this build knows"
     );
+}
+
+/// An element with a role and nothing else said of it but its language.
+pub(super) fn a_node(parent: Option<usize>) -> viewer_core::AccessibilityNode {
+    viewer_core::AccessibilityNode {
+        parent,
+        role: "Document".to_owned(),
+        standard: Ok(pdf_model::structure::StandardType::Document),
+        name: String::new(),
+        substituted: false,
+        titled: false,
+        language: Some("en-GB".to_owned()),
+        name_languages: Vec::new(),
+        quads: Vec::new(),
+        header_scope: None,
+        cell: None,
+        summary: None,
+        short: None,
+        bounds: None,
+        allocation: None,
+        artifact: None,
+        print_field: None,
+        control: None,
+        field_flags: viewer_core::FieldFlags::default(),
+        value: None,
+        value_lines: Vec::new(),
+        annotation: None,
+        annotation_place: None,
+        headers: Vec::new(),
+        continues_a_list: false,
+        continued_from: None,
+        interleaving: Vec::new(),
+        lines: Vec::new(),
+        drawn: None,
+        enclosed_a_refusal: false,
+        decoration: pdf_model::structure::TextDecoration::None,
+        decoration_colour: None,
+        position: pdf_model::structure::TextPosition::Normal,
+        alignment: None,
+        background: None,
+    }
 }

@@ -439,3 +439,62 @@ fn a_click_behind_an_edit_is_decided_after_it() {
     type_(&mut host, "b");
     assert_eq!(state(&mut host).0.as_deref(), Some("Bob"));
 }
+
+/// **The first change to a document is counted before the worker has answered it** (review 3367's C06).
+/// A box pressed, and let go of: the turn is out. A click on a box behind a page turn that is out: the
+/// release waits. A click in a field there, and a letter: neither has a field yet. Each is lost when
+/// the window closes, and it says so. A press that is still down is no change.
+#[test]
+fn a_first_change_nobody_has_answered_is_counted_at_a_close() {
+    let mut host = opened_on(a_form());
+    host.cursor = BOX;
+    host.click(ElementState::Pressed);
+    turns(&mut host, |_| false);
+    assert_eq!(
+        host.closing_said(),
+        None,
+        "a button held down changes nothing"
+    );
+    host.click(ElementState::Released);
+    assert!(host.busy(), "control: the turn is not answered");
+    assert!(host.closing_said().is_some());
+    assert!(state(&mut host).1, "control: the box is on");
+
+    let mut host = opened_on(a_form());
+    host.dispatch(Command::GoTo(PageTarget::First));
+    host.cursor = BOX;
+    host.click(ElementState::Pressed);
+    assert_eq!(host.closing_said(), None);
+    host.click(ElementState::Released);
+    assert!(host.closing_said().is_some());
+
+    let mut host = opened_on(a_form());
+    host.dispatch(Command::GoTo(PageTarget::First));
+    host.cursor = NAME;
+    host.click(ElementState::Pressed);
+    type_(&mut host, "x");
+    assert!(
+        host.closing_said().is_some(),
+        "a letter for a field not known yet"
+    );
+}
+
+/// The same for the abort: Escape with the document's first change out ends the worker, and the change
+/// is said lost. With nothing out but a page turn, nothing is.
+#[test]
+fn an_abort_names_the_first_change_that_went_with_the_worker() {
+    let mut host = opened_on(a_form());
+    host.cursor = BOX;
+    host.click(ElementState::Pressed);
+    turns(&mut host, |_| false);
+    host.click(ElementState::Released);
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.stopped.is_some());
+    assert_eq!(host.edits, viewer_host::unsaved::Edits::Lost);
+
+    let mut host = opened_on(a_form());
+    host.dispatch(Command::GoTo(PageTarget::Next));
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.stopped.is_some());
+    assert_eq!(host.edits, viewer_host::unsaved::Edits::Saved);
+}

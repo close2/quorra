@@ -62,7 +62,7 @@ impl Host {
         let secret = match viewer_host::password::supplied(typed) {
             Supplied::Open(secret) => secret,
             Supplied::Cancelled => {
-                eprintln!("note: {}", viewer_host::password::CANCELLED);
+                viewer_host::say!("note: {}", viewer_host::password::CANCELLED);
                 if self.decline_the_prompted() {
                     return;
                 }
@@ -74,7 +74,7 @@ impl Host {
         let bytes = match self.file.retried(&secret) {
             Ok(bytes) => bytes,
             Err(problem) => {
-                eprintln!(
+                viewer_host::say!(
                     "note: cannot reopen {}: {problem}",
                     self.file.prompted_for()
                 );
@@ -177,6 +177,8 @@ impl Host {
         }
         let sent = Instant::now();
         self.sent = Some(sent);
+        // Let go of over the box it was pressed on, the button turns it.
+        self.changing = released_on.is_some();
         self.start(move |confined| {
             let pressed = state == ElementState::Pressed;
             let under = if pressed || released_on.is_some() {
@@ -293,6 +295,10 @@ impl Host {
             });
             return;
         }
+        if card.is_none() && self.ends_the_wait(key) {
+            self.abort();
+            return;
+        }
         match card {
             Some(Card::Password) => {
                 self.password_key(&key.as_ref());
@@ -329,7 +335,7 @@ impl Host {
             }
             Key::Named(NamedKey::Escape) if !held.shift => {
                 if self.would_only_lose_work() {
-                    eprintln!("note: {NOTHING_TO_END}");
+                    viewer_host::say!("note: {NOTHING_TO_END}");
                 } else {
                     self.abort();
                 }
@@ -387,7 +393,7 @@ impl Host {
             WindowAct::StopArchive => self.stop_archiving(),
             WindowAct::Measure => {
                 let on = self.measuring.toggle();
-                eprintln!("note: {}", viewer_host::measuring::switched(on));
+                viewer_host::say!("note: {}", viewer_host::measuring::switched(on));
             }
             // `permissions_key` takes `r` before the table, for the menu's own keys; the row
             // means the same menu.
@@ -417,7 +423,7 @@ impl Host {
             | WindowAct::FetchRevocation
             | WindowAct::SaveRevocation
             | WindowAct::SignedRevision
-            | WindowAct::Files(_) => eprintln!("note: {NOT_IN_THIS_WINDOW}"),
+            | WindowAct::Files(_) => viewer_host::say!("note: {NOT_IN_THIS_WINDOW}"),
         }
     }
 
