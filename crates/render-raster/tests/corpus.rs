@@ -453,10 +453,10 @@ fn refused_pages(by_the_device: &[&'static str]) -> Vec<&'static str> {
 ///   them (ADR 1534), are opened with them — `pdf-model`'s `tests/support/corpus_passwords.rs` is the one table
 ///   every corpus gate reads, [`page_one`] among them — and each compares like any other page
 ///   (ADR 1377);
-/// - the five [`NotComparable::NoFirstPage`] are its `NO_RENDER_NO_PAGE_IN_THE_TREE` less the one
+/// - the six [`NotComparable::NoFirstPage`] are its `NO_RENDER_NO_PAGE_IN_THE_TREE` less the one
 ///   entry that names a *second* page, which this gate never asks for.
 ///
-/// So what is owed here is not a second diagnosis but the names. Five of the six are
+/// So what is owed here is not a second diagnosis but the names. Six of the seven are
 /// `CLAUDE.md` principle 5's second case — the file broke it — and `Brotli-Prototype-FileA.pdf`
 /// is a file that keeps its page tree in object streams compressed by a filter §7.4.1's Table 6
 /// does not name. **Every one is a limit of the document, and none is a limit of either lane or
@@ -473,11 +473,12 @@ fn refused_pages(by_the_device: &[&'static str]) -> Vec<&'static str> {
 /// [`NotComparable::RastersCannotBeCompared`] are the other two silences. An empty cause is a claim
 /// about this tree made by an instrument nobody has watched work, so each of the four was planted
 /// in turn and the run named each one it was given (trap 13).
-const NOT_COMPARABLE: [(&str, NotComparable); 6] = [
+const NOT_COMPARABLE: [(&str, NotComparable); 7] = [
     ("Brotli-Prototype-FileA.pdf", NotComparable::NoFirstPage),
     ("PDFBOX-4352-0.pdf", NotComparable::WouldNotOpen),
     ("REDHAT-1531897-0.pdf", NotComparable::NoFirstPage),
     ("bug1020226.pdf", NotComparable::NoFirstPage),
+    ("issue15716.pdf", NotComparable::NoFirstPage),
     ("poppler-85140-0.pdf", NotComparable::NoFirstPage),
     ("poppler-937-0-fuzzed.pdf", NotComparable::NoFirstPage),
 ];
