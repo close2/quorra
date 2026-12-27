@@ -20,7 +20,7 @@ pub(super) enum WrittenHeaders {
         /// Every one of them, earliest first.
         by_number: BTreeMap<u32, Vec<Header>>,
         /// Where an `obj` stands whose numbers a comment may be written between. The syntax allows that
-        /// (§7.2.4), and which number is meant is not looked into: each may be any object's.
+        /// (§7.2.4), and which number is meant is not looked into: each may be any object's. Earliest first.
         behind_a_comment: Vec<usize>,
     },
 }
@@ -116,9 +116,17 @@ impl WrittenHeaders {
 
     /// Whether a header of object `number` that no object was read from stands after `found`, where one was.
     pub(super) fn has_an_unread_one_after(&self, number: u32, found: usize) -> bool {
-        self.any(number, |header| {
-            header.at > found && matches!(header.stands, Stands::Unread)
-        })
+        match self {
+            Self::NotLookedFor => true,
+            Self::Found {
+                by_number,
+                behind_a_comment,
+            } => {
+                behind_a_comment.last().is_some_and(|&last| last > found)
+                    || headed(by_number, number)
+                        .any(|header| header.at > found && matches!(header.stands, Stands::Unread))
+            }
+        }
     }
 
     /// Whether `entry`, which has no header of object `number`, leads at least as near to another one
@@ -129,30 +137,35 @@ impl WrittenHeaders {
     /// string or a comment, which by the syntax are no writing and are no matter where the entry is only
     /// off its own object. In the object found itself they are part of what was compared.
     pub(super) fn has_one_nearer(&self, number: u32, found: usize, entry: usize) -> bool {
-        self.any(number, |header| {
-            header.at != found
-                && !matches!(header.stands, Stands::InTheObjectAt(object) if object == found)
-                && entry.abs_diff(header.at) <= entry.abs_diff(found)
-        })
-    }
-
-    /// Whether `asked` holds of a header that may be object `number`'s, or nobody looked.
-    fn any(&self, number: u32, asked: impl Fn(&Header) -> bool) -> bool {
+        let is_near = |at: usize| entry.abs_diff(at) <= entry.abs_diff(found);
         match self {
             Self::NotLookedFor => true,
             Self::Found {
                 by_number,
                 behind_a_comment,
             } => {
-                let of_any = behind_a_comment.iter().map(|&at| Header {
-                    at,
-                    stands: Stands::Unread,
-                });
-                let of_it = by_number.get(&number).into_iter().flatten().copied();
-                of_it.chain(of_any).any(|header| asked(&header))
+                // Those that may be any object's are asked of for each object, so not one by one: the
+                // nearest on either side answers for its side.
+                let after = behind_a_comment.partition_point(|&at| at < entry);
+                [after.checked_sub(1), Some(after)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|side| behind_a_comment.get(side))
+                    .any(|&at| is_near(at))
+                    || headed(by_number, number).any(|header| {
+                        header.at != found
+                            && !matches!(header.stands, Stands::InTheObjectAt(object) if object == found)
+                            && is_near(header.at)
+                    })
             }
         }
     }
+}
+
+/// The headers of object `number`, each counted as an entry read.
+fn headed(by_number: &BTreeMap<u32, Vec<Header>>, number: u32) -> impl Iterator<Item = &Header> {
+    let headers = by_number.get(&number).into_iter().flatten();
+    headers.inspect(|_| super::steps::step())
 }
 
 /// What the header at `start` is followed by in `bytes` up to `until`, and how many bytes of them were

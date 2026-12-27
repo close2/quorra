@@ -60,7 +60,8 @@ string or a comment, and an object before it is damaged or a stream before it ha
 nothing is looked for.
 
 The search reads the updates' bytes twice, and only where an object was found away from its entry. A header is read to the next one, and over the
-rest of the file only from an allowance of the file's length; past that it counts as unread.
+rest of the file only from an allowance of the file's length; past that it counts as unread. The headers of one number are walked once for all
+that ask, an object stream's members among them; those that may be any object's are searched and never walked.
 
 Tests, in `what_reads_otherwise`: `an_object_an_update_wrote_unreadably_is_not_taken_away`,
 `a_signed_object_read_in_place_of_a_damaged_one_is_changed`, `an_older_array_or_string_read_in_place_of_a_damaged_one_is_changed`,
@@ -68,4 +69,5 @@ Tests, in `what_reads_otherwise`: `an_object_an_update_wrote_unreadably_is_not_t
 `what_looks_like_a_header_in_any_string_or_comment_is_no_writing`,
 `a_damaged_writing_after_an_open_string_or_where_the_entry_leads_is_a_change`,
 `a_writing_the_entry_leads_nearer_to_is_a_change_and_so_is_one_with_an_entry_elsewhere` and
-`a_header_in_the_comment_the_signed_bytes_end_in_hides_nothing`.
+`a_header_in_the_comment_the_signed_bytes_end_in_hides_nothing`; in `what_a_change_costs`,
+`places_that_may_be_any_objects_are_not_walked_for_each_object`.

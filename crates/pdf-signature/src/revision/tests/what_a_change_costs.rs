@@ -4,6 +4,7 @@
 use std::fmt::Write as _;
 
 use super::super::steps;
+use super::what_reads_otherwise::{packed, signed_with_a_stream, under_a_table_stream};
 use super::*;
 
 /// The entries the comparison of `bytes` with what its first signature signed reads, beside it.
@@ -535,7 +536,7 @@ fn an_object_stream_expanded_counts_as_held() {
             "<< /Type /ObjStm /N 2 /First 70 0 R /Length {} >>\nstream\n{data}\nendstream",
             data.len()
         );
-        let mut bytes = what_reads_otherwise::signed_with_a_stream(
+        let mut bytes = signed_with_a_stream(
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] >>",
             &[
                 (70, "10"),
@@ -544,7 +545,7 @@ fn an_object_stream_expanded_counts_as_held() {
             &[30, 31],
             &stream,
         );
-        what_reads_otherwise::under_a_table_stream(&mut bytes, &[(90, "null")], &[], "");
+        under_a_table_stream(&mut bytes, &[(90, "null")], &[], "");
         steps::opened();
         let (_, comparison) = counted(bytes);
         assert_eq!(comparison.changes().redefined.count, 0);
@@ -781,4 +782,74 @@ fn a_long_name_many_fields_share_is_read_once() {
             bytes
         });
     }
+}
+
+/// `bytes` with the newest entry of each object of `numbers`, whose text there begins with `begins`, one
+/// byte off.
+fn led_one_byte_off(bytes: Vec<u8>, numbers: std::ops::Range<u32>, begins: &str) -> Vec<u8> {
+    let mut text = String::from_utf8(bytes).expect("ascii");
+    for number in numbers {
+        let header = format!("\n{number} 0 obj\n{begins}");
+        let before = text.rfind(&header).expect("the object");
+        let at = before.saturating_add(1);
+        let off = format!("{:010} 00000 n", at.saturating_add(1));
+        text = text.replace(&format!("{at:010} 00000 n"), &off);
+    }
+    text.into_bytes()
+}
+
+/// **What looks like a header is looked for once for all the objects found away from their entries**
+/// (review 3454 C06). An update that begins with places where a comment may part an `obj` from its
+/// numbers, each of which may be any object's, and writes as many objects again with every entry off;
+/// and one that writes an object stream so, behind as many writings of its number as it has members.
+#[test]
+fn places_that_may_be_any_objects_are_not_walked_for_each_object() {
+    let page = |count: u32| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 10 10] /Kept [{}] >>",
+            references(10, count)
+        )
+    };
+    grows_with_the_file("objects off their entries after comments", |count| {
+        let mut extra = vec!["null".to_owned(); 4];
+        extra.extend((0..count).map(|_| "(a)".to_owned()));
+        let mut bytes = signed(CATALOG, &page(count), &extra);
+        for _ in 0..count * 10 {
+            bytes.extend_from_slice(b"%\nobj");
+        }
+        bytes.push(b'\n');
+        let again: Vec<(u32, String)> = (10..10 + count)
+            .map(|number| (number, "(a)".to_owned()))
+            .collect();
+        let bytes = led_one_byte_off(updated(bytes, &again), 10..10 + count, "(a)");
+        let comparison = counted(bytes.clone()).1;
+        assert!(matches!(
+            comparison.against(Modification::None),
+            Judgement::WithinWhatIsPermitted { .. }
+        ));
+        bytes
+    });
+    // Thirty members, and two thousand writings of their stream's number.
+    let numbers: Vec<u32> = (10..40).collect();
+    let members: Vec<(u32, &str)> = numbers.iter().map(|&number| (number, "(a)")).collect();
+    let stream = packed(&members, "");
+    let mut bytes = signed_with_a_stream(&page(30), &[], &numbers, &stream);
+    bytes.extend_from_slice("50 0 obj 1 endobj\n".repeat(2_000).as_bytes());
+    let entries: Vec<(u32, u8, usize, u32)> = (0..)
+        .zip(&numbers)
+        .map(|(index, &number)| (number, 2, 50, index))
+        .collect();
+    under_a_table_stream(&mut bytes, &[(50, &stream)], &entries, "");
+    let text = String::from_utf8(bytes).expect("ascii");
+    let at = text.rfind("50 0 obj\n<<").expect("the stream");
+    let text = text.replace(
+        &format!("01{at:08x}"),
+        &format!("01{:08x}", at.saturating_add(1)),
+    );
+    let (read, comparison) = counted(text.into_bytes());
+    assert!(matches!(
+        comparison.against(Modification::None),
+        Judgement::WithinWhatIsPermitted { .. }
+    ));
+    assert!(read <= 3 * 2_000, "{read} entries read for 2,000 headers");
 }

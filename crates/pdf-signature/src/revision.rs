@@ -66,7 +66,7 @@ mod steps;
 mod unread;
 mod view;
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_syntax::xref::{self, Location, XrefTable};
@@ -1942,6 +1942,9 @@ struct Evidence<'a> {
     misfiled: BTreeSet<u32>,
     /// The updates' own writings of those that could not be read ([`Self::written_headers`]).
     written_headers: OnceCell<WrittenHeaders>,
+    /// What [`Self::is_an_older_writing`] answered of each object it was asked of: every member of an
+    /// object stream asks it of the one stream.
+    older_writings: RefCell<BTreeMap<u32, bool>>,
     /// What the current document security store holds.
     material: BTreeSet<u32>,
     /// What the changed objects name.
@@ -2005,6 +2008,7 @@ impl<'a> Evidence<'a> {
             signatures: Signatures::of(signed, current, touched),
             misfiled: current.misfiled_objects().into_iter().collect(),
             written_headers: OnceCell::new(),
+            older_writings: RefCell::default(),
             material: validation_material(current),
             named: Named::default(),
             carriers: carriers(current),
@@ -2310,6 +2314,16 @@ impl<'a> Evidence<'a> {
     /// Whether what this reader finds for object `number`, away from its entry or not at all, is not
     /// the writing the updates' entry is for.
     fn is_an_older_writing(&self, number: u32) -> bool {
+        let known = self.older_writings.borrow().get(&number).copied();
+        known.unwrap_or_else(|| {
+            let is_older = self.reads_an_older_writing(number);
+            self.older_writings.borrow_mut().insert(number, is_older);
+            is_older
+        })
+    }
+
+    /// [`Self::is_an_older_writing`], asked of the file.
+    fn reads_an_older_writing(&self, number: u32) -> bool {
         let end = self.signed.bytes().len();
         let entry = placement(self.current.xref(), number).map(|(offset, _)| offset);
         let is_into_the_updates = entry.is_some_and(|entry| entry >= end);
