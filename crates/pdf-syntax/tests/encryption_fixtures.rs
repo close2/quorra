@@ -34,7 +34,7 @@
 use aes::cipher::{BlockCipherEncrypt, BlockModeEncrypt, KeyInit, KeyIvInit, StreamCipher};
 use aes::{Aes128, Aes256};
 use md5::Md5;
-use pdf_syntax::{Document, Limits, Object, SyntaxError};
+use pdf_syntax::{Document, Limits, Object, ObjectId, SyntaxError};
 use sha2::Digest;
 
 /// The 32-byte padding string of §7.6.4.3.2 step (a), verbatim from the clause.
@@ -1197,7 +1197,7 @@ fn a_crypt_stage_that_is_not_first_is_refused_by_name() {
         let content = stream(&encrypt(Method::Rc4, &key, 4, CONTENT), &chain);
         let bytes = document_around(&dictionary, &key, content, Method::Rc4, false);
         let document = open(&bytes, USER).expect("the document opens");
-        let object = document.resolve(&Object::Reference(pdf_syntax::ObjectId {
+        let object = document.resolve(&Object::Reference(ObjectId {
             number: 4,
             generation: 0,
         }));
@@ -1245,7 +1245,7 @@ fn a_crypt_stage_that_is_not_first_does_not_choose_the_copys_filter() {
         "the stream the source held under /StmF is not written in the clear"
     );
     let reopened = open(&copy.bytes, USER).expect("the user password opens the copy");
-    let object = reopened.resolve(&Object::Reference(pdf_syntax::ObjectId {
+    let object = reopened.resolve(&Object::Reference(ObjectId {
         number: 4,
         generation: 0,
     }));
@@ -1275,7 +1275,7 @@ fn an_update_refuses_a_stream_that_did_not_decrypt() {
     let content = stream(b"seventeen bytes!!", "");
     let bytes = document_around(&dictionary, &key, content, Method::Aes128, false);
     let document = open(&bytes, USER).expect("the document opens");
-    let id = pdf_syntax::ObjectId {
+    let id = ObjectId {
         number: 4,
         generation: 0,
     };
@@ -1347,7 +1347,7 @@ fn an_update_into_a_file_keyed_on_no_identifier_is_refused_by_name() {
             (Method::Aes128, Method::Aes128),
         ),
     ];
-    let info = pdf_syntax::ObjectId {
+    let info = ObjectId {
         number: 6,
         generation: 0,
     };
@@ -1414,11 +1414,11 @@ fn a_file_keyed_on_no_identifier_is_saved_as_a_copy_encrypted_afresh() {
             (Method::Aes128, Method::Aes128),
         ),
     ];
-    let info = pdf_syntax::ObjectId {
+    let info = ObjectId {
         number: 6,
         generation: 0,
     };
-    let added = pdf_syntax::ObjectId {
+    let added = ObjectId {
         number: 40,
         generation: 0,
     };
@@ -1937,13 +1937,11 @@ fn a_length_read_before_the_key_is_read_again_after_it() {
         let document = open(&bytes, "").expect("the empty password opens it");
         for &number in asked {
             assert_eq!(
-                document
-                    .get(pdf_syntax::ObjectId::new(number, 0))
-                    .as_integer(),
+                document.get(ObjectId::new(number, 0)).as_integer(),
                 Some(15)
             );
         }
-        let read = document.get(pdf_syntax::ObjectId::new(3, 0));
+        let read = document.get(ObjectId::new(3, 0));
         let length = read.as_stream().map(|stream| stream.data.len());
         assert_eq!(length, Some(data.len()), "after {asked:?}");
     }
@@ -1979,4 +1977,199 @@ fn an_encrypted_files_section_after_the_file_is_the_file_written_whole() {
         "<E38C197DE8774C133BA30D1BB67F1250A3E76D7C25F288A911A2942BEC782CC9>"
     );
     assert_eq!(title(&open(&whole, USER).expect("opens")), b"Retitled");
+}
+
+/// `bytes` with §7.5.6's update after them: `objects` under their numbers, and a trailer stating
+/// `trailer_entries`.
+fn updated_by_hand(bytes: &[u8], objects: &[(u32, Vec<u8>)], trailer_entries: &str) -> Vec<u8> {
+    use std::fmt::Write as _;
+    let previous = String::from_utf8_lossy(bytes)
+        .rsplit_once("startxref\n")
+        .and_then(|(_, tail)| tail.lines().next().map(str::to_owned))
+        .expect("the fixture ends in a startxref");
+    let mut out = bytes.to_vec();
+    let mut section = String::from("xref\n");
+    for (number, body) in objects {
+        let _ = write!(section, "{number} 1\n{:010} 00000 n \n", out.len());
+        out.extend_from_slice(format!("{number} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let at = out.len();
+    out.extend_from_slice(section.as_bytes());
+    out.extend_from_slice(
+        format!(
+            "trailer\n<< /Size 20 /Prev {previous} {trailer_entries} >>\nstartxref\n{at}\n%%EOF\n"
+        )
+        .as_bytes(),
+    );
+    out
+}
+
+/// §7.6.4.1: "If this authentication attempt fails, the interactive PDF processor should prompt for
+/// a password." A password holding a character `PDFDocEncoding` has no code for is one §7.6.4.3.2
+/// step (a) makes no key from, so the attempt with it fails as one with any wrong password does, and
+/// the person is asked again.
+#[test]
+fn a_password_step_a_cannot_encode_is_a_wrong_password() {
+    let aes = aesv2_filters("StdCF", "StdCF");
+    for (older, version, filters, method) in [
+        (REVISION_2, 1, "", Method::Rc4),
+        (REVISION_3, 2, "", Method::Rc4),
+        (REVISION_4, 4, aes.as_str(), Method::Aes128),
+    ] {
+        let built = older_document(older, version, filters, (method, method));
+        let refused = open(&built.bytes, "\u{4E2D}").err();
+        assert!(
+            matches!(refused, Some(SyntaxError::PasswordRequired)),
+            "revision {}: {refused:?}",
+            older.revision
+        );
+    }
+}
+
+/// §7.6.2 encrypts neither "[t]he values for the ID entry in the trailer" nor "[a]ny strings in an
+/// Encrypt dictionary", and §7.6.4.3.2 step (e) makes the key of the first identifier as written.
+/// One stated through references is that same string, so an update that states anything else leaves
+/// a file its own password no longer opens.
+#[test]
+fn an_encrypted_file_whose_identifier_is_a_reference_is_opened_by_its_password_after_an_update() {
+    let aes = aesv2_filters("StdCF", "StdCF");
+    for (older, version, filters, method) in [
+        (REVISION_3, 2, "", Method::Rc4),
+        (REVISION_4, 4, aes.as_str(), Method::Aes128),
+    ] {
+        let built = older_document(older, version, filters, (method, method));
+        let bytes = updated_by_hand(
+            &built.bytes,
+            &[
+                (
+                    8,
+                    format!("[9 0 R {}]", hex_string(b"another-of-16-by")).into_bytes(),
+                ),
+                (9, hex_string(&ID0).into_bytes()),
+                (10, b"7 0 R".to_vec()),
+            ],
+            "/Root 1 0 R /Info 6 0 R /Encrypt 10 0 R /ID 8 0 R",
+        );
+        let document = open(&bytes, USER).expect("the user password opens it");
+        assert_eq!(title(&document), TITLE);
+        assert_eq!(
+            pdf_syntax::serialize::file_identifier(&document),
+            Some([ID0.to_vec(), b"another-of-16-by".to_vec()]),
+            "the identifier is read as written"
+        );
+        let id = ObjectId::new(20, 0);
+        let written = std::collections::BTreeMap::from([(id, Object::Integer(1))]);
+        let saved = pdf_syntax::write::incremental_update(&document, &written).expect("it saves");
+        let again = open(&saved, USER).expect("the same password opens what was saved");
+        assert_eq!(title(&again), TITLE);
+        assert_eq!(page_content(&again), CONTENT);
+        assert_eq!(
+            pdf_syntax::serialize::permanent_identifier(&again).as_deref(),
+            Some(&ID0[..])
+        );
+    }
+}
+
+/// Table 21's `/EncryptMetadata` false leaves §14.3.2's stream in the clear whichever references
+/// lead to it: §7.3.10's note has an object "consist solely of an object reference", at the
+/// trailer's `/Root` and at the catalog's `/Metadata` alike.
+#[test]
+fn a_metadata_stream_named_through_references_is_read_in_the_clear() {
+    let older = Older {
+        encrypt_metadata: false,
+        ..REVISION_4
+    };
+    let aes = aesv2_filters("StdCF", "StdCF");
+    let built = older_document(older, 4, &aes, (Method::Aes128, Method::Aes128));
+    let packet = b"<?xpacket begin='' id='W5M0MpCehiHzreSzNTczkc9d'?>";
+    let id = hex_string(&ID0);
+    let bytes = updated_by_hand(
+        &built.bytes,
+        &[
+            (
+                1,
+                b"<< /Type /Catalog /Pages 2 0 R /Metadata 11 0 R >>".to_vec(),
+            ),
+            (10, b"1 0 R".to_vec()),
+            (11, b"12 0 R".to_vec()),
+            (12, stream(packet, "/Type /Metadata /Subtype /XML")),
+        ],
+        &format!("/Root 10 0 R /Info 6 0 R /Encrypt 7 0 R /ID [{id} {id}]"),
+    );
+    let document = open(&bytes, USER).expect("the user password opens it");
+    let catalog = document.catalog().expect("a catalog");
+    let metadata = document.get_key(&catalog, "Metadata");
+    let stream = metadata.as_stream().expect("the metadata stream");
+    assert_eq!(
+        document.decoded_stream_data(stream).expect("it decodes")[..],
+        packet[..]
+    );
+}
+
+/// A trailer whose entries lead nowhere: each of the four a reader follows, in a ring, in a chain
+/// longer than any reader follows, and under a generation no object has. An encrypted file so
+/// damaged is refused with a reason or opened, and one opened is read and written again without
+/// a value being made up: what no reference leads to is no identifier.
+#[test]
+fn a_trailer_of_rings_and_long_chains_is_answered() {
+    use std::fmt::Write as _;
+    let built = older_document(REVISION_3, 2, "", (Method::Rc4, Method::Rc4));
+    let id = hex_string(&ID0);
+    let mut objects: Vec<(u32, Vec<u8>)> = vec![
+        (8, b"9 0 R".to_vec()),
+        (9, b"8 0 R".to_vec()),
+        (10, b"[8 0 R 10 0 R]".to_vec()),
+    ];
+    for number in 100..400_u32 {
+        objects.push((
+            number,
+            format!("{} 0 R", number.saturating_add(1)).into_bytes(),
+        ));
+    }
+    let sound = [
+        ("Root", "1 0 R".to_owned()),
+        ("Info", "6 0 R".to_owned()),
+        ("Encrypt", "7 0 R".to_owned()),
+        ("ID", format!("[{id} {id}]")),
+    ];
+    for (broken, _) in &sound {
+        for value in ["8 0 R", "100 0 R", "10 0 R", "1 70000 R"] {
+            let mut trailer = String::new();
+            for (key, whole) in &sound {
+                let stated = if key == broken { value } else { whole };
+                let _ = write!(trailer, "/{key} {stated} ");
+            }
+            let bytes = updated_by_hand(&built.bytes, &objects, &trailer);
+            let opened = open(&bytes, USER);
+            // The parser reads a reference to a generation no object has as §7.3.10's null, and
+            // §7.3.7 has an entry whose value is null be no entry: the update's trailer states no
+            // such entry, and the one of the section it updates stands.
+            if matches!(*broken, "Encrypt" | "ID") && value == "1 70000 R" {
+                let document = opened.expect("what the earlier section states opens it");
+                assert_eq!(title(&document), TITLE);
+                continue;
+            }
+            // The identifier is part of Algorithm 2's key and the encryption dictionary is all of
+            // it, so without either the password is never the right one.
+            if matches!(*broken, "Encrypt" | "ID") {
+                let refused = opened.err();
+                assert!(refused.is_some(), "{broken} {value}");
+                continue;
+            }
+            // A catalog that is not there is a refusal or a repair; what opens can be saved.
+            let Ok(document) = opened else { continue };
+            assert_eq!(
+                pdf_syntax::serialize::permanent_identifier(&document).as_deref(),
+                Some(&ID0[..]),
+                "{broken} {value}"
+            );
+            let one =
+                std::collections::BTreeMap::from([(ObjectId::new(500, 0), Object::Integer(1))]);
+            if let Ok(saved) = pdf_syntax::write::incremental_update(&document, &one) {
+                assert!(open(&saved, USER).is_ok(), "{broken} {value}");
+            }
+        }
+    }
 }

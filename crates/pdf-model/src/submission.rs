@@ -303,7 +303,9 @@ struct SelectedFile {
 ///
 /// # Errors
 ///
-/// [`Refusal`]: XFDF, or a document the update cannot be appended to.
+/// [`Refusal::Unsavable`] where Table 240 bit 9 asks for the document and the update cannot be
+/// appended to it, and [`Refusal::Undelimitable`] where no delimiter tried is absent from a
+/// multipart body.
 pub fn compose(
     document: &Document,
     view: &ViewState,
@@ -2097,14 +2099,15 @@ fn fdf(
     );
     // Table 246's `/ID`: "taken from the ID entry in the file's trailer dictionary", where that
     // trailer states §14.4's pair of strings.
-    if let Some(Object::Array(identifier)) = document.trailer().get("ID")
-        && let [first, second] = &identifier[..]
-        && first.as_string().is_some()
-        && second.as_string().is_some()
-    {
+    if let Some(identifier) = pdf_syntax::serialize::file_identifier(document) {
         fdf.insert(
             Name::new(&b"ID"[..]),
-            Object::Array(vec![first.clone(), second.clone()].into()),
+            Object::Array(
+                identifier
+                    .into_iter()
+                    .map(|stated| Object::String(stated.into()))
+                    .collect(),
+            ),
         );
     }
     if !carried.annotations.is_empty() {
@@ -2260,15 +2263,12 @@ fn xfdf(document: &Document, entries: &[Entry], owed: &mut Vec<String>) -> Vec<u
     // ISO 19444-1:2019 section 5.4.1 maps the `ids` element's two attributes onto the FDF `/ID`
     // entry, which Table 246 in turn takes "from the ID entry in the file's trailer dictionary" —
     // the same pair, the same condition and the same §14.4 meaning as the `/ID` [`fdf`] writes.
-    if let Some(Object::Array(identifier)) = document.trailer().get("ID")
-        && let [first, second] = &identifier[..]
-        && let (Some(original), Some(modified)) = (first.as_string(), second.as_string())
-    {
+    if let Some([original, modified]) = pdf_syntax::serialize::file_identifier(document) {
         let _ = writeln!(
             out,
             "  <ids original=\"{}\" modified=\"{}\"/>",
-            hexadecimal(original),
-            hexadecimal(modified)
+            hexadecimal(&original),
+            hexadecimal(&modified)
         );
     }
     out.push_str("  <fields>\n");
@@ -2629,20 +2629,36 @@ fn urlencoded(document: &Document, entries: &[Exported<'_>], owed: &mut Vec<Stri
 
 /// HTML 4.01 section 17.13.4's escaping of one name or value, appended.
 fn escape(bytes: &[u8], out: &mut String) {
-    let mut previous = 0u8;
-    for &byte in bytes {
+    for byte in with_line_breaks_as_pairs(bytes) {
         match byte {
             b'0'..=b'9' | b'A'..=b'Z' | b'a'..=b'z' => out.push(char::from(byte)),
             b' ' => out.push('+'),
-            // "Line breaks are represented as "CR LF" pairs": a lone LF becomes the pair, and an
-            // LF already after a CR is the pair's own second half.
-            b'\n' if previous != b'\r' => out.push_str("%0D%0A"),
             _ => {
                 let _ = write!(out, "%{byte:02X}");
             }
         }
+    }
+}
+
+/// `text` with every line break the two octets CR LF.
+///
+/// HTML 4.01 section 17.13.4.1 has "\[l]ine breaks … represented as "CR LF" pairs" in a urlencoded
+/// body, and a multipart text part, whose content type section 17.13.4.2 defaults to `text/plain`,
+/// is held to RFC 2046 section 4.1.1, where a line break is that pair and neither octet stands
+/// without the other. A PDF text value breaks its lines with any of the three §7.9.2.2 leaves it, a
+/// lone CARRIAGE RETURN as commonly as any, so each of them is one break (ADR 10536).
+fn with_line_breaks_as_pairs(text: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(text.len());
+    let mut previous = 0u8;
+    for &byte in text {
+        match byte {
+            b'\n' if previous == b'\r' => {}
+            b'\r' | b'\n' => out.extend_from_slice(b"\r\n"),
+            _ => out.push(byte),
+        }
         previous = byte;
     }
+    out
 }
 
 /// How many delimiters this composition tries before it refuses to write a multipart body.
@@ -2742,7 +2758,7 @@ fn multipart(
         for value in values {
             parts.push((
                 format!("Content-Disposition: form-data; name=\"{name}\"\r\n"),
-                value,
+                with_line_breaks_as_pairs(&value),
             ));
         }
     }
@@ -2971,12 +2987,23 @@ fn mapping_name(document: &Document, widget: &Dictionary) -> Option<String> {
 /// between its own pairs and which leaves every name a name. Table 239 types `/F` as a URL and
 /// says nothing about whether it may carry a query, so this is a choice about malformed-adjacent
 /// input rather than a rule either document states.
+///
+/// The query goes before a fragment, which begins at the URL's first NUMBER SIGN and is its last
+/// component (RFC 3986 sections 3.4 and 3.5): a query is "terminated by a number sign ("#")
+/// character or by the end of the URI", and what follows that sign is not sent to the server. A
+/// question mark after it is the fragment's own (ADR 10536).
 fn with_query(url: &str, query: &str) -> String {
     if query.is_empty() {
         return url.to_owned();
     }
-    let joiner = if url.contains('?') { '&' } else { '?' };
-    format!("{url}{joiner}{query}")
+    // not a repair: a URL with no fragment is all before it.
+    let (before, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
+    let joiner = match before.split_once('?') {
+        None => "?",
+        Some((_, stated)) if stated.is_empty() || stated.ends_with('&') => "",
+        Some(_) => "&",
+    };
+    format!("{before}{joiner}{query}{fragment}")
 }
 
 #[cfg(test)]
@@ -2996,5 +3023,39 @@ mod tests {
         assert_eq!(with_query("https://h/p", "a=1"), "https://h/p?a=1");
         assert_eq!(with_query("https://h/p?k=v", "a=1"), "https://h/p?k=v&a=1");
         assert_eq!(with_query("https://h/p", ""), "https://h/p");
+        assert_eq!(with_query("https://h/p?", "a=1"), "https://h/p?a=1");
+    }
+
+    /// RFC 3986 section 3.4's query ends at the NUMBER SIGN, and section 3.5's fragment after it is
+    /// not sent: the form's data stands before the fragment, whatever the fragment holds.
+    #[test]
+    fn a_get_submission_puts_the_query_before_the_fragment() {
+        assert_eq!(with_query("http://h/p#x", "a=b"), "http://h/p?a=b#x");
+        assert_eq!(
+            with_query("http://h/p?k=v#x", "a=b"),
+            "http://h/p?k=v&a=b#x"
+        );
+        assert_eq!(
+            with_query("http://h/p#x?y#z", "a=b"),
+            "http://h/p?a=b#x?y#z"
+        );
+        assert_eq!(with_query("http://h/p#x", ""), "http://h/p#x");
+    }
+
+    /// HTML 4.01 section 17.13.4.1's pair, from each of the three line breaks a text value may
+    /// hold, and two of one kind beside each other are two breaks.
+    #[test]
+    fn every_line_break_of_a_value_is_one_pair() {
+        for (value, written) in [
+            ("a\rb", "a%0D%0Ab"),
+            ("a\nb", "a%0D%0Ab"),
+            ("a\r\nb", "a%0D%0Ab"),
+            ("a\r\rb", "a%0D%0A%0D%0Ab"),
+            ("a\n\r\nb\r", "a%0D%0A%0D%0Ab%0D%0A"),
+        ] {
+            let mut out = String::new();
+            escape(value.as_bytes(), &mut out);
+            assert_eq!(out, written, "{value:?}");
+        }
     }
 }

@@ -69,7 +69,7 @@ use std::ops::Range;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Object, ObjectId};
 
-use super::{PacketError, Resource, packet, read_template};
+use super::{DatasetsStated, PacketError, Resource, packet, read_template};
 use pdf_syntax::SyntaxError;
 use xfa_form::datasets::{Bindings, Bound};
 use xfa_form::template::{Class, Construct, Container, Located, Names, Template, Unresolved};
@@ -415,6 +415,11 @@ pub fn redacted(document: &Document, fields: &[String]) -> Option<Redacted> {
 /// is read from, and in the array form each is a stream of its own.
 fn other_packets(document: &Document, resource: &Resource) -> Result<Packets, Unclearable> {
     let datasets = &resource.datasets;
+    // The text of a resource that states no `datasets` packet has an empty one put in, which stands
+    // nowhere in the file, so there is no stream of it to splice.
+    if resource.datasets_stated != DatasetsStated::Packet {
+        return Err(Unclearable::Unread(PacketError::Missing("datasets")));
+    }
     document.catalog().map_err(Unclearable::Catalog)?;
     let Some(super::Entry::Packets(packets)) = super::entry(document) else {
         // The stream form: one document, which `Resource::read` parsed as the datasets packet.

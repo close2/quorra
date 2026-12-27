@@ -659,6 +659,39 @@ fn a_file_with_related_files_hands_them_over_beside_it() {
     );
 }
 
+/// Review 3185's K10: Annex O's `ef` names one file, and a host opens what comes as
+/// `Extraction::Fragment` where it is a PDF. The files §7.11.4.2 relates to it were named by the
+/// document alone, so an address hands over the one it names and says the others are there.
+#[test]
+fn an_address_naming_a_file_hands_over_that_file_alone() {
+    let bytes = one_page_carrying(&[
+        "<< /Type /Filespec /F (a.pdf) /UF (a.pdf) /EF << /F 5 0 R >> /RF << /F 6 0 R >> >>"
+            .to_owned(),
+        "<< /Type /EmbeddedFile /Length 9 >>\nstream\n%PDF-main\nendstream".to_owned(),
+        "[(a.pdf) 5 0 R (b.pdf) 7 0 R]".to_owned(),
+        "<< /Type /EmbeddedFile /Length 9 >>\nstream\n%PDF-next\nendstream".to_owned(),
+    ]);
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    let events: Vec<Event> = viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: Some("ef=a.pdf".to_owned()),
+        })
+        .collect();
+    assert_eq!(
+        extracted(&events),
+        [(
+            "a.pdf".to_owned(),
+            Extraction::Fragment,
+            b"%PDF-main".to_vec()
+        )],
+        "{events:?}"
+    );
+    assert!(said(&events, &["a.pdf", "1 file(s) related"]), "{events:?}");
+}
+
 /// ADR 9894: an `/EmbeddedFiles` tree with more in it than this program reads is not written back
 /// short, so a file is neither put into it nor taken out of it, and the person is told which of the
 /// two did not happen and that the document is as it was. The keys pass the reader's bound: 1025 of

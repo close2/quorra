@@ -1912,3 +1912,49 @@ fn a_rich_text_field_exports_its_rv() {
     );
     assert_eq!(rich_of(&read.fields, "stale"), None);
 }
+
+/// §7.3.10 lets the trailer's `/ID` be stated by reference, and the pair a submission carries is
+/// "taken from the ID entry in the file's trailer dictionary" all the same: in Table 246's `/ID`,
+/// in ISO 19444-1's `ids`, and in the comparison an import makes with it.
+#[test]
+fn an_identifier_stated_by_reference_travels_with_the_submission() {
+    let file = String::from_utf8(form())
+        .expect("ASCII")
+        .replace("8 0 obj\n<< >>\nendobj", "8 0 obj\n[(p) (q)]\nendobj");
+    let body = file
+        .split_once("%PDF-1.7\n")
+        .and_then(|(_, rest)| rest.split_once("xref\n"))
+        .expect("the fixture's own body")
+        .0;
+    let file = String::from_utf8(assembled(body))
+        .expect("ASCII")
+        .replace("/ID [<0102> <0304>]", "/ID 8 0 R");
+    let document = Document::open(file.into_bytes()).expect("the form opens");
+    let view = ViewState::of(&document);
+    let fdf = compose(&document, &view, &action(0, ""), None).expect("an FDF");
+    let data = fdf_data(&fdf);
+    assert_eq!(data.identifier, Some([b"p".to_vec(), b"q".to_vec()]));
+    assert_eq!(data.belongs_to(&document), Some(true));
+    let xfdf = compose(&document, &view, &action(32, ""), None).expect("an XFDF");
+    let text = String::from_utf8_lossy(&xfdf.body).into_owned();
+    assert!(
+        text.contains("<ids original=\"70\" modified=\"71\""),
+        "{text}"
+    );
+}
+
+/// HTML 4.01 section 17.13.4: "Line breaks are represented as "CR LF" pairs", in the encoded form
+/// and in a multipart part alike. A `/V` states a line break as a carriage return, a line feed or
+/// the pair (§12.7.5.3), and each is one break.
+#[test]
+fn every_line_break_of_a_value_is_sent_as_one_pair() {
+    let document = document();
+    let mut view = ViewState::of(&document);
+    let typed = pdf_model::view::Entered::Text("a\rb\nc\r\nd".to_owned());
+    assert!(view.set_field(&document, "name", &typed) > 0);
+    let part = compose(&document, &view, &action(4, ""), None).expect("a multipart body");
+    let text = body(&part);
+    assert!(text.contains("\r\n\r\na\r\nb\r\nc\r\nd\r\n--"), "{text:?}");
+    let encoded = compose(&document, &view, &action(4, "/Fields [5 0 R]"), None).expect("a form");
+    assert_eq!(body(&encoded), "name=a%0D%0Ab%0D%0Ac%0D%0Ad");
+}

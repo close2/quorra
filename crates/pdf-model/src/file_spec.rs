@@ -225,14 +225,8 @@ impl FileSpec {
                 // The same order `from_dictionary` reads them in: `/F`, else the first platform key.
                 let name =
                     string("F").or_else(|| ["DOS", "Mac", "Unix"].into_iter().find_map(&string));
-                let id = document.get_key(&dict, "ID").as_array().and_then(|items| {
-                    match (items.first(), items.get(1)) {
-                        (Some(Object::String(first)), Some(Object::String(second))) => {
-                            Some(length(first).saturating_add(length(second)))
-                        }
-                        _ => None,
-                    }
-                });
+                let id = identifier(document, &dict)
+                    .map(|[first, second]| length(&first).saturating_add(length(&second)));
                 // A string the dictionary does not hold is one `from_dictionary` copies nothing of,
                 // so it adds nothing to the sum.
                 [name, string("UF"), string("Desc"), id]
@@ -278,15 +272,7 @@ impl FileSpec {
             platform_specific: platform_specific && bytes.is_some(),
             bytes,
             description: text("Desc"),
-            id: match document.get_key(dict, "ID").as_array() {
-                Some(items) => match (items.first(), items.get(1)) {
-                    (Some(Object::String(first)), Some(Object::String(second))) => {
-                        Some([first.to_vec(), second.to_vec()])
-                    }
-                    _ => None,
-                },
-                None => None,
-            },
+            id: identifier(document, dict),
             volatile: matches!(document.get_key(dict, "V"), Object::Boolean(true)),
             embedded: document.get_key(dict, "EF").as_dict().is_some(),
             payload: EncryptedPayload::read(document, dict),
@@ -516,6 +502,11 @@ impl FileSpec {
     }
 }
 
+/// Table 43's `/ID`: §14.4's identifier of the file the specification names.
+fn identifier(document: &Document, specification: &Dictionary) -> Option<[Vec<u8>; 2]> {
+    pdf_syntax::serialize::stated_identifier(document, specification.get("ID")?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{EncryptedPayload, FileSpec, FileSystem};
@@ -565,6 +556,33 @@ mod tests {
             ),
             "<< /Type /EmbeddedFile /Length 3 >>\nstream\nhi\nendstream",
         ])
+    }
+
+    /// Table 43's `/ID` is read where §7.3.10 lets it stand: the array, or a string in it, by
+    /// reference. The charge taken before the read counts the same two strings.
+    #[test]
+    fn an_identifier_stated_by_reference_is_read() {
+        for id in ["[(ab) (cd)]", "4 0 R", "[5 0 R (cd)]"] {
+            let doc = document(&[
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [] /Count 0 >>",
+                &format!("<< /Type /Filespec /F (x) /ID {id} >>"),
+                "[5 0 R 6 0 R]",
+                "(ab)",
+                "(cd)",
+            ]);
+            let stated = specification(&doc);
+            assert_eq!(
+                FileSpec::from_dictionary(&doc, &stated).id,
+                Some([b"ab".to_vec(), b"cd".to_vec()]),
+                "{id}"
+            );
+            assert_eq!(
+                FileSpec::stated_bytes(&doc, &Object::Dictionary(stated)),
+                5,
+                "{id}: one byte of /F and two of each string"
+            );
+        }
     }
 
     /// The specification in §7.6.7's own EXAMPLE, read — and the same one without its `/EP`.

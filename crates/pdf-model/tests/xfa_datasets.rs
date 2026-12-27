@@ -1298,3 +1298,147 @@ mod calculations {
         );
     }
 }
+
+/// A one-field hybrid form whose catalog states `form` as its `/AcroForm` and whose objects from 5
+/// on are `objects`; object 4 is its one widget, `form1[0].name[0]`.
+fn blank_form(form: &str, objects: &[String]) -> Document {
+    use std::fmt::Write as _;
+    let mut bodies = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /AcroForm {form} >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [4 0 R] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /FT /Tx /T (form1[0].name[0]) /P 3 0 R \
+         /Rect [72 700 300 720] /DA (/Helv 10 Tf 0 g) >>"
+            .to_owned(),
+    ];
+    bodies.extend_from_slice(objects);
+    let size = bodies.len().saturating_add(1);
+    let mut out = String::from("%PDF-1.7\n");
+    let mut offsets = Vec::new();
+    for (body, number) in bodies.iter().zip(1..) {
+        offsets.push(out.len());
+        let _: Result<(), _> = write!(out, "{number} 0 obj\n{body}\nendobj\n");
+    }
+    let xref_at = out.len();
+    let _ = write!(out, "xref\n0 {size}\n0000000000 65535 f \n");
+    for offset in &offsets {
+        let _ = writeln!(out, "{offset:010} 00000 n ");
+    }
+    let _ = write!(
+        out,
+        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    );
+    Document::open(out.into_bytes()).expect("the fixture opens")
+}
+
+/// §K.2 of a form nobody has filled in yet:
+///
+/// > The XFA field values shall be consistent with the corresponding V entries of the PDF field
+/// > objects.
+///
+/// Such a form states no data: XFA 3.3 page 172 merges its template with nothing. The first save
+/// after a person types therefore writes the packet, wherever §K.2 lets the resource stand and
+/// however much of the packet is there (ADR 10535).
+#[test]
+fn a_blank_hybrid_form_gains_its_data_on_save() {
+    let stream = |text: &str| {
+        format!(
+            "<< /Length {} >>\nstream\n{text}\nendstream",
+            text.len().saturating_add(1)
+        )
+    };
+    let template = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
+                    <subform name=\"form1\"><field name=\"name\"><ui><textEdit/></ui></field>\
+                    </subform></template>";
+    let open = "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">";
+    let close = "</xdp:xdp>";
+    let no_data = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"/>";
+    let packets = "[(xdp:xdp) 5 0 R (template) 6 0 R (/xdp:xdp) 7 0 R]";
+    let of_packets = [stream(open), stream(template), stream(close)];
+    let form = |xfa: &str| format!("<< /Fields [4 0 R] /XFA {xfa} >>");
+    let with = |more: String| of_packets.iter().cloned().chain([more]).collect::<Vec<_>>();
+    let shapes = [
+        ("a direct array", form(packets), of_packets.to_vec()),
+        (
+            "an array of its own",
+            form("8 0 R"),
+            with(packets.to_owned()),
+        ),
+        ("a form of its own", "8 0 R".to_owned(), with(form(packets))),
+        (
+            "a packet without its data",
+            form("[(xdp:xdp) 5 0 R (template) 6 0 R (datasets) 8 0 R (/xdp:xdp) 7 0 R]"),
+            with(stream(no_data)),
+        ),
+        (
+            "a stream",
+            form("5 0 R"),
+            vec![stream(&format!("{open}{template}{close}"))],
+        ),
+        (
+            "a stream whose packet has no data",
+            form("5 0 R"),
+            vec![stream(&format!("{open}{template}{no_data}{close}"))],
+        ),
+    ];
+    for (shape, form, objects) in shapes {
+        let document = blank_form(&form, &objects);
+        let mut view = ViewState::of(&document);
+        let typed = Entered::Text("Ada & co".to_owned());
+        assert!(
+            view.set_field(&document, "form1[0].name[0]", &typed) > 0,
+            "{shape}: the field took no value"
+        );
+        let written = view.save(&document).expect("the form saves");
+        assert!(
+            written.xfa_unkept.is_empty(),
+            "{shape}: {:?}",
+            written.xfa_unkept
+        );
+        let saved = Document::open(written.bytes).expect("the save opens");
+        let after = Resource::read(&saved)
+            .expect("the resource is still stated")
+            .expect("the written packet reads");
+        assert_eq!(
+            after
+                .datasets
+                .value(&after.template, "form1[0].name[0]")
+                .as_deref(),
+            Some("Ada & co"),
+            "{shape}"
+        );
+        // A second save finds the packet the first one wrote, and writes into it.
+        let mut view = ViewState::of(&saved);
+        view.set_field(&saved, "form1[0].name[0]", &Entered::Text("Bo".to_owned()));
+        let again = Document::open(view.save(&saved).expect("saves again").bytes).expect("opens");
+        let after = Resource::read(&again).expect("stated").expect("reads");
+        assert_eq!(
+            after
+                .datasets
+                .value(&after.template, "form1[0].name[0]")
+                .as_deref(),
+            Some("Bo"),
+            "{shape}, saved twice"
+        );
+    }
+}
+
+/// A form with no data and nothing typed into it is saved without any: a save that changes no field
+/// writes no packet, and gives the array none.
+#[test]
+fn a_blank_hybrid_form_saved_untouched_gains_nothing() {
+    let template = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\"/>";
+    let document = blank_form(
+        "<< /Fields [4 0 R] /XFA [(template) 5 0 R] >>",
+        &[format!(
+            "<< /Length {} >>\nstream\n{template}\nendstream",
+            template.len().saturating_add(1)
+        )],
+    );
+    let written = ViewState::of(&document).save(&document).expect("saves");
+    let saved = Document::open(written.bytes).expect("opens");
+    let catalog = saved.catalog().expect("a catalog");
+    let form = saved.get_key(&catalog, "AcroForm");
+    let packets = saved.get_key(form.as_dict().expect("a form"), "XFA");
+    assert_eq!(packets.as_array().map(<[Object]>::len), Some(2));
+}

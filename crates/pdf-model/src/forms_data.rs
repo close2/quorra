@@ -83,9 +83,11 @@
 //!   `CLAUDE.md`'s script exclusion that is in scope, so `crate::view::ViewState::import` runs
 //!   them in Table 248's order where a host supplied a runner (ADRs 1904, 2816). Only a script it
 //!   cannot read is named here.
-//! - **`/Differences`** is the target document's own incremental updates, carried for a server;
-//!   applying it would mean *writing* the target file, which principle 5 puts outside this
-//!   project.
+//! - **`/Differences`** is the target document's own incremental updates, carried for a server:
+//!   Table 246 gives the stream to a submission, so that a signature reaches the
+//!   server with it, and Table 240's bit 7 is the one flag that asks for it. No
+//!   clause tells a reader importing the FDF to append those bytes to the file it has open, so
+//!   the import says they are there and does nothing with them.
 //! - **`/APRef` naming another file**: Table 253's `/F` makes the page a *document* named, which
 //!   is §12.7.6.4's hazard — the bytes may come only from a directory a person supplied
 //!   (ADR 1155) — and this crate has no filesystem and must not acquire one. A reference stating
@@ -1100,9 +1102,8 @@ impl FormsData {
     #[must_use]
     pub fn belongs_to(&self, target: &Document) -> Option<bool> {
         let mine = self.identifier.as_ref()?;
-        let theirs = target.trailer().get("ID")?.as_array()?;
-        let first = theirs.first()?.as_string()?;
-        Some(mine[0] == first)
+        let theirs = pdf_syntax::serialize::permanent_identifier(target)?;
+        Some(mine[0] == theirs)
     }
 }
 

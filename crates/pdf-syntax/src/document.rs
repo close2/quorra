@@ -266,8 +266,9 @@ pub struct Document {
     /// > The absence of this entry from the trailer dictionary means that a PDF processor
     /// > shall consider the document to be not encrypted.
     encryption: Option<Encryption>,
-    /// The object number holding the encryption dictionary, whose strings §7.6.2 exempts.
-    encrypt_object: Option<u32>,
+    /// The numbers of the objects the trailer reaches the two values through that §7.6.2 exempts
+    /// from encryption: the encryption dictionary, and an `/ID` stated by reference.
+    in_the_clear: BTreeSet<u32>,
     /// Whether the file key hashed a first file identifier the trailer does not state: the
     /// standard handler at revision 2, 3 or 4 (§7.6.4.3.2 Algorithm 2 step (e)) over a trailer
     /// with no `/ID`. An update cannot keep that key and state Table 15's `/ID`
@@ -541,7 +542,7 @@ impl Document {
             refused_decodes: RwLock::new(RefusedDecodes::under(limits)),
             recovered_compressed: CompressedRecovery::default(),
             encryption: None,
-            encrypt_object: None,
+            in_the_clear: BTreeSet::new(),
             key_hashed_no_identifier: false,
             opened_by_entry: None,
             embedded_files: EmbeddedFileStreams::default(),
@@ -698,7 +699,7 @@ impl Document {
     pub(crate) fn as_of(&self, xref: XrefTable) -> Self {
         let mut earlier = Self::around(self.bytes.clone(), xref, self.limits);
         earlier.encryption.clone_from(&self.encryption);
-        earlier.encrypt_object = self.encrypt_object;
+        earlier.in_the_clear.clone_from(&self.in_the_clear);
         earlier.key_hashed_no_identifier = self.key_hashed_no_identifier;
         earlier.opened_by_entry = self.opened_by_entry;
         earlier

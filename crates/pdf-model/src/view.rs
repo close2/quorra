@@ -1854,6 +1854,28 @@ mod tests {
         }
     }
 
+    /// §8.11.4.5 gives a `Print` event's states the duration of the print, after which the groups
+    /// "revert to their prior states". A person who switches a layer off while the print already
+    /// hides it has changed the prior state, so the layer stays off when the print is over.
+    #[test]
+    fn a_panel_change_during_a_print_outlives_it() {
+        use crate::optional_content::Purpose;
+        let doc = document(&[
+            "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [3 0 R] /D << /AS [ \
+             << /Event /Print /Category [/Print] /OCGs [3 0 R] >> ] >> >> >>",
+            "<< /Type /Pages /Count 0 /Kids [] >>",
+            "<< /Type /OCG /Name (layer) /Usage << /Print << /PrintState /OFF >> >> >>",
+        ]);
+        let shown = |state: &ViewState| state.optional_content().and_then(|oc| oc.state(id(3)));
+        let mut state = ViewState::of(&doc);
+        state.set_purpose(Purpose::Print);
+        assert_eq!(shown(&state), Some(false), "the event's own state");
+        assert!(state.set_group(id(3), false), "the view's state was ON");
+        assert!(!state.set_group(id(3), false), "and is OFF now");
+        state.set_purpose(Purpose::View);
+        assert_eq!(shown(&state), Some(false));
+    }
+
     /// §12.6.4.13 turns a layer off, and the next render of the page hides its content.
     #[test]
     fn a_set_ocg_state_action_turns_a_layer_off() {

@@ -515,8 +515,7 @@ impl ViewState {
                 &changes,
             );
             if let Some(text) = kept.text {
-                let stream = replaced_stream(document, resource.datasets_stream, text.into_bytes());
-                update.put(resource.datasets_stream, stream);
+                update.state_datasets(document, &resource, text.into_bytes());
             }
             unkept.extend(kept.unkept);
         }
@@ -2139,6 +2138,64 @@ impl<'a> Update<'a> {
         }
     }
 
+    /// Writes `text` as the XFA resource's data: in the stream that holds it, or, where §K.2's
+    /// array names no `datasets` packet, in a new stream the array then names (ADR 10535).
+    ///
+    /// The array is written back where it stands: under its own number, inside the interactive form
+    /// dictionary, or inside the catalog that holds that dictionary directly.
+    fn state_datasets(
+        &mut self,
+        document: &Document,
+        resource: &crate::xfa::Resource,
+        text: Vec<u8>,
+    ) {
+        use crate::xfa::DatasetsStated;
+        match resource.datasets_stated {
+            DatasetsStated::Packet | DatasetsStated::NotInTheStream => {
+                let id = resource.datasets_stream;
+                let stream = replaced_stream(document, id, text);
+                self.put(id, stream);
+            }
+            DatasetsStated::NoPacket => {
+                let id = self.allocate();
+                self.put(id, plain_stream(Dictionary::new(), text));
+                let with_packet =
+                    |packets: &[Object]| crate::xfa::with_datasets_packet(packets, id);
+                let Some(root) = document
+                    .trailer()
+                    .get("Root")
+                    .and_then(Object::as_reference)
+                else {
+                    return;
+                };
+                let Some(mut catalog) = self.current(root) else {
+                    return;
+                };
+                let (held_at, Some(mut form)) = self.held(catalog.get("AcroForm")) else {
+                    return;
+                };
+                match form.get("XFA").cloned() {
+                    Some(Object::Reference(array)) => {
+                        if let Object::Array(packets) = self.current_object(array) {
+                            self.put(array, with_packet(&packets));
+                        }
+                        return;
+                    }
+                    Some(Object::Array(packets)) => {
+                        form.insert(Name::new(&b"XFA"[..]), with_packet(&packets));
+                    }
+                    _ => return,
+                }
+                if let Some(held_at) = held_at {
+                    self.put(held_at, Object::Dictionary(form));
+                } else {
+                    catalog.insert(Name::new(&b"AcroForm"[..]), Object::Dictionary(form));
+                    self.put(root, Object::Dictionary(catalog));
+                }
+            }
+        }
+    }
+
     /// Records the value a reference to `id` now leads to, replacing anything already recorded for
     /// it.
     ///
@@ -3245,6 +3302,11 @@ fn replaced_stream(document: &Document, id: ObjectId, data: Vec<u8>) -> Object {
         .map_or_default(|stream| stream.dict.clone());
     dict.remove("Filter");
     dict.remove("DecodeParms");
+    plain_stream(dict, data)
+}
+
+/// A stream of `data` as it stands, under `dict` with its `/Length`.
+fn plain_stream(mut dict: Dictionary, data: Vec<u8>) -> Object {
     dict.insert(
         Name::new(&b"Length"[..]),
         Object::Integer(i64::try_from(data.len()).unwrap_or(i64::MAX)),

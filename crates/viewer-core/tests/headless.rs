@@ -1894,6 +1894,78 @@ fn a_click_on_a_submit_button_hands_the_host_the_request_and_says_what_it_leaves
     );
 }
 
+/// §12.6.2 makes `/Next` a sequence, and every submit-form action in it may ask for the whole
+/// document as its body (Table 240 bit 9). The bodies are held together until the host has been
+/// asked about each, so they share one bound: past 64 MiB no further one is composed, and the
+/// person is told once (review 3188's S3, ADR 10534).
+#[test]
+fn a_chain_of_submissions_shares_one_bound_in_bytes() {
+    let padding = 33 << 20;
+    let submit = "/S /SubmitForm /F << /FS /URL /F (https://example.invalid/cgi) >> /Flags 256";
+    let bodies = [
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>".to_owned(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] >>".to_owned(),
+        "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 40] /F 4 /FT /Btn /Ff 65536 /T (send) \
+         /A 5 0 R >>"
+            .to_owned(),
+        format!("<< {submit} /Next [6 0 R 6 0 R 6 0 R 6 0 R] >>"),
+        format!("<< {submit} >>"),
+        format!(
+            "<< /Length {padding} >>\nstream\n{}\nendstream",
+            " ".repeat(padding)
+        ),
+    ];
+    let mut file = "%PDF-2.0\n".to_owned();
+    let mut table = "xref\n0 8\n0000000000 65535 f \n".to_owned();
+    for (body, number) in bodies.iter().zip(1..) {
+        let _ = writeln!(table, "{:010} 00000 n ", file.len());
+        let _ = write!(file, "{number} 0 obj\n{body}\nendobj\n");
+    }
+    let bytes = format!(
+        "{file}{table}trailer\n<< /Root 1 0 R /Size 8 >>\nstartxref\n{}\n%%EOF\n",
+        file.len()
+    )
+    .into_bytes();
+
+    let mut viewer = Viewer::new(400, 400, 1.0);
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    let at = device_point(&viewer, [10.0, 10.0, 90.0, 40.0], 200.0);
+    let mut events: Vec<Event> = Vec::new();
+    for action in [PointerAction::Pressed, PointerAction::Released] {
+        events.extend(viewer.handle(Command::Pointer { at, action }));
+    }
+    let sizes: Vec<usize> = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Submit { submission, .. } => Some(submission.body.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sizes.len(),
+        2,
+        "two bodies of 33 MiB pass 64 MiB: {sizes:?}"
+    );
+    let told = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Reported { notes, .. } => Some(notes),
+            _ => None,
+        })
+        .flatten()
+        .filter(|note| note.contains("so does every submission after it"))
+        .count();
+    assert_eq!(told, 1, "three were declined, and it is said once");
+}
+
 #[test]
 fn a_document_whose_unmet_requirements_pass_the_clauses_threshold_says_the_total() {
     // §12.11.6 sends a processor to §12.11.3 for "the computation of the penalty value", and

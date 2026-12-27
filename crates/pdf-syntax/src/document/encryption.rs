@@ -76,9 +76,7 @@ impl Document {
         let Some(entry) = self.trailer().get("Encrypt").cloned() else {
             return Ok(());
         };
-        self.encrypt_object = entry.as_reference().map(|id| id.number);
-
-        let resolved = self.resolve(&entry);
+        let resolved = self.resolve_in_the_clear(&entry);
         let Some(dict) = resolved.as_dict().cloned() else {
             // A trailer naming an `/Encrypt` that is not a dictionary tells us the file is
             // encrypted and refuses to say how. Treating it as plaintext would draw a page
@@ -115,11 +113,18 @@ impl Document {
 
         // §7.6.4.3.2 step (e) wants "the first element of the file's file identifier array",
         // which §7.6.2 also names as the one string the trailer never encrypts.
-        let stated_id_first = self
-            .get_key(self.trailer(), "ID")
+        let stated = self.trailer().get("ID").cloned();
+        // not a repair: a trailer that states no `/ID` leads nowhere, and `ENCRYPTION_ID_MISSING`
+        // below says so.
+        let stated = stated.map_or(Object::Null, |entry| self.resolve_in_the_clear(&entry));
+        for item in stated
             .as_array()
-            .and_then(|items| items.first().map(|item| self.resolve(item)))
-            .and_then(|item| item.as_string().map(<[u8]>::to_vec));
+            .iter()
+            .flat_map(|items| items.iter().take(2))
+        {
+            self.resolve_in_the_clear(item);
+        }
+        let stated_id_first = crate::serialize::permanent_identifier(self);
         let id_unstated = stated_id_first.is_none();
         let id_first = stated_id_first.unwrap_or_else(|| {
             self.record_repair(
@@ -189,6 +194,26 @@ impl Document {
         Ok(())
     }
 
+    /// The value `stated` leads to, with every object on the way there kept out of the cipher.
+    ///
+    /// For the trailer's `/Encrypt` and `/ID`, before there is a key: ISO 32000-2 §7.6.2 encrypts
+    /// neither "\[t]he values for the ID entry in the trailer" nor "\[a]ny strings in an Encrypt
+    /// dictionary". Table 15 has an encrypted file state its identifier directly, and one stated
+    /// through a reference is read as the clear strings it is: decrypted, it would be another
+    /// identifier than the key was made of, and an update stating that one could not be opened
+    /// (ADR 10531).
+    fn resolve_in_the_clear(&mut self, stated: &Object) -> Object {
+        let mut at = stated.clone();
+        for _ in 0..super::MAX_REFERENCE_DEPTH {
+            let Some(id) = at.as_reference() else {
+                return at;
+            };
+            self.in_the_clear.insert(id.number);
+            at = self.get(id);
+        }
+        Object::Null
+    }
+
     /// This document's key and filters for `revision`, another state of the file whose
     /// encryption dictionary is `dict` and whose first identifier is `id_first`, or `None` where it
     /// is not encrypted as this one is.
@@ -198,12 +223,10 @@ impl Document {
     fn key_for(&self, revision: &Self, dict: &Dictionary, id_first: &[u8]) -> Option<Encryption> {
         let encryption = self.encryption.as_ref()?;
         let entry = self.resolve(self.trailer().get("Encrypt")?);
-        let ids = self.get_key(self.trailer(), "ID");
-        let first = ids.as_array().and_then(<[Object]>::first);
-        let first = first.map_or(Object::Null, |item| self.resolve(item));
         // not a repair: a file that states no identifier is hashed with none, as `authenticate`
         // hashes it and logs it.
-        let same_identifier = first.as_string().unwrap_or_default() == id_first;
+        let same_identifier =
+            crate::serialize::permanent_identifier(self).unwrap_or_default() == id_first;
         let same = |(mine, theirs): (&Object, &Object)| {
             same_value((self, mine), (revision, theirs), NESTED_IN_ENCRYPT)
         };
@@ -340,8 +363,9 @@ impl Document {
             return self.undecryptable_in_the_clear(object);
         };
         // "Any strings in an Encrypt dictionary" are exempt. The dictionary is reached
-        // through the trailer, so its own object number is the whole of the exception.
-        if Some(id.number) == self.encrypt_object {
+        // through the trailer, as the other exempt entry's values are, "\[t]he values for the ID
+        // entry in the trailer", so the numbers the trailer leads through are the whole of both.
+        if self.in_the_clear.contains(&id.number) {
             return object;
         }
         self.decrypt_value(encryption, id, object)
@@ -564,7 +588,7 @@ impl Document {
         };
         // §7.6.2's "Any strings in an Encrypt dictionary", which is why an update may
         // rewrite one — it goes out exactly as it came in.
-        if Some(id.number) == self.encrypt_object {
+        if self.in_the_clear.contains(&id.number) {
             return Some(object.clone());
         }
         self.encrypt_value(encryption, id, object, Metadata::Written(metadata))
@@ -699,7 +723,7 @@ impl Document {
             Some(b"Metadata")
                 if !encryption.encrypt_metadata()
                     && self
-                        .metadata_stream(metadata)
+                        .metadata_stream(metadata, id)
                         .is_some_and(|metadata| metadata.number == id.number) =>
             {
                 return StreamFilter::Method(Method::Identity);
@@ -752,26 +776,38 @@ impl Document {
             .is_some_and(|name| name.as_bytes() == b"XRef")
     }
 
-    /// The document-level metadata stream `metadata` says to ask about.
-    fn metadata_stream(&self, metadata: Metadata) -> Option<ObjectId> {
+    /// The document-level metadata stream `metadata` says to ask about, of the stream `asked`.
+    fn metadata_stream(&self, metadata: Metadata, asked: ObjectId) -> Option<ObjectId> {
         match metadata {
-            Metadata::AsRead => self.document_metadata(),
+            Metadata::AsRead => self.document_metadata(asked),
             Metadata::Written(written) => written,
         }
     }
 
     /// §14.3.2's document-level metadata stream: the one the catalog's `/Metadata` names
-    /// (Table 29).
+    /// (Table 29), as far as the question is whether it is `asked`.
+    ///
+    /// Both the trailer's `/Root` and the catalog's entry are followed through references (ISO
+    /// 32000-2 §7.3.10), and the second no further than `asked`: that is the object being decrypted,
+    /// which its own reading may not wait for.
     ///
     /// The catalog is a dictionary and is read through [`Document::get`]; a file whose `/Root`
     /// is the metadata stream itself meets `get`'s own guard against a load that reaches itself,
     /// reads null, and has no document-level metadata stream.
-    pub(crate) fn document_metadata(&self) -> Option<ObjectId> {
+    fn document_metadata(&self, asked: ObjectId) -> Option<ObjectId> {
         let root = self.trailer().get("Root").and_then(Object::as_reference)?;
-        self.get(root)
-            .as_dict()
-            .and_then(|catalog| catalog.get("Metadata"))
-            .and_then(Object::as_reference)
+        let (_, catalog) = self.place_of(root);
+        let mut named = catalog.as_dict()?.get("Metadata")?.as_reference()?;
+        for _ in 1..super::MAX_REFERENCE_DEPTH {
+            if named.number == asked.number {
+                break;
+            }
+            let Object::Reference(next) = self.get(named) else {
+                break;
+            };
+            named = next;
+        }
+        Some(named)
     }
 
     /// Whether the stream `id` is an embedded file stream: one a file specification's `/EF` or

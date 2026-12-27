@@ -84,6 +84,7 @@ pub mod version;
 pub mod walk;
 pub mod write;
 pub mod xref;
+mod xref_records;
 
 pub use allowance::Allowance;
 pub use crypt::{Credential, HandlerCipher, Permissions, RecipientKey, UnboundPermissions};

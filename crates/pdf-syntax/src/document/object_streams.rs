@@ -599,11 +599,10 @@ impl Document {
             super::StreamRole::Objects,
         );
         let found = match self.parse_at(offset) {
-            Some((found, object)) if found.number == number => Some((found, object)),
-            _ => self
-                .load_by_header(ObjectId::new(number, 0), Self::parse_at)
-                .map(|(generation, object)| (ObjectId::new(number, generation), object)),
-        };
+            Some(found) if found.id.number == number => Some(found),
+            _ => self.load_by_header(ObjectId::new(number, 0), Self::parse_at),
+        }
+        .map(|found| (found.id, found.object));
         // Table 16's `/Type` "shall be ObjStm for an object stream": one that names another type
         // is that type's stream, and its data is no header of pairs. An absent `/Type` is read as
         // the entry says, because the entry is the file's statement that this is the stream.

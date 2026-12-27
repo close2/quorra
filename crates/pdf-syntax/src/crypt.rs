@@ -1083,8 +1083,7 @@ const MOST_HASHED_BYTES: usize = 1 << 12;
 /// Every password is tried in the order given, so the empty one §7.6.4.1 has tried before any
 /// other is the caller's to put first. A password the revision cannot prepare — a character
 /// `PDFDocEncoding` has no code for at revisions 2 to 4, one `SASLprep` prohibits at 5 and 6 — is
-/// not this file's, and the next is tried; it is refused for that reason only where it was the one
-/// password there was.
+/// not this file's, and the next is tried.
 ///
 /// # Errors
 ///
@@ -1972,27 +1971,18 @@ fn pad_password(password: &str) -> SyntaxResult<[u8; 32]> {
 /// §7.9.2.2's text strings; the two conversions are one operation on strings of the same order
 /// of length, and there is one of them.
 ///
-/// A character Table D.3 has no code for is still refused by name, and that is the clause rather
-/// than a shortfall: `PDFDocEncoding` cannot represent it, so there are no bytes to hash and no
-/// answer to guess at. §7.6.4.1's revision 6 preprocessing is the standard's own answer for a
-/// password outside it, and this reader implements that.
+/// `PDFDocEncoding` cannot represent a character Table D.3 has no code for, so there are no bytes to
+/// hash, and no writer following the step made a key from that password: the attempt has failed as
+/// one with any wrong password has, and §7.6.4.1's "\[i]f this authentication attempt fails, the
+/// interactive PDF processor should prompt for a password" is what follows. [`utf8_password`]
+/// answers a password it cannot prepare the same way (ADR 10532).
 ///
 /// # Errors
 ///
-/// [`SyntaxError::UnsupportedEncryption`] for a character Table D.3 has no code for.
+/// [`SyntaxError::PasswordRequired`] for a character Table D.3 has no code for. It names neither
+/// the character nor its place, which are facts about the secret (ADR 6901).
 fn pdf_doc_encode(password: &str) -> SyntaxResult<Vec<u8>> {
-    crate::text_string::pdf_doc_encoded(password).ok_or_else(|| {
-        let offending = password
-            .chars()
-            .find(|character| crate::text_string::pdf_doc_encoded(&character.to_string()).is_none())
-            .map_or(0, u32::from);
-        SyntaxError::UnsupportedEncryption {
-            detail: format!(
-                "the password contains U+{offending:04X}, which Annex D Table D.3's \
-                 PDFDocEncoding has no code for (§7.6.4.3.2 step a)"
-            ),
-        }
-    })
+    crate::text_string::pdf_doc_encoded(password).ok_or(SyntaxError::PasswordRequired)
 }
 
 /// A revision 6 password as bytes — §7.6.4.3.3 steps (a) and (b), stated in §7.6.4.1:
@@ -2411,9 +2401,10 @@ pub(crate) struct Unpredictable {
 ///
 /// # Errors
 ///
-/// [`SyntaxError::PasswordRequired`] where §7.6.4.1's `SASLprep` preparation refuses a password,
-/// and [`SyntaxError::UnsupportedEncryption`] where the cipher refuses a key or a block this
-/// function built.
+/// [`SyntaxError::UnsupportedEncryption`] where §7.6.4.1's `SASLprep` preparation refuses a
+/// password, whose character it does not name, and where the cipher refuses a key or a block this
+/// function built. Never [`SyntaxError::PasswordRequired`], which asks a person for the password
+/// of a file: here they have just chosen one (ADR 10532).
 pub(crate) fn revision6(
     user_password: &str,
     owner_password: &str,
@@ -2428,8 +2419,16 @@ pub(crate) fn revision6(
     // §7.6.4.1: "All passwords for revision 6 shall be based on Unicode", prepared by SASLprep
     // and truncated to 127 bytes — §7.6.4.3.3 steps (a) and (b), which every "UTF-8 password"
     // below means.
-    let user_bytes = utf8_password(user_password)?;
-    let owner_bytes = utf8_password(owner_password)?;
+    let prepared = |password: &str, whose: &str| {
+        utf8_password(password).map_err(|_| {
+            refused(&format!(
+                "the {whose} password chosen holds a character that SASLprep prohibits \
+                 (§7.6.4.1), so no reader could be given it"
+            ))
+        })
+    };
+    let user_bytes = prepared(user_password, "user")?;
+    let owner_bytes = prepared(owner_password, "owner")?;
     let key = random.key;
 
     // Algorithm 8 step (a): "Generate 16 random bytes of data using a strong random number

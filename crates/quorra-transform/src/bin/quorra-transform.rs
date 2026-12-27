@@ -2451,7 +2451,8 @@ fn redact_plan(arguments: &Arguments, names: Pattern) -> Result<RedactPlan, Fail
 ///
 /// The lossless default is every pass on, `--linearize` included when it is asked for: Annex F's
 /// linearised file packs §7.5.7's object streams under §F.3.1's conditions, and
-/// `--object-streams disable` writes it with classic tables instead (ADR 1309).
+/// `--object-streams disable` writes it with its two cross-reference sections in the form the
+/// source's own last one has (ADR 1309).
 fn optimize_plan(arguments: &Arguments, names: Pattern) -> Result<OptimizePlan, Failure> {
     let linearize = arguments.switch("--linearize");
     let images = arguments
@@ -3295,7 +3296,8 @@ optimize:
                              the page offset and shared object hint tables and every other
                              table Table F.2 requires of this document. Object streams and
                              passwords compose with it; --object-streams disable writes its
-                             two cross-reference sections as classic tables
+                             two cross-reference sections in the form the input's last one
+                             has, §7.5.4's table or §7.5.8's stream
   --images quality=<n>       the one lossy pass, off unless asked for: an image of 8-bit grey
                              or RGB samples behind lossless filters is re-encoded as baseline
                              JPEG (§7.4.8) at quality n, 1 to 100, in the confined worker, and

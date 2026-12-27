@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use super::objects::Placed;
 use super::{Document, ENDSTREAM_WINDOW, write};
 use crate::object::{Object, ObjectId, Stream};
 use crate::parser::Parser;
@@ -31,9 +32,12 @@ impl Document {
     /// cross-reference table records, because §7.6.3.2 step (a) takes both numbers "from
     /// the object identifier of the string or stream to be encrypted" — that is, from the
     /// object as written.
-    pub(super) fn parse_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
-        let (found, object) = self.parse_plain_at(offset)?;
-        Some((found, self.decrypt_object(found, object)))
+    pub(super) fn parse_at(&self, offset: usize) -> Option<Placed> {
+        let found = self.parse_plain_at(offset)?;
+        Some(Placed {
+            object: self.decrypt_object(found.id, found.object),
+            ..found
+        })
     }
 
     /// [`Self::parse_at`] without §7.6.2's decryption: the object as the file holds it.
@@ -41,7 +45,7 @@ impl Document {
     /// For a reader that wants only what encryption leaves alone — names, numbers and
     /// references — and must not decide how a stream is decrypted while asking, which is
     /// `Document::embedded_file_streams`. Nothing parsed here is cached.
-    pub(super) fn parse_plain_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
+    fn parse_plain_at(&self, offset: usize) -> Option<Placed> {
         // The bytes from `offset`, which is the rest of the file in memory and a window that
         // grows to what the parse examined on disk — a slice that reads the same either way,
         // which is what keeps the object a function of the bytes alone (ADR 0809, ADR 8037). The
@@ -68,7 +72,12 @@ impl Document {
                                 comment: padding.comment,
                             }
                         });
-                        (found, object, data_at, padding)
+                        let placed = Placed {
+                            id: found,
+                            is_defined: !parser.defines_no_object(),
+                            object,
+                        };
+                        (placed, data_at, padding)
                     });
                     self.count_parsed(
                         at.saturating_sub(offset)
@@ -79,7 +88,12 @@ impl Document {
         // Recorded whether or not the object parsed, and whichever object it turns out to be:
         // each is a place these bytes needed a repair to be read at all.
         self.record_repairs(repairs, at, None);
-        let (found, object, data_at, padding) = parsed?;
+        let (placed, data_at, padding) = parsed?;
+        let Placed {
+            id: found,
+            is_defined,
+            object,
+        } = placed;
         let (object, padding) = self.with_stated_length(data_at, padding, object);
         if let Object::Stream(stream) = &object
             && buffer.is_none()
@@ -103,7 +117,11 @@ impl Document {
         if let Some(padding) = padding {
             write(&self.padded).insert(found.number, padding.bytes);
         }
-        Some((found, object))
+        Some(Placed {
+            id: found,
+            is_defined,
+            object,
+        })
     }
 
     /// [`Self::parse_plain_at`] for a reader that wants no stream: `None` at a stream as at an
@@ -113,30 +131,39 @@ impl Document {
     /// specifications — dictionaries — and nothing else.
     pub(super) fn parse_plain_dictionary_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
         self.parse_short_of_data_at(offset)
-            .filter(|(_, object)| !matches!(object, Object::Stream(_)))
+            .filter(|found| found.is_defined && !matches!(found.object, Object::Stream(_)))
+            .map(|found| (found.id, found.object))
     }
 
     /// [`Self::parse_at`] for an object another one is read with, which wants its value: a stream
     /// has none to give, so one is answered as holding nothing, and what its own `/Length` or
     /// `/Filter` names is not asked for. So this reads one object and leads to no other.
-    pub(super) fn parse_value_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
-        let (found, object) = self.parse_short_of_data_at(offset)?;
-        let object = match object {
+    pub(super) fn parse_value_at(&self, offset: usize) -> Option<Placed> {
+        let found = self.parse_short_of_data_at(offset)?;
+        let object = match found.object {
             stream @ Object::Stream(_) => stream,
-            object => self.decrypt_object(found, object),
+            object => self.decrypt_object(found.id, object),
         };
-        Some((found, object))
+        Some(Placed { object, ..found })
     }
 
     /// The object at `offset` as the file holds it, a stream without its data.
-    fn parse_short_of_data_at(&self, offset: usize) -> Option<(ObjectId, Object)> {
+    fn parse_short_of_data_at(&self, offset: usize) -> Option<Placed> {
         let (parsed, repairs, at) =
             self.bytes
                 .parse_from(offset, crate::file::FIRST_WINDOW, |input, at, _| {
                     let mut parser = Parser::at(input, 0, self.limits);
                     // not a repair: an object that does not parse is no file specification, and
                     // where it is another's value `Document::get` records it.
-                    let parsed = parser.parse_indirect_object_short_of_data().ok();
+                    let parsed =
+                        parser
+                            .parse_indirect_object_short_of_data()
+                            .ok()
+                            .map(|(found, object)| Placed {
+                                id: found,
+                                is_defined: !parser.defines_no_object(),
+                                object,
+                            });
                     self.count_parsed(
                         at.saturating_sub(offset)
                             .saturating_add(parser.bytes_read()),

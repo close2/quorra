@@ -112,3 +112,48 @@ fn a_value_where_a_key_belongs_is_read_past_and_said() {
     assert_eq!(dict.get("B").and_then(Object::as_integer), Some(2));
     assert!(repairs.contains(&"syntax/key-not-a-name"), "{repairs:?}");
 }
+
+/// ISO 32000-2 §7.3.10 identifies an object by its number and its generation together, and §7.5.4
+/// says "[t]he maximum generation number is 65,535". What stands under `1 70000 obj` or `1 -1 obj` is
+/// therefore no `1 0 R`, which names an undefined object: null.
+#[test]
+fn an_object_under_a_generation_no_object_has_is_not_generation_zero_s() {
+    for header in ["1 70000 obj", "1 65536 obj", "1 -1 obj"] {
+        let document = document(&format!("{header}\n(x)\nendobj\n"));
+        assert_eq!(
+            document.get(ObjectId::new(1, 0)),
+            Object::Null,
+            "{header}: 1 0 R names no object of this file"
+        );
+        assert!(
+            document
+                .repairs()
+                .iter()
+                .any(|repair| repair.class.name == "syntax/generation-out-of-range"),
+            "{header}: and that is said"
+        );
+    }
+    let kept = document("1 0 obj\n(x)\nendobj\n");
+    assert_eq!(
+        kept.get(ObjectId::new(1, 0)),
+        Object::String(b"x"[..].into())
+    );
+}
+
+/// The same where the table is rebuilt from the headers (§C.4): a later header that defines no
+/// object is no later copy of the one before it, and the stream data under it is still no place to
+/// look for one.
+#[test]
+fn a_rebuilt_table_passes_over_a_header_that_defines_no_object() {
+    let source = "%PDF-1.7\n1 0 obj\n(kept)\nendobj\n2 0 obj\n<< /Type /Catalog >>\nendobj\n\
+                  1 70000 obj\n(x)\nendobj\n\
+                  3 70001 obj\n<< /Length 26 >>\nstream\n1 0 obj\n(inside)\nendobj\n \nendstream\nendobj\n\
+                  trailer\n<< /Root 2 0 R >>\n";
+    let document = Document::open(source.as_bytes().to_vec()).expect("the headers are enough");
+    assert!(document.was_recovered());
+    assert_eq!(
+        document.get(ObjectId::new(1, 0)),
+        Object::String(b"kept"[..].into())
+    );
+    assert_eq!(document.get(ObjectId::new(3, 0)), Object::Null);
+}

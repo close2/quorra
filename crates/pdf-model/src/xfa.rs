@@ -134,10 +134,26 @@ pub struct Resource {
     /// The `config` packet's extended mapping rules and validation options (XFA 3.3 chapter 15,
     /// pages 386 and 1340; ADR 2450); its defaults where the resource holds no `config`.
     pub config: Config,
-    /// The stream whose text [`Datasets::keep`] splices: the `datasets` packet's in the array
+    /// The stream whose text [`Datasets::keep`] splices: the `datasets` packet's in §K.2's array
     /// form, the whole resource's in the stream form. A save replaces this one object, which is
-    /// §7.5.6's "objects that have been changed, replaced, or deleted".
+    /// §7.5.6's "objects that have been changed, replaced, or deleted". Object 0, the head of
+    /// §7.5.4's free list and so no object at all, where [`Self::datasets_stated`] is
+    /// [`DatasetsStated::NoPacket`].
     pub datasets_stream: ObjectId,
+    /// Whether the file states that packet.
+    pub datasets_stated: DatasetsStated,
+}
+
+/// How much of its `datasets` packet a resource states, and so what a save has to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatasetsStated {
+    /// The packet is in the file.
+    Packet,
+    /// The stream form's whole resource holds no `datasets` element: the text read is the
+    /// stream's with an empty one put in ([`Datasets::within`]).
+    NotInTheStream,
+    /// The array form names no `datasets` packet, and a save gives the array one (ADR 10535).
+    NoPacket,
 }
 
 impl Resource {
@@ -201,9 +217,11 @@ impl Resource {
     fn from_stream(document: &Document, id: ObjectId) -> Result<Self, PacketError> {
         let (text, tree) = packet(document, id, "XDP")?;
         let template = stream_template(&tree).ok_or(PacketError::Missing("template"))?;
-        let datasets = tree
-            .first("datasets")
-            .ok_or(PacketError::Missing("datasets"))?;
+        let datasets_stated = if tree.first("datasets").is_some() {
+            DatasetsStated::Packet
+        } else {
+            DatasetsStated::NotInTheStream
+        };
         let locale_set = tree.first("localeSet").map(|at| (&tree, at));
         let config = tree.first("config").is_some().then_some(&tree);
         let locales = noted(document, id, LocaleSet::read(locale_set, config));
@@ -213,8 +231,9 @@ impl Resource {
             template,
             locales,
             config,
-            datasets: Datasets::new(text, tree, datasets),
+            datasets: with_its_data(text, tree, "XDP")?,
             datasets_stream: id,
+            datasets_stated,
         })
     }
 
@@ -223,7 +242,6 @@ impl Resource {
     fn from_packets(document: &Document, packets: &[Object]) -> Result<Self, PacketError> {
         let named = |wanted: &str| named_packet(packets, wanted);
         let template_id = named("template").ok_or(PacketError::Missing("template"))?;
-        let datasets_id = named("datasets").ok_or(PacketError::Missing("datasets"))?;
         // Read first, for the views the template is read in (XFA 3.3 pages 69 and 170).
         let config = config_tree(document, named("config"));
         let settings = config.as_ref().map_or_default(Config::read);
@@ -236,16 +254,29 @@ impl Resource {
             tree.first("template")
                 .map(|root| Template::read_in_views(&tree, root, settings.views()))
         };
-        let (text, tree) = packet(document, datasets_id, "datasets")?;
+        let (datasets, datasets_stream, datasets_stated) = if let Some(id) = named("datasets") {
+            let (text, tree) = packet(document, id, "datasets")?;
+            tree.first("datasets")
+                .ok_or(PacketError::Missing("datasets"))?;
+            (
+                with_its_data(text, tree, "datasets")?,
+                id,
+                DatasetsStated::Packet,
+            )
+        } else {
+            let empty = Datasets::empty().map_err(|error| PacketError::Xml {
+                packet: "datasets",
+                error,
+            })?;
+            (empty, ObjectId::new(0, u16::MAX), DatasetsStated::NoPacket)
+        };
         let (template, noted) = read.ok_or(PacketError::Missing("template"))?;
-        let datasets = tree
-            .first("datasets")
-            .ok_or(PacketError::Missing("datasets"))?;
         record_template_repairs(document, template_id, noted);
         Ok(Self {
             template,
-            datasets: Datasets::new(text, tree, datasets),
-            datasets_stream: datasets_id,
+            datasets,
+            datasets_stream,
+            datasets_stated,
             locales: Self::locales(document, named("localeSet"), config.as_ref()),
             config: settings,
         })
@@ -272,6 +303,38 @@ impl Resource {
             Err(error) => LocaleSet::unreadable(error.to_string()),
         }
     }
+}
+
+/// The `datasets` packet of `text`, whose parse `tree` is, with an empty `xfa:data` where it states
+/// none.
+fn with_its_data(
+    text: String,
+    tree: xml::Tree,
+    packet: &'static str,
+) -> Result<Datasets, PacketError> {
+    Datasets::within(text, tree).map_err(|error| PacketError::Xml { packet, error })
+}
+
+/// The array §K.2 states a resource's packets in, with a `datasets` packet in stream `id`.
+///
+/// "Each packet represents a complete XML element, with the exception of the first and last packet,
+/// which specify begin and end tags for the xdp:xdp element", so it goes before the end tag, which
+/// the clause's EXAMPLE 1 names `/xdp:xdp`, and at the end of an array that states none.
+pub(crate) fn with_datasets_packet(packets: &[Object], id: ObjectId) -> Object {
+    let mut packets = packets.to_vec();
+    let end_tag = match packets.as_slice() {
+        [.., Object::String(name), _] if pdf_syntax::text_string(name).starts_with(['/', '<']) => 2,
+        _ => 0,
+    };
+    let at = packets.len().saturating_sub(end_tag);
+    packets.splice(
+        at..at,
+        [
+            Object::String(b"datasets"[..].into()),
+            Object::Reference(id),
+        ],
+    );
+    Object::Array(packets.into())
 }
 
 /// What XFA 3.3's validations before a print found (page 1340's `prePrint`; ADR 7182).

@@ -36,6 +36,7 @@ use sha2::Digest as _;
 
 use crate::file::{FileBytes, Standing};
 use crate::object::{Dictionary, Name, Object, ObjectId};
+use crate::xref_records::{Record, Records};
 
 /// Why an incremental update could not be written.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1468,7 +1469,22 @@ fn cross_reference_stream(
     entries.sort_unstable_by_key(|entry| entry.number);
 
     let mut index = Vec::new();
-    let (offset_width, data) = entry_records(&entries)?;
+    let mut rows = Vec::with_capacity(entries.len());
+    for entry in &entries {
+        rows.push(match entry.state {
+            State::InUse { offset } => Record::At {
+                offset: u64::try_from(offset).map_err(|_| too_large(offset))?,
+                generation: entry.generation,
+            },
+            // The object number of the next free object, and the generation to use if this number
+            // is used again: the list `free_list_entries` threads.
+            State::Free { next } => Record::Free {
+                next,
+                generation: entry.generation,
+            },
+        });
+    }
+    let records = Records::of(rows.iter().copied());
     for run in runs(&entries) {
         index.push(Object::Integer(as_integer(u64::from(run[0].number))));
         index.push(Object::Integer(as_integer(run.len() as u64)));
@@ -1485,17 +1501,7 @@ fn cross_reference_stream(
             u64::from(stream_number).saturating_add(1).max(section.size),
         )),
     );
-    dict.insert(
-        Name::new(&b"W"[..]),
-        Object::Array(
-            vec![
-                Object::Integer(1),
-                Object::Integer(offset_width),
-                Object::Integer(2),
-            ]
-            .into(),
-        ),
-    );
+    dict.insert(Name::new(&b"W"[..]), records.widths());
     dict.insert(Name::new(&b"Index"[..]), Object::Array(index.into()));
     dict.insert(Name::new(&b"Root"[..]), section.root.clone());
     dict.insert(
@@ -1504,7 +1510,7 @@ fn cross_reference_stream(
     );
     dict.insert(
         Name::new(&b"Length"[..]),
-        Object::Integer(as_integer(data.len() as u64)),
+        Object::Integer(as_integer(records.data.len() as u64)),
     );
     carry_forward(document, &mut dict);
     extend(additions, &mut dict);
@@ -1516,7 +1522,7 @@ fn cross_reference_stream(
     object(
         &Object::Stream(std::sync::Arc::new(crate::object::Stream {
             dict,
-            data: data.into(),
+            data: records.data.into(),
             decryption_failed: false,
         })),
         &mut out.section,
@@ -1525,41 +1531,6 @@ fn cross_reference_stream(
     let _ = write!(tail, "\nendobj\nstartxref\n{at}\n%%EOF\n");
     out.section.extend_from_slice(tail.as_bytes());
     Ok(())
-}
-
-/// §7.5.8.3's records of `entries`, and how wide `/W` makes their second field.
-///
-/// Table 17's `/W` is an "array of integers representing the size of the fields in a single
-/// cross-reference entry", and the clause bounds none of them. So the field takes four bytes, and
-/// eight in a file that is longer than four of them count.
-///
-/// Table 18's type 1 is an uncompressed object at an offset; type 0 is a free object, whose second
-/// field is the "object number of the next free object" and whose third is the generation
-/// number to use if that number is used again — the list `free_list_entries` threads.
-fn entry_records(entries: &[Entry]) -> Result<(i64, Vec<u8>), UpdateError> {
-    let mut fields = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let (kind, field) = match entry.state {
-            State::InUse { offset } => (1, u64::try_from(offset).map_err(|_| too_large(offset))?),
-            State::Free { next } => (0, u64::from(next)),
-        };
-        fields.push((kind, field, entry.generation));
-    }
-    let wide = fields
-        .iter()
-        .any(|(_, field, _)| *field > u64::from(u32::MAX));
-    let mut data = Vec::new();
-    for (kind, field, generation) in fields {
-        data.push(kind);
-        let [.., a, b, c, d] = field.to_be_bytes();
-        if wide {
-            data.extend_from_slice(&field.to_be_bytes());
-        } else {
-            data.extend_from_slice(&[a, b, c, d]);
-        }
-        data.extend_from_slice(&generation.to_be_bytes());
-    }
-    Ok((if wide { 8 } else { 4 }, data))
 }
 
 /// [`UpdateError::OffsetTooLarge`] for an offset into memory, which `usize` holds and `u64`
@@ -1581,7 +1552,8 @@ fn too_large(offset: usize) -> UpdateError {
 /// own suggested computation was never a function of the contents (it names the time, the
 /// location and the size).
 ///
-/// So the first element is carried through unchanged and the second is derived from the bytes
+/// So the first element is carried through unchanged, read through the references the trailer may
+/// state it by ([`crate::serialize::permanent_identifier`], ADR 10531), and the second is derived from the bytes
 /// this update is appending to — a choice the amended sentence still contains, since the bytes
 /// are the file at the time it was last updated, and one that keeps the answer the same every
 /// time the same edit is saved. That determinism is deliberate: rule 3 says this crate has no
@@ -1595,12 +1567,8 @@ fn too_large(offset: usize) -> UpdateError {
 /// far — differs with it. That is the clause's requirement rather than this function's choice,
 /// and the tests for an encrypted save read the file back instead of comparing it.
 fn identify(document: &crate::Document, trailer: &mut Dictionary, so_far: &Appending) {
-    let permanent = document
-        .trailer()
-        .get("ID")
-        .and_then(Object::as_array)
-        .and_then(<[Object]>::first)
-        .cloned();
+    let permanent = crate::serialize::permanent_identifier(document)
+        .map(|stated| Object::String(stated.into()));
     let changing = Object::String(so_far.digest().into());
     trailer.insert(
         Name::new(&b"ID"[..]),
@@ -1676,41 +1644,4 @@ fn runs(entries: &[Entry]) -> Vec<&[Entry]> {
 /// A count as the integer a dictionary holds, saturating rather than wrapping.
 fn as_integer(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Entry, State, entry_records};
-
-    fn entries(offset: usize) -> [Entry; 2] {
-        let entry = |number, generation, state| Entry {
-            number,
-            generation,
-            state,
-        };
-        [
-            entry(0, 65_535, State::Free { next: 7 }),
-            entry(9, 1, State::InUse { offset }),
-        ]
-    }
-
-    /// §7.5.8.3's records take four bytes for an offset four bytes state, and eight for one past
-    /// 4 GiB, in every record alike, because Table 17's `/W` is one width for the whole section.
-    #[test]
-    fn an_offset_past_four_gibibytes_widens_the_field() {
-        let (width, data) = entry_records(&entries(0x0102_0304)).expect("records");
-        assert_eq!(width, 4);
-        assert_eq!(data, [0, 0, 0, 0, 7, 255, 255, 1, 1, 2, 3, 4, 0, 1]);
-        #[cfg(target_pointer_width = "64")]
-        {
-            let (width, data) = entry_records(&entries(0x01_0203_0405)).expect("records");
-            assert_eq!(width, 8);
-            assert_eq!(
-                data,
-                [
-                    0, 0, 0, 0, 0, 0, 0, 0, 7, 255, 255, 1, 0, 0, 0, 1, 2, 3, 4, 5, 0, 1
-                ]
-            );
-        }
-    }
 }

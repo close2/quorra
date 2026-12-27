@@ -631,6 +631,16 @@ impl OptionalContent {
         self.state_of(group)
     }
 
+    /// What [`Self::state`] answers once the `Print` or `Export` event's states that stand over the
+    /// view's are gone, and the same where none stand.
+    #[must_use]
+    pub fn state_beneath_event(&self, group: ObjectId) -> Option<bool> {
+        if self.disregarded.contains(&group) {
+            return None;
+        }
+        self.states.get(&group).copied()
+    }
+
     /// The usage categories §8.11.4.4 asked for and this processor could not answer.
     ///
     /// Empty for every document that names none, which is all 974 in the corpus, and empty

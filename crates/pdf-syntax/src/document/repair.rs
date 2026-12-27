@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use super::objects::ParseAt;
+use super::objects::{ParseAt, Placed};
 use super::{Document, read, write};
 use crate::file::NoRoom;
-use crate::object::{Object, ObjectId};
+use crate::object::ObjectId;
 use crate::xref::{Location, XrefTable};
 
 /// Where an object stands in the file ([`Document::found_at`]).
@@ -52,21 +52,21 @@ impl Document {
     ///
     /// One linear scan of the file, memoised, and only for a document that has already been
     /// found to be wrong about one of its objects. Two of the 974 corpus documents reach it.
-    pub(super) fn load_by_header(&self, id: ObjectId, parse_at: ParseAt) -> Option<(u16, Object)> {
+    pub(super) fn load_by_header(&self, id: ObjectId, parse_at: ParseAt) -> Option<Placed> {
         let headers = self.object_headers();
         let Location::Offset(offset) = headers.location(id.number)? else {
             return None;
         };
-        let (found, object) = parse_at(self, offset)?;
-        if found.number != id.number {
+        let found = parse_at(self, offset)?;
+        if found.id.number != id.number {
             return None;
         }
         write(&self.misfiled).insert(id.number);
         self.record_repair(
             &crate::repair::XREF_OFFSET_SEARCHED,
-            crate::repair::Site::Object(found),
+            crate::repair::Site::Object(found.id),
         );
-        Some((found.generation, object))
+        Some(found)
     }
 
     /// Where object `number` stands that [`Self::get`] answers for, `None` where it could read none.
@@ -79,7 +79,7 @@ impl Document {
     pub fn found_at(&self, number: u32) -> Option<FoundAt> {
         let is_there = |offset: usize| {
             self.parse_at(offset)
-                .is_some_and(|(found, _)| found.number == number)
+                .is_some_and(|found| found.is_defined && found.id.number == number)
         };
         match self.xref.location(number) {
             Some(Location::InStream { stream, .. }) => self
@@ -162,7 +162,7 @@ impl Document {
     /// when the table is disproved — by an offset that names no object, by a `/Root` that leads
     /// nowhere, by a page tree that reaches no page — and reading the file whole is what a scan
     /// is. A document this answers `Some` for has been read as far as its table was right, and
-    /// no further: an object the scan would have found is [`Object::Null`] here, and a host
+    /// no further: an object the scan would have found is [`crate::Object::Null`] here, and a host
     /// that wants to say why asks this (ADR 0809).
     #[must_use]
     pub fn scan_refused(&self) -> Option<NoRoom> {

@@ -606,8 +606,41 @@ pub(super) fn hand_over(
         // §O.2.1's remaining parameters, for the one caller that has a URI behind it.
         fragment,
     });
-    hand_over_related(id, asked, (document, allowance), (&name, file), events);
+    if asked == Extraction::Fragment {
+        name_related(id, document, (&name, file), events);
+    } else {
+        hand_over_related(id, asked, (document, allowance), (&name, file), events);
+    }
     Handed::Done
+}
+
+/// Says that the file a URI's fragment named has related files, and hands none of them over.
+///
+/// Annex O's `ef` names one file, and a host may open what arrives as [`Extraction::Fragment`]:
+/// §O.2.1 has the processor open the embedded file the name identifies, and no other. The files §7.11.4.2 relates to it were named by the document and by nobody
+/// else, so a person takes them with the file, from the list of the document's files (ADR 10537).
+fn name_related(
+    id: DocumentId,
+    document: &pdf_syntax::Document,
+    (name, file): (&str, &pdf_model::attachment::Attachment),
+    events: &mut Vec<Event>,
+) {
+    let related = file
+        .related_files(document)
+        .iter()
+        .filter(|(related, _)| related != name)
+        .count();
+    if related > 0 {
+        events.push(Event::Reported {
+            document: id,
+            page: None,
+            notes: vec![format!(
+                "the embedded file {name:?} has {related} file(s) related to it (§7.11.4.2), which \
+                 the address does not name, so they were not handed over; extracting {name:?} from \
+                 the document's files hands over them too"
+            )],
+        });
+    }
 }
 
 /// Hands over §7.11.4.2's related files beside `named` — the file they belong to, by its name and
