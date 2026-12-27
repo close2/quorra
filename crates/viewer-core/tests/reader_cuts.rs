@@ -184,3 +184,53 @@ fn a_bound_the_page_already_says_is_not_said_twice() {
         "{notes:#?}"
     );
 }
+
+/// A name dictionary of `entries` names in the tree under `key`, each leading to `value`.
+fn named(key: &str, entries: usize, value: &str, more: Vec<String>) -> Vec<u8> {
+    let mut names = String::new();
+    for index in 0..entries {
+        let _ = write!(names, "({index:05}) {value} ");
+    }
+    let mut bodies = vec![
+        format!("<< /Type /Catalog /Pages 2 0 R /Names << /{key} << /Names [{names}] >> >> >>"),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 90 90] >>".to_owned(),
+    ];
+    bodies.extend(more);
+    file(&bodies)
+}
+
+/// A list of embedded files, and the document-level scripts, that end at this program's bound: a
+/// person who scrolls to the end of the files is otherwise shown part of them as all (ADR 10604).
+#[test]
+fn a_list_past_its_bound_is_said() {
+    let specification = "<< /Type /Filespec /F (a) /EF << /F 5 0 R >> >>".to_owned();
+    let files = |entries| {
+        named(
+            "EmbeddedFiles",
+            entries,
+            "4 0 R",
+            vec![specification.clone(), stream("/Type /EmbeddedFile", "a")],
+        )
+    };
+    said_once(
+        &said(files(4097), vec![Command::Report]),
+        "model/listed-files",
+    );
+    let whole = said(files(4096), vec![Command::Report]);
+    assert!(
+        !whole.iter().any(|note| note.contains("model/listed-files")),
+        "the bound itself is listed whole"
+    );
+
+    let scripts = named(
+        "JavaScript",
+        1025,
+        "4 0 R",
+        vec!["<< /S /JavaScript /JS (go\\(\\);) >>".to_owned()],
+    );
+    said_once(
+        &said(scripts, vec![Command::Presented]),
+        "model/document-scripts",
+    );
+}

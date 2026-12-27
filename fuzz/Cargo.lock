@@ -1949,6 +1949,7 @@ dependencies = [
  "thiserror",
  "unicode-normalization",
  "unicode-properties",
+ "xfa-form",
  "xmlparser",
 ]
 

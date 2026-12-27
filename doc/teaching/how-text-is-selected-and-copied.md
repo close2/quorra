@@ -334,7 +334,9 @@ taken from a reading that asked (ADR 3285).
    ADR 7189); an `ArtifactSpan` for each
    `/Artifact` (`Interpretation::artifacts`, nothing removed from the text: §14.8.2.2 leaves that to
    the consumer); a `Described` span for §14.9.3's and §14.9.5's substitutions, which are what a
-   page is *spoken* as and change nothing a person copies. An annotation's appearance reads back
+   page is *spoken* as and change nothing a person copies; a phrase inside a section that is itself
+   spoken as one is not spoken, so its element's next sequence outside carries it (ADR 10603). An
+   annotation's appearance reads back
    after the page's content with no `/MCID`, and the ones the tree claims by object reference are
    `Interpretation::objects` (ADR 1970); so is a form or image `XObject` whose own `/StructParent`
    the tree claims, whose text is the element's content rather than its `Do`'s sequence (ADR 3625).
@@ -388,7 +390,8 @@ flowchart TD
 `crates/pdf-model/src/content/marked.rs`, `crates/pdf-model/src/content/text/readback.rs`,
 `crates/pdf-model/src/content/report.rs`, `crates/pdf-model/src/accessibility.rs`,
 `crates/pdf-model/src/structure.rs`, `crates/viewer-core/src/open.rs`, ADR 0060, ADR 1100,
-ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286, ADR 8669, ADR 8685 and ADR 9713. Redraw it when a replacement stops being applied to the readback during
+ADR 1515, ADR 1948, ADR 1970, ADR 1971, ADR 2304, ADR 2976, ADR 3285, ADR 3625, ADR 7189, ADR 7213, ADR 7286, ADR 8669, ADR 8685,
+ADR 9713 and ADR 10603. Redraw it when a replacement stops being applied to the readback during
 interpretation, when the line-end rule changes, when the soft hyphen starts being removed before a
 copy asks, when §14.9's entries stop being read from the element an `/MCID` names, or when a span
 is recorded before the replacements rather than after them.

@@ -737,4 +737,21 @@ mod tests {
             "Title\nby"
         );
     }
+
+    /// A line read from right to left goes back at every run, so a small raised run that ends where
+    /// the last one began is a mark of that line, whatever the script: a footnote mark after a word,
+    /// and the next word on the baseline again. A small run that goes back further, or stands under
+    /// the last one, is a line of its own still (ADR 10603).
+    #[test]
+    fn a_raised_mark_at_the_far_side_of_a_word_is_on_its_line() {
+        let line = "BT /F1 12 Tf 1 0 0 1 200 100 Tm (word) Tj /F1 7 Tf 1 0 0 1 195 104.5 Tm (1) Tj \
+                    /F1 12 Tf 1 0 0 1 160 100 Tm (next) Tj ET";
+        assert!(!readback(line).contains('\n'), "{:?}", readback(line));
+        for under in ["120", "200"] {
+            let page = format!(
+                "BT /F1 12 Tf 1 0 0 1 200 100 Tm (word) Tj /F1 7 Tf 1 0 0 1 {under} 95.5 Tm (1) Tj ET"
+            );
+            assert_eq!(readback(&page), "word\n1", "at {under}");
+        }
+    }
 }

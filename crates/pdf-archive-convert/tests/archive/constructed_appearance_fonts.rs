@@ -236,3 +236,68 @@ fn a_glyph_a_field_shows_beside_a_machine_face_is_kept_in_the_subset_the_pages_a
         );
     }
 }
+
+#[test]
+#[ignore = "needs the Latin-Greek-Cyrillic pack, a download that is not part of a checkout: \
+            QUORRA_LGC_PACK=<dir> names it (doc/lgc-pack.md)"]
+fn a_field_no_face_of_this_machine_draws_is_laid_out_in_the_packs() {
+    // §12.7.4.3 lays the value out in the `/DA`'s font. On a machine with no fonts of its own the
+    // document's Times-Roman, which embeds nothing, has the shipped face's Latin letters, and the
+    // pack is asked last (ADR 10605): for the plain value, for each font of a rich one, and for a
+    // `/DA` naming a font the form does not define, whose stand-in this program chose. The shipped sans has
+    // Greek and Cyrillic letters, so it is Times the last form asks for.
+    super::no_face_of_this_machine();
+    let directory = std::env::var_os("QUORRA_LGC_PACK")
+        .expect("QUORRA_LGC_PACK names the directory the pack was unpacked into");
+    let value = utf16("\u{105}\u{416}");
+    let rich = utf16(
+        "<body><p>\u{105}<span style=\"font-family:Helvetica\">\u{416}\u{3B2}</span></p></body>",
+    );
+    let greek_and_russian = utf16("\u{39A}\u{3B1}\u{3BB}\u{3AE} \u{41C}\u{438}\u{440}");
+    for (fonts, field) in [
+        (
+            TIMES_SHOWING_GREEK_POLISH_AND_CYRILLIC,
+            format!("/FT /Tx /V {value}"),
+        ),
+        (
+            TIMES_SHOWING_GREEK_POLISH_AND_CYRILLIC,
+            format!(
+                "/FT /Tx /Ff 33554432 /V {} /RV {rich}",
+                utf16("\u{105}\u{416}\u{3B2}")
+            ),
+        ),
+        (HELVETICA, format!("/FT /Tx /V {greek_and_russian}")),
+    ] {
+        for (target, base) in both_parts() {
+            // The last form's `/DA` names Times by an abbreviation its `/DR` does not define.
+            let mut source = a_field_in(base, fonts, None, &field);
+            if fonts == HELVETICA {
+                let (stated, abbreviated) = (b"(/F1 12 Tf 0 g)", b"(/TiRo 9 Tf   )");
+                for at in 0..source.len() {
+                    if source[at..].starts_with(stated) {
+                        source[at..at + stated.len()].copy_from_slice(abbreviated);
+                    }
+                }
+            }
+            let mut plan = a_supplied_font(target, "NotThisFont", &[]);
+            plan.authorised.authorise(Loss::MachineFace);
+            plan.authorised.authorise(Loss::StandInFace);
+            let (report, output) = convert_with_plan(&source, &plan);
+            assert!(output.is_none(), "without the pack it is refused: {field}");
+            let said = conversion(&report).render();
+            assert!(said.contains("holds a form field"), "{said}");
+            plan.lgc_pack = Some(LgcPack::new(Arc::new(Directory(directory.clone().into()))));
+            let (report, output) = convert_with_plan(&source, &plan);
+            let output = output.unwrap_or_else(|| panic!("{}", conversion(&report).render()));
+            let held = holds(&output, target);
+            assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+            assert!(
+                !conversion(&report)
+                    .decided
+                    .iter()
+                    .any(|decided| decided.requirement == EVERY_GLYPH_DEFINED),
+                "every character has its glyph"
+            );
+        }
+    }
+}

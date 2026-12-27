@@ -26,4 +26,5 @@ a file past 4 GiB was written with entries that lead somewhere else. The tests t
 
 A linearised file past 4 GiB is not written; the same file without `--linearize` is.
 
-Tests: `xref_records::tests`, `a_file_past_four_gibibytes_states_its_cross_reference_stream`, and the two hint tests in `linearize.rs`.
+Tests: `xref_records::tests`, `a_file_past_four_gibibytes_states_its_cross_reference_stream`, and in
+`linearize.rs` `a_hint_past_thirty_two_bits_is_not_cut_to_them` and `a_first_page_past_a_hint_s_reach_is_refused_and_one_within_it_is_stated`.

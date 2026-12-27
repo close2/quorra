@@ -2140,21 +2140,28 @@ fn the_remote_documents_question_says_beside_or_in_place() {
         "a link that asks for no window replaces: {in_place}"
     );
     // §12.6.4.7's Table 209 states no `/NewWindow`, so a thread in another file replaces the
-    // document whatever the flag carried.
-    let Remote::Ask { question, .. } = remote(
-        Some(directory),
-        "next.pdf",
-        RemoteDocuments::Ask,
-        Purpose::ThreadDocument,
-        true,
-    ) else {
-        panic!("ask puts the question");
-    };
-    assert!(
-        question.reasons.contains("in place of"),
-        "{}",
-        question.reasons
-    );
+    // document, unless that holds changes nobody saved: the flag then says beside (ADR 10607), and
+    // no sentence says one thing under the other flag.
+    for purpose in [Purpose::ThreadDocument, Purpose::TargetRoot] {
+        for beside in [true, false] {
+            let Remote::Ask { question, .. } = remote(
+                Some(directory),
+                "next.pdf",
+                RemoteDocuments::Ask,
+                purpose,
+                beside,
+            ) else {
+                panic!("ask puts the question");
+            };
+            let said = &question.reasons;
+            assert_eq!(
+                said.contains("beside the one you are reading"),
+                beside,
+                "{said}"
+            );
+            assert_eq!(said.contains("in place of the one"), !beside, "{said}");
+        }
+    }
 }
 
 /// ISO 32000-2 §12.6.4.3's file, at each of the four levels a reader may set.

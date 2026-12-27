@@ -26,6 +26,33 @@ enum Metadata {
     Written(Option<ObjectId>),
 }
 
+/// What an object that §7.6.2 leaves out of the cipher holds of the trailer's two entries that the
+/// clause names: "\[t]he values for the ID entry in the trailer" and "\[a]ny strings in an Encrypt
+/// dictionary".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InTheClear {
+    /// The encryption dictionary.
+    Encrypt,
+    /// A string of that dictionary, or a crypt filter with such strings, under a number of its own.
+    /// §7.6.2 has them be direct objects; one that is not is a string the key was made of.
+    OfEncrypt,
+    /// The file identifier, or one of its two strings.
+    Identifier,
+}
+
+/// The strings that Table 21 puts in the encryption dictionary, each read on the way to the key.
+const STRINGS_OF_ENCRYPT: [&str; 5] = ["O", "U", "OE", "UE", "Perms"];
+
+/// Whether `object` is a string.
+fn is_a_string(object: &Object) -> bool {
+    matches!(object, Object::String(_))
+}
+
+/// Whether `object` is a dictionary.
+fn is_a_dictionary(object: &Object) -> bool {
+    matches!(object, Object::Dictionary(_))
+}
+
 /// How deep [`same_value`] follows an encryption dictionary: `/CF`, a crypt filter in it, and that
 /// filter's `/Recipients` array with its strings (ISO 32000-2 §7.6.6's Tables 20, 25 and 27), and one
 /// more.
@@ -76,7 +103,7 @@ impl Document {
         let Some(entry) = self.trailer().get("Encrypt").cloned() else {
             return Ok(());
         };
-        let resolved = self.resolve_in_the_clear(&entry);
+        let resolved = self.resolve_in_the_clear(&entry, InTheClear::Encrypt, is_a_dictionary);
         let Some(dict) = resolved.as_dict().cloned() else {
             // A trailer naming an `/Encrypt` that is not a dictionary tells us the file is
             // encrypted and refuses to say how. Treating it as plaintext would draw a page
@@ -111,18 +138,27 @@ impl Document {
             });
         };
 
+        self.keep_the_dictionarys_strings(&dict);
+
         // §7.6.4.3.2 step (e) wants "the first element of the file's file identifier array",
         // which §7.6.2 also names as the one string the trailer never encrypts.
         let stated = self.trailer().get("ID").cloned();
         // not a repair: a trailer that states no `/ID` leads nowhere, and `ENCRYPTION_ID_MISSING`
         // below says so.
-        let stated = stated.map_or(Object::Null, |entry| self.resolve_in_the_clear(&entry));
-        for item in stated
-            .as_array()
-            .iter()
-            .flat_map(|items| items.iter().take(2))
-        {
-            self.resolve_in_the_clear(item);
+        let stated = stated.map_or(Object::Null, |entry| {
+            self.resolve_in_the_clear(&entry, InTheClear::Identifier, |object| {
+                matches!(
+                    object.as_array(),
+                    Some([
+                        Object::String(_) | Object::Reference(_),
+                        Object::String(_) | Object::Reference(_),
+                        ..
+                    ])
+                )
+            })
+        });
+        for item in stated.as_array().unwrap_or_default().iter().take(2) {
+            self.resolve_in_the_clear(item, InTheClear::Identifier, is_a_string);
         }
         let stated_id_first = crate::serialize::permanent_identifier(self);
         let id_unstated = stated_id_first.is_none();
@@ -194,7 +230,8 @@ impl Document {
         Ok(())
     }
 
-    /// The value `stated` leads to, with every object on the way there kept out of the cipher.
+    /// The value `stated` leads to, the object that holds it kept out of the cipher as `held` where
+    /// it `is_one`.
     ///
     /// For the trailer's `/Encrypt` and `/ID`, before there is a key: ISO 32000-2 §7.6.2 encrypts
     /// neither "\[t]he values for the ID entry in the trailer" nor "\[a]ny strings in an Encrypt
@@ -202,16 +239,66 @@ impl Document {
     /// through a reference is read as the clear strings it is: decrypted, it would be another
     /// identifier than the key was made of, and an update stating that one could not be opened
     /// (ADR 10531).
-    fn resolve_in_the_clear(&mut self, stated: &Object) -> Object {
-        let mut at = stated.clone();
-        for _ in 0..super::MAX_REFERENCE_DEPTH {
-            let Some(id) = at.as_reference() else {
-                return at;
-            };
-            self.in_the_clear.insert(id.number);
-            at = self.get(id);
+    ///
+    /// The clause names values and strings, not whatever stands where one was expected. So an entry
+    /// that leads to a page's content or to a field exempts neither, and the object is decrypted
+    /// and written as any other is.
+    fn resolve_in_the_clear(
+        &mut self,
+        stated: &Object,
+        held: InTheClear,
+        is_one: impl Fn(&Object) -> bool,
+    ) -> Object {
+        let Some(named) = stated.as_reference() else {
+            return stated.clone();
+        };
+        let (place, value) = self.place_of(named);
+        if is_one(&value) {
+            self.in_the_clear.entry(place.number).or_insert(held);
         }
-        Object::Null
+        value
+    }
+
+    /// Keeps out of the cipher what the encryption dictionary `dict` states through references: its
+    /// strings ([`STRINGS_OF_ENCRYPT`]), and the `/Recipients` of a public-key handler (Table 23)
+    /// and of its crypt filters (Table 27).
+    ///
+    /// ISO 32000-2 §7.6.2 has a string there be a direct object. The key is made of one stated
+    /// otherwise as it is written, so a copy of the file that states it decrypted is one no
+    /// password opens (ADR 10531).
+    fn keep_the_dictionarys_strings(&mut self, dict: &Dictionary) {
+        for key in STRINGS_OF_ENCRYPT {
+            if let Some(stated) = dict.get(key) {
+                self.resolve_in_the_clear(stated, InTheClear::OfEncrypt, is_a_string);
+            }
+        }
+        let mut holders = vec![dict.clone()];
+        let filters = dict.get("CF").map(|filters| self.resolve(filters));
+        if let Some(Object::Dictionary(filters)) = filters {
+            for (_, filter) in filters.iter() {
+                let states_recipients = |filter: &Object| {
+                    filter
+                        .as_dict()
+                        .is_some_and(|filter| filter.get("Recipients").is_some())
+                };
+                let filter =
+                    self.resolve_in_the_clear(filter, InTheClear::OfEncrypt, states_recipients);
+                holders.extend(filter.as_dict().cloned());
+            }
+        }
+        for holder in holders {
+            let Some(stated) = holder.get("Recipients") else {
+                continue;
+            };
+            let recipients = self.resolve_in_the_clear(stated, InTheClear::OfEncrypt, |object| {
+                is_a_string(object) || object.as_array().is_some()
+            });
+            // not a repair: a value that is no array holds no element to read; a crypt filter's one
+            //   string was read by the line above.
+            for recipient in recipients.as_array().unwrap_or_default() {
+                self.resolve_in_the_clear(recipient, InTheClear::OfEncrypt, is_a_string);
+            }
+        }
     }
 
     /// This document's key and filters for `revision`, another state of the file whose
@@ -364,8 +451,8 @@ impl Document {
         };
         // "Any strings in an Encrypt dictionary" are exempt. The dictionary is reached
         // through the trailer, as the other exempt entry's values are, "\[t]he values for the ID
-        // entry in the trailer", so the numbers the trailer leads through are the whole of both.
-        if self.in_the_clear.contains(&id.number) {
+        // entry in the trailer", so the objects those entries lead to are the whole of both.
+        if self.in_the_clear.contains_key(&id.number) {
             return object;
         }
         self.decrypt_value(encryption, id, object)
@@ -574,7 +661,7 @@ impl Document {
     /// that reader decides from the catalog it reads (ADR 3718).
     ///
     /// Returns `None` when the cipher refuses — a document opened without a key, or a key
-    /// length no method accepts. The caller turns that into a named error rather than
+    /// length no method accepts — and when the object is a string the key was made of. The caller turns that into a named error rather than
     /// writing plaintext into an encrypted file, which would produce objects every reader
     /// including this one decrypts into noise.
     pub(crate) fn encrypt_for_update(
@@ -586,10 +673,18 @@ impl Document {
         let Some(encryption) = self.encryption.as_ref() else {
             return Some(object.clone());
         };
-        // §7.6.2's "Any strings in an Encrypt dictionary", which is why an update may
-        // rewrite one — it goes out exactly as it came in.
-        if self.in_the_clear.contains(&id.number) {
-            return Some(object.clone());
+        match self.in_the_clear.get(&id.number) {
+            // §7.6.2's "Any strings in an Encrypt dictionary", which is why an update may
+            // rewrite one — it goes out exactly as it came in.
+            Some(InTheClear::Encrypt) if is_a_dictionary(object) => return Some(object.clone()),
+            // The key is made of it as the file has it: a reader of the update finds no key in
+            // another, encrypted or not.
+            Some(InTheClear::OfEncrypt) => {
+                return (self.get(id) == *object).then(|| object.clone());
+            }
+            // The update's trailer states the identifier directly, so what is written here is a
+            // value like any other, and its reader decrypts it.
+            Some(InTheClear::Encrypt | InTheClear::Identifier) | None => {}
         }
         self.encrypt_value(encryption, id, object, Metadata::Written(metadata))
     }

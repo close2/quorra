@@ -83,6 +83,7 @@ mod variable_text_resource_merge_audit;
 mod variable_text_resource_metric_audit;
 mod variable_text_tx_splice_audit;
 mod widget_annotation_spec_audit;
+mod xfa_certified_form;
 mod xfa_datasets;
 mod xfa_resource_forms_audit;
 mod xfa_saved_values_audit;

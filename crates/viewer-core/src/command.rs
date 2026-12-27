@@ -1157,6 +1157,10 @@ pub enum Command {
     /// end of every other submission, which only the host can see. Named by document
     /// for [`Self::Respond`]'s reason, and a document no longer open takes nothing. The events
     /// have lost the click that raised the submit, as [`Self::Respond`]'s have (ADR 2764).
+    ///
+    /// **It is also how the viewer learns that a request is held no longer.** What one document's
+    /// unended submissions hold is bounded, so a host that ends one with neither command has its
+    /// document compose no more once 64 MiB of them stand (ADR 10534).
     Unanswered {
         /// The document whose submission ended.
         document: DocumentId,

@@ -400,7 +400,8 @@ impl Interpreter<'_> {
         // the same. The larger size is the line's, and a step under half of it stays on it —
         // where the pen goes on along the line. A step that also goes back, to where the last run
         // began or before it, is a line of its own, however large the one above it: it is held to
-        // half its own size (ADR 9608).
+        // half its own size (ADR 9608). Unless it ends where the last run began, which is where
+        // the next run of a line read from right to left stands (ADR 10603).
         let height = previous_height
             .filter(|_| across_unit > 0.0)
             .map_or(size.abs(), |previous| {
@@ -410,8 +411,13 @@ impl Interpreter<'_> {
             previous_start.is_some_and(|start| {
                 let (back_x, back_y) =
                     Self::text_space_step(to_page, scale, (start.0 - here.0, start.1 - here.1));
-                let back = if vertical { -back_y } else { back_x };
-                back * forward >= 0.0
+                if vertical {
+                    return -back_y * forward >= 0.0;
+                }
+                let back = back_x * forward;
+                let gap = back - run.advance(font, size);
+                let beside = back > 0.0 && gap >= size.abs() * -0.1 && gap <= height * 0.5;
+                back >= 0.0 && !beside
             })
         };
         let step = across.abs();

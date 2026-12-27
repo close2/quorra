@@ -192,6 +192,108 @@ fn an_untagged_pages_links_and_notes_are_answered_by_name() {
         link.annotation_place.is_some(),
         "a click has a place to land"
     );
+    assert_eq!(
+        link.link_target,
+        Some(viewer_core::LinkTarget::Uri(
+            "https://example.org/terms".to_owned()
+        )),
+        "and where it leads is known before it lands"
+    );
+}
+
+/// §12.5.6.5's link leads to a page of this document, an address or another file, and each is said
+/// beside the link before it is followed: Table 176's `/Dest` and the first action of `/A` that
+/// goes anywhere, §12.6.2's `/Next` chain included. A link that resets a form leads nowhere.
+#[test]
+fn a_link_says_where_it_leads() {
+    let link = |rest: &str| {
+        format!("<< /Type /Annot /Subtype /Link /Rect [10 10 40 40] /Contents (Here) {rest} >>")
+    };
+    let page = answered(assembled(&[
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] \
+         /Annots [5 0 R 6 0 R 7 0 R 8 0 R 9 0 R 10 0 R] >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+        &link("/Dest [4 0 R /Fit]"),
+        &link("/A << /S /GoTo /D [4 0 R /Fit] >>"),
+        &link("/A << /S /ResetForm /Next << /S /URI /URI (https://example.org/a\\033b) >> >>"),
+        &link("/A << /S /GoToR /F (other.pdf) /D [0 /Fit] >>"),
+        &link("/A << /S /ResetForm >>"),
+        &link("/A << /S /URI /URI () >>"),
+    ]));
+    let leads: Vec<_> = page
+        .widgets
+        .iter()
+        .map(|node| node.link_target.clone())
+        .collect();
+    assert_eq!(
+        leads,
+        [
+            Some(viewer_core::LinkTarget::Page(1)),
+            Some(viewer_core::LinkTarget::Page(1)),
+            Some(viewer_core::LinkTarget::Uri(
+                "https://example.org/a\u{1b}b".to_owned()
+            )),
+            Some(viewer_core::LinkTarget::File("other.pdf".to_owned())),
+            None,
+            None,
+        ]
+    );
+}
+
+/// A page of ten thousand links that share the action `action`, whose object 5 is an address of a
+/// mebibyte of control characters.
+fn ten_thousand_links(action: &str) -> PageStructure {
+    let annotations: String = (6..10_006).fold(String::new(), |mut out, at| {
+        let _ = std::fmt::Write::write_fmt(&mut out, format_args!("{at} 0 R "));
+        out
+    });
+    let page =
+        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [{annotations}] >>");
+    let address = format!("<< /S /URI /URI <{}> >>", "1B".repeat(1 << 20));
+    let link = "<< /Type /Annot /Subtype /Link /Rect [10 10 40 40] /Contents (Here) /A 4 0 R >>";
+    let mut bodies = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+        page.as_str(),
+        action,
+        address.as_str(),
+    ];
+    bodies.extend(std::iter::repeat_n(link, 10_000));
+    answered(assembled(&bodies))
+}
+
+/// The page holds as many of the addresses as there is room for, whole, and says that it was cut.
+#[test]
+fn ten_thousand_links_over_one_megabyte_hold_a_bounded_number_of_its_bytes() {
+    let page = ten_thousand_links(&format!("<< /S /URI /URI <{}> >>", "1B".repeat(1 << 20)));
+    let held: usize = page
+        .widgets
+        .iter()
+        .filter_map(|node| match &node.link_target {
+            Some(viewer_core::LinkTarget::Uri(uri)) => Some(uri.len()),
+            _ => None,
+        })
+        .sum();
+    assert!(held >= 1 << 20, "the first addresses are whole: {held}");
+    assert!(held <= 8 << 20, "and there is a bound: {held}");
+    assert!(!page.cut.is_whole(), "which is said");
+}
+
+/// What is read is bounded as what is held is: each link leads to a page, and performs an address
+/// of a mebibyte two hundred times after it, which read for each of them would be two terabytes.
+#[test]
+fn ten_thousand_links_over_one_chain_read_a_bounded_number_of_its_bytes() {
+    let page = ten_thousand_links(&format!(
+        "<< /S /GoTo /D [3 0 R /Fit] /Next [{}] >>",
+        "5 0 R ".repeat(200)
+    ));
+    assert!(
+        page.widgets.iter().any(|node| node.link_target.is_none()),
+        "a link past the allowance leads nowhere that was read"
+    );
+    assert!(!page.cut.is_whole(), "the page says that it was cut");
 }
 
 /// §8.11.2.1: an optional content group is "a collection of graphics that can be made visible or

@@ -1,6 +1,6 @@
 //! Why a packet a form needs could not be had, and the bound on one packet's size.
 
-use crate::xml::XmlError;
+use crate::xml::{self, XmlError};
 
 /// The largest XFA packet a host hands this crate.
 ///
@@ -50,4 +50,17 @@ pub enum PacketError {
         /// What the reader said.
         error: XmlError,
     },
+}
+
+/// Whether `begin` and `end` are the begin and the end tag of one `xdp:xdp` element, as the first
+/// and the last packet of a form kept in pieces are: an element put between the two is a child of
+/// that root. Asked of their texts, because a packet's name does not say it.
+#[must_use]
+pub fn encloses(begin: &[u8], end: &[u8]) -> bool {
+    // not a repair: two texts that are not those tags are answered so, and the host says what
+    //   that costs.
+    xml::parse(&[begin, b"<between/>", end].concat()).is_ok_and(|tree| {
+        tree.get(0).is_some_and(|root| root.local.as_str() == "xdp")
+            && tree.child(0, "between").is_some()
+    })
 }

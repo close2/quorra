@@ -4254,7 +4254,10 @@ impl std::fmt::Write for Text<'_> {
 mod tests {
     use std::sync::Arc;
 
-    use super::{BitWriter, LinearizeError, Row, bits, graph_of, place, push_down, stream_rows};
+    use super::{
+        BitWriter, Form, Layout, LinearizeError, Offsets, PageEntry, Row, Span, bits, graph_of,
+        hint_data, place, push_down, stream_rows,
+    };
     use crate::object::{Dictionary, Name, Object, ObjectId, Stream};
 
     /// A dictionary of `entries`.
@@ -4304,6 +4307,64 @@ mod tests {
         writer.word(0x1_0000_0005);
         writer.word(0x2_0000_0000);
         assert_eq!(writer.past_a_word, Some(0x1_0000_0005));
+    }
+
+    /// Table F.3 item 2 gives "\[t]he location of the first page's page object" 32 bits. A file
+    /// whose first page begins past them is refused by that location, and one whose first page
+    /// begins at the last value they hold is written with it.
+    #[test]
+    fn a_first_page_past_a_hint_s_reach_is_refused_and_one_within_it_is_stated() {
+        let page = Span { start: 0, count: 1 };
+        let layout = Layout {
+            rendered: Vec::new(),
+            numbers: vec![1],
+            first_group: 1,
+            second_group: 0,
+            second_uncompressed: 0,
+            form: Form::Table,
+            first_compressed: Vec::new(),
+            second_compressed: Vec::new(),
+            hint_number: 2,
+            encrypt: None,
+            hint_iv: None,
+            first_page: page,
+            first_private: page,
+            pages: vec![PageEntry {
+                span: page,
+                ..PageEntry::default()
+            }],
+            first_shared: Span::default(),
+            shared: Span::default(),
+            groups: Vec::new(),
+            thumbnails: None,
+            embedded: Vec::new(),
+            root: 1,
+            info: None,
+            first_page_object: 1,
+            page_count: 1,
+            first_page_number: 0,
+            identifier: [0; 16],
+            permanent: None,
+            identifier_bits: 0,
+        };
+        let from = |first: u64| Offsets {
+            parameters: 0,
+            first_xref: 0,
+            hints: u64::MAX,
+            hints_len: 0,
+            objects: vec![first, first],
+        };
+        let within = u64::from(u32::MAX);
+        let (data, _) = hint_data(&layout, &from(within)).expect("the last value 32 bits hold");
+        assert_eq!(data.bytes.get(4..8), Some([0xFF; 4].as_slice()));
+
+        let past = within.saturating_add(6);
+        let refused =
+            hint_data(&layout, &from(past)).expect_err("a wrapped location names no page");
+        assert!(
+            matches!(refused, LinearizeError::PastAHint { value } if value == past),
+            "{refused:?}"
+        );
     }
 
     /// §7.7.3.4 gives a page its ancestor's value where its own is absent, and §7.3.7 makes a null

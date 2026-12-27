@@ -28,7 +28,7 @@ use std::path::Path;
 
 use pdf_model::view::{Entered, ViewState};
 use pdf_model::xfa::Resource;
-use pdf_syntax::{Document, Object};
+use pdf_syntax::{Document, Object, ObjectId};
 
 /// One of pdf.js's test documents. An absent checkout is a panic, because a round trip over no
 /// document judges nothing.
@@ -668,8 +668,7 @@ fn submit_action() -> pdf_model::action::SubmitForm {
                   /Flags 0 >>\nendobj\ntrailer\n<< /Root 1 0 R /Size 3 >>\n";
     let holder = Document::open(pdf_syntax::FileBytes::from(source.as_bytes().to_vec()))
         .expect("the action parses");
-    let read =
-        pdf_model::action::read(&holder, &Object::Reference(pdf_syntax::ObjectId::new(2, 0)));
+    let read = pdf_model::action::read(&holder, &Object::Reference(ObjectId::new(2, 0)));
     read.into_iter()
         .find_map(|action| match action {
             pdf_model::action::Action::SubmitForm(submit) => Some(submit),
@@ -1302,6 +1301,11 @@ mod calculations {
 /// A one-field hybrid form whose catalog states `form` as its `/AcroForm` and whose objects from 5
 /// on are `objects`; object 4 is its one widget, `form1[0].name[0]`.
 fn blank_form(form: &str, objects: &[String]) -> Document {
+    rooted_form(None, form, objects)
+}
+
+/// [`blank_form`], with the trailer's `/Root` written as `root` where one is given.
+fn rooted_form(root: Option<&str>, form: &str, objects: &[String]) -> Document {
     use std::fmt::Write as _;
     let mut bodies = vec![
         format!("<< /Type /Catalog /Pages 2 0 R /AcroForm {form} >>"),
@@ -1326,9 +1330,147 @@ fn blank_form(form: &str, objects: &[String]) -> Document {
     }
     let _ = write!(
         out,
-        "trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+        "trailer\n<< /Size {size} /Root {} >>\nstartxref\n{xref_at}\n%%EOF\n",
+        root.unwrap_or("1 0 R")
     );
     Document::open(out.into_bytes()).expect("the fixture opens")
+}
+
+/// The begin tag, a template with one text field and the end tag of an XDP.
+const XDP_BEGIN: &str = "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">";
+const ONE_FIELD: &str = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
+                         <subform name=\"form1\"><field name=\"name\"><ui><textEdit/></ui></field>\
+                         </subform></template>";
+const XDP_END: &str = "</xdp:xdp>";
+
+/// A stream object's text, holding `text`.
+fn stream(text: &str) -> String {
+    format!(
+        "<< /Length {} >>\nstream\n{text}\nendstream",
+        text.len().saturating_add(1)
+    )
+}
+
+/// The entry `document` states as its `/XFA`.
+fn xfa_entry(document: &Document) -> Object {
+    let catalog = document.catalog().expect("a catalog");
+    let form = document.get_key(&catalog, "AcroForm");
+    document.get_key(form.as_dict().expect("a form"), "XFA")
+}
+
+/// The XFA resource of `document` is one XML document whose `xdp:xdp` root holds one `template` and
+/// one `datasets`: the stream itself, or the packets' texts joined in the array's order, where §K.2
+/// has every packet "a complete XML element, with the exception of the first and last packet, which
+/// specify begin and end tags for the xdp:xdp element".
+fn assert_whole_xdp(document: &Document, shape: &str) {
+    let entry = xfa_entry(document);
+    let streams: Vec<Object> = match &entry {
+        Object::Array(packets) => packets
+            .iter()
+            .skip(1)
+            .step_by(2)
+            .map(|packet| document.resolve(packet))
+            .collect(),
+        stream => vec![stream.clone()],
+    };
+    let mut text = Vec::new();
+    for packet in &streams {
+        let packet = packet.as_stream().expect("a packet is a stream");
+        text.extend_from_slice(&document.decoded_stream_data(packet).expect("it decodes"));
+    }
+    let tree = xfa_form::xml::parse(&text)
+        .map_err(|error| format!("{shape}: {error}: {}", String::from_utf8_lossy(&text)))
+        .expect("the packets are one document");
+    let root = tree.get(0).expect("a root");
+    let held: Vec<&str> = root
+        .children
+        .iter()
+        .filter_map(|&child| tree.get(child))
+        .map(|child| child.local.as_str())
+        .collect();
+    assert_eq!(
+        (root.local.as_str(), held),
+        ("xdp", vec!["template", "datasets"]),
+        "{shape}"
+    );
+}
+
+/// A blank form that has no place for a new packet is saved with the person's value in the field's
+/// `/V`, its `/XFA` as it stood, and the field named with the reason: §K.2 puts a packet between the
+/// begin tag its first packet is and the end tag its last one is, and an array that states neither,
+/// or one of the two, gives no such place (ADR 10535).
+#[test]
+fn a_form_with_no_place_for_its_data_says_so_and_keeps_the_value() {
+    let form = |xfa: &str| format!("<< /Fields [4 0 R] /XFA {xfa} >>");
+    let packets = "[(xdp:xdp) 5 0 R (template) 6 0 R (/xdp:xdp) 7 0 R]";
+    let whole = [stream(XDP_BEGIN), stream(ONE_FIELD), stream(XDP_END)];
+    let direct = format!(
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm {} >>",
+        form(packets)
+    );
+    let shapes = [
+        (
+            "a direct catalog",
+            Some(direct.as_str()),
+            form(packets),
+            "no object of its own",
+        ),
+        ("no tags", None, form("[(template) 6 0 R]"), "begin and end"),
+        (
+            "tag names on other packets",
+            None,
+            form("[(template) 6 0 R (/xdp:xdp) 6 0 R]"),
+            "begin and end",
+        ),
+        (
+            "no end tag",
+            None,
+            form("[(xdp:xdp) 5 0 R (template) 6 0 R]"),
+            "begin and end",
+        ),
+        (
+            "a packet after the end tag",
+            None,
+            form("[(xdp:xdp) 5 0 R (template) 6 0 R (/xdp:xdp) 7 0 R (template) 6 0 R]"),
+            "begin and end",
+        ),
+        (
+            "a datasets packet that is no stream",
+            None,
+            form("[(xdp:xdp) 5 0 R (template) 6 0 R (datasets) null (/xdp:xdp) 7 0 R]"),
+            "no stream",
+        ),
+    ];
+    for (shape, root, form, because) in shapes {
+        let document = rooted_form(root, &form, &whole);
+        let mut view = ViewState::of(&document);
+        assert!(
+            view.set_field(
+                &document,
+                "form1[0].name[0]",
+                &Entered::Text("Ada".to_owned())
+            ) > 0
+        );
+        let written = view.save(&document).expect("the form saves");
+        let [(field, why)] = written.xfa_unkept.as_slice() else {
+            panic!("{shape}: {:?}", written.xfa_unkept);
+        };
+        assert_eq!(field, "form1[0].name[0]", "{shape}");
+        assert!(why.contains(because), "{shape}: {why}");
+        let added = String::from_utf8_lossy(&written.bytes[document.bytes().len()..]).into_owned();
+        assert!(
+            !added.contains("xfa:datasets"),
+            "{shape}: a stream nothing names"
+        );
+        let saved = Document::open(written.bytes).expect("the save opens");
+        assert_eq!(xfa_entry(&saved), xfa_entry(&document), "{shape}");
+        let widget = saved.get(ObjectId::new(4, 0));
+        assert_eq!(
+            widget.as_dict().and_then(|dict| dict.get("V")).cloned(),
+            Some(Object::String(b"Ada"[..].into())),
+            "{shape}"
+        );
+    }
 }
 
 /// §K.2 of a form nobody has filled in yet:
@@ -1341,17 +1483,7 @@ fn blank_form(form: &str, objects: &[String]) -> Document {
 /// however much of the packet is there (ADR 10535).
 #[test]
 fn a_blank_hybrid_form_gains_its_data_on_save() {
-    let stream = |text: &str| {
-        format!(
-            "<< /Length {} >>\nstream\n{text}\nendstream",
-            text.len().saturating_add(1)
-        )
-    };
-    let template = "<template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\">\
-                    <subform name=\"form1\"><field name=\"name\"><ui><textEdit/></ui></field>\
-                    </subform></template>";
-    let open = "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\">";
-    let close = "</xdp:xdp>";
+    let (open, template, close) = (XDP_BEGIN, ONE_FIELD, XDP_END);
     let no_data = "<xfa:datasets xmlns:xfa=\"http://www.xfa.org/schema/xfa-data/1.0/\"/>";
     let packets = "[(xdp:xdp) 5 0 R (template) 6 0 R (/xdp:xdp) 7 0 R]";
     let of_packets = [stream(open), stream(template), stream(close)];
@@ -1365,6 +1497,20 @@ fn a_blank_hybrid_form_gains_its_data_on_save() {
             with(packets.to_owned()),
         ),
         ("a form of its own", "8 0 R".to_owned(), with(form(packets))),
+        (
+            "tags under names of their own",
+            form("[(preamble) 5 0 R (template) 6 0 R (postamble) 7 0 R]"),
+            of_packets.to_vec(),
+        ),
+        (
+            "an end tag after a space",
+            form("[(xdp:xdp) 5 0 R (template) 6 0 R (end) 7 0 R]"),
+            vec![
+                stream(open),
+                stream(template),
+                stream(&format!("\n {close}\n")),
+            ],
+        ),
         (
             "a packet without its data",
             form("[(xdp:xdp) 5 0 R (template) 6 0 R (datasets) 8 0 R (/xdp:xdp) 7 0 R]"),
@@ -1407,6 +1553,7 @@ fn a_blank_hybrid_form_gains_its_data_on_save() {
             Some("Ada & co"),
             "{shape}"
         );
+        assert_whole_xdp(&saved, shape);
         // A second save finds the packet the first one wrote, and writes into it.
         let mut view = ViewState::of(&saved);
         view.set_field(&saved, "form1[0].name[0]", &Entered::Text("Bo".to_owned()));
@@ -1420,6 +1567,7 @@ fn a_blank_hybrid_form_gains_its_data_on_save() {
             Some("Bo"),
             "{shape}, saved twice"
         );
+        assert_whole_xdp(&again, shape);
     }
 }
 

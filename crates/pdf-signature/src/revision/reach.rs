@@ -75,6 +75,10 @@ pub(super) struct Ways {
     besides: bool,
     /// As an action or a part of one.
     pub(super) acts: bool,
+    /// As the form's `/XFA`, or as a packet its array names (§K.2).
+    xfa: bool,
+    /// As anything else.
+    beside_xfa: bool,
 }
 
 impl Ways {
@@ -144,6 +148,11 @@ impl Ways {
     /// The part of an annotation that every entry reaching the object has it be.
     pub(super) fn only_as_a_part(&self) -> Option<Part> {
         self.part.filter(|_| !self.besides)
+    }
+
+    /// Whether nothing but the form's `/XFA` reaches the object.
+    pub(super) fn only_the_xfa(&self) -> bool {
+        self.xfa && !self.beside_xfa
     }
 
     /// Whether the revision names the object for anything but the place of an annotation or a
@@ -243,6 +252,8 @@ enum Through {
     Listed,
     /// The interactive form dictionary, the catalog's `/AcroForm`.
     Form,
+    /// The form's `/XFA`, and the array of packets there.
+    Xfa,
     /// An entry that names an annotation or a field and is no place for one, and what stands there.
     Beside,
     /// An entry of an annotation, or of a part of one, that holds this part; and whether an action
@@ -520,8 +531,12 @@ impl Walk<'_> {
     /// an annotation.
     fn heard(&mut self, id: ObjectId, mark: impl FnOnce(&mut Ways)) {
         if let Some(ways) = self.ways_of(id) {
-            ways.besides = true;
+            let was_xfa = std::mem::take(&mut ways.xfa);
             mark(ways);
+            // A way that marks itself as this one is no other use of the object.
+            ways.beside_xfa |= !ways.xfa;
+            ways.xfa |= was_xfa;
+            ways.besides = true;
         }
     }
 
@@ -574,10 +589,15 @@ impl Walk<'_> {
                         Through::Store => ways.store = true,
                         Through::Listed => ways.listed = true,
                         Through::Beside => ways.elsewhere = true,
-                        Through::Shown | Through::Form | Through::Elsewhere | Through::As(..) => {
+                        Through::Shown
+                        | Through::Form
+                        | Through::Xfa
+                        | Through::Elsewhere
+                        | Through::As(..) => {
                             ways.elsewhere = true;
                             ways.otherwise = true;
                             ways.drawn_with |= through == Through::Shown;
+                            ways.xfa |= through == Through::Xfa;
                         }
                     });
                 }
@@ -595,6 +615,10 @@ impl Walk<'_> {
                     self.object(document, file, through, holder);
                 }
             }
+            // §K.2 has the entry be a stream or an array, so a dictionary there is anything else.
+            Object::Dictionary(dict) if through == Through::Xfa => {
+                self.dictionary(document, dict, Through::Elsewhere, holder);
+            }
             Object::Dictionary(dict) => self.dictionary(document, dict, through, holder),
             Object::Stream(stream) => {
                 if let Through::As(_, acts) = through {
@@ -609,9 +633,11 @@ impl Walk<'_> {
                     return;
                 }
                 let through = match through {
-                    Through::Elsewhere | Through::Form | Through::Beside | Through::Listed => {
-                        Through::Shown
-                    }
+                    Through::Elsewhere
+                    | Through::Form
+                    | Through::Xfa
+                    | Through::Beside
+                    | Through::Listed => Through::Shown,
                     through => through,
                 };
                 self.dictionary(document, &stream.dict, through, holder);
@@ -628,6 +654,7 @@ impl Walk<'_> {
         ways.elsewhere = true;
         ways.otherwise = true;
         ways.acts |= acts;
+        ways.beside_xfa = true;
         ways.besides |= *ways.part.get_or_insert(part) != part;
         self.is_named_by(id.number, holder);
     }
@@ -703,6 +730,7 @@ impl Walk<'_> {
                 // The form, wherever the catalog is entered from: a signature's `/Data` names
                 // the catalog or the form itself (Table 256).
                 (Through::Elsewhere | Through::Beside, b"AcroForm") => Through::Form,
+                (Through::Form, b"XFA") => Through::Xfa,
                 (Through::PageTree, b"Contents" | b"Resources") => Through::Content,
                 (Through::PageTree, b"Annots")
                 | (Through::Form | Through::Beside, b"Fields")

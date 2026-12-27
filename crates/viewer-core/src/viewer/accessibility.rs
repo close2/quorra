@@ -259,14 +259,14 @@ impl Viewer {
             return Vec::new();
         }
         let referenced = referenced_objects(open, &on_screen.object, stated);
-        let links: BTreeMap<ObjectId, pdf_model::link::Link> =
-            pdf_model::link::links(&open.document, &on_screen.object)
+        let links: BTreeMap<ObjectId, pdf_model::link::Area> =
+            pdf_model::link::areas(&open.document, &on_screen.object)
                 .into_iter()
                 .filter_map(|link| Some((link.id?, link)))
                 .collect();
         // Sorted for the first link with no `/Contents`, which many pages have none of.
         let text = std::cell::OnceCell::new();
-        let covered = |link: &pdf_model::link::Link, rect: [f32; 4]| {
+        let covered = |link: &pdf_model::link::Area, rect: [f32; 4]| {
             text.get_or_init(|| open.readback(on_screen.page).map(PlacedText::of))
                 .as_ref()?
                 .inside_link(&on_screen.object, link, rect)
@@ -300,6 +300,7 @@ impl Viewer {
                 Some(crate::AccessibilityNode {
                     language: language.and_then(|tag| stated.name(tag)),
                     name: stated.words(node.name).unwrap_or_default(),
+                    link_target: node.link_target.and_then(|target| stated.target(target)),
                     ..node
                 })
             })
@@ -374,10 +375,14 @@ impl Viewer {
         let rect = *referenced.places.get(&annotation)?;
         let bounds = self.device_rect(open, page, rect);
         let stated = referenced.contents.get(&annotation).cloned();
+        let leads = referenced.leads.get(&annotation);
         let (role, standard, name) = if let Some(link) = named.link {
             let name = stated
                 .or_else(|| (named.covered)(link, rect))
-                .or_else(|| opened_uri(link))
+                .or_else(|| match leads {
+                    Some(crate::LinkTarget::Uri(uri)) => Some(uri.clone()),
+                    _ => None,
+                })
                 .unwrap_or_default();
             ("Link", pdf_model::structure::StandardType::Link, name)
         } else {
@@ -400,6 +405,7 @@ impl Viewer {
             bounds,
             annotation: Some(annotation),
             annotation_place: narrowed.map_or(bounds, |rect| self.device_rect(open, page, rect)),
+            link_target: leads.cloned(),
             ..crate::AccessibilityNode::blank()
         })
     }
@@ -491,6 +497,7 @@ impl Viewer {
             indexed: &indexed,
             places: &referenced.places,
             narrowed: &referenced.narrowed,
+            leads: &referenced.leads,
             languages: &referenced.languages,
             fields,
             contents: &referenced.contents,
@@ -599,11 +606,15 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page, stated: &StatedText)
     // The page as shown (ADR 8165): a moved annotation's element is placed where it now is.
     let places =
         pdf_model::structure::shown_annotation_rectangles(&open.document, &open.view, shown);
-    let narrowed = narrowed_links(open, shown, &places);
+    let areas = pdf_model::link::areas(&open.document, shown);
+    let narrowed = narrowed_links(&areas, &places);
     let languages = pdf_model::structure::annotation_languages(&open.document, &shown.dict);
     let read = StatedText::new();
     let contents = annotation_contents(open, shown, &read);
-    if languages.truncated || read.cut() {
+    // Room of its own, so that a page's addresses take none from its annotations' words.
+    let addresses = StatedText::new();
+    let leads = link_targets(open, &areas, &addresses);
+    if languages.truncated || read.cut() || addresses.cut() {
         stated.was_cut();
     }
     Referenced {
@@ -611,6 +622,7 @@ fn referenced_objects(open: &Open, shown: &pdf_model::Page, stated: &StatedText)
         narrowed,
         languages: languages.items.into_iter().collect(),
         contents,
+        leads,
     }
 }
 
@@ -675,12 +687,11 @@ fn annotation_contents(
               equal means unmoved and unnarrowed, and a tolerance would call a moved link unmoved"
 )]
 fn narrowed_links(
-    open: &Open,
-    shown: &pdf_model::Page,
+    areas: &[pdf_model::link::Area],
     places: &BTreeMap<ObjectId, [f32; 4]>,
 ) -> BTreeMap<ObjectId, [f32; 4]> {
     let mut narrowed = BTreeMap::new();
-    for link in pdf_model::link::links(&open.document, shown) {
+    for link in areas {
         let Some(id) = link.id else { continue };
         if places.get(&id) != Some(&link.rect) {
             continue;
@@ -712,14 +723,16 @@ struct Referenced {
     languages: BTreeMap<ObjectId, String>,
     /// §14.9.3's alternate description of each annotation the page lists ([`annotation_contents`]).
     contents: BTreeMap<ObjectId, String>,
+    /// Where each link annotation leads ([`link_targets`]).
+    leads: BTreeMap<ObjectId, crate::LinkTarget>,
 }
 
 /// What an annotation that is no field's widget is named from beside its `/Contents`.
 struct Naming<'a> {
     /// The annotation read as §12.5.6.5's link, where it is one.
-    link: Option<&'a pdf_model::link::Link>,
+    link: Option<&'a pdf_model::link::Area>,
     /// The page's text a link covers where the page shows it ([`PlacedText::inside_link`]).
-    covered: &'a dyn Fn(&pdf_model::link::Link, [f32; 4]) -> Option<String>,
+    covered: &'a dyn Fn(&pdf_model::link::Area, [f32; 4]) -> Option<String>,
     /// The page's own object, where it has one: a page made of an own template has none.
     page: Option<ObjectId>,
 }
@@ -765,7 +778,7 @@ impl<'a> PlacedText<'a> {
     fn inside_link(
         &self,
         page: &pdf_model::Page,
-        link: &pdf_model::link::Link,
+        link: &pdf_model::link::Area,
         rect: [f32; 4],
     ) -> Option<String> {
         let parts: Vec<[f32; 4]> = if link.rect == rect {
@@ -819,12 +832,58 @@ fn subtype(open: &Open, page: Option<ObjectId>, annotation: ObjectId) -> Option<
         )
 }
 
-/// The URI a link opens, where §12.6.4.8's action is among what activating it performs.
-fn opened_uri(link: &pdf_model::link::Link) -> Option<String> {
-    link.actions.iter().find_map(|action| match action {
-        pdf_model::action::Action::Uri(uri) if !uri.uri.is_empty() => Some(uri.uri.clone()),
-        _ => None,
-    })
+/// Where each link annotation of the page leads (ADR 10606).
+///
+/// Only the address of each link is kept, all of them are read under one allowance, and the first
+/// address without room ends the reading: ten thousand links may share one action that states a
+/// megabyte.
+fn link_targets(
+    open: &Open,
+    areas: &[pdf_model::link::Area],
+    room: &StatedText,
+) -> BTreeMap<ObjectId, crate::LinkTarget> {
+    let mut leads = BTreeMap::new();
+    let mut sharing = pdf_model::action::Sharing::default();
+    for id in areas.iter().filter_map(|area| area.id) {
+        let target = pdf_model::link::of(&open.document, id, &mut sharing)
+            .and_then(|link| link_target(open, link));
+        if sharing.ended() {
+            room.was_cut();
+            break;
+        }
+        let Some(target) = target else { continue };
+        let Some(target) = room.target(target) else {
+            break;
+        };
+        leads.insert(id, target);
+    }
+    leads
+}
+
+/// Where activating a link goes: the first of its actions that leads anywhere, else its
+/// destination. An address that is empty names nowhere.
+fn link_target(open: &Open, link: pdf_model::link::Link) -> Option<crate::LinkTarget> {
+    use crate::LinkTarget;
+    use pdf_model::action::{Action, TargetRoot};
+
+    let page = |destination: &pdf_model::destination::Destination| {
+        destination
+            .page_index_with(&open.document, open.page_indices())
+            .map(LinkTarget::Page)
+    };
+    link.actions
+        .into_iter()
+        .find_map(|action| match action {
+            Action::GoTo(destination) => page(&destination),
+            Action::Uri(uri) if !uri.uri.is_empty() => Some(LinkTarget::Uri(uri.uri)),
+            Action::GoToR(remote) | Action::Launch(remote) => match remote.file {
+                TargetRoot::File(file) if !file.is_empty() => Some(LinkTarget::File(file)),
+                TargetRoot::Url { url, .. } if !url.is_empty() => Some(LinkTarget::File(url)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .or_else(|| page(&link.destination?))
 }
 
 /// The rectangle a quadrilateral lies in, `[x0, y0, x1, y1]` in its own space.

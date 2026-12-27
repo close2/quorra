@@ -648,7 +648,7 @@ fn a_launch_file_the_host_will_not_supply_is_declined_by_name() {
 }
 
 /// The source with a text field in it, filled and not saved, and its link clicked.
-fn asked_over_an_edit(new_window: &str) -> Viewer {
+fn asked_over_an_edit(new_window: &str) -> (Viewer, Vec<Event>) {
     let mut viewer = Viewer::new(400, 400, 1.0);
     let action =
         format!("<< /Type /Action /S /GoToR /D [2 /Fit] /F (chapter2.pdf) {new_window} >>");
@@ -670,10 +670,10 @@ fn asked_over_an_edit(new_window: &str) -> Viewer {
         })
         .for_each(drop);
     fill(&mut viewer);
-    viewer
+    let clicked = viewer
         .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
-        .for_each(drop);
-    viewer
+        .collect();
+    (viewer, clicked)
 }
 
 fn fill(viewer: &mut Viewer) {
@@ -726,10 +726,26 @@ fn supplied_for(viewer: &mut Viewer, purpose: Purpose, bytes: Vec<u8>) -> Vec<Ev
 #[test]
 fn a_link_that_would_replace_unsaved_edits_is_declined() {
     for new_window in ["/NewWindow false", "/NewWindow true", ""] {
-        let mut viewer = asked_over_an_edit(new_window);
+        let (mut viewer, clicked) = asked_over_an_edit(new_window);
+        // Where the file would open is on the question: beside the edits, or, for an action that
+        // asks for this window, nowhere, and then there is no question (ADR 10607).
+        let asked: Vec<bool> = clicked
+            .iter()
+            .filter_map(|event| match event {
+                Event::NeedsFile { beside, .. } => Some(*beside),
+                _ => None,
+            })
+            .collect();
+        let expected: &[bool] = if new_window == "/NewWindow false" {
+            &[]
+        } else {
+            &[true]
+        };
+        assert_eq!(asked, expected, "{new_window}");
         let events = supplied(&mut viewer, plain(4));
         assert_eq!(opened(&events), [], "{new_window}: nothing took its place");
-        let said = notes(&events);
+        let mut said = notes(&clicked);
+        said.extend(notes(&events));
         assert!(
             said.iter().any(|note| note.contains("are not saved")),
             "{new_window}: {said:?}"
@@ -760,7 +776,7 @@ fn a_link_that_would_replace_unsaved_edits_is_declined() {
 fn a_link_over_unsaved_edits_opens_beside_them_where_the_action_leaves_the_choice() {
     const BESIDE: DocumentId = DocumentId(9);
     for (new_window, expected) in [("", vec![BESIDE]), ("/NewWindow false", vec![])] {
-        let mut viewer = asked_over_an_edit(new_window);
+        let (mut viewer, _) = asked_over_an_edit(new_window);
         viewer.handle(Command::Beside(Some(BESIDE))).for_each(drop);
         let events = supplied(&mut viewer, plain(4));
         assert_eq!(opened(&events), expected, "{new_window}");
@@ -823,7 +839,7 @@ fn open_with(viewer: &mut Viewer, bytes: Vec<u8>, password: Option<&str>) -> Vec
 /// 9569): the right password opens nothing over it, and says why.
 #[test]
 fn a_locked_file_opens_over_no_edit_made_since_its_prompt() {
-    let mut viewer = asked_over_an_edit("/NewWindow false");
+    let (mut viewer, _) = asked_over_an_edit("/NewWindow false");
     viewer.handle(Command::Undo).for_each(drop);
     viewer
         .handle(Command::Activate(pdf_syntax::ObjectId::new(5, 0)))
@@ -861,7 +877,7 @@ fn a_question_about_another_file_leaves_the_open_document_open() {
          3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>\nendobj\n\
          trailer\n<< /Root 1 0 R /Size 4 >>\n";
     for proceed in [false, true] {
-        let mut viewer = asked_over_an_edit("/NewWindow false");
+        let (mut viewer, _) = asked_over_an_edit("/NewWindow false");
         viewer
             .handle(Command::Restrict(RestrictionScope::Window(
                 RestrictionPolicy::default().with(Operation::Process, RestrictionLevel::Ask),

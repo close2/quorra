@@ -23,6 +23,7 @@ use pdf_syntax::{Dictionary, Document, ObjectId};
 use crate::awaited::{Requested, purpose_of};
 use crate::command::Purpose;
 use crate::open::{Open, Reached};
+use crate::submitted::Submitted;
 
 mod deprecated_media;
 mod rich_media;
@@ -56,9 +57,6 @@ pub(crate) struct Outcome {
     pub(crate) uris: Vec<String>,
     /// §12.7.6.2: submissions to transmit somewhere this program is not.
     pub(crate) submissions: Vec<pdf_model::submission::Submission>,
-    /// Whether a submission was declined because those already here reach
-    /// [`MAX_SUBMITTED_BYTES`], which is said once however many follow it.
-    pub(crate) submissions_full: bool,
     /// Files the document asked for, which only the host can fetch.
     ///
     /// A list because §12.6.2 makes `/Next` a sequence and two of its actions can each name one
@@ -956,6 +954,7 @@ fn resolve(
                 submit,
                 click.as_ref(),
                 subject,
+                &mut open.submitted,
                 &mut outcome,
             ),
             Request::Import(request) => imports.push(request),
@@ -1063,6 +1062,7 @@ fn submitted(
     submit: &pdf_model::action::SubmitForm,
     click: Option<&Click>,
     subject: &str,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
     let origin = Raiser::Widget(click.and_then(|click| click.widget));
@@ -1072,6 +1072,7 @@ fn submitted(
         Composing::Action(submit, click),
         origin,
         subject,
+        waiting,
         outcome,
     );
 }
@@ -1083,6 +1084,7 @@ pub(crate) fn script_submitted(
     document: &Document,
     view: &mut pdf_model::view::ViewState,
     submit: &pdf_model::action::SubmitForm,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
     submitted(
@@ -1091,6 +1093,7 @@ pub(crate) fn script_submitted(
         submit,
         None,
         "a script's this.submitForm",
+        waiting,
         outcome,
     );
 }
@@ -1105,6 +1108,7 @@ pub(crate) fn form_submitted(
     document: &Document,
     view: &mut pdf_model::view::ViewState,
     submit: &pdf_model::xfa::FormSubmit,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
     let subject = format!("the XFA form: {}", submit.label);
@@ -1119,7 +1123,9 @@ pub(crate) fn form_submitted(
         pdf_model::xfa::FormBody::Action(action) => Composing::Action(action, None),
         pdf_model::xfa::FormBody::Packaged(packaged) => Composing::Packaged(packaged),
     };
-    carry_out(document, view, composing, origin, &subject, outcome);
+    carry_out(
+        document, view, composing, origin, &subject, waiting, outcome,
+    );
 }
 
 /// What a submit composes its body from.
@@ -1161,20 +1167,6 @@ impl Raiser<'_> {
     }
 }
 
-/// How much the submissions of one click, or of one run of a document's scripts, may hold before
-/// no further one is composed: 64 MiB of request, URL and body together (ADR 10534).
-///
-/// §12.6.2 makes `/Next` a sequence, and each of its up to 256 submit-form actions may ask for the
-/// whole document as its body (Table 240 bit 9), all held at once until the host has been asked
-/// about each. A submission alone is never declined for its size: it is the sum that a document
-/// multiplies.
-const MAX_SUBMITTED_BYTES: usize = 64 << 20;
-
-/// What `submission` holds in memory for a host to send.
-fn held_by(submission: &pdf_model::submission::Submission) -> usize {
-    submission.body.len().saturating_add(submission.url.len())
-}
-
 /// The submit itself, whoever raised it: `preSubmit`, the composition or the reason it was not
 /// made, and `postSubmit` where nothing goes to the host.
 fn carry_out(
@@ -1183,23 +1175,11 @@ fn carry_out(
     composing: Composing<'_>,
     origin: Raiser<'_>,
     subject: &str,
+    waiting: &mut Submitted,
     outcome: &mut Outcome,
 ) {
-    let held = outcome
-        .submissions
-        .iter()
-        .map(held_by)
-        .fold(0, usize::saturating_add);
-    if held >= MAX_SUBMITTED_BYTES {
-        if !outcome.submissions_full {
-            outcome.submissions_full = true;
-            outcome.notes.push(format!(
-                "{subject} declines, and so does every submission after it — the {} before it \
-                 already hold {held} byte(s), and past {MAX_SUBMITTED_BYTES} no more is composed at \
-                 one time (ADR 10534)",
-                outcome.submissions.len()
-            ));
-        }
+    if waiting.is_full() {
+        outcome.notes.extend(waiting.declined(subject));
         return;
     }
     if origin.before(document, view) {
@@ -1229,6 +1209,7 @@ fn carry_out(
                     .iter()
                     .map(|owed| format!("{subject} submits — {owed}")),
             );
+            waiting.composed(&submission);
             outcome.submissions.push(submission);
         }
         Err(why) => {

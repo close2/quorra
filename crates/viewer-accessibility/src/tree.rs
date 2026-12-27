@@ -133,7 +133,8 @@ use accesskit::{
     Toggled, Tree, TreeId, TreeUpdate, VerticalOffset,
 };
 use pdf_model::structure::{ArtifactKind, Nonstandard, StandardType, TextDecoration, TextPosition};
-use viewer_core::{AccessibilityNode, LineAlignment};
+use viewer_core::{AccessibilityNode, LineAlignment, LinkTarget};
+use viewer_host::untrusted;
 
 /// The window, and the root of the tree.
 const ROOT: NodeId = NodeId(0);
@@ -720,6 +721,7 @@ fn elements(
         description.extend(artifact(node));
         description.extend(continuation(node));
         description.extend(headers(node, &spoken));
+        description.extend(leads_to(node, &mut built));
         if !description.is_empty() {
             built.set_description(description.join("; "));
         }
@@ -785,6 +787,28 @@ fn printed(node: &AccessibilityNode) -> Option<crate::role::Printed> {
         return None;
     }
     crate::role::printed(field)
+}
+
+/// Says where a link leads before a person follows it (ADR 10606).
+///
+/// An address goes in the node's own property for one, which this platform offers as
+/// `org.a11y.atspi.Hyperlink`'s `GetURI` and a screen reader speaks when it is asked for it. That
+/// property is an address and nothing else, so a page of this document or another file is a
+/// sentence of the description, which is what is answered here.
+///
+/// The address is the document's, so what reorders or hides the text around it is written as its
+/// escape and its length is bounded, as in the question a host asks before opening one.
+fn leads_to(node: &AccessibilityNode, built: &mut Node) -> Option<String> {
+    let shown = |text: &str| untrusted::said(text, untrusted::SENTENCE_BYTES);
+    match node.link_target.as_ref()? {
+        LinkTarget::Uri(uri) => {
+            built.set_url(shown(uri));
+            // The property is a link's alone on this bus.
+            (built.role() != Role::Link).then(|| format!("leads to {}", shown(uri)))
+        }
+        LinkTarget::Page(page) => Some(format!("leads to page {}", page.saturating_add(1))),
+        LinkTarget::File(file) => Some(format!("leads to the file {}", shown(file))),
+    }
 }
 
 /// The name Table 383's `/Desc`, "\[t]he alternate name of the field", gives such an element.

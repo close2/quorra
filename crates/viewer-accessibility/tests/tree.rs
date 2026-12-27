@@ -50,6 +50,7 @@ fn element(parent: Option<usize>, role: &str, name: &str) -> AccessibilityNode {
         value_lines: Vec::new(),
         annotation: None,
         annotation_place: None,
+        link_target: None,
         headers: Vec::new(),
         continues_a_list: false,
         continued_from: None,
@@ -1220,6 +1221,7 @@ fn an_element_that_is_an_annotation_invites_a_click() {
     let widget = AccessibilityNode {
         annotation: Some(pdf_syntax::ObjectId::new(12, 0)),
         annotation_place: None,
+        link_target: None,
         bounds: Some([10.0, 20.0, 30.0, 40.0]),
         ..form(Some(Control::CheckBox { on: false }))
     };
@@ -1414,6 +1416,7 @@ fn widget(name: &str, control: Control, object: u32) -> AccessibilityNode {
         control: Some(control),
         annotation: Some(pdf_syntax::ObjectId::new(object, 0)),
         annotation_place: None,
+        link_target: None,
         bounds: Some([100.0, 200.0, 180.0, 230.0]),
         ..element(None, "Form", name)
     }
@@ -2243,17 +2246,20 @@ fn a_substitution_keeps_what_a_person_can_act_on_below_it() {
         control: Some(Control::CheckBox { on: false }),
         annotation: Some(pdf_syntax::ObjectId::new(7, 0)),
         annotation_place: None,
+        link_target: None,
         ..element(Some(1), "Form", "")
     };
     let link = AccessibilityNode {
         annotation: Some(pdf_syntax::ObjectId::new(8, 0)),
         annotation_place: None,
+        link_target: None,
         ..element(Some(0), "Link", "the terms")
     };
     let silenced = AccessibilityNode {
         control: Some(Control::PushButton),
         annotation: Some(pdf_syntax::ObjectId::new(9, 0)),
         annotation_place: None,
+        link_target: None,
         ..element(Some(4), "Form", "")
     };
     let nodes = [
@@ -2338,6 +2344,49 @@ fn an_annotation_elements_click_place_is_the_annotations_own() {
     assert!(
         node(&update, *id).supports_action(Action::Click),
         "the node the place is keyed by is the link's"
+    );
+}
+
+/// Where a link leads is published before it is followed (ADR 10606): an address in the property
+/// AT-SPI's `Hyperlink` answers from, what reorders or hides text escaped and the length bounded, and
+/// a page or a file as a sentence.
+#[test]
+fn a_link_publishes_where_it_leads() {
+    let led = |target: viewer_core::LinkTarget| {
+        let nodes = [AccessibilityNode {
+            annotation: Some(pdf_syntax::ObjectId::new(12, 0)),
+            link_target: Some(target),
+            ..element(None, "Link", "the terms")
+        }];
+        let update = built(view(&nodes, &[]));
+        let link = node(&update, NodeId(16));
+        assert_eq!(link.role(), Role::Link);
+        (
+            link.url().map(str::to_owned),
+            link.description().map(str::to_owned),
+        )
+    };
+    let address = |uri: &str| led(viewer_core::LinkTarget::Uri(uri.to_owned()));
+    assert_eq!(
+        address("https://example.org"),
+        (Some("https://example.org".to_owned()), None)
+    );
+    assert_eq!(
+        address("https://evil.example/\u{202e}moc.knab\0")
+            .0
+            .as_deref(),
+        Some(r"https://evil.example/\u{202e}moc.knab\u{0}")
+    );
+    let long = address(&"\u{1b}".repeat(1 << 20)).0.unwrap_or_default();
+    assert!(long.len() <= viewer_host::untrusted::SENTENCE_BYTES);
+    assert!(long.ends_with('…'));
+    assert_eq!(
+        led(viewer_core::LinkTarget::Page(4)),
+        (None, Some("leads to page 5".to_owned()))
+    );
+    assert_eq!(
+        led(viewer_core::LinkTarget::File("a\nb.pdf".to_owned())),
+        (None, Some(r"leads to the file a\nb.pdf".to_owned()))
     );
 }
 

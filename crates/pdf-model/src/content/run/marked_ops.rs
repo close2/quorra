@@ -217,6 +217,7 @@ impl Interpreter<'_> {
             actual_text: actual_text.map(|((text, _), _)| text),
             described,
             descriptions_before: self.described.len(),
+            described_elements_before: self.described_elements.len(),
             artifact,
             reversed: tag == b"ReversedChars",
             associated,
@@ -306,35 +307,15 @@ impl Interpreter<'_> {
             // §14.9.3's and §14.9.5's substitutions are recorded over the range
             // rather than applied to it: they are what the page is *spoken* as,
             // and the text a person copies is unchanged by either.
-            if let Some(mut described) = section.described {
-                // §14.9.3 makes an element's description "a complete (or whole) word or phrase
-                // substitution for the current element", so where the element owns several
-                // content items the first one met is spoken as it and the rest as nothing — the
-                // construction §14.9.4's `/ActualText` takes above (ADR 3625).
-                if described
-                    .phrase_owner
-                    .is_some_and(|owner| !self.described_elements.insert(owner))
-                {
-                    described.alt = Some((String::new(), Vec::new()));
-                    described.expansion = None;
-                }
-                // `Described::phrase` speaks `/Alt` over `/E`, so the languages its escapes
-                // state are the chosen string's.
-                let phrase_languages = described
-                    .alt
-                    .as_ref()
-                    .or(described.expansion.as_ref())
-                    .map_or_default(|(_, languages)| languages.clone());
-                if self.text.len() == section.starts_at {
-                    self.nest_descriptions_of_no_text(section.descriptions_before, &described);
-                }
-                self.described.push(crate::accessibility::Described {
-                    range: section.starts_at..self.text.len(),
-                    alt: described.alt.map(|(text, _)| text),
-                    expansion: described.expansion.map(|(text, _)| text),
-                    language: described.language,
-                    phrase_languages,
-                });
+            if let Some(described) = section.described {
+                self.record_description(
+                    described,
+                    section.starts_at,
+                    (
+                        section.descriptions_before,
+                        section.described_elements_before,
+                    ),
+                );
             }
             // Last, because the range is over the readback *as it now stands*:
             // an artifact whose section also states an `/ActualText` has had its
@@ -391,6 +372,49 @@ impl Interpreter<'_> {
 }
 
 impl Interpreter<'_> {
+    /// Records what a section that began at `starts_at` of the readback and closes here is spoken as.
+    /// `before` is how many descriptions, and how many elements' phrases, the page had when it opened.
+    fn record_description(
+        &mut self,
+        mut described: Accessible,
+        starts_at: usize,
+        (descriptions, elements): (usize, usize),
+    ) {
+        // A phrase is spoken for all this section encloses, so a phrase inside it is not spoken, and
+        // the next item of that one's element outside is the first again (ADR 10603).
+        if described.alt.is_some() || described.expansion.is_some() {
+            self.described_elements.truncate(elements);
+        }
+        // §14.9.3 makes an element's description "a complete (or whole) word or phrase
+        // substitution for the current element", so where the element owns several content items the
+        // first one met is spoken as it and the rest as nothing — the construction §14.9.4's
+        // `/ActualText` takes (ADR 3625).
+        if described
+            .phrase_owner
+            .is_some_and(|owner| !self.described_elements.insert(owner))
+        {
+            described.alt = Some((String::new(), Vec::new()));
+            described.expansion = None;
+        }
+        // `Described::phrase` speaks `/Alt` over `/E`, so the languages its escapes state are the
+        // chosen string's.
+        let phrase_languages = described
+            .alt
+            .as_ref()
+            .or(described.expansion.as_ref())
+            .map_or_default(|(_, languages)| languages.clone());
+        if self.text.len() == starts_at {
+            self.nest_descriptions_of_no_text(descriptions, &described);
+        }
+        self.described.push(crate::accessibility::Described {
+            range: starts_at..self.text.len(),
+            alt: described.alt.map(|(text, _)| text),
+            expansion: described.expansion.map(|(text, _)| text),
+            language: described.language,
+            phrase_languages,
+        });
+    }
+
     /// Applies to the descriptions recorded since `from` what the section `outer` around them
     /// states, where neither it nor they enclose any text: a described group of paths inside a
     /// described figure.

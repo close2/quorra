@@ -423,7 +423,7 @@ per document
   in an annotation's appearance, and every repair under `as-shown` the first answer leaves, is
   refused by name under the fence, the class, its clause and why no write states it in the sentence
   (ADR 3560 and ADR 3680 list what stays). A page box this reader could not read (`model/media-box-substituted`,
-  `model/page-boundary-unusable`) is written on a `/Type /Page` object as the box it drew the page
+  `model/page-boundary-unusable`) or read by the first four of more numbers (`model/page-boundary-past-four`) is written on a `/Type /Page` object as the box it drew the page
   with, losing nothing (ADR 3559, extending ADR 3142). Data no filter decodes is refused by name; a
   `/DecodeParms` that does not pair with its `/Filter` is answered only where a restatement
   re-encodes the stream anyway.

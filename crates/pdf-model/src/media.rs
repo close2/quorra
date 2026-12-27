@@ -1703,6 +1703,10 @@ fn undefined_in_section(must_honour: &Object, reasons: &mut Vec<String>) {
 /// Table 294's media screen parameters for a rendition this program's own player plays: a sound,
 /// heard and never shown in a window of its own (ADRs 3399, 3407), and the background it paints.
 ///
+/// An entry of `MH` the table does not define makes the rendition non-viable before anything else is
+/// read, by §13.2.2: "If an entry that is unrecognised by the viewer is in the MH dictionary, the
+/// object shall be considered non-viable."
+///
 /// The window type settles as `MH`'s `/W`, else `BE`'s, else the default 3; Table 294's own rule
 /// for `/W` stands: "Unrecognised value in MH : object is non-viable; in BE : treat as default
 /// value."
@@ -1749,6 +1753,10 @@ fn screen_here(
                 .filter(|value| (0..=3).contains(value)),
         )
     };
+    if let Some(reason) = undefined_in_the_screen(document, screen) {
+        reasons.push(reason);
+        return (None, None);
+    }
     let must = window_type("MH");
     if must == Some(None) {
         reasons.push(
@@ -1764,6 +1772,12 @@ fn screen_here(
     let best = window_type("BE").map(|value| value.unwrap_or(RECTANGLE));
     let settled = must.flatten().or(best).unwrap_or(RECTANGLE);
     if settled == HIDDEN {
+        return (None, None);
+    }
+    if settled == FLOATING
+        && let Some(reason) = undefined_in_the_floating_window(document, screen)
+    {
+        reasons.push(reason);
         return (None, None);
     }
     if settled == RECTANGLE {
@@ -1824,6 +1838,50 @@ fn screen_here(
         }
     }
     (None, None)
+}
+
+/// The first entry of `options` whose key is none of `defined`, as a person reads it.
+fn undefined_entry(options: &Dictionary, defined: &[&[u8]]) -> Option<String> {
+    options
+        .iter()
+        .find(|(name, _)| !defined.contains(&name.as_bytes()))
+        .map(|(name, _)| String::from_utf8_lossy(name.as_bytes()).into_owned())
+}
+
+/// Why the screen parameters' `MH` makes the rendition non-viable, where it holds an entry Table
+/// 294 does not define.
+fn undefined_in_the_screen(document: &Document, screen: &Dictionary) -> Option<String> {
+    let defined: [&[u8]; 5] = [b"W", b"B", b"O", b"M", b"F"];
+    let options = document.get_key(screen, "MH");
+    let name = undefined_entry(options.as_dict()?, &defined)?;
+    Some(non_viable_entry(
+        "Table 294",
+        "media screen parameters",
+        &name,
+    ))
+}
+
+/// The same for the floating window parameters `MH` states, whose entries §13.2.6 has "be treated
+/// as if they were present in the MH or BE dictionaries that they are referenced from". Table 294
+/// ignores its `/F` for every other type of window.
+fn undefined_in_the_floating_window(document: &Document, screen: &Dictionary) -> Option<String> {
+    let defined: [&[u8]; 9] = [b"Type", b"D", b"RT", b"P", b"O", b"T", b"UC", b"R", b"TT"];
+    let options = document.get_key(screen, "MH");
+    let floating = document.get_key(options.as_dict()?, "F");
+    let name = undefined_entry(floating.as_dict()?, &defined)?;
+    Some(non_viable_entry(
+        "Table 295",
+        "floating window parameters",
+        &name,
+    ))
+}
+
+/// Why an `MH` with the undefined entry `name` makes the rendition non-viable (§13.2.2).
+fn non_viable_entry(table: &str, parameters: &str, name: &str) -> String {
+    format!(
+        "{table} does not define its {parameters}' /{name}, and §13.2.2 makes an MH holding an \
+         unrecognised entry non-viable"
+    )
 }
 
 /// Table 294's `/B` and `/O` for a sound played in its annotation's rectangle, `MH`'s entry before
@@ -2597,6 +2655,24 @@ mod tests {
             form_clip("", "/MH << /W 0 >>").is_err(),
             "MH floating window"
         );
+        // §13.2.2: "If an entry that is unrecognised by the viewer is in the MH dictionary, the
+        // object shall be considered non-viable", whatever window the entry stands beside; and
+        // the entries of a floating window's /F are the MH's own. In BE it "shall be ignored".
+        for screen in [
+            "/MH << /Foo 1 >>",
+            "/MH << /W 2 /Foo 1 >>",
+            "/MH << /W 3 /B [0 0 1] /Foo 1 >>",
+            "/MH << /F << /D [9 9] /Foo 1 >> >> /BE << /W 0 >>",
+        ] {
+            let refused = form_clip("", screen).expect_err(screen);
+            assert!(
+                refused.iter().any(|why| why.contains("/Foo")),
+                "{refused:?}"
+            );
+        }
+        for screen in ["/BE << /Foo 1 >>", "/MH << /W 3 /F << /Foo 1 >> >>"] {
+            assert!(form_clip("", screen).is_ok(), "{screen}");
+        }
         let in_rectangle = form_clip("", "/BE << /W 1 /B [0 0 1] >>").expect("BE window");
         assert!(in_rectangle.window.is_none());
         assert_eq!(

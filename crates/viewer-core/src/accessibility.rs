@@ -166,6 +166,16 @@ impl StatedText {
         }
     }
 
+    /// `target`, or nothing where there is no room for the whole of it: a part of an address is
+    /// another address.
+    pub(crate) fn target(&self, target: LinkTarget) -> Option<LinkTarget> {
+        Some(match target {
+            LinkTarget::Uri(uri) => LinkTarget::Uri(self.name(uri)?),
+            LinkTarget::File(file) => LinkTarget::File(self.name(file)?),
+            LinkTarget::Page(page) => LinkTarget::Page(page),
+        })
+    }
+
     /// `role`, or an empty one where it is longer than [`MAX_ROLE`]: counted apart from the rest,
     /// so that an element after a long description is still called what it is.
     pub(crate) fn role(&self, role: String) -> String {
@@ -688,6 +698,18 @@ pub struct AccessibilityNode {
     /// `None` wherever [`Self::annotation`] is, and where the page as shown places that annotation
     /// nowhere.
     pub annotation_place: Option<[f32; 4]>,
+    /// Where [`Self::annotation`] leads, where it is §12.5.6.5's link and activating it goes
+    /// somewhere.
+    ///
+    /// **Said before it is followed**: a link's words are the producer's and may name another place
+    /// than the action does, and the question a host asks before it opens an address comes after
+    /// the click. The document's own string, control characters included, which a host escapes as it
+    /// does every word it shows (ADR 10606).
+    ///
+    /// `None` for an annotation that is no link, for a link whose actions lead nowhere — a layer
+    /// shown, a form reset — and where the page's room for stated text is used up, which
+    /// [`crate::StructureCut`] says.
+    pub link_target: Option<LinkTarget>,
     /// The header cells that describe this one, as indices into the answer.
     ///
     /// §14.8.4.8.3 gives a table cell its headers twice over — Table 384's `/Headers`, an array of
@@ -896,6 +918,21 @@ impl LineAlignment {
     }
 }
 
+/// Where a link goes, in the terms the document states it (ISO 32000-2 §12.5.6.5).
+///
+/// The first of the link's actions that leads anywhere, in the order §12.6.2 performs them, and
+/// else its `/Dest`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// §12.6.4.8's URI, resolved against the document's `/Base` where it states one.
+    Uri(String),
+    /// A page of this document, zero-based: §12.6.4.2's go-to action, or Table 176's `/Dest`.
+    Page(usize),
+    /// Another file: §12.6.4.3's remote go-to action or §12.6.4.6's launch action, by the file
+    /// specification it states.
+    File(String),
+}
+
 impl AccessibilityNode {
     /// A root node stating nothing, for a caller to fill in the fields it has an answer for.
     ///
@@ -928,6 +965,7 @@ impl AccessibilityNode {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,
@@ -2742,6 +2780,8 @@ pub(crate) struct Readback<'a> {
     /// the one it states, as the rectangle that bounds it, in default user space: the part of
     /// [`Self::places`] a click on the link is sure to land in (ADR 8567).
     pub(crate) narrowed: &'a BTreeMap<ObjectId, [f32; 4]>,
+    /// Where each link annotation of the page leads.
+    pub(crate) leads: &'a BTreeMap<ObjectId, LinkTarget>,
     /// Table 166's `/Lang` for each annotation of this page that states one.
     ///
     /// [`pdf_model::structure::annotation_languages`] is what reads it, and
@@ -2934,6 +2974,9 @@ pub(crate) fn finish(
             })
             .copied()
             .and_then(&place),
+        link_target: annotation
+            .and_then(|object| page.leads.get(&object).cloned())
+            .and_then(|target| page.stated.target(target)),
         headers: gathered.headers,
         continues_a_list: gathered.continues_a_list,
         continued_from: gathered.continued_from,
@@ -3335,6 +3378,7 @@ mod tests {
             value_lines: Vec::new(),
             annotation: None,
             annotation_place: None,
+            link_target: None,
             headers: Vec::new(),
             continues_a_list: false,
             continued_from: None,

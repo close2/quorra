@@ -319,6 +319,9 @@ struct Inherited {
     /// [`MediaBoxSubstitution`] is what tells a reader which.
     media_box_fault: Option<MediaBoxSubstitution>,
     crop_box: Option<[f32; 4]>,
+    /// Whether the array `media_box`, and the one `crop_box`, was read from holds more than §7.9.5's
+    /// four numbers. The page that uses the box is where that is logged ([`build_page`]).
+    past_four: [bool; 2],
     rotate: Option<i64>,
     /// Whether the walk up `/Parent` stopped at this reader's bound, so an entry it found nowhere
     /// may be stated above where it stopped: an absence is then not the file's, and is not logged
@@ -338,20 +341,30 @@ impl Inherited {
         // rectangle away — the file has still said how big the page is, one level up — so the
         // value falls back and only the *fault* is remembered, for the case where nothing falls
         // back to.
+        let [mut media_past, mut crop_past] = self.past_four;
         let (media_box, media_box_fault) = match entry("MediaBox") {
             Object::Null => (self.media_box, self.media_box_fault),
             stated => match usable_media_box(document, &stated) {
-                Ok(rectangle) => (Some(rectangle), None),
+                Ok(rectangle) => {
+                    media_past = past_four(&stated);
+                    (Some(rectangle), None)
+                }
                 Err(fault) => (self.media_box, Some(fault)),
             },
         };
+        let crop_stated = entry("CropBox");
+        let crop_box = stated_crop_box(document, &crop_stated, node.id());
+        if crop_box.is_some() {
+            crop_past = past_four(&crop_stated);
+        }
         Self {
             resources: walk
                 .stated_resources(document, node)
                 .or_else(|| self.resources.clone()),
             media_box,
             media_box_fault,
-            crop_box: stated_crop_box(document, &entry("CropBox"), node.id()).or(self.crop_box),
+            crop_box: crop_box.or(self.crop_box),
+            past_four: [media_past, crop_past],
             rotate: stated_rotation(document, &entry("Rotate"), node.id()).or(self.rotate),
             cut_short: self.cut_short,
         }
@@ -458,7 +471,14 @@ pub(crate) fn supplies_attribute(document: &Document, key: &str, value: &Object)
     }
 }
 
-/// Reads a four-number rectangle, normalising the corner order.
+/// Whether an array read as a rectangle holds more than the four numbers §7.9.5 has it state:
+/// "\[a] rectangle shall be written as an array of four numbers".
+fn past_four(stated: &Object) -> bool {
+    stated.as_array().is_some_and(|numbers| numbers.len() > 4)
+}
+
+/// Reads a rectangle's four numbers, normalising the corner order; an array of more is read by its
+/// first four, which each caller logs where the box is used ([`past_four`]).
 ///
 /// PDF rectangle arrays are two opposite corners in any order, so `[0 842 595 0]` is the
 /// same rectangle as `[0 0 595 842]`. Producers emit both.
@@ -2391,6 +2411,14 @@ fn build_page(
     };
     if substituted_media_box.is_some() && !inherited.cut_short {
         document.record_repair(&repair::MEDIA_BOX_SUBSTITUTED, site_of(id));
+    }
+    // The other three boxes are the page's own.
+    let own_past_four = ["BleedBox", "TrimBox", "ArtBox"].iter().any(|key| {
+        let stated = document.get_key(dict, key);
+        past_four(&stated) && rectangle(document, &stated).is_some_and(has_area)
+    });
+    if inherited.past_four.contains(&true) || own_past_four {
+        document.record_repair(&repair::PAGE_BOUNDARY_PAST_FOUR, site_of(id));
     }
     let media_box = inherited.media_box.unwrap_or(Page::DEFAULT_MEDIA_BOX);
 

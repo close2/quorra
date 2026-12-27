@@ -605,8 +605,22 @@ fn listed_rows<A: ListedFile>(
         return vec![PanelRow::saying("This document embeds no files.")];
     }
     let mut rows = attachment_rows(attachments);
+    rows.extend(where_the_list_ends(attachments.len()));
     rows.extend(external_rows(external));
     rows
+}
+
+/// The row that says a list of `listed` files ends at the reader's bound, which a person scrolling to
+/// its end would take for the end of what the document holds (ADR 10604).
+#[must_use]
+pub fn where_the_list_ends(listed: usize) -> Option<PanelRow> {
+    let most = pdf_model::attachment::MAX_ATTACHMENTS;
+    (listed >= most).then(|| {
+        PanelRow::saying(&format!(
+            "This list ends at {most} embedded files. Any the document holds beyond them are not \
+             listed."
+        ))
+    })
 }
 
 /// §7.11.4's embedded files, arranged as §12.3.5 says to where the document states a collection,
@@ -636,6 +650,7 @@ pub fn files_panel<A: ListedFile>(
         return listed_rows(files, external);
     };
     let mut rows = arranged_rows(collection, initial, order, files);
+    rows.extend(where_the_list_ends(files.len()));
     rows.extend(external_rows(external));
     rows
 }
@@ -2354,6 +2369,23 @@ mod tests {
         assert_eq!(
             super::switch_states(&moved).get(&ObjectId::new(5, 0)),
             Some(&false)
+        );
+    }
+
+    /// A list of files that ends at the reader's bound ends with a row that says so, in the plain
+    /// arrangement and in a collection's; one short of it is the document's whole list (ADR 10604).
+    #[test]
+    fn a_list_of_files_at_the_bound_says_that_it_ends_there() {
+        let most = pdf_model::attachment::MAX_ATTACHMENTS;
+        let said = |listed| super::where_the_list_ends(listed).map(|row| row.label);
+        assert_eq!(said(0), None);
+        assert_eq!(said(most - 1), None);
+        assert_eq!(
+            said(most).as_deref(),
+            Some(
+                "This list ends at 4096 embedded files. Any the document holds beyond them are not \
+                 listed."
+            )
         );
     }
 

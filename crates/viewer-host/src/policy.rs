@@ -690,9 +690,11 @@ pub const fn asked_for(purpose: Purpose) -> &'static str {
 /// a PDF — and one draws a page of the second file into the document being read. A person deciding whether to let a file be opened is deciding about
 /// *that*, so the sentence is per purpose rather than per act (trap 5, ADR 1239).
 ///
-/// `beside` is `viewer_core::Event::NeedsFile`'s: Table 203's `/NewWindow true`, which every
-/// window in this tree answers by offering `viewer_core::Command::Beside` a name, so the file opens
-/// in a tab of its own and the document being read stays open. Table 203 says that under `false`
+/// `beside` is `viewer_core::Event::NeedsFile`'s: Table 203's `/NewWindow true`, or a document with
+/// changes no save has written, which nothing replaces. Every window in this tree answers it by
+/// offering `viewer_core::Command::Beside` a name, so the file opens in a tab of its own and the
+/// document being read stays open; the sentence names both reasons, since the event does not say
+/// which it was (ADR 10607). Table 203 says that under `false`
 /// "the destination document replaces the current document in the same window", and leaves the
 /// absent entry to the processor's preference, which here is the same replacement (ADR 1335).
 const fn what_would_happen(purpose: Purpose, beside: bool) -> &'static str {
@@ -700,6 +702,11 @@ const fn what_would_happen(purpose: Purpose, beside: bool) -> &'static str {
         Purpose::NamedPage => {
             "This reader would read that file and draw one of its pages into the document you are \
              reading (ISO 32000-2 §12.7.8.3.2, §12.7.8.3.3)."
+        }
+        Purpose::ThreadDocument if beside => {
+            "This reader would open that file beside the one you are reading, in a tab of its own, \
+             because that one has changes that are not saved, at the article bead the link names (ISO \
+             32000-2 §12.6.4.7)."
         }
         Purpose::ThreadDocument => {
             "This reader would open that file in place of the one you are reading, at the article \
@@ -709,13 +716,19 @@ const fn what_would_happen(purpose: Purpose, beside: bool) -> &'static str {
             "This reader would put that file's form values into the document you are reading (ISO \
              32000-2 §12.7.6.4)."
         }
+        Purpose::TargetRoot if beside => {
+            "This reader would open that file beside the one you are reading, in a tab of its own, \
+             because the link asks for a new window or that one has changes that are not saved (ISO \
+             32000-2 §12.6.4.4, Table 204)."
+        }
         Purpose::TargetRoot => {
             "This reader would open that file in place of the one you are reading (ISO 32000-2 \
              §12.6.4.4)."
         }
         Purpose::RemoteDocument if beside => {
             "This reader would open that file beside the one you are reading, in a tab of its own, \
-             because the link asks for a new window (ISO 32000-2 §12.6.4.3, Table 203)."
+             because the link asks for a new window or that one has changes that are not saved (ISO \
+             32000-2 §12.6.4.3, Table 203)."
         }
         Purpose::RemoteDocument => {
             "This reader would open that file in place of the one you are reading (ISO 32000-2 \
@@ -726,7 +739,8 @@ const fn what_would_happen(purpose: Purpose, beside: bool) -> &'static str {
         // that is not a PDF is `--launched-documents=`'s to hand over or keep (ADR 2171).
         Purpose::LaunchDocument if beside => {
             "This reader would open that file beside the one you are reading, in a tab of its own, \
-             because the launch action asks for a new window — if it is a PDF. A program it starts \
+             because the launch action asks for a new window or that one has changes that are not \
+             saved — if it is a PDF. A program it starts \
              never; any other file it hands to this machine's own handler only as \
              --launched-documents= says (ISO 32000-2 §12.6.4.6, Table 207)."
         }

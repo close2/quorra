@@ -1679,6 +1679,11 @@ impl Sidebar {
                         }
                     }
                 }
+                // A list that ends at the reader's bound says so where it ends (ADR 10604).
+                let ends = viewer_host::panel::where_the_list_ends(content.attachments.len());
+                if let Some(ends) = ends {
+                    out.push(nothing(&ends.label));
+                }
                 // §14.13.2's other form follows either arrangement, the owner's row shape
                 // (`doc/questions/A45`): the name, "outside this document" and the relationship
                 // where the size would be, and no action, since there are no bytes to take out.

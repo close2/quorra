@@ -238,6 +238,11 @@ impl<'d> Fields<'d> {
         (Object::Null, None)
     }
 
+    /// What `field` or the nearest field above it states at `key`.
+    pub(super) fn inherited_entry(&self, field: &Dictionary, key: &str) -> Object {
+        self.inherited(field, key).0
+    }
+
     /// What the value of `field` comes to, its own or that of a field above it.
     fn value(&self, field: &Dictionary) -> Value {
         let (value, at) = self.inherited(field, "V");

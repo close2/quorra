@@ -60,7 +60,7 @@ pub(super) use annotations_and_attachments::{
 };
 use annotations_and_attachments::{
     appends_derived_pages, attachment_outcomes, constructed_ahead, flagless_annotations,
-    prepare_appearances, prepare_extra_appearance_states, prepare_field_appearances,
+    in_reserve, prepare_appearances, prepare_extra_appearance_states, prepare_field_appearances,
     prepare_forbidden_annotations, prepare_hidden_annotations, the_attached_files,
 };
 use appended_pages::{
@@ -2698,7 +2698,7 @@ impl Prepared {
                     )
                 }),
                 wanted(Rewrite::NeedAppearancesCleared) && plan.forms.construct_appearances,
-                &spare,
+                (&spare, plan.lgc_pack.as_ref()),
             )
         } else {
             BTreeMap::new()
@@ -3538,7 +3538,8 @@ impl Prepared {
         // wrote its own into (ADR 2838).
         let mut subset_names = substitutes
             .as_ref()
-            .map_or_default(|substitutes| substitutes.names.clone());
+            .map_or_default(|substitutes| substitutes.names.clone())
+            .reserving(in_reserve(plan.lgc_pack.as_ref()));
         let appearances = asked(wanted(Rewrite::AppearanceDictionary), || {
             prepare_appearances(
                 document,

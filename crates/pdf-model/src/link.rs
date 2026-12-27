@@ -91,13 +91,62 @@ pub fn links(document: &Document, page: &Page) -> Vec<Link> {
         .collect()
 }
 
-/// One annotation dictionary read as a link, or `None` where it is not §12.5.6.5's subtype or
-/// states no usable `/Rect`.
-pub(crate) fn read(
+/// Where a link can be activated, apart from what activating it does.
+///
+/// A page may list ten thousand links that share one action by reference, and the action may state
+/// an address of a megabyte. A caller asking where each link is reads the regions with this and the
+/// actions one at a time with [`of`], so that they are never all held at once (ADR 10606).
+#[derive(Debug, Clone)]
+pub struct Area {
+    /// The annotation's own object, as [`Link::id`] is.
+    pub id: Option<pdf_syntax::ObjectId>,
+    /// The activation region, as [`Link::region`] is.
+    pub region: Vec<[f32; 8]>,
+    /// §12.5.2's `/Rect`, as [`Link::rect`] is.
+    pub rect: [f32; 4],
+}
+
+/// Where every link annotation of a page can be activated, in the order the page lists them.
+#[must_use]
+pub fn areas(document: &Document, page: &Page) -> Vec<Area> {
+    let annotations = crate::annotation::page_annots(document, &page.dict);
+    let Some(annotations) = annotations.as_array() else {
+        return Vec::new();
+    };
+    annotations
+        .iter()
+        .filter_map(|annotation| {
+            let id = annotation.as_reference();
+            let annotation = document.resolve(annotation);
+            area(document, id, annotation.as_dict()?)
+        })
+        .collect()
+}
+
+/// The link an annotation object is, its actions read under an allowance `sharing` spreads over
+/// many; `None` where it is not one, or where [`crate::action::Sharing::ended`].
+#[must_use]
+pub fn of(
+    document: &Document,
+    annotation: pdf_syntax::ObjectId,
+    sharing: &mut crate::action::Sharing,
+) -> Option<Link> {
+    let stated = document.get(annotation);
+    let dict = stated.as_dict()?;
+    let area = area(document, Some(annotation), dict)?;
+    // not a repair: an absent /A is Null, the entry's absence, not a default value.
+    let entry = dict.get("A").unwrap_or(&pdf_syntax::Object::Null);
+    let actions = sharing.read(document, entry)?;
+    Some(performing(document, dict, area, actions))
+}
+
+/// One annotation dictionary's region, or `None` where it is not §12.5.6.5's subtype or states no
+/// usable `/Rect`.
+fn area(
     document: &Document,
     id: Option<pdf_syntax::ObjectId>,
     annotation: &Dictionary,
-) -> Option<Link> {
+) -> Option<Area> {
     if document
         .get_key(annotation, "Subtype")
         .as_name()
@@ -106,18 +155,43 @@ pub(crate) fn read(
         return None;
     }
     let rect = rectangle(document, annotation)?;
+    Some(Area {
+        id,
+        region: region(document, annotation, rect),
+        rect,
+    })
+}
+
+/// One annotation dictionary read as a link, or `None` where it is not §12.5.6.5's subtype or
+/// states no usable `/Rect`.
+pub(crate) fn read(
+    document: &Document,
+    id: Option<pdf_syntax::ObjectId>,
+    annotation: &Dictionary,
+) -> Option<Link> {
+    let area = area(document, id, annotation)?;
     // not a repair: an absent /A is Null, the entry's absence, not a default value.
     let actions = crate::action::read(
         document,
         annotation.get("A").unwrap_or(&pdf_syntax::Object::Null),
     );
-    Some(Link {
+    Some(performing(document, annotation, area, actions))
+}
+
+/// The link that performs `actions` where `area` is activated.
+fn performing(
+    document: &Document,
+    annotation: &Dictionary,
+    Area { id, region, rect }: Area,
+    actions: Vec<crate::action::Action>,
+) -> Link {
+    Link {
         id,
-        region: region(document, annotation, rect),
+        region,
         rect,
         destination: destination(document, annotation, &actions),
         actions,
-    })
+    }
 }
 
 /// The link a point activates, or `None`.

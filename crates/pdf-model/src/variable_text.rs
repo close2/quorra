@@ -252,6 +252,20 @@ pub(crate) struct LayoutFonts<'d> {
     /// Whether a stand-in is laid out without [`Owed::FontNotInResources`]: set only by
     /// [`Self::without_the_stand_in_report`], whose caller asks what *else* a construction owes.
     stand_in_unreported: bool,
+    /// The faces asked last, where a caller holds some ([`ReserveFaces`]).
+    reserve: Option<std::sync::Arc<dyn ReserveFaces>>,
+}
+
+/// Faces a caller holds for text that neither the document's fonts nor this machine's draw.
+///
+/// §12.7.4.3 sets a value in the font its `/DA` names, and §9.5's NOTE 5 leaves the choice of a
+/// substitute to the reader. The order is the converter's (ADR 10389): the document's own face, this
+/// machine's, and then what is held here, which is asked for only once the others have fallen short
+/// (ADR 10605).
+pub trait ReserveFaces: std::fmt::Debug + Send + Sync {
+    /// A bare CFF or `Type1` program for `request`, whose glyphs carry the Adobe Glyph List's names;
+    /// `None` where none is held in that family and style.
+    fn face(&self, request: pdf_font::substitute::Request) -> Option<std::sync::Arc<[u8]>>;
 }
 
 /// One font a [`LayoutFonts`] holds: the key it was loaded from, and what the load answered.
@@ -295,10 +309,21 @@ impl<'d> LayoutFonts<'d> {
             kept: std::cell::RefCell::new(Vec::new()),
             across: None,
             stand_in_unreported: false,
+            reserve: None,
         }
     }
 
-    /// No font loaded yet, for a layout of `document` whose stand-in owes no report of its own.
+    /// The same, with the faces held in `reserve` asked last.
+    pub(crate) fn reserving(self, reserve: Option<std::sync::Arc<dyn ReserveFaces>>) -> Self {
+        Self { reserve, ..self }
+    }
+
+    /// The faces asked last, where there are any.
+    pub(crate) fn reserve(&self) -> Option<&dyn ReserveFaces> {
+        self.reserve.as_deref()
+    }
+
+    /// The same, for a layout whose stand-in owes no report of its own.
     ///
     /// **One question, asked by one caller**: whether the stand-in is the *whole* of what a
     /// construction owes. [`Owed::FontNotInResources`] is named ahead of a truncation, and a
@@ -308,10 +333,10 @@ impl<'d> LayoutFonts<'d> {
     /// is something other than the stand-in (`crate::appearance::for_annotation_in`, ADR 2858).
     /// The stand-in is still laid out, and still declines a value it cannot encode, exactly as
     /// [`Self::new`]'s layout does.
-    pub(crate) fn without_the_stand_in_report(document: &'d Document) -> Self {
+    pub(crate) fn without_the_stand_in_report(self) -> Self {
         Self {
             stand_in_unreported: true,
-            ..Self::new(document)
+            ..self
         }
     }
 
@@ -831,10 +856,23 @@ fn set_in(
     // The label `FontError` puts in its message, which is §7.3.5's text exception rather than a
     // lookup — so it is the escaped form, which names the name exactly.
     let label = font_name.escaped();
-    let LayoutFont { font, unreadable } = request
-        .fonts
-        .load(document, &dict, reference, &label)
-        .map_err(Owed::FontUnusable)?;
+    let LayoutFont { font, unreadable } =
+        match request.fonts.load(document, &dict, reference, &label) {
+            Ok(loaded) => loaded,
+            // Where this machine draws none of the font's codes there is no face to encode with yet,
+            // and the one held in reserve may draw them.
+            Err(refusal) => {
+                return reserve_set(document, &dict, &label, request, resolution, paragraphs)
+                    .map(|(dict, font, runs)| SetIn {
+                        dict,
+                        font,
+                        runs,
+                        resolution,
+                        unreadable: None,
+                    })
+                    .ok_or(Owed::FontUnusable(refusal));
+            }
+        };
     // **The whole layout below is horizontal**, and §9.7.5.1 makes the writing mode decide
     // "which metrics shall be used when glyphs are painted from that font". A field's text
     // placed along x with a font whose displacement is `w1` and whose glyphs sit at `-v` would
@@ -890,6 +928,11 @@ fn set_in(
         && let Some(machine) = machine_set(document, &dict, &label, request, paragraphs)
     {
         (dict, font, runs) = machine;
+    }
+    if !runs.missing.is_empty()
+        && let Some(reserve) = reserve_set(document, &dict, &label, request, resolution, paragraphs)
+    {
+        (dict, font, runs) = reserve;
     }
     Ok(SetIn {
         dict,
@@ -1029,8 +1072,47 @@ impl Face {
         dict: Dictionary,
         name: &pdf_syntax::Name,
     ) -> Result<Self, Owed> {
+        Self::load_reaching(document, dict, name, None)
+    }
+
+    /// [`Self::load`] of a font of the document's for a string of `text`, drawn from the face held in
+    /// reserve where that draws more of the string (ADR 10605).
+    pub(crate) fn load_reaching(
+        document: &Document,
+        dict: Dictionary,
+        name: &pdf_syntax::Name,
+        reserve: Option<(&dyn ReserveFaces, &str)>,
+    ) -> Result<Self, Owed> {
+        let loaded = Self::load_itself(document, dict.clone(), name);
+        let Some((reserve, text)) = reserve else {
+            return loaded;
+        };
+        let drawn = |face: &Self| {
+            text.chars()
+                .filter(|character| face.code(*character).is_some())
+                .count()
+        };
+        let itself = loaded.as_ref().map_or(0, drawn);
+        if loaded.is_ok() && itself == text.chars().count() {
+            return loaded;
+        }
+        let Some(font) = reserve_stand_in(document, &dict, &name.escaped(), reserve) else {
+            return loaded;
+        };
+        match Self::around(document, dict, name, (font, None)) {
+            Ok(face) if drawn(&face) > itself => Ok(face),
+            _ => loaded,
+        }
+    }
+
+    /// The face `dict` loads by itself, or the substitute its program's refusal leaves.
+    fn load_itself(
+        document: &Document,
+        dict: Dictionary,
+        name: &pdf_syntax::Name,
+    ) -> Result<Self, Owed> {
         let label = name.escaped();
-        let (font, unreadable) = match pdf_font::LoadedFont::load(document, &dict, &label) {
+        let loaded = match pdf_font::LoadedFont::load(document, &dict, &label) {
             Ok(font) => (font, None),
             Err(refusal) => {
                 pdf_font::LoadedFont::substitute_for_unreadable(document, &dict, &label, &refusal)
@@ -1038,10 +1120,21 @@ impl Face {
                     .ok_or_else(|| Owed::FontUnusable(refusal.to_string()))?
             }
         };
+        Self::around(document, dict, name, loaded)
+    }
+
+    /// The face around a loaded font, or the refusal of one no line can be laid out in.
+    pub(crate) fn around(
+        document: &Document,
+        dict: Dictionary,
+        name: &pdf_syntax::Name,
+        (font, unreadable): (pdf_font::LoadedFont, Option<String>),
+    ) -> Result<Self, Owed> {
         if font.is_vertical() {
             return Err(Owed::VerticalWritingMode(name.clone()));
         }
         if !font.addresses_characters() {
+            let label = name.escaped();
             return Err(Owed::FontUnusable(format!(
                 "/{label}'s /Encoding CMap states more codes than can be inverted, so no \
                  character of the value can be turned into one (§9.7.6.2)"
@@ -1078,7 +1171,7 @@ fn named_glyphs_reach_more(
     runs: &Encoded,
     paragraphs: Option<&pdf_font::shaping::Paragraphs>,
 ) -> Option<(Dictionary, std::sync::Arc<pdf_font::LoadedFont>, Encoded)> {
-    let named = with_differences(dict, &runs.missing)?;
+    let named = with_differences(dict, &runs.missing, LAST_FREE_CODE)?;
     // not a repair: a decline — a font this program invented that does not load leaves the
     //   first attempt's refusal as it was (this function's `None`, above).
     let reloaded = std::sync::Arc::new(pdf_font::LoadedFont::load(document, &named, label).ok()?);
@@ -1102,26 +1195,32 @@ fn named_glyphs_reach_more(
 /// because a glyph at code 0 is `.notdef` by every font format's convention.
 const FIRST_DIFFERENCE_CODE: u8 = 1;
 
+/// The highest code free beside every character the base encoding draws.
+const LAST_FREE_CODE: u8 = 31;
+
 /// The same font dictionary with an `/Encoding` naming the glyphs for `missing`.
 ///
 /// §9.6.5.1's `/Differences` is "an array of character codes and glyph names", and the names come
 /// from the Adobe Glyph List through [`pdf_font::encoding::glyph_name`] — the same table
 /// §9.10.2's third method reads in the other direction, so nothing is vendored for this.
 ///
-/// `None` where there is no room (more distinct characters than the 31 free codes) or where the
+/// The codes run to `last`, past the space's. Up to [`LAST_FREE_CODE`] none is the base encoding's; a
+/// caller naming every character of the string through the array may take them all.
+///
+/// `None` where there is no room (more distinct characters than codes) or where the
 /// AGL states no name for one of them, because a partial array would draw some of the value and
 /// leave the rest silently absent — and `Owed::InventedFontFellShort` says more than that would.
-fn with_differences(dict: &Dictionary, missing: &str) -> Option<Dictionary> {
+fn with_differences(dict: &Dictionary, missing: &str, last: u8) -> Option<Dictionary> {
     let mut differences = Vec::new();
-    let mut code = FIRST_DIFFERENCE_CODE;
+    let mut codes = (FIRST_DIFFERENCE_CODE..=last).filter(|code| *code != b' ');
     for character in missing.chars() {
+        let code = codes.next()?;
         let name = pdf_font::encoding::glyph_name(character)?;
         // One `code name` pair each rather than one run: §9.6.5.1 reads a number as the code the
         // names after it start at, so consecutive pairs are equivalent and this is the form that
         // stays right if a name is ever dropped from the middle.
         differences.push(Object::Integer(i64::from(code)));
         differences.push(Object::Name(pdf_syntax::Name::new(name.into_bytes())));
-        code = code.checked_add(1).filter(|next| *next < 32)?;
     }
     let mut encoding = Dictionary::new();
     encoding.insert(
@@ -1216,6 +1315,130 @@ fn machine_set(
         paragraphs,
     );
     (again.missing.is_empty() && again.unformed.is_empty()).then_some((dict, font, again))
+}
+
+/// The value set in a face the caller holds in reserve, where neither the document's font nor this
+/// machine draws it whole; `None` where that face does not either (ADR 10605).
+///
+/// **The document's own font keeps its codes**: its dictionary is what the stream names, and the face
+/// only stands in for the program it does not embed. A font this module invented is given the codes
+/// the value needs ([`reserve_font`]).
+fn reserve_set(
+    document: &Document,
+    dict: &Dictionary,
+    label: &str,
+    request: &Request,
+    resolution: Resolution,
+    paragraphs: Option<&pdf_font::shaping::Paragraphs>,
+) -> Option<(Dictionary, std::sync::Arc<pdf_font::LoadedFont>, Encoded)> {
+    let reserve = request.fonts.reserve()?;
+    let (dict, font) = if resolution == Resolution::Named {
+        let font = reserve_stand_in(document, dict, label, reserve)?;
+        (dict.clone(), font)
+    } else {
+        reserve_font(document, dict, label, (reserve, request.text))?
+    };
+    if font.is_vertical() || !font.addresses_characters() {
+        return None;
+    }
+    let runs = encode(
+        &|character| {
+            font.code_for(character)
+                .or_else(|| substitutable(character, &font))
+        },
+        request.text,
+        request.asked,
+        paragraphs,
+    );
+    runs.missing
+        .is_empty()
+        .then(|| (dict, std::sync::Arc::new(font), runs))
+}
+
+/// The document's font `dict`, drawn from the face `reserve` holds for its family and style.
+fn reserve_stand_in(
+    document: &Document,
+    dict: &Dictionary,
+    label: &str,
+    reserve: &dyn ReserveFaces,
+) -> Option<pdf_font::LoadedFont> {
+    let face = reserve.face(pdf_font::substitute::Request::derive(document, dict, None))?;
+    // not a repair: a decline — the refusal the caller holds is the one said.
+    pdf_font::LoadedFont::load_standing_in(document, dict, label, &face).ok()
+}
+
+/// A font around a face of `reserve` with a code for every character of `text`, in the family
+/// `stood_in` asks for or, where none is held there, the serif one of the same weight and slope.
+///
+/// The dictionary names one of §9.6.2.2's fourteen and embeds nothing, as every font this module
+/// invents does: whoever writes it into a file that has to carry its fonts embeds the face it holds.
+/// The serif stands in for a sans because a value in a neighbouring design is read and an absent one is
+/// not; the standard states no preference.
+pub(crate) fn reserve_font(
+    document: &Document,
+    stood_in: &Dictionary,
+    label: &str,
+    (reserve, text): (&dyn ReserveFaces, &str),
+) -> Option<(Dictionary, pdf_font::LoadedFont)> {
+    use pdf_font::substitute::{Family, Request};
+    let asked = Request::derive(document, stood_in, None);
+    let (family, face) = [asked.family, Family::Serif]
+        .into_iter()
+        .find_map(|family| Some((family, reserve.face(Request { family, ..asked })?)))?;
+    let name = match (family, asked.bold, asked.italic) {
+        (Family::SansSerif, false, false) => "Helvetica",
+        (Family::SansSerif, true, false) => "Helvetica-Bold",
+        (Family::SansSerif, false, true) => "Helvetica-Oblique",
+        (Family::SansSerif, true, true) => "Helvetica-BoldOblique",
+        (Family::Monospace, false, false) => "Courier",
+        (Family::Monospace, true, false) => "Courier-Bold",
+        (Family::Monospace, false, true) => "Courier-Oblique",
+        (Family::Monospace, true, true) => "Courier-BoldOblique",
+        (_, false, false) => "Times-Roman",
+        (_, true, false) => "Times-Bold",
+        (_, false, true) => "Times-Italic",
+        (_, true, true) => "Times-BoldItalic",
+    };
+    let dict = substituted_font(&pdf_syntax::Name::new(name.as_bytes()));
+    // The space keeps code 32, which §9.3.3 makes the one word spacing applies to.
+    let mut shown: Vec<char> = text
+        .chars()
+        .filter(|character| !character.is_control() && !matches!(character, ' ' | '\u{A0}'))
+        .collect();
+    shown.sort_unstable();
+    shown.dedup();
+    let shown: String = shown.into_iter().collect();
+    let mut dict = with_differences(&dict, &shown, u8::MAX)?;
+    // not a repair: a decline — the font is this program's own.
+    let font = pdf_font::LoadedFont::load_standing_in(document, &dict, label, &face).ok()?;
+    // The published metrics of the fourteen state no width for a letter outside the Latin set, so the
+    // dictionary states what the value is laid out by (§9.6.2.1): a file carrying it then holds the
+    // layout, and no reader has to choose one.
+    let last = u8::try_from(shown.chars().count()).unwrap_or(u8::MAX);
+    let last = last.saturating_add(1).max(b' ');
+    let widths = (FIRST_DIFFERENCE_CODE..=last)
+        .map(|code| {
+            let advance: f32 = font
+                .decode(&[code])
+                .into_iter()
+                .map(|code| font.advance(code))
+                .sum();
+            Object::Real(f64::from(advance * 1000.0))
+        })
+        .collect::<Vec<_>>();
+    for (key, value) in [
+        (
+            &b"FirstChar"[..],
+            Object::Integer(i64::from(FIRST_DIFFERENCE_CODE)),
+        ),
+        (b"LastChar", Object::Integer(i64::from(last))),
+        (b"Widths", Object::Array(widths.into())),
+    ] {
+        dict.insert(pdf_syntax::Name::new(key), value);
+    }
+    // not a repair: a decline — the font is this program's own.
+    let font = pdf_font::LoadedFont::load_standing_in(document, &dict, label, &face).ok()?;
+    Some((dict, font))
 }
 
 /// How many sets of characters [`machine_faces_for`] asks the machine about, where no one face
@@ -1486,9 +1709,24 @@ pub struct SubsetNames {
     /// of, which is held beside it and so stays that stream's: the widgets of one field share one
     /// stream, and share the one it becomes (ADR 10226).
     imported: BTreeMap<usize, [std::sync::Arc<pdf_syntax::Stream>; 2]>,
+    /// The faces the file's appearances are laid out in where no other draws a value.
+    reserve: Option<std::sync::Arc<dyn ReserveFaces>>,
 }
 
 impl SubsetNames {
+    /// The same record, for a writer that holds faces of its own: every appearance constructed under it
+    /// asks them last, and a font drawn from one is written naming it and embedding nothing, which the
+    /// writer owes the file (ADR 10605).
+    #[must_use]
+    pub fn reserving(self, reserve: Option<std::sync::Arc<dyn ReserveFaces>>) -> Self {
+        Self { reserve, ..self }
+    }
+
+    /// No font loaded yet, for the layouts of one appearance of the file.
+    pub(crate) fn fonts<'d>(&self, document: &'d Document) -> LayoutFonts<'d> {
+        LayoutFonts::new(document).reserving(self.reserve.clone())
+    }
+
     /// The name a subset written by another writer of the same file goes under: `name` itself,
     /// or the next tag after it that no other subset in the file carries, recorded as taken.
     ///

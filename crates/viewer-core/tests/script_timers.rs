@@ -345,3 +345,105 @@ fn form_data_arriving_during_a_print_job_waits_for_its_end() {
         assert!(ended.contains(event), "{event} after the job: {ended:?}");
     }
 }
+
+/// A runner whose open action sets an interval, each of whose runs submits the whole document.
+#[derive(Debug)]
+struct Submitting;
+
+impl ScriptRunner for Submitting {
+    fn run(&self, event: &ScriptEvent<'_>) -> ScriptResult {
+        let edits = match event.site {
+            ScriptSite::OpenAction => vec![ScriptEdit::Timer {
+                id: 0,
+                script: "send()".to_owned(),
+                period: 500,
+                repeat: true,
+            }],
+            ScriptSite::Timer => vec![ScriptEdit::Submit {
+                url: "https://example.invalid/cgi".to_owned(),
+                fields: None,
+                // Table 240 bit 9, the document itself as the body.
+                flags: pdf_model::action::SubmitFlags(1 << 8),
+                charset: None,
+            }],
+            _ => Vec::new(),
+        };
+        ScriptResult {
+            rc: true,
+            value: None,
+            change: None,
+            edits,
+            report: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Submitters;
+
+impl ScriptRunners for Submitters {
+    fn runner(&self) -> Arc<dyn ScriptRunner> {
+        Arc::new(Submitting)
+    }
+}
+
+/// Every tick of a script's interval may ask for the whole document to be sent, and each request
+/// waits for the person's answer to the one before it. What waits is bounded over all the ticks:
+/// two bodies of 33 MiB pass 64 MiB, the person is told once, and an end makes room for one more
+/// (ADR 10534).
+#[test]
+fn submissions_that_wait_share_one_bound_over_every_tick() {
+    let mut viewer = Viewer::new(800, 1000, 1.0);
+    viewer
+        .handle(Command::Scripts(Scripting::Run(Arc::new(Submitters))))
+        .for_each(drop);
+    // A comment of 33 MiB between the objects and the cross-reference table, and the table's place
+    // stated past it.
+    let padding = 33 << 20;
+    let file = String::from_utf8(three_pages()).expect("the fixture is ASCII");
+    let table = file.find("xref\n0 ").expect("the fixture has a table");
+    let (objects, rest) = file.split_at(table);
+    let bytes = format!("{objects}%{}\n{rest}", " ".repeat(padding))
+        .replace(
+            &format!("startxref\n{table}"),
+            &format!("startxref\n{}", table + padding + 2),
+        )
+        .into_bytes();
+    viewer
+        .handle(Command::Open {
+            id: DOCUMENT,
+            bytes: bytes.into(),
+            password: None,
+            fragment: None,
+        })
+        .for_each(drop);
+    viewer.handle(Command::Presented).for_each(drop);
+
+    let ticks = |viewer: &mut Viewer| {
+        let (mut composed, mut told) = (0_usize, 0_usize);
+        for _ in 0..10 {
+            for event in viewer.handle(Command::Tick { millis: 500 }) {
+                match event {
+                    Event::Submit { submission, .. } => {
+                        assert!(submission.body.len() > padding, "the document is the body");
+                        composed = composed.saturating_add(1);
+                    }
+                    Event::Reported { notes, .. } => {
+                        let full = notes
+                            .iter()
+                            .filter(|note| note.contains("so does every submission after it"));
+                        told = told.saturating_add(full.count());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (composed, told)
+    };
+    assert_eq!(ticks(&mut viewer), (2, 1), "two wait, and it is said once");
+    assert_eq!(ticks(&mut viewer), (0, 0), "no further one, and not again");
+    viewer
+        .handle(Command::Unanswered { document: DOCUMENT })
+        .for_each(drop);
+    assert_eq!(ticks(&mut viewer), (1, 1), "one ended, so one more waits");
+}

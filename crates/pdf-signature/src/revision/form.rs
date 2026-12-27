@@ -34,7 +34,7 @@ const MAX_FORM_DEPTH: usize = 32;
 /// qualified name", so every field below one with a long `/T` holds that length again, and a file
 /// could ask for [`MAX_FORM_FIELDS`] times its size. More than this is a cut too: a thousand bytes
 /// for each of the fields that are walked.
-const MAX_NAMES: usize = MAX_FORM_FIELDS << 10;
+pub(super) const MAX_NAMES: usize = MAX_FORM_FIELDS << 10;
 
 /// Table 226's inheritable entries, and Table 228's and Table 232's: what a field takes from the
 /// field above it where it states none of its own.
@@ -429,6 +429,25 @@ impl Form {
             );
         }
     }
+}
+
+/// §12.7.4.2's name of the field `field`, made of its own partial name and those above it; `None`
+/// where nothing names it, or the chain is past the bound.
+pub(super) fn name_above(document: &Document, field: &Dictionary) -> Option<String> {
+    let mut partial = Vec::new();
+    let mut here = field.clone();
+    for _ in 0..MAX_FIELD_ANCESTRY {
+        steps::step();
+        if let Object::String(bytes) = document.get_key(&here, "T") {
+            partial.push(pdf_syntax::text_string(&bytes));
+        }
+        let Object::Dictionary(parent) = document.get_key(&here, "Parent") else {
+            partial.reverse();
+            return (!partial.is_empty()).then(|| partial.join("."));
+        };
+        here = parent;
+    }
+    None
 }
 
 /// The annotations the pages of either state show, as far as a form may be theirs.

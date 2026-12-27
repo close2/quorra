@@ -356,6 +356,8 @@ pub(crate) struct Open {
     /// The files this document asked its host for and has not been given, each with the action that
     /// waits for it.
     pub(crate) awaited: crate::awaited::Awaited,
+    /// The submissions this document had composed that have not ended.
+    pub(crate) submitted: crate::submitted::Submitted,
     /// Annex O's `fdf`, which the fragment named and the open asks for last.
     pub(crate) fragment_import: Option<ImportData>,
     /// The documents this one was taken out of by §12.6.4.4's embedded go-to, root first.
@@ -1691,6 +1693,7 @@ impl Open {
             hovered: None,
             focus: None,
             awaited: crate::awaited::Awaited::default(),
+            submitted: crate::submitted::Submitted::default(),
             fragment_import: None,
             parents: Vec::new(),
             reached: Reached::ByAPerson,

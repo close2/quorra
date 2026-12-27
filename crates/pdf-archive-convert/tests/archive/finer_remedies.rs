@@ -139,6 +139,28 @@ fn a_media_box_under_the_range_is_restated_in_smaller_units() {
 }
 
 #[test]
+fn a_page_box_of_five_numbers_is_written_as_the_four_it_was_drawn_by() {
+    // ISO 32000-2 §7.9.5 writes a rectangle as four numbers. This viewer draws the page by the
+    // first four and logs the rest as a repair (ADR 10608), which the base standard's own rules do
+    // not allow a conforming file to need.
+    let source = a_page_with_a_media_box("[0 0 99 99 7]", "/TrimBox [10 10 90 90 7]");
+    let target = Target::Two(Level::B);
+    let (report, output) = convert(&source, target, Authorisations::default());
+    let output = written(&report, output);
+    let held = holds(&output, target);
+    assert_eq!(held.verdict(), Verdict::Conforms, "{}", held.render());
+    let (document, page) = first_page(&output);
+    assert_eq!(
+        numbers(&document, &page, "MediaBox"),
+        [0.0, 0.0, 99.0, 99.0]
+    );
+    assert_eq!(
+        numbers(&document, &page, "TrimBox"),
+        [10.0, 10.0, 90.0, 90.0]
+    );
+}
+
+#[test]
 fn a_media_box_with_no_width_is_written_as_the_box_this_viewer_draws() {
     // A side of no length is three units in no unit at all, so no `/UserUnit` answers it. ISO
     // 32000-2 §7.9.5 admits the rectangle and §7.7.3.3's Table 31 requires the entry with no

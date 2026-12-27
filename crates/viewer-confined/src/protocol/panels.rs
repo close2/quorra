@@ -64,7 +64,7 @@ use pdf_render::{Color, Image};
 use pdf_syntax::{Name, Object};
 use viewer_core::{
     AccessibilityNode, Character, DrawnOrder, DrawnText, FormField, FormWidget, Layer,
-    LineAlignment, PopupWindow, TableCell, TextLine,
+    LineAlignment, LinkTarget, PopupWindow, TableCell, TextLine,
 };
 
 use super::wire::{Counts, Element};
@@ -2030,6 +2030,7 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
             value_lines,
             annotation,
             annotation_place,
+            link_target,
             headers,
             continues_a_list,
             continued_from,
@@ -2106,6 +2107,8 @@ pub(super) fn encode_accessibility(writer: &mut Writer, nodes: &[AccessibilityNo
         // Where that annotation itself is on the screen, which only this side can say: it is the
         // page's `/Rect` and `/QuadPoints`, read here (ADR 8567).
         encode_rectangle(writer, annotation_place.as_ref());
+        // Where a link leads, which is in the action dictionary only this side reads (ADR 10606).
+        encode_link_target(writer, link_target.as_ref());
         writer.usize(headers.len());
         for header in headers {
             writer.usize(*header);
@@ -2290,6 +2293,7 @@ pub(super) fn decode_accessibility(
             value: decode_shown(reader)?,
             annotation: reader.option_object("a node's annotation")?,
             annotation_place: reader.option_rect("a node's annotation's place")?,
+            link_target: decode_link_target(reader)?,
             // §14.8.4.8.3's header cells, checked the same way the parent link is: a header is a
             // cell the search walked *out to*, so it is always a node already read, and one that
             // is not would be a confined side pointing a host at something it has not been given.
@@ -2581,6 +2585,42 @@ fn encode_artifact(writer: &mut Writer, artifact: Option<&Artifact>) {
     for edge in artifact.attached {
         writer.bool(edge);
     }
+}
+
+/// Where a link leads: which kind of place as one byte, `0` where the element is no link or leads
+/// nowhere, and then the address or the page.
+fn encode_link_target(writer: &mut Writer, target: Option<&LinkTarget>) {
+    match target {
+        None => {
+            writer.u8(0);
+        }
+        Some(LinkTarget::Uri(uri)) => {
+            writer.u8(1).str(uri);
+        }
+        Some(LinkTarget::Page(page)) => {
+            writer.u8(2).usize(*page);
+        }
+        Some(LinkTarget::File(file)) => {
+            writer.u8(3).str(file);
+        }
+    }
+}
+
+/// Reads what [`encode_link_target`] wrote. The strings are the document's and are carried as they
+/// stand; what shows them escapes them.
+fn decode_link_target(reader: &mut Reader<'_>) -> Result<Option<LinkTarget>, ProtocolError> {
+    Ok(match reader.u8("where a link leads")? {
+        0 => None,
+        1 => Some(LinkTarget::Uri(reader.string("a link's address")?)),
+        2 => Some(LinkTarget::Page(reader.usize("a link's page")?)),
+        3 => Some(LinkTarget::File(reader.string("a link's file")?)),
+        other => {
+            return Err(ProtocolError::Unrecognised {
+                what: "where a link leads",
+                value: u32::from(other),
+            });
+        }
+    })
 }
 
 /// Table 383's three entries: the role as one byte (`0` where none is stated), the state as one
