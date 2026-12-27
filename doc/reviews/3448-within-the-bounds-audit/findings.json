@@ -1,0 +1,112 @@
+[
+ {
+  "id": "3448-C01",
+  "kind": "what a page shows moves, and the archive says nothing was lost",
+  "severity": "high",
+  "principle": "ISO 32000-2 §8.7.2: \"if a pattern is used within a form XObject (see 8.10, \"Form XObjects\" ), the pattern matrix maps pattern space to the form's default user space (that is, the form coordinate space at the time the form is painted with the Do operator)\"; ADR 10629: \"nothing\" is lost",
+  "summary": "A `q … Q` past level 28 is moved into a form XObject. A pattern selected inside it (`/P0 scn`) had the page as its parent content stream and now has the form. The page places it in the page's default space, whatever `cm` came before; the form places it in the space in force at its `Do`. So every gradient and every tiling selected in the moved part is shifted, scaled or turned by all the `cm` operators of the 28 levels above. A tiling cell and a shading pattern also begin from the state at the beginning of their parent stream (§8.7.3.1 step b, Table 75), which is now the state at the `Do`. Every profile does this, `refuse-any-loss` too. The history says only that the part is painted where it stood, and no loss is named.",
+  "code": "crates/pdf-archive-convert/src/nesting.rs:4-15 (\"Why this draws the same\"), :208-262 (`moved`), :266-337 (`too_deep`, which looks at no `scn`), :340-362 (`form`); crates/pdf-archive-convert/src/lib.rs:889-907; the reader's own side: crates/pdf-model/src/content/xobject.rs:367-381, crates/pdf-model/src/content/pattern.rs:560-563",
+  "source": "Tried to refute: nothing in `too_deep` refuses a part that selects a pattern, and nothing compares the drawing of the second file with the source's, as `as_drawn` does for its own. The resources are copied, so the pattern is found; it is only placed elsewhere. This reader follows the clause (`self.base` becomes the form's transform), so the window shows the shift too. The new test nests under sixty `cm`, with plain grey fills only. A pattern selected above the moved part and inherited by it keeps the page as its parent and is not affected. A part under no `cm` keeps its place, though not always its initial state.",
+  "failing_test": "tests/archive/values_past_a_bound.rs: `nested(\"\", INSIDE)` with INSIDE `/Pattern cs /P0 scn 0 0 60 60 re f` and a page resource `/Pattern << /P0 … >>`, an axial shading from red to blue across 0 to 200 with no `/Matrix`. Under `refuse-any-loss` and `as-shown`: `drawn(&source) == drawn(&output)`. Today the gradient is moved by 2 units for each level above the form. The same with a tiling pattern. The smallest mend: a part that selects a pattern while a `cm` stands since the stream began is left as one that does not stand by itself; a better one writes the form's own copy of the pattern with a matrix that takes the `cm` back.",
+  "fix_group": "G1, the nested part in a form: crates/pdf-archive-convert/src/nesting.rs, crates/pdf-archive-convert/src/decision/files_and_structure.rs"
+ },
+ {
+  "id": "3448-C02",
+  "kind": "a value said to lose nothing is written in a form its entry does not admit",
+  "severity": "medium",
+  "principle": "ISO 32000-2 §7.3.3: \"A real number shall not be present when an integer is expected\"; §7.9.7 of a number tree: \"its keys shall be integers\"; ADR 10628: \"an integer as the real of its value, where a real may stand\"",
+  "summary": "Whether an integer past 32 bits may become a real is asked of the entry's name, and two places are answered without asking. (1) Every element of an array may, except under `/ByteRange`, `/Index` and `/Size`. A number tree's `/Nums` keys and `/Limits` are integers, and so are the `/K` identifiers of a structure element. (2) A number that is an indirect object has no entry name there and is always written as a real, also where `/F 9 0 R` or `/StructParents 9 0 R` names it. Both are called lossless, so `refuse-any-loss` and `no-data-loss` write a file that breaks the base standard and say that nothing was lost. With a direct key it is worse: `/StructParents 5000000000` is clamped to 2147483647 and the parent tree's key is written `5000000000.`, so the page no longer finds its structure, and two such pages find one key between them. The report names the clamp and not the broken link.",
+  "code": "crates/pdf-archive-convert/src/limits.rs:88-90 (`INTEGER_ARRAYS`), :1150-1166 (`entry_of`), :1095-1121 (`number`), :260-275 and :588-604 (an object is entered with the key `\"\"`)",
+  "source": "Tried to refute: this reader takes `5000000000.` for the integer (`as_integral`), so in this window an indirect flag or a tree key alone still works; the checker (`as_integer` in table/file_structure/parent_tree.rs:207, :309) and a reader that keeps to §7.3.3 do not. The clamped page key and the unclamped tree key differ for every reader. At Level B no row compares them, so the output is judged conforming. The new test clamps a page's `/StructParents` with no parent tree in the file, and so does not see it. Medium: the numbers are rare, but the profiles that promise no loss are the ones that take it.",
+  "failing_test": "tests/archive/values_past_a_bound.rs: a tagged page with `/StructParents 5000000000` and `/ParentTree << /Nums [5000000000 [7 0 R]] >>` under `as-shown`: the key the page states is found in the tree and is an integer, within 32 bits. Then `/F 9 0 R` with `9 0 obj 4294967300`: under `refuse-any-loss` the flags are the integer 4. A structure key can be given a free number at both ends, which loses nothing.",
+  "fix_group": "G2, names, strings and numbers: crates/pdf-archive-convert/src/limits.rs, crates/pdf-archive-convert/src/integer_reals.rs, crates/pdf-archive-convert/src/prepare.rs, crates/pdf-archive-convert/src/lib.rs"
+ },
+ {
+  "id": "3448-C03",
+  "kind": "a loss the file itself does not state",
+  "severity": "medium",
+  "principle": "ADR 10628: \"Each change is in `xmpMM:History`\"; the loss `number-clamped`: \"The report names each place with the number it held\"",
+  "summary": "A number of a content stream written as the nearest one the part admits is in neither. The history is made from the objects alone (`Limits::history`), and what the content streams had is only counted, and only for the report: \"1 numbers of content streams written as the nearest one this part admits\". No page, no stream and no old number is named. Where the content is all that was past a bound, the archive holds no word that a number on its page was changed, under `as-shown` and `at-least-a-scan`. The refusal `NO_PLACE_TO_RECORD` does not apply either, since there is no entry to refuse for.",
+  "code": "crates/pdf-archive-convert/src/limits.rs:316-325 (`history`), crates/pdf-archive-convert/src/integer_reals.rs:161-215 (`Counted`), :545-562 (`clamp`), crates/pdf-archive-convert/src/lib.rs:3701-3711 (the only use of `counted().said()`), crates/pdf-archive-convert/src/prepare.rs:3313-3330",
+  "source": "Tried to refute: `counted()` is used in the decision and in the report and nowhere else, and `prepare.rs` takes the history from `Limits::history` before it looks at the streams. `state-every-loss` prints the checker's own places on its page, so that profile states where. Integers given a period and strings split in a `TJ` lose nothing and need no entry.",
+  "failing_test": "tests/archive/values_past_a_bound.rs, in `a_content_streams_number_is_the_nearest_and_the_page_is_no_picture`: `packet(&output)` holds `number` and the old value, and the report names the page or the stream and the old value.",
+  "fix_group": "G2, names, strings and numbers: crates/pdf-archive-convert/src/limits.rs, crates/pdf-archive-convert/src/integer_reals.rs, crates/pdf-archive-convert/src/prepare.rs, crates/pdf-archive-convert/src/lib.rs"
+ },
+ {
+  "id": "3448-C04",
+  "kind": "a bound of this program that is said to be the profile's",
+  "severity": "medium",
+  "principle": "The owner, 2026-12-22: \"IMO there are very few cases, where there shouldn't be a possible mitigation\"; ADR 10628's table: `name-renamed` in six profiles",
+  "summary": "Past 262144 bytes of old names in all, the names are not recorded, and the loss asked for is `name-cut`. No shipped profile takes that, so a document with some 2060 names of 128 bytes, a generator that names resources by a path or by several identifiers joined, is refused whole by five of them, and the two others keep each page as a picture where that reaches the names. The refusal says that `name-cut` was not accepted. It does not say that `name-renamed` was accepted and could not be used, nor that the bound is this program's. The profile files and ADR 10628 do not mention it.",
+  "code": "crates/pdf-archive-convert/src/limits.rs:81-83 (`MOST_RECORDED`), :380-409 (`names`), :334-358 (`losses`)",
+  "source": "Tried to refute: `losses` is what the decision reads, and `losing` refuses for the loss the plan does not grant. The bound itself is sound, because an XMP packet has to end somewhere. The old names could stand in a stream of the file, as a long string does, and the history name that stream.",
+  "failing_test": "tests/archive/values_past_a_bound.rs: a page whose `/Properties` holds 2100 keys of 128 bytes, under `as-shown`: it converts and every old name is in the file. If the bound is kept as a refusal, its sentence says that it is this program's.",
+  "fix_group": "G2, names, strings and numbers: crates/pdf-archive-convert/src/limits.rs, crates/pdf-archive-convert/src/integer_reals.rs, crates/pdf-archive-convert/src/prepare.rs, crates/pdf-archive-convert/src/lib.rs"
+ },
+ {
+  "id": "3448-C05",
+  "kind": "no bound on what one file makes this program hold",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3: \"Explicit memory and time budgets guard against decompression bombs, xref cycles, and pathological content\"",
+  "summary": "Each form made for a nested part states the whole resource dictionary of its stream as a direct dictionary, and up to 4096 forms are made. In memory the copies share one map, but `second_file` writes each of them out. A page with a resource dictionary of 1 MB and 4096 parts at level 29 (`q` 28 times, then `q Q` 4096 times, some 16 KB) asks for some 4 GB in one buffer, which is then read again and held as objects. An honest page with 300 resources and a few thousand such parts grows by tens of megabytes.",
+  "code": "crates/pdf-archive-convert/src/nesting.rs:51 (`MOST_FORMS`), :208-262 (`own` and `form(own, content)`), crates/pdf-archive-convert/src/as_drawn.rs:738-748 (`second_file`)",
+  "source": "Tried to refute: `Dictionary` is an `Arc` and a clone costs nothing, so the cost is in the writing alone. `MOST_FORMS` bounds the count and nothing bounds the bytes. The time to read the parts is bounded: each level of forms reads what is inside it once more, and there are at most 29.",
+  "failing_test": "nesting.rs, a unit test: 200 parts at level 29 on a page whose `/Resources` is a direct dictionary of 2000 entries. The file written is less than twice the source. Mend: the dictionary the forms share is one indirect object, and only a form that holds deeper forms has its own.",
+  "fix_group": "G1, the nested part in a form: crates/pdf-archive-convert/src/nesting.rs, crates/pdf-archive-convert/src/decision/files_and_structure.rs"
+ },
+ {
+  "id": "3448-C06",
+  "kind": "work that is not bounded as its record says",
+  "severity": "medium",
+  "principle": "CLAUDE.md principle 3 (time budgets); ADR 10630, decision 5: \"The definitions are compared once\"",
+  "summary": "Each use of an ink is compared with up to 256 definitions, once to find the definitions and once more when its array is written. One comparison starts from nothing: it follows both graphs and decodes both tint transforms, and nothing is remembered for the next. A file of 100 000 arrays over 256 definitions that differ only in the last bytes of a stream asks for about 25 million comparisons, half of it in each pass, each with two streams decoded. At ten microseconds each that is four minutes, and with transforms of 64 KB it is hours. Such a file is a few megabytes. Nearly all of these arrays name one of 256 pairs of objects, so nearly all of the work is the same question again.",
+  "code": "crates/pdf-archive-convert/src/inks.rs:80-95 (`definitions`), :205-221 (`definition`, called for every array written), crates/pdf-archive/src/table/graphics.rs:2789-2806 (one `Comparison` a call), :2954-2968 (`data`)",
+  "source": "Tried to refute: the pair allowance is of one comparison, and none is of the whole. 256 bounds the definitions and not the uses. The unit test counts 400 uses of two definitions. The checker's row was not timed. No time was measured: this round runs nothing, and the figures are estimates.",
+  "failing_test": "inks_tests.rs: 100 000 uses that name 256 different pairs of references: the comparisons asked are at most 256 × 256, because a pair of references already answered is not asked again. The same for `written`.",
+  "fix_group": "G3, inks of two definitions: crates/pdf-archive-convert/src/inks.rs, crates/pdf-archive-convert/src/decision.rs"
+ },
+ {
+  "id": "3448-C07",
+  "kind": "\"wherever the file states it\" is not everywhere",
+  "severity": "low",
+  "principle": "ADR 10628: \"One map serves the whole file, objects and content streams and default appearances\"; ISO 32000-2 §7.8.3, §12.7.4.3",
+  "summary": "Two places keep the old name while what they name is written under the new one. (1) A content stream no page opens: the icon forms of a button's `/MK` (`/I`, `/RI`, `/IX`). The form's `/Resources` are renamed, its content is not read, and the icon no longer finds its image or font. (2) A default appearance that is an indirect string: `/DA 9 0 R` is followed for a direct string only, so its `Tf` names a font that `/DR` no longer has. A person who then fills the field, or a program that builds the button again, gets the wrong face or no icon. The report says that the name is written anew wherever the file states it.",
+  "code": "crates/pdf-archive-convert/src/limits.rs:689-694 (`/DA`), :978-996 (`content_names`), crates/pdf-archive-convert/src/hexadecimal.rs:122-163 (`streams`), crates/pdf-archive/src/survey/pages.rs:226-236 (the survey opens `/AP` and not `/MK`)",
+  "source": "Tried to refute: all states under `/AP` are opened, shown or not, so appearances are sound. An object that is itself a string is written by the map of cut strings alone. Nothing a page shows today changes, hence low.",
+  "failing_test": "tests/archive/values_past_a_bound.rs: a push button with `/MK << /I 8 0 R >>`, form 8 painting an image under a name of 130 bytes: in the output the name in the content is a key of the form's `/XObject`. A text field with `/DA 9 0 R` whose font name is 130 bytes: the name in the string is a key of `/DR /Font`.",
+  "fix_group": "G2, names, strings and numbers: crates/pdf-archive-convert/src/limits.rs, crates/pdf-archive-convert/src/integer_reals.rs, crates/pdf-archive-convert/src/prepare.rs, crates/pdf-archive-convert/src/lib.rs"
+ },
+ {
+  "id": "3448-C08",
+  "kind": "a refusal that gives a reason that is not the reason",
+  "severity": "low",
+  "principle": "ADR 10629, *Decision*: \"Each `q … Q` past the bound becomes `/XXDeepN Do`\"",
+  "summary": "Parts are also left where the page reads several content streams as one, where two pages read one stream, where a form states no resources, past 4096 forms and past some 800 levels. The refusal says in all these cases that the part \"does not stand by itself\", because of a marked sequence, a text object or the structure tree. A page with its content in several streams is common, and it is refused by five profiles for a fault it does not have. The ADR and the profile files do not name these cases as not built.",
+  "code": "crates/pdf-archive-convert/src/nesting.rs:97-128, :160-172, :217-229; crates/pdf-archive-convert/src/decision/files_and_structure.rs:492-502 (`LIMITS_IN_A_CONTENT_STREAM`)",
+  "source": "Tried to refute: the module comment names the several streams; no sentence a person reads does. The cases can be answered: a page's streams joined into one, or a copy for each page.",
+  "failing_test": "tests/archive/values_past_a_bound.rs: the nested page with its content cut in two streams between two operators: it converts under `as-shown` and draws the same; until then the refusal says that several streams are not joined yet.",
+  "fix_group": "G1, the nested part in a form: crates/pdf-archive-convert/src/nesting.rs, crates/pdf-archive-convert/src/decision/files_and_structure.rs"
+ },
+ {
+  "id": "3448-C09",
+  "kind": "two long strings kept under one key",
+  "severity": "low",
+  "principle": "ADR 10628: \"cut at a whole character, the whole kept in a stream under a key of its own beside it\"",
+  "summary": "The key that holds the whole of a cut string is `XXWhole` and the first 120 bytes of the entry's name. Two entries of one dictionary whose names share 120 bytes get one key, and the second whole string replaces the first. The report says that both are kept. Two names past 127 bytes that differ at the end are told apart by a last `~2`, which this cut takes off again.",
+  "code": "crates/pdf-archive-convert/src/limits.rs:696-707",
+  "source": "Tried to refute: `out.insert` replaces, and nothing looks whether the key is taken, by the source either. It takes two long keys and two long strings in one dictionary, hence low.",
+  "failing_test": "tests/archive/values_past_a_bound.rs: a page with two private keys, each 120 `K` and a different last letter, each with a string of 40 000 bytes: both whole strings are in the output.",
+  "fix_group": "G2, names, strings and numbers: crates/pdf-archive-convert/src/limits.rs, crates/pdf-archive-convert/src/integer_reals.rs, crates/pdf-archive-convert/src/prepare.rs, crates/pdf-archive-convert/src/lib.rs"
+ },
+ {
+  "id": "3448-C10",
+  "kind": "what a loss does not say",
+  "severity": "low",
+  "principle": "ISO 32000-2 §10.8.3 (separation simulation); the loss `ink-renamed`: \"No mark changes on a screen or on a printer without that ink\"",
+  "summary": "With the simulation of separations on, this window gives each ink name one plane and one appearance. Two definitions under one name share the plane, and the first decides both colours. In the archive they are two planes with two colours, and a mark of the second no longer knocks out or overprints on the plane of the first. So a screen can show a difference in that view. The ordinary view is as the loss says.",
+  "code": "crates/pdf-model/src/colourants.rs:120-150 (`Source`), :290-310 (`admit`), crates/pdf-model/src/content.rs:1443-1446, crates/pdf-archive-convert/src/decision.rs (`Loss::InkRenamed`)",
+  "source": "Tried to refute: the view is off unless a person asks for it, and the loss speaks of a press. It is the words that are too wide, not the choice of the mitigation.",
+  "failing_test": "No test of the drawing: the sentence of the loss, and the comment of the profiles, name the simulation of a press beside the press.",
+  "fix_group": "G3, inks of two definitions: crates/pdf-archive-convert/src/inks.rs, crates/pdf-archive-convert/src/decision.rs"
+ }
+]
