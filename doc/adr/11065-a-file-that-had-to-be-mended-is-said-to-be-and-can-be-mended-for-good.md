@@ -1,0 +1,41 @@
+# 11065 — A file that had to be mended is said to be, and can be mended for good
+
+Status: proposed. Session 3462. Clauses: ISO 32000-2 §7.5.4, §7.5.5, Annex C.4. Keys in square brackets are rows of `doc/products/tools-sources.md`.
+
+## Context
+
+**Elsewhere.** SumatraPDF has *Repair* and says how to look whether it worked, and that lost pages come out empty [su-repair]. qpdf mends while reading, warns,
+and ends with 3; `--check` looks without writing [qpdf-cli]. Sejda has it as a tool [sejda-desktop].
+
+**How it goes wrong, run here** with the first 60 kB of a file: qpdf warned five times and ended with 3; mutool warned and ended with 0; pdfcpu and
+cpdf gave up; Ghostscript ended with 0.
+
+**Ours was the worst kind of right**: the file was mended, split into three good-looking pages, and **not a word was said, status 0**, though a font on page 1
+had lost its end. `render` on the same file did say it, with 3. The reader keeps a list of every mending (`crates/pdf-syntax/src/document.rs:291`); no verb
+asks for it. One status, 2, stands for no such file, no PDF, and a password.
+
+## Decision
+
+1. **Every verb reads that list** and warns: *the file's table of contents was missing and was rebuilt; the file seems cut short after 60 kB; 1 font is
+   incomplete (page 1)*. Status 3. This is a fault to be put right whatever becomes of the rest.
+2. **Two more statuses**: 7 *there is no such file or it cannot be read*, 8 *a password is needed*. 2 stays *the file defeated us*. The table is one for
+   all our programs but `quorra-print`, which has its own and keeps it.
+3. **A verb**: `repair in.pdf -o out.pdf`: everything that can be reached, written anew, then opened again and compared. The report lists what was mended,
+   what was lost, and pages that are empty or incomplete. `--check` stops before writing.
+4. **Window**: a mended file shows one line: *This file is damaged. 11 of 12 pages are complete. What is missing · Save a mended copy*. Pages with a
+   loss have a mark in the Pages panel.
+5. A file whose page tree itself had to be guessed is written by `repair` and still refused by the others, as the refusal they have explains.
+
+**Systems.** None.
+
+**Beneath.** `pdf_syntax::Document::repairs`, `crates/pdf-transform`. Annex C.4 advises the rebuilding; what goes beyond it is ours, and named so.
+
+**Scope.** The mended copy holds what the producer wrote as far as it was there. Nothing is made up.
+
+**Size.** 1 round for points 1 and 2, 2 for the verb, 1 for the windows.
+
+**Left to the owner.** Whether writing a guessed page tree is wanted under that name. Proposed: yes, since the person asked for a repair and is told.
+
+## Not chosen
+
+- *Mending without a word*, as readers do: on a screen it is kind, in a new file it is a loss nobody hears of.
