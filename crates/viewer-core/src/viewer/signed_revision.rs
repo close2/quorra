@@ -30,17 +30,27 @@ fn signatures(open: &Open) -> Vec<pdf_signature::signature::Signature> {
     crate::notes::every_signature(&permissions, &open.earlier, &open.opened)
 }
 
-/// One sentence naming signature `index` (counted from zero): its place, and `/Name` and `/M`
-/// where Table 255 states them.
+/// One sentence naming signature `index` (counted from zero): its place, and who signed and when
+/// — as the signature states it, and as Table 255's `/Name` and `/M` do only where it does not
+/// (ADR 11111). A time stamp is named as one.
 fn sentence(index: usize, signature: &pdf_signature::signature::Signature) -> String {
     let mut said = format!("signature {}", index.saturating_add(1));
-    if let Some(name) = signature.name.as_deref().filter(|name| !name.is_empty()) {
-        said.push_str(" by ");
-        said.push_str(name);
+    if signature.is_a_time_stamp() {
+        said.push_str(" (a time stamp)");
+        return said;
     }
-    if let Some(at) = signature.signed_at.as_deref().filter(|at| !at.is_empty()) {
+    if let Some(name) = signature.signer_name() {
+        said.push_str(" by ");
+        said.push_str(name.text());
+    }
+    let at = signature
+        .signing_time()
+        .map(pdf_signature::policy_rules::duration::utc)
+        .or_else(|| signature.signed_at.clone())
+        .filter(|at| !at.is_empty());
+    if let Some(at) = at {
         said.push_str(" at ");
-        said.push_str(at);
+        said.push_str(&at);
     }
     said
 }

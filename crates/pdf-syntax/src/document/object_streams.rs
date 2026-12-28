@@ -706,6 +706,7 @@ impl Document {
         }
         // Nothing is shown of data that was not decrypted.
         let is_closed = stream.decryption_failed
+            || self.states_a_key_twice(offset)
             || dict.iter().any(|(key, value)| {
                 !matches!(key.as_bytes(), b"Extends" | b"Length") && super::extents::refers(value)
             });
@@ -732,6 +733,23 @@ impl Document {
             }
             _ => Packed::Unread,
         }
+    }
+
+    /// Whether a dictionary of the object at `offset` states a key twice. ISO 32000-2 §7.3.7 has none
+    /// do so and no rule for one that does, so a program may take either of the two values.
+    fn states_a_key_twice(&self, offset: usize) -> bool {
+        self.bytes
+            .parse_from(offset, crate::file::FIRST_WINDOW, |input, _, _| {
+                let mut parser = Parser::at(input, 0, self.limits);
+                // not a repair: the caller has parsed the object, and asks what that had to repair.
+                let _ = parser.parse_indirect_object();
+                let repairs = parser.repairs();
+                let is_twice = repairs.len() >= repair::SITES_KEPT_PER_CLASS
+                    || repairs
+                        .iter()
+                        .any(|repair| repair.class.name == repair::DUPLICATE_KEY.name);
+                (is_twice, parser.examined())
+            })
     }
 
     /// Object stream `number` decoded and not kept, for a reader of its bytes alone; `None` where it

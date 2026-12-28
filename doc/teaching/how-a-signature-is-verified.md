@@ -53,10 +53,10 @@ prints on its terminal, once the first page is on the screen, is read off a `dev
 under Xvfb — one sentence a line:
 
 ```text
-note: this document is signed by an unnamed signer, reason: Scopo della firma: Genehmigt, at 2011-01-17T23:52:39+01:00
-note: and that signature verifies under the 2048-bit RSA (PKCS #1 v1.5) key in a certificate the file itself carries, directly over the bytes its /ByteRange names — so those bytes are the ones that were signed and nothing has changed since
+note: this document is signed by Paul Frey (Qualified Signature) (the name in the signer's certificate, which the file carries), reason: Scopo della firma: Genehmigt, at 2011-01-17T23:52:39+01:00 as the file states it in /M
+note: and that signature verifies under the 2048-bit RSA (PKCS #1 v1.5) key in a certificate the file itself carries, directly over the bytes its /ByteRange names — so those bytes are the ones that were signed and none of them has changed since
 note: that signature carries a timestamp of its own (§12.8.3.3.1's unsigned signature timestamp attribute, RFC 3161 Appendix A), stating genTime 20110117225318.526Z. The imprint inside it is the digest of this signature's own bytes. Whether the authority that issued it is one to believe is the same unanswered question as above
-note: of the three questions a signature asks, this program answers two: whether the document changed since it was signed (§12.8.1's digest, recomputed above) and whether the signature verifies under the public key in the certificate the file itself carries (§12.8.3.3.1). It does not answer the third — it has no certificate store and makes no network request, so it does not know whether that certificate belongs to anyone you have reason to believe. It says whether a certificate was revoked only from the material the file itself carries, and only once somebody names a certification authority to end the chain at, which nobody has done for this reading. A signature that verifies here was made by whoever holds the key in a certificate that arrived with the document, which is not the same as a valid signature. Nothing here says valid
+note: of the three questions a signature asks, this program answers two: whether the bytes it covers changed since it was signed (§12.8.1's digest, recomputed above) and whether the signature verifies under the public key in the certificate the file itself carries (§12.8.3.3.1). It does not answer the third — it has no certificate store and makes no network request, so it does not know whether that certificate belongs to anyone you have reason to believe. It says whether a certificate was revoked only from the material the file itself carries, and only once somebody names a certification authority to end the chain at, which nobody has done for this reading. A signature that verifies here was made by whoever holds the key in a certificate that arrived with the document, which is not the same as a valid signature. Nothing here says valid
 ```
 
 Four lines. The first and the last are stage 5's wording; the second is stage 2's answer, which here
@@ -67,8 +67,8 @@ and no line is about a policy (the signature states none).
 
 ## The whole walk
 
-Five stages. The first two answer the two questions a file can answer about itself: *has the
-document changed since it was signed* (stage 1, the byte range and its digest) and *does the
+Five stages. The first two answer the two questions a file can answer about itself: *have the
+bytes it covers changed since it was signed* (stage 1, the byte range and its digest) and *does the
 signature verify under the key in the certificate the file carries* (stage 2, the CMS container).
 The third answers the question a file cannot answer about itself — *is that key anybody's* — and
 only when a host has said whom to believe (stage 3, the certification path and the document's own
@@ -338,7 +338,9 @@ says choosing them is a matter of policy (ADR 1039). **That sentence is this sta
    `Command::Trust`. Beside the anchors a host may hand over ETSI TS 119 612 trusted lists
    (`TrustPolicy::lists`, the window's `--trusted-lists`, ADR 2834), the second source of anchors.
    With neither, `verdicts` in `notes.rs` returns before the path is asked at all —
-   `Signature::trust` would answer `Trust::NoAnchorSupplied`. That is the example's case, and why its output has no
+   `Signature::trust` would answer `Trust::NoAnchorSupplied` — and it returns there for a document
+   time stamp whatever was handed over, since that is no signature of the document and its authority
+   is asked about in step 4 (ADR 11113). The empty case is the example's, and is why its output has no
    verdict line. With either, `notes.rs`'s `listed_or_local` first asks
    `crates/pdf-signature/src/trusted_list.rs::listed_anchors` for each listed service's identities
    and builds a path to them — a path that ends there is an `Anchored::listed`, reported as listed —
@@ -677,7 +679,9 @@ or when a broken constraint stops withholding the verdict of stage 5.
    number is ranked by what it was named for (ADR 9830), a `/P` or `/Pg` that only names a page
    excepted. An object the update adds that nothing in the document leads to is no change (ADR 9957),
    and two states whose reading has no one answer are not compared (ADR 9959), nor are two whose
-   objects lie over one another and would be read many times the file (ADR 10160). A later update that
+   objects lie over one another and would be read many times the file (ADR 10160), nor are two where
+   an object the signed revision states has another place in the update that a reader may follow
+   (`crates/pdf-signature/src/revision/unread.rs`, ADR 11112). A later update that
    dropped `/Perms` or loosened `/P` therefore weakens nothing, and what it changed is said beside the ranking (ADRs
    4058, 4063) — then question 2, then what the document's material said about revocation, then the host's
    `Acceptance` where that material decided nothing, then the document timestamps. A revocation that
@@ -699,11 +703,15 @@ or when a broken constraint stops withholding the verdict of stage 5.
    rebuilt the file's table by scanning, `later` is `None` and `modifications` says why (ADR 8673).
 3. **Every answer becomes a sentence, and no sentence says more than its answer.**
    `crates/viewer-core/src/notes.rs::about_one` words one signature as a sequence of calls, one
-   family of sentences each (ADR 8766): who signed, why and when (`signer_note`); what the range
+   family of sentences each (ADR 8766): who signed, why and when (`signer_note`: the name in the signer's certificate and the time in the
+   signature, and `/Name` and `/M` only where the signature states none, ADR 11111; a time stamp is
+   introduced as one and asked for no verdict, ADR 11113); what the range
    leaves out (`coverage_note`, `range_notes`); the direct-object rule for a signature dictionary
    (`indirect_values_note`); then `verdicts`, which words `Integrity` (`changed`) and
    `Authenticity` (`verifies`), and — only where a host named an anchor or a trusted list — the
-   verdict with the instant it was asked at and on whose word; then what the reference dictionary
+   verdict with the instant it was asked at and on whose word, and, where the word is said, what became of the
+   document after the bytes the signature covers (`Compared::since`, ADR 11110): the digest speaks for those
+   bytes alone; then what the reference dictionary
    asks of a validator (`reference_dictionary_notes`); and, where the value reads as CMS, the
    revocation attribute and the signature's own timestamp (`carried_attribute_notes`), §12.8.3.4's
    PAdES departures (`pades_departure_note`) and profile (`pades_profile_note`), stage 4's policy
@@ -790,7 +798,7 @@ flowchart TD
 `crates/pdf-signature/src/verdict/binding.rs`, `crates/pdf-signature/src/revision.rs`
 (`Comparison::signed_revision`), `crates/pdf-signature/src/signature.rs` (`certification`,
 `field_lock_of`, `usage_rights_of`, `as_stated_in`), `crates/pdf-signature/src/revision/reach.rs`, ADR 1044, ADR 1076, ADR 2560, ADR 2834, ADR 3937, ADR 4011,
-ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160 and ADR 10232, `crates/pdf-signature/src/signature/security_store.rs`
+ADR 4058, ADR 4063, ADR 5669, ADR 6054, ADR 8366, ADR 8673, ADR 9336, ADR 9701, ADR 9704, ADR 9830, ADR 9939, ADR 9942, ADR 10160, ADR 10232, ADR 11110, ADR 11111, ADR 11112 and ADR 11113, `crates/pdf-signature/src/signature/signer.rs`, `crates/pdf-signature/src/signature/security_store.rs`
 (`vri_key`, `Vri::names`). Redraw it when a second function can make a `Valid`, when the
 level or the rights stop being read from the signed revision, when the order of
 `Verdict::reached`'s checks or the `Binding` it reads changes, or when the report moves in front of the first page.
