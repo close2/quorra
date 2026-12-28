@@ -23,16 +23,22 @@
 //! piece carries the fields of pages it does not hold, and such an output holds them all; a
 //! field with no widget at all — a hidden value a calculation reads — belongs to no page, so a
 //! rotation or a reordering keeps it where a split of some pages does not.
+//!
+//! **And the form's default resources cross as far as something in the output asks for them**
+//! (ADR 11059). Table 224's `/DR` is one dictionary for the whole document, so an output of one
+//! page that carried it whole would carry every font of the form for a page that shows none of it.
+//! [`Asked`] is what the output's widgets and its notes of text name.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use pdf_syntax::object::{Object, ObjectId};
+use pdf_syntax::object::{Dictionary, Name, Object, ObjectId};
 use pdf_syntax::{Document, Site};
 
 use pdf_syntax::serialize::MAX_FIELD_DEPTH;
 
 use crate::merge::printable;
+use crate::page_resources::names_stated;
 
 /// What crosses of one source's interactive form.
 #[derive(Debug, Default)]
@@ -47,6 +53,9 @@ pub(crate) struct FormSubset {
     names: Vec<String>,
     /// How many references outside the field tree named a field or widget that did not cross.
     nulls: u64,
+    /// What the output asks of Table 224's `/DR`; `None` where every page crosses, and the whole
+    /// of it with them.
+    asked: Option<Asked>,
 }
 
 impl FormSubset {
@@ -68,13 +77,15 @@ impl FormSubset {
         let Some(form) = form.as_dict() else {
             return subset;
         };
+        let shown = shown_annotations(document, carried);
+        subset.asked = Some(Asked::of(document, form, carried));
         let roots = document.get_key(form, "Fields");
         let Some(roots) = roots.as_array() else {
             return subset;
         };
         let mut walk = Walk {
             document,
-            shown: shown_annotations(document, carried),
+            shown,
             verdict: BTreeMap::new(),
             links: Vec::new(),
             subset: &mut subset,
@@ -127,6 +138,52 @@ impl FormSubset {
             .collect()
     }
 
+    /// Whether an output with these pages has a use for a form dictionary that names no field:
+    /// it shows a widget all the same, or a note of text whose appearance is made from `/DR`
+    /// (§12.5.6.6 gives the note a default appearance string, and §12.7.4.3 resolves its font).
+    pub(crate) fn asks_for_the_form(&self) -> bool {
+        self.asked
+            .as_ref()
+            .is_none_or(|asked| asked.widgets || asked.notes)
+    }
+
+    /// Whether a widget is among what the output shows.
+    pub(crate) fn shows_a_widget(&self) -> bool {
+        self.asked.as_ref().is_none_or(|asked| asked.widgets)
+    }
+
+    /// Table 224's `/DR` as far as the output asks for it, or `None` where it crosses as stated.
+    pub(crate) fn default_resources(
+        &self,
+        document: &Document,
+        stated: &Dictionary,
+    ) -> Option<Dictionary> {
+        let names = self.asked.as_ref()?.names.as_ref()?;
+        let mut out = Dictionary::new();
+        for (category, entries) in stated.iter() {
+            let resolved = document.resolve(entries);
+            // Only §7.8.3's categories are keyed by the names an operator states. Anything else —
+            // the `/Encoding` some producers write here — is kept as it is.
+            let Some(entries_of) = resolved
+                .as_dict()
+                .filter(|_| NAMED_BY_OPERATORS.contains(&category.as_bytes()))
+            else {
+                out.insert(category.clone(), entries.clone());
+                continue;
+            };
+            let mut kept = Dictionary::new();
+            for (name, value) in entries_of.iter() {
+                if names.contains(name.as_bytes()) {
+                    kept.insert(name.clone(), value.clone());
+                }
+            }
+            if !kept.is_empty() {
+                out.insert(category.clone(), Object::Dictionary(kept));
+            }
+        }
+        Some(out)
+    }
+
     /// The report's line naming every field that did not cross, where any did not.
     pub(crate) fn warning(&self, output: &str) -> Option<String> {
         if self.names.is_empty() {
@@ -152,6 +209,174 @@ impl FormSubset {
             );
         }
         Some(line)
+    }
+}
+
+/// §7.8.3's Table 34 categories, each a dictionary keyed by the names a content stream's
+/// operators state.
+const NAMED_BY_OPERATORS: [&[u8]; 7] = [
+    b"ExtGState",
+    b"ColorSpace",
+    b"Pattern",
+    b"Shading",
+    b"XObject",
+    b"Font",
+    b"Properties",
+];
+
+/// What the annotations of an output's pages ask of Table 224's `/DR`.
+#[derive(Debug, Default)]
+struct Asked {
+    /// Whether any of them is a widget, in the field tree or outside it.
+    widgets: bool,
+    /// Whether any is a note of text with no appearance stream.
+    notes: bool,
+    /// Every name their default appearance strings and appearance streams state; `None` where
+    /// something among them can name a default resource by a way this module does not follow, and
+    /// then the whole of `/DR` crosses.
+    names: Option<BTreeSet<Vec<u8>>>,
+}
+
+impl Asked {
+    /// What the annotations of the pages `carried` ask of `form`'s `/DR`.
+    fn of(document: &Document, form: &Dictionary, carried: &BTreeSet<ObjectId>) -> Self {
+        let mut asked = Self {
+            names: Some(BTreeSet::new()),
+            ..Self::default()
+        };
+        for page in carried {
+            let annotations = document.get_key_of(*page, "Annots").unwrap_or(Object::Null);
+            let annotations = document.resolve(&annotations);
+            for annotation in annotations.as_array().unwrap_or_default() {
+                let annotation = document.resolve(annotation);
+                if let Some(annotation) = annotation.as_dict() {
+                    asked.annotation(document, annotation);
+                }
+            }
+        }
+        // Table 224's `/DA` is the default for a field that states none of its own.
+        if asked.widgets || asked.notes {
+            asked.default_appearance(document, form);
+        }
+        asked
+    }
+
+    /// Adds what one annotation asks for.
+    fn annotation(&mut self, document: &Document, annotation: &Dictionary) {
+        let subtype = document.get_key(annotation, "Subtype");
+        match subtype.as_name().map(Name::as_bytes) {
+            Some(b"Widget") => {
+                self.widgets = true;
+                self.stream_names(document, annotation);
+                // §12.7.4.1's inheritable entries: the widget's own, and each ancestor's.
+                let mut field = annotation.clone();
+                for _ in 0..MAX_FIELD_DEPTH {
+                    self.default_appearance(document, &field);
+                    let parent = document.get_key(&field, "Parent");
+                    let Some(parent) = parent.as_dict() else {
+                        return;
+                    };
+                    field = parent.clone();
+                }
+                self.names = None;
+            }
+            // A note with an appearance stream is drawn from that stream's own resources.
+            Some(b"FreeText") if document.get_key(annotation, "AP").as_dict().is_none() => {
+                self.notes = true;
+                self.default_appearance(document, annotation);
+            }
+            _ => {}
+        }
+    }
+
+    /// Adds the names in one dictionary's `/DA`.
+    ///
+    /// Rich text names a face by its family (§12.7.4.4), and a script may set a field in any font
+    /// of the form, so a dictionary that states either asks for the whole of `/DR`.
+    fn default_appearance(&mut self, document: &Document, dict: &Dictionary) {
+        let rich = ["RV", "RC", "DS"].iter().any(|key| dict.get(key).is_some());
+        let scripted = ["A", "AA"]
+            .iter()
+            .any(|key| sets_a_font(document, &document.get_key(dict, key), 0));
+        if rich || scripted {
+            self.names = None;
+        }
+        if let Some(appearance) = document.get_key(dict, "DA").as_string() {
+            self.names_in(appearance);
+        }
+    }
+
+    /// Adds the names in a widget's normal, rollover and down appearances: §12.7.4.3 has a
+    /// processor add `/DR`'s resources to a stream it lays a value out in again, so one of its
+    /// names may be found only there.
+    fn stream_names(&mut self, document: &Document, widget: &Dictionary) {
+        let appearances = document.get_key(widget, "AP");
+        let Some(appearances) = appearances.as_dict() else {
+            return;
+        };
+        for (_, appearance) in appearances.iter() {
+            match document.resolve(appearance) {
+                Object::Stream(stream) => self.stream(document, &stream),
+                Object::Dictionary(states) => {
+                    for (_, state) in states.iter() {
+                        if let Object::Stream(stream) = document.resolve(state) {
+                            self.stream(document, &stream);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds the names in one appearance stream.
+    fn stream(&mut self, document: &Document, stream: &pdf_syntax::Stream) {
+        match document.decoded_stream_data(stream) {
+            Some(content) => self.names_in(&content),
+            None => self.names = None,
+        }
+    }
+
+    /// Adds every name `content` states, whatever operator it is an operand of
+    /// ([`names_stated`]).
+    fn names_in(&mut self, content: &[u8]) {
+        let Some(names) = self.names.as_mut() else {
+            return;
+        };
+        match names_stated(content) {
+            Some(stated) => names.extend(stated),
+            None => self.names = None,
+        }
+    }
+}
+
+/// Whether a script under an `/A` or `/AA` entry writes the property that chooses a field's font
+/// by the name it has in the form. Past the depth, the answer is that it may.
+fn sets_a_font(document: &Document, action: &Object, depth: usize) -> bool {
+    /// An `/AA`'s action, its `/JS`, and a few steps of a `/Next` chain.
+    const DEPTH: usize = 8;
+    let written = |script: &[u8]| {
+        // A text string may be UTF-16 (§7.9.2.2), whose ASCII is the same with zeros between.
+        let plain: Vec<u8> = script.iter().copied().filter(|byte| *byte != 0).collect();
+        plain.windows(8).any(|window| window == b"textFont")
+    };
+    if depth > DEPTH {
+        return true;
+    }
+    match action {
+        Object::String(script) => written(script),
+        Object::Stream(script) => document
+            .decoded_stream_data(script)
+            .is_none_or(|script| written(&script)),
+        Object::Array(actions) => actions.iter().any(|action| {
+            sets_a_font(document, &document.resolve(action), depth.saturating_add(1))
+        }),
+        // An action's other entries name fields and annotations rather than scripts.
+        Object::Dictionary(dict) => dict.iter().any(|(key, value)| {
+            !matches!(key.as_bytes(), b"T" | b"Fields" | b"D" | b"AN" | b"TA")
+                && sets_a_font(document, &document.resolve(value), depth.saturating_add(1))
+        }),
+        _ => false,
     }
 }
 

@@ -32,10 +32,12 @@
 //!   able to tell the two apart (§6.3.2.2: a rendering processor renders the page contents as
 //!   defined; ADR 8569).
 //!
-//! Exit statuses: 0 written; 1 the file could not be read or written, or no device came up; 2 the
-//! arguments do not form a request; 3 written, with what could not be drawn on standard error; 4
-//! the page was declined (no such page, a target past the budget, a refusal by the device), the
-//! reason on standard error.
+//! Exit statuses are `quorra-transform`'s, one table for both (`pdf_transform::Exit`, ADR 11065): 0
+//! written; 1 the arguments do not form a request; 2 the document does not open, or the PNG could
+//! not be written; 3 written, with what could not be drawn on standard error; 4 the page was
+//! declined (no such page, a target past the budget, a refusal by the device); 6 no device came up;
+//! 7 the file is not there or cannot be read; 8 the document needs a password, which this command
+//! does not take. The reason is on standard error.
 //!
 //! **The shared adapter's lock is this program's to hold** for the device's whole life (ADRs 2664,
 //! 2675, 3093): the device-section hook is installed before the device exists. Where the machine
@@ -94,8 +96,12 @@ struct Request {
 enum Failure {
     /// The arguments do not form a request.
     Usage(String),
-    /// The document could not be read or opened.
+    /// The file could not be read.
+    Unreadable(String),
+    /// The document could not be opened.
     Open(String),
+    /// §7.6.4.1: the empty password does not open the document.
+    Password(String),
     /// No graphics device came up.
     Device(String),
     /// The page was declined, by name.
@@ -108,7 +114,9 @@ impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usage(what) => write!(formatter, "{what}\nusage: {USAGE}"),
-            Self::Open(what) => write!(formatter, "cannot open the document: {what}"),
+            Self::Unreadable(what) | Self::Open(what) | Self::Password(what) => {
+                write!(formatter, "cannot open the document: {what}")
+            }
             Self::Device(what) => write!(formatter, "no graphics device: {what}"),
             Self::Declined(what) => write!(formatter, "the page is declined: {what}"),
             Self::Write(what) => write!(formatter, "cannot write the page: {what}"),
@@ -120,9 +128,12 @@ impl Failure {
     /// The exit status the module comment gives each failure.
     fn status(&self) -> u8 {
         match self {
-            Self::Usage(_) => 2,
+            Self::Usage(_) => 1,
+            Self::Open(_) | Self::Write(_) => 2,
             Self::Declined(_) => 4,
-            Self::Open(_) | Self::Device(_) | Self::Write(_) => 1,
+            Self::Device(_) => 6,
+            Self::Unreadable(_) => 7,
+            Self::Password(_) => 8,
         }
     }
 }
@@ -209,9 +220,14 @@ fn parse(arguments: &[String]) -> Result<Request, Failure> {
 /// interpretation could not draw.
 fn draw(request: &Request) -> Result<Vec<String>, Failure> {
     let bytes = std::fs::read(&request.pdf)
-        .map_err(|error| Failure::Open(format!("{}: {error}", request.pdf.display())))?;
-    let document = Document::open(bytes)
-        .map_err(|error| Failure::Open(format!("{}: {error}", request.pdf.display())))?;
+        .map_err(|error| Failure::Unreadable(format!("{}: {error}", request.pdf.display())))?;
+    let document = Document::open(bytes).map_err(|error| {
+        let said = format!("{}: {error}", request.pdf.display());
+        match error {
+            pdf_syntax::SyntaxError::PasswordRequired => Failure::Password(said),
+            _ => Failure::Open(said),
+        }
+    })?;
     let pages = Pages::new(&document);
     // `parse` admits no page below 1, so the subtraction never saturates.
     let page = pages.get(request.page.saturating_sub(1)).ok_or_else(|| {
@@ -311,7 +327,7 @@ mod tests {
         ] {
             let failure = parse(&words(line)).expect_err(line);
             assert!(matches!(failure, Failure::Usage(_)), "{line}: {failure:?}");
-            assert_eq!(failure.status(), 2, "{line}");
+            assert_eq!(failure.status(), 1, "{line}");
         }
     }
 }

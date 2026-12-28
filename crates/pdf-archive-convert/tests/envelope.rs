@@ -393,7 +393,7 @@ fn the_file_inside_is_dated_by_the_file_system_it_came_from() {
 #[test]
 fn nothing_is_written_where_no_envelope_was_asked_for() {
     for (bytes, exit) in [
-        (under_a_password(), Exit::Error),
+        (under_a_password(), Exit::PasswordNeeded),
         (NO_PDF.to_vec(), Exit::Error),
         (a_document(0), Exit::Refused),
     ] {
@@ -487,7 +487,7 @@ fn at_another_target_the_envelope_is_refused_by_name() {
             said.contains("password") && said.contains("only PDF/A-4f"),
             "{target}: {said}"
         );
-        assert_eq!(refusal.exit(), Exit::Error);
+        assert_eq!(refusal.exit(), Exit::PasswordNeeded);
         assert_eq!(
             refusal.unopened().map(|(_, why)| why.name()),
             Some("password-required")

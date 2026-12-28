@@ -615,3 +615,126 @@ fn a_piece_of_a_hybrid_form_carries_no_packet_holding_the_fields_it_left() {
         "every field kept keeps the packet"
     );
 }
+
+/// Three pages under a form whose `/DR` holds three fonts, each with a program of
+/// [`PROGRAM`] bytes. Page 1 shows nothing; page 2 has the form's one field, a widget with
+/// `widget` among its entries; page 3 has a free text note with `note` among its.
+fn form_with_fonts(widget: &str, note: &str) -> Vec<u8> {
+    let program = "x".repeat(PROGRAM);
+    let page = |annotations: &str| {
+        format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Resources << >>{annotations} >>"
+        )
+    };
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [6 0 R] /DR << /Font << /Fa 8 0 R \
+         /Fb 9 0 R /Fc 10 0 R >> /Encoding << /E 14 0 R >> >> >> >>"
+            .to_owned(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R 5 0 R] /Count 3 >>".to_owned(),
+        page(""),
+        page(" /Annots [6 0 R]"),
+        page(" /Annots [7 0 R]"),
+        format!(
+            "<< /Type /Annot /Subtype /Widget /FT /Tx /T (Name) /V (x) /Rect [10 10 190 40] \
+             /F 4 {widget} >>"
+        ),
+        format!("<< /Type /Annot /Subtype /FreeText /Contents (x) /Rect [10 10 190 40] {note} >>"),
+    ];
+    for (at, name) in ["AAAA", "BBBB", "CCCC"].into_iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Font /Subtype /TrueType /BaseFont /{name} /Program {} 0 R >>",
+            at + 11
+        ));
+    }
+    for _ in 0..3 {
+        objects.push(format!(
+            "<< /Length {PROGRAM} >>\nstream\n{program}\nendstream"
+        ));
+    }
+    objects.push("<< /Type /Encoding /Differences [32 /space] >>".to_owned());
+    let body = objects
+        .iter()
+        .enumerate()
+        .fold(String::new(), |mut body, (at, object)| {
+            let _ = write!(body, "{} 0 obj\n{object}\nendobj\n", at + 1);
+            body
+        });
+    with_cross_reference(&body)
+}
+
+/// The length of each font program of [`form_with_fonts`].
+const PROGRAM: usize = 20_000;
+
+/// The names under the written form's `/DR /Font`, or `None` where it states no form.
+fn default_fonts(document: &Document) -> Option<Vec<String>> {
+    let catalog = document.catalog().expect("a catalog");
+    let form = document.get_key(&catalog, "AcroForm");
+    let resources = document.get_key(form.as_dict()?, "DR");
+    let fonts = document.get_key(resources.as_dict().expect("a /DR"), "Font");
+    Some(fonts.as_dict().map_or_else(Vec::new, |fonts| {
+        fonts
+            .iter()
+            .map(|(name, _)| String::from_utf8_lossy(name.as_bytes()).into_owned())
+            .collect()
+    }))
+}
+
+/// ADR 11059, counted: a piece holds as many font programs as its page's annotations ask for,
+/// and a page that shows no field and no such note states no form at all (§12.7.3's Table 224
+/// makes the rest of the dictionary defaults for the fields).
+#[test]
+fn a_piece_carries_the_default_fonts_its_annotations_name_and_no_other() {
+    let bytes = form_with_fonts("/DA (/Fb 10 Tf 0 g)", "/DA (/Fc 10 Tf 0 g)");
+    for (page, fonts, programs) in [
+        ("1", None, 0),
+        ("2", Some(vec!["Fb".to_owned()]), 1),
+        ("3", Some(vec!["Fc".to_owned()]), 1),
+        ("2-3", Some(vec!["Fb".to_owned(), "Fc".to_owned()]), 2),
+        // Every page crosses, and the producer's dictionary with them.
+        ("1-3", Some(vec!["Fa".into(), "Fb".into(), "Fc".into()]), 3),
+    ] {
+        let (_, piece) = split(&bytes, page);
+        assert_eq!(piece.len() / PROGRAM, programs, "page {page}");
+        assert_eq!(default_fonts(&open(piece)), fonts, "page {page}");
+    }
+}
+
+/// `pages` and `merge` write through the same subset: the pages kept decide the fonts.
+#[test]
+fn a_merge_of_some_pages_carries_the_default_fonts_they_name() {
+    let bytes = form_with_fonts("/DA (/Fb 10 Tf 0 g)", "/DA (/Fc 10 Tf 0 g)");
+    let (_, merged) = merge(&[(&bytes, "2")]).expect("one input merges");
+    assert_eq!(merged.len() / PROGRAM, 1);
+    assert_eq!(default_fonts(&open(merged)), Some(vec!["Fb".to_owned()]));
+}
+
+/// Where the names are not to be had from a default appearance string, they are had from the
+/// other places §12.7.4.3 and §12.7.4.4 look, and where those cannot be followed all of `/DR`
+/// crosses.
+#[test]
+fn a_font_asked_for_by_another_way_crosses() {
+    let whole = || Some(vec!["Fa".to_owned(), "Fb".to_owned(), "Fc".to_owned()]);
+    for (page, widget, note, fonts) in [
+        // §12.7.4.4: a rich text string names a face by its family.
+        ("2", "/DA (/Fb 1 Tf) /RV (<p>x</p>)", "", whole()),
+        ("3", "", "/DA (/Fb 1 Tf) /RC (<p>x</p>)", whole()),
+        // A script that chooses the field's font, and one that does not.
+        (
+            "2",
+            "/DA (/Fb 1 Tf) /A << /S /JavaScript /JS (f.textFont = 'AAAA') >>",
+            "",
+            whole(),
+        ),
+        (
+            "2",
+            "/DA (/Fb 1 Tf) /A << /S /JavaScript /JS (f.value = 1) >>",
+            "",
+            Some(vec!["Fb".to_owned()]),
+        ),
+        // §12.5.5: a note with an appearance is drawn from that stream's own resources.
+        ("3", "", "/DA (/Fb 1 Tf) /AP << /N 14 0 R >>", None),
+    ] {
+        let (_, piece) = split(&form_with_fonts(widget, note), page);
+        assert_eq!(default_fonts(&open(piece)), fonts, "{widget}{note}");
+    }
+}

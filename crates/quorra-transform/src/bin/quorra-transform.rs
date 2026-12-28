@@ -35,8 +35,9 @@
 //! **Diagnostics go to stderr, always.** stdout carries bytes (under `-o -`) or the report, never
 //! prose — the same discipline as `tools/pdf-retrieve`. The exit status is RFC 0002 section 4.4's:
 //! 0 clean, 2 the file defeated us, 3 written with warnings — a named loss an archive took is one
-//! (ADR 9813) — 4 refused by name with nothing written, 5 refused in part with files written, 6 this
-//! program could not run, 1 a usage error.
+//! (ADR 9813), and so is a source that had to be mended (ADR 11065) — 4 refused by name with nothing
+//! written, 5 refused in part with files written, 6 this program could not run, 7 a file named is not
+//! there or cannot be read, 8 a password is needed, 1 a usage error.
 //!
 //! **This program is the first consumer of `pdf_transform`'s seam and nothing more**: it turns
 //! argv into a [`pdf_transform::Plan`] or a [`pdf_archive_convert::ArchivePlan`], opens paths into [`pdf_transform::Source`]s and [`pdf_transform::Sinks`], and prints what
@@ -146,6 +147,8 @@ enum Failure {
         named: PathBuf,
         /// Why: the reading's error, or what is wrong with the list, which holds none of it.
         because: String,
+        /// Whether it is the reading that failed: the list is not there or cannot be read.
+        unread: bool,
     },
     /// The terminal the question was put on could not be read from.
     #[error("--restrictions=ask: the answer could not be read ({0})")]
@@ -164,10 +167,8 @@ impl Failure {
     fn exit(&self) -> Exit {
         match self {
             Self::Usage(_) | Self::Configuration(_) => Exit::Usage,
-            Self::Unreadable(..)
-            | Self::Password(..)
-            | Self::PasswordList { .. }
-            | Self::Answer(_) => Exit::Error,
+            Self::Unreadable(..) | Self::PasswordList { unread: true, .. } => Exit::Unreadable,
+            Self::Password(..) | Self::PasswordList { .. } | Self::Answer(_) => Exit::Error,
             Self::Refused(refusal) => refusal.exit(),
             Self::CouldNotRun(_) => Exit::CouldNotRun,
         }
@@ -841,11 +842,8 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
 
     name_the_profile(io, &arguments, done.conversion.as_mut())?;
     let report = &done.report;
-    for warning in &report.warnings {
-        match warning.page {
-            Some(page) => errln!(io, "warning: page {page}: {}", warning.detail),
-            None => errln!(io, "warning: {}", warning.detail),
-        }
+    for line in warning_lines(report) {
+        errln!(io, "warning: {line}");
     }
     for declined in &report.refused {
         errln!(io, "refused: {}: {}", declined.subject, declined.detail);
@@ -872,6 +870,61 @@ fn run(io: &mut dyn World, given: Vec<String>) -> Result<Exit, Failure> {
         arguments.switch("--strict"),
         arguments.switch("--quiet-warnings"),
     ))
+}
+
+/// The report's warnings as a person reads them: a line each, and one line for what is true of many
+/// pieces of a split.
+///
+/// A split into single pages says the same few things of every page of the document, with other
+/// figures in them (ADR 11059): 7903 lines for ISO 32000-2, in which nobody finds the one that
+/// matters. So the first is said, with how many more pieces it is true of, and the JSON report has
+/// each.
+fn warning_lines(report: &Report) -> Vec<String> {
+    let line = |warning: &pdf_transform::Warning| match warning.page {
+        Some(page) => format!("page {page}: {}", warning.detail),
+        None => warning.detail.clone(),
+    };
+    let pieces: Vec<&str> = report
+        .outputs
+        .iter()
+        .filter(|output| matches!(output.origin, pdf_transform::Origin::Piece { .. }))
+        .map(|output| output.name.as_str())
+        .collect();
+    if pieces.len() < 2 {
+        return report.warnings.iter().map(line).collect();
+    }
+    let names: std::collections::BTreeSet<&str> = pieces.into_iter().collect();
+    // What was said, less the piece's name and the figures: two pieces' lines of one kind.
+    let kind = |said: &str| -> String {
+        let of_a_piece = said
+            .split_once(": ")
+            .filter(|(name, _)| names.contains(name))
+            .map_or(said, |(_, rest)| rest);
+        of_a_piece
+            .chars()
+            .filter(|character| !character.is_ascii_digit())
+            .collect()
+    };
+    let mut lines: Vec<(String, usize)> = Vec::new();
+    let mut known: BTreeMap<String, usize> = BTreeMap::new();
+    for warning in &report.warnings {
+        let said = line(warning);
+        let at = *known.entry(kind(&said)).or_insert(lines.len());
+        match lines.get_mut(at) {
+            Some((_, times)) => *times = times.saturating_add(1),
+            None => lines.push((said, 1)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(said, times)| match times {
+            1 => said,
+            _ => format!(
+                "{said} [and {} more like it, with other figures; --report=json has each]",
+                times.saturating_sub(1)
+            ),
+        })
+        .collect()
 }
 
 /// What one conversion needs besides its plan: the command line, the opened inputs and the limits
@@ -3066,9 +3119,13 @@ fn password_from(io: &mut dyn World, fd: u32) -> Result<Secret, Failure> {
 fn password_list_from(io: &mut dyn World, named: PathBuf) -> Result<PasswordList, Failure> {
     let read = io
         .password_list(&named)
-        .map_err(|error| format!("cannot be read ({error})"))
-        .and_then(|bytes| PasswordList::read(bytes).map_err(|error| error.to_string()));
-    read.map_err(|because| Failure::PasswordList { named, because })
+        .map_err(|error| (format!("cannot be read ({error})"), true))
+        .and_then(|bytes| PasswordList::read(bytes).map_err(|error| (error.to_string(), false)));
+    read.map_err(|(because, unread)| Failure::PasswordList {
+        named,
+        because,
+        unread,
+    })
 }
 
 /// A listing on stdout, one line per entry, for a person; `--report=json` is for a program.

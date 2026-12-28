@@ -367,9 +367,10 @@ fn exit_statuses() {
         assert!(stderr.starts_with("usage:"), "{arguments:?}: {stderr}");
     }
 
-    // 2: the file — unreadable, or a page it does not have.
+    // 7: there is no such file (ADR 11065).
     let (code, _stdout, stderr) = run(&dir, &["render", "no-such.pdf", "-o", "x.png"]);
-    assert_eq!(code, 2, "{stderr}");
+    assert_eq!(code, 7, "{stderr}");
+    // 2: the file, a page it does not have.
     let (code, _stdout, stderr) = run(&dir, &["render", path, "--pages", "999", "-o", "x.png"]);
     assert_eq!(code, 2, "{stderr}");
     assert!(stderr.contains("past the end"), "{stderr}");
@@ -1846,7 +1847,7 @@ fn a_failed_run_still_answers_report_json() {
 }
 
 /// ADR 6269: a source that does not open at all is named by its cause in the report's
-/// `error.unopened`, at RFC 0002 section 4.4's status 2, so a batch over a corpus sorts the files
+/// `error.unopened`, at RFC 0002 section 4.4's status 2, or 8 for a password (ADR 11065), so a batch over a corpus sorts the files
 /// that defeated it by remedy without reading standard error. Each input is the corpus source
 /// it stands for, reduced: the four causes ADR 6269 found behind every conversion the corpora
 /// defeated.
@@ -1893,7 +1894,12 @@ fn a_source_that_does_not_open_is_named_by_its_cause() {
                 "out.pdf",
             ],
         );
-        assert_eq!(status, 2, "{input}: {stderr}");
+        let expected = if *because == "password-required" {
+            8
+        } else {
+            2
+        };
+        assert_eq!(status, expected, "{input}: {stderr}");
         let report = String::from_utf8(stdout).expect("json");
         assert!(report.contains("\"unopened\": {"), "{input}: {report}");
         assert!(report.contains("\"source\": 0"), "{input}: {report}");
@@ -2218,4 +2224,36 @@ fn a_linearised_file_without_object_streams_keeps_the_inputs_cross_reference_for
         String::from_utf8_lossy(&usage).contains("in the form the input's last one"),
         "the usage says which form"
     );
+}
+
+/// ADR 11065: a file cut short is mended, the verb writes what there is, says so and ends with
+/// RFC 0002 section 4.4's 3; and a split says once what it says of every piece (ADR 11059), with
+/// each piece's own words in the JSON report.
+#[test]
+fn a_file_cut_short_is_said_to_be_mended() {
+    let dir = scratch();
+    let whole = std::fs::read(committed("PDF20_AN001-BPC.pdf")).expect("readable");
+    let cut = whole.len() * 9 / 10;
+    std::fs::write(dir.join("cut.pdf"), &whole[..cut]).expect("written");
+    for arguments in [
+        &["split", "cut.pdf", "-o", "piece-%d.pdf"][..],
+        &["merge", "cut.pdf", "-o", "merged.pdf"],
+        &["pages", "cut.pdf", "--rotate", "+90:1", "-o", "pages.pdf"],
+        &["render", "cut.pdf", "--pages", "1", "-o", "page.png"],
+    ] {
+        let (status, _stdout, stderr) = run(&dir, arguments);
+        assert_eq!(status, 3, "{arguments:?}: {stderr}");
+        assert!(
+            stderr.contains(&format!("the file seems to be cut short after {cut} bytes")),
+            "{arguments:?}: {stderr}"
+        );
+    }
+    let split = ["split", "cut.pdf", "--every", "1", "-o", "one-%d.pdf"];
+    let (_, _stdout, stderr) = run(&dir, &split);
+    let lines: Vec<&str> = stderr.lines().collect();
+    let kinds: BTreeSet<String> = lines
+        .iter()
+        .map(|line| line.chars().filter(|c| !c.is_ascii_digit()).collect())
+        .collect();
+    assert_eq!(lines.len(), kinds.len(), "one line a kind: {stderr}");
 }
