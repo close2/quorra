@@ -350,9 +350,10 @@ rebuilt document to decide over (ADR 9135).
    the phases the rest read from, in the order each reads the one before (ADR 8789):
    `Destinations` (the destination profiles, the intent and the press), `Surveyed` (the one walk
    of the content streams, where anything asks for it), `Definitions` (the resources defined, and
-   the font row a definition raises), `ColourDefaults`, `StreamRepairs` and `InlineRepairs` (the
+   the font row a definition raises), `StreamRepairs` (the
    repairs of content streams, each made over what the ones before it left in one
-   `crates/pdf-archive-convert/src/content_edits.rs::ContentEdits`, ADR 9855), `PacketEdits` (the XMP packet's editors), and
+   `crates/pdf-archive-convert/src/content_edits.rs::ContentEdits`, ADR 9855), `ColourDefaults`,
+   `PacketEdits` (the XMP packet's editors), and
    `AnnotationReads` (the section 6.3 removals and what reads them, none taking an object number,
    so all prepared ahead of the additions that do, ADR 8847); and, where they always stood among the
    additions, `NamedLosses` (the losses the packet's history names, each but ADR 9818's a condition of its rewrite)
