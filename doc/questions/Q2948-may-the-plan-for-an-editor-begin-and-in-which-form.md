@@ -16,7 +16,7 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 
 | | question | recommended | why |
 |---|---|---|---|
-| 1 | **Go, and how far?** a) the smaller plan, about 150 rounds; b) all 460; c) only faults, headings and windows for what is built (stages 0 to 2), 63 rounds; d) not now | **a**, with a look together after stage 2 | It ends in an editor people can use, and nothing in it is lost if the rest follows |
+| 1 | **Go, and how far?** a) the smaller plan, about 150 rounds; b) all 460; c) only faults, headings and windows for what is built (stages 0 to 2), 75 rounds; d) not now | **a**, with a look together after stage 2 | It ends in an editor people can use, and nothing in it is lost if the rest follows |
 | 2 | **The order:** faults, headings, windows for what is built, pages and tasks, packages, drawing, editing the page, signing, recognition | yes | Each stage ends in something one can use, and most of the first is built beneath already |
 | 3 | **The scope sentence.** Today: *does the operation invent marks?* Proposed: *who gives the marks?* The producer or a person: in. This program: out. That lets in a changed line, moved things, page numbers, watermarks, new fields, pages laid over one another, a picture as a page, and tags | yes, without *a paragraph set again*, which is asked when it comes near | Without it no page can be edited; the paragraph is the one place where we would lay out text |
 | 4 | **Money:** a certificate for Windows, Apple's yearly fee. Both need a legal name | Neither now. Linux first, which costs nothing; Windows when stage 5 is near and you have used that window; Apple when there is a Mac | A636 said the same for Windows |
