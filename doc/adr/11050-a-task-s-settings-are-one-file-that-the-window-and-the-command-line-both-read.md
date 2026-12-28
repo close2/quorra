@@ -1,6 +1,6 @@
 # 11050 — A task's settings are one file that the window and the command line both read
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

@@ -1,6 +1,6 @@
 # 10979 — The page can be shown dark, and pictures stay what they are
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3461. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 
@@ -13,7 +13,7 @@ when photographs become negatives, and when a mark in yellow vanishes.
 
 ## Decision
 
-Yes: nearly every product has it and it takes little.
+Yes: a white page in a dark room hurts, and it takes little.
 
 1. **View > Page colours**: as printed, dark, sepia, with a key that goes from one to the next.
 2. Dark turns lightness round and keeps the hue, so red stays red. **Pictures are left as they are**; a page that is one picture is turned whole,

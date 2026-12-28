@@ -1,6 +1,6 @@
 # 11074 — The tools can be called from C, as the command line calls them
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`); built in stage 12. Session 3462.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -37,7 +37,7 @@ joining, optimising or redacting. No promise about versions and no written guide
 
 **Size.** 2 rounds, 1 for the guide.
 
-**Left to the owner.** Whether others are meant to build on us at all, and under which licence: the licence decides more about use than any call.
+**Answered** (`doc/questions/A2948`). A guide and a version, and no promise that it never changes.
 
 ## Not chosen
 

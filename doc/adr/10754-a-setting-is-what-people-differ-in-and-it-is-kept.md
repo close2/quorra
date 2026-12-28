@@ -1,6 +1,6 @@
 # 10754 — A setting is what people differ in, and it is kept
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Reopens ADR 4191's "nothing written to disk" together with ADR 10988; touches ADRs 1145, 2120, 4141, 4991.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Reopens ADR 4191's "nothing written to disk" together with ADR 10988; touches ADRs 1145, 2120, 4141, 4991.
 
 ## Context
 
@@ -22,8 +22,8 @@ for one document at a time.
 2. **What is not a setting**: what a tool does (on its bar, and the last look comes back, 10831); what is measured (threads, cache, graphics,
    smoothing); messages and offers, because there are none; how a panel looked (it stays as it was left).
 3. **They are kept**, as ADR 10988 has it, in one readable file. It is read **after page one is on the screen**, save for the few things page one
-   needs: the window's size, the page colours, the layout, and with them a level the person has changed. Principle 2 forbids reading configuration on the launch path, so those wait for a
-   measurement and an answer; until then page one is drawn as delivered.
+   needs: the window's size, the page colours, the layout, and with them a level the person has changed. Principle 2 names this one small file as its exception. The round that builds it shows by `launch_path` that no
+   band moves; it also holds which form the tools have (11127).
 4. **A change holds at once**, is seen at once, and has no *Apply*. *As Delivered* stands on each page.
 5. **What a document may do** has two places and one meaning: the setting is for all documents, the entry in *Document* for this one, and the nearer
    one wins. The four levels stay (Off, On, Ask, Warn), and Off always switches a document's restriction off.
@@ -34,11 +34,9 @@ for one document at a time.
 
 **Beneath.** `viewer_host::policy` already holds nearly all of these values. **Size:** 2 rounds with 10988.
 
-**Scope.** No sentence of `doc/scope-ratifications.md`. Principle 2 of `CLAUDE.md`: "no configuration or recent-file scanning" on the launch path;
-point 3 keeps to it and asks for one small exception.
+**Scope.** Principle 2 of `CLAUDE.md` has the exception this needs (2026-12-28).
 
-**Left to the owner.** May one file of a few hundred bytes be read before page one, if a measurement shows what it costs? Without it a dark page
-flashes white first.
+**Answered** (`doc/questions/A2948`). Yes: one small file, as long as the counted start stays inside its bands (item 11).
 
 **In charge.** This ADR for what is a setting and where it stands. ADR 10988 has the files it is kept in and what a company can fix; ADR 11050 is
 about tasks, not about the program.

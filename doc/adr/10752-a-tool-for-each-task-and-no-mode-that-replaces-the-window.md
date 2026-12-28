@@ -1,6 +1,6 @@
 # 10752 — A tool for each task, and no mode that replaces the window
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10750.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10750.
 
 ## Context
 
@@ -17,7 +17,9 @@ floats over the page and can be neither hidden nor made small. A person there wr
 
 ## Decision
 
-1. **The task is a choice in the row: Read, Comment, Edit, Pages, Form, Sign.** It changes one thing: which bar stands beneath the row. The contents
+1. **The task is a choice in the row: Read, Comment, Edit, Pages, Form, Sign, Document.** It changes one thing: which bar stands beneath the row. In the
+   ribbon the same seven are the tabs (11127), and all below holds for them too. *Document* has the work on the whole file: combine, split, make smaller,
+   recognise, archive, check. The contents
    of each bar are in the maps.
 2. **It locks nothing.** Marked words can be copied and highlighted, links followed, fields filled whatever bar is up. The one task that shows
    something else in place of the page is *Pages*, the grid (10822), and Enter on a page goes back to it.
@@ -28,7 +30,7 @@ floats over the page and can be neither hidden nor made small. A person there wr
 6. **Nothing of ours lies over the page unasked.** The bar at marked words (10829) appears after marking with the mouse, beside the words, and goes
    with the next move; one switch turns it off.
 
-**Systems.** macOS: the bars are rows of the toolbar. GNOME: the task is a button in the header bar with a menu of six. In a narrow window the bar
+**Systems.** macOS: the bars are rows of the toolbar. GNOME: the task is a button in the header bar with a menu of seven. In a narrow window the bar
 shows its first tools and *more*.
 
 **Beneath.** A state in `viewer-host`, neither in the document nor in `viewer-core`. **Size:** 1 round for the row and the bars of Read and Comment;
@@ -40,5 +42,5 @@ each other bar comes with its first tool.
 
 ## Not chosen
 
-*Tabs of a ribbon*: the task would take the menu's place. *An edit mode* that changes what a click on the page means for everything else: point 2 is
+*Tabs of a ribbon as the only form*: a reader pays for them with a tenth of the page; they are offered beside the row (11127). *An edit mode* that changes what a click on the page means for everything else: point 2 is
 there to prevent it. *No bars, menu only*: twenty kinds of drawing want to be seen.

@@ -1,6 +1,6 @@
 # 11073 — The file manager's menu has the few tasks one does to files
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3462.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

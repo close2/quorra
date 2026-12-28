@@ -1,6 +1,6 @@
 # 10919 — A signature is put where the pointer is, and its box tells only what is certain
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5; ETSI EN 319
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.7.5.5, §12.5.5; ETSI EN 319
 142-1.
 
 ## Context
@@ -31,9 +31,7 @@ picture, one's name large, the full certificate name, a logo [A-look, X-opts].
 **Systems.** None. **Beneath.** An appearance stream from words with 3459's text setting for comments (10829, 10830); the certificate's name.
 **Size:** 2 rounds.
 
-**Scope.** CLAUDE.md: what a user does to a document already open is not authoring. A signature fills a field and is appended by §7.5.6. If its
-box shows words, those are marks we set; `doc/scope-ratifications.md` would need a line beside the variable-text fields for *a signature's
-appearance, made of the certificate's name and the time*.
+**Scope.** Ratified on 2026-12-28, `doc/scope-ratifications.md`: *The box of a signature*.
 
 **Left to the owner.** The plain look.
 

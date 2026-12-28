@@ -1,6 +1,6 @@
 # 10837 — Title, author and keywords are changed where they are read
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §14.3.2, §14.3.3, §12.4.2.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §14.3.2, §14.3.3, §12.4.2.
 
 ## Context
 

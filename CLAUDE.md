@@ -76,7 +76,10 @@ it is the easiest thing to lose gradually to unnoticed initialisation. Rules:
 - **Nothing eager.** Anything not needed to show page one is deferred until first use
   (`OnceLock`, not startup). No system font enumeration unless page one names a font it does
   not embed, no full page-tree walk unless page one needs it, no configuration or recent-file
-  scanning, no thumbnail generation on the launch path.
+  scanning, no thumbnail generation on the launch path. **One exception**: a single file of settings,
+  bounded at a few kilobytes and read in one call, that holds only what page one's own look needs — the
+  window's size, the form of its tools, the page colours, the layout, and a restriction's level the person
+  changed. `launch_path` counts its cost, inside the bands that stand (`doc/questions/A2948`).
 - **No parsed data at startup.** The Arlington-generated tables are compiled-in `static`
   data, so the object model costs zero parse time at launch. Any future data resource
   follows the same rule.
@@ -140,7 +143,10 @@ it is the easiest thing to lose gradually to unnoticed initialisation. Rules:
   must be isolated in the sandboxed process and justified in writing. **One exception is named**:
   TLS for a transmission a person allowed — `ring`, the provider under `rustls`, runs in the
   unconfined host, with the URL's host checked before it enters the TLS stack — until a pure-Rust
-  provider is stable, and revisited then (`doc/questions/A130`, ADR 1327).
+  provider is stable, and revisited then (`doc/questions/A130`, ADR 1327). **Two more are named, each
+  used only when a person asks for it** (`doc/questions/A2948`): Tesseract, for text in a picture, in a
+  locked worker that is given pixels and gives back characters; and the driver of a person's own card or
+  token (PKCS#11), in a process of its own that is given a digest and a PIN and never the document.
 
 #### A document's restrictions are the reader's to set, and they have levels
 
@@ -257,27 +263,31 @@ The exclusions, closed, each with its reason (the ratification of each — its d
 
 - **Clause 13, the playing of video and the rendering of 3D artwork** — a media engine, not a rendering question. What a still page shows of a media object, the media file saved or handed to this machine's own player (`ask` by default, under *A document's restrictions are the reader's to set*), and **audio and video decoded and presented by this program** — decoded in a confined worker of its own started on first play, the host given samples and frames and never the document's bytes, video opened by the owner's `doc/questions/A1006` in RFC 0015 section 6's order with interlaced H.264 left on the hand-off by name — are in scope; rendering U3D or PRC artwork stays excluded, each until the trigger written beside its ratification is met.
 - **JavaScript and script-driven form behaviour beyond this document and this viewer** — a script runs only as far as it reaches *this document's* field values and appearance properties and *this viewer's* state, in a confined worker of its own under a memory and a wall-clock budget, and only at the level the reader sets under *A document's restrictions are the reader's to set* (`off` by default). Every call that leaves the process, any effect that would mutate `pdf_syntax::Document`, ISO 21757-1's 3D API and XFA under Annex K stay excluded.
-- **Authoring content from nothing** — we do not compose pages: no layout engine, no text-setting, no chart drawing, no "HTML to PDF". No clause whose subject is deciding what marks a page should contain falls on this project.
+- **Authoring content from nothing** — we do not compose pages: no page layout, no chart drawing, no "HTML to PDF", no document begun from an empty page, and no words of this program's own. No clause whose subject is deciding what marks a page should contain falls on this project.
 
-  **Assembling documents from existing documents is in scope**: splitting, merging, reordering, rotating, extracting and optimising operate on content some producer already specified, every content stream in their output is a producer's, and the writer this requires emits structure, never content.
+  **Assembling documents from existing documents is in scope**: splitting, merging, reordering, rotating, cropping, resizing, extracting and optimising, one whole page laid over another, several whole pages on one sheet, and a page that holds one picture file whole. Every mark in the output is a producer's, and the writer this requires emits structure, never content.
 
-  The boundary line that keeps the exclusion enforceable: **does the operation invent marks?**
-  It is about the **provenance of the marks**, not about the operation of writing. Rotate does
-  not invent (it writes an integer the producer's renderer already honours); a watermark stamp
-  *does* (it composes new content over pages), which is why qpdf's `--overlay`/`--underlay` and
-  Stirling's watermarking are **deliberately not in this suite** despite being conventional —
-  taking them later must be its own argued amendment, not scope creep. Variable-text field
+  **Editing a document that is open is in scope.** What a *person* does to a document they have open is theirs: an annotation, a field filled or added, a line of the page changed or added, a thing on the page moved, sized, replaced or taken away, the same words or picture put on many pages, a layer, a bookmark, a page label, a title, a tag, a signature.
+
+  The boundary line that keeps the exclusion enforceable: **who gives the marks?** Every mark has an owner, the producer who wrote it or a person who gave it to a
+  document they have open. This program works out what follows from what they gave, by a rule it states, and never decides what a page says. Three duties come with
+  it. **What nobody touched stays as it was**, letter for letter. **What this program had to choose** — another font, a line that moves — is shown to the person
+  before it is kept. **What it guessed** — a field, a paragraph, a tag — is a proposal until a person takes it, and with nobody at the window it is not written.
+
+  A tool that runs with no person at a window writes only what its command or its profile states; an archive carries nothing a person did not state there or the
+  document did not hold. Variable-text field
   appearances (`crates/pdf-model/src/variable_text.rs`) sit on this line, sanctioned by
-  §12.7.4.3's own requirement. Five amendments, each ratified by the owner, place five
+  §12.7.4.3's own requirement. Eight amendments, each ratified by the owner, place eight
   constructions on the near side — **a page composed solely of content the document already holds**,
   **clause-driven relocation of producer-written appearance streams**, **a page or a
   document archived as the picture this reader draws of it, where nothing that keeps more meets the
   target**, **one page of facts about a file nobody could open, in the archive that holds that file**,
-  and **a page laid out by a producer's own XFA
-  template** (XFA's static half stays in scope as it was). Each construction's exact boundary is in
+  **a page laid out by a producer's own XFA
+  template** (XFA's static half stays in scope as it was), **text recognised in a producer's picture**, **the box of a signature**,
+  and **a page, or the heavy part of it, drawn as a picture because its painting is what makes the file large, where a person chose it**. Each construction's exact boundary is in
   [`doc/scope-ratifications.md`](doc/scope-ratifications.md), read before work touches one.
 
-  What a *user* does to a document already open — an annotation added, a field filled — is not authoring, and it is written back by §7.5.6's incremental update: the new objects and a new cross-reference section appended, never a rewrite of what was there. The producer's bytes stay in the file, byte for byte, under whatever the user added.
+  What a person does to a document already open is written back by §7.5.6's incremental update: the new objects and a new cross-reference section appended, never a rewrite of what was there. The producer's bytes stay in the file, byte for byte, under whatever the person added. Two things are written as a new file, because an update cannot do them: a redaction, and a copy that is asked to forget what was.
 
   **`pdf_syntax::Document` stays immutable, and that is not a style preference.** An edit is a
   log beside the document rather than a change to it — the pattern `view.rs` already uses for

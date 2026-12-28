@@ -1,6 +1,6 @@
 # 10818 — A link is drawn over text already marked, and every link stands in one list
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.3.2, §12.5.6.5, §12.6.4.2, §12.6.4.8, §14.7.5.3.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §12.3.2, §12.5.6.5, §12.6.4.2, §12.6.4.8, §14.7.5.3.
 
 ## Context
 
@@ -20,8 +20,8 @@ need). None is made or changed.
 
 1. **Mark words, Ctrl+K** (*Link…* in the Edit heading and the menu of a selection). A small box at the words: *address*, or *page*, or *choose a
    place*. An address in the clipboard is filled in. The area is the words', over two lines as well (`/QuadPoints`).
-2. ***Choose a place*** turns the window into a pointer at the target: one goes there, clicks the line, and is back where one was. That is Acrobat's
-   *Set link* without the dialogue standing in the way. It is also offered for bookmarks (10819).
+2. ***Choose a place*** turns the window into a pointer at the target: one goes there, clicks the line, and is back where one was. One points at the
+   target instead of describing it, and no dialogue stands in the way. It is also offered for bookmarks (10819).
 3. **Over a picture or nothing** a link is dragged as a rectangle, with 10833's snapping.
 4. **No frame by default**: a new link looks like the links near it, else it is blue text left as it is. Colour and frame are in the bar and are kept
    as the default (10831).

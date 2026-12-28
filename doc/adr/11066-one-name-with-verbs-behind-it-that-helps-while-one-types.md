@@ -1,6 +1,6 @@
 # 11066 — One name with verbs behind it, that helps while one types
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`); built after the smaller plan. Session 3462.
 Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -39,7 +39,7 @@ own rule which of the two is found first. Not seen running.
 
 **Size.** 2 rounds.
 
-**Left to the owner.** Whether `quorra` with a verb is right as a name.
+**Answered** (`doc/questions/A2948`). Yes; the present names stay.
 
 ## Not chosen
 

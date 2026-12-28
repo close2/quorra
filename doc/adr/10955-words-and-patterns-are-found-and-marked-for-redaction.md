@@ -1,6 +1,6 @@
 # 10955 — Words and patterns are found and marked for redaction
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §12.5.6.23. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3461. Clauses: ISO 32000-2 §12.5.6.23. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

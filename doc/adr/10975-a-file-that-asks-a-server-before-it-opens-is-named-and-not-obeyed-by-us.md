@@ -1,6 +1,6 @@
 # 10975 — A file that asks a server before it opens is named, and not opened by us
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §7.6, §7.6.7. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`): not made, as it says. Session 3461. Clauses: ISO 32000-2 §7.6, §7.6.7. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

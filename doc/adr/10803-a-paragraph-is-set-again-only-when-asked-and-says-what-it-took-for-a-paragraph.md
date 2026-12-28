@@ -1,6 +1,6 @@
 # 10803 — A paragraph is set again only when asked, and says what it took for a paragraph
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §9.3, §9.4.2, §14.8.2.5, §14.8.4. Stands on 10800, 10801, 10802.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §9.3, §9.4.2, §14.8.2.5, §14.8.4. Stands on 10800, 10801, 10802.
 
 ## Context
 

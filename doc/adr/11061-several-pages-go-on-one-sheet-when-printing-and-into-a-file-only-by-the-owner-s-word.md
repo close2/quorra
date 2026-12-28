@@ -1,6 +1,6 @@
 # 11061 — Several pages go on one sheet when printing, and into a file only by the owner's word
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3462.
 Clauses: ISO 32000-2 §8.10, §12.2, Table 147. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

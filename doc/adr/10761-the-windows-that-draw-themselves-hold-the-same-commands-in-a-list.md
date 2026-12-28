@@ -1,6 +1,6 @@
 # 10761 — The windows that draw themselves hold the same commands in a list
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADRs 10750 and 10751. Touches ADR 7198 (the confined window's chooser in words).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADRs 10750 and 10751. Touches ADR 7198 (the confined window's chooser in words).
 
 ## Context
 
@@ -34,7 +34,7 @@ the first is the only window there is.
 
 **Scope.** None.
 
-**Left to the owner.** Whether macOS stays with this window, or gets one of its own in its system's toolkit, as Windows has. The map holds for both.
+**Answered** (`doc/questions/A2948`). This window, until there is a Mac to look at (item 5).
 
 ## Not chosen
 

@@ -1,6 +1,6 @@
 # 10760 — Without a document the window shows the last ones and *Open…*
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADR 10978 (what is remembered, and asking first).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADR 10978 (what is remembered, and asking first).
 
 ## Context
 
@@ -22,7 +22,7 @@ it.
 2. **It obeys 10978**: remembered only after a yes; *Forget This File*, *Forget All*, and *Do not remember* beneath the list. A document opened with a
    password shows no picture.
 3. **A file that is gone** is dimmed, with *Look for It…* and *Forget This File*.
-4. **A few tasks need no open document** and stand at the foot in small words: *Combine…*, *Compare…*. Nothing else: no offers, no news, no account.
+4. **A few errands need no open document** and stand beneath as tiles, each with its picture and one sentence: which, and what follows them, is ADR 11130. Nothing else: no offers, no news, no account.
 5. **Closing the last tab** leads here where the system keeps a window (macOS). On Windows, KDE and GNOME the window goes with its last document, as
    it does today, unless it was started without a file.
 6. **The system's own list is fed too**, only with the yes of 10978. *Show in File Manager* leads to the folder of the open document; a tab dragged

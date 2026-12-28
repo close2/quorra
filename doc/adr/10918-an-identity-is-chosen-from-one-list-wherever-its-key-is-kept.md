@@ -1,6 +1,6 @@
 # 10918 — An identity is chosen from one list, wherever its key is kept
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: RFC 5280 section 4.2.1.3; ISO 32000-2
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: RFC 5280 section 4.2.1.3; ISO 32000-2
 §12.8.3.4.
 
 ## Context
@@ -35,7 +35,7 @@ the same dialogue, with a page that recommends 1024 bits *for stronger encryptio
 
 **Scope.** CLAUDE.md: what a user does to a document already open is not authoring.
 
-**Left to the owner.** The PKCS#11 process (question 4 of the round).
+**Answered** (`doc/questions/A2948`). Yes to the card's driver, in a process of its own (item 9).
 
 ## Not chosen
 

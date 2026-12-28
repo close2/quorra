@@ -1,6 +1,6 @@
 # 10823 — Pages are taken from one window to another, to the desktop, and in from a file, by dragging
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.7.3, §7.5.6, §12.7.4.2, §7.6.4.2. Stands on 10822.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.7.3, §7.5.6, §12.7.4.2, §7.6.4.2. Stands on 10822.
 
 ## Context
 
@@ -20,8 +20,8 @@ window does.
 
 ## Decision
 
-1. **Drag from the grid or the Pages panel** to another tab, window or grid: **copies**, with Shift **moves**; the pointer says which. (In Acrobat the
-   drag moves and copying is a menu [A-between].) In a tab strip a tab opens when one waits over it.
+1. **Drag from the grid or the Pages panel** to another tab, window or grid: **copies**, with Shift **moves**; the pointer says which. Copying
+   is the drag that can lose nothing. In a tab strip a tab opens when one waits over it.
 2. **Drag to the desktop or file manager: a new PDF**, named *report, pages 3 to 5.pdf*. One page, or several as one; with Alt one file for each.
 3. **Drag a PDF or a picture from the file manager into the grid**: its pages land at the line. *Insert…* in the menu does the same, and has *empty
    page, the size of this one*.

@@ -99,6 +99,8 @@ The systems' own advice agrees: Apple, "Minimize the number of settings you offe
 
 ## What this says for us
 
+Evidence of what people meet, never the reason for a place: ADR 11126 has the order of reasons (`doc/questions/A2948`).
+
 1. The row the browsers share (panel, page number, zoom, fit, find, marks, print, save, more) is what most people know. We lack its middle: number and zoom to type.
 2. A full menu bar on Windows, KDE and macOS; the search for a command beside it everywhere.
 3. A noun for each menu of tools: *Comment, Pages, Form, Sign*. New commands go to their noun and nothing moves.

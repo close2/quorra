@@ -1,6 +1,6 @@
 # 10842 — Save keeps the document; a clean copy forgets what was
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.5.8, §14.4, Annex F. Touches ADR 10158 and the notices about saving; reopens where a
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.5.8, §14.4, Annex F. Touches ADR 10158 and the notices about saving; reopens where a
 save is written.
 
 ## Context
@@ -21,11 +21,12 @@ first, never over it (`crates/viewer-host/src/saving.rs:430`, `:446`); a second 
 ## Decision
 
 1. ***Save*, Ctrl+S: into the same file, by an update.** The producer's bytes stand before it, so what was is always there. It is written to a side
-   file, synced, and swapped in; where a file has another name on it or cannot be replaced, the present way beside it. The first time for each file
-   the person is asked once: *Into this file · Beside it*, and it is a setting.
+   file, synced, and swapped in; where a file has another name on it or cannot be replaced, the present way beside it. The first time
+   the person is asked, once and not for each file: *Into this file · Beside it*, and it is a setting.
 2. ***Save a copy…***, Ctrl+Shift+S: the same bytes, under a name.
 3. ***Save a clean copy…***: written whole, by the batch tool's writer, without the earlier states and without what nothing leads to. Ticks: *without
-   notes*, *without who and when* (10837), *without hidden layers*, *smaller pictures* (10813). It says beforehand *Signatures will not hold*, and the
+   notes*, *without who and when* (10837), *without hidden layers*, *smaller pictures* (10813), *fields and notes become part of the page* (their drawn
+   appearance set into the page, as ADR 1123 does it; they can then no longer be filled or answered, and it says so). It says beforehand *Signatures will not hold*, and the
    size.
 4. **One sentence, where it matters**: at the first save after words, things or pages were changed or taken away: *The earlier text is still in this
    file. To send it without: Save a clean copy.* With *do not say again*.
@@ -39,7 +40,7 @@ first, never over it (`crates/viewer-host/src/saving.rs:430`, `:446`); a second 
 
 **Scope.** `CLAUDE.md` asks for "§7.5.6's incremental update" for what a user does; a clean copy is the optimiser's output, in scope.
 
-**Left to the owner.** **Writing into the original at all**: it has been a promise until now that the program never does.
+**Answered** (`doc/questions/A2948`). Yes, into the opened file, asked once for each person (item 6).
 
 **In charge.** This ADR for saving. Recovery is ADR 10983, the list of earlier states ADR 11071, what else a file tells ADR 10956; a *damaged* file is
 ADR 11065 and has nothing to do with saving.

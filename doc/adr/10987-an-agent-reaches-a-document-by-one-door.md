@@ -1,6 +1,6 @@
 # 10987 — An agent reaches a document by one door, whoever runs it
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461; rewritten 2026-12-28 at the owner's word that agents shall be able to connect. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
+Status: accepted (`doc/questions/A2948`); agents, after the smaller plan. Session 3461; rewritten 2026-12-28 at the owner's word that agents shall be able to connect. Keys in square brackets are rows of `doc/products/selling-features-sources.md`.
 
 ## Context
 

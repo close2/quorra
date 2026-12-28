@@ -1,6 +1,6 @@
 # 10836 — A scanned page is mended word by word on its own picture
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §8.9.5, §9.3.6, §14.9.4. Needs recognition, which is round 3461's. Stands on 10800, 10810.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3459. Clauses: ISO 32000-2 §8.9.5, §9.3.6, §14.9.4. Needs recognition, which is round 3461's. Stands on 10800, 10810.
 
 ## Context
 

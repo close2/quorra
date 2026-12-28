@@ -1,6 +1,6 @@
 # 11069 — Linux and macOS print without a window too
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`); built in stage 12. Session 3462.
 Clauses: ISO 32000-2 §12.2, §12.5.3. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -34,7 +34,7 @@ host. The document stays in the worker.
 
 **Size.** 1 round of study, 3 of building.
 
-**Left to the owner.** **Whether now**, since item 3 of his answer said later. Proposed: after the page work in the windows.
+**Answered** (`doc/questions/A2948`). In stage 12.
 
 ## Not chosen
 

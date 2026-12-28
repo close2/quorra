@@ -1,6 +1,6 @@
 # 10759 — What the program has to say stands in one line above the page
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3458. Follows ADRs 10900 (signatures) and 10843 (editing a signed document). Touches the notices of ADR 4140's table.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3458. Follows ADRs 10900 (signatures) and 10843 (editing a signed document). Touches the notices of ADR 4140's table.
 
 ## Context
 

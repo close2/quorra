@@ -1,19 +1,22 @@
 # A plan to finish our programs
 
-By round 3463, 2026-12-28, from five studies. **Status: a proposal. Nothing in it is begun, and nothing begins before the owner says so**
-([Q2948](../questions/Q2948-may-the-plan-for-an-editor-begin-and-in-which-form.md)). The work already ordered (the backlog into `main`, then the
-faults) goes on without it.
+From five studies of 2026-12-28, as the owner took it the same day
+([A2948](../questions/A2948-may-the-plan-for-an-editor-begin-and-in-which-form.md)). **Status: begun. What is built is the [smaller plan](#the-smaller-plan-about-160-rounds);
+after its stage 2 the owner and we look at it together** and decide what comes next. What stands outside the smaller plan waits for that look. No product is the model, Acrobat least of all: what makes a
+window easy is said, and can be checked, in ADR 11126.
 
 Each feature has an ADR in `doc/adr/`; its number stands in brackets. Where two studies met, one ADR is in charge and the other points to it
-([the table](one-feature-one-adr.md)). The change of scope is written out in [scope-proposal.md](scope-proposal.md).
+([the table](one-feature-one-adr.md)). The change of scope stands in `CLAUDE.md` and [scope-ratifications.md](../scope-ratifications.md). What the web's tools have that we lacked is in
+[online-tools.md](online-tools.md).
 A **round** is one working session of one agent on one subject. Sizes are estimates by the studies, summed here; expect them to be wrong by a third.
 
 ## In short
 
 - The machinery beneath is further than the windows. Of 139 commands the menu maps list, 29 stand where a person looks for them on Linux and
   none on Windows; for 31 more the work beneath is there, and no window offers them.
-- The whole plan is about **460 rounds** in fifteen stages. A **smaller plan of about 150** gives a program that reads, comments, arranges, blacks
-  out, changes a line, signs and reads scans. We recommend starting with the smaller one and deciding again after its fourth stage.
+- The whole plan is about **470 rounds** in fifteen stages. The **smaller plan of about 160**, which is being built, gives a program that reads, comments, arranges, blacks
+  out, makes files smaller, changes a line, signs and reads scans.
+- The tools come in two forms, for each person to choose: a ribbon with large pictures and words, or a plain row with small ones (11127, 11128).
 - After stage 5 the program can be handed to strangers. After stage 7 it is an editor.
 
 ## What "finished" means
@@ -22,7 +25,7 @@ One can check each sentence by trying it. *Three systems* are Linux (KDE and GNO
 
 | program | it is finished when |
 |---|---|
-| **The viewer**, each system | A person who knows Acrobat finds open, find, print, zoom, page number, comment and save without help, by menu and by the usual key. Every command stands in a menu and in the command search. A right click offers what fits. Settings are kept. A screen reader reads the page in every window. Every file is read in a locked process. It is installed and removed the system's own way. Page one is as fast as today. |
+| **The viewer**, each system | The ten sentences of ADR 11126 hold: the everyday errands take no more steps than its table says, by mouse and by key, and a person who never opened a PDF program does them without help. Every command stands in a menu, in the command search and, where there is a ribbon, in that too. A right click offers what fits. Settings are kept. A screen reader reads the page in every window. Every file is read in a locked process. It is installed and removed the system's own way. Page one is as fast as today. |
 | **The editor** | A person can change, add and take away a line, a picture and a page; draw, stamp, link, bookmark, number the pages; build a form. Letters nobody touched stay where they were. Every step can be undone, page work too. What was saved opens the same in other readers. |
 | **Signatures** | One line says whether this page can be relied on, and it is right for each of the 18 test files. A person can sign with a file, with the system's certificates and with a card. |
 | **The archive converter** | Every file the viewer can show becomes PDF/A under some profile, or the refusal says why and what one can do. Losses are seen before the file is written. *(The second sentence is what this plan adds; the first is `doc/todo/72` and goes on by itself.)* |
@@ -31,7 +34,7 @@ One can check each sentence by trying it. *Three systems* are Linux (KDE and GNO
 | **The folder** | A document opens as a folder by one click on Linux and Windows; pages are ordered by renaming, attachments changed by saving over them, earlier states read. |
 | **The C interface** | A program in C can do what our own windows do and call the tools, with a guide, a version and a promise about it. |
 
-Finished does not mean equal to Acrobat's list. What we leave out stands below.
+Finished does not mean equal to anybody's list. What we leave out stands below.
 
 ## Where we stand
 
@@ -58,38 +61,41 @@ to look at.
 | | stage | rounds | stands on | beside it can run |
 |---|---|---|---|---|
 | 0 | What is wrong today | 15 | the backlog in `main` | – |
-| 1 | A window one recognises | 13 | – | W |
+| 1 | A window one understands | 17 | – | W |
 | W | Every file in the locked process | 12 | – | 1, 2 |
 | 2 | What is built gets its window | 47 | 1 | W, 4 |
 | 3 | Pages | 29 | 1 | 2, 4 |
-| 4 | Everyday tasks, for one file or many | 28 | 1 | 2, 3 |
+| 4 | Everyday tasks, for one file or many | 33 | 1 | 2, 3 |
 | 5 | Packages | 21 | 1, 2, W | 3, 4, 6 |
 | 6 | Marking and drawing | 24 | 2 | 5 |
-| 7 | **Changing the page** | 41 | 3, 6, W, the scope sentence | 8 |
+| 7 | **Changing the page** | 41 | 3, 6, W | 8 |
 | 8 | Trust and signing | 38 | 2 | 7, 9 |
-| 9 | Scans, comparing, listening | 45 | 2, W | 7, 8 |
+| 9 | Scans, comparing, listening | 47 | 2, W | 7, 8 |
 | 10 | The whole document: heads, forms, for everybody | 48 | 7 | 9, 11 |
 | 11 | Paragraphs and the hard cases | 35 | 7, 9 | 10 |
 | 12 | Printing, folder, C, and the small rest | 40 | 4 | any |
 | A | **Agents**, outside and in a panel of ours | 21 | 1, 2, W | 3 to 9 |
 
 ### 0. What is wrong today, 15 rounds
+Running: rounds 3451, 3465, 3466, 3467 and 3469.
 - **Signatures**: a page changed after signing is told as unchanged (F1, 10905), also where it was changed between two signatures (11104); the signer is whoever they type they are (F2,
   10908); a time stamp is reported as a refused person (F3, 10914); three wrong sentences more (F4 to F6). F7, the verdict that cannot be seen, is
   stage 2. With them the open signature reviews: 3455 G1 (six ways to hide a change), 3446 G2, 3434 G2.
 - **Tools**: splitting's size and time (11059), silent mending (11065 points 1 and 2).
-- **Printing**: round 3451, already briefed.
+- **Printing**: round 3451.
 - **Lists**: what rounds 3444, 3452 and 3456 left; the audit queue counted again against the joined tree, since many of its *open* entries are
   mended there, and what is still high mended. Two highs were looked up in the code and are open: the Windows page for screen readers, and a
   key typed in a form that has the whole page read again.
 - **Done when** the 18 signed test files each get the right first sentence; ISO 32000-2 splits into pages of the size qpdf's have; a file cut short
   ends with 3 in every verb.
 
-### 1. A window one recognises, 13 rounds
+### 1. A window one understands, 17 rounds
 The headings (10750, 10753) first, then the usual keys (10756), page number and zoom (10757), right click (10755), the command search
 (10751), panel, message line and row (10758, 10759, 10752), undo that says what (10840). Windows: a menu bar, *Open* and *Find*.
-- **Done when** a test walks each menu map and finds every entry that exists, by menu, key and search; and a person who never saw the program opens,
-  searches, goes to page 40 and undoes a highlight without asking.
+**The two forms of the tools** (11127, 4 rounds) stand on the same table: seven tasks, *Read, Comment, Edit, Pages, Form, Sign, Document*, each a tab of the ribbon or a strip under the plain row
+([what stands where](ribbon.md)). As delivered Windows shows the ribbon, the others the row. One family of pictures (11128).
+- **Done when** a test walks each menu map and finds every entry that exists, by menu, key and search; the errands of ADR 11126 that exist by then
+  stay within their steps, in both forms; and a person who never saw the program opens, searches, goes to page 40 and undoes a highlight without asking.
 
 ### W. Every file in the locked process, 12 rounds, beside the others
 Not new: agreed in A1128 and A2871, three rounds of fifteen are built. It must be over before stage 5 hands the program out and stage 7 writes
@@ -111,11 +117,11 @@ The grid with undo (10822), dragging (10823), combine (10967, 11058), split (110
 - **Done when** two filled forms with the same field names become one file with all answers, by the mouse alone, and every step comes back with
   Ctrl+Z.
 
-### 4. Everyday tasks, 28 rounds
-Make smaller with measured sizes (11056), an archive in three steps, losses first (11053, 11054), check (10970, 11055), what else is in
+### 4. Everyday tasks, 33 rounds
+Make smaller with measured sizes, and **a page whose painting is what is heavy drawn as a picture, letters kept** (11056, 7 rounds with it); errands that begin without a document, and the next one offered (11130), an archive in three steps, losses first (11053, 11054), check (10970, 11055), what else is in
 this file (10956), clean copy (10842 points 3 to 5), details by command (11062). Beneath all: settings kept as a task (11050), many files
 (11051), *Do the same to other files…* (10969).
-- **Done when** each dialogue shows its result before it writes, and *Copy as a command* gives a line that writes the same bytes.
+- **Done when** each dialogue shows its result before it writes, a catalogue page of 8.3 MB that is nearly all paint is under 0.5 MB with its words still found, and *Copy as a command* gives a line that writes the same bytes.
 
 ### 5. Packages, 21 rounds
 Flatpak, Windows, macOS (10989); one name with help and completion (11066); small pictures and the file manager's menu (11072, 11073); the
@@ -126,7 +132,7 @@ KDE folder; the timer (11052); the menu bar on macOS (10761).
 ### 6. Marking and drawing, 24 rounds
 Colours and tools one keeps (10831), line, box, pen, cloud (10828), stamps and one's handwriting (10830, 10925), several at once
 (10833), links and bookmarks (10818, 10819), comments as a list and as small files (10958, 10959), typing on a flat form (10960).
-- **Done when** a drawing marked up here looks the same in Acrobat Reader, Okular and Firefox.
+- **Done when** a drawing marked up here looks the same in three readers of other makers (today Acrobat Reader, Okular and Firefox).
 
 ### 7. Changing the page, 41 rounds
 A line (10800), letters the font lacks (10801), the change against what was (10802), new text (10805), look (10808), replace (10806),
@@ -141,8 +147,8 @@ signing: sheet, identities, box, what is allowed, time, many, cloud (10917 to 10
 10924), 20 rounds.
 - **Done when** a contract signed here is called valid by Acrobat Reader and by the EU's public checking service, and one signed there by us.
 
-### 9. Scans, comparing, listening, 45 rounds
-Recognition (10952, 10953), side by side and comparison (10981, 10950, 10951), of a signed version
+### 9. Scans, comparing, listening, 47 rounds
+Recognition (10952, 10953), crooked scans straightened (11129), side by side and comparison (10981, 10950, 10951), of a signed version
 too (10906), reading aloud and flowing text (10973, 10980), search in
 a folder (10982), tables and text out (10963, 11075), find and black out (10955), pictures that become pages (10965).
 - **Done when** a scanned letter can be searched after one click with the network off, and a contract with one changed word shows one change.
@@ -190,6 +196,7 @@ the window has it.
 | **Each changed place is marked on the page by itself**, with a picture of what was signed there. | 2 |
 | **A frame that only looks like a signature is told**, and a real one is tied to the window. | 2 |
 | **What will be lost is shown before the file is written**: archive, smaller, split, black out. | 2, 4 |
+| **A page heavy with paint gets small and keeps its letters**; the others that draw such a page do not say what becomes of its words. | 4 |
 | **Whatever reads a strange file is locked in**, recognition included. | W, 9 |
 | **Everything can be undone**, deleted pages too, after a crash too. | 1, 2, 3 |
 | **A suggestion becomes the edit** by one click. | 7 |
@@ -226,14 +233,14 @@ notebook, stage 5. **Not in the count**: the converter's refusals (`66`, `72`), 
 
 - **New code that reads strange files.** Recognition, comparison, export and small pictures each get a locked worker or none is built. Each brings its
   fuzz target in the same round.
-- **Start and memory.** Nothing here may run before page one but one small file of settings, if the owner allows it. The counted gates run at every
+- **Start and memory.** Nothing here may run before page one but one small file of settings, which the owner allowed. The counted gates run at every
   merge. The likely offenders are the row, the settings, the grid's pictures and the index of things on a page.
 - **C libraries.** Tesseract for recognition (locked worker). A card's driver, PKCS#11 (a process of its own that gets a number and never the
-  document). Enchant for spelling on Linux (**we advise against**: it would sit in the host and be fed a document's words; look for one in Rust).
+  document). Not Enchant for spelling: it would sit in the host and be fed a document's words; one in Rust is looked for.
 - **Money.** A certificate for Windows (A636: not before a person has used that window), Apple's yearly fee, a cloud signing contract. Nothing before stage 5.
 - **A Mac.** Without one to look at, macOS stays the plain window, and is not called finished.
-- **The scope.** Stages 0 to 6 need no new sentence, but for a black fill over a redaction and the reading that bookmarks, page numbers and titles
-  are the reader's to set. Stage 7 cannot begin without the owner's sentence; parts of 8 to 11 need others.
+- **The scope.** What the smaller plan needs is in `CLAUDE.md` since 2026-12-28. One sentence is still to be asked, when its stage is
+  near: *a paragraph set again* (stage 11).
 - **Agents.** A document's text can hold orders for them; the limits are therefore in our program (10987). The panel sends text out, which nothing of ours does for this today; it is off, says
   what goes where, and the makers' rules it leans on can change under us.
 - **Edits spoil files.** Each writer is held to other readers and to our own before and after, as the transform tools are.
@@ -246,22 +253,24 @@ rounds of those thirty hours together read about 1050 million.
 
 | | rounds | tokens read | as a multiple of those thirty hours |
 |---|---|---|---|
-| stages 0 and 1 | 28 | 0.7 thousand million | two thirds |
-| stages 0 to 5 with W: the first release | 165 | 4.1 | four |
-| all | 457 | 11.4 | eleven |
-| **the smaller plan** | 150 | 3.8 | three and a half |
+| stages 0 and 1 | 32 | 0.8 thousand million | three quarters |
+| stages 0 to 5 with W: the first release | 174 | 4.4 | four |
+| all | 468 | 11.7 | eleven |
+| **the smaller plan** | 159 | 4.0 | nearly four |
 
 A stage of 30 to 40 rounds is thus some 0.8 to 1 thousand million. Joining and gating come on top (not measured here; reckon a fifth). What this
 is in weeks depends on what the accounts allow in a week, which this round does not know.
 
-## The smaller plan, about 150 rounds
+## The smaller plan, about 160 rounds
+
+This is what is built. **We look at it together after stage 2.**
 
 | | what | rounds |
 |---|---|---|
-| 0, 1, W | whole | 40 |
+| 0, 1, W | whole, with the ribbon beside the row | 44 |
 | 2 | without dark page, page as picture, folder, *About this document* | 38 |
 | 3 | grid, dragging, combine, field names, crop | 19 |
-| 4 | archive in three steps, make smaller | 7 |
+| 4 | archive in three steps, make smaller with the drawn page, errands without a document | 12 |
 | 5 | Flatpak and Windows only | 4 |
 | 6 | colours, line, box and pen, stamps, handwriting, links | 9 |
 | 7 | change a line, missing letters, the change seen first, new text, replace | 18 |
@@ -269,4 +278,4 @@ is in weeks depends on what the accounts allow in a week, which this round does 
 | 9 | recognition | 7 |
 
 It has every line of *what nobody else has* but the folder's click, the command from the dialogue and the suggestion that becomes an edit. It
-lacks things moved about on the page, forms built, comparison, cards and agents; agents that read are 5 rounds more, agents that suggest 10. Good places to stop and look: after 2, after 5, after 7.
+lacks things moved about on the page, forms built, comparison, cards and agents; agents that read are 5 rounds more, agents that suggest 10. Further places to stop and look: after 5, after 7.

@@ -1,6 +1,6 @@
 # 11054 — An archive is seen beside the original before it is kept
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3462.
 Clauses: ISO 19005-2 section 6.2. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context
@@ -32,8 +32,7 @@ their *content* is ADR 10950.
 
 **Size.** 2 rounds.
 
-**Left to the owner.** The word of 2026-12-23 put a *comparison run* outside the converter. This is a look before saving, in the window, and writes
-nothing; proposed as allowed. If not, points 2 to 4 go and point 1 stays.
+**Answered** (`doc/questions/A2948`). Yes: the look writes nothing (item 12).
 
 **In charge.** This ADR for the look before saving. The comparison of pictures beneath it is built once, here or with ADR 10905, whichever comes
 first, and used by both.

@@ -1,6 +1,6 @@
 # 10905 — What was changed after a signature is said first, and never under the word valid
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2, §7.5.6.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3460. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2, §7.5.6.
 
 Amends the words of ADR 3937, not its verdict.
 
@@ -32,7 +32,7 @@ permitted objects can be tricked past that.
 
 **Systems.** None. **Beneath.** `Compared` (`notes.rs:3225`). **Size:** 1 round, which mends F1; the rest is in ADRs 11103 to 11105.
 
-**Scope.** In scope. **Left to the owner.** F1 ahead of the plan?
+**Scope.** In scope. **Answered** (`doc/questions/A2948`). Yes, in stage 0.
 
 **In charge.** This ADR for the two statements; ADRs 11103 to 11105 for finding, baseline and loudness.
 

@@ -1,6 +1,6 @@
 # 10831 — The last look of a mark is the next one's, and a look worth keeping gets a digit
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.2 (`/C`, `/BS`, `/F`), §12.5.3, §12.5.4, §12.5.6.2 (`/CA`).
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3459. Clauses: ISO 32000-2 §12.5.2 (`/C`, `/BS`, `/F`), §12.5.3, §12.5.4, §12.5.6.2 (`/CA`).
 
 ## Context
 

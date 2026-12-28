@@ -1,6 +1,6 @@
 # 11067 — The silent printer can be asked what there is, and prints as a dialogue does
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3462.
+Status: accepted (`doc/questions/A2948`); built in stage 12. Session 3462.
 Clauses: ISO 32000-2 §12.2, Table 147. Keys in square brackets are rows of `doc/products/tools-sources.md`.
 
 ## Context

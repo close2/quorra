@@ -1,6 +1,6 @@
 # 11102 — What was changed after signing stands on the page by itself, in a layer of the window
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
+Status: accepted (`doc/questions/A2948`), in the smaller plan. Session 3464. Clauses: ISO 32000-2 §12.8.1, §7.5.6.
 
 Takes the place of ADR 10904, points 2 and 4. Fills the line of ADR 10900.
 
@@ -34,7 +34,7 @@ F-compare]; Acrobat has a command in a menu of its panel [A-xi]; Okular opens th
 **Systems.** A column beside the page in each toolkit, and the overlay the windows already draw for a selection. **Beneath.** Places and kinds as data from
 `viewer-core` (ADRs 11103 to 11105); windows hold no sentence. **Size:** 4 rounds over four windows. **Cost:** nothing before page one is shown.
 
-**Scope.** In scope: the program's own layer, no mark in the document. **Left to the owner.** On as delivered: proposed, yes.
+**Scope.** In scope: the program's own layer, no mark in the document. **Answered** (`doc/questions/A2948`). Yes, on as delivered.
 
 ## Not chosen
 

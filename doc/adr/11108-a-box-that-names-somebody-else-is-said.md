@@ -1,6 +1,6 @@
 # 11108 — A box that names somebody else than the certificate is said
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, Table 255.
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3464. Clauses: ISO 32000-2 §12.7.5.5, Table 255.
 
 Completes ADR 10908.
 

@@ -1,6 +1,6 @@
 # 10957 — Every comment stands in a list beside the pages
 
-Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3461. Clauses: ISO 32000-2 §12.5.6.2, §12.5.6.3, §12.5.6.4, §12.5.6.14. Keys in square brackets are rows of
+Status: proposed, with `doc/questions/Q2948`: outside the smaller plan `A2948` took, so it waits for the look after stage 2. Session 3461. Clauses: ISO 32000-2 §12.5.6.2, §12.5.6.3, §12.5.6.4, §12.5.6.14. Keys in square brackets are rows of
 `doc/products/selling-features-sources.md`.
 
 ## Context
