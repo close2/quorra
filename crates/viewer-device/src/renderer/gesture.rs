@@ -50,7 +50,8 @@ fn arrangement(
             continue;
         };
         placed.push(Placed {
-            of: crate::stale::Picture::new(request.document, request.page, request.ink),
+            of: crate::stale::Picture::new(request.document, request.page, request.ink)
+                .at_first_look(request.first_look),
             list: Arc::clone(&request.list),
             target: TargetSpec {
                 width,

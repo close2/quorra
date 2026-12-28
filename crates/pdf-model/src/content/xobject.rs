@@ -57,7 +57,11 @@ impl Interpreter<'_> {
             self.note_missing_resource("XObject", &name, "is not in /XObject");
             return;
         };
-        let named = entry.as_reference();
+        // The object and not its name: a structure element's `/Obj` or `/Stm`, or another resource
+        // name, may reach the same one through another reference (§7.3.10).
+        let named = entry
+            .as_reference()
+            .map(|named| self.document.place_of(named).0);
         let object = self.document.resolve(&entry);
         let Some(stream) = object.as_stream().cloned() else {
             self.note_missing_resource("XObject", &name, "is not a stream");

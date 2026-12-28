@@ -386,6 +386,9 @@ pub struct ViewState {
     /// unread, for a reading wanted only for its marks; see
     /// [`Self::set_structure_deferred`].
     structure: StructureReading,
+    /// The first look a page is being read for, where it is ([`crate::content::first_look`]): set on
+    /// the copy of a host's state that reading makes, and on no other.
+    first_look: Option<crate::content::first_look::Looking>,
     /// Annotations a person has **added**, in the order they added them.
     ///
     /// The fifth thing in this struct that comes from outside the document, and the first that
@@ -1391,6 +1394,7 @@ impl ViewState {
                 monitors: [false; 7],
             },
             structure: StructureReading::Asked,
+            first_look: None,
             added: Vec::new(),
             retyped: BTreeMap::new(),
             removed: BTreeMap::new(),

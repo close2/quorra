@@ -1089,7 +1089,7 @@ impl App {
         Self {
             // No viewport until the window exists. The core renders nothing into one with no
             // extent, which is exactly right: there is nothing to render into yet.
-            viewer: Viewer::new(0, 0, 1.0),
+            viewer: viewer_host::loading::viewer((0, 0)),
             // One document, and the strip draws nothing at all for one — the launch path opens
             // exactly the one document it always has, under exactly the name it always had.
             documents: viewer_host::Documents::new(

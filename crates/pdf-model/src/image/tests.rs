@@ -879,6 +879,7 @@ fn a_short_one_byte_raster_is_completed_as_its_twin() {
             stated_height: Some(7),
             within: None,
             told: Vec::new(),
+            coarse: false,
         };
         match parts.completed().picture {
             super::Picture::Complete(image) | super::Picture::Masked { base: image, .. } => image,
@@ -1312,6 +1313,7 @@ fn a_grey_frame_is_written_one_byte_as_its_twin() {
                 whole_grid: false,
                 one_byte: allowed,
                 window: None,
+                detail: super::Detail::Whole,
             };
             let samples =
                 super::dct::decode_dct(at, &source, (48, 200), painting, super::InFlight::Alone)

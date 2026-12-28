@@ -33,6 +33,7 @@ pub(crate) fn here(request: &Request<'_>) -> Result<Decoded, SandboxError> {
             reduction,
         } => jbig2(data, globals, *reduction).map(Decoded::Bilevel),
         Request::Jpx { data, indices } => jpx(data, *indices).map(Decoded::Raster),
+        Request::JpxCoarser { data } => jpx_coarser(data).map(Decoded::Raster),
         Request::JpxWhole {
             data,
             indices,
@@ -182,6 +183,9 @@ enum JpxBudget {
     /// Step down the resolution progression until [`MAX_SAMPLES`] admits the grid: the viewer's
     /// answer, which §7.4.9 NOTE 3 permits.
     StepDown,
+    /// One resolution level below the one [`Self::StepDown`] settles on, or nothing: a first look at
+    /// a picture whose own decode follows (ADR 10664).
+    Coarser,
     /// The codestream's full resolution or nothing, within the stated number of samples: the
     /// answer of a writer that must carry the image's own grid (ADR 1333).
     Whole(u64),
@@ -1402,7 +1406,9 @@ fn jpx_within_budget(
         }
         return Ok((image, stated));
     }
-    while samples > MAX_SAMPLES {
+    // One step more than the budget asks for, taken once the budget is met.
+    let mut coarser = budget == JpxBudget::Coarser;
+    while samples > MAX_SAMPLES || std::mem::take(&mut coarser) {
         let target = ((image.width() / 2).max(1), (image.height() / 2).max(1));
         let reduced_settings = DecodeSettings {
             target_resolution: Some(target),
@@ -1411,6 +1417,9 @@ fn jpx_within_budget(
         let reduced =
             Image::new(data, &reduced_settings).map_err(|error| format!("JPX: {error}"))?;
         let reduced_samples = count(reduced.width(), reduced.height());
+        if reduced_samples >= samples && samples <= MAX_SAMPLES {
+            return Err("JPX: the codestream has no coarser resolution level".to_owned());
+        }
         if reduced_samples >= samples {
             return Err(format!(
                 "JPX: {}x{} in {declared_channels} channels is {} samples, beyond the \
@@ -1470,6 +1479,16 @@ pub(crate) fn jpx(data: &[u8], indices: bool) -> Result<Raster, String> {
     jpx_under(data, indices, JpxBudget::StepDown)
 }
 
+/// Decodes a JPEG 2000 image one resolution level below the one [`jpx`] settles on, or refuses
+/// where the codestream has none (ADR 10664).
+///
+/// # Errors
+///
+/// Returns a description of what the decoder refused.
+pub(crate) fn jpx_coarser(data: &[u8]) -> Result<Raster, String> {
+    jpx_under(data, false, JpxBudget::Coarser)
+}
+
 /// Decodes a JPEG 2000 image at its full resolution, within `samples`, or refuses.
 ///
 /// [`jpx`]'s reduction is the viewer's to take — §7.4.9 NOTE 3 lets an application "select and
@@ -1487,7 +1506,7 @@ pub(crate) fn jpx_whole(data: &[u8], indices: bool, samples: u64) -> Result<Rast
     jpx_under(data, indices, JpxBudget::Whole(samples))
 }
 
-/// [`jpx`] and [`jpx_whole`], which differ only in how the budget is kept.
+/// [`jpx`], [`jpx_coarser`] and [`jpx_whole`], which differ only in how the budget is kept.
 fn jpx_under(data: &[u8], indices: bool, budget: JpxBudget) -> Result<Raster, String> {
     use hayro_jpeg2000::{ColorSpace, DecodeSettings, DecoderContext};
 
@@ -1600,7 +1619,7 @@ fn jpx_under(data: &[u8], indices: bool, budget: JpxBudget) -> Result<Raster, St
         depths,
         data,
     } = match budget {
-        JpxBudget::StepDown => jpx_samples(&decoded),
+        JpxBudget::StepDown | JpxBudget::Coarser => jpx_samples(&decoded),
         JpxBudget::Whole(_) => jpx_own_integers(&image, &decoded)?,
     };
     Ok(Raster {

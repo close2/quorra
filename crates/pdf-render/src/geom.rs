@@ -508,6 +508,12 @@ impl Path {
             .get_or_init(|| crate::collapsed::any_subpath_collapses(self))
     }
 
+    /// Makes room for `more` commands about to be appended one by one, so that a path whose length
+    /// is known grows once for them.
+    pub fn reserve(&mut self, more: usize) {
+        self.commands.reserve(more);
+    }
+
     /// Appends a command.
     pub fn push(&mut self, command: PathCommand) {
         self.commands.push(command);

@@ -12,13 +12,64 @@ use pdf_syntax::{Dictionary, Document, ImageStream, Object, Site, Stream};
 use crate::colour::{Conversion, ExtendedEncoding, ExtendedSrgb};
 use crate::refusal::{Fallback, Refusal, Refused, Told};
 
-use super::ImageError;
 use super::combine::alpha_on_grid;
 use super::convert::channel;
 use super::device_scale::SoftMaskAtDeviceScale;
 use super::dispatch::{SamplesOnGrid, positive_integer};
 use super::space::{ColourSpace, Decode, Dictionaries, space_name};
 use super::unpack::{Painting, Prematte, Samples, pack_bits, unpack};
+use super::{Detail, ImageError};
+
+/// Processor instructions a decode takes for each sample of each component, and for each byte of the
+/// codestream: least squares over codestreams of the pdf.js corpus from a tenth of a megapixel up,
+/// each decoded under `perf stat -e instructions:u` (`pdf-sandbox`'s `jpx_level_cost`). The sum is
+/// within 27 % of every one of them (ADR 10664).
+const INSTRUCTIONS_PER_SAMPLE: u64 = 107;
+/// See [`INSTRUCTIONS_PER_SAMPLE`].
+const INSTRUCTIONS_PER_BYTE: u64 = 1204;
+
+/// What a tenth of a second of decoding is, in instructions: under it a picture is not worth
+/// showing twice (`doc/questions/A2842`). ADR 10297's 3 210 million took 0.8 seconds.
+const WORTH_A_FIRST_LOOK: u64 = 400_000_000;
+
+/// `data` decoded, and whether to a coarser level than the picture's own: the first look a reading
+/// asked for, where the picture's samples are amounts, which a stencil's, a colour key's and an
+/// `Indexed` space's are not.
+fn decoded(data: &[u8], indices: bool, painting: Painting) -> Result<(Decoded, bool), ImageError> {
+    let amounts = !indices && !painting.is_mask && painting.colour_key.is_none();
+    if painting.detail == Detail::FirstLook
+        && amounts
+        && let Some(coarse) = first_look(data)
+    {
+        return Ok((coarse, true));
+    }
+    let whole = pdf_sandbox::decode(&Request::Jpx { data, indices }).map_err(ImageError::from)?;
+    Ok((whole, false))
+}
+
+/// `data` decoded one resolution level coarser, where its own decode is slow enough to be worth a
+/// first look; `None` where it is quick, and where it has no such level or that level does not
+/// decode, in which cases the caller decodes the picture itself and answers what that does.
+///
+/// **How slow it is is told from the codestream's size and its `SIZ` marker, never from a clock**, so
+/// which picture a page first shows is a function of the bytes.
+fn first_look(data: &[u8]) -> Option<Decoded> {
+    // not a repair: the picture's own decode follows wherever there is no first look.
+    let codestream = crate::jpeg2000::Headers::parse(data).ok()?.codestream?;
+    let side = |grid: u32, offset: u32| u64::from(grid.saturating_sub(offset));
+    let samples = side(codestream.grid_width, codestream.x_offset)
+        .saturating_mul(side(codestream.grid_height, codestream.y_offset))
+        .saturating_mul(codestream.depths.len() as u64);
+    let instructions = samples
+        .saturating_mul(INSTRUCTIONS_PER_SAMPLE)
+        .saturating_add((data.len() as u64).saturating_mul(INSTRUCTIONS_PER_BYTE));
+    if instructions < WORTH_A_FIRST_LOOK {
+        return None;
+    }
+    // not a repair: §7.4.9 NOTE 3 lets a reader choose a lower resolution, and the whole decode answers
+    // for a codestream that has none.
+    pdf_sandbox::decode(&Request::JpxCoarser { data }).ok()
+}
 
 /// Decodes a JPEG 2000 image through the sandbox.
 ///
@@ -65,11 +116,7 @@ pub(super) fn decode_jpx(
     );
 
     let choice = jpx_colour_choice(&source.data, declared_space.is_some(), Sycc::ByAnnexC);
-    let decoded = pdf_sandbox::decode(&Request::Jpx {
-        data: &choice.data,
-        indices,
-    })
-    .map_err(ImageError::from)?;
+    let (decoded, coarse) = decoded(&choice.data, indices, painting)?;
     let Decoded::Raster(mut raster) = decoded else {
         return Err(ImageError::Malformed {
             detail: "JPEG 2000 did not decode to component samples".to_owned(),
@@ -158,6 +205,7 @@ pub(super) fn decode_jpx(
         layout: pdf_render::SampleLayout::Rgba,
         window: None,
         told,
+        coarse,
     })
 }
 
@@ -685,6 +733,7 @@ fn jpx_stencil(
         layout: pdf_render::SampleLayout::Rgba,
         window: None,
         told: Vec::new(),
+        coarse: false,
     })
 }
 

@@ -642,7 +642,7 @@ fn annotation_contents(
         let text = if let Some(retyped) = open.view.annotation(object).contents {
             retyped.to_owned()
         } else {
-            let stated = open.document.get(object);
+            let stated = open.document.value_of(object);
             let Some(dict) = added.get(&object).copied().or_else(|| stated.as_dict()) else {
                 continue;
             };
@@ -814,7 +814,7 @@ fn subtype(open: &Open, page: Option<ObjectId>, annotation: ObjectId) -> Option<
         .added_on(page)
         .find(|added| added.id == annotation)
         .map_or_else(
-            || open.document.get(annotation).as_dict().and_then(of),
+            || open.document.value_of(annotation).as_dict().and_then(of),
             |added| of(&added.dict),
         )
 }

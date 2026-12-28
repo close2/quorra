@@ -310,6 +310,8 @@ pub struct Viewer {
     /// the same route [`pdf_model::view::ViewState::set_magnification`] takes and for the same
     /// reason — rule 1 makes that state the only channel into interpretation. ADR 0245.
     delegated: pdf_model::view::WidgetAppearances,
+    /// Whether a page nobody has seen is first read for a first look ([`Self::takes_a_first_look`]).
+    first_look: bool,
     /// §8.11.4.4's answers about this reader: who they are, and what language this is in.
     ///
     /// The eighth host-supplied policy value, held here for `delegated`'s reason — it is a fact
@@ -545,6 +547,7 @@ impl Viewer {
             sequence_budget: pdf_model::view::MAX_SEQUENCE_TIME,
             keys: pdf_model::view::Keys::default(),
             delegated: pdf_model::view::WidgetAppearances::default(),
+            first_look: false,
             audience: pdf_model::optional_content::Audience::NONE,
             clock: None,
             author: None,

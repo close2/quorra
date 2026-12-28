@@ -43,7 +43,8 @@ use pdf_syntax::{Dictionary, Document, Object, Stream};
 use crate::colour::Conversion;
 
 use super::cache::COLOUR_SPACES;
-use super::{ImageError, MaskCache, Parts, decode_parts};
+use super::dispatch::decode_parts_in;
+use super::{Detail, ImageError, InFlight, MaskCache, Parts};
 
 /// How many bytes of rasters decoded ahead may wait for their `Do` at once.
 ///
@@ -70,6 +71,8 @@ pub(crate) const AHEAD_FLOOR: u64 = 1 << 14;
 /// The table of decodes started ahead of their `Do`, shared between the interpreter and the pool.
 #[derive(Debug, Default)]
 pub(crate) struct DecodesAhead {
+    /// Which picture the page asks its decodes for.
+    detail: Detail,
     /// The slots, and whether the interpretation still wants any.
     state: Mutex<Slots>,
     /// Signalled whenever a slot leaves [`Progress::Running`].
@@ -121,6 +124,14 @@ enum Progress {
 }
 
 impl DecodesAhead {
+    /// An empty table whose decodes are asked for `detail`, which is what the page's own are.
+    pub(crate) fn of(detail: Detail) -> Self {
+        Self {
+            detail,
+            ..Self::default()
+        }
+    }
+
     /// The lock, whatever a panicking decode left it holding: every transition below leaves the
     /// state whole, and [`Progress::Abandoned`] is how a slot says it has no answer.
     fn slots(&self) -> std::sync::MutexGuard<'_, Slots> {
@@ -197,13 +208,12 @@ impl DecodesAhead {
                 colour_spaces,
             );
         }
-        let answer = decode_parts(
+        let answer = decode_parts_in(
             document,
             stream,
-            &read,
-            pdf_render::Color::BLACK,
-            &into,
+            (&read, pdf_render::Color::BLACK, &into),
             &mut MaskCache::default(),
+            (InFlight::AmongOthers, None, self.detail),
         );
         unwinding.settle(Progress::Done(answer));
     }
@@ -410,7 +420,7 @@ mod tests {
             .take(&stream, &Object::Null, &Conversion::device())
             .expect("a decode that agrees answers")
             .expect("the image decodes");
-        let direct = super::decode_parts(
+        let direct = crate::image::decode_parts(
             &document,
             &stream,
             &Dictionary::new(),

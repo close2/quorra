@@ -551,9 +551,10 @@ impl Retained {
     /// A frame of `request` finished as `raster`: keeps a reduction of it where none of that page
     /// at this ink is held, and answers whether it did.
     ///
-    /// A frame drawn under an ink the store has since been told is gone keeps nothing.
+    /// A frame drawn under an ink the store has since been told is gone keeps nothing, and neither does
+    /// one of a page's first look: the page itself follows it under the same ink.
     pub fn landed(&mut self, request: &RenderRequest, raster: &Raster) -> bool {
-        self.keep(request.document, request.page, request.ink, raster)
+        !request.first_look && self.keep(request.document, request.page, request.ink, raster)
     }
 
     fn ink_is(&mut self, document: DocumentId, ink: u64) {
@@ -782,6 +783,7 @@ fn taps(out: u32, source: u32, step: usize) -> Option<(usize, Vec<usize>)> {
 #[cfg(test)]
 mod tests {
     use pdf_render::{DisplayList, Raster, RasterFormat, Size, TargetSpec};
+    use viewer_core::RenderRequest;
     use viewer_core::{
         Answer, Command, DocumentId, FrameView, PageGeometry, PagePixels, Query, Viewer, Zoom,
     };
@@ -799,6 +801,27 @@ mod tests {
             data: pixel
                 .repeat(usize::try_from(width.saturating_mul(height)).expect("a test's raster")),
         }
+    }
+
+    /// A frame of a page's first look leaves no picture behind, and the page itself does, under the
+    /// same ink (ADR 10665).
+    #[test]
+    fn a_first_look_is_not_retained() {
+        let list = DisplayList::new(Size::new(100.0, 100.0));
+        let mut request = RenderRequest {
+            token: viewer_core::RenderToken::of_the_host(0),
+            document: DocumentId(1),
+            page: 0,
+            target: TargetSpec::for_page(&list, 1.0, 1 << 20).expect("a small page"),
+            list: std::sync::Arc::new(list),
+            ink: 7,
+            first_look: true,
+        };
+        let frame = filled(100, 100, [0, 0, 255, 255]);
+        let mut retained = Retained::default();
+        assert!(!retained.landed(&request, &frame));
+        request.first_look = false;
+        assert!(retained.landed(&request, &frame));
     }
 
     /// The owner's case with no frame at all: a column zoomed out puts page 2 on the screen, the

@@ -935,13 +935,21 @@ pub struct RenderRequest {
     /// It counts changes rather than naming them, and it is per document — `crate::open::Open`
     /// increments it in the one place that already decides what "the ink is stale" means. So the
     /// identity of a page's picture is `(document, page, ink)`: equal means the same commands,
-    /// different means a picture to throw away. A page read while the document changed is asked for
+    /// different means a picture to throw away, and [`Self::first_look`] is the one thing beside it.
+    /// A page read while the document changed is asked for
     /// under the older ink it was read under until it is read again (ADR 10181,
     /// [`crate::Viewer::is_behind`]), so two requests made at once may carry two inks.
     ///
     /// It says nothing about the *target*: the same ink at a new magnification is the same
     /// picture at a different size, which is exactly the case [`Self::list`] is shared for.
     pub ink: u64,
+    /// Whether [`Self::list`] is the page's first look, with a slow picture of it still coarse
+    /// ([`crate::Viewer::takes_a_first_look`], ADR 10665).
+    ///
+    /// The page itself is asked for next, **under the same ink**, so the two are different pictures
+    /// that [`Self::ink`] alone does not tell apart: a host draws this one and keeps nothing of it, no
+    /// picture to stand in for the page later and no price of drawing it.
+    pub first_look: bool,
 }
 
 impl Event {

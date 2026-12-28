@@ -19,7 +19,8 @@
 //!   samples sit behind, however often the page draws it (A1715, ADR 4486);
 //! - **the fonts' resident bytes**, as `pdf_font::LoadedFont::loaded_bytes` and
 //!   `crate::type3::Type3Font::resident_bytes` report them, each distinct font once (A1719, ADR
-//!   4487); a font's kept outlines are bounded per font and charged by the document's font cache;
+//!   4487); the outlines it draws are in the list's line, each once, because the list is what
+//!   holds them ([`super::Interpreter::charge_outline`], ADR 10662);
 //! - **the colour tables**: the presses a page names (ADR 2532) and the meshes its shadings hold
 //!   (ADR 2546);
 //! - **the state stacks**: what every graphics state a `q` saved holds beside itself — its dash
@@ -37,7 +38,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use pdf_render::ImageSource;
+use pdf_font::{Code, LoadedFont, OutlinesPast};
+use pdf_render::{ImageSource, Path};
 
 use super::Interpreter;
 use super::font::Font;
@@ -112,6 +114,8 @@ pub(super) struct Resident {
     fonts: BTreeMap<usize, (Font, usize)>,
     /// Their bytes.
     font_bytes: usize,
+    /// The glyph outlines the page drew.
+    outlines: Outlines,
     /// What the saved graphics states hold now.
     states: usize,
     /// The most they held.
@@ -119,6 +123,98 @@ pub(super) struct Resident {
     /// The share of the account the other pieces of a divided read hold, which this one may not
     /// spend (ADR 1880); zero for a run that is the whole page.
     held_back: u64,
+}
+
+/// The outlines of the glyphs a page showed, each once.
+#[derive(Debug, Default)]
+struct Outlines {
+    /// Each outline charged, by its address, held for the reason the rasters are.
+    charged: BTreeMap<usize, Arc<Path>>,
+    /// The glyphs shown last, each in the place its font and code give it; empty until a glyph is
+    /// shown.
+    ///
+    /// **What it buys**: a page of text shows a few dozen glyphs thousands of times, and nearly
+    /// every show is answered here by one comparison, where the font takes its lock and walks its
+    /// cache and the charge walks a map of its own. The measurement is ADR 10662's.
+    recent: Vec<Option<Shown>>,
+    /// The outlines their fonts had no room for.
+    past: OutlinesPast,
+}
+
+impl Clone for Outlines {
+    /// What a checkpoint keeps of these: [`Self::recent`] is a memo that fills again.
+    fn clone(&self) -> Self {
+        Self {
+            charged: self.charged.clone(),
+            recent: Vec::new(),
+            past: self.past.clone(),
+        }
+    }
+}
+
+/// One glyph a page showed, and what it drew, which is charged.
+#[derive(Debug, Clone)]
+struct Shown {
+    /// The font, held so that its address names it and no other.
+    program: Arc<LoadedFont>,
+    /// The code shown.
+    code: Code,
+    /// What it draws.
+    outline: Arc<Path>,
+}
+
+/// How many glyphs [`Outlines::recent`] has places for: one font's single-byte codes, each its own.
+const RECENT_GLYPHS: usize = 256;
+
+impl Outlines {
+    /// The place in [`Self::recent`] of `code` of `program`.
+    ///
+    /// The font's address moves its codes, so that two fonts shown in turn do not share every
+    /// place; an allocation of this size is aligned to 16 bytes at least, so its low four bits say
+    /// nothing.
+    #[inline]
+    fn place(program: &Arc<LoadedFont>, code: Code) -> usize {
+        // not a repair: a place in a memo, whose entry names its font and code, so a code with no
+        // `usize` of its own would share a place and never an answer.
+        let code = usize::try_from(code.value()).unwrap_or(0);
+        ((address(program) >> 4) ^ code) & (RECENT_GLYPHS - 1)
+    }
+
+    /// The outline `code` of `program` draws, where it is one of the glyphs shown last.
+    #[inline]
+    fn shown(&self, place: usize, program: &Arc<LoadedFont>, code: Code) -> Option<Arc<Path>> {
+        let shown = self.recent.get(place)?.as_ref()?;
+        (shown.code == code && Arc::ptr_eq(&shown.program, program))
+            .then(|| Arc::clone(&shown.outline))
+    }
+
+    /// Whether `outline`, which `code` of `program` draws, is on the page for the first time; it
+    /// is one of the glyphs shown last from now on.
+    fn is_new(
+        &mut self,
+        place: usize,
+        program: &Arc<LoadedFont>,
+        code: Code,
+        outline: &Arc<Path>,
+    ) -> bool {
+        if self.recent.is_empty() {
+            self.recent.resize(RECENT_GLYPHS, None);
+        }
+        if let Some(recent) = self.recent.get_mut(place) {
+            *recent = Some(Shown {
+                program: Arc::clone(program),
+                code,
+                outline: Arc::clone(outline),
+            });
+        }
+        match self.charged.entry(address(outline)) {
+            std::collections::btree_map::Entry::Occupied(_) => false,
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                entry.insert(Arc::clone(outline));
+                true
+            }
+        }
+    }
 }
 
 impl Resident {
@@ -133,8 +229,9 @@ impl Resident {
     }
 
     /// Takes a later piece's charges into this one, each raster and font still once, and gives
-    /// back the share it held for the others (ADR 1880).
-    pub(super) fn absorb(&mut self, piece: Self) {
+    /// back the share it held for the others (ADR 1880). Answers the bytes of outlines both had
+    /// charged to their lists, which the joined list holds once.
+    pub(super) fn absorb(&mut self, piece: Self) -> usize {
         for (address, samples) in piece.rasters {
             if let std::collections::btree_map::Entry::Vacant(entry) = self.rasters.entry(address) {
                 self.raster_bytes = self.raster_bytes.saturating_add(samples.len());
@@ -151,6 +248,19 @@ impl Resident {
             .states_peak
             .max(self.states.saturating_add(piece.states_peak));
         self.held_back = 0;
+        let mut twice = 0_usize;
+        for (address, outline) in piece.outlines.charged {
+            match self.outlines.charged.entry(address) {
+                std::collections::btree_map::Entry::Vacant(entry) => {
+                    entry.insert(outline);
+                }
+                std::collections::btree_map::Entry::Occupied(_) => {
+                    twice = twice.saturating_add(super::list_budget::outline_bytes(&outline));
+                }
+            }
+        }
+        self.outlines.past.absorb(piece.outlines.past);
+        twice
     }
 
     /// The figures this account keeps, as the lines of a report.
@@ -224,10 +334,10 @@ impl Interpreter<'_> {
     /// whether the account is then past its total (A1719, ADR 4487).
     ///
     /// **Its outlines are not charged here.** What a font keeps of them depends on which glyphs
-    /// every interpretation through the same `FontCache` drew before this one, so charging them
-    /// would make a page's refusal depend on the pages read before it — and `interpret` is a
-    /// function of the document. They are bounded per font where they are kept,
-    /// [`pdf_font::MAX_OUTLINE_BYTES`], and charged by the document's font cache.
+    /// every interpretation through the same `FontCache` drew before this one, so charging what it
+    /// keeps would make a page's refusal depend on the pages read before it — and `interpret` is a
+    /// function of the document. What this page shows of them is charged as it is shown
+    /// ([`Self::charge_outline`]).
     pub(super) fn charge_font(&mut self, font: &Font) -> bool {
         let key = match font {
             Font::Program(program) => address(program),
@@ -241,6 +351,28 @@ impl Interpreter<'_> {
         resident.font_bytes = resident.font_bytes.saturating_add(bytes);
         resident.fonts.insert(key, (font.clone(), bytes));
         self.list_past(0)
+    }
+
+    /// The outline `code` of `program` draws on this page, charged to the list's line at its first
+    /// show, whoever built it: the display list holds it, and so holds it once (ADR 10662).
+    ///
+    /// The same glyph is one outline however often the page shows it and whether or not its font
+    /// had room to keep it, so the charge is a function of the page alone.
+    pub(super) fn outline_of(
+        &mut self,
+        program: &Arc<LoadedFont>,
+        code: Code,
+    ) -> Option<Arc<Path>> {
+        let outlines = &mut self.resident.outlines;
+        let place = Outlines::place(program, code);
+        if let Some(outline) = outlines.shown(place, program, code) {
+            return Some(outline);
+        }
+        let outline = program.outline_on_a_page(code, &mut outlines.past)?;
+        if outlines.is_new(place, program, code, &outline) {
+            self.charge_outline(&outline);
+        }
+        Some(outline)
     }
 
     /// Charges a graphics state a `q` saves, by what it holds beside itself (ADR 4488). Asked

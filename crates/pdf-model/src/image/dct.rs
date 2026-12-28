@@ -119,6 +119,7 @@ fn grey_frame(
         mask_in_alpha: false,
         window: frame.window,
         told: Vec::new(),
+        coarse: false,
     })
 }
 
@@ -242,6 +243,7 @@ pub(super) fn samples_of_frame(
         layout: SampleLayout::Rgba,
         window,
         told: Vec::new(),
+        coarse: false,
     })
 }
 

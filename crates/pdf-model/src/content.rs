@@ -54,6 +54,7 @@ mod content_index;
 pub mod divide;
 pub(crate) mod document_memo;
 mod ext_gstate;
+pub mod first_look;
 mod font;
 pub mod grammar;
 mod guidelines;
@@ -1822,6 +1823,7 @@ impl<'a> Interpreter<'a> {
             resident: resident::Resident::default(),
             forms: markless::FormVerdicts::default(),
             fonts: BTreeMap::new(),
+            stated_fonts: BTreeMap::new(),
             layout_fonts: crate::variable_text::LayoutFonts::sharing(document, across),
             across: Some(across),
             references,
@@ -1981,6 +1983,7 @@ impl<'a> Interpreter<'a> {
             // would be carrying a decoded image per notch to save a decode the annotation half
             // rarely makes.
             fonts: _,
+            stated_fonts: _,
             layout_fonts: _,
             shadings: _,
             resource_tables: _,
@@ -2666,7 +2669,12 @@ fn complete(
 /// has the measurement), and a font outside the family answers here without a lock.
 fn report_unhinted_glyphs(document: &Document, interpreter: &mut Interpreter<'_>) {
     let mut notes = Vec::new();
-    for (key, font) in &interpreter.fonts {
+    let keyed = interpreter
+        .fonts
+        .iter()
+        .map(|(key, font)| (Some(key), font));
+    let stated = interpreter.stated_fonts.values().map(|font| (None, font));
+    for (key, font) in keyed.chain(stated) {
         let Some(Font::Program(program)) = font else {
             continue;
         };
@@ -2675,8 +2683,9 @@ fn report_unhinted_glyphs(document: &Document, interpreter: &mut Interpreter<'_>
             continue;
         };
         let which = match key {
-            FontKey::Referenced(id) => format!("font {id}"),
-            FontKey::NullSubstitute => "the face drawn for a null font".to_owned(),
+            Some(FontKey::Referenced(id)) => format!("font {id}"),
+            Some(FontKey::NullSubstitute) => "the face drawn for a null font".to_owned(),
+            None => "a font the resources state directly".to_owned(),
         };
         notes.push(Unsupported::Font {
             detail: format!(
@@ -3383,6 +3392,9 @@ struct Interpreter<'a> {
     ///
     /// It holds a *failure* as well as a font, which [`Self::across`] deliberately does not.
     fonts: BTreeMap<FontKey, Option<Font>>,
+    /// Those a resource dictionary states directly, by what it states and by whether a stream
+    /// nothing can name selected them ([`Self::stated_font`]).
+    stated_fonts: BTreeMap<(Arc<[u8; 32]>, bool), Option<Font>>,
     /// The `/DA` fonts §12.7.4.3's layouts loaded for the annotations drawn so far, so that a
     /// page of fields set in one face loads it once rather than once a field (ADR 1956) — and
     /// once for the appearance's `Tf` as well, which finds it in [`Self::across`] (ADR 1974).

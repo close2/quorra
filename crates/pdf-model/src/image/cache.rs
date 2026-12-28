@@ -11,7 +11,7 @@ use crate::content::document_memo::DocumentMemo;
 use super::device_scale::SoftMaskAtDeviceScale;
 use super::dispatch::decode_parts_in;
 use super::soft_mask::{SoftMaskEntry, device_scaled_soft_mask, soft_mask_entry};
-use super::{DecodesAhead, ImageError, InFlight, Parts, Picture, Seen};
+use super::{DecodesAhead, Detail, ImageError, InFlight, Parts, Picture, Seen};
 
 /// Soft masks already read for the device to place, keyed by the object that states them.
 ///
@@ -462,7 +462,7 @@ impl RasterCache {
             image,
             (resources, fill, into),
             masks,
-            (None, None),
+            (None, None, Detail::Whole),
         )
     }
 
@@ -481,7 +481,7 @@ impl RasterCache {
         image: NamedStream<'_>,
         (resources, fill, into): (&Dictionary, pdf_render::Color, &Conversion),
         masks: &mut MaskCache,
-        (across, seen): (Option<&DocumentMemo>, Option<Seen>),
+        (across, seen, detail): (Option<&DocumentMemo>, Option<Seen>, Detail),
     ) -> Result<Parts, ImageError> {
         let NamedStream { stream, identity } = image;
         let across = across.filter(|_| identity == StreamIdentity::Allocation);
@@ -560,13 +560,14 @@ impl RasterCache {
                 stream,
                 (&read, fill_of(fill), into),
                 masks,
-                (in_flight, seen),
+                (in_flight, seen, detail),
             )?,
         };
         // not a repair: an absent resource category stays absent (Null), no value is substituted.
         let colour_spaces = read.remove(COLOUR_SPACES).unwrap_or(Object::Null);
         let bytes = parts.bytes().saturating_add(footprint(&colour_spaces));
-        if let Some(memo) = across {
+        // A first look's picture is this reading's alone: the memo's next asker wants the picture.
+        if let Some(memo) = across.filter(|_| !parts.coarse) {
             memo.keep_raster(
                 document,
                 stream,

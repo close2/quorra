@@ -358,9 +358,11 @@ faces (§9.8.3.3) each of those, and for a substituted composite font each face 
 character the chosen face does not draw (ADR 3067). What it holds is bounded in bytes, not in
 glyphs, because one glyph's outline is bounded only by the evaluator's budget:
 `drawing.rs::keep_outline` keeps an answer until the font holds `MAX_OUTLINE_BYTES`, sixty-four
-mebibytes, and past that a glyph is built, drawn and dropped, and built again at its next use (ADR
-4487). So a program is evaluated once per distinct glyph of a loaded font, whatever it answered,
-until that bound; nothing kept is ever evicted.
+mebibytes, and nothing kept is ever evicted (ADR 4487). A glyph past that is kept by the page that
+shows it, for the page's length (`OutlinesPast`, ADR 10662). So a program is evaluated once per
+distinct glyph of a loaded font, whatever it answered, until that bound, and once a page past it.
+The page is charged for each outline it holds, once, whoever built it
+(`crates/pdf-model/src/content/resident.rs::outline_of`).
 The `Arc` is the point of the shape — the second `A` on a page, and the thousandth, is a reference
 count, and stage 5's `render-raster` uploads one outline once however many fills name it.
 
@@ -386,7 +388,7 @@ no glyph at all. The answers are tallied per font into `Coverage`
 (`crates/pdf-model/src/content/text.rs`), once per string by `tally_glyphs`, under the object the font is and
 not its resource name, which a page and a form may each give to a font of their own (ADR 9712) — a
 font written into the resource dictionary itself is no object and is known by a digest of its name
-and its entries (`font.rs::FontOrigin::stated`, ADR 9925) — beside a count of the codes
+and its entries (`font.rs::FontOrigin::stated`, ADR 9925), under which the page also loads it once (ADR 10662) — beside a count of the codes
 drawn as a `.notdef` stand-in. When the page is complete,
 `crates/pdf-model/src/content.rs::complete` calls `report_glyph_coverage`, which writes each
 font's tally as one `Unsupported::Font` sentence per kind of loss: glyphs lost to a repair, glyphs
@@ -459,8 +461,9 @@ flowchart TD
 `crates/pdf-font/src/loading/drawing.rs`, `crates/pdf-model/src/content/text/show.rs`,
 `crates/pdf-model/src/content/text.rs`, `crates/pdf-model/src/content.rs`,
 `crates/pdf-model/src/content/font.rs`, `crates/pdf-model/src/content/run/text_ops.rs`,
+`crates/pdf-model/src/content/resident.rs`,
 `crates/pdf-font/src/loading/findings.rs`, `crates/pdf-font/src/repair.rs` and ADRs 0808, 2550,
-2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712, 9925, 10023 and 10223.
+2586, 2612, 2880, 3067, 3894, 4027, 4487, 6261, 8709, 9203, 9712, 9925, 10023, 10223 and 10662.
 Redraw it when the cache gains an eviction or a second home, when a refusal stops being cached,
 or when the report's order of questions changes.
 

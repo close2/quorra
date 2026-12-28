@@ -1062,10 +1062,11 @@ impl Window {
         };
         same_pages(&partial.pages, pages)
             && self.shown.as_ref().is_none_or(|shown| {
-                !shown
-                    .pages
-                    .iter()
-                    .any(|held| pages.iter().any(|asked| asked.of == held.of))
+                !shown.pages.iter().any(|held| {
+                    pages
+                        .iter()
+                        .any(|asked| asked.of.of_the_page_itself() == held.of)
+                })
             })
     }
 

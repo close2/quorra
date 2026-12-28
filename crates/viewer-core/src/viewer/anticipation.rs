@@ -165,6 +165,19 @@ impl Viewer {
         events.into_iter()
     }
 
+    /// Whether a page nobody has seen yet is first read with its slow JPEG 2000 pictures at a coarser
+    /// level of their codestream, and shown so while it is read whole (`doc/questions/A2842`, ADR
+    /// 10665). Off until a host says so.
+    ///
+    /// **A host that says so hands out the page's own read**: while [`Self::awaits_a_read`] it asks
+    /// [`Self::read_out`], as after an edit made beside a read, and no command it sends meanwhile
+    /// reads the page in place. Only [`Self::anticipating`] and [`Self::read_out`] make a first look,
+    /// so [`Self::anticipate`], a page read ahead and everything that is not a window's page is
+    /// read whole whatever a host says.
+    pub const fn takes_a_first_look(&mut self, takes: bool) {
+        self.first_look = takes;
+    }
+
     /// [`Self::anticipate`] taken apart, so that a host can draw page one on a thread of its own
     /// while the page is read on another (ADR 1855): the page is set up exactly as `anticipate`
     /// sets it up, and what comes back is the read to run and the target its first frame will be
@@ -251,6 +264,15 @@ impl Viewer {
             return None;
         }
         let object = on_screen.object.clone();
+        let unseen = |on_screen: &crate::open::OnScreen| {
+            on_screen.interpreted.is_none() && on_screen.shown.is_none()
+        };
+        let look = if self.first_look && open.on_screen.iter().filter(|one| wanted(one)).all(unseen)
+        {
+            crate::open::Look::First
+        } else {
+            crate::open::Look::Whole
+        };
         let others: Vec<&crate::open::OnScreen> = open
             .on_screen
             .iter()
@@ -274,6 +296,7 @@ impl Viewer {
                     view: &open.view,
                     fonts: &open.fonts,
                     references: &open.references,
+                    look,
                 },
                 budget,
             },
@@ -316,6 +339,7 @@ impl Viewer {
             let foreseen = anticipating.foresee(viewport, scale);
             let Anticipating { open, reader, .. } = anticipating;
             ReadOut {
+                look: reader.look,
                 id: reader.id,
                 page: reader.page,
                 object: reader.object,
@@ -410,6 +434,7 @@ impl Viewer {
             else {
                 if let Some(read_under) = &out
                     && !ink_moved
+                    && !done.coarse
                 {
                     let budget = open.kept_budget();
                     open.kept.came_late(
@@ -436,15 +461,15 @@ impl Viewer {
                     continue;
                 }
             }
-            // What the page was read under, where that is not how the document stands.
-            let behind = out
-                .as_ref()
-                .filter(|_| ink_moved || moved_marks)
-                .map(|read_under| crate::open::Behind {
-                    ink: read_under.ink,
-                    fixed: done.interpretation.view_dependent
-                        && open.view.any_no_zoom(&open.document, &done.object),
-                });
+            // What the page was read under, where that is not how the document stands or not all of
+            // the page is read.
+            let older = ink_moved || moved_marks;
+            let behind = (older || done.coarse).then(|| crate::open::Behind {
+                ink: out.as_ref().map_or(open.ink, |read_under| read_under.ink),
+                fixed: done.interpretation.view_dependent
+                    && open.view.any_no_zoom(&open.document, &done.object),
+                coarse: done.coarse,
+            });
             if layers_moved || behind.is_some_and(|behind| moved_marks && behind.fixed) {
                 open.on_screen[index].is_read_again();
                 continue;
@@ -455,8 +480,8 @@ impl Viewer {
                 open.on_screen[index].replaceable = None;
             }
             let list = Self::install(open, id, index, done, &mut events);
-            if behind.is_some() {
-                open.on_screen[index].behind = behind;
+            open.on_screen[index].behind = behind;
+            if older {
                 // Nor is its text what a search of the document as it stands finds.
                 open.readbacks.forget(page);
             }
@@ -482,6 +507,17 @@ impl Viewer {
                 on_screen.behind.is_some()
                     || (on_screen.interpreted.is_none() && on_screen.revision == 0)
             })
+        })
+    }
+
+    /// Whether a page on the screen stands at its first look ([`Self::takes_a_first_look`]), its own
+    /// read still to come: what a host at rest asks before it rests.
+    #[must_use]
+    pub fn shows_a_first_look(&self) -> bool {
+        self.focused().is_some_and(|open| {
+            open.on_screen
+                .iter()
+                .any(|on_screen| on_screen.behind.is_some_and(|behind| behind.coarse))
         })
     }
 
@@ -661,6 +697,7 @@ pub struct Reader<'a> {
     view: &'a pdf_model::view::ViewState,
     fonts: &'a pdf_model::FontCache,
     references: &'a pdf_model::reference::Supply,
+    look: crate::open::Look,
 }
 
 /// What [`Reader::read`] read, for [`Viewer::anticipated`].
@@ -748,6 +785,7 @@ pub struct ReadOut {
     ink: u64,
     /// [`Open::layers_by_zoom`] when it was handed out.
     layers: u64,
+    look: crate::open::Look,
 }
 
 /// The pages a [`ReadOut`] is reading, as the viewer remembers them until the read comes back.
@@ -807,6 +845,7 @@ impl ReadOut {
             &self.view,
             &self.fonts,
             &self.references,
+            self.look,
         )
     }
 
@@ -912,6 +951,7 @@ impl Reader<'_> {
                     self.view,
                     self.fonts,
                     self.references,
+                    self.look,
                 )
             })),
             out: None,

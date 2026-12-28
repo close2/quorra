@@ -315,9 +315,8 @@ impl Interpreter<'_> {
     fn invoked_by(&self, operands: &[Object], resources: &Dictionary) -> Option<Invoked> {
         let name = name_at(operands, 0)?;
         let entry = self.resource_entry_unrecorded(resources, "XObject", &name)?;
-        let object = entry.as_reference()?;
-        let stream = self.document.resolve(&entry).as_stream().cloned();
-        Some((object, stream))
+        let (object, value) = self.document.place_of(entry.as_reference()?);
+        Some((object, value.as_stream().cloned()))
     }
 
     /// §14.7.5.2's identifier in the property list a `BDC` with `operands` names, inline or

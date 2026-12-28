@@ -188,6 +188,7 @@ fn answer(request: &protocol::Request<'_>, admitted: u64) -> Result<Decoded, Str
         protocol::Request::Jpx { data, indices } => {
             decode::jpx(data, *indices).map(Decoded::Raster)
         }
+        protocol::Request::JpxCoarser { data } => decode::jpx_coarser(data).map(Decoded::Raster),
         protocol::Request::JpxWhole {
             data,
             indices,

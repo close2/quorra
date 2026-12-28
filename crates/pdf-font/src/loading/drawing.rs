@@ -15,6 +15,7 @@ use skrifa::outline::{
 use skrifa::prelude::{LocationRef, Size};
 use skrifa::raw::TableProvider;
 use skrifa::{FontRef, GlyphId, MetadataProvider};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -116,20 +117,42 @@ impl LoadedFont {
     /// [`Self::notdef_stand_in`] says which glyph that was and why.
     #[must_use]
     pub fn outline(&self, code: Code) -> Option<Arc<Path>> {
+        self.outline_by(code, |placed| self.drawing(placed))
+    }
+
+    /// [`Self::outline`] for a page, which keeps in `past` each outline this font has no room for
+    /// ([`super::MAX_OUTLINE_BYTES`]).
+    ///
+    /// So a page draws one glyph of one font from one outline however often it shows it, and what
+    /// the page holds of outlines does not depend on which pages this font drew before (ADR 10662).
+    #[must_use]
+    pub fn outline_on_a_page(
+        self: &Arc<Self>,
+        code: Code,
+        past: &mut OutlinesPast,
+    ) -> Option<Arc<Path>> {
+        self.outline_by(code, |placed| self.drawing_or_past(placed, past))
+    }
+
+    /// The outline `code` draws, each glyph drawn by `drawing`.
+    fn outline_by(
+        &self,
+        code: Code,
+        mut drawing: impl FnMut(Placed) -> Result<Option<Arc<Path>>, OutlineRefused>,
+    ) -> Option<Arc<Path>> {
         // A refusal is kept in the cache rather than dropped here, and `outline_refusal` reads it.
         // not a repair: a refusal is kept in the cache and read through `outline_refusal`; nothing
         // is substituted but the `.notdef` A1264 orders drawn, which `notdef_stand_in` reports.
-        match self.drawing(self.drawn_glyph(code)?) {
+        match drawing(self.drawn_glyph(code)?) {
             Ok(path) => path,
             // not a repair: the stand-in A1264 orders is `.notdef`, which `notdef_stand_in` reports;
             // a `.notdef` that itself does not draw is drawn as nothing.
-            Err(refused) if refused.drawn_as_notdef => self
-                .drawing(Placed {
-                    face: Face::Own,
-                    glyph: self.stand_in_glyph()?,
-                })
-                // not a repair: a `.notdef` the evaluator refuses is drawn as nothing.
-                .unwrap_or(None),
+            Err(refused) if refused.drawn_as_notdef => drawing(Placed {
+                face: Face::Own,
+                glyph: self.stand_in_glyph()?,
+            })
+            // not a repair: a `.notdef` the evaluator refuses is drawn as nothing.
+            .unwrap_or(None),
             Err(_) => None,
         }
     }
@@ -229,15 +252,35 @@ impl LoadedFont {
     /// The refusal is cached beside the outlines because it is the same answer to the same
     /// question: a program evaluated once per distinct glyph, whatever it said.
     fn drawing(&self, placed: Placed) -> Result<Option<Arc<Path>>, OutlineRefused> {
+        self.drawn_and_kept(placed).0
+    }
+
+    /// [`Self::drawing`], with whether this font keeps what it answered.
+    fn drawn_and_kept(&self, placed: Placed) -> (Result<Option<Arc<Path>>, OutlineRefused>, bool) {
         if let Some(cached) = outlines(&self.outlines).glyphs.get(&placed) {
-            return cached.clone();
+            return (cached.clone(), true);
         }
         let built = self.build_outline(placed);
         if built.is_err() {
             self.refused_one.store(true, Ordering::Relaxed);
         }
         let mut cache = outlines(&self.outlines);
-        keep_outline(&mut cache, placed, &built, super::MAX_OUTLINE_BYTES);
+        keep_outline(&mut cache, placed, built, super::MAX_OUTLINE_BYTES)
+    }
+
+    /// [`Self::drawing`], with an outline this font does not keep taken from `past`, or left there.
+    fn drawing_or_past(
+        self: &Arc<Self>,
+        placed: Placed,
+        past: &mut OutlinesPast,
+    ) -> Result<Option<Arc<Path>>, OutlineRefused> {
+        if let Some(path) = past.of(self, placed) {
+            return Ok(Some(path));
+        }
+        let (built, kept) = self.drawn_and_kept(placed);
+        if !kept && let Ok(Some(path)) = &built {
+            past.keep(self, placed, path);
+        }
         built
     }
 
@@ -833,23 +876,75 @@ mod tests {
 
 /// Keeps one glyph's outline in `cache` unless that would take what it holds past `bound`, in
 /// which case the outline is the caller's to draw and drop ([`super::MAX_OUTLINE_BYTES`], ADR
-/// 4487). A second thread that built the same glyph meanwhile finds it kept and keeps nothing.
+/// 4487). Answers the outline to draw and whether the cache holds it: where a second thread built
+/// the same glyph meanwhile, that is the one it kept, so that a kept glyph is one allocation.
 fn keep_outline(
     cache: &mut super::OutlineCache,
     placed: Placed,
-    built: &Result<Option<Arc<Path>>, OutlineRefused>,
+    built: Result<Option<Arc<Path>>, OutlineRefused>,
     bound: usize,
-) {
-    if cache.glyphs.contains_key(&placed) {
-        return;
+) -> (Result<Option<Arc<Path>>, OutlineRefused>, bool) {
+    if let Some(kept) = cache.glyphs.get(&placed) {
+        return (kept.clone(), true);
     }
-    let bytes = super::outline_entry_bytes(built);
+    let bytes = super::outline_entry_bytes(&built);
     let held = cache.bytes.saturating_add(bytes);
     if held > bound {
-        return;
+        return (built, false);
     }
     cache.bytes = held;
     cache.glyphs.insert(placed, built.clone());
+    (built, true)
+}
+
+/// The outlines one page draws that their fonts had no room for, each once.
+///
+/// A font keeps [`super::MAX_OUTLINE_BYTES`] of outlines, and builds a glyph past that afresh each
+/// time it is asked. A page's display list holds every outline it is given, so without this a glyph
+/// shown a thousand times would be a thousand copies in the list. What this holds is what the list
+/// holds, and the page that keeps it charges each outline to its own bound (ADR 10662).
+#[derive(Debug, Clone, Default)]
+pub struct OutlinesPast {
+    /// By the font's address, with the font held so that no other can take that address.
+    fonts: BTreeMap<usize, (Arc<LoadedFont>, KeptOutlines)>,
+}
+
+/// One font's outlines of [`OutlinesPast`].
+type KeptOutlines = BTreeMap<Placed, Arc<Path>>;
+
+impl OutlinesPast {
+    /// The outline kept here for `placed` of `font`. Empty for nearly every page, which is the one
+    /// comparison such a page pays.
+    #[inline]
+    fn of(&self, font: &Arc<LoadedFont>, placed: Placed) -> Option<Arc<Path>> {
+        if self.fonts.is_empty() {
+            return None;
+        }
+        let (_, glyphs) = self.fonts.get(&Arc::as_ptr(font).addr())?;
+        glyphs.get(&placed).cloned()
+    }
+
+    /// Keeps `path` for `placed` of `font`.
+    fn keep(&mut self, font: &Arc<LoadedFont>, placed: Placed, path: &Arc<Path>) {
+        self.fonts
+            .entry(Arc::as_ptr(font).addr())
+            .or_insert_with(|| (Arc::clone(font), BTreeMap::new()))
+            .1
+            .insert(placed, Arc::clone(path));
+    }
+
+    /// Takes in what another part of the page kept; an outline both kept stays the one here.
+    pub fn absorb(&mut self, other: Self) {
+        for (address, (font, glyphs)) in other.fonts {
+            let (_, own) = self
+                .fonts
+                .entry(address)
+                .or_insert_with(|| (font, BTreeMap::new()));
+            for (placed, path) in glyphs {
+                own.entry(placed).or_insert(path);
+            }
+        }
+    }
 }
 
 /// Why a TrueType glyph is not drawn whose description the program holds and nothing reads.
@@ -909,10 +1004,41 @@ mod outline_bound_tests {
                 face: Face::Own,
                 glyph,
             };
-            keep_outline(&mut cache, placed, &built, each * 3);
+            let (_, kept) = keep_outline(&mut cache, placed, built.clone(), each * 3);
+            assert_eq!(kept, glyph < 3, "glyph {glyph}");
         }
         assert_eq!(cache.glyphs.len(), 3, "three fit under the bound");
         assert_eq!(cache.bytes, each * 3, "and the count is theirs");
+    }
+
+    /// 3423-C04: a glyph its font has no room for is one outline for the page that shows it, and
+    /// what a page hands back is the glyph's own whichever page asks.
+    #[test]
+    fn a_page_keeps_one_outline_of_a_glyph_its_font_has_no_room_for() {
+        let (document, dict) = font_dictionary("/BaseFont /Helvetica");
+        let font =
+            Arc::new(LoadedFont::load(&document, &dict, "F1").expect("a standard font loads"));
+        let [a, b] = b"AB".map(Code::single_byte);
+        let kept = font.outline(a).expect("an A");
+        super::outlines(&font.outlines).bytes = super::super::MAX_OUTLINE_BYTES;
+
+        let mut past = super::OutlinesPast::default();
+        let first = font.outline_on_a_page(b, &mut past).expect("a B");
+        let again = font.outline_on_a_page(b, &mut past).expect("a B again");
+        assert!(Arc::ptr_eq(&first, &again), "one outline for the page");
+        let other = font
+            .outline_on_a_page(b, &mut super::OutlinesPast::default())
+            .expect("another page's B");
+        assert!(
+            !Arc::ptr_eq(&first, &other),
+            "the control: the font kept none"
+        );
+        assert_eq!(first, other);
+        let of_the_font = font.outline_on_a_page(a, &mut past).expect("an A");
+        assert!(
+            Arc::ptr_eq(&kept, &of_the_font),
+            "what the font keeps is its own"
+        );
     }
 
     /// The control, on a real font: drawing glyphs grows what the font reports it holds by what it

@@ -33,8 +33,8 @@ png.workspace = true
 # §8.9.5's per-sample colour conversion, on a photograph, is embarrassingly parallel; see
 # `image::rows_per_band` for the measurement that decided the threshold.
 rayon.workspace = true
-# Which font a page's text account is kept for, where the page states the font directly and so
-# under no object number: a digest of what it states (ADR 9925). Already in the tree for §7.6.
+# Which font a page's text account is kept for and a page's loaded font is found by, where the page
+# states the font directly and so under no object number: a digest of what it states (ADRs 9925, 10662). Already in the tree for §7.6.
 sha2.workspace = true
 thiserror.workspace = true
 # §14.3.2's metadata stream, read by `xmp.rs`. See the workspace manifest for why this

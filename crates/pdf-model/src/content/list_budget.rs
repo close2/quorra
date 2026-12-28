@@ -35,6 +35,10 @@
 //!   its property list — none of which is a mark, and all of which a run re-reading one form
 //!   keeps once per reading (ADR 1810).
 //!
+//! **A glyph's outline is charged at its first show on the page** (ADR 10662): every show after it
+//! shares the one path, so a page of text pays each outline once however many glyphs it shows and
+//! however many fonts it names. A stroked glyph is stroked from a path of its own, and each is charged.
+//!
 //! Two charges are made where the thing is made rather than at the check, because one operator can
 //! be the whole budget: **a painted path's segments**, at the painting operator, once however many
 //! commands share the path (`Interpreter::charge_painted`); and **a tiling's copies**, every
@@ -177,6 +181,10 @@ const CHECK_EVERY: usize = 64;
 /// (ADR 8784).
 const CLIP_SEGMENTS_BETWEEN_ASKS: usize = (1 << 20) / size_of::<PathCommand>();
 
+/// How large one glyph's outline is before the bound is asked for it alone: 16 KiB, so that
+/// [`CHECK_EVERY`] glyphs under it add a mebibyte at most.
+const GLYPH_BYTES_ASKED_AT: usize = 16 << 10;
+
 /// What one interpretation has charged to its display list.
 ///
 /// `Copy` so that a checkpoint (`Interpreter::checkpoint`) carries it as it carries the operator
@@ -280,8 +288,8 @@ impl ListBudget {
         self.reported
     }
 
-    /// Adds a later piece's charge to this one's, less `returned` bytes of clips the joined
-    /// table already held, and takes the joined list's lengths as seen (ADR 1880): its commands and
+    /// Adds a later piece's charge to this one's, less `returned` bytes of clips and glyph
+    /// outlines the joined list already held, and takes the joined list's lengths as seen (ADR 1880): its commands and
     /// their dash elements ever pushed, and its clips.
     pub(super) fn absorb(
         &mut self,
@@ -387,6 +395,13 @@ fn shading_bytes(paint: &Paint) -> usize {
     }
 }
 
+/// A glyph's outline behind its `Arc`.
+pub(super) fn outline_bytes(outline: &pdf_render::geom::Path) -> usize {
+    ARC_COUNTS
+        .saturating_add(size_of::<pdf_render::geom::Path>())
+        .saturating_add(elements(outline.commands().len(), size_of::<PathCommand>()))
+}
+
 /// A clip and the path it owns.
 pub(super) fn clip_bytes(clip: &Clip) -> usize {
     size_of::<Clip>().saturating_add(elements(
@@ -399,13 +414,37 @@ impl Interpreter<'_> {
     /// Charges a path about to be painted: its segments, which the command that keeps it holds.
     ///
     /// Charged at the painting operator rather than at the check, because a command does not say
-    /// whether its path is the one a glyph's every occurrence shares — a glyph's outline is built
-    /// once per font and never comes through here — or one this run just built, which is every
-    /// path that does. `B` and `b` paint one path twice and charge it once. A path under hidden
+    /// whether its path is the one a glyph's every occurrence shares, which is charged at the
+    /// glyph's first show ([`Self::charge_outline`]), or one this run just built, which is every
+    /// path that comes here. `B` and `b` paint one path twice and charge it once. A path under hidden
     /// optional content is charged and then not kept, which errs towards refusing sooner.
     pub(super) fn charge_painted(&mut self, path: &pdf_render::geom::Path) {
         let bytes = elements(path.commands().len(), size_of::<PathCommand>());
         self.list_budget.charged = self.list_budget.charged.saturating_add(bytes);
+    }
+
+    /// Charges a glyph's outline, at its first show on this page ([`Interpreter::outline_of`]).
+    pub(super) fn charge_outline(&mut self, outline: &pdf_render::geom::Path) {
+        self.charge_glyph(outline_bytes(outline));
+    }
+
+    /// Charges the copy of a glyph's outline a stroke is made of: in user space, so that every
+    /// stroked glyph has its own (§9.3.6, ADR 10662).
+    pub(super) fn charge_stroked_glyph(&mut self, stroked: &pdf_render::geom::Path) {
+        self.charge_glyph(outline_bytes(stroked));
+    }
+
+    /// Charges `bytes` a glyph adds to the list, and asks the bound at once where they are many.
+    ///
+    /// One outline may be a hundred thousand segments, so [`CHECK_EVERY`] glyphs between two asks
+    /// could add a hundred megabytes, as they could to a text clip ([`CLIP_SEGMENTS_BETWEEN_ASKS`]).
+    /// An honest glyph is a few kilobytes and pays the comparison.
+    fn charge_glyph(&mut self, bytes: usize) {
+        self.list_budget.charged = self.list_budget.charged.saturating_add(bytes);
+        if bytes > GLYPH_BYTES_ASKED_AT {
+            // Spent stays spent: the show stops before its next glyph (`glyph_spent_the_list`).
+            let _refused = self.list_past(0);
+        }
     }
 
     /// What a block of joined sites is charged: its segments, as though no other block shared its

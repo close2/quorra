@@ -159,7 +159,9 @@ constants with no knob and a page of small text at a laptop's resolution can exc
 ### Codecs and encryption
 
 JBIG2 and
-JPEG 2000 in a confined worker — its colour specification chosen by §7.4.9's precedence rather
+JPEG 2000 in a confined worker — a picture predicted to take a tenth of a second or more stands on a
+window's screen at a coarser level of its codestream until the page is read whole, and nowhere else (ADRs
+10664, 10665); its colour specification chosen by §7.4.9's precedence rather
 than the codec's first box, every enumerated space of the JPX baseline that ITU-T T.801 M.9.2.4
 lists drawn as defined, CIE Lab under the white point of whichever illuminant it names, and PIMA 7667's e-sRGB,
 e-sYCC and, by its Annex C, sYCC by that text's own equations into the connection space (ADRs 2292, 2863), except CIEJab, whose

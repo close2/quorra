@@ -225,6 +225,10 @@ impl Interpreter<'_> {
             }
             Operator::Rectangle => {
                 if let Some((near, far)) = corners_from::<false>(operands) {
+                    // Its five commands at once: grown one by one, a rectangle allocates for four
+                    // and again for the fifth, 53 instructions of the reader's own a rectangle
+                    // (`turn_path`'s `named_space_kinstructions`, whose every mark is one).
+                    path.reserve(5);
                     // Table 58 states `re` as `x y m` and three `l`s and an `h`, so the
                     // `m` it begins with overrides a preceding one exactly as a written
                     // `m` would: 60 paths on `issue12810.pdf`'s first page pair the two.

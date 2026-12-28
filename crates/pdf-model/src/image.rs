@@ -304,6 +304,24 @@ pub struct Parts {
     /// (§7.4.9), which only the decode reads. Carried with the raster for [`Self::shortfall`]'s
     /// reason.
     pub told: Vec<crate::refusal::Told>,
+    /// Whether the picture is a level of its codestream's resolution progression below the one it
+    /// is drawn at, which only a first look at a page asks for (`crate::content::first_look`, ADR
+    /// 10664).
+    pub coarse: bool,
+}
+
+/// Which picture a decode is asked for (ADR 10664).
+///
+/// Every route but a first look's asks for [`Self::Whole`], and [`decode_parts`], which is what a
+/// caller outside this crate has, asks for nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Detail {
+    /// The picture as the page draws it.
+    #[default]
+    Whole,
+    /// A coarser level of a JPEG 2000 picture whose own decode is slow, and the picture itself
+    /// everywhere else.
+    FirstLook,
 }
 
 impl Parts {
@@ -509,6 +527,6 @@ pub fn decode_parts(
         stream,
         (resources, fill, into),
         masks,
-        (InFlight::AmongOthers, None),
+        (InFlight::AmongOthers, None, Detail::Whole),
     )
 }

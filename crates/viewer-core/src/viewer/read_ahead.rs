@@ -304,6 +304,7 @@ impl ReadAhead {
                     &self.view,
                     &self.fonts,
                     &self.references,
+                    crate::open::Look::Whole,
                 )
             })
         });

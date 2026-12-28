@@ -84,7 +84,7 @@ impl Interpreter<'_> {
         {
             return None;
         }
-        let ahead = Arc::new(crate::image::DecodesAhead::default());
+        let ahead = Arc::new(crate::image::DecodesAhead::of(self.view.image_detail()));
         self.image_rasters.decode_ahead(Arc::clone(&ahead));
         // Every pair of §8.6.5.8's intent and §8.6.5.9's `/UseBlackPtComp` the walk can meet,
         // each converted through the one construction the `Do` uses, under a copy of the state
@@ -352,6 +352,14 @@ impl Interpreter<'_> {
         None
     }
 
+    /// Where the page's boundary sees an image drawn in the unit square of `state`.
+    fn seen_of_an_image(&self, state: &GraphicsState) -> Option<crate::image::Seen> {
+        self.boundary().map(|region| crate::image::Seen {
+            placement: state.transform,
+            region,
+        })
+    }
+
     /// `space_resource` is the resource name an inline image's `/CS` gave, which its dictionary
     /// no longer holds (`crate::inline_image::Scan::colour_space_resource`); `None` for an image
     /// `XObject`, whose own `/ColorSpace` entry still says what it named.
@@ -420,18 +428,18 @@ impl Interpreter<'_> {
         let across = self.across.map(|fonts| &**fonts.memo());
         // What the page's boundary shows of the image, so that a large frame's decode keeps that
         // alone (ADR 6941), as `within_the_page` below keeps it of any other large raster.
-        let seen = self.boundary().map(|region| crate::image::Seen {
-            placement: state.transform,
-            region,
-        });
+        let seen = self.seen_of_an_image(state);
         match self.image_rasters.parts_sharing(
             self.document,
             image,
             (resources, fill, &conversion),
             &mut self.image_masks,
-            (across, seen),
+            (across, seen, self.view.image_detail()),
         ) {
             Ok(parts) => {
+                if parts.coarse {
+                    self.view.shows_a_coarse_picture();
+                }
                 // The colourants the image paints, for the page's separation (ADR 1311).
                 self.note_image_colourants(stencil, &stream.dict, resources, state);
                 // A picture of fewer rows than its dictionary states covers the top of the unit

@@ -210,8 +210,8 @@ impl FontOrigin {
 
     /// The font a resource dictionary states directly under `name`.
     ///
-    /// The entries are read here, once for a `Tf`, which reads them all to load the font anyway;
-    /// every show through the font then compares 32 bytes. Comparing the entries at each show
+    /// The entries are read here, once for a `Tf`, so that the font is loaded once for the page and
+    /// every show through it compares 32 bytes. Comparing the entries at each show
     /// would cost a file of N widths and M strings N times M (ADR 9925). `Debug` spells every
     /// byte and every number of an object, so two dictionaries that differ are spelled
     /// differently, and SHA-256 is what keeps a file from choosing two that share an account.
@@ -903,6 +903,10 @@ impl Interpreter<'_> {
     /// the name is not reported incomplete for it: trap 11's condition is the mark (`doc/adr/2550`).
     /// A dictionary that is there and whose program does not load is still reported at its load,
     /// because what it says is about the font and not about a show.
+    ///
+    /// Out of line because `Tf` is an arm of the operator loop, and what a load needs there costs
+    /// every other operator the registers the loop keeps its place in.
+    #[inline(never)]
     pub(super) fn font(&mut self, resources: &Dictionary, name: &Name) -> Selected {
         // **Keyed by the font's identity, never by the name the stream used.** A resource name
         // is scoped to the resource dictionary that defines it, and §8.10.1 gives a form
@@ -972,11 +976,11 @@ impl Interpreter<'_> {
             // No dictionary at all: what tells it apart is the name it was asked for by.
             (None, None) => FontOrigin::stated(&label, &Dictionary::new()),
         };
-        Selected {
-            font: self.load_font(key, dict, &label),
-            origin,
-            owed,
-        }
+        let font = match (&origin, dict) {
+            (FontOrigin::Stated(digest), Some(dict)) => self.stated_font(digest, dict, &label),
+            _ => self.load_font(key, dict, &label),
+        };
+        Selected { font, origin, owed }
     }
 
     /// Whether a `/Font` entry that resolved to `target` is drawn in the reader's substitute.
@@ -1174,6 +1178,33 @@ impl Interpreter<'_> {
         }
     }
 
+    /// The font a resource dictionary states directly, or one of §9.6.2.2's fourteen selected by
+    /// its own name with no resource stated: one font wherever the page states it so, by the
+    /// `digest` of what it states ([`FontOrigin::stated`]), and so loaded once for the page as an
+    /// object is (ADR 10662).
+    ///
+    /// One selected in a stream nothing can name is kept apart. Such a stream is a construction of
+    /// this reader's, where what the load has to say of the font is left unsaid
+    /// ([`Self::note_supplied_widths`]), so the page's own stream loads it again and says it.
+    ///
+    /// Kept beside [`Interpreter::fonts`] and not in it: every saved graphics state and every show
+    /// copies or compares a [`FontKey`], and one that shares an allocation costs each a branch.
+    fn stated_font(
+        &mut self,
+        digest: &Arc<[u8; 32]>,
+        dict: &Dictionary,
+        name: &str,
+    ) -> Option<Font> {
+        let constructed = matches!(self.stream, super::report::ContentStream::Unnameable);
+        let under = (Arc::clone(digest), constructed);
+        if let Some(kept) = self.stated_fonts.get(&under) {
+            return kept.clone();
+        }
+        let font = self.load_font(None, Some(dict), name);
+        self.stated_fonts.insert(under, font.clone());
+        font
+    }
+
     /// Loads a font, caching it under `key`, which is what `Tf` and Table 57's `/Font` share.
     ///
     /// §8.4.1's NOTE 1 gives most graphics state parameters two routes, and this is the one
@@ -1181,10 +1212,8 @@ impl Interpreter<'_> {
     /// `/Font` is "an indirect reference to a font dictionary" instead. A cache keyed only by
     /// the resource name therefore has nowhere to put the second, and a document's
     /// `/ExtGState` font would be reported rather than loaded.
-    /// `key` is `None` for a resource dictionary that states its font *directly* rather than
-    /// by reference. Such a font has no identity to key on and is therefore loaded afresh each
-    /// time — correctness before speed, and the case is rare enough that no corpus document
-    /// reaches it: every one of the 974 states its fonts indirectly, counted.
+    /// `key` is `None` where there is no object to keep the font under: a font a resource
+    /// dictionary states directly, which [`Self::stated_font`] keeps, and no dictionary at all.
     fn load_font(
         &mut self,
         key: Option<FontKey>,

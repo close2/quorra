@@ -153,11 +153,11 @@ impl ParentTree {
     /// entry: "an array of indirect references to the sequences' parent structure elements".
     /// A direct dictionary has none.
     #[must_use]
-    pub fn element_id(&self, mcid: i64) -> Option<ObjectId> {
+    pub fn element_id(&self, document: &Document, mcid: i64) -> Option<ObjectId> {
         // not a repair: a lookup of a marked-content id that names no entry answers None; no value
         // is put in its place.
         let index = usize::try_from(mcid).ok()?;
-        self.entries.get(index)?.as_reference()
+        leads_to(document, self.entries.get(index)?)
     }
 
     /// Whether `mcid` has an entry here that is not null — whether [`Self::element`] could
@@ -345,9 +345,9 @@ impl Tree {
         // not a repair: the tree's root stands for the element the caller did not name, not a value
         // the file states.
         let node = element.unwrap_or(&self.root);
-        // The *reference*, not the page it resolves to: `Document::get_key` resolves,
-        // and what identifies a page here is its identity.
-        let page = node.get("Pg").and_then(Object::as_reference);
+        // The page's *object*, not the dictionary it resolves to: what identifies a page here is
+        // its identity.
+        let page = place_named(document, node, "Pg");
         let kids = document.get_key(node, "K");
         let mut out = Vec::new();
         match &kids {
@@ -409,20 +409,20 @@ impl Tree {
             // page and the stream it lives in.
             Some(b"MCR") => Some(Child::MarkedContent {
                 mcid: document.integer(&document.get_key(&dict, "MCID"), site)?,
-                page: dict.get("Pg").and_then(Object::as_reference).or(page),
-                // The *reference*, like `/Pg` above and for the same reason: Table 357 makes
+                page: place_named(document, &dict, "Pg").or(page),
+                // The *object*, like `/Pg` above and for the same reason: Table 357 makes
                 // `/Stm` an indirect reference, and what identifies a content stream is which
                 // object it is rather than what its bytes resolve to.
-                stream: dict.get("Stm").and_then(Object::as_reference),
+                stream: place_named(document, &dict, "Stm"),
                 // The same again for `/StmOwn` — "shall be an indirect reference", and the
                 // object it names is the identity a consumer matches against the page's
                 // annotations.
-                owner: dict.get("StmOwn").and_then(Object::as_reference),
+                owner: place_named(document, &dict, "StmOwn"),
             }),
             // Table 358: an object reference. `/Obj` is required and is what identifies it.
             Some(b"OBJR") => Some(Child::Object {
-                object: dict.get("Obj").and_then(Object::as_reference)?,
-                page: dict.get("Pg").and_then(Object::as_reference).or(page),
+                object: place_named(document, &dict, "Obj")?,
+                page: place_named(document, &dict, "Pg").or(page),
             }),
             _ => Some(Child::Element(dict)),
         }
@@ -557,6 +557,7 @@ impl Tree {
             return None;
         }
         let content = crate::content::ContentIndex::of(marked, objects);
+        let annotations = ListedAnnotations::of(document, page);
         let mut accounted = Accounted::new(range.clone(), artifacts);
         let mut pieces: Vec<LogicalPiece> = Vec::new();
         let mut open: Vec<Open> = Vec::new();
@@ -610,7 +611,7 @@ impl Tree {
                     if at.is_none_or(|at| at == page) && placed_objects.insert(object) =>
                 {
                     content
-                        .object(object)
+                        .object(annotations.name(object))
                         .iter()
                         .flat_map(|span| content.outside(span.range.clone()))
                         .collect()
@@ -710,7 +711,7 @@ impl Tree {
         // not a repair: the tree's root stands for the element the caller did not name, not a value
         // the file states.
         let node = element.unwrap_or(&self.root);
-        let page = node.get("Pg").and_then(Object::as_reference);
+        let page = place_named(document, node, "Pg");
         let kids = document.get_key(node, "K");
         let mut out = Vec::new();
         let mut cut = false;
@@ -719,19 +720,20 @@ impl Tree {
                 cut = items.len() > MAX_CHILDREN;
                 let mut named = BTreeSet::new();
                 for item in items.iter().take(MAX_CHILDREN) {
-                    if let Some(id) = item.as_reference()
+                    let id = leads_to(document, item);
+                    if let Some(id) = id
                         && (entered.contains(&id) || !named.insert(id))
                     {
                         continue;
                     }
                     if let Some(child) = Self::child(document, item, page) {
-                        out.push((child, item.as_reference()));
+                        out.push((child, id));
                     }
                 }
             }
             _ => {
                 if let Some(child) = Self::child(document, &kids, page) {
-                    out.push((child, node.get("K").and_then(Object::as_reference)));
+                    out.push((child, place_named(document, node, "K")));
                 }
             }
         }
@@ -3128,6 +3130,67 @@ fn rectangle(document: &Document, list: &Dictionary) -> Option<[f32; 4]> {
     normalised_rectangle(document, &document.get_key(list, "BBox"))
 }
 
+/// The object an entry's reference leads to: the identity every comparison here is made in.
+///
+/// §7.3.10 lets any object be written as an indirect one, a reference among them, so two
+/// references that are not equal may name one object. [`Document::place_of`] is the bounded chain
+/// every reader follows. An entry written in place has no identity.
+fn leads_to(document: &Document, entry: &Object) -> Option<ObjectId> {
+    entry.as_reference().map(|named| document.place_of(named).0)
+}
+
+/// [`leads_to`] for the entry `key` of `dict`.
+fn place_named(document: &Document, dict: &Dictionary, key: &str) -> Option<ObjectId> {
+    leads_to(document, dict.get(key)?)
+}
+
+/// The name a page's `/Annots` gives each annotation it names through a chain of references.
+///
+/// The rest of the program knows an annotation by the reference its page lists it under: a field's
+/// widget, a link, what a person presses and what a save writes back. An object reference (Table
+/// 358's `/Obj`) names the same annotation in the structure tree's own words, and [`Tree`] answers
+/// the object it leads to; this turns that object into the page's name for it. Empty on a page
+/// whose entries name their annotations themselves, which costs one look at each entry.
+#[derive(Debug, Default)]
+pub struct ListedAnnotations(BTreeMap<ObjectId, ObjectId>);
+
+impl ListedAnnotations {
+    /// The names the page object `page` lists its annotations under.
+    #[must_use]
+    pub fn of(document: &Document, page: ObjectId) -> Self {
+        let page = document.value_of(page);
+        let Some(page) = page.as_dict() else {
+            return Self::default();
+        };
+        let entry = crate::annotation::page_annots(document, page);
+        // not a repair: a page that lists no annotation names none.
+        let listed = entry.as_array().unwrap_or_default();
+        Self(
+            listed
+                .iter()
+                .filter_map(|entry| {
+                    let name = entry.as_reference()?;
+                    let place = document.place_of(name).0;
+                    (place != name).then_some((place, name))
+                })
+                .collect(),
+        )
+    }
+
+    /// The page's name for `object`: itself where the page lists no other.
+    #[must_use]
+    pub fn name(&self, object: ObjectId) -> ObjectId {
+        // not a repair: an object is its own name unless the page lists it under another.
+        self.0.get(&object).copied().unwrap_or(object)
+    }
+
+    /// Whether the page names every annotation itself, so that [`Self::name`] changes nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
 /// Where §12.5.2 puts each annotation the page lists, in **default user space**.
 ///
 /// # Why this is in §14.7's module
@@ -4091,7 +4154,7 @@ pub(crate) fn enclosing(
     }
     // The chain read so far, nearest first: each element's identity and its own statements.
     let mut chain = vec![(id, stated_on(document, element))];
-    let mut parent_id = element.get("P").and_then(Object::as_reference);
+    let mut parent_id = place_named(document, element, "P");
     let mut current: Option<Dictionary> = None;
     // The answer above the chain's last element, and how many elements that answer was read over;
     // `None` where the bound cut the walk.
@@ -4117,7 +4180,7 @@ pub(crate) fn enclosing(
             break Some((Enclosing::default(), 0));
         };
         chain.push((parent_id, stated_on(document, &parent)));
-        parent_id = parent.get("P").and_then(Object::as_reference);
+        parent_id = place_named(document, &parent, "P");
         current = Some(parent);
     };
     let ended = above.is_some();
@@ -4157,7 +4220,7 @@ fn enclosing_unremembered(
     for _ in 0..MAX_ANCESTRY {
         // Walking outward: a statement met later is an ancestor's, so it is the farther one.
         found.take(current_id, stated_on(document, &current), false);
-        current_id = current.get("P").and_then(Object::as_reference);
+        current_id = place_named(document, &current, "P");
         let Some(parent) = owned_dict(document.get_key(&current, "P")) else {
             break;
         };
