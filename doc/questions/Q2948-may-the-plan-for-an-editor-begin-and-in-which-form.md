@@ -7,8 +7,8 @@ Nothing of the plan begins before that. The work already ordered goes on: the ba
 ## The situation
 
 You asked for a plan to finish our programs, an editor among them. Five rounds read the menus, editing, signing and selling features of the common products, and of
-our own tools. The plan has fifteen stages, about 450 rounds in all. At last week's use of tokens a round that builds reads about 25 million, so the whole is about
-ten times what the 74 rounds of 26 to 28 December read together. A smaller plan of about 140 rounds is written beside it.
+our own tools. The plan has fifteen stages, about 460 rounds in all. At last week's use of tokens a round that builds reads about 25 million, so the whole is about
+ten times what the 74 rounds of 26 to 28 December read together. A smaller plan of about 150 rounds is written beside it.
 
 **Quick answer:** *"Q2948 agreed"* takes every recommendation below. *"Agreed, except 6"* works too.
 
@@ -16,7 +16,7 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 
 | | question | recommended | why |
 |---|---|---|---|
-| 1 | **Go, and how far?** a) the smaller plan, about 140 rounds; b) all 450; c) only faults, headings and windows for what is built (stages 0 to 2), 63 rounds; d) not now | **a**, with a look together after stage 2 | It ends in an editor people can use, and nothing in it is lost if the rest follows |
+| 1 | **Go, and how far?** a) the smaller plan, about 150 rounds; b) all 460; c) only faults, headings and windows for what is built (stages 0 to 2), 63 rounds; d) not now | **a**, with a look together after stage 2 | It ends in an editor people can use, and nothing in it is lost if the rest follows |
 | 2 | **The order:** faults, headings, windows for what is built, pages and tasks, packages, drawing, editing the page, signing, recognition | yes | Each stage ends in something one can use, and most of the first is built beneath already |
 | 3 | **The scope sentence.** Today: *does the operation invent marks?* Proposed: *who gives the marks?* The producer or a person: in. This program: out. That lets in a changed line, moved things, page numbers, watermarks, new fields, pages laid over one another, a picture as a page, and tags | yes, without *a paragraph set again*, which is asked when it comes near | Without it no page can be edited; the paragraph is the one place where we would lay out text |
 | 4 | **Money:** a certificate for Windows, Apple's yearly fee. Both need a legal name | Neither now. Linux first, which costs nothing; Windows when stage 5 is near and you have used that window; Apple when there is a Mac | A636 said the same for Windows |
@@ -40,6 +40,9 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 | Redaction | a black fill of one colour may be drawn after the content is gone; no words on it |
 | Sums in forms | written by us only in the few forms every reader knows |
 | Changing a word in a scan's picture | not built before stage 11, and asked again then |
+| **The signature layer** ([design](../products/signature-layer.md)) | on as delivered; quiet when nothing changed; *View > Signature Layer* turns it off |
+| A frame that only looks like a signature | told once, in calm grey, after a round has measured how often it comes up on real files |
+| A signed document that asks for full screen | does not get it by its own wish; a person always can |
 | Which trust lists are on as delivered | none; the first signed document offers the system's and the EU's |
 | Adobe's trust list | left out until somebody asks Adobe |
 | Word files out of a PDF | not made; tables and text first |
