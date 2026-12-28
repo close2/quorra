@@ -40,3 +40,4 @@ By round 3463, 2026-12-28. The five studies met in some places. Here is which AD
 | Tags | 10839 | 10972 | 10972 (title, language, a picture's words) first |
 | Find; replace; find by command | 10982; 10806; 11075 | each other | – |
 | Compare documents | 10950 | 10906 | one comparison of pictures for 10905, 10950 and 11054 |
+| Agents | 10987 the door | 11100 suggesting and undo, 11101 our panel | one door for all; the study's *none built in* gave way to the owner's word of 2026-12-28 |

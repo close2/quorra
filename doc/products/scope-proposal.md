@@ -23,7 +23,8 @@ How it sorts:
 | text recognised in a scan | the producer's picture; what we read is laid under it unseen | in, marked as recognised |
 | a paragraph set again | the person gives the words, the producer the edges; **we choose where the lines break** | in only if part 2 is taken |
 | a web page or a text file made into a PDF | we choose everything but the words | out |
-| a page designed, a chart drawn, a text written by a model | we do | out |
+| an edit an agent suggested and a person took from the list | the person, by taking it | in |
+| a page designed, a chart drawn; what an agent suggested and nobody took | we do, or nobody | out |
 | fields, tags or a paragraph guessed | nobody, until a person says yes | a proposal on the screen; never written unasked |
 
 ## Part 1. `CLAUDE.md`, in place of the bullet *Authoring content from nothing*
@@ -91,8 +92,8 @@ A heading *What a person does to a document already open*, in place of *What a u
 > It is written back by §7.5.6's incremental update, and the producer's bytes stay in the file. `pdf_syntax::Document` is not changed by an edit: a content edit is an entry in the
 > log beside it, and the interpreter is given the changed stream in place of the old one. A redaction and a clean copy are new files.
 >
-> On the far side: a document begun from an empty page; a page whose arrangement this program chooses; words, pictures or drawings made by this program or by a
-> model; a guess written with nobody asked; a change to a file made by a tool to which nobody stated it.
+> On the far side: a document begun from an empty page; a page whose arrangement this program chooses; words, pictures or drawings made by this program, or by
+> an agent and taken by nobody; a guess written with nobody asked; a change to a file made by a tool to which nobody stated it.
 >
 > Ratified *date* (`doc/questions/Q2948`, `A2948`: "*the owner's words*"); ADRs 10800, 10805, 10810, 10820 and 10834 are the constructions. It is reopened if an edit is
 > asked to move what nobody touched, or to write what nobody saw.
@@ -123,7 +124,7 @@ In *A redaction's `/RO` is on the near side; its `/OverlayText` and `/IC` are no
 
 ## What stays excluded
 
-A document from an empty page, page layout, charts, HTML or office files into PDF, text or pictures made by a model, a tag tree guessed for a whole file and written unasked, the look of a page
+A document from an empty page, page layout, charts, HTML or office files into PDF, text or pictures made by a model that no person took, a tag tree guessed for a whole file and written unasked, the look of a page
 rebuilt in Word, playing with 3D, scripts beyond this document and this viewer.
 
 ## What each stage needs

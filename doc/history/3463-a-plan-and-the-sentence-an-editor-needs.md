@@ -16,6 +16,10 @@ Five studies become one plan of thirteen stages, and the question an editor puts
   joined tree still has; the plan counts one round to read it again.
 - **Not asked again**: PDF/A Parts 1 and 3, which A17 and A60 answered.
 
+- **Added afterwards the same day**, at the owner's word in chat: agents. ADR 10987 rewritten from *none built in* to one door for all, ADRs 11100 (suggestions, one step of undo) and
+  11101 (a panel of ours, or an installed agent such as `claude -p`), stage A of the plan, and the lines of `Q2948` and `scope-proposal.md` that said otherwise. The makers' pages were read for it;
+  no command was tried. Conformance was run again over it.
+
 **Gates.** Conformance whole, built from this tree, under the bound: 610 passed, 2 red, exit 101. Red were `records`, which missed this paragraph and passes with it
 (run alone afterwards, exit 0), and `teaching`'s stamps, red on the base and naming no file of this round. `adr_status`, `questions` and `documents` passed
 over the 150 proposed ADRs. No other gate was run: no source changed.

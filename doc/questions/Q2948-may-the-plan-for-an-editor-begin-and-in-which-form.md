@@ -7,7 +7,7 @@ Nothing of the plan begins before that. The work already ordered goes on: the ba
 ## The situation
 
 You asked for a plan to finish our programs, an editor among them. Five rounds read the menus, editing, signing and selling features of the common products, and of
-our own tools. The plan has thirteen stages, about 430 rounds in all. At last week's use of tokens a round that builds reads about 25 million, so the whole is about
+our own tools. The plan has fifteen stages, about 450 rounds in all. At last week's use of tokens a round that builds reads about 25 million, so the whole is about
 ten times what the 74 rounds of 26 to 28 December read together. A smaller plan of about 140 rounds is written beside it.
 
 **Quick answer:** *"Q2948 agreed"* takes every recommendation below. *"Agreed, except 6"* works too.
@@ -16,7 +16,7 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 
 | | question | recommended | why |
 |---|---|---|---|
-| 1 | **Go, and how far?** a) the smaller plan, about 140 rounds; b) all 430; c) only faults, headings and windows for what is built (stages 0 to 2), 63 rounds; d) not now | **a**, with a look together after stage 2 | It ends in an editor people can use, and nothing in it is lost if the rest follows |
+| 1 | **Go, and how far?** a) the smaller plan, about 140 rounds; b) all 450; c) only faults, headings and windows for what is built (stages 0 to 2), 63 rounds; d) not now | **a**, with a look together after stage 2 | It ends in an editor people can use, and nothing in it is lost if the rest follows |
 | 2 | **The order:** faults, headings, windows for what is built, pages and tasks, packages, drawing, editing the page, signing, recognition | yes | Each stage ends in something one can use, and most of the first is built beneath already |
 | 3 | **The scope sentence.** Today: *does the operation invent marks?* Proposed: *who gives the marks?* The producer or a person: in. This program: out. That lets in a changed line, moved things, page numbers, watermarks, new fields, pages laid over one another, a picture as a page, and tags | yes, without *a paragraph set again*, which is asked when it comes near | Without it no page can be edited; the paragraph is the one place where we would lay out text |
 | 4 | **Money:** a certificate for Windows, Apple's yearly fee. Both need a legal name | Neither now. Linux first, which costs nothing; Windows when stage 5 is near and you have used that window; Apple when there is a Mac | A636 said the same for Windows |
@@ -44,7 +44,9 @@ ten times what the 74 rounds of 26 to 28 December read together. A smaller plan 
 | Adobe's trust list | left out until somebody asks Adobe |
 | Word files out of a PDF | not made; tables and text first |
 | Flowing text on the screen | built; it writes no page |
-| Assistants | one door on the command line, reading only, off; none in the window |
+| Agents (your word of 2026-12-28, stage A) | one door for all, off: reading first, then suggestions you accept, one step of undo for a task. Outside agents join by MCP; an optional panel of ours uses the same door with no more rights, and can also start an agent you have installed, such as `claude -p` |
+| Agents in the smaller plan | not in it; reading would add 5 rounds, suggesting 5 more, the panel 11 more |
+| May an app start your `claude -p` on a Claude plan? | Anthropic's pages do not say; asked before it is shipped, by you or with your leave |
 | Companies | may fix our settings, not take a document's restrictions out of the reader's hands |
 | Last files | remembered only after a yes |
 | Rights services | not supported, and said by name |

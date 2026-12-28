@@ -12,7 +12,7 @@ A **round** is one working session of one agent on one subject. Sizes are estima
 
 - The machinery beneath is further than the windows. Of 139 commands the menu maps list, 29 stand where a person looks for them on Linux and
   none on Windows; for 31 more the work beneath is there, and no window offers them.
-- The whole plan is about **430 rounds** in thirteen stages. A **smaller plan of about 140** gives a program that reads, comments, arranges, blacks
+- The whole plan is about **450 rounds** in fifteen stages. A **smaller plan of about 140** gives a program that reads, comments, arranges, blacks
   out, changes a line, signs and reads scans. We recommend starting with the smaller one and deciding again after its fourth stage.
 - After stage 5 the program can be handed to strangers. After stage 7 it is an editor.
 
@@ -70,7 +70,8 @@ to look at.
 | 9 | Scans, comparing, listening | 45 | 2, W | 7, 8 |
 | 10 | The whole document: heads, forms, for everybody | 48 | 7 | 9, 11 |
 | 11 | Paragraphs and the hard cases | 35 | 7, 9 | 10 |
-| 12 | Printing, folder, C, and the small rest | 42 | 4 | any |
+| 12 | Printing, folder, C, and the small rest | 40 | 4 | any |
+| A | **Agents**, outside and in a panel of ours | 21 | 1, 2, W | 3 to 9 |
 
 ### 0. What is wrong today, 14 rounds
 - **Signatures**: a page changed after signing is told as unchanged (F1, 10905 points 1 and 2); the signer is whoever they type they are (F2,
@@ -156,10 +157,20 @@ A paragraph set again, text into the next column (10803, 10804), tables (10817),
 (10807), right to left and upright (10809), replacing in many files (10806). The one layer that is new from the ground.
 - **Done when** a sentence added to a paragraph moves only the lines after it and stops where a line ends as it did before.
 
-### 12. Printing, folder, C, and the small rest, 42 rounds
+### 12. Printing, folder, C, and the small rest, 40 rounds
 Booklet and several on a sheet (11061), the silent printer (11067 to 11069), folder (11071), adding or writing anew and repair (11064,
-11065), tools from C (11074), measuring (10976), the reading door for assistants (10987 point 1), and small sentences (10968, 10975,
+11065), tools from C (11074), measuring (10976), and small sentences (10968, 10975,
 10977, 10984, 10986).
+
+### A. Agents, outside and in a panel of ours, 21 rounds
+Added on 2026-12-28 at the owner's word. **One door for all** (10987): an agent the person runs outside joins by the model context protocol, first reading on the command line, then at the
+open document; no port is opened. **It suggests, a person takes** (11100): one task is one bundle, shown as a list before it counts, one step of undo afterwards, and never written over
+what the person did meanwhile. **A panel of ours, optional and off** (11101), is one more agent at the same door, with no right of its own: our loop with a model on this machine, OpenRouter
+or a key, or an agent the person has installed, such as `claude -p`. Anthropic is asked before the last is shipped for Claude plans.
+In three steps one can stop after: reading, 5 rounds; suggesting, 5; the panel, 11. The first two stand on undo (stage 1) and grow with each later stage, since an agent gets each edit after
+the window has it.
+- **Done when** an agent outside and the panel, given the same task on the same document, leave the same list; one Ctrl+Z takes the task back; a document whose text orders an agent to send or sign
+  something gets nothing sent or signed; and with everything off the counted start is what it was.
 
 ## Where this departs from the order first drawn
 
@@ -181,6 +192,7 @@ Booklet and several on a sheet (11061), the silent printer (11067 to 11069), fol
 | **A suggestion becomes the edit** by one click. | 7 |
 | **From the dialogue to the command line** by one click, and back. | 4 |
 | **A document is a folder.** | 2 |
+| **An agent suggests and never decides**: its whole task is one list and one step of undo. | A |
 | **It opens at once, asks for no account and offers nothing.** Held at every stage by the gates. | all |
 
 To measure ourselves against: SumatraPDF. It is free, quick, and has comparison, recognition and reading aloud already.
@@ -197,7 +209,7 @@ To measure ourselves against: SumatraPDF. It is free, quick, and has comparison,
 | cloud accounts (10984) | the system shows them as folders |
 | phones (10985) | tens of rounds, another program |
 | plug-ins (10986) | foreign code inside the wall |
-| a built-in assistant (10987) | nothing leaves the machine; most complaints are about these |
+| an assistant that is on by itself, or a model of our own | most complaints are about these; what we have instead is stage A |
 | Word, PowerPoint, web pages into PDF, and the look of a page into Word | composing pages, or a promise all others break |
 | a verdict on PDF/X; PDF/A Parts 1 and 3 | texts not held; for the parts A17 and A60 have said no |
 
@@ -219,6 +231,8 @@ notebook, stage 5. **Not in the count**: the converter's refusals (`66`, `72`), 
 - **A Mac.** Without one to look at, macOS stays the plain window, and is not called finished.
 - **The scope.** Stages 0 to 6 need no new sentence, but for a black fill over a redaction and the reading that bookmarks, page numbers and titles
   are the reader's to set. Stage 7 cannot begin without the owner's sentence; parts of 8 to 11 need others.
+- **Agents.** A document's text can hold orders for them; the limits are therefore in our program (10987). The panel sends text out, which nothing of ours does for this today; it is off, says
+  what goes where, and the makers' rules it leans on can change under us.
 - **Edits spoil files.** Each writer is held to other readers and to our own before and after, as the transform tools are.
 - **Places.** Once people use the headings, moving one costs. Hence stage 1 first, and only once.
 
@@ -231,7 +245,7 @@ rounds of those thirty hours together read about 1050 million.
 |---|---|---|---|
 | stages 0 and 1 | 27 | 0.7 thousand million | two thirds |
 | stages 0 to 5 with W: the first release | 153 | 3.8 | three and a half |
-| all | 428 | 10.7 | ten |
+| all | 447 | 11.2 | ten and a half |
 | **the smaller plan** | 138 | 3.5 | three and a third |
 
 A stage of 30 to 40 rounds is thus some 0.8 to 1 thousand million. Joining and gating come on top (not measured here; reckon a fifth). What this
@@ -252,4 +266,4 @@ is in weeks depends on what the accounts allow in a week, which this round does 
 | 9 | recognition | 7 |
 
 It has every line of *what nobody else has* but the folder's click, the command from the dialogue and the suggestion that becomes an edit. It
-lacks things moved about on the page, forms built, comparison and cards. Good places to stop and look: after 2, after 5, after 7.
+lacks things moved about on the page, forms built, comparison, cards and agents; agents that read are 5 rounds more, agents that suggest 10. Good places to stop and look: after 2, after 5, after 7.
