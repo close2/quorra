@@ -20,3 +20,6 @@ new. Mends `3393-C01` to `C09`, `3365-C02` and `3365-C04`.
 again. On a machine without fonts of its own, the program of the shipped face went on saying the character that the name had said.
 
 **Gates.** None was run here: the draft was compiled, linted and tested by name through the shared slot. The build round runs them.
+On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

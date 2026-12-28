@@ -460,6 +460,7 @@ impl Interpreter<'_> {
         let remembered = under
             .as_ref()
             .and_then(|under| self.named_spaces.of_the_intent(resources, under, entry));
+        // not a repair: what is not remembered of a space is asked of it here.
         let told = remembered.unwrap_or_else(|| {
             #[cfg(test)]
             super::named_spaces::tests::count_a_read();
@@ -1049,10 +1050,10 @@ impl Interpreter<'_> {
             resources,
             self.reading().reporting_to(&refusals),
         )
+        // not a repair: a family name always resolves, so this answers only a caller naming
+        // something that is not one — a device space rather than a panic, for a name this function
+        // is never handed.
         .unwrap_or(match name {
-            // A family name always resolves, so this arm answers only a caller naming
-            // something that is not one — a device space rather than a panic, for a name
-            // this function is never handed.
             "DeviceGray" => ColourSpace::Gray,
             "DeviceCMYK" => ColourSpace::Cmyk,
             _ => ColourSpace::Rgb,

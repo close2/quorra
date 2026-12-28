@@ -18,3 +18,7 @@
   what `Interpretation::list_bytes` says, each shown glyph with an outline of its own.
 - **Left.** `quorra-qt` does not scroll a question. `quorra-confined` has no limit on a chain of alerts. A double click may reach the dialogue
   that follows the one it was meant for.
+
+**Gates.** The round's own runs were named ones in the shared slot. On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

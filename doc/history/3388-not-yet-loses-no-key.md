@@ -19,5 +19,8 @@ corrected in place, since neither had landed; ADRs 10490 to 10497 and Q2885 are 
 but for one of `viewer-confined` that opens a document the slot has not got; every new or extended test but the timers' red with its mend taken out; clippy clean without
 `--all-targets`.
 The windows' own waiting is by reading, since a viewer in this process always answers. No counted row was taken.
+On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.
 
 Co-Authored-By: Claude Code <noreply@anthropic.com>

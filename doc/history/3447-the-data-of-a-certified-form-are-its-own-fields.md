@@ -24,3 +24,6 @@ is red with its two calls taken out. The tests of a link's further acts need the
 draft, with `forms_suite` and `signatures` whole. Red in the slot for want of the submodules, the standard's files, `pdftotext` or a current sandbox worker, and not run elsewhere:
 two tests of `viewer-host`, two of `annotations_suite`, seven of `text_suite`, one of `text_extraction`. Clippy with warnings as errors is clean on
 `pdf-model`, `pdf-signature` and `viewer-core`; it stops at two of the base's lines in `viewer-confined`, so `viewer-accessibility` and `viewer-host` were only linted without that.
+On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

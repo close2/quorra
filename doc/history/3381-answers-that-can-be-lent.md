@@ -17,3 +17,6 @@ every file in the sandbox. ADRs 10458 to 10460.
 red with a copy planted in each answer, a host's token without its mark, and silence taken for "nothing"; the library tests of `viewer-host`, `viewer-confined` and
 `viewer-ffi` green but for ten that want a worker program the slot does not build; clippy green on the crates touched, but for two lints of the base in
 `viewer-core`'s `notes.rs`; every window type-checked. No counted row was taken.
+On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

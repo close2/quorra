@@ -26,3 +26,6 @@ round to gate.
 **Gates.** None ran: a build round gates this draft. In the shared compile slot the sixteen test files of `pdf-transform` that redact and its
 unit tests passed. Thirteen tests failed on the base first; those of rules that held already did not, nor did the one that guards a slip of
 this round's own first draft.
+On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

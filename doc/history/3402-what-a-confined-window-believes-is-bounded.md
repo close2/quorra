@@ -17,3 +17,7 @@
 - **New, mended: the level for scripts was not held against the worker (ADR 10554).** At `off`, a worker that was taken over could put up a box
   asking for a password. The ADR's table says what such a worker may still do, and what stands in front of each.
 - **Left.** `quorra-qt`'s dialogue does not scroll. An alert with buttons, and the prompt for the file's own password, have no level.
+
+**Gates.** The round's own runs were named ones in the shared slot. On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

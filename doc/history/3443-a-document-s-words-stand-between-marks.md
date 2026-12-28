@@ -31,3 +31,6 @@ told. `pdf_sandbox::untrusted::escaped` lets U+2028 and U+2029 through, at which
 was seen to fail with its mend taken out; the ABI's C program passes with its changed sentences. `viewer-gtk`'s `in_a_tab` was one line too long
 for clippy at the base already. Left to the build round: the whole suites of the crates changed, the conformance tests, `tools/drive-windows.sh`
 and the teaching stamps. No drawing of a page changed, so no raster comparison is owed.
+On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

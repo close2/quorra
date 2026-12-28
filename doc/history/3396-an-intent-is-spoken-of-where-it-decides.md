@@ -18,3 +18,7 @@ and 3171-G05.
   `/N` do not say ([ADR 10527](../adr/10527-a-supplied-profile-that-moves-a-colour-is-a-loss.md),
   [ADR 10528](../adr/10528-the-family-of-an-unread-destination-profile.md)).
 - **Question.** None. Q2891 and ADR 10529 are unused.
+
+**Gates.** The round's own runs were named ones in the shared slot. On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.

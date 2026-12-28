@@ -13,3 +13,7 @@ and 3429-C05. ADRs 10370, 10445, 10554 and 10555 were corrected in place; 10654,
   10658).**
 - **Both that keep a yes hear a page read ahead (3429-C05, ADR 10554).**
 - **Left.** C04 is another round's. A C interface that shows its questions itself has no rule for a double click.
+
+**Gates.** The round's own runs were named ones in the shared slot. On the tree that joins the waiting trains (round 3456): clippy over the workspace with warnings as errors exit 0, the Windows
+lint exit 0, the fuzz targets exit 0; the tests of eighteen crates, 13 956 run, three red ones mended there and green, and the 226 of GTK that want a
+display green under one. No walk ran there.
