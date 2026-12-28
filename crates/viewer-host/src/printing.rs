@@ -30,6 +30,7 @@ pub use losses::{
     hold_counted, print_losses,
 };
 pub use print_job::job::Loss;
+pub use print_job::reach::{HardMargins, OnTheSheet, Turn, cut_at_the_edges, on_the_sheet};
 pub use print_job::sheet::{
     Cell, PagePaper, PagesPerSheet, Placement, Scaling, cell, paper_for_page, placement,
 };
@@ -212,6 +213,17 @@ pub fn placed(
         media: Some(placement.media_in_page_space()),
         scale: scale * placement.page_scale,
         page_scale: placement.page_scale,
+    }
+}
+
+/// The sheet a page placed by [`on_the_sheet`] is drawn against, at `scale` pixels per default
+/// user space unit, with the raster multiplied by the page's own scale as [`placed`]'s is.
+#[must_use]
+pub fn sheet_of(on: &OnTheSheet, scale: f32) -> Sheet {
+    Sheet {
+        media: Some(on.media),
+        scale: scale * on.page_scale,
+        page_scale: on.page_scale,
     }
 }
 

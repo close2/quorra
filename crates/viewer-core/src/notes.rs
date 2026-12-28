@@ -1129,6 +1129,7 @@ fn signatures(
     notes.extend(fetched_note(fetched));
     permissions_stated(&permissions, notes);
     security_store(&store, &material, &signatures, notes);
+    notes.extend(store_losses(earlier.store));
     document_timestamps(&chain, notes);
     anchors_note(trust, &reading, notes);
     lists_note(trust, &list_reading, notes);
@@ -1556,6 +1557,58 @@ fn security_store(
             ),
         });
     }
+}
+
+/// What later saves took out of the store after the document was signed, by what it was and how many
+/// of each (ADR 10710).
+///
+/// Said of the document and not of a signature: one store serves all of them.
+fn store_losses(lost: pdf_signature::signature::StoreLosses) -> Vec<String> {
+    let mut said = Vec::new();
+    let counted: Vec<String> = [
+        (lost.certificates, "certificate(s)"),
+        (
+            lost.revocation_lists,
+            "list(s) of revoked certificates (CRL)",
+        ),
+        (
+            lost.ocsp_responses,
+            "answer(s) about whether a certificate was revoked (OCSP)",
+        ),
+        (
+            lost.validation_information,
+            "record(s) of what a signature was checked with (VRI), whole or in part",
+        ),
+    ]
+    .into_iter()
+    .filter(|(count, _)| *count > 0)
+    .map(|(count, what)| format!("{count} {what}"))
+    .collect();
+    if !counted.is_empty() {
+        said.push(format!(
+            "a save after this document was signed took something out of its document security store \
+             (§12.8.4.3), the material its signatures are checked with: {}. A program that renews the \
+             store does this honestly, putting newer material in the place of older; without it, \
+             a signature may no longer be checkable. This is said and not judged: no verdict on a \
+             signature rests on it",
+            counted.join(", ")
+        ));
+    }
+    if lost.current_was_cut {
+        said.push(
+            "this document's security store (§12.8.4.3) holds more than this program compares with \
+             what earlier saves held, so whether a later save took something out of it is not known"
+                .to_owned(),
+        );
+    }
+    if lost.cut {
+        said.push(
+            "the security stores (§12.8.4.3) of this file's earlier saves hold more than this program \
+             reads, so a later save may have taken out more of it than is said here"
+                .to_owned(),
+        );
+    }
+    said
 }
 
 /// A signature as the store's sentences name it: its place in the file's order, counted from one,
@@ -2829,9 +2882,16 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
         .iter()
         .map(|(_, objects)| objects.count())
         .fold(0_u64, u64::saturating_add);
+    let left_out = comparison.left_out_of_the_trailer();
     if changed == 0 {
+        // The first words are not true of a file whose last save says less than it did.
+        let what = if left_out.is_empty() {
+            "nothing in this document"
+        } else {
+            "no object of this document"
+        };
         notes.push(format!(
-            "nothing in this document changed after that signature: the current file states the \
+            "{what} changed after that signature: the current file states the \
              same objects in the same places, under the same catalog, as the revision it signed \
              ({clause}'s comparison, object by object)"
         ));
@@ -2848,6 +2908,7 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
         ));
         notes.extend(done_besides(comparison));
     }
+    notes.extend(left_out.iter().map(|entry| left_out_sentence(entry)));
     if let Some(level) = compared.level {
         if let Some(restated) = compared.restated {
             notes.push(restated_sentence(restated, level));
@@ -2874,6 +2935,36 @@ fn modifications(compared: &Compared, notes: &mut Vec<String>) {
     for transform in &compared.field_mdps {
         ranked_by_field_mdp(comparison, transform, notes);
     }
+}
+
+/// What a person is told of an entry the file's last trailer leaves out: what it says, that this
+/// program has it all the same, and what they may see in another (§7.5.6, ADR 10709).
+fn left_out_sentence(entry: &str) -> String {
+    let (says, elsewhere) = match entry {
+        "Info" => (
+            "names the document's title and author",
+            "show no title and no author",
+        ),
+        "Encrypt" => (
+            "says that the file is encrypted",
+            "not know that it has to be decrypted, and show it empty or garbled",
+        ),
+        "ID" => (
+            "identifies the file and is needed to decrypt it",
+            "be unable to open it",
+        ),
+        // `Root`, the one other entry a comparison names.
+        _ => (
+            "says where the document in the file begins",
+            "be unable to open it",
+        ),
+    };
+    format!(
+        "a later save left out the entry that {says} (/{entry} in the file trailer, which §7.5.6 has \
+         every save state again). This program takes it from the save before, so nothing it shows is \
+         different; another program may {elsewhere}. This is said and not judged: no verdict on that \
+         signature rests on it"
+    )
 }
 
 /// Table 236's sentence: how the changes after a signature rank against the `/P` its own field's
@@ -6045,6 +6136,136 @@ mod tests {
                 said.contains("a later revision took that signature out of the document"),
                 "{more:?} {end:?} {before:?}: {said}"
             );
+        }
+    }
+
+    /// A certification signature at level 2 of §12.8.2.2's Table 257, in object 4.
+    const CERTIFYING: &str = "<< /Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached \
+                              /Reference [ << /Type /SigRef /TransformMethod /DocMDP \
+                              /TransformParams << /Type /TransformParams /V /1.2 /P 2 >> >> ] \
+                              /ByteRange [0000000000 0000000000 0000000000 0000000000] \
+                              /Contents <00112233445566778899aabbccddeeff> >>";
+
+    /// The catalog of a document that [`CERTIFYING`] certifies, with `store` among its entries.
+    fn certified(store: &str) -> String {
+        format!(
+            "<< /Type /Catalog /Pages 2 0 R /Perms << /DocMDP 4 0 R >> {store} \
+             /AcroForm << /Fields [5 0 R] /SigFlags 3 >> >>"
+        )
+    }
+
+    /// The report's sentences about a file that is read by its own table.
+    fn said_of(bytes: Vec<u8>) -> Vec<String> {
+        let document = Document::open(bytes).expect("a valid file");
+        assert!(!document.was_recovered(), "read by its own table");
+        about(&document, &crate::TrustPolicy::default()).notes
+    }
+
+    /// **A trailer entry a later save leaves out is said and not judged** (`doc/questions/A2855`, ADR
+    /// 10709), of the signature it was left out after. No other sentence of the report moves, but for
+    /// the one that says that nothing in the document changed, which is not true of such a file.
+    #[test]
+    fn a_trailer_entry_a_later_save_leaves_out_is_said_beside_an_unchanged_judgement() {
+        // A save that writes no object, under a trailer with the entry and without it.
+        let with_a_title = |update: &str| {
+            let mut bytes =
+                signed_document_with(&certified(""), CERTIFYING, &["<< /Title (one) >>"]);
+            let text = String::from_utf8(bytes.clone()).expect("ascii");
+            // As long as what it takes the place of, so that the signed range still names the value.
+            let was = "/ByteRange [0000000000 ";
+            let at = text.find("/ByteRange [").expect("the range");
+            assert_eq!(&text[at..at.saturating_add(was.len())], was);
+            let end = text.rfind(" >>\nstartxref").expect("the trailer's end");
+            bytes.splice(end..end, b" /Info 6 0 R".iter().copied());
+            let covered: usize = text[at..]
+                .split([' ', ']'])
+                .nth(4)
+                .and_then(|size| size.parse().ok())
+                .expect("the range's last number");
+            let longer = covered.saturating_add(" /Info 6 0 R".len());
+            let place = text.find(&format!("{covered:010}]")).expect("that number");
+            bytes.splice(
+                place..place.saturating_add(10),
+                format!("{longer:010}").into_bytes(),
+            );
+            append(&mut bytes, &[]);
+            let end = String::from_utf8(bytes.clone())
+                .expect("ascii")
+                .rfind(" >>\nstartxref")
+                .expect("the update's trailer");
+            bytes.splice(end..end, update.bytes());
+            said_of(bytes)
+        };
+        let (kept, lost) = (with_a_title(" /Info 6 0 R"), with_a_title(""));
+        let sentence =
+            "a later save left out the entry that names the document's title and author (/Info";
+        assert!(!kept.join("\n").contains("a later save left out"));
+        let (left_out, others): (Vec<String>, Vec<String>) = lost
+            .into_iter()
+            .partition(|note| note.starts_with(sentence));
+        let [left_out] = left_out.as_slice() else {
+            panic!("said once: {others:#?}");
+        };
+        assert!(left_out.contains("another program may show no title and no author"));
+        assert!(left_out.contains("no verdict on that signature rests on it"));
+        let others: Vec<String> = others
+            .iter()
+            .map(|note| {
+                note.replace(
+                    "no object of this document changed",
+                    "nothing in this document changed",
+                )
+            })
+            .collect();
+        assert_ne!(
+            kept.iter()
+                .find(|note| note.starts_with("nothing in this document changed")),
+            None
+        );
+        // How many octets stand after the signed ones is another number, and nothing else is.
+        let without_figures = |notes: &[String]| -> Vec<String> {
+            notes
+                .iter()
+                .map(|note| note.replace(|figure: char| figure.is_ascii_digit(), ""))
+                .collect()
+        };
+        assert_eq!(without_figures(&others), without_figures(&kept));
+    }
+
+    /// **What a later save takes out of the security store is said once for the document, and not
+    /// judged** (`doc/questions/A2855`, ADR 10710).
+    #[test]
+    fn what_a_later_save_takes_out_of_the_store_is_said_and_not_judged() {
+        // A store of two certificates and a list, and a save that keeps one certificate or none of it.
+        let stored = |now: &str| {
+            let stream = |data: &str| format!("<< /Length 3 >>\nstream\n{data}\nendstream");
+            let mut bytes = signed_document_with(
+                &certified("/DSS 6 0 R"),
+                CERTIFYING,
+                &[
+                    "<< /Certs [7 0 R 8 0 R] /CRLs [9 0 R] >>",
+                    &stream("one"),
+                    &stream("two"),
+                    &stream("crl"),
+                ],
+            );
+            append(&mut bytes, &[(6, now)]);
+            said_of(bytes).join("\n")
+        };
+        let taken = "took something out of its document security store";
+        assert!(!stored("<< /Certs [8 0 R 7 0 R] /CRLs [9 0 R] >>").contains(taken));
+        let some = stored("<< /Certs [7 0 R] >>");
+        assert!(some.contains(taken), "{some}");
+        assert!(
+            some.contains(": 1 certificate(s), 1 list(s) of revoked certificates (CRL). A program"),
+            "{some}"
+        );
+        // And where no store is left to be described.
+        let all = stored("<< >>");
+        assert!(all.contains(": 2 certificate(s), 1 list(s)"), "{all}");
+        for said in [&some, &all] {
+            assert!(!said.contains("does not permit"), "{said}");
+            assert_eq!(said.matches(taken).count(), 1, "{said}");
         }
     }
 

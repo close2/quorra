@@ -1075,6 +1075,18 @@ pub mod ffi {
         ///
         /// `pages` of zero is no job, which is what a window gets if it asks at any other moment.
         fn print_job(self: &Host) -> QtPrintJob;
+        /// The strips along the sheet's edges the printer cannot mark, in points, zero for a file:
+        /// `QPageLayout::minimumMargins`. `turned` where the sheet is landscape and those are the
+        /// upright paper's, which is what Qt answers for CUPS and for macOS (ADR 10711). Asked
+        /// before `print_paper`, and again wherever a page's own paper is laid in.
+        fn print_margins(
+            self: &mut Host,
+            top: f32,
+            bottom: f32,
+            left: f32,
+            right: f32,
+            turned: bool,
+        );
         /// The paper and the arrangement a person chose, as `Printing::Paper`.
         ///
         /// `scaling` is 0 actual size, 1 shrink to fit, 2 fit to page; `per_sheet` is 1, 2 or 4.
@@ -1094,6 +1106,9 @@ pub mod ffi {
         /// Asked before the page is drawn, and it states that page's sheet to the core where it
         /// changed, so the page that follows is drawn against it (ADR 2919).
         fn print_page_paper(self: &mut Host, page: usize, dpi: f32) -> QtPagePaper;
+        /// Says where the printer cannot mark all of page `page` on a paper of its own size, once
+        /// that paper is laid in and `print_margins` has said what the printer cannot mark.
+        fn print_page_on_its_paper(self: &mut Host, page: usize);
         /// Where page `page` (zero-based) is painted as the `index`th of its sheet, on the paper
         /// `print_paper` was given and placed by that page's own print extent; asked before the
         /// page is drawn, it states the page's sheet to the core where it changed (ADR 5559).

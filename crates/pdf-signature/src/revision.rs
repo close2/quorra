@@ -57,6 +57,7 @@ mod defaults;
 mod filling;
 mod form;
 mod hidden;
+mod left_out;
 mod packet;
 mod part;
 mod reach;
@@ -137,6 +138,8 @@ pub struct Comparison {
     declares: bool,
     /// What is said beside every level.
     beside: Beside,
+    /// [`Self::left_out_of_the_trailer`].
+    left_out_of_the_trailer: Vec<&'static str>,
     /// The entries of the form itself that moved, and the fields that rest on them.
     defaults: Defaults,
     /// The signature, as the revision it signed states it.
@@ -1215,7 +1218,8 @@ impl Comparison {
             .ok_or(NotComparable::SignatureNotInItsRevision)?;
         // not a repair: a usize past u64 does not exist on any target this builds for.
         let end = u64::try_from(boundary).unwrap_or(u64::MAX);
-        let tables: BTreeSet<usize> = xref::sections(current.bytes(), current.limits())
+        let sections = xref::sections(current.bytes(), current.limits());
+        let tables: BTreeSet<usize> = sections
             .iter()
             .map(|section| section.offset)
             .filter(|&offset| u64::try_from(offset).unwrap_or(u64::MAX) >= end)
@@ -1229,6 +1233,7 @@ impl Comparison {
         }
         let classified = classify(&signed, current, &touched, &changes, &tables, &written)
             .ok_or(NotComparable::NotReadOneWay)?;
+        let left_out_of_the_trailer = left_out::of(&signed, current, &sections);
         let listed = listed_otherwise(&signed, current, &touched);
         let all_read = listed.is_some();
         let Listed { gained, lost } = listed.unwrap_or_default();
@@ -1263,6 +1268,7 @@ impl Comparison {
             material: classified.material,
             declares: classified.declares,
             beside: classified.beside,
+            left_out_of_the_trailer,
             signed,
             end,
             updates_after,
@@ -1428,6 +1434,17 @@ impl Comparison {
     #[must_use]
     pub fn shows_another_state(&self) -> bool {
         self.beside.shows_another_state
+    }
+
+    /// The entries of Table 15 that the trailer the signature covers states and the file's last one
+    /// leaves out: `Root`, `Encrypt` and `Info`, and `ID` where the file is encrypted.
+    ///
+    /// §7.5.6 has every save state them again. Where one does not, this reader finds the entry in the
+    /// older trailer and another may not, so what a person sees rests on the program. No object of the
+    /// document changed by it, and no level ranks it (ADR 10709).
+    #[must_use]
+    pub fn left_out_of_the_trailer(&self) -> &[&'static str] {
+        &self.left_out_of_the_trailer
     }
 
     /// §12.8.2.3's second step: which changes the rights a `UR` signature grants do not permit.
@@ -5030,6 +5047,8 @@ mod tests {
     mod what_a_change_was;
     #[path = "what_a_lock_covers.rs"]
     mod what_a_lock_covers;
+    #[path = "what_a_save_leaves_out.rs"]
+    mod what_a_save_leaves_out;
     #[path = "what_a_save_says_besides.rs"]
     mod what_a_save_says_besides;
     #[path = "what_a_signature_brings.rs"]
