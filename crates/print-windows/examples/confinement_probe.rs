@@ -36,8 +36,10 @@
 //!   not judged.
 //!
 //! - `processor-time`: a worker given one second of processor time (ADR 10610) and looping past it is
-//!   ended, and the broker says it was the time and not the memory. The same worker under a grown
-//!   budget is every other probe.
+//!   ended, and the broker says it was the time and not the memory.
+//! - `processor-time-grown`: a worker given one second as well, which says that it begins a page, as
+//!   the job does before each it reads, and then uses three seconds. It reports, so the job object
+//!   holds it to the raised limit and not to the one it was started under.
 //!
 //! Every other probe runs with the broker's own token, so that its layer is the one it reads.
 #![expect(
@@ -50,13 +52,14 @@ use std::process::Command;
 use std::time::Duration;
 
 use print_windows::confined::{
-    APP_CONTAINER, Confined, Finished, ProcessorTime, Start, TokenAtStart, Win32kAtStart,
+    APP_CONTAINER, Asked, Confined, Finished, Policy, ProcessorTime, Start, TokenAtStart,
+    Win32kAtStart,
 };
 
 /// The job object's ceiling the memory probe runs under.
 const CEILING: u64 = 256 << 20;
 
-/// The processor time the `processor-time` probe's worker is given, and uses in a loop.
+/// The processor time the `processor-time` probes' workers are started with, and use in a loop.
 const ONE_SECOND: Duration = Duration::from_secs(1);
 
 fn main() {
@@ -83,6 +86,7 @@ fn broker() -> i32 {
         ("privilege-control", "privilege given"),
         ("administrators-control", "file given"),
         ("administrators", "file refused"),
+        ("processor-time-grown", "three seconds used"),
     ] {
         let said = match probed(probe) {
             Ok(said) => said,
@@ -175,7 +179,11 @@ fn probed(probe: &str) -> Result<Finished, String> {
     let worker = Confined::start(
         &mut command,
         CEILING,
-        ProcessorTime::of((probe == "processor-time").then_some(ONE_SECOND)),
+        match probe {
+            "processor-time" => ProcessorTime::of(Some(ONE_SECOND)),
+            "processor-time-grown" => ProcessorTime::growing_from(ONE_SECOND),
+            _ => ProcessorTime::of(None),
+        },
         win32k,
         token,
         container,
@@ -191,8 +199,19 @@ fn probed(probe: &str) -> Result<Finished, String> {
         confinement,
         steps: false,
     };
+    // A page is begun in a step that reads one; no other probe asks its broker for anything.
+    let mut policy = if probe == "processor-time-grown" {
+        Policy::whole(Asked::default(), false)
+    } else {
+        Policy::default()
+    };
     worker
-        .serve(&start, b"", &mut print_windows::system::ThisProcess)
+        .serve_with(
+            &start,
+            b"",
+            &mut print_windows::system::ThisProcess,
+            &mut policy,
+        )
         .map_err(|error| error.to_string())
 }
 

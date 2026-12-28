@@ -19,17 +19,38 @@ impl PrintJob {
     /// The job's report as one JSON object of ADR 4711's schema, as far as the job has got.
     #[must_use]
     pub fn report_json(&self) -> Value {
-        // A job held in a confined worker reports what the worker's job wrote (ADR 5254).
+        // A job held in a confined worker reports what the worker's job wrote (ADR 5254), and what
+        // became of the job as this process holds it (ADR 10687).
         if let Some(carried) = &self.carried
-            && !carried.report.is_null()
+            && let Some(report) = carried.report.as_object()
         {
-            return carried.report.clone();
+            let mut report = report.clone();
+            for (field, held) in [
+                ("status", json!(self.status().code())),
+                ("stage", json!(stage_name(self.stage))),
+                (
+                    "stopped",
+                    json!(self.stop.as_ref().map(|stop| stop.why.as_str())),
+                ),
+                ("lines", json!(self.record.lines)),
+            ] {
+                report.insert(field.to_owned(), held);
+            }
+            if let Some(sent) = carried.worker.sent() {
+                report.insert("printer".to_owned(), json!(sent.printer));
+            }
+            if self.stage != Stage::Delivered
+                && let Some(bytes) = report.get_mut("bytes").and_then(Value::as_object_mut)
+            {
+                bytes.insert("sent".to_owned(), Value::Null);
+            }
+            return Value::Object(report);
         }
         let record = &self.record;
         let sent = (self.stage == Stage::Delivered)
             .then_some(record.package_bytes)
             .flatten();
-        json!({
+        let mut report = json!({
             "schema": REPORT_SCHEMA,
             "status": self.status().code(),
             "stage": stage_name(self.stage),
@@ -71,7 +92,14 @@ impl PrintJob {
                 "bands": fallback.bands,
             })).collect::<Vec<_>>(),
             "lines": record.lines,
-        })
+        });
+        if let Some(why) = &record.incomplete
+            && let Some(object) = report.as_object_mut()
+        {
+            // Why the empty lists above are not "none": the job's worker did not report them.
+            object.insert("incomplete".to_owned(), json!(why));
+        }
+        report
     }
 }
 

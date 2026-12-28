@@ -50,6 +50,16 @@ impl ProcessorTime {
         }
     }
 
+    /// A budget that grows with the job as the default one does, from `start` and not from
+    /// [`TO_START`]: what shows in seconds that a worker given more is held to more.
+    #[must_use]
+    pub fn growing_from(start: Duration) -> Self {
+        Self {
+            allowed: start,
+            grows: true,
+        }
+    }
+
     /// What the worker may use in all, from its start.
     #[must_use]
     pub fn allowed(&self) -> Duration {

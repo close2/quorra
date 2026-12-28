@@ -8,7 +8,14 @@
 #[expect(dead_code, reason = "these tests use seven of the shared fixtures")]
 mod fixtures;
 
+use std::sync::{Arc, Mutex, PoisonError};
+
+use print_job::capabilities::{BinFeature, InputBin};
 use print_windows::job::{Level, Output, Prepared, PrintJob, Stage, Status};
+use print_windows::system::{BandJob, PrintSystem};
+use print_windows::{
+    DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog,
+};
 
 /// `bytes` opened as a job whose package the caller takes, at `level`.
 fn job(bytes: Vec<u8>, level: Option<Level>) -> PrintJob {
@@ -324,65 +331,99 @@ fn a_type3_line_keeps_its_profile_and_a_pattern_line_sends_none() {
     }
 }
 
+/// A print system of one queue, `Lab`, which has one input bin and prints nothing, and which keeps the
+/// megapixels of each page it was told was begun.
+#[derive(Default)]
+struct Lab {
+    begun: Arc<Mutex<Vec<f64>>>,
+}
+
+impl PrintSystem for Lab {
+    fn printers(&mut self) -> Result<Vec<String>, Error> {
+        Ok(vec!["Lab".to_owned()])
+    }
+    fn default_printer(&mut self) -> Result<Option<String>, Error> {
+        Ok(Some("Lab".to_owned()))
+    }
+    fn queue_defaults(&mut self, _printer: &str) -> Result<QueueDefaults, Error> {
+        Err(Error::NotWindows)
+    }
+    fn input_bins(&mut self, printer: &str) -> Result<Vec<InputBin>, Error> {
+        assert_eq!(printer, "Lab");
+        Ok(vec![InputBin {
+            feature: BinFeature::Job,
+            namespace: "http://example.com/bins".to_owned(),
+            name: "Upper".to_owned(),
+            written: "ns0:Upper".to_owned(),
+            display_name: Some("Upper Tray".to_owned()),
+        }])
+    }
+    fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
+        Err(Error::NotWindows)
+    }
+    fn device_papers(
+        &mut self,
+        _printer: &str,
+        _ticket: JobTicket<'_>,
+        _papers: &[Option<SheetPaper>],
+    ) -> Result<Vec<DevicePaper>, Error> {
+        Err(Error::NotWindows)
+    }
+    fn page_begun(&mut self, megapixels: f64) -> Result<(), Error> {
+        self.begun
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(megapixels);
+        Ok(())
+    }
+    fn choose(&mut self, _request: &dialog::Request) -> Result<dialog::Answer, Error> {
+        Err(Error::NotWindows)
+    }
+    fn ask(&mut self, _title: &str, _question: &str, _detail: &str) -> Result<bool, Error> {
+        Err(Error::NotWindows)
+    }
+    fn spool(&mut self, _job: &Job<'_>) -> Result<Spooled, Error> {
+        Err(Error::NotWindows)
+    }
+    fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, Error> {
+        Err(Error::NotWindows)
+    }
+}
+
+/// ADR 10610: each page a job reads is said to the print system before it is read, at the pixels it
+/// has at the job's resolution, which is all that lengthens a confined worker's budget of processor
+/// time. Three pages of 200 by 300 points at 72 dots an inch are 60 000 pixels each.
+#[test]
+fn each_page_is_said_to_be_begun_at_the_size_it_is_drawn() {
+    let begun = Arc::new(Mutex::new(Vec::new()));
+    let mut job = PrintJob::open_with(
+        "fixture.pdf",
+        fixtures::framed_pages(&[(200, 300); 3]),
+        None,
+        Box::new(Lab {
+            begun: Arc::clone(&begun),
+        }),
+    );
+    job.set_output(Output::Package);
+    job.set_dpi(Some(72.0)).expect("inside the range");
+    assert_eq!(job.prepare(), Ok(Prepared::Ready), "{:?}", job.report());
+    let begun = begun.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(begun.len(), 3, "{begun:?}");
+    assert!(
+        begun
+            .iter()
+            .all(|megapixels| (megapixels - 0.06).abs() < 1e-6),
+        "{begun:?}"
+    );
+}
+
 #[test]
 fn trays_queries_the_jobs_configured_print_system() {
-    use print_job::capabilities::{BinFeature, InputBin};
-    use print_windows::system::{BandJob, PrintSystem};
-    use print_windows::{
-        DevicePaper, Error, Job, JobTicket, QueueDefaults, SheetPaper, Spooled, dialog,
-    };
-
-    struct TraySystem;
-    impl PrintSystem for TraySystem {
-        fn printers(&mut self) -> Result<Vec<String>, Error> {
-            Ok(vec!["Lab".to_owned()])
-        }
-        fn default_printer(&mut self) -> Result<Option<String>, Error> {
-            Ok(Some("Lab".to_owned()))
-        }
-        fn queue_defaults(&mut self, _printer: &str) -> Result<QueueDefaults, Error> {
-            Err(Error::NotWindows)
-        }
-        fn input_bins(&mut self, printer: &str) -> Result<Vec<InputBin>, Error> {
-            assert_eq!(printer, "Lab");
-            Ok(vec![InputBin {
-                feature: BinFeature::Job,
-                namespace: "http://example.com/bins".to_owned(),
-                name: "Upper".to_owned(),
-                written: "ns0:Upper".to_owned(),
-                display_name: Some("Upper Tray".to_owned()),
-            }])
-        }
-        fn takes_png(&mut self, _printer: &str, _sample: &[u8]) -> Result<bool, Error> {
-            Err(Error::NotWindows)
-        }
-        fn device_papers(
-            &mut self,
-            _printer: &str,
-            _ticket: JobTicket<'_>,
-            _papers: &[Option<SheetPaper>],
-        ) -> Result<Vec<DevicePaper>, Error> {
-            Err(Error::NotWindows)
-        }
-        fn choose(&mut self, _request: &dialog::Request) -> Result<dialog::Answer, Error> {
-            Err(Error::NotWindows)
-        }
-        fn ask(&mut self, _title: &str, _question: &str, _detail: &str) -> Result<bool, Error> {
-            Err(Error::NotWindows)
-        }
-        fn spool(&mut self, _job: &Job<'_>) -> Result<Spooled, Error> {
-            Err(Error::NotWindows)
-        }
-        fn spool_bands(&mut self, _job: &BandJob<'_>) -> Result<Spooled, Error> {
-            Err(Error::NotWindows)
-        }
-    }
-
     let job = PrintJob::open_with(
         "fixture.pdf",
         fixtures::vector_page(),
         None,
-        Box::new(TraySystem),
+        Box::new(Lab::default()),
     );
     let bins = job.trays().expect("reads trays from custom PrintSystem");
     assert_eq!(bins.len(), 1);

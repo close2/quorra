@@ -541,6 +541,24 @@ pub fn enables_privilege(privilege: u32) -> Result<(), Error> {
     }
 }
 
+/// The processor time this process has used in user mode over all its threads (`GetProcessTimes`):
+/// what a print worker's budget is held against (ADR 10610), asked by the confinement probe's
+/// worker of itself, so that it uses a known amount whatever else the machine is doing.
+///
+/// # Errors
+///
+/// [`Error::NotWindows`] off Windows; [`Error::Call`] where the call fails.
+pub fn own_processor_time() -> Result<std::time::Duration, Error> {
+    #[cfg(windows)]
+    {
+        abi::confine::own_processor_time()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(Error::NotWindows)
+    }
+}
+
 /// Opens the system's print dialog seeded with `request`, owned by a window that is never shown,
 /// and returns the reader's answer (RFC 0017 section 4.3, ADR 4541).
 ///

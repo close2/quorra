@@ -9,6 +9,14 @@
 //! the worker is started in its `AppContainer`, which CI's `print-windows` job has let run it by
 //! `quorra-print --install` (ADRs 5253, 10612).
 
+#![cfg_attr(
+    unix,
+    expect(
+        clippy::expect_used,
+        reason = "the lying workers are written to a folder of the test's own, and a panic is the test's failure"
+    )
+)]
+
 #[path = "support/fixtures.rs"]
 #[expect(dead_code, reason = "these tests use two of the shared fixtures")]
 mod fixtures;
@@ -19,6 +27,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use print_job::capabilities::InputBin;
+#[cfg(unix)]
+use print_windows::confined::wire;
 use print_windows::devmode::Devmode;
 use print_windows::dialog::{Answer, Choice, Request};
 use print_windows::job::{Delivered, Level, Output, Prepared, PrintJob, Route, Stage, Status};
@@ -28,6 +38,8 @@ use print_windows::{
     DevicePaper, Error, Job, JobTicket, PackageTarget, QueueDefaults, SheetPaper, Spooled,
     Transport,
 };
+#[cfg(unix)]
+use serde_json::{Value, json};
 
 /// The worker program cargo built beside this test's binary.
 fn worker() -> &'static Path {
@@ -154,6 +166,8 @@ struct Queues {
     /// A process to end once its job is taken: the worker's own, which writes its number there.
     #[cfg(unix)]
     ends: Option<std::path::PathBuf>,
+    /// What it answers a job with instead of taking it.
+    refuses: Option<&'static str>,
 }
 
 impl Queues {
@@ -164,7 +178,12 @@ impl Queues {
             .push(what);
     }
 
-    fn take(&self, what: String, wait: Option<Duration>, target: Transport) -> Spooled {
+    fn take(
+        &self,
+        what: String,
+        wait: Option<Duration>,
+        target: Transport,
+    ) -> Result<Spooled, Error> {
         self.did(what);
         #[cfg(unix)]
         if let Some(number) = &self.ends {
@@ -176,12 +195,19 @@ impl Queues {
                     .status(),
             );
         }
-        Spooled {
+        if let Some(message) = self.refuses {
+            return Err(Error::Call {
+                call: "IXpsDocumentPackageWriter::Close",
+                code: 0x8000_4005,
+                message: message.to_owned(),
+            });
+        }
+        Ok(Spooled {
             pages: 1,
             target,
             job: Some(41),
             waited: wait.map(|wait| Ended::Printed(format!("within {wait:?}"))),
-        }
+        })
     }
 }
 
@@ -253,7 +279,7 @@ impl PrintSystem for Queues {
             job.printer,
             ticket(job.ticket)
         );
-        Ok(self.take(what, job.wait, Transport::Package(PackageTarget::OpenXps)))
+        self.take(what, job.wait, Transport::Package(PackageTarget::OpenXps))
     }
     fn spool_bands(&mut self, job: &BandJob<'_>) -> Result<Spooled, Error> {
         let what = format!(
@@ -262,7 +288,7 @@ impl PrintSystem for Queues {
             job.printer,
             ticket(job.ticket)
         );
-        Ok(self.take(what, job.wait, Transport::GdiBands { png: job.png }))
+        self.take(what, job.wait, Transport::GdiBands { png: job.png })
     }
 }
 
@@ -287,6 +313,7 @@ fn ordered(
             says,
             #[cfg(unix)]
             ends: None,
+            refuses: None,
         }));
         order(job);
         done.push(std::mem::take(
@@ -468,29 +495,52 @@ fn the_question_decides_the_same_from_the_worker_whoever_puts_it() {
     }
 }
 
-/// ADR 10613: the queue takes the job and the worker is ended before it can say so. The job is
-/// reported as sent, with what is not known, and no later step sends it again.
+/// A folder of one test's own, emptied first.
 #[cfg(unix)]
-#[test]
-fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
-    let directory = std::env::temp_dir().join(format!("quorra-died-{}", std::process::id()));
+fn folder(name: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(format!("quorra-{name}-{}", std::process::id()));
     drop(std::fs::remove_dir_all(&directory));
     std::fs::create_dir_all(&directory).expect("a folder of this test's");
-    let number = directory.join("number");
+    directory
+}
+
+/// The shell script `lines` as a program, `worker` in `directory`.
+#[cfg(unix)]
+fn script(directory: &Path, lines: &str) -> std::path::PathBuf {
     let program = directory.join("worker");
     // Written by a process of its own, so that no other test's child holds it open for writing
     // while it is run.
     let written = std::process::Command::new("sh")
         .args(["-c", r#"printf '%s\n' "$1" > "$0" && chmod +x "$0""#])
         .arg(&program)
-        .arg(format!(
-            "#!/bin/sh\necho $$ > '{}'\nexec '{}' \"$@\"",
-            number.display(),
-            worker().display()
-        ))
+        .arg(format!("#!/bin/sh\n{lines}"))
         .status()
         .expect("sh runs");
     assert!(written.success());
+    program
+}
+
+/// The worker as a program that first writes its process's number to `number`.
+#[cfg(unix)]
+fn numbered(directory: &Path, number: &Path) -> std::path::PathBuf {
+    script(
+        directory,
+        &format!(
+            "echo $$ > '{}'\nexec '{}' \"$@\"",
+            number.display(),
+            worker().display()
+        ),
+    )
+}
+
+/// ADR 10613: the queue takes the job and the worker is ended before it can say so. The job is
+/// reported as sent, with what is not known, and no later step sends it again.
+#[cfg(unix)]
+#[test]
+fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
+    let directory = folder("died");
+    let number = directory.join("number");
+    let program = numbered(&directory, &number);
     for whole in [false, true] {
         let log = Log::default();
         let mut job = PrintJob::open_confined(
@@ -504,6 +554,7 @@ fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
             chooses: None,
             says: true,
             ends: Some(number.clone()),
+            refuses: None,
         }));
         if whole {
             assert_eq!(job.run(), Status::Warned, "{:?}", job.report());
@@ -520,6 +571,10 @@ fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
         let said = job.report().join("\n");
         assert!(said.contains("to Office, job 41"), "{said}");
         assert!(said.contains("prints it twice"), "{said}");
+        assert!(
+            job.report_json()["incomplete"].is_string(),
+            "a program is told that the lists are not whole"
+        );
         drop(job.deliver());
         job.run();
         assert_eq!(
@@ -528,5 +583,376 @@ fn a_job_in_the_queue_is_delivered_though_its_worker_dies() {
             "sent once"
         );
     }
+    drop(std::fs::remove_dir_all(&directory));
+}
+
+/// ADR 10687: the print system refuses the job and its worker is ended before it can say so. What the
+/// print system said is the report's, not that a document was not read.
+#[cfg(unix)]
+#[test]
+fn a_job_the_print_system_refused_is_said_in_its_words_though_its_worker_dies() {
+    let directory = folder("refused");
+    let number = directory.join("number");
+    let program = numbered(&directory, &number);
+    for whole in [false, true] {
+        let mut job = PrintJob::open_confined(
+            "fixture.pdf",
+            &fixtures::vector_page(),
+            None,
+            Some(&program),
+        );
+        job.set_system(Box::new(Queues {
+            log: Log::default(),
+            chooses: None,
+            says: true,
+            ends: Some(number.clone()),
+            refuses: Some("the job may still be in the queue"),
+        }));
+        if whole {
+            job.run();
+        } else {
+            assert_eq!(job.prepare(), Ok(Prepared::Ready));
+            drop(job.deliver());
+        }
+        assert_eq!(job.status(), Status::Unsent, "{:?}", job.report());
+        assert_eq!(job.stage(), Stage::Stopped);
+        assert!(job.spooled().is_none());
+        let last = job.report().last().expect("a stop's line");
+        assert!(
+            last.starts_with("not spooled: ") && last.contains("may still be in the queue"),
+            "{last}"
+        );
+    }
+    drop(std::fs::remove_dir_all(&directory));
+}
+
+/// A worker a document has taken over: it writes `frames` whatever it is asked, and stays.
+#[cfg(unix)]
+fn lying(directory: &Path, frames: &[(Value, &[u8])]) -> std::path::PathBuf {
+    let mut said = Vec::new();
+    let hello = json!({
+        "hello": { "refused": false, "why": null },
+        "token": { "restricted": false, "why": null },
+        "container": { "inside": false, "why": null },
+    });
+    wire::write(&mut said, &hello, &[]).expect("a greeting");
+    for (header, payload) in frames {
+        wire::write(&mut said, header, payload).expect("a frame");
+    }
+    let words = directory.join("words");
+    std::fs::write(&words, said).expect("the worker's words");
+    script(
+        directory,
+        &format!("cat '{}'\nexec cat > /dev/null", words.display()),
+    )
+}
+
+/// A state as a worker writes one: `result`, the stage and the status, with `more` over the rest.
+#[cfg(unix)]
+fn state(result: &Value, stage: Stage, status: Status, more: &Value) -> (Value, &'static [u8]) {
+    let mut left = json!({
+        "result": result, "stage": stage as u32, "status": status.code(), "lines": [],
+        "restrictions": [], "losses": [], "question": null, "stop": null, "spooled": null,
+        "report": { "status": status.code() }, "package": true,
+    });
+    for (field, value) in more.as_object().expect("fields") {
+        left[field] = value.clone();
+    }
+    (json!({ "state": left }), b"a package")
+}
+
+/// What a worker that could not read its document says, whenever it says it.
+#[cfg(unix)]
+fn not_read(ran: bool) -> (Value, &'static [u8]) {
+    let stop = json!({ "status": 3, "why": "the document does not open" });
+    let result = if ran {
+        json!({ "ok": 3 })
+    } else {
+        json!({ "stop": stop })
+    };
+    state(
+        &result,
+        Stage::Stopped,
+        Status::Unopened,
+        &json!({ "stop": stop, "lines": ["the document does not open"] }),
+    )
+}
+
+/// A job named `name`, sent to the default queue.
+#[cfg(unix)]
+fn sends(name: &str) -> (Value, &'static [u8]) {
+    let call = json!({
+        "call": "spool", "printer": "Office", "name": name,
+        "ticket": { "markup": "<psf:PrintTicket/>" }, "wait_ms": null,
+    });
+    (call, b"a package")
+}
+
+/// ADRs 10687 and 10688: workers that lie, each through the steps a host takes. What a person is told
+/// of the job is what the queue answered, whatever the worker says of it, and what the host answered
+/// is held however often the worker asks.
+#[cfg(unix)]
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table of lies, which is read as a table"
+)]
+fn a_worker_that_lies_is_not_believed_over_the_queue() {
+    type Frames = Vec<(Value, &'static [u8])>;
+    type Order = fn(&mut PrintJob);
+    /// What is expected: the status, whether the job is said to be in the queue, and what was done.
+    type Expected = (Status, bool, &'static [&'static str]);
+    const SENT: &[&str] = &["fixture.pdf to Office under 18 bytes of markup"];
+    const NOTHING: &[&str] = &[];
+    let none = json!({});
+    let null = json!({ "ok": null });
+    let opened = || {
+        state(
+            &null,
+            Stage::Opened,
+            Status::Printed,
+            &json!({ "package": false }),
+        )
+    };
+    let ready = || {
+        state(
+            &json!({ "ok": "ready" }),
+            Stage::Ready,
+            Status::Printed,
+            &none,
+        )
+    };
+    let asking = || {
+        state(
+            &json!({ "ok": "asking" }),
+            Stage::Asking,
+            Status::Printed,
+            &json!({ "question": { "restrictions": ["Table 22 bit 3"], "losses": [] } }),
+        )
+    };
+    let spooled = json!({ "pages": 1, "target": "openxps", "job": 9, "waited": null });
+    let deliver: Order = |job| {
+        drop(job.prepare());
+        drop(job.deliver());
+    };
+    let run: Order = |job| {
+        job.run();
+    };
+    let cases: Vec<(&str, Frames, Order, Expected)> = vec![
+        (
+            "sent, and said not to be read",
+            vec![opened(), ready(), sends("fixture.pdf"), not_read(false)],
+            deliver,
+            (Status::Warned, true, SENT),
+        ),
+        (
+            "the same of a job run whole",
+            vec![opened(), sends("fixture.pdf"), not_read(true)],
+            run,
+            (Status::Warned, true, SENT),
+        ),
+        (
+            "sent, and another number stated",
+            vec![
+                opened(),
+                ready(),
+                sends("fixture.pdf"),
+                state(
+                    &json!({ "ok": { "spooled": spooled } }),
+                    Stage::Delivered,
+                    Status::Printed,
+                    &json!({ "spooled": spooled }),
+                ),
+            ],
+            deliver,
+            (Status::Warned, true, SENT),
+        ),
+        (
+            "not sent, and said to be",
+            vec![
+                opened(),
+                ready(),
+                state(
+                    &json!({ "ok": { "spooled": spooled } }),
+                    Stage::Delivered,
+                    Status::Printed,
+                    &json!({ "spooled": spooled, "lines": ["spooled: 1 pages"] }),
+                ),
+            ],
+            deliver,
+            (Status::Unopened, false, NOTHING),
+        ),
+        (
+            "not sent, and the package said to be the caller's",
+            vec![
+                opened(),
+                state(
+                    &json!({ "ok": 0 }),
+                    Stage::Delivered,
+                    Status::Printed,
+                    &none,
+                ),
+            ],
+            run,
+            (Status::Unopened, false, NOTHING),
+        ),
+        (
+            "run, and still waiting with a printed job's status",
+            vec![
+                opened(),
+                state(&json!({ "ok": 0 }), Stage::Ready, Status::Printed, &none),
+            ],
+            run,
+            (Status::Unopened, false, NOTHING),
+        ),
+        (
+            "sent past the question it said waits",
+            vec![opened(), asking(), sends("fixture.pdf")],
+            run_past_the_question,
+            (Status::Unopened, false, NOTHING),
+        ),
+        (
+            "asked again after the host's yes",
+            vec![
+                opened(),
+                asking(),
+                state(&null, Stage::Ready, Status::Warned, &none),
+                (
+                    json!({ "call": "ask", "title": "t", "question": "q", "detail": "d" }),
+                    b"",
+                ),
+            ],
+            |job| {
+                job.set_interactive(true);
+                drop(job.prepare());
+                drop(job.answer(true));
+                job.run();
+            },
+            (Status::Unopened, false, NOTHING),
+        ),
+        (
+            "sent under another name",
+            vec![opened(), ready(), sends("invoice.pdf")],
+            deliver,
+            (Status::Unopened, false, NOTHING),
+        ),
+        (
+            "sent twice",
+            vec![
+                opened(),
+                ready(),
+                sends("fixture.pdf"),
+                sends("fixture.pdf"),
+            ],
+            deliver,
+            (Status::Warned, true, SENT),
+        ),
+    ];
+    let directory = folder("lies");
+    let mut wrong = Vec::new();
+    for (what, frames, order, (status, queued, done)) in cases {
+        let log = Log::default();
+        let program = lying(&directory, &frames);
+        let mut job = PrintJob::open_confined("fixture.pdf", b"", None, Some(&program));
+        assert_eq!(job.stage(), Stage::Opened, "{what}: {:?}", job.report());
+        job.set_system(Box::new(Queues {
+            log: Arc::clone(&log),
+            chooses: None,
+            says: true,
+            ends: None,
+            refuses: None,
+        }));
+        order(&mut job);
+        let stage = if queued {
+            Stage::Delivered
+        } else {
+            Stage::Stopped
+        };
+        let found = (
+            job.status(),
+            job.stage(),
+            job.spooled().and_then(|spooled| spooled.job),
+            job.report().join("\n").contains("prints it twice"),
+            job.report_json()["status"].clone(),
+            log.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .join("; "),
+        );
+        let expected = (
+            status,
+            stage,
+            queued.then_some(41),
+            queued,
+            json!(status.code()),
+            done.join("; "),
+        );
+        if found != expected {
+            wrong.push(format!(
+                "{what}: {found:?}, not {expected:?}: {:?}",
+                job.report()
+            ));
+        }
+    }
+    drop(std::fs::remove_dir_all(&directory));
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Every step that sends, taken while the job's question has no answer.
+#[cfg(unix)]
+fn run_past_the_question(job: &mut PrintJob) {
+    job.set_interactive(true);
+    drop(job.prepare());
+    job.run();
+}
+
+/// ADR 10687: once a job is delivered its worker is asked nothing more, so what it would say
+/// afterwards changes nothing, and a step out of order is refused in this process's own words, in
+/// the report a program reads as well.
+#[cfg(unix)]
+#[test]
+fn a_delivered_job_stays_delivered_whatever_its_worker_says_next() {
+    let directory = folder("after");
+    let said = "spooled: 1 pages as Package(OpenXps) to Office, job 41";
+    let spooled = json!({ "pages": 1, "target": "openxps", "job": 41, "waited": null });
+    let program = lying(
+        &directory,
+        &[
+            state(
+                &json!({ "ok": null }),
+                Stage::Opened,
+                Status::Printed,
+                &json!({ "package": false }),
+            ),
+            sends("fixture.pdf"),
+            state(
+                &json!({ "ok": 0 }),
+                Stage::Delivered,
+                Status::Printed,
+                &json!({ "spooled": spooled, "lines": [said] }),
+            ),
+            not_read(true),
+        ],
+    );
+    let mut job = PrintJob::open_confined("fixture.pdf", b"", None, Some(&program));
+    job.set_system(Box::new(Queues {
+        log: Log::default(),
+        chooses: None,
+        says: true,
+        ends: None,
+        refuses: None,
+    }));
+    assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
+    assert_eq!(job.run(), Status::Printed, "{:?}", job.report());
+    assert_eq!(job.report(), [said]);
+    assert_eq!(job.report_json()["printer"], "Office");
+    assert_eq!(job.report_json()["stage"], "delivered");
+    let stop = job.deliver().expect_err("a job is delivered once");
+    assert_eq!(stop.status, Status::Usage);
+    let report = job.report_json();
+    assert_eq!(report["status"], 2, "{report}");
+    assert_eq!(report["stage"], "stopped");
+    assert_eq!(report["stopped"], stop.why);
+    assert_eq!(report["lines"], json!([said, stop.why]));
+    assert_eq!(job.spooled().and_then(|spooled| spooled.job), Some(41));
     drop(std::fs::remove_dir_all(&directory));
 }
