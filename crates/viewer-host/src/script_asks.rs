@@ -8,16 +8,16 @@
 //! the dialogue has gone.
 //!
 //! **Every line here is the document's text on the reader's terminal**, so [`put`], [`title`] and
-//! [`answered`] pass through [`crate::untrusted::said`], the hosts' one escape: a script that calls
+//! [`answered`] write it as [`pdf_model::quoting`] does: a script that calls
 //! `app.alert("\u001b]52;c;…\u0007")` writes to no terminal, at any script level (review 2385's
-//! W03, ADR 4040). [`text`] is a dialogue's body, drawn by a widget rather than a terminal, and is
+//! W03, ADR 4040), and one titled like a window of this program stands between marks (ADR 10704). [`text`] is a dialogue's body, drawn by a widget rather than a terminal, and is
 //! only bounded.
 
-use crate::untrusted::{SENTENCE_BYTES, said};
+use pdf_model::quoting::{ADDRESS, quoted, quoted_within};
 use viewer_core::{AlertButton, ScriptAnswer, ScriptQuestion};
 
-/// The dialogue's title: the document that asks, and the script's own title beside it where the
-/// script gave one.
+/// The dialogue's title: the document that asks, and the script's own title behind it where the
+/// script gave one, since what a title begins with is what a window list shows of it.
 ///
 /// **The document is named whatever the script titled it**, because a script's title is the
 /// document's text, and a dialogue titled only by the document could pass for this program's own
@@ -30,11 +30,11 @@ pub fn title(document: &str, question: &ScriptQuestion) -> String {
             .map(str::trim)
             .filter(|title| !title.is_empty()),
     };
-    let title = match asked {
-        Some(asked) => format!("{asked} — a script in {document}"),
+    let document = quoted(document);
+    match asked {
+        Some(asked) => format!("A script in {document} asks: {}", quoted(asked)),
         None => format!("A script in {document} asks"),
-    };
-    said(&title, SENTENCE_BYTES)
+    }
 }
 
 /// The most of a script's question a dialogue shows, in bytes: a dialogue is read, and sixteen
@@ -55,26 +55,23 @@ pub fn text(question: &ScriptQuestion) -> std::borrow::Cow<'_, str> {
 /// The line a window prints as it puts the question up.
 #[must_use]
 pub fn put(document: &str, question: &ScriptQuestion) -> String {
-    let line = match question {
+    let document = quoted(document);
+    let text = quoted_within(text(question), ADDRESS);
+    match question {
         ScriptQuestion::Alert { icon, buttons, .. } => format!(
-            "a script in {document} alerts ({}, {}): {}",
+            "a script in {document} alerts ({}, {}): {text}",
             icon.word(),
             buttons
                 .buttons()
                 .iter()
                 .map(|button| button.label())
                 .collect::<Vec<_>>()
-                .join("/"),
-            text(question)
+                .join("/")
         ),
         ScriptQuestion::Response { .. } => {
-            format!(
-                "a script in {document} asks for an answer: {}",
-                text(question)
-            )
+            format!("a script in {document} asks for an answer: {text}")
         }
-    };
-    said(&line, SENTENCE_BYTES)
+    }
 }
 
 /// The line a window prints once the question is answered.
@@ -92,8 +89,8 @@ pub fn answered(answer: &ScriptAnswer, password: bool) -> String {
         }
         // The answer can be the script's own default, so it is the document's text too.
         ScriptAnswer::Typed(Some(text)) => format!(
-            "you answered the script's question: \"{}\"",
-            said(text, SENTENCE_BYTES)
+            "you answered the script's question: {}",
+            quoted_within(text, ADDRESS)
         ),
         ScriptAnswer::Typed(None) => "you cancelled the script's question".to_owned(),
         ScriptAnswer::Unanswerable => UNANSWERABLE.to_owned(),
@@ -106,8 +103,9 @@ pub fn answered(answer: &ScriptAnswer, password: bool) -> String {
 #[must_use]
 pub fn withdrawn(document: &str) -> String {
     format!(
-        "the question a script in {document} asked was withdrawn: nobody answered it within {} s, \
+        "the question a script in {} asked was withdrawn: nobody answered it within {} s, \
          so the script was answered as a closed dialogue answers (ADR 1643)",
+        quoted(document),
         crate::policy::script_answer_wait().as_secs_f32()
     )
 }
@@ -217,14 +215,17 @@ mod tests {
     /// The document is in the title with or without the script's own.
     #[test]
     fn the_title_names_the_document_whatever_the_script_called_it() {
-        assert_eq!(title("form.pdf", &alert(None)), "A script in form.pdf asks");
+        assert_eq!(
+            title("form.pdf", &alert(None)),
+            "A script in \"form.pdf\" asks"
+        );
         assert_eq!(
             title("form.pdf", &alert(Some("Acrobat"))),
-            "Acrobat — a script in form.pdf"
+            "A script in \"form.pdf\" asks: \"Acrobat\""
         );
         assert_eq!(
             title("form.pdf", &alert(Some("  "))),
-            "A script in form.pdf asks"
+            "A script in \"form.pdf\" asks"
         );
     }
 
@@ -241,7 +242,7 @@ mod tests {
         };
         let line = put("doc", &question);
         assert!(!line.chars().any(crate::untrusted::escaped), "{line:?}");
-        assert!(line.ends_with("a\\u{1b}]0;x\\u{7}b"), "{line:?}");
+        assert!(line.ends_with("\"a\\u{1b}]0;x\\u{7}b\""), "{line:?}");
         let titled = title("doc", &question);
         assert!(titled.contains("t\\u{202e}it"), "{titled:?}");
         let typed = answered(&ScriptAnswer::Typed(Some("\u{1b}[2J".to_owned())), false);
@@ -261,7 +262,7 @@ mod tests {
     fn the_line_put_names_the_buttons() {
         assert_eq!(
             put("form.pdf", &alert(None)),
-            "a script in form.pdf alerts (Question, No/Yes): Submit now?"
+            "a script in \"form.pdf\" alerts (Question, No/Yes): \"Submit now?\""
         );
     }
 

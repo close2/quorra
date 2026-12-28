@@ -313,6 +313,7 @@ fn a_queue_that_is_not_the_press_s_is_said_and_a_declined_job_is_said() {
     let lines = panel.lines();
     assert!(lines.iter().any(|line| line.text.starts_with("… 3 above")));
     assert!(lines.iter().any(|line| line.text == "your level asks"));
+    assert_eq!(panel.above(), &whole[..3]);
     assert!(panel.move_by(super::A_PAGE));
     assert_eq!(scrolled(&panel), whole[6..], "its last line stays");
     assert!(!panel.move_by(1));
@@ -374,6 +375,54 @@ fn a_job_whose_paper_cannot_be_asked_for_is_a_question_before_it_is_sent() {
             );
         }
     }
+    served.join().expect("the endpoint");
+}
+
+/// Finding 3442-C03. Where a job owes the paper's sentence and leaves out marks, the line that says every
+/// one of them is listed stands under the one that says how many they are, and not under the paper's.
+#[test]
+fn the_list_is_announced_under_what_it_lists() {
+    let (address, served) = endpoint_at(vec!["/", "/printers/test"], |request| {
+        if u16::from_be_bytes([request[2], request[3]]) == CUPS_GET_PRINTERS {
+            listing(request, &[("test", None)])
+        } else {
+            takes(request, "application/pdf")
+        }
+    });
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let mut panel = open(&address, &wakes);
+    assert!(matches!(answered(&mut panel), Look::Changed));
+    assert!(matches!(panel.enter(), Enter::Asked));
+    let Look::Press(route) = answered(&mut panel) else {
+        panic!("the press's route: {:?}", panel.said());
+    };
+    let held = Held::Ask {
+        question: crate::Question {
+            reasons: "this job leaves out 2 marks\nof two kinds".to_owned(),
+            choice: "your level asks".to_owned(),
+        },
+        each: "Each of them:\npage 1: a mark (object 4)".to_owned(),
+        declined: "nothing was printed".to_owned(),
+    };
+    let tabloid = pdf_render::Size::new(792.0, 1224.0);
+    assert!(panel.held(route, held, [LETTER, tabloid]).is_none());
+    let lines = panel.lines();
+    let says: Vec<&str> = lines
+        .iter()
+        .filter(|line| line.look == LineLook::Scrolled)
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(says[0].starts_with("no paper is asked of test"), "{says:?}");
+    assert_eq!(
+        says[1..],
+        [
+            "this job leaves out 2 marks",
+            crate::restriction::EACH_BELOW,
+            "of two kinds",
+            "Each of them:",
+            "page 1: a mark (object 4)",
+        ]
+    );
     served.join().expect("the endpoint");
 }
 

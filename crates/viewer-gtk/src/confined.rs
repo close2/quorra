@@ -1087,7 +1087,10 @@ impl ConfinedWindow {
             viewer_host::say!("note: not sent, because {stopped}");
             return;
         }
-        if viewer_host::question_queue::is_the_persons(&command) {
+        // A key held down goes on being the one act it was, whatever it asks for each time.
+        if viewer_host::question_queue::is_the_persons(&command)
+            && !crate::host::pressed_at::repeats()
+        {
             self.in_a_row.acted();
         }
         let Some(command) = self.kept.goes_first(command) else {
@@ -1214,7 +1217,9 @@ impl ConfinedWindow {
     /// key its own three rows do not take ([`tabs::Strip`]).
     fn pressed(&mut self, key: gtk4::gdk::Key, modifiers: gtk4::gdk::ModifierType) -> bool {
         use gtk4::gdk::Key;
-        self.in_a_row.acted();
+        if !crate::host::pressed_at::repeats() {
+            self.in_a_row.acted();
+        }
         // A print job holds every key but the one that stops it (ADR 4351, ADR 5261), and so does a
         // synchronous movie or sound (ADRs 3343, 3853, 5357).
         if let Some(held) = self.keys_held_by()

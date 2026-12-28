@@ -332,9 +332,7 @@ impl ConfinedWindow {
                 let said = viewer_host::Said::with(viewer_host::policy::handed(name), warning);
                 self.tell(&said);
             }
-            Err(error) => self.say(&format!(
-                "Launch: {name} could not be handed over — {error}"
-            )),
+            Err(error) => self.say(&viewer_host::policy::not_handed(name, &error.to_string())),
         }
     }
 

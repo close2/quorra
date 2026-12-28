@@ -186,16 +186,18 @@ impl App {
     /// A key while the panel is up, which is modal for the archive card's reason: the arrows that
     /// move between queues are the arrows that move between pages.
     pub(crate) fn print_key(&mut self, key: &Key<&str>) {
+        let a_page = match key {
+            Key::Named(NamedKey::PageDown) => self.a_page_of_the_card(true),
+            Key::Named(NamedKey::PageUp) => self.a_page_of_the_card(false),
+            _ => 0,
+        };
         let Some(panel) = self.print_panel.as_mut() else {
             return;
         };
         let changed = match key {
             Key::Named(NamedKey::ArrowUp) => panel.move_by(-1),
             Key::Named(NamedKey::ArrowDown) => panel.move_by(1),
-            Key::Named(NamedKey::PageUp) => panel.move_by(-viewer_host::print_route::panel::A_PAGE),
-            Key::Named(NamedKey::PageDown) => {
-                panel.move_by(viewer_host::print_route::panel::A_PAGE)
-            }
+            Key::Named(NamedKey::PageUp | NamedKey::PageDown) => panel.move_by(a_page),
             Key::Named(NamedKey::Enter) => match panel.enter() {
                 Enter::Nothing => false,
                 Enter::Asked => {
@@ -235,6 +237,18 @@ impl App {
         if changed {
             self.redraw();
         }
+    }
+
+    /// How many lines a page of the panel's card is in this window ([`viewer_ui::chrome::a_page`]).
+    fn a_page_of_the_card(&self, down: bool) -> isize {
+        let (Some(panel), Some(chrome), Some((_, tall, scale))) = (
+            self.print_panel.as_ref(),
+            self.chrome.as_ref(),
+            self.window(),
+        ) else {
+            return 0;
+        };
+        viewer_ui::chrome::a_page(chrome, panel, tall, scale, down)
     }
 
     /// The panel's card, where it is up.

@@ -186,10 +186,11 @@ impl ConfinedWindow {
     /// sound and its pictures starting together (ADRs 3538, 3555), as in the in-process window.
     fn play_here(&mut self, name: &str, sound: SoundData, note: Option<&viewer_host::Said>) {
         self.strip.hush_all_but(&self.column);
-        let label = format!("{}: the sound {name:?}", self.file.name());
+        let named = pdf_model::quoting::quoted(name);
+        let label = format!("{}: the sound {named}", self.file.name());
         let shown = viewer_host::video::Shown::of(
             DOCUMENT,
-            format!("{}: the clip {name:?}", self.file.name()),
+            format!("{}: the clip {named}", self.file.name()),
             &sound,
         );
         self.sounds.play(

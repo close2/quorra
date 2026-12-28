@@ -487,6 +487,41 @@ fn a_document_that_keeps_asking_does_not_hold_the_window() {
     idle();
 }
 
+/// **A key held down is one act** (finding 3442-C07). The key that answers "Do not" to the document's
+/// questions goes on repeating in the window under the dialogue, and does not take the no back.
+#[gtk4::test]
+fn a_key_held_down_does_not_take_back_a_no() {
+    let window = a_window_that_asks("a-key-held-down");
+    for _ in 0..3 {
+        window.borrow_mut().event(a_link());
+        links_asked_about()[0].close();
+        idle();
+    }
+    window.borrow_mut().event(a_link());
+    titled(viewer_host::question_queue::IN_A_ROW_TITLE)
+        .expect("the window asks")
+        .close();
+    idle();
+    crate::host::pressed_at::comes_down(9);
+    crate::host::pressed_at::comes_down(9);
+    let press = |window: &Rc<RefCell<ConfinedWindow>>| {
+        window
+            .borrow_mut()
+            .pressed(gtk4::gdk::Key::Home, gtk4::gdk::ModifierType::empty());
+    };
+    press(&window);
+    window.borrow_mut().event(a_link());
+    assert!(links_asked_about().is_empty(), "the no stands");
+    crate::host::pressed_at::goes_up(9);
+    crate::host::pressed_at::comes_down(9);
+    press(&window);
+    crate::host::pressed_at::goes_up(9);
+    window.borrow_mut().event(a_link());
+    assert_eq!(links_asked_about().len(), 1, "another press is an act");
+    links_asked_about()[0].close();
+    idle();
+}
+
 /// **A field that loses the keyboard gives the document no more questions** (finding 3423-C01). Each
 /// dialogue takes the keyboard from the field that has it, and the control commits the field: the fourth
 /// alert is preceded by the window's question all the same, and a no to it stands.

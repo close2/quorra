@@ -1,7 +1,7 @@
 # 10555 — A question keeps its own words and its answers in sight
 
-Status: accepted. Sessions 3402, 3405 and 3425. Findings 3400-C04, 3404-C01, C02 and C05, 3423-C06. Builds on ADRs 8271, 10413 and 10443;
-ADR 10656 says what stands first in a print's question and where its list is.
+Status: accepted. Sessions 3402, 3405, 3425 and 3443. Findings 3400-C04, 3404-C01, C02 and C05, 3423-C06, 3442-C10. Builds on ADRs 8271, 10413 and 10443;
+ADR 10656 says what stands first in a print's question and where its list is, ADR 10704 how a document's words are told from this program's.
 
 Code: `crates/viewer-host/src/restriction.rs` (`asked`), `question_queue.rs` (`in_sight`), `policy/address.rs`,
 `printing/losses.rs` (`by_kind`), `crates/viewer-gtk/src/host/questions.rs`, `crates/viewer-qt/cpp/window.cpp` (`scrolledWords`),
@@ -33,4 +33,5 @@ came: line breaks, characters that turn the direction of text, and any length, w
 - A card in a small window does not show the whole of a long address. The count of lines left out is there to be doubted.
 - A script's alert keeps its line breaks and its direction characters: its title says a script asks, and nothing of this program's stands
   under it but the buttons.
-- In `quorra-qt` the words of a question are a text that scrolls and no label, so what reads a dialogue out may name the buttons before them.
+- In `quorra-qt` the words of a question are a text that scrolls and no label. The text has a name, and the dialogue's description is its first
+  line, so what reads a dialogue out says what is asked before it names the buttons. The rest is read by moving to the text.

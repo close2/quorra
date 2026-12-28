@@ -33,6 +33,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
+use pdf_model::quoting::quoted;
 use pdf_model::view::WidgetAppearances;
 use viewer_core::{Answer, Command, DocumentId, Event, Purpose, Query, SaveNumber, Viewer};
 
@@ -1980,13 +1981,14 @@ pub trait NativeWindow {
     ) {
         let first = !self.state().looking();
         let wake = (!self.state().sounds.started()).then(|| self.sound_wake());
+        let (of, clip) = (quoted(document), quoted(name));
         // A clip with pictures shows them here and sounds its sound through the same player as
         // any other (ADR 3538); its sound and its pictures start together.
-        let shown = crate::video::Shown::of(id, format!("{document}: the clip {name:?}"), &sound);
+        let shown = crate::video::Shown::of(id, format!("{of}: the clip {clip}"), &sound);
         self.state_mut().sounds.play(
             crate::sound::Played {
                 document: id,
-                label: format!("{document}: the sound {name:?}"),
+                label: format!("{of}: the sound {clip}"),
                 sound,
             },
             || wake.unwrap_or_else(|| Box::new(|| {})),
@@ -1999,11 +2001,7 @@ pub trait NativeWindow {
             self.look_at_the_pictures();
         }
         if let Some(note) = note {
-            self.speak(
-                &note
-                    .clone()
-                    .after(&format!("{document}: the sound {name:?} ")),
-            );
+            self.speak(&note.clone().after(&format!("{of}: the sound {clip} ")));
         }
         if first && self.state().looking() {
             self.look_for_answers();
@@ -2087,9 +2085,7 @@ pub trait NativeWindow {
         let first = !self.state().looking();
         match crate::policy::hand_over_telling(path, &told) {
             Ok(()) => self.speak(&crate::Said::with(crate::policy::handed(name), warning)),
-            Err(error) => self.say(&format!(
-                "Launch: {name} could not be handed over — {error}"
-            )),
+            Err(error) => self.say(&crate::policy::not_handed(name, &error.to_string())),
         }
         if first && self.state().looking() {
             self.look_for_answers();

@@ -351,7 +351,7 @@ pub enum HandOverError {
     /// The URI's scheme is not one of [`LINK_SCHEMES`], or it has none.
     #[error(
         "{} names no scheme this reader hands to another program ({})",
-        super::said(.uri),
+        super::quoted(.uri),
         LINK_SCHEMES.join(", ")
     )]
     NoScheme {

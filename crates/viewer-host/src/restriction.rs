@@ -503,6 +503,14 @@ pub struct Question {
 /// list may begin where a person has not scrolled to.
 pub const EACH_BELOW: &str = "Every one of them is listed further down, with its page.";
 
+/// The same where the list does not hold every one of them, which its first line says
+/// ([`SOME_OF_THEM`]).
+pub const SOME_BELOW: &str =
+    "They are too many to list. As many as fit are further down, each with its page.";
+
+/// How the first line of a list begins that does not hold all of what it lists.
+pub const SOME_OF_THEM: &str = "Not all of them:";
+
 impl Question {
     /// The same question with every one of what it counts below it, for a window that scrolls what a
     /// document wants and so keeps the answers in sight ([`crate::printing::Held::Ask`]'s `each`). The
@@ -516,8 +524,13 @@ impl Question {
             .reasons
             .split_once('\n')
             .unwrap_or((self.reasons.as_str(), ""));
+        let below = if each.starts_with(SOME_OF_THEM) {
+            SOME_BELOW
+        } else {
+            EACH_BELOW
+        };
         Self {
-            reasons: format!("{first}\n{EACH_BELOW}\n{rest}\n\n{each}"),
+            reasons: format!("{first}\n{below}\n{rest}\n\n{each}"),
             choice: self.choice.clone(),
         }
     }

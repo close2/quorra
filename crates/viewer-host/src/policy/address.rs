@@ -15,7 +15,7 @@
 //! IPv4 address, four decimal numbers, and takes `2130706433`, `0x7f000001` and `127.1` for names; what
 //! opens the link takes each for `127.0.0.1`, which is this machine.
 
-use super::shown_in_a_question;
+use super::isolated;
 
 /// The most hosts one line names, of a question about several addresses.
 const MOST_HOSTS: usize = 12;
@@ -97,7 +97,7 @@ pub(crate) fn under_its_host(address: &str, reasons: &str) -> String {
     let whose = match goes(address) {
         Goes::To { host, user } => format!(
             "The host this goes to: {}{}",
-            shown_in_a_question(&host),
+            isolated(&host),
             if user {
                 "\nWhat stands before the @ in the address is a user name, and not where it goes."
             } else {
@@ -137,7 +137,7 @@ pub(crate) fn under_their_hosts(addresses: &[String], reasons: &str) -> String {
     let mut said: Vec<String> = hosts
         .iter()
         .take(MOST_HOSTS)
-        .map(|host| shown_in_a_question(host))
+        .map(|host| isolated(host))
         .collect();
     let beyond = hosts.len().saturating_sub(MOST_HOSTS);
     if beyond > 0 {

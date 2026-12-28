@@ -94,6 +94,14 @@ pub(crate) enum Asked {
         /// The document the offer named, which the copy is of whichever is asked about later.
         document: DocumentId,
     },
+    /// §7.6.4.1's first prompt for a file, which has a card of its own: here only while it waits behind
+    /// [`Self::GoOn`] (ADR 10706).
+    Prompt {
+        /// Which attempt the prompt is.
+        attempt: u32,
+        /// Of how many.
+        of: u32,
+    },
     /// Whether the document may go on asking, after three questions in a row (ADR 10445).
     GoOn {
         /// The question that waits for the answer, and is put on a yes.
@@ -119,6 +127,8 @@ impl Asked {
             | Self::Media { .. }
             | Self::Fetch { .. }
             | Self::FreshCopy { .. } => true,
+            // The prompt's own card stays up too: it is about the file that was to come.
+            Self::Prompt { .. } => false,
             Self::GoOn { next } => next.0.goes_with_the_file(event),
         }
     }
@@ -295,6 +305,7 @@ impl Host {
                 "note: no copy was offered — {why}; your changes are still unsaved, and the next \
                  save offers it again"
             ),
+            Asked::Prompt { .. } => self.the_prompt_is_not_put(why),
             Asked::GoOn { next } => self.decline(next.0, why),
         }
     }
@@ -310,6 +321,52 @@ impl Host {
             Key::Named(NamedKey::Escape) => self.question_answered(false),
             _ => {}
         }
+    }
+
+    /// §7.6.4.1's prompt in its turn, counted among the questions the document has put in a row: a worker
+    /// that meets each declined prompt with the next would otherwise hold every key of the window
+    /// (ADR 10706). A password asked for again is the answer to the person, and has an end of its own.
+    pub(crate) fn put_the_prompt(&mut self, attempt: u32, of: u32) {
+        let turn = if attempt > 1 {
+            Turn::Put
+        } else {
+            self.in_a_row.next(Kind::Password)
+        };
+        match turn {
+            Turn::Put => {
+                self.cards.put_up();
+                self.password.ask(viewer_host::password::prompt(
+                    self.file.prompted_for(),
+                    attempt,
+                    of,
+                ));
+                self.card_changed();
+            }
+            Turn::Stopped => self.the_prompt_is_not_put(STOPPED),
+            // The question that is up is not taken from the person who reads it.
+            Turn::AskFirst if self.asked.is_some() => self.the_prompt_is_not_put(ALREADY_ASKED),
+            Turn::AskFirst => {
+                let may_it = viewer_host::question_queue::may_go_on(&self.name());
+                let next = Box::new((Asked::Prompt { attempt, of }, may_it.clone()));
+                self.put_on_the_card(Asked::GoOn { next }, &may_it);
+            }
+        }
+    }
+
+    /// Whether a prompt is up, or waits behind the question whether the document may go on.
+    pub(crate) fn a_prompt_stands(&self) -> bool {
+        self.password.shown
+            || matches!(&self.asked, Some(Asked::GoOn { next }) if matches!(next.0, Asked::Prompt { .. }))
+    }
+
+    /// The prompt is answered as if it had been cancelled, and `why` is said.
+    pub(crate) fn the_prompt_is_not_put(&mut self, why: &str) {
+        viewer_host::say!("note: {why}");
+        if self.decline_the_prompted() {
+            return;
+        }
+        self.heading = format!("{} — {why}", self.name());
+        self.retitle();
     }
 
     /// The card was answered: the act carried out, or the sentence saying it was not.
@@ -395,11 +452,18 @@ impl Host {
             Asked::FreshCopy { .. } => {
                 viewer_host::say!("note: no copy was written, and your changes are still unsaved");
             }
+            // Never on this card by itself.
+            Asked::Prompt { attempt, of } if proceed => self.put_the_prompt(attempt, of),
+            Asked::Prompt { .. } => self.the_prompt_is_not_put(viewer_host::password::CANCELLED),
             Asked::GoOn { next } => {
                 self.in_a_row.answered(proceed);
                 let (asked, words) = *next;
                 if proceed {
-                    self.put_the_question(asked, &words);
+                    if let Asked::Prompt { attempt, of } = asked {
+                        self.put_the_prompt(attempt, of);
+                    } else {
+                        self.put_the_question(asked, &words);
+                    }
                 } else {
                     self.decline(asked, STOPPED);
                     viewer_host::say!("note: {NOW_STOPPED}");
@@ -534,6 +598,9 @@ fn you_did_not() -> String {
 fn hand_over(name: &str, path: &Path, said: &str) {
     match viewer_host::policy::hand_over(path) {
         Ok(()) => viewer_host::say!("note: {said}"),
-        Err(error) => viewer_host::say!("note: Launch: {name} could not be handed over — {error}"),
+        Err(error) => viewer_host::say!(
+            "note: {}",
+            viewer_host::policy::not_handed(name, &error.to_string())
+        ),
     }
 }

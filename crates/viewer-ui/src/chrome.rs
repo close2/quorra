@@ -56,9 +56,11 @@ mod archive;
 mod listing;
 mod print;
 mod rich;
+mod spoken;
 
 pub use archive::{ArchiveCard, ArchivePress};
-pub use print::print_card;
+pub use print::{a_page, print_card};
+pub use spoken::panel_aloud;
 
 /// How wide the panel is, in logical pixels.
 ///
@@ -3759,6 +3761,9 @@ const CARD_INK: Color = Color {
 /// password prompt echoes is stated nowhere at all.
 const PASSWORD_ECHO: char = '\u{2022}';
 
+/// What the password card's two keys do.
+const PASSWORD_KEYS: &str = "Enter to open  ·  Escape to give up";
+
 /// §7.6.4.1's prompt, drawn by the host that has no toolkit to ask for one.
 ///
 /// **The counterpart of `viewer-gtk`'s `gtk4::PasswordEntry` and `viewer-qt`'s `QLineEdit` with
@@ -3957,7 +3962,7 @@ impl PasswordCard {
         // keyboard before the page does.
         chrome.text(
             &mut list,
-            "Enter to open  ·  Escape to give up",
+            PASSWORD_KEYS,
             (left + pad, top + card_tall - pad),
             size,
             Style::default(),
@@ -4124,6 +4129,18 @@ impl QuestionCard {
         self.script = None;
     }
 
+    /// The line that names each key and the answer it gives.
+    fn keys(&self) -> String {
+        match &self.script {
+            Some(asked) => asked.keys.clone(),
+            None => format!(
+                "Enter — {}   ·   Escape — {}",
+                viewer_host::restriction::GO_AHEAD,
+                viewer_host::restriction::DO_NOT
+            ),
+        }
+    }
+
     /// The card's lines in a window `tall` device pixels high, each with whether it is this program's own,
     /// drawn dimmed.
     fn rows(
@@ -4182,15 +4199,7 @@ impl QuestionCard {
             lines.push((pdf_font::shaping::Label::new(&format!("> {shown}|")), false));
         }
         lines.push((blank(), true));
-        let keys = match &self.script {
-            Some(asked) => asked.keys.clone(),
-            None => format!(
-                "Enter — {}   ·   Escape — {}",
-                viewer_host::restriction::GO_AHEAD,
-                viewer_host::restriction::DO_NOT
-            ),
-        };
-        lines.push((pdf_font::shaping::Label::new(&keys), true));
+        lines.push((pdf_font::shaping::Label::new(&self.keys()), true));
         #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,

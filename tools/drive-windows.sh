@@ -2028,7 +2028,7 @@ PY
         served=$(grep -c 'GET /values.fdf' "$SERVED")
         launch "$FIXTURES/drive-form.pdf#fdf=$fetched" --submissions=refuse
         wait_for 10 said_since 0 "import-data: declined"; shot 31-fragment-fdf-refused
-        if [ "$(said "import-data: declined — $fetched was not fetched")" -gt 0 ] \
+        if [ "$(said "import-data: declined — \"$fetched\" was not fetched")" -gt 0 ] \
                 && [ "$(grep -c 'GET /values.fdf' "$SERVED")" -eq "$served" ]; then
             verdict 31-fragment-fdf-refused works "said, and the server was not asked"
         else
@@ -2046,7 +2046,7 @@ PY
             if [ "$answer" = yes ] && [ "$(said "import-data: 1 field(s) from $fetched, into 1 widget(s)")" -gt 0 ] \
                     && [ "$(grep -c 'GET /values.fdf' "$SERVED")" -eq $((served + 1)) ]; then
                 verdict 31-fragment-fdf-ask-yes works "asked, held, answered yes: $(grep -m1 "import-data: 1 field(s) from" "$LOG")"
-            elif [ "$answer" = no ] && [ "$(said "import-data: declined — $fetched was not fetched: you answered")" -gt 0 ] \
+            elif [ "$answer" = no ] && [ "$(said "import-data: declined — \"$fetched\" was not fetched: you answered")" -gt 0 ] \
                     && [ "$(grep -c 'GET /values.fdf' "$SERVED")" -eq "$served" ]; then
                 verdict 31-fragment-fdf-ask-no works "asked, answered no, and the server was not asked"
             else
@@ -2535,7 +2535,7 @@ script_asks() {
     # photograph, and its put line names the document too.
     local titled=""
     if [ "$WINDOW" = quorra ]; then
-        titled=$(grep -m1 -o "a script in $WINDOW-asks.pdf alerts" "$LOG")
+        titled=$(grep -m1 -o "a script in \"$WINDOW-asks.pdf\" alerts" "$LOG")
     else
         wait_for 10 asked_titled
         titled=$(script_title)
@@ -4319,7 +4319,7 @@ HANDLER
         link_clicked "$step" "$FIXTURES/drive-uri.pdf" --links=ask || continue
         if link_answer "$step" "$answer" "$said"; then
             sleep 0.5
-            if [ "$answer" = yes ] && said_since "$MARK" "$said$uri\$" \
+            if [ "$answer" = yes ] && said_since "$MARK" "$said\"$uri\"\$" \
                     && [ "$(tail -n "+$((before + 1))" "$handed" 2>/dev/null)" = "$uri" ]; then
                 verdict "$step" works "asked, answered yes, and $uri handed to the handler"
             elif [ "$answer" = no ] && said_since "$MARK" "${said}declined — you answered" \
@@ -4335,9 +4335,9 @@ HANDLER
         before=$(cat "$handed" 2>/dev/null | wc -l)
         link_clicked "$step" "$FIXTURES/drive-uri.pdf" --links=$level || continue
         wait_for 10 said_since "$MARK" "$said"
-        if [ "$level" = warn ] && said_since "$MARK" "$said$uri — it was" \
+        if [ "$level" = warn ] && said_since "$MARK" "$said\"$uri\" — it was" \
                 && [ "$(tail -n "+$((before + 1))" "$handed" 2>/dev/null)" = "$uri" ]; then
-            verdict "$step" works "not asked, handed over and said: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "link: $uri — [^,.]*")"
+            verdict "$step" works "not asked, handed over and said: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o "link: \"$uri\" — [^,.]*")"
         elif [ "$level" = refuse ] && said_since "$MARK" "${said}declined" \
                 && [ "$(cat "$handed" 2>/dev/null | wc -l)" -eq "$before" ]; then
             verdict "$step" works "not asked and not handed over: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o 'link: declined — [^(]*')"
@@ -4468,8 +4468,8 @@ HANDLER
     before=$(cat "$handed" 2>/dev/null | wc -l)
     if link_clicked "$step" "$FIXTURES/drive-launch-text.pdf" --remote-documents=open \
             --launched-documents=refuse; then
-        wait_for 10 said_since "$MARK" "${said}declined — drive-launched.txt is a document"
-        if said_since "$MARK" "${said}declined — drive-launched.txt is a document" \
+        wait_for 10 said_since "$MARK" "${said}declined — \"drive-launched.txt\" is a document"
+        if said_since "$MARK" "${said}declined — \"drive-launched.txt\" is a document" \
                 && ! handed_since "$before"; then
             verdict "$step" works "not asked and not handed over: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o 'Launch: declined — [^(]*')"
         else
@@ -4482,7 +4482,7 @@ HANDLER
         # No launched-documents override: A562 makes the fully supported ask level the default.
         link_clicked "$step" "$FIXTURES/drive-launch-text.pdf" --remote-documents=open || continue
         if [ "$answer" = yes ]; then
-            link_answer "$step" yes "${said}drive-launched.txt was handed" || continue
+            link_answer "$step" yes "${said}\"drive-launched.txt\" was handed" || continue
             sleep 0.5
             if handed_since "$before" \
                     && tail -n "+$((before + 1))" "$handed" | grep -q 'drive-launched.txt$'; then
@@ -4502,8 +4502,8 @@ HANDLER
     before=$(cat "$handed" 2>/dev/null | wc -l)
     if link_clicked "$step" "$FIXTURES/drive-launch-text.pdf" --remote-documents=open \
             --launched-documents=open; then
-        wait_for 10 said_since "$MARK" "${said}drive-launched.txt was handed"
-        if said_since "$MARK" "${said}drive-launched.txt was handed" && handed_since "$before"; then
+        wait_for 10 said_since "$MARK" "${said}\"drive-launched.txt\" was handed"
+        if said_since "$MARK" "${said}\"drive-launched.txt\" was handed" && handed_since "$before"; then
             verdict "$step" works "not asked, handed over: $(tail -n 1 "$handed")"
         else
             verdict "$step" wrong "handed $(tail -n "+$((before + 1))" "$handed" 2>/dev/null | tr '\n' ' '): $LOG"
@@ -4513,10 +4513,10 @@ HANDLER
     before=$(cat "$handed" 2>/dev/null | wc -l)
     if link_clicked "$step" "$FIXTURES/drive-launch-program.pdf" --remote-documents=open \
             --launched-documents=open; then
-        wait_for 10 said_since "$MARK" "${said}drive-launched.desktop is a program"
-        if said_since "$MARK" "${said}drive-launched.desktop is a program" \
+        wait_for 10 said_since "$MARK" "${said}\"drive-launched.desktop\" is a program"
+        if said_since "$MARK" "${said}\"drive-launched.desktop\" is a program" \
                 && ! handed_since "$before"; then
-            verdict "$step" works "refused at open: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o 'Launch: drive-launched.desktop is a program — [^—]*')"
+            verdict "$step" works "refused at open: $(tail -n "+$((MARK + 1))" "$LOG" | grep -m1 -o 'Launch: "drive-launched.desktop" is a program — [^—]*')"
         else
             verdict "$step" wrong "handed $(tail -n "+$((before + 1))" "$handed" 2>/dev/null | tr '\n' ' '): $LOG"
         fi
@@ -4608,7 +4608,7 @@ PY4
         else
             file="$FIXTURES/drive-fetch.pdf" url="http://127.0.0.1:$port/values.fdf"
             request="^GET /values.fdf " imported="import-data: 1 field(s) from $url"
-            declined="import-data: declined — $url was not fetched: "
+            declined="import-data: declined — \"$url\" was not fetched: "
         fi
         local number=92
         [ "$act" = fetch ] && number=93

@@ -124,8 +124,9 @@ impl Host {
             // sends no `Command::OpeningList` and the grant never arrives (ADR 2791).
             Event::ListOpens { field, .. } => {
                 viewer_host::say!(
-                    "note: the confined viewer granted the drop-down list of field {field:?}, \
-                     which this window never asked for and does not draw"
+                    "note: the confined viewer granted the drop-down list of field {}, \
+                     which this window never asked for and does not draw",
+                    pdf_model::quoting::quoted(&field)
                 );
             }
             // A conversion's grant: the conversion runs in `quorra-transform-worker` over the file
@@ -142,7 +143,7 @@ impl Host {
             }
             Event::PasswordRequired { .. } => {
                 // The file a document named, where it is the one that asks (ADR 1332).
-                if self.password.shown {
+                if self.a_prompt_stands() {
                     // The card stays about the file it names, with what is typed into it.
                     viewer_host::say!("note: {}", viewer_host::password::ALREADY_ASKED);
                     if let Some(purpose) = self.file.locked_behind_the_prompt() {
@@ -256,7 +257,8 @@ impl Host {
                 }
                 let why = format!(
                     "this window supplies no file a document names, and has no dialogue to ask \
-                     you about one. The document asked for {name}"
+                     you about one. The document asked for {}",
+                    pdf_model::quoting::quoted(&name)
                 );
                 viewer_host::say!("{}", viewer_host::policy::supply_note(purpose, &why));
                 self.dispatch(wanted.supplied(None));
@@ -527,7 +529,7 @@ impl Host {
                     let said = format!(
                         "{} is encrypted and this build cannot draw the prompt ({said}); open \
                          it in quorra, quorra-gtk or quorra-qt",
-                        self.file.prompted_for()
+                        pdf_model::quoting::quoted(self.file.prompted_for())
                     );
                     if self.decline_the_prompted() {
                         viewer_host::say!("note: {said}");
@@ -539,25 +541,12 @@ impl Host {
             }
         }
         match self.asking.required() {
-            Ask::Prompt { attempt, of } => {
-                self.cards.put_up();
-                self.password.ask(viewer_host::password::prompt(
-                    self.file.prompted_for(),
-                    attempt,
-                    of,
-                ));
-                self.card_changed();
-            }
+            Ask::Prompt { attempt, of } => self.put_the_prompt(attempt, of),
             Ask::Exhausted => {
                 // Stop asking and leave the window open — `viewer_host::password`'s rule: no
                 // host may make `Exhausted` mean the window closes. A file a document named is
                 // declined to the worker that holds it, and the window's own stays.
-                viewer_host::say!("note: {}", viewer_host::password::EXHAUSTED);
-                if self.decline_the_prompted() {
-                    return;
-                }
-                self.heading = format!("{} — {}", self.name(), viewer_host::password::EXHAUSTED);
-                self.retitle();
+                self.the_prompt_is_not_put(viewer_host::password::EXHAUSTED);
             }
         }
     }

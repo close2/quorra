@@ -992,6 +992,8 @@ pub(crate) struct App {
     /// every rectangle in it. Those are the two things this remembers, and everything else a
     /// person does costs the bridge nothing.
     pub(crate) spoken: Option<viewer_accessibility::Showing>,
+    /// The card last handed to it in the page's place, or `None` where the page is what it says.
+    pub(crate) card_spoken: Option<viewer_accessibility::Asked>,
     /// What wakes this event loop from a thread that is not in it.
     ///
     /// **The one thing in this program that arrives from outside the window system.**
@@ -1252,6 +1254,7 @@ impl App {
             accessibility: None,
             attended: false,
             spoken: None,
+            card_spoken: None,
             waker: None,
             preparing: None,
         }

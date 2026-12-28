@@ -111,7 +111,7 @@ pub use errors::{
 pub(crate) use launched::begins_as_a_program;
 pub use launched::{
     LAUNCHED_DOCUMENTS, Launched, LaunchedDocuments, RUN_BY_HANDLERS, asked_to_hand_over,
-    hand_over, hand_over_telling, handed, handed_to, launched, launched_documents,
+    hand_over, hand_over_telling, handed, handed_to, launched, launched_documents, not_handed,
 };
 pub use media::{
     DESKTOP_PORTAL, Handed, Handing, MEDIA_DIRECTORY_PREFIX, MEDIA_ENDINGS, MEDIA_FILES,
@@ -302,7 +302,10 @@ pub enum ImportRefusal {
     /// Checked component by component as a path rather than as a string, so that a separator this
     /// platform recognises and this program does not cannot slip through: `../secrets`,
     /// `/etc/passwd`, `sub/../../x` and a Windows drive letter are all refused by the same rule.
-    #[error("{name} is not a file in or below the document's own directory")]
+    #[error(
+        "{} is not a file in or below the document's own directory",
+        quoted(name)
+    )]
     OutsideTheDocumentsDirectory {
         /// The name the document wrote, unchanged.
         name: String,
@@ -895,8 +898,9 @@ fn unreachable_server(url: &str, act: &str) -> Option<String> {
     }
     if let Err(refusal) = crate::submit::check_url(url) {
         return Some(format!(
-            "{url} is not sent: {refusal}; a host is checked before it reaches the TLS stack \
-             (ADR 1327)"
+            "{} is not sent: {refusal}; a host is checked before it reaches the TLS stack \
+             (ADR 1327)",
+            quoted(url)
         ));
     }
     None
@@ -917,7 +921,7 @@ pub fn asked_to_submit(submission: &Submission) -> crate::restriction::Question 
                 request_line(
                     submission,
                     &shown_in_a_question(&submission.url),
-                    &shown_in_a_question(&submission.media_type)
+                    &named_in_a_question(&submission.media_type)
                 )
             ),
         ),
@@ -961,8 +965,8 @@ fn request_line(submission: &Submission, url: &str, media_type: &str) -> String 
 pub fn submission_note(submission: &Submission, refused: Option<&str>) -> String {
     let what = request_line(
         submission,
-        &said(&submission.url),
-        &said(&submission.media_type),
+        &quoted(&submission.url),
+        &quoted(&submission.media_type),
     );
     match refused {
         Some(why) => format!("submit-form: declined — {why}. It would have been {what}"),
@@ -1000,8 +1004,9 @@ pub fn import_is_fetched(name: &str) -> bool {
 pub fn may_fetch_import(url: &str, level: Submissions) -> Sending {
     if scheme_of(url).is_none() {
         return Sending::Refuse(format!(
-            "{url} states no scheme this reader could read, so it names no Web server (RFC 3986 \
-             section 3.1)"
+            "{} states no scheme this reader could read, so it names no Web server (RFC 3986 \
+             section 3.1)",
+            quoted(url)
         ));
     }
     if let Some(why) = unreachable_server(url, "fetches form data from") {
@@ -1057,7 +1062,7 @@ pub fn asked_to_fetch(url: &str) -> crate::restriction::Question {
 /// What a host says about a fetched import, whether it fetches it or declines.
 #[must_use]
 pub fn fetch_note(url: &str, refused: Option<&str>) -> String {
-    let url = said(url);
+    let url = quoted(url);
     match refused {
         Some(why) => format!("import-data: declined — {url} was not fetched: {why}"),
         None => format!("import-data: fetching GET {url}"),
@@ -1122,7 +1127,7 @@ pub fn asked_to_fetch_policy(
              that policy's document is at {}. Fetching it tells that server this document is \
              being validated here; what comes back is checked against the digest the signer \
              signed and, if it is theirs, opened beside this document.",
-                shown_in_a_question(&policy.identifier),
+                named_in_a_question(&policy.identifier),
                 shown_in_a_question(&policy.url)
             ),
         ),
@@ -1349,8 +1354,8 @@ pub fn signature_policy_declined(
 pub fn policy_fetch_note(policy: &pdf_signature::policy::PublishedPolicy) -> String {
     format!(
         "signature policy {}: fetching GET {}",
-        said(&policy.identifier),
-        said(&policy.url)
+        quoted(&policy.identifier),
+        quoted(&policy.url)
     )
 }
 
@@ -1786,11 +1791,11 @@ fn start_program(
                 Ok(status) if status.success() => None,
                 Ok(status) => Some(format!(
                     "{URI_HANDLER} could not open {}: {status}",
-                    said(&handled)
+                    quoted(&handled)
                 )),
                 Err(error) => Some(format!(
                     "{URI_HANDLER} {} could not be waited for: {error}",
-                    said(&handled)
+                    quoted(&handled)
                 )),
             };
             match waiting {
@@ -1811,11 +1816,11 @@ fn start_program(
     Ok(())
 }
 
-/// A string from outside this program — a document's URI, a path — as a host may say it: every
-/// character of [`crate::untrusted::ESCAPED`]'s set written as its escape, cut at
-/// [`crate::untrusted::SENTENCE_BYTES`] (ADR 4040, ADR 4392).
-fn said(text: &str) -> String {
-    crate::untrusted::said(text, crate::untrusted::SENTENCE_BYTES)
+/// A string from outside this program — a document's URI, a path, a name — as a note of this program says
+/// it: between quotation marks, on one line, and cut in its middle where it is long
+/// ([`pdf_model::quoting`]; ADRs 4392, 10704).
+fn quoted(text: &str) -> String {
+    pdf_model::quoting::quoted_within(text, pdf_model::quoting::ADDRESS)
 }
 
 /// What a host does about one §12.6.4.8 URI: a sentence to say, or a question to put.
@@ -1916,12 +1921,12 @@ fn handed_over<E: std::fmt::Display>(
 /// the word "declined": a link this reader will not follow is still a link whose target somebody
 /// may want to copy. [`submission_note`]'s shape, for [`submission_note`]'s reason.
 ///
-/// The URI is the document's, so it is written through [`crate::untrusted::said`]: a `/URI` that
+/// The URI is the document's, so it is written through [`pdf_model::quoting`]: a `/URI` that
 /// holds an escape sequence reaches no terminal and reorders no status line, whichever host says
 /// the note (review 2501's I03, ADR 4392).
 #[must_use]
 pub fn uri_note(uri: &str, refused: Option<&str>) -> String {
-    let uri = said(uri);
+    let uri = quoted(uri);
     match refused {
         Some(why) => format!("link: declined — {why}. The document asked for {uri}"),
         None => format!("link: {uri}"),
@@ -2228,8 +2233,8 @@ pub fn remote(
 }
 
 /// A string a document chose — a URI, a file name, the path it resolves to — as a question shows
-/// it: whole, every character of [`crate::untrusted::ESCAPED`]'s set written as its escape, and
-/// the whole held in a first-strong isolate (U+2068 … U+2069).
+/// it: whole, harmless as [`pdf_model::quoting`] writes a document's words, between quotation marks and,
+/// inside them, in a first-strong isolate (U+2068 … U+2069).
 ///
 /// **What is asked must be what would be opened** (review 2393's H06, ADR 8271). A question's
 /// label applies Unicode's bidirectional algorithm, so a URI carrying U+202E shows its characters
@@ -2240,12 +2245,25 @@ pub fn remote(
 /// isolate keeps the string's own right-to-left letters, which no escape touches, from reordering
 /// the sentence around it (UAX #9's explicit directional isolates).
 ///
-/// Not cut here: the bound is one no escaped string can reach, since an escape is at most ten bytes
-/// (`\u{10ffff}`) for a character of at least one.
+/// Not cut here: [`crate::question_queue::in_sight`] leaves out the middle of a question that is too long to
+/// read, and says so. A name nothing is opened by is [`named_in_a_question`].
 #[must_use]
 pub fn shown_in_a_question(text: &str) -> String {
-    let whole = crate::untrusted::said(text, text.len().saturating_mul(10).saturating_add(1));
-    format!("\u{2068}{whole}\u{2069}")
+    format!("\"{}\"", isolated(text))
+}
+
+/// `text` whole and harmless in an isolate, without the marks: for a host, whose letters
+/// [`address`] has checked and which stands at the end of a line of its own.
+fn isolated(text: &str) -> String {
+    format!("\u{2068}{}\u{2069}", pdf_model::quoting::harmless(text))
+}
+
+/// A name a document gave something that is not what would be opened — itself, a script, a kind of file —
+/// as a question shows it: as [`shown_in_a_question`] does, and cut in its middle where it is long, so
+/// that it takes no line from what is asked (ADR 10704).
+#[must_use]
+pub fn named_in_a_question(text: &str) -> String {
+    pdf_model::quoting::isolated_within(text, pdf_model::quoting::NAME)
 }
 
 /// What a window puts in front of a person at [`RemoteDocuments::Ask`].
@@ -2291,7 +2309,7 @@ pub fn asked_to_open_remote(
 #[must_use]
 pub fn remote_note(purpose: Purpose, name: &str, refused: Option<&str>) -> String {
     let clause = asked_for(purpose);
-    let name = said(name);
+    let name = quoted(name);
     match refused {
         Some(why) => format!("{clause}: declined — {why}. The document asked for {name}"),
         None => format!("{clause}: {name}"),
@@ -2731,8 +2749,8 @@ pub fn asked_to_run_scripts(script: &str, first_line: &str) -> crate::restrictio
     crate::restriction::Question {
         reasons: format!(
             "This document carries scripts, and {} is the first to run. Its first line reads: {}",
-            shown_in_a_question(script),
-            shown_in_a_question(first_line)
+            named_in_a_question(script),
+            pdf_model::quoting::isolated_within(first_line, pdf_model::quoting::ADDRESS)
         ),
         choice: format!(
             "You have set this reader to {} before {RUNNING_SCRIPTS} ({SCRIPTS} {}). \"{}\" \
@@ -2932,10 +2950,10 @@ pub fn asked_to_open_embedded(name: &str) -> crate::restriction::Question {
 /// "declined".
 #[must_use]
 pub fn embedded_note(name: &str, refused: Option<&str>) -> String {
-    let name = said(name);
+    let name = quoted(name);
     match refused {
-        Some(why) => format!("ef: declined — {why}. The fragment asked for \"{name}\""),
-        None => format!("ef: \"{name}\""),
+        Some(why) => format!("ef: declined — {why}. The fragment asked for {name}"),
+        None => format!("ef: {name}"),
     }
 }
 
@@ -2964,10 +2982,10 @@ pub fn opens_as_document(asked: Extraction, bytes: &[u8]) -> bool {
 /// What a window says as it opens the embedded file §O.2.1's `ef` named, beside the one holding it.
 #[must_use]
 pub fn opening_embedded(name: &str, fragment: Option<&str>) -> String {
-    let name = said(name);
-    match fragment.map(said) {
-        Some(rest) => format!("opening the embedded file \"{name}\" at `{rest}` (§O.2.1)"),
-        None => format!("opening the embedded file \"{name}\" (§O.2.1)"),
+    let name = quoted(name);
+    match fragment.map(quoted) {
+        Some(rest) => format!("opening the embedded file {name} at {rest} (§O.2.1)"),
+        None => format!("opening the embedded file {name} (§O.2.1)"),
     }
 }
 
@@ -3527,7 +3545,7 @@ mod handler_tests {
         }
         assert_eq!(failed.len(), 1, "{failed:?}");
         assert!(
-            failed[0].contains("could not open mailto:nobody@example.org"),
+            failed[0].contains("could not open \"mailto:nobody@example.org\""),
             "{failed:?}"
         );
         assert!(calls.interval().is_none(), "nothing is out any more");

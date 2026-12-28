@@ -846,7 +846,7 @@ fn what_the_window_owed(said: &str) {
         "owed kinds 25 (header 25), unknown is unknown",
         // The host's opener refused an OPEN_URI record's URL; the window says it, and a null
         // argument is refused by status (ADRs 3217, 3219).
-        "window open failed: https://example.org/clip.mp4 was handed to the program hosting this \
+        "window open failed: \"https://example.org/clip.mp4\" was handed to the program hosting this \
          window, for the platform's own opener, which did not open it: no player; null is 1",
         // `viewer_host::Tab`'s six, in the order and the words every window shows them.
         "panels offered 6 (header 6): Contents Pages Layers Files Read About",
@@ -925,7 +925,7 @@ fn what_the_window_owed(said: &str) {
         "window question: The host this goes to: \u{2068}example.org\u{2069}\nThis docu | You have set this \
          reader to ask before a form is sent",
         "window answered no: submit-form: declined — you answered \"Do not\". It would have been \
-         POST https://example.org/submit",
+         POST \"https://example.org/submit\"",
         // And the question was taken by the answer, so a dialogue closed twice answers once.
         "a second answer: there is nothing to answer with",
         // And a password for a document no prompt is out for opens nothing.

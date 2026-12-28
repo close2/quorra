@@ -58,9 +58,10 @@ const CHOOSING_KEYS: &str = "↑ ↓ queue   ·   Enter to print   ·   Escape t
 const HOLDING_KEYS: &str =
     "Enter — print   ·   Escape — do not print   ·   ↓ ↑ Page Down Page Up — the list";
 
-/// How many lines or queues Page Down and Page Up move by ([`Panel::move_by`]). A choice: what a window of
-/// ordinary height shows of lines that are not long. The arrows pass over none.
-pub const A_PAGE: isize = 10;
+/// How many queues Page Down and Page Up move by ([`Panel::move_by`]): as many as the card shows. A
+/// question's lines are of any length, so how many of them make a page is the window's to say
+/// ([`Panel::above`]).
+pub const A_PAGE: isize = SHOWN.cast_signed();
 
 /// The longest line of a question the card scrolls by, in bytes; a longer one is cut into several, so that
 /// each can be brought into a low window whole.
@@ -549,6 +550,19 @@ impl Panel {
     ) -> Option<PressRoute> {
         let paper = route.pages_paper(sizes);
         self.job.template.paper = paper.paper;
+        // The list is announced under the line it is about, so it goes in before the paper's sentence does.
+        let held = match held {
+            Held::Ask {
+                question,
+                each,
+                declined,
+            } => Held::Ask {
+                question: question.with_each(&each),
+                each: String::new(),
+                declined,
+            },
+            other => other,
+        };
         let held = match paper.owed {
             None => held,
             Some(why) => asked_of_the_paper(held, &why, route.queue()),
@@ -563,11 +577,8 @@ impl Panel {
                 Some(route)
             }
             Held::Ask {
-                question,
-                each,
-                declined,
+                question, declined, ..
             } => {
-                let question = question.with_each(&each);
                 self.phase = Phase::Holding {
                     route: Box::new(route),
                     says: question.reasons.lines().flat_map(pieces).collect(),
@@ -582,6 +593,16 @@ impl Panel {
                 self.phase = Phase::Choosing;
                 None
             }
+        }
+    }
+
+    /// The question's lines above the first that is shown, for a window that goes back by a page: empty where
+    /// no question is on the card.
+    #[must_use]
+    pub fn above(&self) -> &[String] {
+        match &self.phase {
+            Phase::Holding { says, from, .. } => says.get(..*from).unwrap_or_default(),
+            _ => &[],
         }
     }
 
@@ -678,6 +699,21 @@ impl Panel {
     /// The card's lines, title first and keys last.
     #[must_use]
     pub fn lines(&self) -> Vec<Line> {
+        self.lines_after(match &self.phase {
+            Phase::Holding { from, .. } => *from,
+            _ => 0,
+        })
+    }
+
+    /// [`Self::lines`] with a question's whole text, for whoever is read the card and does not see how far it
+    /// is scrolled (ADR 10705).
+    #[must_use]
+    pub fn whole(&self) -> Vec<Line> {
+        self.lines_after(0)
+    }
+
+    /// The card's lines with a question's from its line `from` on.
+    fn lines_after(&self, from: usize) -> Vec<Line> {
         let line = |text: &str, look| Line {
             text: text.to_owned(),
             look,
@@ -695,14 +731,12 @@ impl Panel {
                 lines.extend(self.shown_queues());
                 CHOOSING_KEYS
             }
-            Phase::Holding {
-                says, from, choice, ..
-            } => {
-                if *from > 0 {
+            Phase::Holding { says, choice, .. } => {
+                if from > 0 {
                     let above = format!("… {from} above: Page Up shows them …");
                     lines.push(line(&above, LineLook::Quiet));
                 }
-                let shown = says.get(*from..).unwrap_or_default();
+                let shown = says.get(from..).unwrap_or_default();
                 lines.extend(shown.iter().map(|said| line(said, LineLook::Scrolled)));
                 lines.push(line(choice, LineLook::Quiet));
                 HOLDING_KEYS

@@ -528,13 +528,13 @@ fn a_partial_uri_resolves_against_the_documents_own_location() {
     assert_eq!(
         uri_note(&resolved, Some(&unresolvable)),
         format!(
-            "link: declined — {unresolvable}. The document asked for https://example.invalid/a"
+            "link: declined — {unresolvable}. The document asked for \"https://example.invalid/a\""
         ),
         "a link this reader will not follow still says where it went"
     );
     assert_eq!(
         uri_note(&resolved, None),
-        "link: https://example.invalid/a",
+        "link: \"https://example.invalid/a\"",
         "and a host that opened it says the same URI without the refusal"
     );
 }

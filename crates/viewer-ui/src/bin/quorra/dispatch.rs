@@ -1944,10 +1944,11 @@ impl App {
         note: Option<&viewer_host::Said>,
     ) {
         self.handed_on = false;
+        let named = pdf_model::quoting::quoted(name);
         // A clip with pictures shows them here and sounds its sound through the same player as
         // any other (ADR 3538); its sound and its pictures start together.
         let shown =
-            viewer_host::video::Shown::of(id, format!("{document}: the clip {name:?}"), &sound);
+            viewer_host::video::Shown::of(id, format!("{document}: the clip {named}"), &sound);
         let player = self.player.get_or_insert_with(|| {
             let waker = self.waker.clone();
             viewer_host::sound::Player::new(
@@ -1961,11 +1962,11 @@ impl App {
         });
         player.play(viewer_host::sound::Played {
             document: id,
-            label: format!("{document}: the sound {name:?}"),
+            label: format!("{document}: the sound {named}"),
             sound,
         });
         if let Some(note) = note {
-            viewer_host::tell!("note: {document}: the sound {name:?} {note}");
+            viewer_host::tell!("note: {document}: the sound {named} {note}");
         }
         if let Some(shown) = shown {
             // The pictures follow the sound just handed over (ADR 3555).
@@ -2242,9 +2243,8 @@ impl App {
         match viewer_host::policy::hand_over(path) {
             Ok(()) => viewer_host::tell!("note: {}", crate::said(said)),
             Err(error) => viewer_host::tell!(
-                "note: Launch: {} could not be handed over — {}",
-                crate::said(name),
-                crate::said(&error.to_string())
+                "note: {}",
+                viewer_host::policy::not_handed(name, &error.to_string())
             ),
         }
     }

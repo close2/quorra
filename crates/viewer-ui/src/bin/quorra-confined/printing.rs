@@ -365,16 +365,18 @@ impl Host {
     /// A key while the panel is up, taken whatever it is because the card is modal. Answers
     /// whether the card is up.
     pub(crate) fn print_card_key(&mut self, key: &Key) -> bool {
+        let a_page = match key {
+            Key::Named(NamedKey::PageDown) => self.a_page_of_the_card(true),
+            Key::Named(NamedKey::PageUp) => self.a_page_of_the_card(false),
+            _ => 0,
+        };
         let Some(panel) = self.print.panel.as_mut() else {
             return false;
         };
         let changed = match key {
             Key::Named(NamedKey::ArrowUp) => panel.move_by(-1),
             Key::Named(NamedKey::ArrowDown) => panel.move_by(1),
-            Key::Named(NamedKey::PageUp) => panel.move_by(-viewer_host::print_route::panel::A_PAGE),
-            Key::Named(NamedKey::PageDown) => {
-                panel.move_by(viewer_host::print_route::panel::A_PAGE)
-            }
+            Key::Named(NamedKey::PageUp | NamedKey::PageDown) => panel.move_by(a_page),
             Key::Named(NamedKey::Enter) => match panel.enter() {
                 Enter::Nothing => false,
                 Enter::Asked => {
@@ -423,6 +425,23 @@ impl Host {
             .panel
             .as_ref()
             .map_or_else(Vec::new, Panel::lines)
+    }
+
+    /// How many lines a page of the panel's card is in this window ([`viewer_ui::chrome::a_page`]).
+    fn a_page_of_the_card(&self, down: bool) -> isize {
+        let (Some(panel), Some(chrome), Some(window)) = (
+            self.print.panel.as_ref(),
+            self.chrome.as_ref(),
+            self.window.as_ref(),
+        ) else {
+            return 0;
+        };
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "a display's scale factor is a small ratio"
+        )]
+        let scale = window.scale_factor() as f32;
+        viewer_ui::chrome::a_page(chrome, panel, window.inner_size().height, scale, down)
     }
 
     /// The panel's card, where it is up.

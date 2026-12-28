@@ -215,6 +215,10 @@ QLabel* plainLabel(const QString& said, QWidget* parent)
 /// under them on any screen, and scrolled past it: what an answer does and the buttons are this program's,
 /// and no document may push them out of sight (ADR 10555). A word of any length is broken, since an address
 /// is one. It can take the keyboard, so that Page Down reads on; a dialogue puts the keyboard on its answer.
+///
+/// A person who hears the dialogue is told the first line as the dialogue itself goes up, which is where a
+/// question says what it is about, and finds the rest under a name: a label's words are its name, and a
+/// text edit has none of its own.
 QTextEdit* scrolledWords(const QString& said, QWidget* parent)
 {
     constexpr int kWide = 420;
@@ -229,6 +233,10 @@ QTextEdit* scrolledWords(const QString& said, QWidget* parent)
     // A label's ground, as the words of every other dialogue stand on.
     words->viewport()->setAutoFillBackground(false);
     words->setPlainText(said);
+    words->setAccessibleName(QStringLiteral("What is asked"));
+    if (parent != nullptr && parent->accessibleDescription().isEmpty()) {
+        parent->setAccessibleDescription(said.section(QLatin1Char('\n'), 0, 0));
+    }
     words->setMinimumWidth(kWide);
     words->document()->setTextWidth(kWide - words->verticalScrollBar()->sizeHint().width());
     const int tall = static_cast<int>(std::ceil(words->document()->size().height()));
@@ -454,7 +462,11 @@ public:
     bool eventFilter(QObject* watched, QEvent* event) override
     {
         const auto* widget = qobject_cast<const QWidget*>(watched);
-        if (widget == nullptr || widget->window() != &dialog_) {
+        if (widget == nullptr || !isTheDialogues(*widget)) {
+            return false;
+        }
+        // What a list opened from the dialogue paints is not the dialogue's picture.
+        if (event->type() == QEvent::Paint && widget->window() != &dialog_) {
             return false;
         }
         switch (event->type()) {
@@ -465,6 +477,10 @@ public:
         case QEvent::MouseButtonDblClick: {
             // A run that began before there was anything to see is nobody's answer, nor is its second press.
             const bool own = isOf(*static_cast<const QMouseEvent*>(event), painted_ ? number_ : 0);
+            if (painted_ && !own) {
+                // Heard, so that a button that does nothing is not taken for one that is broken.
+                QApplication::beep();
+            }
             return !own || !painted_;
         }
         case QEvent::ShortcutOverride:
@@ -485,19 +501,33 @@ public:
     }
 
 private:
+    /// Whether `widget` is in the dialogue or in a list one of its boxes opened, which is a window of its
+    /// own and has the box for a parent.
+    bool isTheDialogues(const QWidget& widget) const
+    {
+        const QWidget* window = widget.window();
+        while (window != &dialog_ && window->windowType() == Qt::Popup && window->parentWidget() != nullptr) {
+            window = window->parentWidget()->window();
+        }
+        return window == &dialog_;
+    }
+
     /// Whether `press` is of the window `whose`: it is, unless it goes on with a run of presses, each
-    /// within a double click's time of the one before, that began at another. A press reaches the filter
-    /// once for each widget it is offered to, and is told the same each time.
+    /// within a double click's time of the one before, that began at another. One that is not does not
+    /// lengthen the run, so a person who presses again is not put off again. A press reaches the filter once
+    /// for each widget it is offered to, and is told the same each time.
     static bool isOf(const QMouseEvent& press, quint64 whose)
     {
         const quint64 at = press.timestamp();
         const auto within = static_cast<quint64>(QApplication::doubleClickInterval());
-        if (!pressed_ || at < lastPress_ || at - lastPress_ > within) {
-            runBeganAt_ = whose;
+        const bool goesOn = pressed_ && at >= lastPress_ && at - lastPress_ <= within;
+        if (goesOn && runBeganAt_ != whose) {
+            return false;
         }
         pressed_ = true;
+        runBeganAt_ = whose;
         lastPress_ = at;
-        return runBeganAt_ == whose;
+        return true;
     }
 
     static inline quint64 guarded_ = 0;
@@ -5378,8 +5408,10 @@ void MainWindow::askForAPassword()
     // question for three hosts, and a sentence written here would be this host's alone.
     const rust::String prompt = host_->password_prompt();
     column->addWidget(plainLabel(text(prompt), &dialog));
+    dialog.setAccessibleDescription(text(prompt).section(QLatin1Char('\n'), 0, 0));
     auto* entry = new QLineEdit(&dialog);
     entry->setEchoMode(QLineEdit::Password);
+    entry->setAccessibleName(QStringLiteral("Password"));
     column->addWidget(entry);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     column->addWidget(buttons);
@@ -5786,6 +5818,63 @@ rust::Vec<rust::String> window_checks(rust::Box<Host> host, rust::Str chosen)
                 fail(QStringLiteral("a question was answered by the second press of a double click"));
             } else if (!later) {
                 fail(QStringLiteral("a question was not answered by a click made at it"));
+            }
+        }
+        // A press in the list a box of the dialogue opened is the dialogue's, so the button pressed soon after
+        // it is heard (3442-C09); and a press that is not taken puts off none after it (3442-C08).
+        {
+            QDialog dialog;
+            QVBoxLayout column(&dialog);
+            QComboBox box;
+            box.addItems({QStringLiteral("1"), QStringLiteral("2")});
+            QPushButton button(QStringLiteral("Print"));
+            column.addWidget(&box);
+            column.addWidget(&button);
+            const PressedAt only(dialog);
+            dialog.show();
+            // Painted at a turn of the loop, as a dialogue somebody sees is: before that it takes no press.
+            QCoreApplication::processEvents();
+            dialog.repaint();
+            int clicks = 0;
+            QObject::connect(&button, &QPushButton::clicked, &dialog, [&clicks] { ++clicks; });
+            const auto press = [](QWidget* at, quint64 when) {
+                const QPointF where(2, 2);
+                for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+                    const auto held =
+                        type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton;
+                    QMouseEvent hand(type, where, at->mapToGlobal(where), Qt::LeftButton, held,
+                                     Qt::NoModifier);
+                    hand.setTimestamp(when);
+                    QCoreApplication::sendEvent(at, &hand);
+                }
+            };
+            box.showPopup();
+            press(box.view()->viewport(), 300000);
+            box.hidePopup();
+            press(&button, 300100);
+            if (clicks != 1) {
+                fail(QStringLiteral("a button was not heard after a choice from a list"));
+            }
+            const auto within = static_cast<quint64>(QApplication::doubleClickInterval());
+            clicks = 0;
+            press(&window, 400000);
+            press(&button, 400000 + within * 2 / 3);
+            if (clicks != 0) {
+                fail(QStringLiteral("a button took the second press of a double click"));
+            }
+            press(&button, 400000 + within * 4 / 3);
+            if (clicks != 1) {
+                fail(QStringLiteral("a press that was not taken put off the next"));
+            }
+        }
+        // A person who hears the dialogue is told what it asks, and its words have a name (3442-C10).
+        {
+            QDialog dialog;
+            const auto* words =
+                scrolledWords(QStringLiteral("The host this goes to: a.example\nmore"), &dialog);
+            if (words->accessibleName().isEmpty() ||
+                dialog.accessibleDescription() != QStringLiteral("The host this goes to: a.example")) {
+                fail(QStringLiteral("a question's words are not told: %1").arg(dialog.accessibleDescription()));
             }
         }
         // A document's words of any length leave what stands under them on the screen (ADR 10555).

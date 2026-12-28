@@ -89,7 +89,10 @@ pub const ALREADY_ASKED: &str =
 #[must_use]
 pub fn prompt(name: &str, attempt: u32, of: u32) -> Wording {
     Wording {
-        question: format!("{name} is encrypted (ISO 32000-2 §7.6.4.1) and needs a password."),
+        question: format!(
+            "{} is encrypted (ISO 32000-2 §7.6.4.1) and needs a password.",
+            pdf_model::quoting::quoted(name)
+        ),
         counted: format!("Attempt {attempt} of {of}."),
     }
 }

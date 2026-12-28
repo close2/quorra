@@ -561,7 +561,7 @@ fn a_check_box_whose_on_state_has_no_stream_is_named() {
     assert_eq!(field.verdict, Verdict::Missing, "{field:?}");
     assert!(field.is_loss());
     assert_eq!(
-        saying(&page, "field agree (object 6, page 1)").len(),
+        saying(&page, "field \"agree\" (object 6, page 1)").len(),
         1,
         "{:?}",
         page.reports
@@ -706,7 +706,7 @@ fn an_appearance_showing_other_text_is_named() {
     let field = only(&page);
     assert_eq!(field.verdict, Verdict::Different, "{field:?}");
     assert_eq!(field.printed, "Other");
-    let said = saying(&page, "field name (object 6, page 1)");
+    let said = saying(&page, "field \"name\" (object 6, page 1)");
     assert_eq!(said.len(), 1, "{:?}", page.reports);
     assert!(said[0].contains("\"Value\""), "{}", said[0]);
 }
@@ -882,7 +882,9 @@ fn a_silent_job_refuses_a_field_the_first_check_did_not_find() {
     let lost = losses(&page);
     assert_eq!(lost.len(), 1, "{:?}", page.reports);
     assert!(
-        lost[0].sentence.contains("field name (object 6, page 1)"),
+        lost[0]
+            .sentence
+            .contains("field \"name\" (object 6, page 1)"),
         "{lost:?}"
     );
     assert_eq!(

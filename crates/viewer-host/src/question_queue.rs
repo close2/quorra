@@ -239,7 +239,7 @@ pub fn may_go_on(document: &str) -> crate::Question {
     crate::Question {
         reasons: format!(
             "{} has put {MOST_IN_A_ROW} questions one after another, and has another. May it go on?",
-            crate::shown_in_a_question(document)
+            crate::policy::named_in_a_question(document)
         ),
         choice: format!(
             "\"{}\" shows you the next one. \"{}\" answers it and those behind it no: you hear nothing more \

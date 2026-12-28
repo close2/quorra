@@ -89,6 +89,7 @@ pub mod pdfua;
 pub mod popup;
 pub mod printed;
 pub mod progress;
+pub mod quoting;
 pub mod reference;
 pub mod repair;
 pub mod requirements;

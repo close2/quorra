@@ -128,7 +128,7 @@ impl CardKeys {
 /// a double click (ADR 10658).
 #[derive(Debug, Default)]
 pub struct Presses {
-    /// When the last press was made, in the display's milliseconds, and where its run began.
+    /// When the last press that was taken was made, in the display's milliseconds, and where its run began.
     last: Option<(u32, u64)>,
 }
 
@@ -137,6 +137,11 @@ impl Presses {
     /// that window's, which it is unless it goes on with a run, each press within `double_click`
     /// milliseconds of the one before, that began at another.
     ///
+    /// **A press that is not taken does not lengthen the run.** Whoever sees nothing happen presses
+    /// again, and the time is the person's own setting, long for those who need it long: counted, each such
+    /// press would put off the next. So the third press of a triple click may be the dialogue's, where it
+    /// comes later than a double click's time after the first (ADR 10658).
+    ///
     /// Asked twice of one press, it says the same.
     pub fn pressed(&mut self, time: u32, double_click: u32, whose: u64) -> bool {
         let began_at = match self.last {
@@ -144,8 +149,11 @@ impl Presses {
             Some((last, at)) if time.wrapping_sub(last) <= double_click => at,
             _ => whose,
         };
-        self.last = Some((time, began_at));
-        began_at == whose
+        let taken = began_at == whose;
+        if taken {
+            self.last = Some((time, began_at));
+        }
+        taken
     }
 }
 
@@ -155,19 +163,31 @@ mod tests {
     use crate::print_route::panel::Stage;
 
     /// Finding 3405-N02: a double click on the button of one question is no answer to the next, which the
-    /// first press put up, nor is a third press; one made after that is.
+    /// first press put up; one made after that is.
     #[test]
     fn a_double_click_is_the_dialogues_it_began_at() {
         let mut presses = Presses::default();
         assert!(presses.pressed(u32::MAX - 50, 400, 1));
         assert!(!presses.pressed(100, 400, 2), "the clock went round");
         assert!(!presses.pressed(100, 400, 2), "the same press, asked again");
-        assert!(!presses.pressed(450, 400, 2));
+        assert!(!presses.pressed(300, 400, 2), "and a third within the time");
         assert!(presses.pressed(900, 400, 2));
         assert!(presses.pressed(1000, 400, 2), "its own double click");
         // From a page: a link clicked twice does not answer the question it raises.
         assert!(presses.pressed(9000, 400, 0));
         assert!(!presses.pressed(9200, 400, 3));
+    }
+
+    /// Finding 3442-C08: a person whose double click may take a second and a half answers one question and
+    /// presses at the next a second later, which is not taken, and a second after that, which is: the
+    /// press that was not taken has not put it off.
+    #[test]
+    fn a_press_that_is_not_taken_puts_off_none_after_it() {
+        let mut presses = Presses::default();
+        assert!(presses.pressed(0, 1500, 1));
+        assert!(!presses.pressed(1000, 1500, 2));
+        assert!(presses.pressed(2000, 1500, 2));
+        assert!(presses.pressed(3000, 1500, 2));
     }
 
     /// The window up, with `Question` put up and not yet drawn.

@@ -10,7 +10,7 @@
 
 use pdf_font::shaping::Label;
 use pdf_render::DisplayList;
-use viewer_host::print_route::panel::{Line, LineLook};
+use viewer_host::print_route::panel::{A_PAGE, Line, LineLook, Panel};
 
 use super::{
     CARD_INK, CARD_PADDING, CARD_PAPER, Chrome, DIMMED, RESTRICTION_CURSOR, Style, TEXT_SIZE,
@@ -21,22 +21,29 @@ use super::{
 /// its description on one line.
 const PRINT_WIDTH: f32 = 640.0;
 
+/// How far one row is from the next, in letters' sizes.
+const STEP: f32 = 1.4;
+
 /// The heading's style.
 const BOLD: Style = Style {
     bold: true,
     italic: false,
 };
 
+/// A card's rows, as [`rows`] lays them out.
+struct Rows {
+    /// Each row and how it is drawn.
+    laid: Vec<(Label, LineLook)>,
+    /// How many of the scrolled lines are among them whole.
+    whole: usize,
+    /// How many rows the scrolled lines had, one of them for the count of those that are not shown.
+    room: usize,
+}
+
 /// The panel's `lines` wrapped to `inner`, as many of the scrolled ones as leave the rest within `fit` rows,
 /// with a row that says how many more there are. Lines past that are not laid out: a list may have
 /// thousands.
-fn rows(
-    chrome: &Chrome,
-    lines: &[Line],
-    size: f32,
-    inner: f32,
-    fit: usize,
-) -> Vec<(Label, LineLook)> {
+fn rows(chrome: &Chrome, lines: &[Line], size: f32, inner: f32, fit: usize) -> Rows {
     let wrapped = |line: &Line| -> Vec<(Label, LineLook)> {
         let rows = wrap(chrome, &line.text, size, inner);
         rows.into_iter().map(|row| (row, line.look)).collect()
@@ -64,6 +71,9 @@ fn rows(
             (whole, in_rows) = (whole.saturating_add(1), shown.len());
         }
     }
+    if shown.len() <= room {
+        whole = of_those;
+    }
     if shown.len() > room {
         // The first line at least begins, in a window too low for the whole of it.
         shown.truncate(in_rows.max(1));
@@ -77,7 +87,91 @@ fn rows(
         out.append(&mut shown);
     }
     out.extend(below);
-    out
+    Rows {
+        laid: out,
+        whole,
+        room,
+    }
+}
+
+/// How the card is laid out in a window.
+struct Measures {
+    /// The size of its letters.
+    size: f32,
+    /// How far its rows are from its edges.
+    pad: f32,
+    /// How wide it is.
+    wide: f32,
+    /// How wide its rows are.
+    inner: f32,
+    /// How many rows the window has room for.
+    fit: usize,
+}
+
+impl Measures {
+    /// Those of a window `tall` device pixels high.
+    fn of(tall: f32, scale: f32) -> Self {
+        let size = TEXT_SIZE * scale;
+        let pad = CARD_PADDING * scale;
+        let wide = PRINT_WIDTH * scale;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a count of rows in a window, never negative"
+        )]
+        let fit = ((tall - pad * 2.0) / (size * STEP)).max(0.0) as usize;
+        Self {
+            size,
+            pad,
+            wide,
+            inner: (wide - pad * 2.0).max(0.0),
+            fit,
+        }
+    }
+}
+
+/// How many lines Page Down moves `panel` by in a window `tall` device pixels high, or Page Up where not
+/// `down`: as many of a question's lines as the card shows whole, going down, or as many of those above it as
+/// it would, going up, and one at least. So no line is passed over that was never in the window
+/// (ADR 10656). A list of queues moves by [`A_PAGE`].
+#[must_use]
+pub fn a_page(chrome: &Chrome, panel: &Panel, tall: u32, scale: f32, down: bool) -> isize {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a window's extent, thousands at most"
+    )]
+    let measures = Measures::of(tall as f32, scale);
+    lines_a_page(chrome, &panel.lines(), panel.above(), &measures, down)
+}
+
+/// [`a_page`] of a card's `lines`, with the question's lines `above` the first of them that it shows.
+fn lines_a_page(
+    chrome: &Chrome,
+    lines: &[Line],
+    above: &[String],
+    measures: &Measures,
+    down: bool,
+) -> isize {
+    if !lines.iter().any(|line| line.look == LineLook::Scrolled) {
+        return if down { A_PAGE } else { -A_PAGE };
+    }
+    let shown = rows(chrome, lines, measures.size, measures.inner, measures.fit);
+    let by = if down {
+        shown.whole
+    } else {
+        let mut taken = 0_usize;
+        above
+            .iter()
+            .rev()
+            .take_while(|line| {
+                let in_rows = wrap(chrome, line, measures.size, measures.inner).len();
+                taken = taken.saturating_add(in_rows);
+                taken < shown.room
+            })
+            .count()
+    };
+    let by = isize::try_from(by.max(1)).unwrap_or(isize::MAX);
+    if down { by } else { by.saturating_neg() }
 }
 
 /// The panel's `lines` as a card over the page, each wrapped to the card's width; the chosen
@@ -90,23 +184,20 @@ pub fn print_card(
     height: u32,
     scale: f32,
 ) -> DisplayList {
-    let size = TEXT_SIZE * scale;
-    let pad = CARD_PADDING * scale;
-    let step = size * 1.4;
-    let card_wide = PRINT_WIDTH * scale;
-    let inner = (card_wide - pad * 2.0).max(0.0);
     #[expect(
         clippy::cast_precision_loss,
         reason = "a window's extent, thousands at most"
     )]
     let (wide, tall) = (width as f32, height as f32);
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss,
-        reason = "a count of rows in a window, never negative"
-    )]
-    let fit = ((tall - pad * 2.0) / step).max(0.0) as usize;
-    let wrapped = rows(chrome, lines, size, inner, fit);
+    let Measures {
+        size,
+        pad,
+        wide: card_wide,
+        inner,
+        fit,
+    } = Measures::of(tall, scale);
+    let step = size * STEP;
+    let wrapped = rows(chrome, lines, size, inner, fit).laid;
     #[expect(
         clippy::cast_precision_loss,
         reason = "a line count, thousands at most"
@@ -149,7 +240,10 @@ pub fn print_card(
 mod tests {
     use viewer_host::print_route::panel::{Line, LineLook};
 
-    use super::{CARD_PADDING, Chrome, Label, PRINT_WIDTH, TEXT_SIZE, print_card, rows, wrap};
+    use super::{
+        CARD_PADDING, Chrome, Label, Measures, PRINT_WIDTH, TEXT_SIZE, lines_a_page, print_card,
+        rows, wrap,
+    };
 
     /// Finding 3423-C07: a question of more lines than the window has rows keeps what stands under them, the
     /// keys last, and says how many lines are not shown; one that fits is shown whole.
@@ -170,7 +264,7 @@ mod tests {
         };
         let inner = PRINT_WIDTH - CARD_PADDING * 2.0;
         let of = |count: usize, fit: usize| {
-            let rows = rows(&chrome, &asks(count), TEXT_SIZE, inner, fit);
+            let rows = rows(&chrome, &asks(count), TEXT_SIZE, inner, fit).laid;
             rows.into_iter().map(|(row, _)| row).collect::<Vec<Label>>()
         };
         let each = wrap(&chrome, &asks(1)[1].text, TEXT_SIZE, inner).len();
@@ -191,6 +285,66 @@ mod tests {
         // A window too low for anything of the list still says that there is one.
         let lowest = of(2, 2);
         assert_eq!(lowest[lowest.len() - 3], more(2));
+    }
+
+    /// Finding 3442-C04: whatever the lines' length, going down by pages shows every line whole once at
+    /// least, and going up does.
+    #[test]
+    fn a_page_passes_over_no_line() {
+        let chrome = Chrome::new().expect("the compiled-in faces load");
+        let measures = Measures::of(500.0, 1.0);
+        let says: Vec<String> = (0..60)
+            .map(|at| {
+                format!(
+                    "{at}: {}",
+                    "a word ".repeat(if at % 7 == 0 { 2 } else { 85 })
+                )
+            })
+            .collect();
+        let card = |from: usize| {
+            let line = |text: &str, look| Line {
+                text: text.to_owned(),
+                look,
+            };
+            let mut lines = vec![line("Print", LineLook::Title)];
+            lines.extend(
+                says[from..]
+                    .iter()
+                    .map(|said| line(said, LineLook::Scrolled)),
+            );
+            lines.push(line("Enter, Escape", LineLook::Quiet));
+            lines
+        };
+        let whole_at = |from: usize| {
+            let shown = rows(
+                &chrome,
+                &card(from),
+                measures.size,
+                measures.inner,
+                measures.fit,
+            );
+            from..from + shown.whole
+        };
+        let page = |from: usize, down: bool| {
+            let by = lines_a_page(&chrome, &card(from), &says[..from], &measures, down);
+            from.saturating_add_signed(by).min(says.len() - 1)
+        };
+        for down in [true, false] {
+            let mut seen = vec![false; says.len()];
+            let mut from = if down { 0 } else { says.len() - 1 };
+            loop {
+                for at in whole_at(from) {
+                    seen[at] = true;
+                }
+                let to = page(from, down);
+                if to == from {
+                    break;
+                }
+                assert!(from.abs_diff(to) < 20, "a page is what the window shows");
+                from = to;
+            }
+            assert!(seen.iter().all(|seen| *seen), "down {down}: {seen:?}");
+        }
     }
 
     /// The card is drawn over the dimmed page, and the chosen queue alone carries the cursor: a

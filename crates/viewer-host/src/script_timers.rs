@@ -28,6 +28,7 @@
 
 use std::time::{Duration, Instant};
 
+use pdf_model::quoting::quoted;
 use pdf_model::view::Sound;
 use viewer_core::{Answer, Query};
 
@@ -99,8 +100,9 @@ impl Ticker {
 #[must_use]
 pub fn played(document: &str, sound: Sound, toolkit: &str) -> String {
     format!(
-        "a script in {document} asked for the {} sound; {toolkit} played its system sound \
+        "a script in {} asked for the {} sound; {toolkit} played its system sound \
          (ADR 1702)",
+        quoted(document),
         sound.name()
     )
 }
@@ -110,7 +112,8 @@ pub fn played(document: &str, sound: Sound, toolkit: &str) -> String {
 #[must_use]
 pub fn unplayed(document: &str, sound: Sound, why: &str) -> String {
     format!(
-        "a script in {document} asked for the {} sound, and none was played: {why} (ADR 1702)",
+        "a script in {} asked for the {} sound, and none was played: {why} (ADR 1702)",
+        quoted(document),
         sound.name()
     )
 }
@@ -134,7 +137,10 @@ pub fn console(document: &str, request: pdf_model::view::ConsoleRequest) -> Stri
         ),
         ConsoleCommand::Clear => ("cleared", "the lines this window's log has said stay said"),
     };
-    format!("a script in {document} asked for the console to be {asked}: {done} (ADR 1771)")
+    format!(
+        "a script in {} asked for the console to be {asked}: {done} (ADR 1771)",
+        quoted(document)
+    )
 }
 
 #[cfg(test)]

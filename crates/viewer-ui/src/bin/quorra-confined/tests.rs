@@ -472,6 +472,49 @@ fn a_document_that_keeps_asking_is_asked_about() {
     assert!(matches!(host.asked, Some(Asked::Link { .. })));
 }
 
+/// **A password prompt is one of the questions a document puts in a row** (finding 3442-C06): the worker
+/// meets each prompt that is cancelled with another locked file. The fourth waits behind the question whether
+/// the document may go on; a no declines it and what follows, and the keys are the window's again.
+#[test]
+fn a_document_that_keeps_asking_for_passwords_is_asked_about() {
+    use super::asking::Asked;
+    let directory = beside("locked-in-a-row");
+    let mut host = a_host();
+    host.file = OpenFile::at(directory.join("document.pdf"), None);
+    host.remote_documents = viewer_host::RemoteDocuments::Open;
+    let locked = |host: &mut Host| {
+        host.event(needs_other());
+        host.event(Event::PasswordRequired {
+            document: DocumentId(0),
+        });
+    };
+    for _ in 0..3 {
+        locked(&mut host);
+        assert!(host.password.shown);
+        host.press(&Key::Named(NamedKey::Escape));
+        assert!(!host.password.shown);
+    }
+    locked(&mut host);
+    assert!(!host.password.shown, "the fourth waits");
+    assert!(matches!(host.asked, Some(Asked::GoOn { .. })));
+    // The one that waited is put on a yes.
+    host.press(&Key::Named(NamedKey::Enter));
+    assert!(host.password.shown && host.asked.is_none());
+    for _ in 0..3 {
+        host.press(&Key::Named(NamedKey::Escape));
+        locked(&mut host);
+    }
+    assert!(matches!(host.asked, Some(Asked::GoOn { .. })));
+    host.press(&Key::Named(NamedKey::Escape));
+    assert!(host.asked.is_none() && !host.password.shown);
+    locked(&mut host);
+    assert!(
+        host.asked.is_none() && !host.password.shown,
+        "the document's questions are stopped"
+    );
+    std::fs::remove_dir_all(&directory).expect("the scratch directory goes");
+}
+
 /// §12.7.6.2's request as the worker raises it, to `url`.
 fn submits_to(url: &str) -> Event {
     Event::Submit {

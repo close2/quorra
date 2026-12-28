@@ -55,14 +55,14 @@ fn a_link_says_first_which_host_it_goes_to() {
 }
 
 /// A URI a valid document can hold — ASCII, per Table 210 — is shown as written, whole and
-/// uncut however long, inside the isolate that keeps it from reordering the sentence (UAX #9's
+/// uncut however long, between marks and inside the isolate that keeps it from reordering the sentence (UAX #9's
 /// explicit directional isolates).
 #[test]
 fn a_valid_uri_is_shown_whole_and_as_written() {
     let long = format!("https://example.org/{}", "a".repeat(10_000));
     assert_eq!(
         shown_in_a_question(&long),
-        format!("\u{2068}{long}\u{2069}")
+        format!("\"\u{2068}{long}\u{2069}\"")
     );
 }
 

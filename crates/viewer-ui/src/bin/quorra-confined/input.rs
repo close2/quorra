@@ -62,12 +62,7 @@ impl Host {
         let secret = match viewer_host::password::supplied(typed) {
             Supplied::Open(secret) => secret,
             Supplied::Cancelled => {
-                viewer_host::say!("note: {}", viewer_host::password::CANCELLED);
-                if self.decline_the_prompted() {
-                    return;
-                }
-                self.heading = format!("{} — {}", self.name(), viewer_host::password::CANCELLED);
-                self.retitle();
+                self.the_prompt_is_not_put(viewer_host::password::CANCELLED);
                 return;
             }
         };

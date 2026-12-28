@@ -238,7 +238,10 @@ impl Host {
         self.settling = false;
         self.typing_goes_on = false;
         if let Some(field) = &self.typing {
-            viewer_host::say!("note: typing into the field {field}");
+            viewer_host::say!(
+                "note: typing into the field {}",
+                pdf_model::quoting::quoted(field)
+            );
         }
     }
 

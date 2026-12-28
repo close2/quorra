@@ -25,6 +25,27 @@ thread_local! {
     /// The keys, by hardware code, that are down in any of this program's windows. GTK 4 says of no
     /// press that it is a repeat, so one that comes while its key is here is.
     static DOWN: RefCell<BTreeSet<u32>> = const { RefCell::new(BTreeSet::new()) };
+    /// Whether what the person did last is the repeat of a key held down.
+    static REPEATS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The key `code` has come down, or repeats.
+pub(crate) fn comes_down(code: u32) {
+    let is_new = DOWN.with_borrow_mut(|down| down.insert(code));
+    REPEATS.set(!is_new);
+}
+
+/// The key `code` is let go.
+pub(crate) fn goes_up(code: u32) {
+    DOWN.with_borrow_mut(|down| down.remove(&code));
+    REPEATS.set(false);
+}
+
+/// Whether the key press being delivered is the repeat of one held down, in whichever of this program's
+/// windows it came down: the Escape that closes a question goes on in the window under it, and is no
+/// second act there.
+pub(crate) fn repeats() -> bool {
+    REPEATS.get()
 }
 
 /// Whether a press made at `time` is that of the window numbered `whose`.
@@ -45,8 +66,11 @@ fn hear_the_presses(window: &impl IsA<gtk4::Window>, takes: impl Fn(u32) -> bool
             event.event_type(),
             gtk4::gdk::EventType::ButtonPress | gtk4::gdk::EventType::TouchBegin
         );
-        if is_a_press && !takes(event.time()) {
-            return glib::Propagation::Stop;
+        if is_a_press {
+            REPEATS.set(false);
+            if !takes(event.time()) {
+                return glib::Propagation::Stop;
+            }
         }
         glib::Propagation::Proceed
     });
@@ -59,12 +83,10 @@ pub(crate) fn watch(window: &impl IsA<gtk4::Window>) {
     let keys = gtk4::EventControllerKey::new();
     keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
     keys.connect_key_pressed(|_, _, code, _| {
-        DOWN.with_borrow_mut(|down| down.insert(code));
+        comes_down(code);
         glib::Propagation::Proceed
     });
-    keys.connect_key_released(|_, _, code, _| {
-        DOWN.with_borrow_mut(|down| down.remove(&code));
-    });
+    keys.connect_key_released(|_, _, code, _| goes_up(code));
     window.as_ref().add_controller(keys);
     hear_the_presses(window, |time| {
         is_its_own(time, 0);
@@ -85,7 +107,7 @@ pub(crate) fn guard(dialog: &gtk4::Window, parent: &impl IsA<gtk4::Window>) {
     let under = parent.as_ref().downgrade();
     let (seen, held) = (Rc::clone(&drawn), Rc::clone(&before));
     keys.connect_key_pressed(move |keys, _, code, _| {
-        DOWN.with_borrow_mut(|down| down.insert(code));
+        comes_down(code);
         if !seen.get() {
             held.borrow_mut().insert(code);
             let meant_for = under
@@ -104,17 +126,26 @@ pub(crate) fn guard(dialog: &gtk4::Window, parent: &impl IsA<gtk4::Window>) {
         glib::Propagation::Proceed
     });
     keys.connect_key_released(move |_, _, code, _| {
-        DOWN.with_borrow_mut(|down| down.remove(&code));
+        goes_up(code);
         before.borrow_mut().remove(&code);
     });
     dialog.add_controller(keys);
     let number = GUARDED.get().wrapping_add(1);
     GUARDED.set(number);
     let seen = Rc::clone(&drawn);
+    let bell = dialog.downgrade();
     // A run that began before there was anything to see is nobody's answer, and no more its second press.
     hear_the_presses(dialog, move |time| {
         let seen = seen.get();
-        is_its_own(time, if seen { number } else { 0 }) && seen
+        let taken = is_its_own(time, if seen { number } else { 0 }) && seen;
+        // Heard, so that a button that does nothing is not taken for one that is broken.
+        if seen
+            && !taken
+            && let Some(dialog) = bell.upgrade()
+        {
+            dialog.error_bell();
+        }
+        taken
     });
     if dialog.is_mapped() {
         after_a_frame(dialog, drawn);
@@ -202,6 +233,25 @@ mod tests {
         assert!(super::is_its_own(20_000, 1));
         assert!(!super::is_its_own(20_100, 2));
         assert!(super::is_its_own(30_000, 2));
+    }
+
+    /// **A key held down is one act** (finding 3442-C07): what repeats in the window under a question that
+    /// closed is the press that closed it, and the next press is another.
+    #[gtk4::test]
+    fn a_repeat_is_told_from_a_press_across_windows() {
+        let (under, over) = (gtk4::Window::new(), gtk4::Window::new());
+        super::watch(&under);
+        super::watch(&over);
+        hand(&over, true);
+        assert!(!super::repeats());
+        hand(&under, true);
+        assert!(super::repeats(), "still held as the window over it went");
+        hand(&under, false);
+        hand(&under, true);
+        assert!(!super::repeats());
+        hand(&under, false);
+        under.destroy();
+        over.destroy();
     }
 
     /// Runs the main loop until `done`.
