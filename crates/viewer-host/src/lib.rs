@@ -189,6 +189,7 @@ pub mod opened_for;
 pub mod oversize;
 pub mod panel;
 pub mod password;
+pub mod picture;
 pub mod policy;
 pub mod popup;
 pub mod preferences;
