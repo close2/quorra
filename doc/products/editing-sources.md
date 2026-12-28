@@ -1,7 +1,8 @@
 # Editing in PDF programs: the sources
 
 Status: **record** of round 3459. Every page below was opened on 2026-12-28. The key in the first column is what the other files
-of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said of a product that does not rest on one of these pages.
+of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said of a named product that does not rest on one of these pages.
+Where an ADR speaks of a *kind* of program and gives no key (a word processor's margin, a telephone's crop), it appeals to common habit and is no evidence.
 
 ## Adobe Acrobat, desktop, current help (page dates September 2025 to October 2026)
 
@@ -30,6 +31,7 @@ of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said 
 | A-header | <https://helpx.adobe.com/acrobat/desktop/edit-documents/use-headers-and-footers/add-header-footer.html> |
 | A-bates | <https://helpx.adobe.com/acrobat/desktop/edit-documents/apply-bates-numbering/add-bates.html> |
 | A-link | <https://helpx.adobe.com/acrobat/desktop/edit-documents/use-links-and-attachments/format-links.html> |
+| A-linkto | <https://helpx.adobe.com/acrobat/desktop/edit-documents/use-links-and-attachments/link-destinations.html> |
 | A-dest | <https://helpx.adobe.com/acrobat/desktop/edit-documents/use-links-and-attachments/manage-destinations.html> |
 | A-layer | <https://helpx.adobe.com/acrobat/desktop/edit-documents/pdf-layers/layer-properties.html> |
 | A-flatten | <https://helpx.adobe.com/acrobat/desktop/edit-documents/pdf-layers/merge-layers.html> |
@@ -38,6 +40,8 @@ of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said 
 | A-props | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/manage-comment-preferences/set-comment-properties.html> |
 | A-draw | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/review-documents/add-shapes-drawings.html> |
 | A-callout | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/review-documents/add-callouts.html> |
+| A-comments | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/manage-reviews/find-comments.html> |
+| A-form | <https://helpx.adobe.com/acrobat/desktop/work-with-pdf-forms/create-forms/convert-to-forms.html> |
 | A-group | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/review-documents/group-markups.html> |
 | A-stamp | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/use-stamps/create-custom-stamps.html> |
 | A-instext | <https://helpx.adobe.com/acrobat/desktop/share-and-review-documents/review-documents/insert-text.html> |
@@ -66,12 +70,14 @@ of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said 
 | X-content | <https://help.pdf-xchange.com/pdfxe11/content-pane.html> |
 | X-layers | <https://help.pdf-xchange.com/pdfxe11/layers-pane.html> |
 | X-tags | <https://help.pdf-xchange.com/pdfxe11/tags-pane.html> |
+| X-line | <https://help.pdf-xchange.com/pdfxe11/the-line-tool.html> |
 | X-correct | <https://help.pdf-xchange.com/pdfxe11/the-text-correction-tool.html> |
 | X-styles | <https://help.pdf-xchange.com/pdfxe11/the-comment-styles-palette.html> |
 | X-spell | <https://help.pdf-xchange.com/pdfxe11/checking-document-spelling.html> |
 | X-links | <https://help.pdf-xchange.com/pdfxe11/adding-editing-links-in-pdfs.html> |
 | X-linkpane | <https://help.pdf-xchange.com/pdfxe11/links-pane.html> |
 | X-bookmarks | <https://help.pdf-xchange.com/pdfxe11/bookmarks-pane.html> |
+| X-thumbs | <https://help.pdf-xchange.com/pdfxe11/using-page-thumbnails-and-bookmarks-in-pdfs.html> |
 | X-autobook | <https://help.pdf-xchange.com/pdfxe11/generating-bookmarks-from-page-text.html> |
 | X-toc | <https://help.pdf-xchange.com/pdfxe11/building-a-table-of-contents-from-bookmarks.html> |
 | X-header | <https://help.pdf-xchange.com/pdfxe11/add-headers-footers-or-bates-numbering-to-pdfs.html> |
@@ -113,6 +119,7 @@ of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said 
 | N-header | <https://www.gonitro.com/user-guide/pro/article/headers-and-footers> |
 | N-bates | <https://www.gonitro.com/user-guide/pro/article/bates-numbers> |
 | N-ocg | <https://www.gonitro.com/user-guide/pro/article/the-layers-pane> |
+| N-mark | <https://www.gonitro.com/user-guide/pro/article/watermarks-and-backgrounds> |
 | N-fields | <https://www.gonitro.com/user-guide/pro/article/edit-align-and-space-multiple-fields> |
 | N-meta | <https://www.gonitro.com/user-guide/pro/article/document-information-and-metadata> |
 
@@ -185,6 +192,21 @@ of this study and ADRs 10800 to 10843 write in square brackets. Nothing is said 
 | V-import | <https://bugs.launchpad.net/inkscape/+bug/1506043/+index> |
 | V-draw | <https://help.libreoffice.org/latest/en-US/text/sdraw/01/consolidatetext.html> |
 | V-affinity | <https://www.tutkit.com/en/text-tutorials/23256-pdf-import-and-editing-in-affinity-publisher> |
+
+## Page layout, code editors and the systems' own text fields
+
+| key | page |
+|---|---|
+| P-thread | <https://helpx.adobe.com/indesign/using/threading-text.html> |
+| P-fit | <https://helpx.adobe.com/indesign/using/frames-objects.html> |
+| P-parent | <https://helpx.adobe.com/indesign/using/master-pages.html> |
+| P-smart | <https://helpx.adobe.com/indesign/desktop/layout-and-grid-tools/rulers-and-measure-tools/use-smart-guides.html> |
+| P-affthread | <https://www.tutkit.com/en/text-tutorials/26615-linking-text-frames-in-affinity-layout-step-by-step-guide> |
+| P-affcrop | <https://www.tutkit.com/en/text-tutorials/26622-picture-frame-in-affinity-publisher-precisely-controlling-the-image-crop> |
+| P-code | <https://code.visualstudio.com/docs/editor/codebasics> |
+| P-macspell | <https://support.apple.com/guide/mac-help/check-spelling-and-grammar-mchlp2299/mac> |
+| P-winspell | <https://learn.microsoft.com/en-us/windows/win32/intl/spell-checker-api> |
+| P-enchant | <https://github.com/rrthomas/enchant> |
 
 ## Readers and page organisers
 

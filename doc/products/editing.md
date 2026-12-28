@@ -93,7 +93,7 @@ explains it, with a page of its own and a different pointer over each [N-layers]
 | title, author, keywords | in place for the file faces (`update.rs:202`) | no | a dialogue | 10837 |
 | attached files | attach, remove | attach, remove | description, open and return | 10838 |
 | tags | read and audited | read | everything | 10839 |
-| undo | whole log, both ways (`crates/viewer-core/src/open.rs:424`) | same | names, a list, page work in the same log | 10840 |
+| undo | whole log, both ways (`crates/viewer-core/src/open.rs:424`), keys `z` and `y`; **not Ctrl+Z** (`crates/viewer-host/src/keys.rs:785`) | same table | Ctrl+Z, names, a list, page work in the same log | 10840 |
 | copy between documents | text only | text only | things and pages | 10841 |
 | saving | beside the original, by an update (`crates/viewer-host/src/saving.rs:430`) | same | over the original, a clean copy | 10842 |
 | a signed document | no word before the first edit | same | the warning | 10843 |

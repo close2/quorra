@@ -55,7 +55,7 @@ PDF-XChange lists all links in a pane, sorted and filtered [X-linkpane]. Nitro m
 ## Bookmarks and contents
 
 Nitro and PDF-XChange build bookmarks from the look of headings: font, size, a pattern [N-book] [X-autobook]; PDF-XChange also from a text file, and a
-page of contents from bookmarks [X-toc], and finds and replaces in them [X-bookmarks].
+page of contents from bookmarks [X-toc]; it finds and replaces in their names and finds dead ones [X-thumbs].
 
 ## Running heads, numbers, Bates
 
