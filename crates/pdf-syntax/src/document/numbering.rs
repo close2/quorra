@@ -409,6 +409,10 @@ mod tests {
     /// A file longer than what is searched whatever its table says is trusted at its `/Size` only
     /// where numbers are left after it (ADR 10363): at 4294967295 every new object had that number.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "the file's length is the claim, and interpreting it takes the runner's memory"
+    )]
     fn a_size_with_no_number_after_it_is_not_trusted_in_a_long_file() {
         let long = format!(
             "<< /Length {SEARCHED_WHATEVER_THE_TABLE} >>\nstream\n{}\nendstream",

@@ -92,6 +92,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90  # see `check` above: twice the 43 minutes a whole run took (ADR 4559)
     steps:
+      # The four test steps below build the workspace under several feature sets into one `target`,
+      # which fills the runner's disk before the last of them. Nothing here reads these SDKs.
+      - name: Room for four builds
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           submodules: true
