@@ -1,0 +1,324 @@
+# The menus of our window on KDE (Qt)
+
+The reasons are in ADRs [10750](../adr/10750-one-list-of-commands-and-each-system-s-own-way-to-hold-it.md) to 10761; what the products do in [`menus-compared.md`](menus-compared.md); what ours has, with file and line, in [`our-windows.md`](our-windows.md). By round 3458, 2026-12-28. **Status: a proposal; nothing here is built or decided.**
+
+## What KDE asks for
+
+| the rule | where it is said | what follows here |
+|---|---|---|
+| a menu bar above the toolbar where there are more than about fifteen actions; a hamburger menu of chosen entries when it is hidden, without Quit | <https://develop.kde.org/hig/layout_and_nav/> | the menu bar is shown as delivered; *Menu Bar* in Settings, Ctrl+M, hides it, and then ☰ stands at the right of the row |
+| simple as delivered, everything there when needed; every action has a key or can be given one; nothing only by key or only by right click | <https://develop.kde.org/hig/simple_by_default/>, <https://develop.kde.org/hig/powerful_when_needed/> | *Configure Keyboard Shortcuts…*, *Configure Toolbars…* |
+| entries that cannot be used are dimmed, not hidden | <https://develop.kde.org/hig/layout_and_nav/> | as here |
+| dialogues and words | <https://develop.kde.org/hig/getting_input/>, <https://develop.kde.org/hig/text_and_labels/> | "…" where something is still to be asked |
+
+From the top: menu bar · row · task bar if one is chosen · tabs · message line · panel at the left, page. KDE has a *Settings* menu, which holds what other maps put into File and View.
+
+How the state is said: **there**; **there elsewhere** (in another menu, or by a key only); **missing in this window only** (another window of ours has it);
+**missing, though beneath it is there** (the program can do it, no window offers it); **missing beneath** (nothing in the program does it). A dot is a line between groups.
+
+## How much of it is there
+
+| | entries |
+|---|---|
+| there | 29 |
+| there elsewhere | 20 |
+| missing in this window only | 0 |
+| missing, though beneath it is there | 31 |
+| missing beneath | 59 |
+
+## The menus
+
+A letter alone keeps the meaning it has today (ADR 10756); the column *key* names the chord a person coming from elsewhere will try, *key today* what works now. Where both stand, both will work.
+
+### File
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Open… |  | Ctrl+O | there | Ctrl+O |  |
+| Open Recent ▸ | files with their folders; Forget This File; Forget All |  | missing beneath |  | ADR 10978 |
+| Reopen Closed Tab |  | Ctrl+Shift+T | missing beneath |  | ADR 10978 |
+| · | | | | | |
+| Save |  | Ctrl+S | there | Ctrl+S; writes a new file beside the old | ADR 10842 |
+| Save a Copy… |  | Ctrl+Shift+S | missing beneath |  | ADR 10842 |
+| Save a Clean Copy… |  |  | missing; beneath only partly: the writer is in `quorra-transform` |  | ADR 10842 |
+| Save a Copy with a Password… |  |  | missing in every window; beneath it is there |  | ADR 10974 |
+| Export ▸ | Pages as Pictures…; Text as…; Tables…; Comments as a List… |  | missing in every window; beneath it is there (pictures: beneath; text, tables, list: nothing) |  | ADR 10963, 10964, 10958 |
+| · | | | | | |
+| Print… |  | Ctrl+P | there | Ctrl+P | ADR 11061, 11067 |
+| Print Several… |  |  | missing beneath |  | ADR 11068 |
+| · | | | | | |
+| Details… |  | Alt+Return | there elsewhere: panel *About*, to be read only | O, panel *About* | ADR 11062, 10837, 10990 |
+| Open Containing Folder |  |  | missing beneath |  |  |
+| Next Document |  | Ctrl+Tab | there | Ctrl+Tab |  |
+| Close Tab |  | Ctrl+W | there | Ctrl+W, *Close document* |  |
+| Quit |  | Ctrl+Q | missing; beneath only partly: closing the last tab ends the program |  |  |
+
+### Edit
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Undo |  | Ctrl+Z | there | Z; does not say what | ADR 10840 |
+| Redo |  | Ctrl+Shift+Z | there | Y | ADR 10840 |
+| What I Changed |  |  | missing beneath: a list in the panel |  | ADR 10840 |
+| · | | | | | |
+| Cut |  | Ctrl+X | missing beneath |  | ADR 10841 |
+| Copy |  | Ctrl+C | there | Ctrl+C |  |
+| Copy as ▸ | Table; Picture; Text without Line Breaks |  | missing; beneath only partly: a picture: beneath |  | ADR 10963, 10964 |
+| Paste |  | Ctrl+V | missing beneath |  | ADR 10841 |
+| Paste in the Same Place |  | Ctrl+Shift+V | missing beneath |  | ADR 10841 |
+| Delete |  | Del | there | Del, *Delete the held annotation* |  |
+| Select All |  | Ctrl+A | there | A |  |
+| Clear the Selection |  | Esc | there | Esc |  |
+| · | | | | | |
+| Find… |  | Ctrl+F | there | Ctrl+F | ADR 10982 |
+| Find Next |  | F3, Ctrl+G | there elsewhere: in the find line |  | ADR 10982 |
+| Find Previous |  | Shift+F3, Ctrl+Shift+G | there elsewhere: in the find line |  | ADR 10982 |
+| Find in a Folder… |  | Ctrl+Alt+F | missing beneath |  | ADR 10982 |
+| Replace… |  | Ctrl+R | missing beneath |  | ADR 10806 |
+| · | | | | | |
+| Edit Page Text |  | Ctrl+E | missing beneath |  | ADR 10800 |
+| Add Text to the Page |  |  | missing beneath |  | ADR 10805 |
+| Add a Picture… |  |  | missing beneath |  | ADR 10811 |
+| Hold a Thing |  | E | there elsewhere: *Hold an annotation* | E, *Hold an annotation* | ADR 10810 |
+| Link… |  | Ctrl+K | missing beneath |  | ADR 10818 |
+| Crop |  |  | missing beneath |  | ADR 10824 |
+| Redact… |  |  | missing; beneath only partly: the remover is in `quorra-transform` |  | ADR 10954, 10955 |
+| Check Spelling… |  |  | missing beneath |  | ADR 10807 |
+
+### View
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Zoom In |  | Ctrl++ | there | + |  |
+| Zoom Out |  | Ctrl+− | there | − |  |
+| Actual Size |  | Ctrl+0 | missing in every window; beneath it is there |  |  |
+| Fit Page |  | Ctrl+9 | there | 0 |  |
+| Fit Width |  | Ctrl+2 | missing in every window; beneath it is there |  |  |
+| Fit Fields |  |  | there | W, *Fit the form's fields* |  |
+| · | | | | | |
+| Page Layout ▸ | Single Page; Continuous; Two Pages; Two Pages Continuous; Cover Page Alone; Right to Left |  | there elsewhere: the key walks through them; none can be chosen by name | L, *Next page layout*, one after the other |  |
+| Rotate View ▸ | Left; Right; as in the File |  | missing beneath |  | ADR 10753 |
+| Page Colours ▸ | as Written; Dark; Sepia; as the System |  | missing beneath |  | ADR 10979 |
+| As Text |  |  | missing beneath |  | ADR 10980 |
+| Split ▸ | Side by Side; Top and Bottom; Scroll Together; End |  | missing beneath |  | ADR 10981 |
+| Compare with… |  |  | missing beneath |  | ADR 10950, 10951 |
+| Read Aloud |  |  | missing beneath |  | ADR 10973 |
+| · | | | | | |
+| Side Panel |  | F7 | there | O, *Pages panel* |  |
+| Panel ▸ | Contents, Pages, Comments, Signatures, Layers, Files, Read, Things, About |  | there elsewhere: six of the nine as tabs; Comments, Signatures and Things are missing beneath | tabs of the panel | ADR 10758 |
+| All Pages |  |  | missing beneath |  | ADR 10822 |
+| Signature Layer |  |  | missing beneath |  | ADR 11102 |
+| · | | | | | |
+| Print Preview Aids ▸ | Simulate the Separations; Page Boundary Guidelines; Substitute for Text without a Font |  | there elsewhere: as three entries in View | Shift+S; B |  |
+| Stop Drawing |  | Esc | there | Esc while the bar warns |  |
+| Present |  | F5 | there | P |  |
+| Full Screen |  | Ctrl+Shift+F | missing beneath: only the presentation fills the screen today |  |  |
+
+### Go
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Next Page |  | Page Down | there | Right, Page Down, Space |  |
+| Previous Page |  | Page Up | there | Left, Page Up |  |
+| First Page |  | Ctrl+Home | there | Home |  |
+| Last Page |  | Ctrl+End | there | End |  |
+| Go to Page… |  | Ctrl+Shift+N | missing in every window; beneath it is there |  | ADR 10757 |
+| · | | | | | |
+| Back |  | Alt+Left | there | Shift+Left |  |
+| Forward |  | Alt+Right | there | Shift+Right |  |
+| Next Field |  | Tab | there | Tab |  |
+| Previous Field |  | Shift+Tab | there | Shift+Tab |  |
+| Next Comment |  |  | missing beneath |  | ADR 10832 |
+| Next Change |  | F8 | missing beneath |  | ADR 10950 |
+
+### Comment
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Highlight |  | H | there elsewhere: in *Edit* | H; in Edit |  |
+| Underline |  | U | missing in every window; beneath it is there |  | ADR 10829 |
+| Wavy Underline |  |  | missing in every window; beneath it is there |  | ADR 10829 |
+| Strike Out |  | K | there elsewhere: in *Edit* | K; in Edit |  |
+| Suggest Changes |  |  | missing beneath |  | ADR 10829 |
+| · | | | | | |
+| Note |  | N | missing in every window; beneath it is there |  | ADR 10829 |
+| Text Box |  | T | there elsewhere: in *Edit* | T; in Edit, *Free text annotation* | ADR 10831 |
+| Draw ▸ | Pen; Line; Arrow; Box; Ellipse; Polygon; Cloud; Callout; Eraser |  | missing beneath |  | ADR 10828 |
+| Stamp ▸ | own stamps; Keep as Stamp… |  | missing beneath |  | ADR 10830 |
+| Attach a File to a Page… |  |  | there elsewhere: in *Edit* | Ctrl+Shift+D; in Edit |  |
+| Measure ▸ | Distance; Path; Area; Count; Set the Scale… | M | there elsewhere: in *View* | M; in View | ADR 10976 |
+| · | | | | | |
+| Reply |  |  | missing in every window; beneath it is there |  | ADR 10832, 10957 |
+| Done |  |  | missing in every window; beneath it is there |  | ADR 10832 |
+| My Tools |  |  | missing beneath |  | ADR 10831 |
+| Save My Comments… |  |  | missing beneath |  | ADR 10959 |
+| Add Comments from Files… |  |  | missing beneath |  | ADR 10959 |
+
+### Pages
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Insert ▸ | from a File…; Empty Page; from the Clipboard | Ctrl+Shift+I | missing in every window; beneath it is there (from a file: beneath) |  | ADR 10823 |
+| Duplicate |  |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Move… |  |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Delete Pages |  | Ctrl+Shift+D | missing in every window; beneath it is there |  | ADR 10822 |
+| Rotate Pages ▸ | Left; Right; Half Way Round |  | missing in every window; beneath it is there |  | ADR 10822 |
+| Save These Pages as… |  |  | missing in every window; beneath it is there |  | ADR 10823, 11059 |
+| Replace This Page… |  |  | missing beneath |  | ADR 10826 |
+| Lay a Page Over… |  |  | missing beneath |  | ADR 10826 |
+| · | | | | | |
+| Crop Pages… |  |  | missing beneath |  | ADR 10824 |
+| Page Size… |  |  | missing beneath |  | ADR 10825 |
+| Page Numbers in the Panel… |  |  | missing beneath |  | ADR 10827 |
+| Running Head and Foot… |  |  | missing beneath |  | ADR 10820 |
+| Mark Every Page… |  |  | missing beneath |  | ADR 10821 |
+
+### Form
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Highlight Fields |  |  | missing beneath |  |  |
+| Fill a Form without Fields |  |  | missing; beneath only partly: a text box does part of it |  | ADR 10960 |
+| Reset the Form |  |  | missing beneath |  |  |
+| Import Answers… |  |  | missing; beneath only partly: a document may ask for it; no command does |  | ADR 10961 |
+| Export Answers… |  |  | missing; beneath only partly |  | ADR 10961 |
+| Collect Form Data… |  |  | missing beneath |  | ADR 10961 |
+| · | | | | | |
+| Build a Form |  |  | missing beneath |  | ADR 10834 |
+| Find the Fields |  |  | missing beneath |  | ADR 10960 |
+| Order of the Tab Key |  |  | missing beneath |  | ADR 10835 |
+
+### Sign
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Sign… |  |  | missing beneath |  | ADR 10917 to 10920, 10924 |
+| Place to Sign… |  |  | missing beneath |  | ADR 10921 |
+| Put My Handwriting Here… |  |  | missing beneath |  | ADR 10925 |
+| Sign Several… |  |  | missing beneath |  | ADR 10923 |
+| · | | | | | |
+| Is This Signed? |  |  | there elsewhere: notes and the panel *About* |  | ADR 11107, 10900, 10903 |
+| Show the Signed Version |  | Shift+O | there elsewhere: in *Document*, *Signed revision* | Shift+O, in Document | ADR 10906 |
+| Ask the Issuers ▸ | Fetch the Trusted Lists; Fetch the Revocation Status; Save What Was Fetched |  | there elsewhere: in *Document*, three entries | Shift+T; Shift+R; Ctrl+Shift+R; in Document | ADR 10912, 10914 |
+| Copy the Full Report |  |  | missing; beneath only partly |  | ADR 10916 |
+
+### Document
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Combine… |  |  | missing in every window; beneath it is there |  | ADR 10967, 11058 |
+| Split… |  |  | missing in every window; beneath it is there |  | ADR 11057 |
+| Make Smaller… |  |  | missing in every window; beneath it is there |  | ADR 11056 |
+| Recognise Text… |  |  | missing beneath |  | ADR 10952 |
+| Make an Archive Copy… |  | Shift+A | there elsewhere: *Archive…* and *Choose the archive conversion…* | Shift+A; Ctrl+Shift+A | ADR 11053 |
+| Stop the Conversion |  | Shift+Esc | there | Shift+Esc |  |
+| Check… |  |  | missing; beneath only partly |  | ADR 10970, 10971, 11055 |
+| · | | | | | |
+| Attach a File… |  |  | there elsewhere: in *Edit*, *Attach a file to the document…* | Ctrl+D; in Edit | ADR 10838 |
+| Remove an Attached File… |  |  | there elsewhere: in *Edit* | Ctrl+Del; in Edit |  |
+| What Else Is in This File… |  |  | missing; beneath only partly |  | ADR 10956 |
+| Earlier States… |  |  | missing; beneath only partly: signed ones can be opened |  | ADR 10842, 11071 |
+| Open as a Folder |  |  | missing in every window; beneath it is there |  | ADR 11070 |
+| · | | | | | |
+| What This Document May Do ▸ | the ten questions, each Off, On, Ask, Warn | R | there elsewhere: as own menus beside the four | R, *Restriction levels*, and a menu for each question | ADR 10754 |
+| My Tasks ▸ | tasks kept from a dialogue |  | missing beneath |  | ADR 11050 |
+
+### Settings
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Menu Bar | | Ctrl+M | missing beneath | | ADR 10750 |
+| Tool Bar | | | missing beneath | | ADR 10752 |
+| Message Line | | | missing beneath | | ADR 10759 |
+| · | | | | | |
+| Configure Keyboard Shortcuts… | | | missing beneath | | ADR 10756 |
+| Configure Toolbars… | | | missing beneath | | ADR 10751 |
+| Configure Quorra… (elsewhere *Preferences…*) | | Ctrl+, | there elsewhere: *Preferences…* in *Document* | Ctrl+Shift+P | ADR 10754 |
+
+### Help
+
+| entry | opens | key | ours today | key today | described in |
+|---|---|---|---|---|---|
+| Find a Command… |  | Alt+Q | missing beneath |  | ADR 10751 |
+| Keys |  | Shift+F1 | missing beneath: a list of keys |  | ADR 10756 |
+| Quorra Help |  | F1 | missing beneath |  | ADR 10751 |
+| Notices |  |  | there elsewhere: in *Document* | ?, in Document |  |
+| About Quorra |  |  | missing beneath |  | ADR 10989 |
+
+### The menu ☰, when the bar is hidden
+
+Open…, Open Recent ▸ · Save, Print… · Undo, Redo · Find…, *Find a Command…* · View ▸, Go ▸, Comment ▸, Pages ▸, Form ▸, Sign ▸, Document ▸ · Settings ▸, Help ▸ · *Menu Bar*. Missing beneath.
+
+## The row
+
+| in the row, in this order | what it is | ours today |
+|---|---|---|
+| Side Panel | switch | there elsewhere: menu and key |
+| Back, Forward | buttons | there elsewhere: menu and key |
+| page number | field: type a number or the page's own name (*iv*, *A-3*), Enter; "of 212" beside it | missing; going to a page is there beneath |
+| Previous Page, Next Page | buttons | there |
+| Zoom Out, Zoom In | buttons | there |
+| zoom | field with a list: Fit Page, Fit Width, Actual Size, 50 to 400 % | missing; every zoom is there beneath |
+| Highlight, Note, Text Box | buttons; the last one used stays in the hand on a double click | missing in the row |
+| Find… | button or field | there elsewhere: menu and key |
+| the task | choice: Read, Comment, Edit, Pages, Form, Sign | missing beneath |
+| Save, Print… | buttons | there elsewhere: menu and key |
+
+## The bar of a task
+
+| task | what its bar holds | described in |
+|---|---|---|
+| Read | no bar | |
+| Comment | Highlight, Underline, Strike Out, Suggest Changes, Note, Text Box, Draw ▸, Stamp ▸, Measure ▸, My Tools; look of the tool in the hand | ADR 10828 to 10831 |
+| Edit | Edit Page Text, Add Text to the Page, Add a Picture…, Hold a Thing, Link…, Crop, Redact…; look of what is held | ADR 10800 to 10818, 10954 |
+| Pages | the grid instead of the page: Insert ▸, Rotate Pages ▸, Delete Pages, Save These Pages as…, Split…, Crop Pages… | ADR 10822 to 10827 |
+| Form | Highlight Fields, Fill a Form without Fields, Import, Export; Build a Form shows the kinds of field | ADR 10834, 10835, 10960 |
+| Sign | Sign…, Place to Sign…, Put My Handwriting Here… | ADR 10917 to 10926 |
+
+All bars are missing today; the tools that exist are reached as the tables above say. ADR 10752: a bar offers tools and locks nothing. Text can be marked, links followed and fields filled whatever bar is up. Esc puts the tool down, a second Esc the bar away.
+
+## Context menus
+
+Right click, or the menu key opens the menu of what lies under the pointer. **None of them is there today**: in no window of ours does a right click open anything, but for three entries about attached files in GTK's confined window (`confined/annotating.rs:285`). Every entry also stands in a menu above or in its panel, so each has its state from there; entries that make no sense at that place are left out. ADR 10755.
+
+| under the pointer | entries |
+|---|---|
+| the page, nothing marked | Paste · Select All · — · Note · Text Box · — · Fit Page · Fit Width · Rotate View ▸ |
+| marked words | Copy · Copy as ▸ · — · Highlight · Underline · Strike Out · Note · Suggest Changes · — · Link… · Add to Contents · Find in the Document · Redact… |
+| a comment | Reply · Done · Copy Its Words · — · Look… · Keep This Look · Send Back, Bring Forward · — · Delete |
+| a link | Follow · Copy the Address · — · Edit… · Delete |
+| a field | Cut · Copy · Paste · — · Reset This Field · Fit Fields |
+| a signature, signed | Show What It Says · Show the Signed Version · Copy the Full Report · Whom to Believe… |
+| a place to sign, empty | Sign… |
+| a picture | Copy · Save This Picture… · — · Replace… · Crop · Edit in… · Describe… |
+| a thing on the page (held) | Cut · Copy · Delete · — · Line Up ▸ · Do This Everywhere · Put on Other Pages… · Put on Layer ▸ |
+| a small page in the panel or the grid | Insert ▸ · Duplicate · Rotate Pages ▸ · Delete Pages · — · Save These Pages as… · Replace This Page… · Crop Pages… · Page Numbers in the Panel… · — · Print… |
+| an entry of the contents | Go There · — · Rename · Set to This Place · Add One Beneath · — · Delete |
+| a layer | Show · Show Only This · — · Rename · Lock · Print It |
+| an attached file | Open · Save as… · — · Replace… · Describe… · Remove |
+| a comment in the panel | Go There · Reply · Done · Delete |
+| a tab | Close Tab · Close the Others · — · Show in File Manager · Copy the Path · Split ▸ |
+| a line of the message bar | what the line itself offers, and Hide It |
+| the row or the task bar | Change the Row… · Hide the Task Bar |
+
+## Settings
+
+A dialogue with its pages at the left.
+
+| page | setting | ours today | ADR |
+|---|---|---|---|
+| Opening and View | Open a document: where it was last left · at its own first view · fitted to the window | missing beneath | 10978 |
+|  | Page layout for documents that ask for none | missing beneath; the layouts are there | 10754 |
+|  | Remember documents: yes, no; *Forget All* | missing beneath | 10978 |
+|  | Page colours: as written, dark, sepia, as the system | missing beneath | 10979 |
+|  | Draw text without a font in a substitute | there elsewhere: a tick in *View* | 4141 |
+| Comments and Forms | Name on comments | there; forgotten when the window closes | 4191 |
+|  | Language typed in forms | there; forgotten when the window closes | 4991 |
+|  | Check spelling while typing | missing beneath | 10807 |
+| What a Document May Do | the ten questions, each Off, On, Ask, Warn, for documents that say nothing else | there elsewhere: menus beside the four; asked for one document and gone with it | 1145 |
+| Signatures | whom to believe; ask issuers; time server | there elsewhere: command line | 10910, 10912, 10922 |
+| Keys and Row | letters alone choose tools: yes, no | missing beneath: they always do | 10756 |
+|  | a key for each command; what the row holds | missing beneath | 10751, 10756 |
+| Language and Memory | language of the window | there elsewhere: `--interface-language` | 10988 |
+|  | memory for decoded pictures | there; forgotten when the window closes | 4191 |
+|  | save into the file, or beside it | missing beneath: always beside | 10842 |
