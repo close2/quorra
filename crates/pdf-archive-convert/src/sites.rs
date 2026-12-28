@@ -2841,12 +2841,14 @@ pub(super) fn standard_truetype_encodings(
             let line = format!(
                 "font object {} {} ({}): a ToUnicode map beside the encoding written, which names \
                  characters the file does not state; of the {} codes shown, {} read as unknown \
-                 (U+FFFD) and the others as they do in the source",
+                 (U+FFFD){} and the others as they do in the source{}",
                 id.number,
                 id.generation,
                 super::to_unicode::unknown::font_name(document, dict, "no BaseFont"),
                 map.shown,
                 map.unknown,
+                map.counted_on_to(),
+                map.unread,
             );
             found.said.insert(id, line);
             if let Some(lost) = map.lost {

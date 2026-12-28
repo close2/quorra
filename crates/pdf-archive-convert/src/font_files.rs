@@ -84,7 +84,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use pdf_archive::survey::Survey;
-use pdf_archive::{Outcome, Table124Row, Target};
+use pdf_archive::{Outcome, Part, Table124Row, Target};
 use pdf_font::embedding::Keying;
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, ObjectId, Stream};
@@ -93,6 +93,7 @@ use super::decision::Because;
 use super::prepare::Spare;
 use super::shown_fonts::ShownByObject;
 use super::to_unicode::DerivedMaps;
+use super::to_unicode::beside_encoding::{Beside, Otherwise};
 use super::to_unicode::unknown::{Counting, UnknownCharacters, font_name};
 
 /// The requirement a refiled program answers.
@@ -250,7 +251,7 @@ impl Refiled {
                 &dict,
                 written,
                 used,
-                as_read,
+                Otherwise::TheProducers { as_read },
             )?
             else {
                 continue;
@@ -258,18 +259,7 @@ impl Refiled {
             let at = spare
                 .take(document)
                 .ok_or(Because::NotBuiltYet(NO_MAP_NUMBER))?;
-            self.said.push(format!(
-                "font object {} {} ({}): a ToUnicode map beside the encoding of the Type1 font written, \
-                 whose names are the program's and not the file's word for a character; of the {} codes \
-                 shown, {} read as unknown (U+FFFD){} and the others as they do in the source{}",
-                font.number,
-                font.generation,
-                font_name(document, &dict, "no BaseFont"),
-                map.shown,
-                map.unknown,
-                map.counted_on_to(),
-                map.unread,
-            ));
+            self.said.push(line_of(document, *font, &dict, &map));
             self.unknown.extend(map.lost.map(|lost| (*font, lost)));
             written.to_unicode = Some(at);
             self.maps.insert(at, map.stream);
@@ -611,8 +601,8 @@ fn programs_named(input: &pdf_archive::Report) -> Result<BTreeSet<ObjectId>, Bec
     Ok(named)
 }
 
-/// The simple `TrueType` dictionaries [`refiled`] writes as `Type1` fonts, each one whose
-/// encoding the retyping proves selects the glyphs it selected (ADR 3078).
+/// The simple `TrueType` dictionaries [`refiled`] writes as `Type1` fonts, each with the encoding the
+/// retyping proves selects the glyphs it selected (ADR 3078).
 ///
 /// Asked before the routes ISO 19005's TrueType rows prepare, because those rows end at a font
 /// that is no longer a `TrueType` one: ISO 19005-2 section 6.2.11.6 and ISO 19005-4 section
@@ -621,8 +611,8 @@ fn programs_named(input: &pdf_archive::Report) -> Result<BTreeSet<ObjectId>, Bec
 pub(super) fn retyped_to_type1(
     document: &Document,
     input: &pdf_archive::Report,
-) -> BTreeSet<ObjectId> {
-    let mut out = BTreeSet::new();
+) -> BTreeMap<ObjectId, type1_names::AsType1> {
+    let mut out = BTreeMap::new();
     let Ok(named) = programs_named(input) else {
         return out;
     };
@@ -651,14 +641,87 @@ pub(super) fn retyped_to_type1(
             let Some(font) = holder.font else {
                 continue;
             };
-            let retyped = matches!(rows_for(holder, program), Ok((_, Retyping::ToType1)))
-                && type1_names::encoding(document, font, program).is_ok();
-            if retyped {
-                out.insert(font);
+            if matches!(rows_for(holder, program), Ok((_, Retyping::ToType1)))
+                && let Ok(encoding) = type1_names::encoding(document, font, program)
+            {
+                out.insert(font, type1_names::AsType1::of(encoding));
             }
         }
     }
     out
+}
+
+/// Puts beside each encoding of `retyped` a map that answers for every code shown the encoding names,
+/// where `maps` holds one for the font that leaves codes out.
+///
+/// Only a map of part 4 does (ISO 19005-4 section 6.2.10.7 states its mapping as a `should`). The map it
+/// takes the place of was written for the font as the source has it, in which nothing named those codes;
+/// the names of the program's charset would, and ISO 32000-2 §9.10.2 has them answer where a map does
+/// not. `survey` is the document's where one was made; one is made here where it was not.
+///
+/// # Errors
+///
+/// A refusal where a font does not load again.
+pub(super) fn beside_the_names(
+    (document, target, counting): (&Document, Target, Counting),
+    retyped: &BTreeMap<ObjectId, type1_names::AsType1>,
+    survey: Option<&Survey>,
+    (maps, as_read): (&mut DerivedMaps, bool),
+) -> Result<(), Because> {
+    if target.part() != Part::Four || !retyped.keys().any(|font| maps.at.contains_key(font)) {
+        return Ok(());
+    }
+    let made;
+    let survey = if let Some(survey) = survey {
+        survey
+    } else {
+        made = Survey::of(document);
+        &made
+    };
+    let shown = ShownByObject::of(survey);
+    for (font, written) in retyped {
+        if !maps.at.contains_key(font) {
+            continue;
+        }
+        let (Object::Dictionary(dict), Some(used)) = (document.get(*font), shown.font(*font))
+        else {
+            continue;
+        };
+        let otherwise = if maps.the_producers.contains(font) {
+            Otherwise::TheProducers { as_read }
+        } else {
+            Otherwise::WhatWasRead
+        };
+        let Some(map) = type1_names::characters(
+            (document, target, counting),
+            &dict,
+            written,
+            used,
+            otherwise,
+        )?
+        else {
+            continue;
+        };
+        maps.said.push(line_of(document, *font, &dict, &map));
+        maps.replaced_by(*font, map.stream, map.lost);
+    }
+    Ok(())
+}
+
+/// The report's line for the map `map`, written beside the encoding of the font `font` as a `Type1` one.
+fn line_of(document: &Document, font: ObjectId, dict: &Dictionary, map: &Beside) -> String {
+    format!(
+        "font object {} {} ({}): a ToUnicode map beside the encoding of the Type1 font written, \
+         whose names are the program's and not the file's word for a character; of the {} codes \
+         shown, {} read as unknown (U+FFFD){} and the others as they do in the source{}",
+        font.number,
+        font.generation,
+        font_name(document, dict, "no BaseFont"),
+        map.shown,
+        map.unknown,
+        map.counted_on_to(),
+        map.unread,
+    )
 }
 
 /// `input` with every finding ISO 19005's TrueType rows made at a font of `retyped` taken out,

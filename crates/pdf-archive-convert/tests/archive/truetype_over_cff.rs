@@ -231,6 +231,21 @@ fn a_map_not_read_whole_costs_no_character_the_encoding_names() {
     }
 }
 
+/// A map with a placeholder is written again at PDF/A-4, and leaves out each code nothing is stated for.
+/// The encoding of the `Type1` font written names those codes `A` and `B`, the program's own names for
+/// their glyphs, and ISO 32000-2 §9.10.2 would read them where the map is silent. So the map says that the
+/// characters are unknown.
+#[test]
+fn the_type1_encoding_names_no_code_a_map_written_again_leaves_out() {
+    let target = Target::Four(Flavour::Plain);
+    let source = a_symbolic_font_mapped("2 beginbfchar\n<32> <0032>\n<42> <0000>\nendbfchar\n");
+    let (report, output) = convert(&source, target, Authorisations::default());
+    let output = written(&report, output);
+    assert_eq!(holds(&output, target).verdict(), Verdict::Conforms);
+    assert_eq!(drawn(&output), drawn(&source));
+    assert_eq!(interpreted(&output).1, "2\u{FFFD}\u{FFFD}");
+}
+
 /// A range that reaches past the last value of its low byte leaves the codes beyond it undefined, and
 /// this reader counts on for them (ISO 32000-2 §9.10.3). The name the `Type1` encoding gives the code
 /// would answer before that count, so the character it read as is lost: a loss that is asked before the

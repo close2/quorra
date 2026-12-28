@@ -2379,6 +2379,14 @@ impl Prepared {
                 |_| Vec::new(),
                 |given| given.unknown.values().cloned().collect(),
             ),
+            beside_a_face: self.substitutes.as_ref().map_or_else(
+                |_| Vec::new(),
+                |faces| faces.unknown.iter().map(|(_, lost)| lost.clone()).collect(),
+            ),
+            beside_type1_names: self.owed.font_files.as_ref().map_or_else(
+                |_| Vec::new(),
+                |refiled| refiled.unknown.values().cloned().collect(),
+            ),
         }
     }
 
@@ -3179,10 +3187,22 @@ impl Prepared {
         let retyped = if wanted(Rewrite::FontProgramRefiled) {
             super::font_files::retyped_to_type1(document, input)
         } else {
-            BTreeSet::new()
+            BTreeMap::new()
         };
+        // The names the retyping writes answer for a code a map written again leaves out, as a
+        // predefined encoding's do.
+        if let Ok(maps) = &mut to_unicode
+            && let Err(why) = super::font_files::beside_the_names(
+                (document, plan.target, plan.counting()),
+                &retyped,
+                survey.as_ref(),
+                (maps, wanted(Rewrite::FontMapsAsRead)),
+            )
+        {
+            to_unicode = Err(why);
+        }
         let (truetype_input, ended_by_retyping) =
-            super::font_files::without_retyped(input, &retyped);
+            super::font_files::without_retyped(input, &retyped.keys().copied().collect());
         let truetype_input = truetype_input.as_ref();
         let truetype_failed: BTreeSet<&'static str> = truetype_input
             .failures()

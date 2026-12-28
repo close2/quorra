@@ -295,13 +295,19 @@ pub(crate) struct UnknownByRow {
     pub(crate) by_their_maps: Vec<UnknownCharacters>,
     /// Those given an encoding ([`super::beside_encoding`]).
     pub(crate) beside_an_encoding: Vec<UnknownCharacters>,
+    /// Those given an embedded face whose glyphs are selected by names this reader chose.
+    pub(crate) beside_a_face: Vec<UnknownCharacters>,
+    /// Those written as `Type1`, whose encoding's names are the program's.
+    pub(crate) beside_type1_names: Vec<UnknownCharacters>,
 }
 
 impl UnknownByRow {
-    /// None of either.
+    /// None of any.
     pub(crate) const NONE: &'static Self = &Self {
         by_their_maps: Vec::new(),
         beside_an_encoding: Vec::new(),
+        beside_a_face: Vec::new(),
+        beside_type1_names: Vec::new(),
     };
 
     /// The fonts the row `site` asks about.
@@ -310,6 +316,10 @@ impl UnknownByRow {
             &self.beside_an_encoding
         } else if UNICODE_REQUIREMENTS.contains(&site) {
             &self.by_their_maps
+        } else if site == crate::fonts::EMBEDDED_PROGRAMS {
+            &self.beside_a_face
+        } else if site == crate::font_files::REQUIREMENT {
+            &self.beside_type1_names
         } else {
             &[]
         }

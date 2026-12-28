@@ -79,7 +79,7 @@ pub(super) fn characters(
     dict: &Dictionary,
     written: &AsType1,
     used: &SelectedFont,
-    as_read: bool,
+    otherwise: Otherwise,
 ) -> Result<Option<Beside>, Because> {
     let mut retyped = dict.clone();
     as_type1(&mut retyped, written.clone());
@@ -89,7 +89,7 @@ pub(super) fn characters(
         dict,
         (&before, &after),
         used,
-        Otherwise::TheProducers { as_read },
+        otherwise,
     ))
 }
 
