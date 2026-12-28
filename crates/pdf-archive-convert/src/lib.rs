@@ -3706,9 +3706,7 @@ fn apply_the_decisions(
     {
         conversion.within_the_limits = limits.said();
         if let Ok(restated) = &prepared.integer_reals {
-            conversion
-                .within_the_limits
-                .extend(restated.counted().said());
+            conversion.within_the_limits.extend(restated.said());
         }
     }
     // ADR 10630: every ink given a second name for its second definition.

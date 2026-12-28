@@ -79,7 +79,6 @@ default = "stop"
 # is written beside it. That is a loss of metadata *as metadata*, which is what this profile
 # permits, and not a loss of the information.
 # ---------------------------------------------------------------------------------------------
-
 [site."metadata/xmp-packets-well-formed"]
 remedy = "preserve"
 original = "page"          # all six targets admit a page; "attach" would be 4f/4e only
@@ -224,7 +223,8 @@ try = ["discard:counted-character"]
 #   `discard:name-renamed`  another spelling at every place the file states the name, in objects and content
 #                           alike, never one another name has; the report and the file's own history hold the
 #                           old name whole, and nothing drawn changes. Who looks for the old name, a program
-#                           for its private key or a press for its ink, does not find it
+#                           for its private key or a press for its ink, does not find it. Past 256 KB of
+#                           old names they stand in a stream of the file that the history names
 #   `discard:name-cut`      the first 127 bytes, the rest kept nowhere
 #   `stop`                  no archive at PDF/A-2; PDF/A-4 states no such length
 # This profile takes the first: the label is metadata, and its old spelling stays in the history.
@@ -247,10 +247,10 @@ try = ["discard:name-renamed"]
 try = ["discard:string-moved"]
 
 # A number past the part's bounds. An integer past 32 bits where a real may stand is written as the real of the
-# same value, and flags as the signed integer of the same bits: neither loses anything. Any other, by what it
-# keeps (doc/adr/10628):
-#   `discard:number-clamped`  the nearest number the part admits, the report naming what each was; one nearer to
-#                             zero than 1.175e-38 becomes 0
+# same value, flags as the signed integer of the same bits, and the key of a number tree as a free number in the
+# tree and in what looks it up: none of the three loses anything. Any other, by what it keeps (doc/adr/10628):
+#   `discard:number-clamped`  the nearest number the part admits; the report and the file's history name what each
+#                             was, in a content stream with its page; one nearer to zero than 1.175e-38 becomes 0
 #   `stop`                    no archive at PDF/A-2; PDF/A-4 states no such bound
 # This profile stops: a value is data, and the nearest one is another.
 
@@ -263,7 +263,8 @@ try = ["discard:name-renamed"]
 # the name (ISO 19005-2 and ISO 19005-4 6.2.4.4). What can be done, by what it keeps (doc/adr/10630):
 #   `discard:ink-renamed`  every definition is kept, each after the first under an ink's name of its own: no mark
 #                          changes colour on a screen or a printer without the ink. A press that has it prints
-#                          the renamed ones in their alternate colours, or on one plate more
+#                          the renamed ones in their alternate colours, or on one plate more; a window
+#                          that simulates the press's plates shows that too
 #   `picture:page`         each page as the window draws it; its text stays as text under the picture
 #   `supply` with `winner` one of the file's own definitions for all: marks painted through the others change
 #                          colour. "first" or "most-used"
@@ -273,4 +274,6 @@ try = ["discard:name-renamed"]
 try = ["discard:ink-renamed"]
 
 # q nested deeper than 28 inside one content stream needs no answer where the deep part stands by itself: it is
-# painted from a form of its own, which draws the same (doc/adr/10629).
+# painted from a form of its own, which draws the same (doc/adr/10629). One that does not stops: half of a marked
+# sequence or a text object, content the structure tree names, a part of a form without resources of its own, a
+# pattern that cannot begin as it did, and what is past 4096 forms in one file, a bound of this program's.

@@ -32,6 +32,27 @@ fn four_hundred_uses_of_two_definitions_ask_at_most_twice_as_many_comparisons() 
 }
 
 #[test]
+fn uses_that_name_the_same_objects_are_compared_once() {
+    // A file of 100 000 arrays over 256 pairs of objects asks the 256 pairs' own question and no other.
+    let uses: Vec<SeparationUse> = (0..100_000_u32)
+        .map(|at| SeparationUse {
+            colourant: b"Spot".to_vec(),
+            alternate: Object::Name(Name::new(&b"DeviceRGB"[..])),
+            transform: Object::Reference(pdf_syntax::ObjectId::new(10 + at % 256, 0)),
+        })
+        .collect();
+    let uses: Vec<&SeparationUse> = uses.iter().collect();
+    let mut asked = 0_usize;
+    let found = definitions(&uses, |left, right| {
+        asked += 1;
+        left.transform == right.transform
+    })
+    .expect("256 definitions are within the bound");
+    assert_eq!(found.len(), 256);
+    assert_eq!(asked, 256 * 255 / 2);
+}
+
+#[test]
 fn more_definitions_than_the_bound_are_not_compared() {
     let uses: Vec<SeparationUse> = (0..=MOST_DEFINITIONS)
         .map(|at| SeparationUse {

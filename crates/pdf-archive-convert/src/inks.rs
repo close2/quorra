@@ -15,6 +15,7 @@ use super::decision::{Because, Loss};
 use super::sites::{SeparationUse, separation_colourant, separation_uses};
 use pdf_syntax::Document;
 use pdf_syntax::object::{Dictionary, Name, Object, Stream};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -25,6 +26,10 @@ pub(super) const ROW: &str = "graphics/separations-of-one-name-agree";
 /// each array is compared with every definition found before it.
 const MOST_DEFINITIONS: usize = 256;
 
+/// The most comparisons of two definitions one file is given. Uses that state the same objects are asked once
+/// ([`Stated`]), so an honest file comes nowhere near it.
+const MOST_COMPARISONS: usize = 1 << 17;
+
 /// How deep a colour space written inside another object is looked for.
 const MOST_DEPTH: usize = 64;
 
@@ -32,8 +37,8 @@ const MOST_DEPTH: usize = 64;
 const LONGEST: usize = super::limits::LONGEST_NAME;
 
 /// Why an ink of too many definitions is left.
-pub(super) const TOO_MANY: &str = "one ink's name is given more than 256 different definitions, which is \
-     more than this converter compares. That is a bound of this program, not a property of the file";
+pub(super) const TOO_MANY: &str = "one ink's name is given more than 256 different definitions, or states \
+     them in more than 131072 places that have to be compared, which is more than this converter compares. That is a bound of this program, not a property of the file";
 
 /// §8.6.6.4's two names whose alternate space and tint transform every processor ignores.
 const SPECIAL: [&[u8]; 2] = [b"All", b"None"];
@@ -54,6 +59,25 @@ struct Definition {
     name: Option<Vec<u8>>,
 }
 
+/// What a use states, written out: two uses that state the same bytes state the same definition, whatever
+/// the objects they name hold.
+type Stated = (Vec<u8>, Vec<u8>);
+
+/// Which of its ink's definitions each use states, by the ink's name.
+type Known = BTreeMap<Vec<u8>, BTreeMap<Stated, Option<usize>>>;
+
+/// [`Stated`] of the alternate space and the tint transform `use_` states; `None` for a value that cannot be
+/// written, which is then compared like any other.
+fn stated(use_: &SeparationUse) -> Option<Stated> {
+    let written = |value| {
+        let mut out = Vec::new();
+        pdf_syntax::write::object(value, &mut out)
+            .ok()
+            .map(|()| out)
+    };
+    Some((written(&use_.alternate)?, written(&use_.transform)?))
+}
+
 /// Every ink the file defines in more ways than one.
 #[derive(Debug, Default)]
 pub(super) struct Inks {
@@ -61,6 +85,9 @@ pub(super) struct Inks {
     several: BTreeMap<Vec<u8>, Vec<Definition>>,
     /// Whether the plan accepts [`Loss::InkRenamed`] at the row.
     accepted: bool,
+    /// Which of its ink's definitions each use met so far states, so that an array written is not compared
+    /// again.
+    known: RefCell<Known>,
 }
 
 /// The uses of each ink, by its name.
@@ -73,22 +100,43 @@ pub(super) fn by_ink(uses: &[SeparationUse]) -> BTreeMap<&[u8], Vec<&SeparationU
 }
 
 /// The different definitions `uses` state, each with how many state it, in the order they are met;
-/// `None` past [`MOST_DEFINITIONS`].
+/// `None` past [`MOST_DEFINITIONS`] and past [`MOST_COMPARISONS`].
 ///
-/// One pass, comparing each use with one use of every definition already met, so `n` uses of `k`
-/// definitions ask at most `n` times `k` comparisons.
+/// One pass, comparing each use that states something new with one use of every definition already met.
 pub(super) fn definitions<'a>(
     uses: &[&'a SeparationUse],
     mut same: impl FnMut(&SeparationUse, &SeparationUse) -> bool,
 ) -> Option<Vec<(&'a SeparationUse, usize)>> {
     let mut out: Vec<(&SeparationUse, usize)> = Vec::new();
+    let mut known: BTreeMap<Stated, usize> = BTreeMap::new();
+    let mut asked = 0_usize;
     for use_ in uses {
-        if let Some((_, count)) = out.iter_mut().find(|(held, _)| same(held, use_)) {
+        let states = stated(use_);
+        let mut at = states
+            .as_ref()
+            .and_then(|states| known.get(states).copied());
+        if at.is_none() {
+            for (place, (held, _)) in out.iter().enumerate() {
+                asked = asked.saturating_add(1);
+                if asked > MOST_COMPARISONS {
+                    return None;
+                }
+                if same(held, use_) {
+                    at = Some(place);
+                    break;
+                }
+            }
+        }
+        let place = at.unwrap_or(out.len());
+        if let Some((_, count)) = out.get_mut(place) {
             *count = count.saturating_add(1);
         } else if out.len() < MOST_DEFINITIONS {
             out.push((use_, 1));
         } else {
             return None;
+        }
+        if let Some(states) = states {
+            known.insert(states, place);
         }
     }
     Some(out)
@@ -137,6 +185,7 @@ impl Inks {
         Ok(Self {
             several,
             accepted: plan.authorised_at(ROW).grants(Loss::InkRenamed),
+            known: RefCell::default(),
         })
     }
 
@@ -209,15 +258,26 @@ impl Inks {
     ) -> Option<(&[Definition], &Definition)> {
         let colourant = separation_colourant(document, items)?;
         let held = self.several.get(&colourant)?;
-        let stated = SeparationUse {
+        let use_ = SeparationUse {
             colourant,
             alternate: items.get(2)?.clone(),
             transform: items.get(3)?.clone(),
         };
-        let definition = held
-            .iter()
-            .find(|definition| same_definition(document, &definition.first, &stated))?;
-        Some((held, definition))
+        let among = || {
+            held.iter()
+                .position(|definition| same_definition(document, &definition.first, &use_))
+        };
+        let at = match stated(&use_) {
+            Some(states) => *self
+                .known
+                .borrow_mut()
+                .entry(use_.colourant.clone())
+                .or_default()
+                .entry(states)
+                .or_insert_with(among),
+            None => among(),
+        };
+        Some((held, held.get(at?)?))
     }
 
     /// The names a §8.6.6.5 `Colorants` dictionary's inks are given, by the names it states.

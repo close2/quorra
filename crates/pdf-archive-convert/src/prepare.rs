@@ -3356,7 +3356,14 @@ impl Prepared {
                         .iter()
                         .any(|row| *row != super::limits::BOUND_NAMES && failed.contains(row))
             })
-            .and_then(super::limits::Limits::history);
+            .and_then(|limits| {
+                limits.history(
+                    integer_reals
+                        .as_ref()
+                        .ok()
+                        .and_then(super::integer_reals::Restated::clamped_said),
+                )
+            });
         let inks_history = inks.as_ref().ok().and_then(super::inks::Inks::history);
         let now = xmp::instant(plan.clock.now());
         let metadata = the_packet(

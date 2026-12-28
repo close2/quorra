@@ -779,7 +779,7 @@ All ten are stated at ISO 19005-2 6.1.13. What each adds beyond the shared answe
   `CMap` without the ranges past the bound, where no page shows a code of them, is **not built**
   (ADR 10631).
 - `implementation-limits/graphics-state-nesting` — the part past the bound painted from form XObjects,
-  losing nothing, under every profile (built, ADR 10629). Where that part does not stand by itself, under `at-least-a-scan` at 2b the page is photographed (A1176, ADR 3996).
+  losing nothing, under every profile, a pattern in it placed and begun as the page had it (built, ADR 10629). Where that part does not stand by itself, under `at-least-a-scan` at 2b the page is photographed (A1176, ADR 3996).
 - `implementation-limits/values-written-in-content-streams` — an integer where a real may stand is
   written as the real of its value, losing nothing (ADR 3533); a long shown string is written as several,
   losing nothing, a name follows its new spelling and a number is the nearest one (ADR 10628); what is left, under `at-least-a-scan` at 2b its page is photographed (A1176, ADR 7293).

@@ -14765,11 +14765,18 @@ fn the_first_definition_wins_where_the_configuration_says_so_and_the_report_name
     let plan = plan_from(&a_separation_configuration("first"), target);
     let (report, output) = convert_with_plan(&a_colourant_defined_twice(1), &plan);
     let decided = decision(&report, "graphics/separations-of-one-name-agree");
-    let Decision::Configured { kind, rewrite, .. } = decided else {
+    let Decision::Configured {
+        kind,
+        rewrite,
+        warns,
+    } = decided
+    else {
         panic!("the operator's configuration answered it: {decided:?}");
     };
     assert_eq!(kind, pdf_archive_convert::RemedyKind::Supply);
     assert_eq!(rewrite, Rewrite::SeparationAgreed);
+    // §8.6.6.4 paints the marks of the other definition in this one's colour, and that is said.
+    assert!(warns.contains("changes colour on a screen"), "{warns}");
 
     let output = output.expect("the document converts");
     let held = holds(&output, target);

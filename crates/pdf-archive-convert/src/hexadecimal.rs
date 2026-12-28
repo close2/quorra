@@ -179,6 +179,61 @@ pub(super) fn streams(
     out
 }
 
+/// The content streams of the icons a push-button's `/MK` holds (Table 192's `/I`, `/RI` and `/IX`) and of the
+/// forms they paint, under the resources each states: content no page shows and the survey does not open, which
+/// all the same names what its resources name.
+pub(super) fn icons(document: &Document, pages: &Pages<'_>) -> Vec<(ObjectId, Dictionary)> {
+    let mut waiting: Vec<ObjectId> = Vec::new();
+    for page in pages.every().into_iter().flatten() {
+        let annotations = document.get_key(&page.dict, "Annots");
+        for annotation in annotations.as_array().into_iter().flatten() {
+            let annotation = document.resolve(annotation);
+            let Some(annotation) = annotation.as_dict() else {
+                continue;
+            };
+            let characteristics = document.get_key(annotation, "MK");
+            if let Some(characteristics) = characteristics.as_dict() {
+                waiting.extend(
+                    ["I", "RI", "IX"]
+                        .into_iter()
+                        .filter_map(|key| characteristics.get(key).and_then(Object::as_reference)),
+                );
+            }
+        }
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    while let Some(id) = waiting.pop() {
+        if !seen.insert(id) {
+            continue;
+        }
+        let object = document.get(id);
+        if let Object::Reference(next) = object {
+            waiting.push(next);
+            continue;
+        }
+        let Some(stream) = object.as_stream() else {
+            continue;
+        };
+        let form = document.get_key(&stream.dict, "Subtype");
+        if form.as_name().is_none_or(|kind| kind.as_bytes() != b"Form") {
+            continue;
+        }
+        let resources = document.get_key(&stream.dict, "Resources");
+        let resources = resources.as_dict().cloned().unwrap_or_default();
+        let painted = document.get_key(&resources, "XObject");
+        waiting.extend(
+            painted
+                .as_dict()
+                .into_iter()
+                .flat_map(Dictionary::iter)
+                .filter_map(|(_, value)| value.as_reference()),
+        );
+        out.push((id, resources));
+    }
+    out
+}
+
 /// The streams a photograph of each page of `photographed` takes off the page: those that are
 /// some page's `/Contents`, are named so by photographed pages only, and are nothing a page left
 /// opens as a resource; and those the survey opened as a resource of photographed pages only

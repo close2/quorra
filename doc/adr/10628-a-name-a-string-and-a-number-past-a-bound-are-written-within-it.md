@@ -20,8 +20,9 @@ example of a refusal that should not be was the name of more than 127 bytes.
 | stop | the archive |
 
 A name does one thing: it is the same as itself and different from the others (§7.3.5 compares bytes). So one map serves the whole file,
-objects and content streams and default appearances. It gives each old name one new one, and no new name is one the file has or
-one given before. A name that is no UTF-8 is written as the UTF-8 of its bytes read as Latin-1, which keeps every byte legible. A name that
+objects, content streams (the icons of a button's `/MK` too) and default appearances. It gives each old name one new one, and no new name is one the file has or
+one given before. Where the old names come to more than 256 KB they stand in a stream the catalog names, `/XXRenamed`, one to a line, and the
+history names that stream: a packet of metadata has to end somewhere, and the names do not have to be lost for it. A name that is no UTF-8 is written as the UTF-8 of its bytes read as Latin-1, which keeps every byte legible. A name that
 selects a glyph of an embedded program is not touched: the program holds the other side of it, and the document is refused in those words.
 
 ## A string past 32 767 bytes
@@ -41,12 +42,16 @@ A signature's value is not cut: a signature of other bytes is none.
 | mitigation | what is lost |
 |---|---|
 | an integer as the real of its value, where a real may stand | nothing |
+| a number tree's key as a free number, in the tree and in the `/StructParents` that looks it up | nothing |
 | flags as the integer of the same 32 bits | nothing |
 | the nearest number the part admits (`number-clamped`) | the value. The report names it |
 | the page as a picture | the page's content |
 | stop | the archive |
 
-Which entry takes a real, an integer or flags is asked of the standard's own tables (`pdf-spec`); an entry no table knows takes a real.
+Which entry takes a real, an integer or flags is asked of the standard's own tables (`pdf-spec`); an entry no table knows takes a real. A
+number that is an object of its own is asked at the entries that name it, and one named where an integer is expected is an integer. A number
+tree's keys and a structure element's `/K` take no real: §7.9.7 has "its keys shall be integers". The free numbers are the highest the part
+admits, given in the keys' own order, so the tree stays sorted.
 
 ## What each profile takes
 
@@ -61,7 +66,8 @@ Which entry takes a real, an integer or flags is asked of the standard's own tab
 built and a configuration can ask for them. A changed number is a changed fact, so the profiles that promise to keep data do not take it. The
 three that promise what the window shows do: the number they write is the one the window drew with, or one no window can tell from it.
 
-Each change is in `xmpMM:History`. A packet that cannot take the entry refuses the change.
+Each change is in `xmpMM:History`, a number of a content stream with the stream, the page and what it was, up to a number of them that the
+entry says. A packet that cannot take the entry refuses the change.
 
 ## Consequences
 

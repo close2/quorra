@@ -108,6 +108,9 @@ pub(super) struct Restated {
     pub(super) at: BTreeMap<ObjectId, Object>,
     /// How many values of each kind were written, over every stream of `at`.
     counted: Counted,
+    /// The numbers written as the nearest one, each with the stream it stands in, as far as
+    /// [`super::limits::MOST_NAMED`].
+    clamped: Vec<String>,
     /// The pages whose content this answers — one of their streams is in `at`, or a photograph
     /// took their content off — and whose own dictionary states no value the reader could have
     /// lexed from an integer too wide for 64 bits.
@@ -123,6 +126,29 @@ impl Restated {
     /// How many values of each kind were written, over every stream.
     pub(super) const fn counted(&self) -> Counted {
         self.counted
+    }
+
+    /// What was written in content streams past the periods, for the report.
+    pub(super) fn said(&self) -> Vec<String> {
+        let mut out = self.counted.said();
+        out.extend(self.clamped_said());
+        out
+    }
+
+    /// The numbers written as the nearest one the part admits, what each was and where, for the report and the
+    /// file's history: a number of a page changed is said in the file itself.
+    pub(super) fn clamped_said(&self) -> Option<String> {
+        let count = self.counted.clamped;
+        (count > 0).then(|| {
+            let more = match count.saturating_sub(self.clamped.len()) {
+                0 => String::new(),
+                more => format!("; and {more} more"),
+            };
+            format!(
+                "{count} numbers of content streams written as the nearest one this part admits: {}{more}",
+                self.clamped.join("; ")
+            )
+        })
     }
 
     /// Whether the photographs answer the row alone: every stream stating a value past a bound
@@ -175,16 +201,12 @@ impl Counted {
         self.names > 0 || self.clamped > 0 || self.strings > 0
     }
 
-    /// What was written in content streams past the periods, for the report.
-    pub(super) fn said(self) -> Vec<String> {
+    /// The names and the strings written in content streams, for the report.
+    fn said(self) -> Vec<String> {
         [
             (
                 self.names,
                 "names written with that spelling in content streams",
-            ),
-            (
-                self.clamped,
-                "numbers of content streams written as the nearest one this part admits",
             ),
             (
                 self.strings,
@@ -215,6 +237,8 @@ struct Answers {
     edits: Vec<Edit>,
     /// What they are.
     counted: Counted,
+    /// The first numbers written as the nearest one, each with what it was.
+    clamped: Vec<String>,
 }
 
 /// What one stream's walk found.
@@ -275,6 +299,25 @@ pub(super) fn walk(
             }
         }
     }
+    // An icon follows the names of its resources, and a value past a bound in one that no page shows was never
+    // the row's to refuse.
+    if let Some(limits) = limits.filter(|limits| limits.renames()) {
+        for (id, resources) in hexadecimal::icons(document, &pages) {
+            let object = edits.stream(document, id);
+            let data = object
+                .as_stream()
+                .and_then(|stream| document.decoded_stream_data(stream));
+            if let Some(data) = data
+                && !out.answered.contains_key(&id)
+                && !out.unanswered.contains(&id)
+                && let Found::Answered(answers) =
+                    values_past_a_bound(document, &data, &resources, false, Some(limits))
+                && !answers.edits.is_empty()
+            {
+                out.answered.insert(id, answers);
+            }
+        }
+    }
     Ok(out)
 }
 
@@ -317,6 +360,7 @@ impl Walked {
             .chain(self.answered.keys())
             .any(|id| taken_off.contains(id));
         let mut out = Restated::default();
+        let mut clamped: Vec<(ObjectId, Vec<String>)> = Vec::new();
         for (id, answers) in self.answered {
             if taken_off.contains(&id) {
                 continue;
@@ -334,12 +378,24 @@ impl Walked {
             let replacement = hexadecimal::repaired(stream, &written)
                 .ok_or(Because::NotBuiltYet(STREAM_WILL_NOT_RE_ENCODE))?;
             out.counted = out.counted.and(answers.counted);
+            if !answers.clamped.is_empty() {
+                clamped.push((id, answers.clamped));
+            }
             out.at.insert(id, replacement);
         }
         if self.row_failed && out.at.is_empty() && !answered_by_photographs {
             return Err(refused);
         }
-        for page in Pages::new(document).every().into_iter().flatten() {
+        let mut on_page: BTreeMap<ObjectId, usize> = BTreeMap::new();
+        for (index, page) in Pages::new(document).every().into_iter().enumerate() {
+            let Some(page) = page else {
+                continue;
+            };
+            if !clamped.is_empty() {
+                for stream in hexadecimal::contents_of(document, &page.dict) {
+                    on_page.entry(stream).or_insert(index.saturating_add(1));
+                }
+            }
             let Some(id) = page.id else {
                 continue;
             };
@@ -356,6 +412,21 @@ impl Walked {
                 out.pages.insert(id);
             }
         }
+        out.clamped = clamped
+            .into_iter()
+            .flat_map(|(id, numbers)| {
+                let place = on_page
+                    .get(&id)
+                    .map_or_else(String::new, |page| format!(" of page {page}"));
+                numbers.into_iter().map(move |number| {
+                    format!(
+                        "{number}, in the content stream {} {} R{place}",
+                        id.number, id.generation
+                    )
+                })
+            })
+            .take(super::limits::MOST_NAMED)
+            .collect();
         Ok(out)
     }
 }
@@ -548,6 +619,13 @@ impl Reading<'_> {
         let mut with = pdf_syntax::write::real_number(nearest).ok()?.into_bytes();
         if nearest != 0.0 && !with.contains(&b'.') {
             with.push(b'.');
+        }
+        if self.answers.clamped.len() < super::limits::MOST_NAMED {
+            self.answers.clamped.push(format!(
+                "{} is {}",
+                super::limits::spelled(&Object::Real(value)),
+                super::limits::spelled(&Object::Real(nearest))
+            ));
         }
         self.write(
             start,

@@ -1221,7 +1221,7 @@ impl Loss {
                  apart: the second has a name of its own, and both keep the alternate colour space and the \
                  tint transform a screen draws them with. No mark changes on a screen or on a printer without \
                  that ink. A press that has the ink prints the renamed one in its alternate colours or on a \
-                 plate of its own. The report names each ink and the name it was given. The other answer is \
+                 plate of its own, and a viewer asked to simulate a press shows the two as two plates. The report names each ink and the name it was given. The other answer is \
                  one definition for all, which repaints the marks of the others: supply, with winner = \
                  \"first\" or \"most-used\""
             }

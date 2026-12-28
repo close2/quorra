@@ -724,7 +724,8 @@ try = ["append-statement", "discard"]
 # the name (ISO 19005-2 and ISO 19005-4 6.2.4.4). What can be done, by what it keeps (doc/adr/10630):
 #   `discard:ink-renamed`  every definition is kept, each after the first under an ink's name of its own: no mark
 #                          changes colour on a screen or a printer without the ink. A press that has it prints
-#                          the renamed ones in their alternate colours, or on one plate more
+#                          the renamed ones in their alternate colours, or on one plate more; a window
+#                          that simulates the press's plates shows that too
 #   `picture:page`         each page as the window draws it; its text stays as text under the picture
 #   `supply` with `winner` one of the file's own definitions for all: marks painted through the others change
 #                          colour. "first" or "most-used"
@@ -828,7 +829,8 @@ try = ["picture:page"]
 #   `discard:name-renamed`  another spelling at every place the file states the name, in objects and content
 #                           alike, never one another name has; the report and the file's own history hold the
 #                           old name whole, and nothing drawn changes. Who looks for the old name, a program
-#                           for its private key or a press for its ink, does not find it
+#                           for its private key or a press for its ink, does not find it. Past 256 KB of
+#                           old names they stand in a stream of the file that the history names
 #   `discard:name-cut`      the first 127 bytes, the rest kept nowhere
 #   `picture:page`          the page as its picture, where the name stands in one page's content only
 #   `stop`                  no archive at PDF/A-2; PDF/A-4 states no such length
@@ -852,10 +854,10 @@ try = ["append-statement", "picture:page"]
 try = ["append-statement", "picture:page"]
 
 # A number past the part's bounds. An integer past 32 bits where a real may stand is written as the real of the
-# same value, and flags as the signed integer of the same bits: neither loses anything. Any other, by what it
-# keeps (doc/adr/10628):
-#   `discard:number-clamped`  the nearest number the part admits, the report naming what each was; one nearer to
-#                             zero than 1.175e-38 becomes 0
+# same value, flags as the signed integer of the same bits, and the key of a number tree as a free number in the
+# tree and in what looks it up: none of the three loses anything. Any other, by what it keeps (doc/adr/10628):
+#   `discard:number-clamped`  the nearest number the part admits; the report and the file's history name what each
+#                             was, in a content stream with its page; one nearer to zero than 1.175e-38 becomes 0
 #   `stop`                    no archive at PDF/A-2; PDF/A-4 states no such bound
 # This profile takes the first and states it on the appended page; the picture is for what cannot be written.
 [site."implementation-limits/integer-values"]

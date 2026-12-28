@@ -10,7 +10,7 @@ colour space through its own, so the two show two colours, and choosing one repa
 
 | mitigation | what is lost |
 |---|---|
-| each definition after the first under an ink's name of its own (`ink-renamed`) | on a screen, or a printer without the ink, nothing. A press that has the ink prints the renamed one in its alternate colours or on a plate more |
+| each definition after the first under an ink's name of its own (`ink-renamed`) | on a screen, or a printer without the ink, nothing. A press that has the ink prints the renamed one in its alternate colours or on a plate more, and a window that simulates the press's plates shows the same |
 | one of the definitions for all (`supply`, `winner = "first"` or `"most-used"`) | the colour of every mark painted through the others |
 | the page as a picture | the page's content |
 | stop | the archive |
@@ -24,8 +24,9 @@ colour space through its own, so the two show two colours, and choosing one repa
 3. `All` and `None` have no second name and need none: §8.6.6.4 has every processor ignore the alternate space and the tint transform of
    both, so their definitions are made one and nothing is lost, under every profile.
 4. A `DeviceN` space without an entry for an ink defined twice is given the first definition, the one that keeps the name. It was refused.
-5. The definitions are compared once: each use against one use of each definition before it, at most 256 of them. Four hundred uses of two
-   definitions asked some 160 000 comparisons and ask at most 800 now, and as many again to write them. Past 256 the refusal says that the bound is this
+5. The definitions are compared once: each use against one use of each definition before it, at most 256 of them. What was compared is
+   remembered by the pair of objects, so uses that name the same objects ask nothing again, and one file asks at most 131 072 comparisons. Four hundred uses of two
+   definitions asked some 160 000 comparisons and ask at most 800 now, and as many again to write them. Past either the refusal says that the bound is this
    program's.
 
 ## Consequences

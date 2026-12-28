@@ -358,11 +358,8 @@ fn a_number_keeps_its_value_where_a_form_of_it_is_admitted() {
     }
 
     let source = Conforming {
-        page: format!(
-            "/Mine 0.{}1 /Other 9{} /StructParents 2147483648",
-            "0".repeat(40),
-            "0".repeat(39)
-        ),
+        page: format!("/Mine 0.{}1 /Other 9{}", "0".repeat(40), "0".repeat(39)),
+        catalog: "/ViewerPreferences << /NumCopies 2147483648 >>".to_owned(),
         ..Conforming::part_two()
     }
     .build();
@@ -390,9 +387,8 @@ fn a_number_keeps_its_value_where_a_form_of_it_is_admitted() {
             Some(3.403e38),
             "{profile}"
         );
-        assert_eq!(
-            page.get("StructParents"),
-            Some(&Object::Integer(2_147_483_647)),
+        assert!(
+            String::from_utf8_lossy(&output).contains("/NumCopies 2147483647"),
             "{profile}"
         );
         assert!(
@@ -421,6 +417,11 @@ fn a_content_streams_number_is_the_nearest_and_the_page_is_no_picture() {
             b"q 0 w 0 0 m 100 100 l S Q",
             "{profile}"
         );
+        // The file says of itself which number of its page was changed, and what it was.
+        for said in [packet(&output), conversion(&report).render()] {
+            assert!(said.contains("1e-41 is 0, in the content stream"), "{said}");
+            assert!(said.contains("of page 1"), "{said}");
+        }
         assert!(conversion(&report).photographed.is_empty(), "{profile}");
         assert!(conversion(&report).losses().contains(Loss::NumberClamped));
     }
@@ -431,6 +432,15 @@ fn a_content_streams_number_is_the_nearest_and_the_page_is_no_picture() {
 /// Sixty squares, each a level deeper than the one before and every one under its own matrix, after `before`
 /// and with `inside` at the deepest.
 fn nested(before: &str, inside: &str) -> Vec<u8> {
+    Conforming {
+        contents: Some((String::new(), nested_content(before, inside).into_bytes())),
+        ..Conforming::part_two()
+    }
+    .build()
+}
+
+/// The content of [`nested`].
+fn nested_content(before: &str, inside: &str) -> String {
     let mut content = before.to_owned();
     for level in 0..60 {
         let _ = writeln!(content, "q 1 0 0 1 2 2 cm 0.{level:02} g 0 0 20 20 re f");
@@ -439,11 +449,7 @@ fn nested(before: &str, inside: &str) -> Vec<u8> {
     for _ in 0..60 {
         content.push_str("Q 5 0 3 3 re f\n");
     }
-    Conforming {
-        contents: Some((String::new(), content.into_bytes())),
-        ..Conforming::part_two()
-    }
-    .build()
+    content
 }
 
 /// The deep part is painted from forms, one inside the other where one is not enough, and every profile
@@ -519,4 +525,329 @@ fn a_character_identifier_past_the_bound_goes_with_the_font_drawn_again() {
         decision(&report, IDENTIFIERS),
         Decision::Refused(_)
     ));
+}
+
+/// A pattern selected in the part that is moved stays where the page put it and begins as it began there: ISO
+/// 32000-2 §8.7.2 places it in the space of the stream it is used in, §8.7.3.1 begins a tiling's cell in that
+/// stream's first state, and every level here moves the one and sets the other.
+#[test]
+fn a_pattern_in_a_deep_part_is_placed_and_begun_as_the_page_has_it() {
+    let cell = "3 0 m 3 10 l S 6 0 4 4 re f";
+    let tiling = format!(
+        "<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources << >> \
+         /Length {} >>\nstream\n{cell}\nendstream",
+        cell.len()
+    );
+    let axial = "<< /PatternType 2 /Shading << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 200 0] \
+                 /Function << /FunctionType 2 /Domain [0 1] /C0 [1 0 0] /C1 [0 0 1] /N 1 >> \
+                 /Extend [true true] >> >>";
+    for (which, before, pattern) in [
+        ("an axial shading", "", axial.to_owned()),
+        ("a tiling", "", tiling.clone()),
+        (
+            "a tiling under a wide line and a state",
+            "4 w /Wide gs\n",
+            tiling,
+        ),
+    ] {
+        let source = Conforming {
+            resources: "/Pattern << /P0 6 0 R >> /ExtGState << /Wide << /SA true /LJ 1 >> >>"
+                .to_owned(),
+            objects: vec![pattern],
+            contents: Some((
+                String::new(),
+                nested_content(before, "/Pattern cs /P0 scn 0 0 60 60 re f\n").into_bytes(),
+            )),
+            ..Conforming::part_two()
+        }
+        .build();
+        for profile in ["refuse-any-loss", "as-shown"] {
+            let (report, output) = converted(&source, profile, B);
+            assert!(
+                conversion(&report).photographed.is_empty(),
+                "{which} {profile}"
+            );
+            // The place is a product of matrices taken back by its inverse, so a colour between two of
+            // eight bits can round to the other.
+            let (before, after) = (drawn(&source), drawn(&output));
+            let most = before
+                .data
+                .iter()
+                .zip(&after.data)
+                .map(|(one, other)| one.abs_diff(*other))
+                .max();
+            assert!(most <= Some(1), "{which}, {profile}: {most:?}");
+        }
+    }
+}
+
+/// A part whose tiling would begin in a state nothing here sets back is left where it is.
+#[test]
+fn a_deep_part_whose_pattern_cannot_begin_as_it_did_is_left() {
+    let source = Conforming {
+        resources: "/Pattern << /P0 6 0 R >> /ExtGState << /Other << /SM 0.5 >> >>".to_owned(),
+        objects: vec![
+            "<< /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10 /Resources \
+             << >> /Length 12 >>\nstream\n0 0 5 5 re f\nendstream"
+                .to_owned(),
+        ],
+        contents: Some((
+            String::new(),
+            nested_content("/Other gs\n", "/Pattern cs /P0 scn 0 0 60 60 re f\n").into_bytes(),
+        )),
+        ..Conforming::part_two()
+    }
+    .build();
+    let (_, output) = convert_with_plan(&source, &shipped("as-shown", B));
+    assert!(output.is_none());
+    let (report, _) = converted(&source, "at-least-a-scan", B);
+    assert_eq!(conversion(&report).photographed.len(), 1);
+}
+
+/// §7.8.2 has a page read its content streams as one, so a page in two streams is brought within the bound
+/// like a page in one, and two pages reading the same streams are too.
+#[test]
+fn a_page_in_several_streams_is_brought_within_the_bound() {
+    let content = nested_content("", "");
+    let (first, second) =
+        content.split_at(content.find("q 1 0 0 1 2 2 cm 0.40").expect("level 40"));
+    let stream = |data: &str| format!("<< /Length {} >>\nstream\n{data}\nendstream", data.len());
+    let source = Conforming {
+        objects: vec![stream(first), stream(second)],
+        ..Conforming::part_two()
+    }
+    .build();
+    let one = open(&source);
+    let pages = pdf_model::Pages::new(&one);
+    let id = pages
+        .get(0)
+        .and_then(|page| page.id)
+        .expect("a page of its own");
+    let mut in_two = page(&one);
+    in_two.insert(
+        pdf_syntax::object::Name::new(&b"Contents"[..]),
+        Object::Array(
+            [6, 7]
+                .map(|number| Object::Reference(ObjectId::new(number, 0)))
+                .to_vec()
+                .into(),
+        ),
+    );
+    let changed = std::collections::BTreeMap::from([(id, Object::Dictionary(in_two))]);
+    let source = pdf_syntax::write::incremental_update(&one, &changed).expect("it is written");
+    for profile in ["refuse-any-loss", "as-shown"] {
+        let (report, output) = converted(&source, profile, B);
+        assert_eq!(drawn(&source), drawn(&output), "{profile}");
+        assert!(conversion(&report).photographed.is_empty(), "{profile}");
+    }
+}
+
+/// The forms share one dictionary of resources, so what a page names is written once and not once a form.
+#[test]
+fn many_deep_parts_do_not_repeat_what_the_page_names() {
+    let mut states = String::new();
+    for at in 0..2_000 {
+        let _ = write!(states, "/State{at} << /ca 0.5 /CA 0.5 >> ");
+    }
+    let content = format!(
+        "{}{}{}",
+        "q ".repeat(28),
+        "q 0.5 g 0 0 9 9 re f Q ".repeat(200),
+        "Q ".repeat(28)
+    );
+    let source = Conforming {
+        resources: format!("/ExtGState << {states} >>"),
+        contents: Some((String::new(), content.into_bytes())),
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, output) = converted(&source, "refuse-any-loss", B);
+    assert!(conversion(&report).render().contains("200 form XObject(s)"));
+    assert_eq!(drawn(&source), drawn(&output));
+    assert!(
+        output.len() < 2 * source.len(),
+        "{} of {}",
+        output.len(),
+        source.len()
+    );
+}
+
+/// §7.9.7's keys are integers and are only looked up, so a page's key and its tree's are given the same free
+/// number, and flags held as an object of their own are flags still.
+#[test]
+fn a_number_tree_key_past_the_bound_is_still_found() {
+    let source = Conforming {
+        page: "/StructParents 5000000000".to_owned(),
+        catalog: "/MarkInfo << /Marked true >> /StructTreeRoot 6 0 R".to_owned(),
+        objects: vec![
+            "<< /Type /StructTreeRoot /K 7 0 R /ParentTree << /Nums [3 [7 0 R] 5000000000 [7 0 R]] >> \
+             /ParentTreeNextKey 5000000001 >>"
+                .to_owned(),
+            "<< /Type /StructElem /S /P /P 6 0 R >>".to_owned(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    for profile in ["refuse-any-loss", "as-shown"] {
+        let (report, output) = converted(&source, profile, B);
+        assert_eq!(
+            decision(&report, INTEGERS),
+            Decision::Mechanical(Rewrite::WithinTheLimits),
+            "{profile}"
+        );
+        let held = open(&output);
+        let key = page(&held)
+            .get("StructParents")
+            .and_then(Object::as_integer);
+        assert_eq!(
+            key,
+            Some(2_147_483_646),
+            "{profile}: free, and below the next key"
+        );
+        let root = held.get_key(&held.catalog().expect("a catalog"), "StructTreeRoot");
+        let root = root.as_dict().expect("the tree");
+        assert_eq!(
+            held.get_key(root, "ParentTreeNextKey"),
+            Object::Integer(2_147_483_647)
+        );
+        let tree = held.get_key(root, "ParentTree");
+        let keys = held.get_key(tree.as_dict().expect("the parent tree"), "Nums");
+        let keys = keys.as_array().expect("keys and values");
+        assert_eq!((keys[0].as_integer(), keys[2].as_integer()), (Some(3), key));
+    }
+
+    let source = Conforming {
+        page: "/Annots [6 0 R]".to_owned(),
+        objects: vec![
+            "<< /Type /Annot /Subtype /Link /F 7 0 R /Rect [0 0 10 10] >>".to_owned(),
+            "4294967300".to_owned(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    let (_, output) = converted(&source, "refuse-any-loss", B);
+    let held = open(&output);
+    let annotations = held.get_key(&page(&held), "Annots");
+    let link = held.resolve(&annotations.as_array().expect("annotations")[0]);
+    assert_eq!(
+        held.get_key(link.as_dict().expect("a link"), "F"),
+        Object::Integer(4)
+    );
+}
+
+/// More old names than a metadata packet should hold stand in a stream of the file, and the history says where.
+#[test]
+fn the_old_spelling_of_very_many_names_stands_in_the_file() {
+    let name = |at: usize| format!("{}{at:04}", "N".repeat(124));
+    let mut entries = String::new();
+    for at in 0..2_100 {
+        let _ = write!(entries, "/{} << /Type /OCG /Name (a) >> ", name(at));
+    }
+    let source = Conforming {
+        page: format!("/PieceInfo << /Mine << /LastModified (D:20200101000000Z) /Private << {entries} >> >> >>"),
+        ..Conforming::part_two()
+    }
+    .build();
+    let (report, output) = converted(&source, "as-shown", B);
+    assert!(conversion(&report).losses().contains(Loss::NameRenamed));
+    assert!(packet(&output).contains("/XXRenamed"));
+    let held = open(&output);
+    let listed = held.get_key(&held.catalog().expect("a catalog"), "XXRenamed");
+    let listed = held
+        .decoded_stream_data(listed.as_stream().expect("the list"))
+        .expect("it decodes");
+    let listed = String::from_utf8_lossy(&listed).into_owned();
+    for at in [0, 1_000, 2_099] {
+        assert!(listed.contains(&name(at)), "{at}");
+    }
+}
+
+/// A button's icon paints what its resources name although no page shows it, and a field's default appearance
+/// held as an object of its own names a font of `/DR`: both follow a name written anew.
+#[test]
+fn an_icon_and_an_appearance_of_its_own_follow_the_names() {
+    let long = "N".repeat(130);
+    let icon = format!("/{long} Do");
+    let source = Conforming {
+        page: "/Annots [6 0 R]".to_owned(),
+        catalog: format!(
+            "/AcroForm << /Fields [6 0 R] /DR << /Font << /{long} 10 0 R >> >> /DA 9 0 R >>"
+        ),
+        objects: vec![
+            "<< /Type /Annot /Subtype /Widget /FT /Btn /Ff 65536 /T (a) /F 4 /Rect [0 0 10 10] /MK << /I 7 0 R \
+             >> /AP << /N 8 0 R >> >>"
+                .to_owned(),
+            format!(
+                "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /XObject << /{long} 8 0 R >> >> \
+                 /Length {} >>\nstream\n{icon}\nendstream",
+                icon.len()
+            ),
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << >> /Length 0 >>\nstream\n\nendstream"
+                .to_owned(),
+            format!("(/{long} 12 Tf)"),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+        ],
+        ..Conforming::part_two()
+    }
+    .build();
+    let (_, output) = converted(&source, "as-shown", B);
+    let held = open(&output);
+    let annotations = held.get_key(&page(&held), "Annots");
+    let button = held.resolve(&annotations.as_array().expect("annotations")[0]);
+    let look = held.get_key(button.as_dict().expect("a button"), "MK");
+    let icon = held.get_key(look.as_dict().expect("its look"), "I");
+    let icon = icon.as_stream().expect("the icon");
+    let content = held.decoded_stream_data(icon).expect("it decodes");
+    let content = String::from_utf8_lossy(&content).into_owned();
+    let resources = held.get_key(&icon.dict, "Resources");
+    let named = keys(&held, resources.as_dict().expect("resources"), "XObject");
+    let named = String::from_utf8(named[0].clone()).expect("ASCII");
+    assert!(named.len() <= 127);
+    assert_eq!(content.trim(), format!("/{named} Do"));
+
+    let form = held.get_key(&held.catalog().expect("a catalog"), "AcroForm");
+    let form = form.as_dict().expect("a form");
+    let resources = held.get_key(form, "DR");
+    let fonts = keys(&held, resources.as_dict().expect("resources"), "Font");
+    let appearance = held.get_key(form, "DA");
+    let appearance =
+        String::from_utf8_lossy(appearance.as_string().expect("a string")).into_owned();
+    assert!(
+        fonts
+            .iter()
+            .any(|font| appearance.starts_with(&format!("/{} ", String::from_utf8_lossy(font)))),
+        "{appearance}"
+    );
+}
+
+/// The whole of each of two strings is kept, although their entries' names begin with the same 120 bytes.
+#[test]
+fn two_whole_strings_beside_entries_of_one_beginning_are_both_kept() {
+    let long = |of: &str| of.repeat(40_000);
+    let key = |last: &str| format!("{}{last}", "K".repeat(122));
+    let source = Conforming {
+        page: format!(
+            "/{} ({}) /{} ({})",
+            key("a"),
+            long("a"),
+            key("b"),
+            long("b")
+        ),
+        ..Conforming::part_two()
+    }
+    .build();
+    let (_, output) = converted(&source, "as-shown", B);
+    let held = open(&output);
+    let page = page(&held);
+    let mut whole: Vec<Vec<u8>> = page
+        .iter()
+        .filter(|(name, _)| name.as_bytes().starts_with(b"XXWhole"))
+        .map(|(_, value)| {
+            let value = held.resolve(value);
+            let data = held.decoded_stream_data(value.as_stream().expect("a stream"));
+            data.expect("it decodes").to_vec()
+        })
+        .collect();
+    whole.sort();
+    assert_eq!(whole, [long("a").into_bytes(), long("b").into_bytes()]);
 }

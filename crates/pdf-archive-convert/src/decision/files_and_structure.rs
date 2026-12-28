@@ -494,7 +494,9 @@ const DEVICEN_COLOURANTS: &str = "ISO 19005-2 section 6.1.13 admits no DeviceN c
 pub(crate) const LIMITS_IN_A_CONTENT_STREAM: &str = "ISO 19005-2 section 6.1.13 sets a hard limit a content \
      stream of this document exceeds. Its q and Q nest past 28 levels, and the part past them does not stand by \
      itself, so no form XObject can hold it: it begins or ends a marked sequence or a text object of the part \
-     around it, or the structure tree names content inside it. Or a number, a string or a name in it has no \
+     around it, the structure tree names content inside it, it stands in a form that states no resources, or a \
+     pattern in it could not begin as it did; or the file asks for more than the 4096 forms, or the 256 MB of \
+     content, this program writes for one. Or a number, a string or a name in it has no \
      form the part admits that the profile accepts. A profile granting page-as-image keeps every page holding \
      such a stream as its picture (doc/questions/A1176), at PDF/A-2b, and at PDF/A-2u where every character \
      shown has a Unicode value (doc/adr/9981); PDF/A-2a asks for the structure of what a page shows and keeps \

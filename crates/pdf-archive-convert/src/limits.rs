@@ -24,7 +24,10 @@
 //! number (§7.3.3: "Wherever a real number is expected, an integer may be used instead"), which changes its
 //! form alone, and as the signed integer of the same 32 bits where the entry is a set of flags. An entry
 //! that takes an integer and no real, and a real past its own bounds, is written as the nearest value the
-//! part admits: [`Loss::NumberClamped`].
+//! part admits: [`Loss::NumberClamped`]. A key of a number tree is neither: §7.9.7 has "its keys shall be
+//! integers", and what a key does is to be the same as the number that is looked up and to stand in its order.
+//! So each is given a free number wherever the file states it, in the tree and in the `/StructParents` that
+//! looks it up, and nothing is lost ([`Limits::keys_of`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -78,16 +81,25 @@ const BESIDE: &[u8] = b"XXWhole";
 /// How deep a value is read and written. The converter's own walk stops at the same depth.
 const MOST_DEPTH: usize = 64;
 
-/// How many bytes of old names the history of one file records. A file past it states its names too long
-/// to be kept, and what is not recorded is lost.
+/// How many bytes of old names the history of one file records. A file past it holds them in a stream of its
+/// own ([`RENAMED`]), which the history names.
 const MOST_RECORDED: usize = 1 << 18;
 
 /// How many changed values of one kind the report and the history name before they count the rest.
-const MOST_NAMED: usize = 20;
+pub(super) const MOST_NAMED: usize = 20;
 
 /// Entries whose array holds integers and no real, so that a value past the bound has no real form there:
-/// §12.8.1's `/ByteRange`, §7.5.8.2's `/Index` and Table 38's `/Size`.
-const INTEGER_ARRAYS: [&[u8]; 3] = [b"ByteRange", b"Index", b"Size"];
+/// §12.8.1's `/ByteRange`, §7.5.8.2's `/Index`, Table 38's `/Size` and Table 355's `/K`, whose integers
+/// are marked-content identifiers.
+const INTEGER_ARRAYS: [&[u8]; 4] = [b"ByteRange", b"Index", b"Size", b"K"];
+
+/// Entries holding an integer that a number tree is asked for, and Table 354's `/ParentTreeNextKey`, which is
+/// greater than every key of one.
+const TREE_KEYS: [&[u8]; 3] = [b"StructParent", b"StructParents", b"ParentTreeNextKey"];
+
+/// What the catalog's entry is called that holds every old name, where they are too many for the history. ISO
+/// 32000-2 Annex E gives every name beginning with `XX` to whoever wants a private one.
+const RENAMED: &[u8] = b"XXRenamed";
 
 /// Why a glyph's name is not written anew.
 const NAMES_A_GLYPH: &str = "a font's encoding selects a glyph of its program by a name this part does not \
@@ -103,8 +115,8 @@ pub(super) const NO_PLACE_TO_RECORD: &str = "a name, a string or a number past I
      was, and this document's XMP packet will not take that entry";
 
 /// Why nothing is added where the file has no object number left.
-const NO_NUMBER_LEFT: &str = "no object number is left for the stream that would hold the whole of a \
-     string longer than ISO 19005-2 section 6.1.13 admits";
+const NO_NUMBER_LEFT: &str = "no object number is left for the stream that would hold what a string or a \
+     name longer than ISO 19005-2 section 6.1.13 admits was";
 
 /// What the values of one file past the bounds are written as.
 #[expect(
@@ -115,8 +127,10 @@ const NO_NUMBER_LEFT: &str = "no object number is left for the stream that would
 pub(super) struct Limits {
     /// The new spelling of each name that does not stand as it was.
     names: BTreeMap<Vec<u8>, Vec<u8>>,
-    /// Whether the history records the old spelling of every one of `names`.
+    /// Whether the file keeps the old spelling of every one of `names`.
     names_recorded: bool,
+    /// The catalog and the stream it names that holds the old spellings, where the history does not.
+    names_kept: Option<(ObjectId, ObjectId)>,
     /// The strings cut, each under its whole.
     strings: BTreeMap<Vec<u8>, Vec<u8>>,
     /// The stream holding the whole of each long string that some dictionary keeps.
@@ -125,6 +139,13 @@ pub(super) struct Limits {
     bare: BTreeSet<ObjectId>,
     /// Whether the numbers of the file's objects are written within their bounds.
     numbers: bool,
+    /// Where the file names each object that is itself a number or an array of them, which says what the
+    /// number is.
+    under: BTreeMap<ObjectId, BTreeSet<Under>>,
+    /// The number each number-tree key past the bound is written as, wherever it stands.
+    keys: BTreeMap<i64, i64>,
+    /// The strings, objects of their own, that some field names as its default appearance.
+    appearances: BTreeSet<ObjectId>,
     /// What was done, by what was done.
     tally: Tally,
     /// The streams the conversion adds.
@@ -152,6 +173,8 @@ struct Tally {
     reals: Vec<String>,
     /// Flags written as the signed integer of the same bits.
     flags: Vec<String>,
+    /// Keys of a number tree given a free number.
+    keys: Vec<String>,
     /// Integers written as the nearest one the part admits.
     integers: Vec<String>,
     /// Real numbers written as the nearest one the part admits.
@@ -165,6 +188,8 @@ enum Written {
     Real,
     /// The signed integer of the same 32 bits.
     Flags,
+    /// The free number the key is given everywhere.
+    Key,
     /// The nearest integer the part admits.
     Integer,
     /// The nearest real the part admits.
@@ -188,6 +213,8 @@ struct Census {
     held: BTreeSet<ObjectId>,
     /// Whether a signature's value is past the bound.
     signature: bool,
+    /// The objects some entry names as a default appearance (§12.7.4.3).
+    appearances: BTreeSet<ObjectId>,
 }
 
 /// Where a value stands, as far as how it is written turns on it.
@@ -197,15 +224,64 @@ struct Place<'a> {
     id: ObjectId,
     /// The nearest entry above it.
     key: &'a [u8],
-    /// Whether it is an element of an array under that entry.
-    in_array: bool,
+    /// Its place in the array under that entry, where it is an element of one.
+    element: Option<usize>,
+    /// Whether that array is itself an element of one.
+    nested: bool,
     /// Whether the entry is an annotation dictionary's, whose `/F` is flags where another's is no number.
     of_an_annotation: bool,
 }
 
-impl Place<'_> {
+/// The entry that names an object, as [`Place`] says it of a value written there.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Under {
+    /// The entry.
+    key: Vec<u8>,
+    /// The place in the array under it, where it is an element of one.
+    element: Option<usize>,
+    /// Whether that array is itself an element of one.
+    nested: bool,
+    /// Whether the entry is an annotation dictionary's.
+    of_an_annotation: bool,
+}
+
+impl<'a> Place<'a> {
+    /// The object `id` itself.
+    const fn of(id: ObjectId) -> Self {
+        Self {
+            id,
+            key: b"",
+            element: None,
+            nested: false,
+            of_an_annotation: false,
+        }
+    }
+
+    /// The entry `key` of a dictionary in the object `id`.
+    const fn entry(id: ObjectId, key: &'a [u8], of_an_annotation: bool) -> Self {
+        Self {
+            id,
+            key,
+            element: None,
+            nested: false,
+            of_an_annotation,
+        }
+    }
+
+    /// The element `at` of the array standing here.
+    const fn element(self, at: usize) -> Self {
+        Self {
+            element: Some(at),
+            nested: self.element.is_some(),
+            ..self
+        }
+    }
+
     /// The place in words for the report.
     fn said(self) -> String {
+        if self.key.is_empty() {
+            return format!("{} {} R", self.id.number, self.id.generation);
+        }
         format!(
             "/{} of {} {} R",
             Name::new(self.key).escaped(),
@@ -259,28 +335,28 @@ impl Limits {
         census
             .glyphs
             .retain(|name| !census.procedures.contains(name));
-        out.names(census.names, &census.taken, &census.glyphs, plan)?;
+        out.names(
+            document,
+            census.names,
+            (&census.taken, &census.glyphs),
+            plan,
+            spare,
+        )?;
         if failed.contains(STRINGS) {
             if census.signature {
                 return Err(Because::TheFence(SIGNATURE_VALUE));
             }
             out.cut_strings(document, census.strings, spare)?;
         }
+        out.appearances = census.appearances;
+        if out.numbers {
+            out.entries_naming_a_number(document, &objects);
+            out.keys_of(document, &objects);
+        }
         let mut held = census.held;
         for id in &objects {
             let value = document.get(*id);
-            out.tally_value(
-                document,
-                &value,
-                Place {
-                    id: *id,
-                    key: b"",
-                    in_array: false,
-                    of_an_annotation: false,
-                },
-                0,
-                &mut held,
-            );
+            out.tally_value(document, &value, Place::of(*id), 0, &mut held);
         }
         // An operator who takes the plain cut and not the stream beside it is given the plain cut. Where
         // neither is accepted, the loss asked for is the one that keeps more.
@@ -316,9 +392,152 @@ impl Limits {
         !self.names.is_empty()
     }
 
-    /// The history entry: what was written, and the clause that asks for it.
-    pub(super) fn history(&self) -> Option<String> {
-        let said = self.said();
+    /// The entry each object is named by that is itself a number or an array holding one, in every object
+    /// of the file.
+    fn entries_naming_a_number(&mut self, document: &Document, objects: &[ObjectId]) {
+        let bare: BTreeSet<ObjectId> = objects
+            .iter()
+            .copied()
+            .filter(|id| {
+                let value = document.get(*id);
+                matches!(value, Object::Integer(_) | Object::Array(_))
+                    && holds_a_wide_integer(&value, 0)
+            })
+            .collect();
+        if bare.is_empty() {
+            return;
+        }
+        for id in objects {
+            let value = document.get(*id);
+            visit(document, &value, Place::of(*id), 0, &mut |value, place| {
+                if let Object::Reference(named) = value
+                    && bare.contains(named)
+                    && !place.key.is_empty()
+                {
+                    self.under.entry(*named).or_default().insert(Under {
+                        key: place.key.to_vec(),
+                        element: place.element,
+                        nested: place.nested,
+                        of_an_annotation: place.of_an_annotation,
+                    });
+                }
+            });
+        }
+    }
+
+    /// Gives every number-tree key past the bound a free number.
+    ///
+    /// The highest numbers the part admits are given to the keys above its bound and the lowest to those
+    /// below, in their own order, so that §7.9.7's sorted trees stay sorted and what was looked up is found.
+    /// Where the file uses those numbers already, nothing is given, and a key is the nearest integer.
+    fn keys_of(&mut self, document: &Document, objects: &[ObjectId]) {
+        let mut stated: BTreeSet<i64> = BTreeSet::new();
+        for id in objects {
+            let value = document.get(*id);
+            visit(document, &value, Place::of(*id), 0, &mut |value, place| {
+                if let Object::Integer(number) = value
+                    && self.entry(place) == Entry::Key
+                {
+                    stated.insert(*number);
+                }
+            });
+        }
+        let above: Vec<i64> = stated
+            .range(LARGEST_INTEGER.saturating_add(1)..)
+            .copied()
+            .collect();
+        let below: Vec<i64> = stated.range(..SMALLEST_INTEGER).copied().collect();
+        let first = i64::try_from(above.len()).map_or(SMALLEST_INTEGER, |count| {
+            LARGEST_INTEGER.saturating_sub(count).saturating_add(1)
+        });
+        let past = i64::try_from(below.len()).map_or(LARGEST_INTEGER, |count| {
+            SMALLEST_INTEGER.saturating_add(count)
+        });
+        let free = |from: i64, to: i64| from > to || stated.range(from..=to).next().is_none();
+        if past > first
+            || !free(first, LARGEST_INTEGER)
+            || !free(SMALLEST_INTEGER, past.saturating_sub(1))
+        {
+            return;
+        }
+        self.keys = above
+            .into_iter()
+            .zip(first..)
+            .chain(below.into_iter().zip(SMALLEST_INTEGER..))
+            .collect();
+    }
+
+    /// What the number at `place` is, where the entry above it says so, or for an object of its own the
+    /// entries that name it.
+    fn entry(&self, place: Place<'_>) -> Entry {
+        if !place.key.is_empty() {
+            return entry_of(place);
+        }
+        let mut entries = self
+            .under
+            .get(&place.id)
+            .into_iter()
+            .flatten()
+            .map(|under| {
+                let mut named = Place::entry(place.id, &under.key, under.of_an_annotation);
+                named.element = under.element;
+                named.nested = under.nested;
+                if let Some(at) = place.element {
+                    named = named.element(at);
+                }
+                entry_of(named)
+            });
+        let first = entries.next().unwrap_or(Entry::Number);
+        // One number two entries read differently has no form that is the same to both.
+        if entries.all(|entry| entry == first) {
+            first
+        } else {
+            Entry::Integer
+        }
+    }
+
+    /// What a number past its bound is written as at `place`; `None` for one within it.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "a real is what §7.3.3 lets stand for an integer, and past 2^53 it is the nearest one"
+    )]
+    fn number(&self, value: &Object, place: Place<'_>) -> Option<(Object, Written)> {
+        match value {
+            Object::Integer(stated) if !(SMALLEST_INTEGER..=LARGEST_INTEGER).contains(stated) => {
+                let nearest = (*stated).clamp(SMALLEST_INTEGER, LARGEST_INTEGER);
+                Some(match self.entry(place) {
+                    Entry::Number => (Object::Real(*stated as f64), Written::Real),
+                    // A flag set is its low 32 bits, whatever number spells them.
+                    Entry::Flags => {
+                        let bits = stated.rem_euclid(1_i64 << 32);
+                        let signed = if bits > LARGEST_INTEGER {
+                            bits.saturating_sub(1_i64 << 32)
+                        } else {
+                            bits
+                        };
+                        (Object::Integer(signed), Written::Flags)
+                    }
+                    Entry::Key => self
+                        .keys
+                        .get(stated)
+                        .map_or((Object::Integer(nearest), Written::Integer), |given| {
+                            (Object::Integer(*given), Written::Key)
+                        }),
+                    Entry::Integer => (Object::Integer(nearest), Written::Integer),
+                })
+            }
+            Object::Real(stated) => {
+                within_the_reals(*stated).map(|new| (Object::Real(new), Written::Clamped))
+            }
+            _ => None,
+        }
+    }
+
+    /// The history entry: what was written, and the clause that asks for it. `content` is what was written
+    /// inside content streams.
+    pub(super) fn history(&self, content: Option<String>) -> Option<String> {
+        let mut said = self.said();
+        said.extend(content);
         (!said.is_empty()).then(|| {
             format!(
                 "values past the bounds of ISO 19005-2 section 6.1.13, and names ISO 19005 binds to UTF-8, \
@@ -383,10 +602,11 @@ impl Limits {
     /// Chooses the new spelling of every name of `wanted`.
     fn names(
         &mut self,
+        document: &Document,
         wanted: BTreeSet<Vec<u8>>,
-        taken: &BTreeSet<Vec<u8>>,
-        glyphs: &BTreeSet<Vec<u8>>,
+        (taken, glyphs): (&BTreeSet<Vec<u8>>, &BTreeSet<Vec<u8>>),
         plan: &ArchivePlan,
+        spare: &mut Spare,
     ) -> Result<(), Because> {
         if wanted.iter().any(|name| glyphs.contains(name)) {
             return Err(Because::TheFence(NAMES_A_GLYPH));
@@ -396,8 +616,7 @@ impl Limits {
             .iter()
             .map(Vec::len)
             .fold(0_usize, usize::saturating_add);
-        self.names_recorded = recorded <= MOST_RECORDED
-            && (accepted.grants(Loss::NameRenamed) || !accepted.grants(Loss::NameCut));
+        self.names_recorded = accepted.grants(Loss::NameRenamed) || !accepted.grants(Loss::NameCut);
         let mut given = taken.clone();
         let mut next = BTreeMap::new();
         for name in wanted {
@@ -408,6 +627,30 @@ impl Limits {
             let new = free_spelling(&text, &given, &mut next);
             given.insert(new.clone());
             self.names.insert(name, new);
+        }
+        if self.names_recorded && recorded > MOST_RECORDED {
+            let Some(catalog) = document
+                .trailer()
+                .get("Root")
+                .and_then(Object::as_reference)
+            else {
+                self.names_recorded = false;
+                return Ok(());
+            };
+            let id = spare
+                .take(document)
+                .ok_or(Because::NotBuiltYet(NO_NUMBER_LEFT))?;
+            let mut listed = String::new();
+            for (old, new) in &self.names {
+                let _ = writeln!(
+                    listed,
+                    "/{} was /{}",
+                    Name::new(new.clone()).escaped(),
+                    Name::new(old.clone()).escaped()
+                );
+            }
+            self.added.insert(id, whole_stream(listed.into_bytes()));
+            self.names_kept = Some((catalog, id));
         }
         Ok(())
     }
@@ -435,14 +678,7 @@ impl Limits {
             let id = spare
                 .take(document)
                 .ok_or(Because::NotBuiltYet(NO_NUMBER_LEFT))?;
-            self.added.insert(
-                id,
-                Object::Stream(std::sync::Arc::new(Stream {
-                    dict: Dictionary::new(),
-                    data: string.clone().into(),
-                    decryption_failed: false,
-                })),
-            );
+            self.added.insert(id, whole_stream(string.clone()));
             self.whole.insert(string.clone(), id);
             self.strings.insert(string, cut);
         }
@@ -464,13 +700,14 @@ impl Limits {
         let deeper = depth.saturating_add(1);
         match value {
             Object::Integer(_) | Object::Real(_) if self.numbers => {
-                let Some((new, how)) = number(value, place) else {
+                let Some((new, how)) = self.number(value, place) else {
                     return;
                 };
                 let line = format!("{}: {} is {}", place.said(), spelled(value), spelled(&new));
                 match how {
                     Written::Real => self.tally.reals.push(line),
                     Written::Flags => self.tally.flags.push(line),
+                    Written::Key => self.tally.keys.push(line),
                     Written::Integer => self.tally.integers.push(line),
                     Written::Clamped => self.tally.clamped.push(line),
                 }
@@ -492,12 +729,8 @@ impl Limits {
                         place.id.number, place.id.generation
                     ));
                 }
-                for item in items.iter() {
-                    let place = Place {
-                        in_array: true,
-                        ..place
-                    };
-                    self.tally_value(document, item, place, deeper, held);
+                for (at, item) in items.iter().enumerate() {
+                    self.tally_value(document, item, place.element(at), deeper, held);
                 }
             }
             Object::Dictionary(dict) => self.tally_entries(document, dict, place.id, deeper, held),
@@ -519,12 +752,7 @@ impl Limits {
     ) {
         let of_an_annotation = is_an_annotation(document, dict);
         for (key, value) in dict.iter() {
-            let place = Place {
-                id,
-                key: key.as_bytes(),
-                in_array: false,
-                of_an_annotation,
-            };
+            let place = Place::entry(id, key.as_bytes(), of_an_annotation);
             match self.long_string_at(document, dict, key, value) {
                 Some(Kept::AsAStream(_)) => self.tally.streamed.push(place.said()),
                 Some(Kept::Beside(_)) => self.tally.moved.push(place.said()),
@@ -598,13 +826,17 @@ impl Limits {
         if self.is_empty() || self.added.contains_key(&id) {
             return None;
         }
-        let place = Place {
-            id,
-            key: b"",
-            in_array: false,
-            of_an_annotation: false,
-        };
-        self.written_value(document, value, place, 0)
+        let written = self.written_value(document, value, Place::of(id), 0);
+        match self.names_kept {
+            Some((catalog, kept)) if catalog == id => {
+                let now = written.unwrap_or_else(|| value.clone());
+                let mut dict = now.as_dict()?.clone();
+                let key = free_key(RENAMED, |key| dict.get_bytes(key).is_some());
+                dict.insert(Name::new(key), Object::Reference(kept));
+                Some(Object::Dictionary(dict))
+            }
+            _ => written,
+        }
     }
 
     /// [`Self::written`] at `place`.
@@ -624,30 +856,30 @@ impl Limits {
                 .names
                 .get(name.as_bytes())
                 .map(|new| Object::Name(Name::new(new.clone()))),
+            Object::String(content) if depth == 0 && self.appearances.contains(&place.id) => self
+                .renamed_in(content)
+                .map(|named| Object::String(named.into())),
             Object::String(bytes) => self
                 .strings
                 .get(bytes.as_ref())
                 .map(|cut| Object::String(cut.clone().into())),
             Object::Integer(_) | Object::Real(_) if self.numbers => {
-                number(value, place).map(|(new, _)| new)
+                self.number(value, place).map(|(new, _)| new)
             }
             Object::Array(items) => {
-                let place = Place {
-                    in_array: true,
-                    ..place
-                };
                 let mut any = false;
                 let new: Vec<Object> = items
                     .iter()
-                    .map(
-                        |item| match self.written_value(document, item, place, deeper) {
+                    .enumerate()
+                    .map(|(at, item)| {
+                        match self.written_value(document, item, place.element(at), deeper) {
                             Some(new) => {
                                 any = true;
                                 new
                             }
                             None => item.clone(),
-                        },
-                    )
+                        }
+                    })
                     .collect();
                 any.then(|| Object::Array(new.into()))
             }
@@ -679,12 +911,7 @@ impl Limits {
         let mut any = false;
         let mut out = Dictionary::new();
         for (key, value) in dict.iter() {
-            let place = Place {
-                id,
-                key: key.as_bytes(),
-                in_array: false,
-                of_an_annotation,
-            };
+            let place = Place::entry(id, key.as_bytes(), of_an_annotation);
             let new_key = self
                 .names
                 .get(key.as_bytes())
@@ -702,10 +929,10 @@ impl Limits {
                 Some(Kept::Beside(whole)) if self.beside => {
                     let written = new_key.as_ref().unwrap_or(key).as_bytes();
                     let mut beside = BESIDE.to_vec();
-                    beside.extend_from_slice(&cut_at(
-                        written,
-                        LONGEST_NAME.saturating_sub(BESIDE.len()),
-                    ));
+                    beside.extend_from_slice(written);
+                    let beside = free_key(&beside, |key| {
+                        dict.get_bytes(key).is_some() || out.get_bytes(key).is_some()
+                    });
                     out.insert(Name::new(beside), whole);
                     any = true;
                 }
@@ -749,7 +976,15 @@ impl Limits {
     /// What was written, a line for each kind of change, for the report and the file's history.
     pub(super) fn said(&self) -> Vec<String> {
         let mut out = Vec::new();
-        for (old, new) in &self.names {
+        if self.names_kept.is_some() {
+            out.push(format!(
+                "{} names are written within the bounds wherever the file states them, and the stream the \
+                 catalog names /{} states what each was",
+                self.names.len(),
+                String::from_utf8_lossy(RENAMED)
+            ));
+        }
+        for (old, new) in self.names.iter().filter(|_| self.names_kept.is_none()) {
             let new = Name::new(new.clone()).escaped();
             out.push(if self.names_recorded {
                 format!(
@@ -783,6 +1018,10 @@ impl Limits {
             (
                 "flags written as the signed integer of the same bits",
                 &tally.flags,
+            ),
+            (
+                "keys of a number tree given a free number, the same wherever the file states the key",
+                &tally.keys,
             ),
             (
                 "integers written as the nearest one this part admits",
@@ -829,6 +1068,7 @@ impl Tally {
             &self.cut,
             &self.reals,
             &self.flags,
+            &self.keys,
             &self.integers,
             &self.clamped,
         ]
@@ -873,6 +1113,9 @@ impl Census {
             }
             if let Object::Reference(id) = value {
                 self.held.insert(*id);
+                if key.as_bytes() == b"DA" {
+                    self.appearances.insert(*id);
+                }
             }
             // §9.6.5.1's `/Differences` names glyphs of the font's program, except in a Type 3 font,
             // whose `/CharProcs` this file writes too.
@@ -981,7 +1224,11 @@ impl Census {
     /// The names the content streams state, among them a tag no object of the file repeats.
     fn content_names(&mut self, document: &Document, survey: Option<&Survey>) {
         let pages = Pages::new(document);
-        for (id, _) in hexadecimal::streams(document, &pages, survey) {
+        let streams = hexadecimal::streams(document, &pages, survey);
+        for (id, _) in streams
+            .into_iter()
+            .chain(hexadecimal::icons(document, &pages))
+        {
             let object = document.get(id);
             let Some(data) = object
                 .as_stream()
@@ -1015,6 +1262,70 @@ fn holds_a_long_string(value: &Object, depth: usize) -> bool {
             .any(|item| holds_a_long_string(item, depth.saturating_add(1))),
         _ => false,
     }
+}
+
+/// Whether `value` is an integer past the bound, or an array holding one.
+fn holds_a_wide_integer(value: &Object, depth: usize) -> bool {
+    match value {
+        Object::Integer(number) => !(SMALLEST_INTEGER..=LARGEST_INTEGER).contains(number),
+        Object::Array(items) if depth < MOST_DEPTH => items
+            .iter()
+            .any(|item| holds_a_wide_integer(item, depth.saturating_add(1))),
+        _ => false,
+    }
+}
+
+/// Hands `each` every value in `value` that is no array and no dictionary, with where it stands.
+fn visit(
+    document: &Document,
+    value: &Object,
+    place: Place<'_>,
+    depth: usize,
+    each: &mut dyn FnMut(&Object, Place<'_>),
+) {
+    if depth >= MOST_DEPTH {
+        return;
+    }
+    let deeper = depth.saturating_add(1);
+    let mut entries = |dict: &Dictionary| {
+        let of_an_annotation = is_an_annotation(document, dict);
+        for (key, value) in dict.iter() {
+            let place = Place::entry(place.id, key.as_bytes(), of_an_annotation);
+            visit(document, value, place, deeper, each);
+        }
+    };
+    match value {
+        Object::Dictionary(dict) => entries(dict),
+        Object::Stream(stream) => entries(&stream.dict),
+        Object::Array(items) => {
+            for (at, item) in items.iter().enumerate() {
+                visit(document, item, place.element(at), deeper, each);
+            }
+        }
+        other => each(other, place),
+    }
+}
+
+/// A stream of `data`, no filter over it.
+fn whole_stream(data: Vec<u8>) -> Object {
+    Object::Stream(std::sync::Arc::new(Stream {
+        dict: Dictionary::new(),
+        data: data.into(),
+        decryption_failed: false,
+    }))
+}
+
+/// `wanted` in at most [`LONGEST_NAME`] bytes, told apart by a number at its end where `taken` has it.
+fn free_key(wanted: &[u8], taken: impl Fn(&[u8]) -> bool) -> Vec<u8> {
+    let mut key = cut_at(wanted, LONGEST_NAME);
+    let mut number = 1_u32;
+    while taken(&key) {
+        number = number.saturating_add(1);
+        let mark = format!("~{number}");
+        key = cut_at(wanted, LONGEST_NAME.saturating_sub(mark.len()));
+        key.extend_from_slice(mark.as_bytes());
+    }
+    key
 }
 
 /// `text` in at most [`LONGEST_NAME`] bytes, ending at a whole character, different from every name of `taken`.
@@ -1080,47 +1391,15 @@ fn marked(string: &[u8], number: u32) -> Vec<u8> {
 }
 
 /// `value` in the source, as the report spells it.
-fn spelled(value: &Object) -> String {
+pub(super) fn spelled(value: &Object) -> String {
     match value {
+        Object::Real(0.0) => "0".to_owned(),
         Object::Integer(number) => number.to_string(),
         Object::Real(number) if number.abs() < 1e-30 || number.abs() > 1e30 => {
             format!("{number:e}")
         }
         Object::Real(number) => number.to_string(),
         _ => String::new(),
-    }
-}
-
-/// What a number past its bound is written as at `place`; `None` for one within it.
-#[expect(
-    clippy::cast_precision_loss,
-    reason = "a real is what §7.3.3 lets stand for an integer, and past 2^53 it is the nearest one"
-)]
-fn number(value: &Object, place: Place<'_>) -> Option<(Object, Written)> {
-    match value {
-        Object::Integer(stated) if !(SMALLEST_INTEGER..=LARGEST_INTEGER).contains(stated) => {
-            Some(match entry_of(place) {
-                Entry::Number => (Object::Real(*stated as f64), Written::Real),
-                // A flag set is its low 32 bits, whatever number spells them.
-                Entry::Flags => {
-                    let bits = stated.rem_euclid(1_i64 << 32);
-                    let signed = if bits > LARGEST_INTEGER {
-                        bits.saturating_sub(1_i64 << 32)
-                    } else {
-                        bits
-                    };
-                    (Object::Integer(signed), Written::Flags)
-                }
-                Entry::Integer => (
-                    Object::Integer((*stated).clamp(SMALLEST_INTEGER, LARGEST_INTEGER)),
-                    Written::Integer,
-                ),
-            })
-        }
-        Object::Real(stated) => {
-            within_the_reals(*stated).map(|new| (Object::Real(new), Written::Clamped))
-        }
-        _ => None,
     }
 }
 
@@ -1147,17 +1426,26 @@ enum Entry {
     Flags,
     /// An integer only.
     Integer,
+    /// An integer a number tree is ordered and asked by (§7.9.7).
+    Key,
 }
 
 /// What the entry at `place` takes, from the types the standard gives an entry of that name in any of
 /// its dictionaries. An entry the standard does not know takes a real, as nothing says otherwise.
 fn entry_of(place: Place<'_>) -> Entry {
-    if place.in_array {
-        return if INTEGER_ARRAYS.contains(&place.key) {
-            Entry::Integer
-        } else {
-            Entry::Number
+    if let Some(at) = place.element {
+        // §7.9.7 has a tree's `/Nums` hold a key and its value in turn, and `/Limits` the first key and
+        // the last. A name tree's `/Limits` are strings.
+        return match place.key {
+            b"Nums" if !place.nested && at % 2 == 0 => Entry::Key,
+            b"Limits" => Entry::Key,
+            b"Nums" => Entry::Integer,
+            key if INTEGER_ARRAYS.contains(&key) => Entry::Integer,
+            _ => Entry::Number,
         };
+    }
+    if TREE_KEYS.contains(&place.key) {
+        return Entry::Key;
     }
     let of_annotations = place
         .of_an_annotation
