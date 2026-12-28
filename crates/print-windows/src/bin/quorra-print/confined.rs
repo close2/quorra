@@ -14,16 +14,13 @@ use std::process::Command;
 use std::path::{Path, PathBuf};
 
 use print_windows::confined::{
-    APP_CONTAINER, Asked, Confined, ConfinedError, DOCUMENT_LIMIT, MEMORY_CEILING, Policy,
-    ProcessorTime, Sent, Start, TokenAtStart, WORKER_PROGRAM, Win32kAtStart, stepped,
+    APP_CONTAINER, Asked, Confined, ConfinedError, DOCUMENT_LIMIT, MEMORY_CEILING, NOT_STARTED,
+    Policy, ProcessorTime, Sent, Start, TokenAtStart, WORKER_PROGRAM, Win32kAtStart, stepped,
 };
 use print_windows::job::DEFAULT_MAX_SPOOL;
 
 use crate::options::Options;
 use crate::run::{Ran, not_run};
-
-/// The confinement line where no worker was started to be confined.
-const NOT_STARTED: &str = "no worker was started, so nothing confines the document's reading";
 
 /// A program beside this one, by its name.
 fn beside(name: &str) -> Result<PathBuf, String> {
@@ -86,7 +83,11 @@ pub(crate) fn run(
             &mut print_windows::system::ThisProcess,
             &mut policy,
         )
-        .and_then(|finished| policy.settled(&finished).map(|status| (finished, status)));
+        .and_then(|finished| {
+            policy
+                .settled(&finished)
+                .map(|status| (policy.told(finished, &start), status))
+        });
     let (mut finished, status) = match (settled, policy.sent()) {
         (Ok(settled), _) => settled,
         (Err(error), Some(sent)) => {
@@ -175,6 +176,12 @@ fn unreported(path: &str, options: &Options, sent: &Sent, why: &str, confinement
         if stop.is_none() {
             object.insert("stage".to_owned(), "delivered".into());
         }
+        // What was put to the print system, as the job's own report states it.
+        let bytes = &mut object["bytes"];
+        bytes["predicted"] = sent.bytes.into();
+        if stop.is_none() {
+            bytes["sent"] = sent.bytes.into();
+        }
         // Why the empty lists above are not "none": this job's worker did not live to fill them.
         object.insert("incomplete".to_owned(), why.into());
     }
@@ -196,6 +203,7 @@ mod tests {
     fn sent(waited: Option<Ended>) -> Sent {
         Sent {
             printer: "Office".to_owned(),
+            bytes: 9,
             answered: Ok(Spooled {
                 pages: 3,
                 target: Transport::Package(PackageTarget::OpenXps),
@@ -223,6 +231,7 @@ mod tests {
         let text = printed.lines.join("\n");
         assert!(text.contains("spooled: 3 pages") && text.contains("to Office, job 41"));
         assert!(text.contains("the worker ended") && text.contains("prints it twice"));
+        assert_eq!(printed.report["bytes"]["sent"], 9);
         assert!(!text.contains("was not read"), "{text}");
         assert_eq!(printed.report["stage"], "delivered");
         assert_eq!(printed.report["status"], 1);
@@ -237,8 +246,15 @@ mod tests {
             failed.report["stopped"],
             "not printed: the job was cancelled"
         );
+        let text = failed.lines.join("\n");
+        assert!(
+            !text.contains("prints it twice"),
+            "a job that failed there is to be printed again: {text}"
+        );
+        assert_eq!(failed.report["bytes"]["sent"], serde_json::Value::Null);
         let waiting = report(Some(Ended::StillQueued("after 5 s".to_owned())));
         assert_eq!(waiting.status, Status::StillQueued);
+        assert!(waiting.lines.join("\n").contains("prints it twice"));
     }
 
     /// ADR 10687: a job the print system refused while its worker ended is said in the print
@@ -248,6 +264,7 @@ mod tests {
         let why = "not spooled: Close failed: the job may still be in the queue";
         let refused = Sent {
             printer: "Office".to_owned(),
+            bytes: 9,
             answered: Err(Stop {
                 status: Status::Unsent,
                 why: why.to_owned(),

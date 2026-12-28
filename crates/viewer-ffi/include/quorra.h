@@ -3025,7 +3025,9 @@ int32_t quorra_tab_label(uint32_t tab, char *out, size_t cap, size_t *needed);
  *
  * Each step's int32_t is a QUORRA_* status for the pointers; what the step did is written through
  * exit_status, the number quorra-print would exit with (QUORRA_PRINT_*), and the job's report
- * says why. A stopped job answers every later step with the same exit status. On every system
+ * says why. A stopped job answers every later step with the same exit status. A delivered job
+ * answers QUORRA_PRINT_USAGE to any but quorra_print_job_run, which answers its status, and keeps
+ * its stage and its report: it is not to be printed again (ADR 10733). On every system
  * but Windows, a job prepares and hands over its package (quorra_print_job_set_package_only); its
  * printer, its dialog and its spool answer QUORRA_PRINT_UNSENT and say why.
  * ------------------------------------------------------------------------------------------- */
@@ -3072,8 +3074,12 @@ int32_t quorra_print_job_open(const uint8_t *bytes, size_t len, const char *name
  * the queue has taken the job, stops the job at QUORRA_PRINT_UNOPENED, the report saying why. One
  * that ends after that leaves the job delivered: the status is QUORRA_PRINT_WARNED, or the queue's
  * own under a wait, and the report says that the rest is not known and that printing again prints
- * twice; quorra_print_losses then has only what was known before (ADR 10613).
- * quorra_print_job_confinement is the line saying what confines the reading and what does not. */
+ * twice; quorra_print_losses then has only what was known before (ADR 10613). One that says nothing
+ * for a minute after the queue has answered is ended and counts as one that ended (ADR 10730). In
+ * the report of a job sent from a worker, what the print system answered is below a line that says
+ * so, and what is above it is the worker's (ADR 10731).
+ * quorra_print_job_confinement is the line saying what confines the reading and what does not; a
+ * job keeps it when its worker is gone, and where none started it says that (ADR 10732). */
 int32_t quorra_print_job_open_in(const uint8_t *bytes, size_t len, const char *name,
                                  const char *password, const char *worker,
                                  quorra_print_job **job);

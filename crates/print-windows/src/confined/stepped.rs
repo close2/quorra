@@ -99,7 +99,7 @@ pub fn granted(worker: &Path) -> Result<(), String> {
 /// under.
 #[derive(Debug)]
 pub(crate) struct Stepped {
-    worker: Confined,
+    pub(super) worker: Confined,
     confinement: String,
     /// What the broker holds of the job from step to step (ADR 10611).
     policy: Policy,

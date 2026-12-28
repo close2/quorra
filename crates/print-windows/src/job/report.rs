@@ -10,6 +10,7 @@
 use serde_json::{Value, json};
 
 use super::{PrintJob, Stage, Treatment};
+use crate::confined::policy::state_bytes;
 
 /// The schema's name and version: the first field of every object, changed whenever a field
 /// changes meaning or goes (ADR 4711 point 4).
@@ -36,14 +37,17 @@ impl PrintJob {
             ] {
                 report.insert(field.to_owned(), held);
             }
-            if let Some(sent) = carried.worker.sent() {
-                report.insert("printer".to_owned(), json!(sent.printer));
-            }
-            if self.stage != Stage::Delivered
-                && let Some(bytes) = report.get_mut("bytes").and_then(Value::as_object_mut)
-            {
-                bytes.insert("sent".to_owned(), Value::Null);
-            }
+            let handed = match carried.worker.sent() {
+                Some(sent) => {
+                    report.insert("printer".to_owned(), json!(sent.printer));
+                    Some(sent.bytes)
+                }
+                None => carried.package.as_ref().map(Vec::len),
+            };
+            state_bytes(
+                &mut report,
+                handed.filter(|_| self.stage == Stage::Delivered),
+            );
             return Value::Object(report);
         }
         let record = &self.record;
