@@ -58,7 +58,7 @@ user and year; Core, where overlaying begins; Complete; Max with an assistant [B
 ### The free ones
 
 - **SumatraPDF** is the surprise of the study. The 3.7 pre-release runs on Windows, macOS, Linux and in a browser, and it compares, recognises text with the system's own engine, reads
-  aloud, shows a page as flowing text, searches folders, finds and redacts, and answers other programs over a local port [S-new, S-compare, S-ocr, S-mcp]. Free of charge.
+  aloud, shows a page as flowing text, searches folders, finds and redacts, and answers assistants on the same machine [S-new, S-compare, S-ocr, S-mcp]. Free of charge.
 - **Microsoft Edge**: reading aloud, ink, protected files of Microsoft 365, policies for a company [E-pdf, E-policy]. **Chrome**: an assistant that reads the open tab,
   after signing in [C-gemini]. **Firefox**: text, drawing, pictures with a description, highlights, a stored signature [M-pdf].
 - **Apple Preview**: fills forms from one's contacts, combines, sets passwords, makes files smaller; one of the reviews tells owners of a Mac to look no further [Q-preview, R-pcworld].

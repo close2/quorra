@@ -9,8 +9,8 @@ proposals [A-ai, W-ai, N-ai, C-gemini]. The text goes to the maker's servers; Ni
 limit by month [A-aioff, A-ailimits]. PDF-XChange wants the person's own key and can ask before sending much [X-ai]. It goes wrong when an answer is
 made up, and when the bar comes between a person and copying a line; that is why some leave [R-slow, R-why].
 
-**In special tools.** SumatraPDF starts an assistant the person already has, only when asked [S-ai], and lets one ask it for documents by a local
-port, limited to folders and to reading [S-mcp].
+**In special tools.** SumatraPDF starts an assistant the person already has, only when asked [S-ai], and lets one ask it for documents in named
+folders, for reading only if told so [S-mcp].
 
 **In ours.** None. A program for questions exists and answers with pages and sections (`tools/pdf-retrieve/src/main.rs:1`).
 

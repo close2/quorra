@@ -10,4 +10,5 @@
 - **Answered no**, with reasons: a service for forms, a printer, making portfolios, rights services, 3D, connections to clouds, phones for now, plug-ins, a built-in assistant.
 - **Left.** The ADRs say `proposed` and name no question, as the brief asked; the plan's question gives them one. The menus are 3458's, editing 3459's, signing 3460's, the tools 3462's.
 
-**Gates.** To be run.
+**Gates.** Conformance, once, under the bound: 609 passed, 3 red, exit 101. `adr_status` is red for these ADRs, which are `proposed` and name no question to the owner;
+`teaching`'s stamps were red before, as 3456's record says; `records` read this paragraph before it was written, and alone afterwards exits 0. No other gate was run: no source changed.
