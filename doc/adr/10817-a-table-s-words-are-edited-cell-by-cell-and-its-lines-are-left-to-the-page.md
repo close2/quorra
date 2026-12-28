@@ -1,6 +1,6 @@
 # 10817 — A table's words are edited cell by cell, and its lines are left to the page
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §14.8.4, §14.8.5. Stands on 10800, 10803, 10810.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §14.8.4, §14.8.5. Stands on 10800, 10803, 10810.
 
 ## Context
 

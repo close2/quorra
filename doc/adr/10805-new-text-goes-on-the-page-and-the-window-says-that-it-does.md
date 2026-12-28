@@ -1,6 +1,6 @@
 # 10805 — New text goes on the page, and the window says that it does
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.8.2, §7.8.3, §9.4.2, §12.5.6.6, §14.8.2.2. Stands on 10801.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.8.2, §7.8.3, §9.4.2, §12.5.6.6, §14.8.2.2. Stands on 10801.
 
 ## Context
 

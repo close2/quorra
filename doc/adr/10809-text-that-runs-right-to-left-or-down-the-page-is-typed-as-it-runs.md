@@ -1,6 +1,6 @@
 # 10809 — Text that runs right to left or down the page is typed as it runs
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §9.7.4.3, §9.10.3, §14.8.2.5.3, §14.9.4. Stands on 10800, 10801.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §9.7.4.3, §9.10.3, §14.8.2.5.3, §14.9.4. Stands on 10800, 10801.
 
 ## Context
 

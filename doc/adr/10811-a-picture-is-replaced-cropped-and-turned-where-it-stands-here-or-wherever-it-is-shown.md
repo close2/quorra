@@ -1,6 +1,6 @@
 # 10811 — A picture is replaced, cropped and turned where it stands, here or wherever it is shown
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §8.9.5, §8.5.4, §8.9.6, §14.9.3. Stands on 10810.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §8.9.5, §8.5.4, §8.9.6, §14.9.3. Stands on 10810.
 
 ## Context
 

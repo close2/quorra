@@ -1,6 +1,6 @@
 # 10829 — Words are marked, noted, answered and corrected without leaving the text
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.5.6.2, §12.5.6.3, §12.5.6.4, §12.5.6.10, §12.5.6.11, §12.5.6.14.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.6.2, §12.5.6.3, §12.5.6.4, §12.5.6.10, §12.5.6.11, §12.5.6.14.
 
 ## Context
 

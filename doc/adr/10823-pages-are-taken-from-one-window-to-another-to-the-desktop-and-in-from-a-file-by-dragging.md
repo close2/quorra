@@ -1,6 +1,6 @@
 # 10823 — Pages are taken from one window to another, to the desktop, and in from a file, by dragging
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.7.3, §7.5.6, §12.7.4.2, §7.6.4.2. Stands on 10822.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.7.3, §7.5.6, §12.7.4.2, §7.6.4.2. Stands on 10822.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10840 — The past is a list in plain words, and everything is in it
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.5.6. Follows ADRs 0100, 0120 and 1787.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6. Follows ADRs 0100, 0120 and 1787.
 
 ## Context
 

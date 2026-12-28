@@ -1,6 +1,6 @@
 # 10843 — Before the first change to a signed document, one line says what it costs
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2 (Table 257), §12.8.2.4, §12.8.6, §7.5.6. What signatures *say* is round
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.8.1, §12.8.2.2 (Table 257), §12.8.2.4, §12.8.6, §7.5.6. What signatures *say* is round
 3460's; this is only the moment before an edit.
 
 ## Context

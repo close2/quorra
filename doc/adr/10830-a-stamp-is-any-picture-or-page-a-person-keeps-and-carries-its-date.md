@@ -1,6 +1,6 @@
 # 10830 — A stamp is any picture or page a person keeps, and carries its date
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.5.5, §12.5.6.12, §12.7.8.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.5, §12.5.6.12, §12.7.8.
 
 ## Context
 

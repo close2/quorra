@@ -1,6 +1,6 @@
 # 10800 — A line of the page is changed where it stands, and nothing else moves
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.8.2, §9.4.3, §9.4.4, §14.9.4. Takes draft RFC 0005 further. Evidence:
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.8.2, §9.4.3, §9.4.4, §14.9.4. Takes draft RFC 0005 further. Evidence:
 `doc/products/editing-text.md`.
 
 ## Context

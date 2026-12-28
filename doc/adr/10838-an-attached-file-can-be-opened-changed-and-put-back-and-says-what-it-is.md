@@ -1,6 +1,6 @@
 # 10838 — An attached file can be opened, changed and put back, and says what it is
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.11.3, §7.11.4, §12.5.6.15, §14.13.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.11.3, §7.11.4, §12.5.6.15, §14.13.
 
 ## Context
 

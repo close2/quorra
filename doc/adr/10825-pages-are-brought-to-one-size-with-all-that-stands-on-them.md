@@ -1,6 +1,6 @@
 # 10825 — Pages are brought to one size with all that stands on them
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.7.3.3, §7.8.2, §12.5.2, §12.5.5, §14.11.2. Stands on 10822.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.7.3.3, §7.8.2, §12.5.2, §12.5.5, §14.11.2. Stands on 10822.
 
 ## Context
 

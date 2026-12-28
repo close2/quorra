@@ -1,6 +1,6 @@
 # 10841 — What is copied goes in where it is put, between pages, documents and programs
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.8.3, §8.10, §8.11.3, §9.9.2, §12.5.2. Stands on 10810 and 10823.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.8.3, §8.10, §8.11.3, §9.9.2, §12.5.2. Stands on 10810 and 10823.
 
 ## Context
 

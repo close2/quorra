@@ -1,6 +1,6 @@
 # 10802 — A change is shown against what stood there before it is kept
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.5.6. Stands on 10800; used by 10803, 10806, 10808, 10815.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6. Stands on 10800; used by 10803, 10806, 10808, 10815.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10819 — Bookmarks are made from what is marked, and moved by dragging
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.3.3, §12.3.2.3, §14.8.4.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.3.3, §12.3.2.3, §14.8.4.
 
 ## Context
 

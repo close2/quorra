@@ -1,6 +1,6 @@
 # 10818 — A link is drawn over text already marked, and every link stands in one list
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.3.2, §12.5.6.5, §12.6.4.2, §12.6.4.8, §14.7.5.3.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.3.2, §12.5.6.5, §12.6.4.2, §12.6.4.8, §14.7.5.3.
 
 ## Context
 

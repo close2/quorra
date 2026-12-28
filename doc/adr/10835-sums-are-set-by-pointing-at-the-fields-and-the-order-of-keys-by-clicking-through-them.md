@@ -1,6 +1,6 @@
 # 10835 — Sums are set by pointing at the fields, and the order of keys by clicking through them
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.5.1, §12.6.3, §12.7.3 (`/CO`), §7.7.3.3 (`/Tabs`). Stands on 10834.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.1, §12.6.3, §12.7.3 (`/CO`), §7.7.3.3 (`/Tabs`). Stands on 10834.
 
 ## Context
 

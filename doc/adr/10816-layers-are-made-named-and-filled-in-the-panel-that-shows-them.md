@@ -1,6 +1,6 @@
 # 10816 — Layers are made, named and filled in the panel that shows them
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §8.11.2, §8.11.3, §8.11.4, §12.5.2. Stands on 10810 for moving things on the page.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §8.11.2, §8.11.3, §8.11.4, §12.5.2. Stands on 10810 for moving things on the page.
 
 ## Context
 

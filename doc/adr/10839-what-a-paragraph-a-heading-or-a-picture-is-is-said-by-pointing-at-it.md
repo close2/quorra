@@ -1,6 +1,6 @@
 # 10839 — What a paragraph, a heading or a picture is, is said by pointing at it
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §14.7.2, §14.7.5.2, §14.8.2.2, §14.8.2.5, §14.8.4, §14.9.3. Stands on 10810; touches ISO 14289.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §14.7.2, §14.7.5.2, §14.8.2.2, §14.8.2.5, §14.8.4, §14.9.3. Stands on 10810; touches ISO 14289.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10842 — Save keeps the document; a clean copy forgets what was
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.5.8, §14.4, Annex F. Touches ADR 10158 and the notices about saving; reopens where a
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §7.5.6, §7.5.8, §14.4, Annex F. Touches ADR 10158 and the notices about saving; reopens where a
 save is written.
 
 ## Context

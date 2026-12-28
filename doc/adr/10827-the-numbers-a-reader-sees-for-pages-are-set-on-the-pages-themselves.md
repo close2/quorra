@@ -1,6 +1,6 @@
 # 10827 — The numbers a reader sees for pages are set on the pages themselves
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.4.2 (Table 161), §7.9.7. Stands on 10822 only for its place in the window.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.4.2 (Table 161), §7.9.7. Stands on 10822 only for its place in the window.
 
 ## Context
 

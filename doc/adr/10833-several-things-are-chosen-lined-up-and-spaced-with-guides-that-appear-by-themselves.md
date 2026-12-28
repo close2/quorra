@@ -1,6 +1,6 @@
 # 10833 — Several things are chosen, lined up and spaced with guides that appear by themselves
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.5.3, §12.5.6.2 (`/RT`), §8.3.2. Serves 10810, 10828, 10834.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.3, §12.5.6.2 (`/RT`), §8.3.2. Serves 10810, 10828, 10834.
 
 ## Context
 

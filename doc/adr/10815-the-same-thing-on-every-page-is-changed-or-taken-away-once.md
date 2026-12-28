@@ -1,6 +1,6 @@
 # 10815 — The same thing on every page is changed or taken away once
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §8.10, §14.8.2.2.2. Stands on 10802, 10810.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §8.10, §14.8.2.2.2. Stands on 10802, 10810.
 
 ## Context
 

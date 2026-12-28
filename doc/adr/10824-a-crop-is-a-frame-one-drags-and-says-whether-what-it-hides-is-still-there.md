@@ -1,6 +1,6 @@
 # 10824 — A crop is a frame one drags, and says whether what it hides is still there
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §14.11.2, §7.7.3.3 (Table 31), §7.7.3.4.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §14.11.2, §7.7.3.3 (Table 31), §7.7.3.4.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10808 — The look of text is changed in a small bar that first shows what is there
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §8.6.8, §9.3, §9.6, §9.8. Stands on 10800, 10801.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §8.6.8, §9.3, §9.6, §9.8. Stands on 10800, 10801.
 
 ## Context
 

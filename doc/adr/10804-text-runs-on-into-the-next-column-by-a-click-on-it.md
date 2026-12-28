@@ -1,6 +1,6 @@
 # 10804 — Text runs on into the next column by a click on it
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.4.3, §14.5, §14.7.5, §14.8.2.5. Stands on 10803.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.4.3, §14.5, §14.7.5, §14.8.2.5. Stands on 10803.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # 10828 — Lines, boxes, clouds and strokes are drawn with tools that stay in the hand until put down
 
-Status: proposed. Session 3459. Clauses: ISO 32000-2 §12.5.4, §12.5.5, §12.5.6.6 to §12.5.6.9, §12.5.6.13.
+Status: proposed, with `doc/questions/Q2948` for the owner's word on the plan. Session 3459. Clauses: ISO 32000-2 §12.5.4, §12.5.5, §12.5.6.6 to §12.5.6.9, §12.5.6.13.
 
 ## Context
 
